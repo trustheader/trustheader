@@ -179,6 +179,13 @@ export function canonicalExportPeriod(period: ExportPeriod): ExportPeriod {
   return { key, start, end };
 }
 
+export function previousExportPeriod(schedule: ExportSchedule, period: ExportPeriod): ExportPeriod {
+  const validated = validateExportSchedule(schedule);
+  const canonical = canonicalExportPeriod(period);
+  const start = retreatBoundary(canonical.start, validated.cadence);
+  return { key: `${start}/${canonical.start}`, start, end: canonical.start };
+}
+
 export function scopeLabel(scope: ExportScope): string {
   const validated = validateExportScope(scope);
   return validated.kind === "all-domains" ? "all monitored domains" : validated.policyDomain;
@@ -195,6 +202,24 @@ function advanceBoundary(boundary: string, cadence: ExportCadence): string {
     const nextMonthIndex = monthIndex + cadence.interval;
     const year = Math.floor(nextMonthIndex / 12);
     const month = nextMonthIndex % 12;
+    return new Date(
+      Date.UTC(year, month, cadence.dayOfMonth, date.getUTCHours(), date.getUTCMinutes(), 0, 0),
+    ).toISOString();
+  }
+  return date.toISOString();
+}
+
+function retreatBoundary(boundary: string, cadence: ExportCadence): string {
+  const date = utcDate(boundary);
+  if (cadence.unit === "day") {
+    date.setUTCDate(date.getUTCDate() - cadence.interval);
+  } else if (cadence.unit === "week") {
+    date.setUTCDate(date.getUTCDate() - cadence.interval * 7);
+  } else {
+    const monthIndex = date.getUTCFullYear() * 12 + date.getUTCMonth();
+    const previousMonthIndex = monthIndex - cadence.interval;
+    const year = Math.floor(previousMonthIndex / 12);
+    const month = ((previousMonthIndex % 12) + 12) % 12;
     return new Date(
       Date.UTC(year, month, cadence.dayOfMonth, date.getUTCHours(), date.getUTCMinutes(), 0, 0),
     ).toISOString();

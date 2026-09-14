@@ -10,6 +10,7 @@ import {
   domainHealthStateCopy,
   externalAuthorizationCopy,
   hasDomainChanges,
+  isMtastsInitialState,
   isMtastsPreview,
   modeDetails,
   statusCopy,
@@ -200,6 +201,195 @@ export function MtastsPreview({ state }) {
     </section>
   );
 }
+
+export function MtastsInitialPreparation({ state, busy, onPrepare = () => {} }) {
+  const [confirmationOpen, setConfirmationOpen] = useState(false);
+  if (state === null || state.status === "loading")
+    return (
+      <section
+        className="border-t border-border pt-4"
+        aria-labelledby="mtasts-initial-heading"
+        aria-busy="true"
+      >
+        <h3 id="mtasts-initial-heading" className="font-medium">
+          Stored MTA-STS policy
+        </h3>
+        <p className="text-ink-muted">Loading the stored policy state…</p>
+      </section>
+    );
+  if (state.status !== "ready" || !isMtastsInitialState(state.initial))
+    return (
+      <section
+        className="border-s-2 border-fail bg-surface p-4"
+        aria-labelledby="mtasts-initial-heading"
+      >
+        <h3 id="mtasts-initial-heading" className="font-medium">
+          Stored MTA-STS policy
+        </h3>
+        <p role="alert">
+          {state.status === "error" ? state.error : "The stored MTA-STS response was invalid."}
+        </p>
+      </section>
+    );
+
+  const initial = state.initial;
+  if (initial.state === "inactive")
+    return (
+      <section
+        className="grid gap-3 border-t border-border pt-4"
+        aria-labelledby="mtasts-initial-heading"
+      >
+        <h3 id="mtasts-initial-heading" className="font-medium">
+          Stored MTA-STS policy
+        </h3>
+        <p>This domain is inactive, so an initial policy cannot be prepared.</p>
+      </section>
+    );
+
+  if (initial.state === "absent")
+    return (
+      <section
+        className="grid gap-3 border-t border-border pt-4"
+        aria-labelledby="mtasts-initial-heading"
+      >
+        <div>
+          <h3 id="mtasts-initial-heading" className="font-medium">
+            Prepare an MTA-STS testing policy
+          </h3>
+          <p className="text-ink-muted">
+            The policy will use this domain&apos;s complete published MX set and a bounded testing
+            cache lifetime.
+          </p>
+        </div>
+        <p id="mtasts-initial-consequence">
+          Saving makes the testing policy body publicly available immediately wherever the existing
+          MTA-STS hostname is routed. Pending DNS discovery is not a private draft, proof of HTTPS
+          reachability, or proof of current DNS verification. This action does not write DNS.
+        </p>
+        <button
+          className={actionClass}
+          type="button"
+          onClick={() => setConfirmationOpen(true)}
+          disabled={busy}
+        >
+          Prepare testing policy
+        </button>
+        {confirmationOpen && (
+          <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
+            <AlertDialog
+              className="w-full max-w-lg border border-border bg-raised p-5"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="mtasts-initial-confirmation-heading"
+              aria-describedby="mtasts-initial-consequence"
+            >
+              <h4 id="mtasts-initial-confirmation-heading" className="font-medium">
+                Confirm testing policy preparation
+              </h4>
+              <p>
+                Saving makes the testing policy body publicly available immediately wherever the
+                existing MTA-STS hostname is routed. Pending DNS discovery is not a private draft,
+                proof of HTTPS reachability, or proof of current DNS verification. No DNS record is
+                written by this action.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  className={actionClass}
+                  type="button"
+                  onClick={() => setConfirmationOpen(false)}
+                  disabled={busy}
+                >
+                  Cancel
+                </button>
+                <button
+                  className={actionClass}
+                  type="button"
+                  onClick={() => {
+                    setConfirmationOpen(false);
+                    onPrepare();
+                  }}
+                  disabled={busy}
+                >
+                  Confirm preparation
+                </button>
+              </div>
+            </AlertDialog>
+          </div>
+        )}
+      </section>
+    );
+
+  const { policy } = initial;
+  if (policy === undefined) return null;
+  return (
+    <section
+      className="grid min-w-0 gap-3 border-t border-border pt-4"
+      aria-labelledby="mtasts-initial-heading"
+    >
+      <div>
+        <h3 id="mtasts-initial-heading" className="font-medium">
+          Stored MTA-STS policy
+        </h3>
+        <p className="text-ink-muted">
+          This is the stored policy returned by the preparation service. Its body may already be
+          publicly available wherever the existing MTA-STS hostname is routed.
+        </p>
+      </div>
+      <p data-v2-status-word="mtasts-discovery">
+        {initial.discovery === "pending"
+          ? "Pending DNS discovery. This does not verify DNS or HTTPS reachability."
+          : "DNS discovery is recorded. This does not prove HTTPS reachability."}
+      </p>
+      <dl className="grid gap-2 sm:grid-cols-3">
+        <div>
+          <dt>Policy id</dt>
+          <dd>
+            <code>{policy.id}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>Mode</dt>
+          <dd>
+            <code>{policy.mode}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>max_age</dt>
+          <dd>{policy.maxAge} seconds</dd>
+        </div>
+        <div>
+          <dt>Created</dt>
+          <dd>{formatOperatorTimestamp(policy.createdAt)}</dd>
+        </div>
+        <div>
+          <dt>Published</dt>
+          <dd>
+            {policy.publishedAt === null
+              ? "Not marked published"
+              : formatOperatorTimestamp(policy.publishedAt)}
+          </dd>
+        </div>
+        <div>
+          <dt>MX records</dt>
+          <dd>
+            <ul>
+              {policy.mx.map((record) => (
+                <li key={record}>
+                  <code>{record}</code>
+                </li>
+              ))}
+            </ul>
+          </dd>
+        </div>
+      </dl>
+      <h4 className="font-medium">Stored policy body</h4>
+      <pre className="max-w-full overflow-x-auto" tabIndex={0} aria-label="Stored MTA-STS policy">
+        <code>{policy.body}</code>
+      </pre>
+    </section>
+  );
+}
+
 export function DomainDetailLoadState({ error = "", onRetry = () => {} }) {
   return error ? (
     <section className="border-s-2 border-fail bg-surface p-4" role="alert">
@@ -422,6 +612,8 @@ export function DomainDetail({
   onPreviewChange,
   onApplyChange,
   mtastsPreview,
+  mtastsInitial = null,
+  onPrepareMtasts = () => {},
   onAcknowledge,
   changeConfirmationOpen = false,
   onOpenChangeConfirmation = () => {},
@@ -577,6 +769,12 @@ export function DomainDetail({
         </section>
         <DomainRecommendation recommendation={detail.recommendation} />
         <MtastsPreview key={detail.domain} state={mtastsPreview} />
+        <MtastsInitialPreparation
+          key={`${detail.domain}-initial`}
+          state={mtastsInitial}
+          busy={busy}
+          onPrepare={onPrepareMtasts}
+        />
         {verification && (
           <p data-domain-verification={verification.status} role="status">
             {verificationCopy[verification.status]} · checked{" "}

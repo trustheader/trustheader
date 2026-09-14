@@ -19,7 +19,7 @@ describe("scheduled export D1 snapshot source", () => {
 
     expect(reads.metrics.maxActive).toBe(5);
     expect(reads.metrics.maxActive).toBeLessThan(6);
-    expect(reads.metrics.calls).toHaveLength(8);
+    expect(reads.metrics.calls).toHaveLength(9);
     expect(new Set(reads.metrics.calls)).toEqual(
       new Set<SnapshotQueryKind>([
         "domains",
@@ -279,6 +279,88 @@ describe("scheduled export D1 snapshot source", () => {
       topSources: [],
       complianceTrend: { direction: "unavailable", domainsCompared: 0 },
     });
+  });
+
+  it("queries distinct adjacent half-open periods and excludes the current end boundary", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    sqlite.exec(`
+      CREATE TABLE report (
+        id INTEGER PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        policy_domain TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        authenticity_effective_disposition TEXT
+      );
+      CREATE TABLE dmarc_row (
+        tenant_id TEXT NOT NULL,
+        report_id INTEGER NOT NULL,
+        count INTEGER NOT NULL,
+        dkim_evaluated TEXT NOT NULL,
+        spf_evaluated TEXT NOT NULL
+      );
+      INSERT INTO report VALUES
+        (1, 'tenant-a', 'mapped.example', '2026-07-31T12:00:00.000Z', 'include'),
+        (2, 'tenant-a', 'mapped.example', '2026-08-01T12:00:00.000Z', 'include'),
+        (3, 'tenant-a', 'mapped.example', '2026-08-02T00:00:00.000Z', 'include');
+      INSERT INTO dmarc_row VALUES
+        ('tenant-a', 1, 15, 'pass', 'fail'),
+        ('tenant-a', 1, 5, 'fail', 'fail'),
+        ('tenant-a', 2, 8, 'pass', 'fail'),
+        ('tenant-a', 2, 2, 'fail', 'fail'),
+        ('tenant-a', 3, 100, 'pass', 'pass');
+    `);
+    const metricBindings: unknown[][] = [];
+    const database: TenantDatabase = {
+      prepare(sql) {
+        let bindings: unknown[] = [];
+        const statement: TenantStatement = {
+          bind(...values) {
+            bindings = values;
+            return this;
+          },
+          async all() {
+            const kind = snapshotQueryKind(sql);
+            if (kind === "metrics") {
+              metricBindings.push(bindings);
+              return {
+                results: sqlite.prepare(sql).all(...sqliteBindings(bindings)) as unknown[],
+              };
+            }
+            return { results: snapshotRows(kind) };
+          },
+          async first() {
+            return null;
+          },
+          async run() {
+            return {};
+          },
+        };
+        return statement;
+      },
+    };
+    const source = createD1ScheduledExportDataSource(database);
+
+    const result = await source.loadSnapshot("tenant-a", { kind: "all-domains" }, period, {
+      key: "2026-07-31T00:00:00.000Z/2026-08-01T00:00:00.000Z",
+      start: "2026-07-31T00:00:00.000Z",
+      end: "2026-08-01T00:00:00.000Z",
+    });
+
+    expect(metricBindings).toEqual([
+      ["tenant-a", period.start, period.end, 1001],
+      ["tenant-a", "2026-07-31T00:00:00.000Z", period.start, 1001],
+    ]);
+    expect(result.totals).toMatchObject({
+      messageCount: 10,
+      alignedMessageCount: 8,
+      reportCount: 1,
+    });
+    expect(result.previousPeriod).toMatchObject({
+      messageCount: 20,
+      alignedPassRate: 0.75,
+      reportCount: 1,
+    });
+    sqlite.close();
   });
 
   it("loads only the latest scoped assessment findings in deterministic order", async () => {

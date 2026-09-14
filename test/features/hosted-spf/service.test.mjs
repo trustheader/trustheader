@@ -149,6 +149,41 @@ describe("D1 hosted SPF service", () => {
     );
   });
 
+  it("projects packed and lookup evidence from the active revision during a pending update", async () => {
+    let current = [];
+    const applyExactValue = vi
+      .fn()
+      .mockImplementationOnce(async ({ proposed }) => {
+        current = [...proposed];
+        return { status: "verified" };
+      })
+      .mockResolvedValueOnce({ status: "unavailable" });
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher: {
+        applyExactValue,
+        readBack: vi.fn(async () => ({ status: "verified", values: current })),
+      },
+    });
+
+    const first = await service.publish(publishInput(FIRST_OPERATION));
+    await expect(
+      service.publish(publishInput(SECOND_OPERATION, ["1.1.1.0/24", "2.2.2.0/24"])),
+    ).rejects.toMatchObject({ code: "unavailable" });
+
+    await expect(service.load("tenant-a", "example.invalid")).resolves.toMatchObject({
+      status: "pending",
+      activeRevisionId: FIRST_OPERATION,
+      sourceCount: 1,
+      packedLength: new TextEncoder().encode(first.txtValue ?? "").byteLength,
+      lookupCountBefore: 0,
+      lookupCountAfter: 1,
+      voidLookupCount: 0,
+      pendingAgeSeconds: expect.any(Number),
+    });
+  });
+
   it("proposes one customer parent include and activates an approved-source update", async () => {
     let current = [];
     const applyExactValue = vi.fn(async ({ proposed }) => {
@@ -281,6 +316,11 @@ describe("D1 hosted SPF service", () => {
       status: "failed",
       failureCode: "read-back-mismatch",
       activeRevisionId: null,
+      lookupCountBefore: null,
+      lookupCountAfter: null,
+      voidLookupCount: null,
+      sourceCount: null,
+      packedLength: null,
     });
     expect(readBack).toHaveBeenCalledOnce();
   });

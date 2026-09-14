@@ -87,6 +87,7 @@ const inputs: readonly AlertEmailInput[] = [
         href: "https://app.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1",
       },
     ],
+    summary: null,
     ...links,
   },
   {
@@ -274,6 +275,7 @@ describe("TrustHeader email templates", () => {
       policyDomain: hostile,
       periodStart: null,
       periodEnd: null,
+      summary: null,
       downloads: [
         {
           label: hostile,
@@ -465,6 +467,125 @@ describe("TrustHeader email templates", () => {
     );
   });
 
+  it("renders the structured periodic summary as escaped HTML and plain text", () => {
+    const event = {
+      tenantId: "default",
+      ruleId: 1,
+      ruleType: "scheduled-export",
+      eventKey: null,
+      policyDomain: "example.invalid",
+      eventType: "scheduled-export",
+      severity: "info" as const,
+      detail: JSON.stringify({
+        schema: "scheduled-export-summary-v1",
+        periodStart: "2026-08-01T09:00:00.000Z",
+        periodEnd: "2026-08-02T09:00:00.000Z",
+        summary: {
+          posture: "Action needed",
+          messageCount: 100,
+          alignedPassRate: 90,
+          reportCount: 4,
+          previousMessageCount: 80,
+          previousAlignedPassRate: 95,
+          previousReportCount: 3,
+          attentionItemCount: 6,
+          attentionItemsOmitted: 5,
+          attentionItems: [
+            {
+              title: '<img src=x onerror="alert(1)">',
+              policyDomain: "example.invalid",
+              detail: "Review <policy> & alignment.",
+            },
+          ],
+        },
+        downloads: [
+          {
+            label: "Formatted summary",
+            filename: "summary.html",
+            href: "https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1",
+          },
+        ],
+      }),
+      delivery: "immediate" as const,
+      channelIds: ["email-primary"],
+      dedupeWindowSeconds: 0,
+    };
+
+    const rendered = renderAlertDispatchEmail(event, links);
+
+    expect(rendered.subject).toContain("periodic summary");
+    expect(rendered.html).toContain("Action needed");
+    expect(rendered.html).toContain("25% higher");
+    expect(rendered.html).toContain("5 percentage points lower");
+    expect(rendered.html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(rendered.html).not.toContain('<img src=x onerror="alert(1)">');
+    expect(rendered.text).toContain("Messages observed: 100");
+    expect(rendered.text).toContain("Aligned pass rate: 90%");
+    expect(rendered.text).toContain("Previous-period reports: 33.3% higher (3 to 4 reports)");
+    expect(rendered.text).toContain("Needs attention:");
+    expect(rendered.text).toContain("5 additional items were omitted");
+    expect(rendered.text).toContain("https://app.example.invalid/");
+  });
+
+  it("does not report zero issues when all positive-count issue details are omitted", () => {
+    const rendered = renderAlertDispatchEmail(
+      scheduledSummaryEvent({
+        posture: "Action needed",
+        messageCount: 4,
+        alignedPassRate: 75,
+        reportCount: 1,
+        previousMessageCount: 4,
+        previousAlignedPassRate: 75,
+        previousReportCount: 1,
+        attentionItemCount: 1,
+        attentionItemsOmitted: 1,
+        attentionItems: [],
+      }),
+      links,
+    );
+
+    expect(rendered.html).toContain("Issue details were omitted");
+    expect(rendered.text).toContain("- Issue details were omitted.");
+    expect(rendered.text).not.toContain("No open issues were recorded");
+  });
+
+  it("rejects nullable required attention counts instead of coercing them", () => {
+    const rendered = renderAlertDispatchEmail(
+      scheduledSummaryEvent({
+        posture: "Action needed",
+        messageCount: 4,
+        alignedPassRate: 75,
+        reportCount: 1,
+        previousMessageCount: 4,
+        previousAlignedPassRate: 75,
+        previousReportCount: 1,
+        attentionItemCount: null,
+        attentionItemsOmitted: null,
+        attentionItems: [],
+      }),
+      links,
+    );
+
+    expect(rendered.text).toContain("Summary: Unavailable");
+    expect(rendered.text).not.toContain("Posture: Action needed");
+  });
+
+  it("rejects blank structured download labels and filenames", () => {
+    const rendered = renderAlertDispatchEmail(
+      scheduledSummaryEvent(null, [
+        {
+          label: "   ",
+          filename: "summary.html",
+          href: "https://app.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1",
+        },
+      ]),
+      links,
+    );
+
+    expect(rendered.text).toContain("Downloads:\n- Unavailable");
+    expect(rendered.text).not.toContain("summary.html");
+  });
+
   it("renders only the persisted no-report quiet-since timestamp and marks it unavailable when absent", () => {
     const event = {
       tenantId: "default",
@@ -545,3 +666,28 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).not.toContain('{"');
   });
 });
+
+function scheduledSummaryEvent(
+  summary: Record<string, unknown> | null,
+  downloads: readonly Record<string, unknown>[] = [],
+) {
+  return {
+    tenantId: "default",
+    ruleId: 1,
+    ruleType: "scheduled-export",
+    eventKey: null,
+    policyDomain: "example.invalid",
+    eventType: "scheduled-export",
+    severity: "info" as const,
+    detail: JSON.stringify({
+      schema: "scheduled-export-summary-v1",
+      periodStart: "2026-08-01T09:00:00.000Z",
+      periodEnd: "2026-08-02T09:00:00.000Z",
+      summary,
+      downloads,
+    }),
+    delivery: "immediate" as const,
+    channelIds: ["email-primary"],
+    dedupeWindowSeconds: 0,
+  };
+}

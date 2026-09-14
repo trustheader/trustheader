@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   calculateDueExportPeriod,
+  previousExportPeriod,
   validateExportCadence,
   validateExportSchedule,
   validateExportScope,
@@ -83,6 +84,25 @@ describe("scheduled export cadence", () => {
       interval: 1,
       dayOfMonth: 15,
       atUtc: "00:00",
+    });
+  });
+
+  it("derives the contiguous previous calendar period across unequal month lengths", () => {
+    const schedule: ExportSchedule = {
+      ...dailySchedule,
+      cadence: { unit: "month", interval: 1, dayOfMonth: 1, atUtc: "09:00" },
+      anchorAt: "2026-01-01T09:00:00.000Z",
+    };
+    expect(
+      previousExportPeriod(schedule, {
+        key: "2026-03-01T09:00:00.000Z/2026-04-01T09:00:00.000Z",
+        start: "2026-03-01T09:00:00.000Z",
+        end: "2026-04-01T09:00:00.000Z",
+      }),
+    ).toEqual({
+      key: "2026-02-01T09:00:00.000Z/2026-03-01T09:00:00.000Z",
+      start: "2026-02-01T09:00:00.000Z",
+      end: "2026-03-01T09:00:00.000Z",
     });
   });
 

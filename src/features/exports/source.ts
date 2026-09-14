@@ -49,13 +49,21 @@ export function createD1ScheduledExportDataSource(
   const rows = createD1ExportRepository(database);
   return {
     ...rows,
-    async loadSnapshot(tenantId, requestedScope, requestedPeriod) {
+    async loadSnapshot(tenantId, requestedScope, requestedPeriod, requestedPreviousPeriod) {
       const tenant = requiredTenant(tenantId);
       const scope = validateExportScope(requestedScope);
       const period = canonicalExportPeriod(requestedPeriod);
+      const previousPeriod =
+        requestedPreviousPeriod === undefined
+          ? equalDurationPreviousPeriod(period)
+          : canonicalExportPeriod(requestedPreviousPeriod);
+      if (previousPeriod.end !== period.start) {
+        throw new Error("scheduled export previous period is not contiguous");
+      }
       const loaders = [
         () => loadDomains(database, tenant, scope),
         () => loadMetrics(database, tenant, scope, period),
+        () => loadMetrics(database, tenant, scope, previousPeriod),
         () => loadAssessments(database, tenant, scope, period),
         () => loadFindings(database, tenant, scope, period),
         () => loadChanges(database, tenant, scope, period),
@@ -66,6 +74,7 @@ export function createD1ScheduledExportDataSource(
       const [
         domains,
         metrics,
+        previousMetrics,
         assessments,
         findings,
         changes,
@@ -75,6 +84,9 @@ export function createD1ScheduledExportDataSource(
       ] = await runBounded(loaders, MAX_CONCURRENT_SNAPSHOT_LOADERS);
       const activeDomains = new Set(domains);
       const scopedMetrics = metrics.filter(({ policyDomain }) => activeDomains.has(policyDomain));
+      const scopedPreviousMetrics = previousMetrics.filter(({ policyDomain }) =>
+        activeDomains.has(policyDomain),
+      );
       const scopedAssessments = assessments.filter(({ domain }) => activeDomains.has(domain));
       const scopedFindings = findings.filter(
         ({ policyDomain }) => policyDomain !== null && activeDomains.has(policyDomain),
@@ -103,6 +115,14 @@ export function createD1ScheduledExportDataSource(
       const alignedMessageCount = observationsAvailable
         ? scopedMetrics.reduce((total, row) => total + row.alignedMessageCount, 0)
         : null;
+      const previousMessageCount =
+        scopedPreviousMetrics.length === 0
+          ? null
+          : scopedPreviousMetrics.reduce((total, row) => total + row.messageCount, 0);
+      const previousAlignedMessageCount =
+        scopedPreviousMetrics.length === 0
+          ? null
+          : scopedPreviousMetrics.reduce((total, row) => total + row.alignedMessageCount, 0);
       return {
         scope,
         period,
@@ -122,12 +142,38 @@ export function createD1ScheduledExportDataSource(
         },
         reportInclusion,
         complianceTrend,
+        previousPeriod: {
+          period: previousPeriod,
+          messageCount: previousMessageCount,
+          alignedPassRate:
+            previousMessageCount === null ||
+            previousAlignedMessageCount === null ||
+            previousMessageCount === 0
+              ? null
+              : previousAlignedMessageCount / previousMessageCount,
+          reportCount:
+            scopedPreviousMetrics.length === 0
+              ? null
+              : scopedPreviousMetrics.reduce((total, row) => total + row.reportCount, 0),
+        },
         topSources,
         domains: domainSnapshots,
         findings: scopedFindings,
         changes: scopedChanges,
       } satisfies ExportSnapshot;
     },
+  };
+}
+
+function equalDurationPreviousPeriod(period: ExportPeriod): ExportPeriod {
+  const canonical = canonicalExportPeriod(period);
+  const start = Date.parse(canonical.start);
+  const end = Date.parse(canonical.end);
+  const previousStart = new Date(start - (end - start)).toISOString();
+  return {
+    key: `${previousStart}/${canonical.start}`,
+    start: previousStart,
+    end: canonical.start,
   };
 }
 

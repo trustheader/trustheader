@@ -425,7 +425,7 @@ export default function AppShell({
                 <DelegationExitRoute pathname={pathname} />
               ) : null}
               {route === "/domains" || route === "/domains/new" || route === "/domains/:domain" ? (
-                <DomainManagement pathname={pathname} />
+                <DomainManagement key={pathname} pathname={pathname} />
               ) : null}
               {route === "/domains/:domain/:section" ? (
                 <DomainSectionRoute pathname={pathname} />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
@@ -8,6 +8,7 @@ import {
   DomainDetailLoadState,
   DomainRecommendation,
   ExternalAuthorizationNotice,
+  MtastsInitialPreparation,
   MtastsPreview,
 } from "./domain-management/detail.jsx";
 import { DomainAddForm, IngestModeDisclosure } from "./domain-management/editor.jsx";
@@ -18,6 +19,7 @@ import {
   copyValueForRecord,
   domainHealthState,
   hasDomainChanges,
+  isMtastsInitialState,
   isMtastsPreview,
   needsManualVerification,
 } from "./domain-management/model.js";
@@ -39,6 +41,8 @@ export {
   ExternalAuthorizationNotice,
   hasDomainChanges,
   IngestModeDisclosure,
+  isMtastsInitialState,
+  MtastsInitialPreparation,
   MtastsPreview,
   needsManualVerification,
 };
@@ -88,6 +92,47 @@ export async function loadDomainDetail(domain, request = defaultFetch) {
   return data.domain;
 }
 const errorMessage = (cause, fallback) => (cause instanceof Error ? cause.message : fallback);
+export async function loadMtastsInitialState(domain, request = defaultFetch) {
+  try {
+    const data = await apiRequest(
+      `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+      {},
+      request,
+    );
+    if (!isMtastsInitialState(data)) {
+      throw new Error("The stored MTA-STS response was invalid.");
+    }
+    return { status: "ready", domain, initial: data, error: "" };
+  } catch (cause) {
+    return {
+      status: "error",
+      domain,
+      initial: null,
+      error: errorMessage(cause, "The stored MTA-STS policy could not load."),
+    };
+  }
+}
+export function mtastsInitialReloadKey(domain) {
+  return domain === null || domain === undefined
+    ? null
+    : `${domain.domain}\u0000${domain.isActive ? "active" : "inactive"}`;
+}
+export function mtastsPreparationNotice(initial) {
+  const creation = initial.created ? "now has a stored" : "already has an existing";
+  const discovery = initial.discovery === "pending" ? "pending" : "published";
+  return `${initial.domain} ${creation} ${initial.policy.mode} policy with ${discovery} discovery state. No DNS record was written; this does not verify HTTPS reachability.`;
+}
+export function isCurrentMtastsPreparation(
+  selectedDomain,
+  requestedDomain,
+  currentGeneration,
+  requestGeneration,
+) {
+  return selectedDomain === requestedDomain && currentGeneration === requestGeneration;
+}
+export function isCurrentMtastsPreparationGeneration(currentGeneration, requestGeneration) {
+  return currentGeneration === requestGeneration;
+}
 export async function loadDomainListState(request = defaultFetch) {
   try {
     return { status: "ready", domains: await loadDomainList(request), error: "" };
@@ -112,6 +157,7 @@ export async function loadDomainDetailState(domain, request = defaultFetch) {
 }
 export default function DomainManagement({ pathname = "/domains" }) {
   const view = domainManagementView(pathname);
+  const { kind: viewKind, domain: viewDomain } = view;
   const [domains, setDomains] = useState(null);
   const [domainListError, setDomainListError] = useState("");
   const [error, setError] = useState("");
@@ -125,8 +171,13 @@ export default function DomainManagement({ pathname = "/domains" }) {
   const [ingestModeHelpOpen, setIngestModeHelpOpen] = useState(false);
   const [changeDraft, setChangeDraft] = useState(null);
   const [mtastsPreview, setMtastsPreview] = useState(null);
+  const [mtastsInitial, setMtastsInitial] = useState(null);
   const [changeConfirmationOpen, setChangeConfirmationOpen] = useState(false);
   const [removeConfirmationOpen, setRemoveConfirmationOpen] = useState(false);
+  const routeDomain = viewKind === "detail" ? viewDomain : null;
+  const selectedDomain = useRef(routeDomain);
+  const mtastsPreparationGeneration = useRef(0);
+  selectedDomain.current = routeDomain;
   const refresh = useCallback(async () => {
     setDomains(null);
     setDomainListError("");
@@ -139,6 +190,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     if (state.status === "error") throw new Error(state.error);
     setDetail(state.detail);
     setChangeDraft(null);
+    setMtastsInitial(null);
     setVerified(
       state.detail.verification === null
         ? null
@@ -157,16 +209,18 @@ export default function DomainManagement({ pathname = "/domains" }) {
     },
     [openDomain],
   );
+  const mtastsInitialReload = mtastsInitialReloadKey(detail);
   useEffect(() => {
-    if (view.kind === "list") void refresh();
-  }, [refresh, view.kind]);
+    if (viewKind === "list") void refresh();
+  }, [refresh, viewKind]);
   useEffect(() => {
-    if (view.kind === "detail") void loadDetail(view.domain);
-  }, [view.kind, view.domain, loadDetail]);
+    if (viewKind === "detail") void loadDetail(viewDomain);
+  }, [viewKind, viewDomain, loadDetail]);
   useEffect(() => {
     const domain = detail?.domain ?? null;
     if (domain === null) {
       setMtastsPreview(null);
+      setMtastsInitial(null);
       return undefined;
     }
     let cancelled = false;
@@ -192,7 +246,20 @@ export default function DomainManagement({ pathname = "/domains" }) {
       cancelled = true;
     };
   }, [detail?.domain]);
+  useEffect(() => {
+    const domain = detail?.domain ?? null;
+    if (domain === null) return undefined;
+    let cancelled = false;
+    setMtastsInitial({ domain, status: "loading" });
+    void loadMtastsInitialState(domain).then((state) => {
+      if (!cancelled) setMtastsInitial(state);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mtastsInitialReload]);
   const run = async (action) => {
+    mtastsPreparationGeneration.current += 1;
     setBusy(true);
     setError("");
     setNotice(null);
@@ -204,6 +271,40 @@ export default function DomainManagement({ pathname = "/domains" }) {
       setBusy(false);
     }
   };
+  const prepareMtasts = (domain) => {
+    const generation = mtastsPreparationGeneration.current + 1;
+    mtastsPreparationGeneration.current = generation;
+    const isCurrent = () =>
+      isCurrentMtastsPreparation(
+        selectedDomain.current,
+        domain,
+        mtastsPreparationGeneration.current,
+        generation,
+      );
+    setBusy(true);
+    setError("");
+    setNotice(null);
+    void apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`, {
+      method: "PUT",
+      body: JSON.stringify({ confirmation: "prepare-testing-policy" }),
+    })
+      .then((data) => {
+        if (!isCurrent()) return;
+        if (!isMtastsInitialState(data)) {
+          throw new Error("The stored MTA-STS response was invalid.");
+        }
+        setMtastsInitial({ domain, status: "ready", initial: data });
+        setNotice({ tone: "success", text: mtastsPreparationNotice(data) });
+      })
+      .catch((cause) => {
+        if (isCurrent()) setError(errorMessage(cause, "The request failed."));
+      })
+      .finally(() => {
+        if (isCurrentMtastsPreparationGeneration(mtastsPreparationGeneration.current, generation)) {
+          setBusy(false);
+        }
+      });
+  };
   const addDomain = (event) => {
     event.preventDefault();
     void run(async () => {
@@ -214,6 +315,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
       setDetail(data.domain);
       setChangeDraft(null);
       setVerified(null);
+      setMtastsInitial(null);
       setDraftDomain("");
       setNotice({
         tone: "success",
@@ -245,6 +347,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
       setDetail(null);
       setChangeDraft(null);
       setVerified(null);
+      setMtastsInitial(null);
       setRemoveConfirmationOpen(false);
       setNotice({ tone: "info", text: data.removal.summary });
       navigateTo("/domains");
@@ -342,22 +445,22 @@ export default function DomainManagement({ pathname = "/domains" }) {
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
         <div>
           <h1 className="text-xl font-medium">
-            {view.kind === "add"
+            {viewKind === "add"
               ? "Add a domain"
-              : view.kind === "detail"
-                ? view.domain
+              : viewKind === "detail"
+                ? viewDomain
                 : "Monitored domains"}
           </h1>
           <p className="text-ink-muted">
-            {view.kind === "add"
+            {viewKind === "add"
               ? "Choose how reports reach the platform."
-              : view.kind === "detail"
+              : viewKind === "detail"
                 ? "Review records, evidence, and domain settings."
                 : "Review domain health, then open a domain when it needs attention."}
           </p>
         </div>
         <div className="flex gap-2">
-          {view.kind === "list" ? (
+          {viewKind === "list" ? (
             <>
               <button
                 className={headerActionClass}
@@ -389,7 +492,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
           {notice.text}
         </p>
       )}
-      {view.kind === "list" ? (
+      {viewKind === "list" ? (
         <DomainList
           domains={domains}
           error={domainListError}
@@ -397,7 +500,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
           onVerify={verifyDomain}
           onRetry={() => void run(refresh)}
         />
-      ) : view.kind === "add" ? (
+      ) : viewKind === "add" ? (
         <DomainAddForm
           busy={busy}
           draftDomain={draftDomain}
@@ -410,7 +513,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
           onHelpDismiss={() => setIngestModeHelpOpen(false)}
         />
       ) : detail === null ? (
-        <DomainDetailLoadState error={detailError} onRetry={() => void loadDetail(view.domain)} />
+        <DomainDetailLoadState error={detailError} onRetry={() => void loadDetail(viewDomain)} />
       ) : (
         <DomainDetail
           detail={detail}
@@ -423,6 +526,8 @@ export default function DomainManagement({ pathname = "/domains" }) {
           onPreviewChange={() => previewDomainChange(detail.domain, editDraft)}
           onApplyChange={() => applyDomainChange(detail.domain, editDraft)}
           mtastsPreview={mtastsPreview?.domain === detail.domain ? mtastsPreview : null}
+          mtastsInitial={mtastsInitial?.domain === detail.domain ? mtastsInitial : null}
+          onPrepareMtasts={() => prepareMtasts(detail.domain)}
           onAcknowledge={acknowledgeDomainChange}
           changeConfirmationOpen={changeConfirmationOpen}
           onOpenChangeConfirmation={() => setChangeConfirmationOpen(true)}

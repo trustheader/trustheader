@@ -51,6 +51,12 @@ export interface HostedSpfView {
   readonly txtValue: string | null;
   readonly parentSpfAfter: string | null;
   readonly lastVerifiedAt: string | null;
+  readonly pendingAgeSeconds: number | null;
+  readonly sourceCount: number | null;
+  readonly packedLength: number | null;
+  readonly lookupCountBefore: number | null;
+  readonly lookupCountAfter: number | null;
+  readonly voidLookupCount: number | null;
 }
 
 export interface HostedSpfService {
@@ -370,6 +376,11 @@ interface HostedSpfViewRow {
   readonly txt_value: string | null;
   readonly parent_spf_after: string | null;
   readonly last_verified_at: string | null;
+  readonly updated_at: string;
+  readonly source_cidrs_json: string | null;
+  readonly graph_lookup_count_before: number | null;
+  readonly graph_lookup_count_after: number | null;
+  readonly graph_void_lookup_count: number | null;
 }
 
 interface ExistingRevisionRow {
@@ -393,7 +404,9 @@ function loadView(database: D1Database, tenantId: string, policyDomain: string) 
     .prepare(
       `SELECT target.policy_domain, target.target_id, target.status, target.failure_code,
               target.active_revision_id, revision.txt_value, revision.parent_spf_after,
-              target.last_verified_at
+              target.last_verified_at, target.updated_at, revision.source_cidrs_json,
+              revision.graph_lookup_count_before, revision.graph_lookup_count_after,
+              revision.graph_void_lookup_count
        FROM hosted_spf_target AS target
        LEFT JOIN hosted_spf_revision AS revision
          ON revision.tenant_id = target.tenant_id
@@ -464,6 +477,16 @@ function viewFromRow(row: HostedSpfViewRow, expectedDomain: string): HostedSpfVi
   if (row.policy_domain !== requiredDomain(expectedDomain)) {
     throw new HostedSpfPublicationError("domain-boundary");
   }
+  const activeProjection =
+    row.active_revision_id === null || row.source_cidrs_json === null || row.txt_value === null
+      ? null
+      : {
+          sourceCount: sourceCountFromJson(row.source_cidrs_json),
+          packedLength: new TextEncoder().encode(row.txt_value).byteLength,
+          lookupCountBefore: nonNegativeIntegerOrNull(row.graph_lookup_count_before),
+          lookupCountAfter: nonNegativeIntegerOrNull(row.graph_lookup_count_after),
+          voidLookupCount: nonNegativeIntegerOrNull(row.graph_void_lookup_count),
+        };
   return {
     policyDomain: row.policy_domain,
     targetName: row.target_id,
@@ -473,7 +496,35 @@ function viewFromRow(row: HostedSpfViewRow, expectedDomain: string): HostedSpfVi
     txtValue: row.txt_value,
     parentSpfAfter: row.parent_spf_after,
     lastVerifiedAt: row.last_verified_at,
+    pendingAgeSeconds: pendingAgeSeconds(row.status, row.updated_at),
+    sourceCount: activeProjection?.sourceCount ?? null,
+    packedLength: activeProjection?.packedLength ?? null,
+    lookupCountBefore: activeProjection?.lookupCountBefore ?? null,
+    lookupCountAfter: activeProjection?.lookupCountAfter ?? null,
+    voidLookupCount: activeProjection?.voidLookupCount ?? null,
   };
+}
+
+function sourceCountFromJson(value: string): number | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
+      ? parsed.length
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function nonNegativeIntegerOrNull(value: number | null): number | null {
+  return value !== null && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function pendingAgeSeconds(status: HostedSpfView["status"], updatedAt: string): number | null {
+  if (status !== "pending") return null;
+  const updatedAtMs = Date.parse(updatedAt);
+  if (!Number.isFinite(updatedAtMs)) return null;
+  return Math.max(0, Math.floor((Date.now() - updatedAtMs) / 1_000));
 }
 
 function changeStatement(

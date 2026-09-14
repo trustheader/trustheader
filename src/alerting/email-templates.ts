@@ -75,6 +75,24 @@ export interface ScheduledExportEmail extends IncidentEmailBase {
   readonly periodEnd: string | null;
   /** Null means the notification did not contain a trustworthy artifact list. */
   readonly downloads: readonly ScheduledExportDownload[] | null;
+  readonly summary: ScheduledExportSummary | null;
+}
+
+export interface ScheduledExportSummary {
+  readonly posture: string;
+  readonly messageCount: number | null;
+  readonly alignedPassRate: number | null;
+  readonly reportCount: number | null;
+  readonly previousMessageCount: number | null;
+  readonly previousAlignedPassRate: number | null;
+  readonly previousReportCount: number | null;
+  readonly attentionItemCount: number;
+  readonly attentionItemsOmitted: number;
+  readonly attentionItems: readonly {
+    readonly title: string;
+    readonly policyDomain: string | null;
+    readonly detail: string | null;
+  }[];
 }
 
 export type DigestDomainState =
@@ -555,6 +573,7 @@ function scheduledExportBody(input: ScheduledExportEmail): EmailBody {
   const periodEnd = valueOrUnavailable(input.periodEnd);
   const period = `[${periodStart}, ${periodEnd})`;
   const downloads = input.downloads;
+  const summary = input.summary;
   const downloadText =
     downloads === null
       ? ["Downloads:", "- Unavailable"]
@@ -568,24 +587,114 @@ function scheduledExportBody(input: ScheduledExportEmail): EmailBody {
             ),
           ];
   return incidentBody(input, {
-    subject: "Your TrustHeader scheduled export is ready",
-    preheader: "A scheduled export is ready to download from TrustHeader.",
-    category: "Scheduled export",
+    subject: "Your TrustHeader scheduled export periodic summary is ready",
+    preheader: "Your scheduled posture and activity summary is ready.",
+    category: "Periodic summary",
     tone: "info",
-    heading: `Scheduled export ready for ${input.policyDomain}`,
+    heading: `Periodic summary for ${input.policyDomain}`,
     introduction:
-      "TrustHeader generated the scheduled export for the period below. The links are available only to an authenticated operator.",
+      "TrustHeader generated this scheduled summary for the half-open period below. Unavailable evidence is not treated as healthy or as a pass.",
     evidenceHtml: `${detailList([
       ["Scope", input.policyDomain],
       ["Period", period],
-    ])}${scheduledDownloadList(downloads)}`,
-    evidenceText: [`Scope: ${input.policyDomain}`, `Period: ${period}`, ...downloadText],
+    ])}${scheduledSummaryHtml(summary, input.surfaceHref)}${scheduledDownloadList(downloads)}`,
+    evidenceText: [
+      `Scope: ${input.policyDomain}`,
+      `Period: ${period}`,
+      ...scheduledSummaryText(summary, input.surfaceHref),
+      ...downloadText,
+    ],
     reassurance:
-      "This notification contains links to generated artifacts; it does not reproduce report contents.",
+      "This summary contains aggregate posture and activity only. Artifact links remain available only to an authenticated operator.",
     actionLabel: "Open scheduled exports",
     subscriptionReason:
       "You're receiving this because this channel is configured for scheduled export delivery.",
   });
+}
+
+function scheduledSummaryHtml(summary: ScheduledExportSummary | null, surfaceHref: string): string {
+  if (summary === null) {
+    return `${sectionLabel("Summary")}${detailList([["Summary", "Unavailable"]])}`;
+  }
+  const { reportCount, previousReportCount } = summary;
+  const attention =
+    summary.attentionItemCount === 0
+      ? detailList([["Needs attention", "No open issues were recorded in the available checks."]])
+      : summary.attentionItems.length === 0
+        ? detailList([
+            [
+              "Needs attention",
+              "Issue details were omitted. Review all items in the protected dashboard.",
+            ],
+          ])
+        : detailList(
+            summary.attentionItems.map((item) => [
+              item.policyDomain === null ? item.title : `${item.title} (${item.policyDomain})`,
+              item.detail ?? "Review this item in the protected dashboard.",
+            ]),
+          );
+  const omitted =
+    summary.attentionItemsOmitted === 0
+      ? ""
+      : `<p style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;">${escape(String(summary.attentionItemsOmitted))} additional ${summary.attentionItemsOmitted === 1 ? "item was" : "items were"} omitted. <a href="${attribute(surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">Review all items in the protected dashboard</a>.</p>`;
+  return `${sectionLabel("Posture and activity")}${statRow([
+    ["Posture", summary.posture],
+    ["Messages", integerOrUnavailable(summary.messageCount)],
+    ["Aligned pass rate", percentage(summary.alignedPassRate)],
+    ["Reports", integerOrUnavailable(reportCount)],
+  ])}${sectionLabel("Previous-period change")}${detailList([
+    ["Volume", comparisonNumber(summary.messageCount, summary.previousMessageCount, "messages")],
+    ["Reports", comparisonNumber(reportCount, previousReportCount, "reports")],
+    [
+      "Aligned pass rate",
+      comparisonPoints(summary.alignedPassRate, summary.previousAlignedPassRate),
+    ],
+  ])}${sectionLabel("Needs attention")}${attention}${omitted}`;
+}
+
+function scheduledSummaryText(
+  summary: ScheduledExportSummary | null,
+  surfaceHref: string,
+): string[] {
+  if (summary === null) return ["Summary: Unavailable"];
+  const { reportCount } = summary;
+  return [
+    `Posture: ${summary.posture}`,
+    `Messages observed: ${integerOrUnavailable(summary.messageCount)}`,
+    `Aligned pass rate: ${percentage(summary.alignedPassRate)}`,
+    `Reports received: ${integerOrUnavailable(reportCount)}`,
+    `Previous-period volume: ${comparisonNumber(summary.messageCount, summary.previousMessageCount, "messages")}`,
+    `Previous-period reports: ${comparisonNumber(reportCount, summary.previousReportCount, "reports")}`,
+    `Previous-period aligned pass rate: ${comparisonPoints(summary.alignedPassRate, summary.previousAlignedPassRate)}`,
+    "Needs attention:",
+    ...(summary.attentionItemCount === 0
+      ? ["- No open issues were recorded in the available checks."]
+      : summary.attentionItems.length === 0
+        ? ["- Issue details were omitted."]
+        : summary.attentionItems.map(
+            (item) =>
+              `- ${item.title}${item.policyDomain === null ? "" : ` (${item.policyDomain})`}${item.detail === null ? "" : `: ${item.detail}`}`,
+          )),
+    ...(summary.attentionItemsOmitted === 0
+      ? []
+      : [
+          `${String(summary.attentionItemsOmitted)} additional ${summary.attentionItemsOmitted === 1 ? "item was" : "items were"} omitted. Review all items: ${textHref(surfaceHref)}`,
+        ]),
+  ];
+}
+
+function comparisonNumber(current: number | null, previous: number | null, noun: string): string {
+  if (current === null || previous === null || previous === 0) return "Unavailable";
+  const delta = Math.round(((current - previous) / previous) * 1_000) / 10;
+  if (delta === 0) return `Unchanged at ${integerOrUnavailable(current)} ${noun}`;
+  return `${String(Math.abs(delta))}% ${delta > 0 ? "higher" : "lower"} (${integerOrUnavailable(previous)} to ${integerOrUnavailable(current)} ${noun})`;
+}
+
+function comparisonPoints(current: number | null, previous: number | null): string {
+  if (current === null || previous === null) return "Unavailable";
+  const delta = Math.round((current - previous) * 10) / 10;
+  if (delta === 0) return `Unchanged at ${percentage(current)}`;
+  return `${String(Math.abs(delta))} percentage points ${delta > 0 ? "higher" : "lower"} (${percentage(previous)} to ${percentage(current)})`;
 }
 
 function digestBody(input: DailyDigestEmail): EmailBody {
@@ -766,40 +875,159 @@ function parsedDetail(value: string | null): Readonly<Record<string, unknown>> {
 
 function scheduledExportDetail(
   value: string | null,
-): Pick<ScheduledExportEmail, "periodStart" | "periodEnd" | "downloads"> {
+): Pick<ScheduledExportEmail, "periodStart" | "periodEnd" | "downloads" | "summary"> {
   if (value === null || value.length > 16_384) {
-    return { periodStart: null, periodEnd: null, downloads: null };
+    return { periodStart: null, periodEnd: null, downloads: null, summary: null };
   }
+  const structured = structuredScheduledExportDetail(value);
+  if (structured !== null) return structured;
   const match = /^Scheduled export for ([\s\S]+?) through ([\s\S]+?)\. ([\s\S]+)$/u.exec(value);
   if (match === null) {
-    return { periodStart: null, periodEnd: null, downloads: null };
+    return { periodStart: null, periodEnd: null, downloads: null, summary: null };
   }
   const periodStart = validTimestamp(match[1]);
   const periodEnd = validTimestamp(match[2]);
   if (periodStart === null || periodEnd === null) {
-    return { periodStart, periodEnd, downloads: null };
+    return { periodStart, periodEnd, downloads: null, summary: null };
   }
   const downloadDescription = match[3];
   if (downloadDescription === undefined) {
-    return { periodStart, periodEnd, downloads: null };
+    return { periodStart, periodEnd, downloads: null, summary: null };
   }
   if (downloadDescription === "No artifacts were generated.") {
-    return { periodStart, periodEnd, downloads: [] };
+    return { periodStart, periodEnd, downloads: [], summary: null };
   }
   if (!downloadDescription.startsWith("Downloads: ")) {
-    return { periodStart, periodEnd, downloads: null };
+    return { periodStart, periodEnd, downloads: null, summary: null };
   }
   const entries = downloadDescription.slice("Downloads: ".length).split(", ");
   if (entries.length === 0 || entries.some((entry) => entry.trim() === "")) {
-    return { periodStart, periodEnd, downloads: null };
+    return { periodStart, periodEnd, downloads: null, summary: null };
   }
   const downloads = entries.map(parseScheduledDownload);
   const validDownloads = downloads.filter(
     (download): download is ScheduledExportDownload => download !== null,
   );
   return validDownloads.length !== downloads.length
-    ? { periodStart, periodEnd, downloads: null }
-    : { periodStart, periodEnd, downloads: validDownloads };
+    ? { periodStart, periodEnd, downloads: null, summary: null }
+    : { periodStart, periodEnd, downloads: validDownloads, summary: null };
+}
+
+function structuredScheduledExportDetail(
+  value: string,
+): Pick<ScheduledExportEmail, "periodStart" | "periodEnd" | "downloads" | "summary"> | null {
+  const detail = parsedDetail(value);
+  if (detail.schema !== "scheduled-export-summary-v1") return null;
+  const periodStart =
+    typeof detail.periodStart === "string" ? validTimestamp(detail.periodStart) : null;
+  const periodEnd = typeof detail.periodEnd === "string" ? validTimestamp(detail.periodEnd) : null;
+  const downloads = scheduledDownloads(detail.downloads);
+  const summary = scheduledSummary(detail.summary);
+  return { periodStart, periodEnd, downloads, summary };
+}
+
+function scheduledDownloads(value: unknown): readonly ScheduledExportDownload[] | null {
+  if (!Array.isArray(value) || value.length > 8) return null;
+  const downloads = value.map((entry) => {
+    if (!isRecord(entry)) return null;
+    const href = typeof entry.href === "string" ? safeHref(entry.href) : null;
+    const label = typeof entry.label === "string" ? entry.label.trim() : "";
+    const filename = typeof entry.filename === "string" ? entry.filename.trim() : "";
+    if (label === "" || filename === "" || href === null) {
+      return null;
+    }
+    return { label, filename, href };
+  });
+  return downloads.some((entry) => entry === null)
+    ? null
+    : (downloads as ScheduledExportDownload[]);
+}
+
+function scheduledSummary(value: unknown): ScheduledExportSummary | null {
+  if (
+    !isRecord(value) ||
+    typeof value.posture !== "string" ||
+    value.posture.length === 0 ||
+    value.posture.length > 64 ||
+    !Array.isArray(value.attentionItems)
+  ) {
+    return null;
+  }
+  const nullableCountKeys = [
+    "messageCount",
+    "reportCount",
+    "previousMessageCount",
+    "previousReportCount",
+  ] as const;
+  if (
+    nullableCountKeys.some((key) => !nullableNonnegativeInteger(value[key])) ||
+    !nonnegativeInteger(value.attentionItemCount) ||
+    !nonnegativeInteger(value.attentionItemsOmitted)
+  ) {
+    return null;
+  }
+  if (
+    !nullablePercentage(value.alignedPassRate) ||
+    !nullablePercentage(value.previousAlignedPassRate)
+  ) {
+    return null;
+  }
+  if (value.attentionItems.length > 5) return null;
+  const attentionItems = value.attentionItems.map((entry) => {
+    if (
+      !isRecord(entry) ||
+      typeof entry.title !== "string" ||
+      entry.title.length === 0 ||
+      entry.title.length > 512 ||
+      (entry.policyDomain !== null && typeof entry.policyDomain !== "string") ||
+      (typeof entry.policyDomain === "string" && entry.policyDomain.length > 253) ||
+      (entry.detail !== null && typeof entry.detail !== "string") ||
+      (typeof entry.detail === "string" && entry.detail.length > 512)
+    ) {
+      return null;
+    }
+    const { policyDomain } = entry;
+    return {
+      title: entry.title,
+      policyDomain: policyDomain as string | null,
+      detail: entry.detail as string | null,
+    };
+  });
+  if (attentionItems.some((entry) => entry === null)) return null;
+  if (
+    value.attentionItemCount !==
+    attentionItems.length + (value.attentionItemsOmitted as number)
+  ) {
+    return null;
+  }
+  const { reportCount, previousReportCount } = value;
+  return {
+    posture: value.posture,
+    messageCount: value.messageCount as number | null,
+    alignedPassRate: value.alignedPassRate as number | null,
+    reportCount: reportCount as number | null,
+    previousMessageCount: value.previousMessageCount as number | null,
+    previousAlignedPassRate: value.previousAlignedPassRate as number | null,
+    previousReportCount: previousReportCount as number | null,
+    attentionItemCount: value.attentionItemCount as number,
+    attentionItemsOmitted: value.attentionItemsOmitted as number,
+    attentionItems: attentionItems as ScheduledExportSummary["attentionItems"],
+  };
+}
+
+function nullableNonnegativeInteger(value: unknown): boolean {
+  return value === null || nonnegativeInteger(value);
+}
+
+function nonnegativeInteger(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function nullablePercentage(value: unknown): boolean {
+  return (
+    value === null ||
+    (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100)
+  );
 }
 
 function parseScheduledDownload(value: string): ScheduledExportDownload | null {

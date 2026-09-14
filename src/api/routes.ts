@@ -108,6 +108,7 @@ export const API_V1_ROUTES = [
   ...wave27InboundSetup.routes,
   ...wave27BimiReporting.routes,
   ...wave27HostedSpf.routes,
+  ...wave57InitialMtaSts.routes,
   ...wave27Relay.routes,
   ...wave27Probe.routes,
   ...wave24Roles.routes,
@@ -201,6 +202,7 @@ export interface ApiHandlerDependencies
   extends Omit<ProductSurfaceDependencies, "reportSurfaces">,
     HostedBimiApiDependencies,
     HostedSpfApiDependencies,
+    wave57InitialMtaSts.MtaStsInitialPreparationApiDependencies,
     wave27BimiReporting.BimiReportingApiDependencies,
     wave27Relay.RelayApiDependencies,
     wave27Probe.ProbeApiDependencies,
@@ -393,6 +395,8 @@ async function dispatchApiV1Request(
   if (bimiReportingResponse !== null) return bimiReportingResponse;
   const hostedSpfResponse = await wave27HostedSpf.handle(request, dependencies);
   if (hostedSpfResponse !== null) return hostedSpfResponse;
+  const initialMtaStsResponse = await wave57InitialMtaSts.handle(request, dependencies);
+  if (initialMtaStsResponse !== null) return initialMtaStsResponse;
   const relayResponse = await wave27Relay.handle(request, dependencies);
   if (relayResponse !== null) return relayResponse;
   const probeResponse = await wave27Probe.handle(request, dependencies);
@@ -1035,6 +1039,7 @@ import * as wave24Incidents from "./modules/incidents";
 import * as wave24Instance from "./modules/instance";
 import * as wave24Lockdown from "./modules/lockdown";
 import * as wave24ManagedRecords from "./modules/managed-records";
+import * as wave57InitialMtaSts from "./modules/mta-sts-initial";
 import * as wave24PendingChanges from "./modules/pending-changes";
 import * as wave27Probe from "./modules/probe";
 import * as wave28ProofDns from "./modules/proof-dns";

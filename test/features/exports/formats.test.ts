@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  periodicSummaryData,
+  renderPeriodicSummaryText,
   renderStakeholderSummary,
   renderTechnicalReport,
 } from "../../../src/features/exports/formats";
@@ -31,6 +33,16 @@ const snapshot: ExportSnapshot = {
     startScore: 86,
     endScore: 72,
     domainsCompared: 1,
+  },
+  previousPeriod: {
+    period: {
+      key: "2026-07-31T00:00:00.000Z/2026-08-01T00:00:00.000Z",
+      start: "2026-07-31T00:00:00.000Z",
+      end: "2026-08-01T00:00:00.000Z",
+    },
+    messageCount: 960,
+    alignedPassRate: 0.95,
+    reportCount: 3,
   },
   topSources: [
     { name: "Example Mail", messageCount: 900, alignedMessageCount: 855 },
@@ -95,6 +107,10 @@ describe("scheduled report formats", () => {
     expect(summary).toContain("Top sending sources");
     expect(summary).toContain("Example Mail");
     expect(summary).toContain("Current posture");
+    expect(summary).toContain("Aligned pass rate");
+    expect(summary).toContain("90%");
+    expect(summary).toContain("25% more messages than the previous period");
+    expect(summary).toContain("5 percentage points lower than the previous period");
     expect(summary).toContain("Notable changes");
     expect(summary).toContain("Open issues");
     expect(summary).toContain("Action needed");
@@ -102,6 +118,76 @@ describe("scheduled report formats", () => {
     expect(summary).not.toMatch(/\s(?:href|src)=/iu);
     expect(summary).not.toContain("Assessment score: 72 (C)");
     expect(summary).not.toContain("Technical DMARC report");
+  });
+
+  it("renders a bounded structured-text email summary with posture, changes, and attention", () => {
+    const summary = renderPeriodicSummaryText(snapshot);
+
+    expect(summary).toContain("Posture: Action needed");
+    expect(summary).toContain("Messages observed: 1200");
+    expect(summary).toContain("Aligned pass rate: 90%");
+    expect(summary).toContain(
+      "Previous period: 25% more messages; 5 percentage points lower pass rate",
+    );
+    expect(summary).toContain("Needs attention:");
+    expect(summary).toContain("DMARC policy is not enforcing");
+  });
+
+  it("prioritises actionable critical findings and discloses omitted attention items", () => {
+    const lowerPriority = Array.from({ length: 5 }, (_, index) => ({
+      policyDomain: `skipped-${String(index)}.example.invalid`,
+      title: `Skipped check ${String(index)}`,
+      status: "skipped" as const,
+      severity: "warn" as const,
+      detail: null,
+    }));
+    const critical = {
+      policyDomain: "critical.example.invalid",
+      title: "Critical policy failure",
+      status: "fail" as const,
+      severity: "critical" as const,
+      detail: "Review immediately.",
+    };
+
+    const summary = periodicSummaryData({
+      ...snapshot,
+      findings: [...lowerPriority, critical],
+    });
+
+    expect(summary.attentionItems).toHaveLength(5);
+    expect(summary.attentionItems[0]).toMatchObject({ title: "Critical policy failure" });
+    expect(summary.attentionItemCount).toBe(6);
+    expect(summary.attentionItemsOmitted).toBe(1);
+  });
+
+  it("escapes hostile summary values in HTML and distinguishes unavailable comparisons", () => {
+    const report = renderStakeholderSummary({
+      ...snapshot,
+      previousPeriod: {
+        period: {
+          key: "2026-07-31T00:00:00.000Z/2026-08-01T00:00:00.000Z",
+          start: "2026-07-31T00:00:00.000Z",
+          end: "2026-08-01T00:00:00.000Z",
+        },
+        messageCount: null,
+        alignedPassRate: null,
+        reportCount: null,
+      },
+      findings: [
+        {
+          policyDomain: "hostile.example.invalid",
+          title: '<img src=x onerror="alert(1)">',
+          status: "fail",
+          severity: "critical",
+          detail: "<&>",
+        },
+      ],
+    });
+
+    expect(report).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(report).not.toContain('<img src=x onerror="alert(1)">');
+    expect(report).toContain("Previous-period comparison unavailable");
+    expect(report).not.toContain("0% lower");
   });
 
   it("does not turn unavailable checks into a healthy stakeholder result", () => {

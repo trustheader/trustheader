@@ -22,6 +22,7 @@ const navigation = [
       { label: "TLS delivery", path: "/tls" },
       { label: "Spoof incidents", path: "/incidents" },
       { label: "Registrations", path: "/registration" },
+      { label: "Inbound analysis", path: "/inbound" },
     ],
   },
   {
@@ -59,8 +60,6 @@ const navigation = [
   },
 ];
 
-const inboundDestination = { label: "Inbound analysis", path: "/inbound" };
-
 for (const theme of themes) {
   test(`Sidebar navigation retains every enabled destination in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -97,17 +96,8 @@ for (const theme of themes) {
 
       const groupList = primaryNavigation.locator(`#${controls}`);
       await expect(groupList).toHaveCount(1);
-      const destinations = [
-        ...group.destinations,
-        ...(group.label === "Monitoring" &&
-        (await groupList
-          .getByRole("link", { name: inboundDestination.label, exact: true })
-          .count()) === 1
-          ? [inboundDestination]
-          : []),
-      ];
-      await expect(groupList.getByRole("link")).toHaveCount(destinations.length);
-      for (const destination of destinations) {
+      await expect(groupList.getByRole("link")).toHaveCount(group.destinations.length);
+      for (const destination of group.destinations) {
         await expectPath(
           groupList.getByRole("link", { name: destination.label, exact: true }),
           destination.path,

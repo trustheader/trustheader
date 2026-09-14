@@ -95,7 +95,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(104);
+      expect(foreignProbes).toHaveLength(106);
       expect(createProbes).toHaveLength(10);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -320,6 +320,22 @@ function foreignAndCollectionProbes(ids) {
       `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-spf`,
       `/api/v1/domains/${ABSENT_DOMAIN}/hosted-spf`,
       400,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    filteredRequest(
+      "GET",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/mta-sts`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/mta-sts`,
+      404,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    pairedJson(
+      "PUT",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/mta-sts`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/mta-sts`,
+      { confirmation: "prepare-testing-policy" },
+      { confirmation: "prepare-testing-policy" },
+      404,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
     get("/api/v1/relay", 200),
@@ -892,6 +908,7 @@ function routePath(path) {
       "/api/v1/domains/:domain/bimi-reporting",
     )
     .replace(/^\/api\/v1\/domains\/[^/]+\/hosted-spf$/u, "/api/v1/domains/:domain/hosted-spf")
+    .replace(/^\/api\/v1\/domains\/[^/]+\/mta-sts$/u, "/api/v1/domains/:domain/mta-sts")
     .replace(/^\/api\/v1\/domains\/[^/]+\/probe$/u, "/api/v1/domains/:domain/probe")
     .replace(
       /^\/api\/v1\/domains\/[^/]+\/hosted-bimi\/logo$/u,

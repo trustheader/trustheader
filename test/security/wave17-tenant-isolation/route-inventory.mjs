@@ -37,6 +37,8 @@ export const routeInventory = [
   route("GET", "/api/v1/domains/:domain/hosted-spf", "hosted-spf", "foreign-detail", [404]),
   route("PUT", "/api/v1/domains/:domain/hosted-spf", "hosted-spf", "foreign-mutation", [404]),
   route("DELETE", "/api/v1/domains/:domain/hosted-spf", "hosted-spf", "foreign-mutation", [404]),
+  route("GET", "/api/v1/domains/:domain/mta-sts", "mta-sts", "foreign-detail", [404]),
+  route("PUT", "/api/v1/domains/:domain/mta-sts", "mta-sts", "foreign-mutation", [404]),
   route("GET", "/api/v1/relay", "relay", "stub-unavailable", [404]),
   route("POST", "/api/v1/relay", "relay", "stub-unavailable", [404]),
   route("GET", "/api/v1/domains/:domain/probe", "probe", "foreign-detail", [404]),

@@ -8,8 +8,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator follows an evidence-derived setup journey for a monitored domain", async ({
   page,
 }) => {
-  // Existing domain navigation performs three product GETs: list, selected detail and MTA-STS
-  // preview. This journey adds exactly one GET and performs no mutation request.
+  // Existing domain navigation performs four product GETs: list, selected detail, MTA-STS preview,
+  // and stored initial-policy state. This journey adds exactly one GET and performs no mutation
+  // request.
   /** @type {string[]} */
   const productRequests = [];
   page.on("request", (request) => {
@@ -90,11 +91,12 @@ test("an operator follows an evidence-derived setup journey for a monitored doma
     }),
   ).toBeVisible();
 
-  await expect.poll(() => productRequests.length).toBe(4);
+  await expect.poll(() => productRequests.length).toBe(5);
   expect(productRequests).toEqual([
     "/api/v1/domains",
     `/api/v1/domains/${encodeURIComponent(domain)}`,
     `/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`,
+    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
     `/api/v1/setup-journey?policyDomain=${encodeURIComponent(domain)}`,
   ]);
 });

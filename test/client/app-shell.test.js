@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -8,6 +10,12 @@ import AppShell, {
   navigation,
   RouteErrorBoundary,
 } from "../../src/client/app-shell.jsx";
+
+const appShellSource = readFileSync(
+  new URL("../../src/client/app-shell.jsx", import.meta.url),
+  "utf8",
+);
+
 import { resolveAppRoute } from "../../src/client/routes.js";
 
 describe("authenticated application shell", () => {
@@ -163,6 +171,14 @@ describe("authenticated application shell", () => {
 
     expect(markup).toContain("Loading this view");
     expect(markup).toContain("The authenticated view is loading.");
+  });
+
+  it("remounts domain management when the selected route changes", () => {
+    const invocation = appShellSource.match(/<DomainManagement[^>]*\/>/u)?.[0];
+
+    expect(invocation).toBeDefined();
+    expect(invocation).toContain("key={pathname}");
+    expect(invocation).toContain("pathname={pathname}");
   });
 
   it("keeps the delegation exit route behind the authenticated shell while its bundle loads", () => {

@@ -48,6 +48,16 @@ const snapshot: ExportSnapshot = {
     endScore: null,
     domainsCompared: 0,
   },
+  previousPeriod: {
+    period: {
+      key: "2026-07-31T09:00:00.000Z/2026-08-01T09:00:00.000Z",
+      start: "2026-07-31T09:00:00.000Z",
+      end: "2026-08-01T09:00:00.000Z",
+    },
+    messageCount: null,
+    alignedPassRate: null,
+    reportCount: null,
+  },
   topSources: [],
   domains: [],
   findings: [],

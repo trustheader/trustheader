@@ -120,9 +120,14 @@ ${
 <div class="metric"><span>Aligned messages</span><strong>${formatInteger(snapshot.totals.alignedMessageCount)}</strong></div>
 <div class="metric"><span>Failed messages</span><strong>${formatInteger(snapshot.totals.failedMessageCount)}</strong></div>
 <div class="metric"><span>Reports received</span><strong>${formatInteger(snapshot.totals.reportCount)}</strong></div>
+<div class="metric"><span>Aligned pass rate</span><strong>${percentageOrNotMeasured(currentAlignedPassRate(snapshot))}</strong></div>
 </div>`
     : '<p class="notice"><strong>Not measured.</strong> No report observations were available for this period; zeros would not be a truthful substitute.</p>'
 }
+</section>
+<section aria-labelledby="comparison-heading">
+<h2 id="comparison-heading">Previous-period change</h2>
+<p>${escapeHtml(previousPeriodSentence(snapshot))}</p>
 </section>
 <section aria-labelledby="inclusion-heading">
 <h2 id="inclusion-heading">Report inclusion</h2>
@@ -199,6 +204,55 @@ ${
 `;
 }
 
+export function renderPeriodicSummaryText(snapshot: ExportSnapshot): string {
+  const { reportCount } = snapshot.totals;
+  const attention = attentionItems(snapshot);
+  const changes = previousPeriodText(snapshot);
+  const lines = [
+    "DMARC periodic summary",
+    `Period: [${snapshot.period.start}, ${snapshot.period.end})`,
+    `Posture: ${stakeholderPosture(snapshot)}`,
+    `Messages observed: ${integerOrUnavailable(snapshot.totals.messageCount)}`,
+    `Aligned pass rate: ${percentageOrNotMeasured(currentAlignedPassRate(snapshot))}`,
+    `Reports received: ${integerOrUnavailable(reportCount)}`,
+    `Previous period: ${changes}`,
+    "Needs attention:",
+    ...(attention.length === 0
+      ? ["- No open issues were recorded in the available checks."]
+      : attention.map(
+          (finding) =>
+            `- ${singleLine(finding.title)}${
+              finding.policyDomain === null ? "" : ` (${singleLine(finding.policyDomain)})`
+            }${finding.detail === null ? "" : `: ${singleLine(finding.detail)}`}`,
+        )),
+    "Unavailable evidence is not treated as healthy or as a pass.",
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+export function periodicSummaryData(snapshot: ExportSnapshot) {
+  const { reportCount } = snapshot.totals;
+  const { reportCount: previousReportCount } = snapshot.previousPeriod;
+  const selectedAttention = attentionItems(snapshot);
+  const attentionItemCount = attentionCandidates(snapshot).length;
+  return {
+    posture: stakeholderPosture(snapshot),
+    messageCount: snapshot.totals.messageCount,
+    alignedPassRate: percentageValue(currentAlignedPassRate(snapshot)),
+    reportCount,
+    previousMessageCount: snapshot.previousPeriod.messageCount,
+    previousAlignedPassRate: percentageValue(snapshot.previousPeriod.alignedPassRate),
+    previousReportCount,
+    attentionItemCount,
+    attentionItemsOmitted: attentionItemCount - selectedAttention.length,
+    attentionItems: selectedAttention.map(({ title, policyDomain, detail }) => ({
+      title: singleLine(title),
+      policyDomain: policyDomain === null ? null : singleLine(policyDomain),
+      detail: detail === null ? null : singleLine(detail),
+    })),
+  };
+}
+
 function complianceTrendLabel(snapshot: ExportSnapshot): string {
   const trend = snapshot.complianceTrend;
   if (
@@ -224,6 +278,93 @@ function complianceTrendLabel(snapshot: ExportSnapshot): string {
 function sourceAlignmentLabel(aligned: number, total: number): string {
   if (total === 0) return "alignment not measured";
   return `${String(Math.round((aligned / total) * 10_000) / 100)}% aligned`;
+}
+
+function currentAlignedPassRate(snapshot: ExportSnapshot): number | null {
+  const messages = snapshot.totals.messageCount;
+  const aligned = snapshot.totals.alignedMessageCount;
+  if (messages === null || aligned === null || messages === 0) return null;
+  return aligned / messages;
+}
+
+function percentageValue(value: number | null): number | null {
+  return value === null ? null : Math.round(value * 10_000) / 100;
+}
+
+function percentageOrNotMeasured(value: number | null): string {
+  const percentage = percentageValue(value);
+  return percentage === null ? "Not measured" : `${String(percentage)}%`;
+}
+
+function previousPeriodSentence(snapshot: ExportSnapshot): string {
+  const previous = snapshot.previousPeriod;
+  const currentRate = currentAlignedPassRate(snapshot);
+  if (
+    snapshot.totals.messageCount === null ||
+    previous.messageCount === null ||
+    previous.messageCount === 0 ||
+    currentRate === null ||
+    previous.alignedPassRate === null
+  ) {
+    return "Previous-period comparison unavailable because one or both periods were not measured.";
+  }
+  return `${messageDelta(snapshot.totals.messageCount, previous.messageCount)} than the previous period; ${passRateDelta(currentRate, previous.alignedPassRate)} than the previous period.`;
+}
+
+function previousPeriodText(snapshot: ExportSnapshot): string {
+  const previous = snapshot.previousPeriod;
+  const currentRate = currentAlignedPassRate(snapshot);
+  if (
+    snapshot.totals.messageCount === null ||
+    previous.messageCount === null ||
+    previous.messageCount === 0 ||
+    currentRate === null ||
+    previous.alignedPassRate === null
+  ) {
+    return "comparison unavailable because one or both periods were not measured";
+  }
+  return `${messageDelta(snapshot.totals.messageCount, previous.messageCount)}; ${passRateDelta(currentRate, previous.alignedPassRate)} pass rate`;
+}
+
+function messageDelta(current: number, previous: number): string {
+  const delta = Math.round(((current - previous) / previous) * 1_000) / 10;
+  if (delta === 0) return "unchanged message volume";
+  return `${String(Math.abs(delta))}% ${delta > 0 ? "more messages" : "fewer messages"}`;
+}
+
+function passRateDelta(current: number, previous: number): string {
+  const delta = Math.round((current - previous) * 1_000) / 10;
+  if (delta === 0) return "unchanged pass rate";
+  return `${String(Math.abs(delta))} percentage points ${delta > 0 ? "higher" : "lower"}`;
+}
+
+function attentionItems(snapshot: ExportSnapshot) {
+  return attentionCandidates(snapshot)
+    .toSorted((left, right) => {
+      const status = attentionStatusRank(left.status) - attentionStatusRank(right.status);
+      if (status !== 0) return status;
+      return attentionSeverityRank(left.severity) - attentionSeverityRank(right.severity);
+    })
+    .slice(0, 5);
+}
+
+function attentionCandidates(snapshot: ExportSnapshot) {
+  return snapshot.findings.filter(({ status }) => status !== "pass" && status !== "info");
+}
+
+function attentionStatusRank(status: ExportSnapshot["findings"][number]["status"]): number {
+  if (status === "fail" || status === "error" || status === "warn") return 0;
+  return 1;
+}
+
+function attentionSeverityRank(severity: ExportSnapshot["findings"][number]["severity"]): number {
+  if (severity === "critical") return 0;
+  if (severity === "warn") return 1;
+  return 2;
+}
+
+function singleLine(value: string): string {
+  return value.replaceAll(/\s+/gu, " ").trim().slice(0, 512);
 }
 
 function formatInteger(value: number | null): string {

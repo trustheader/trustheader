@@ -519,6 +519,47 @@
         "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
       }
     },
+    "/api/v1/domains/{domain}/mta-sts": {
+      "get": {
+        "operationId": "getInitialMtaStsPolicy",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      },
+      "put": {
+        "operationId": "prepareInitialMtaStsPolicy",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["confirmation"],
+                "properties": {
+                  "confirmation": { "const": "prepare-testing-policy" }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": { "default": { "$ref": "#/components/responses/ApiError" } }
+      }
+    },
     "/api/v1/relay": {
       "get": {
         "operationId": "getRelay",

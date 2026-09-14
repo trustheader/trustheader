@@ -97,6 +97,10 @@ import {
   type UsageCache,
 } from "../features/usage/repository";
 import { isSourceAvailabilityPath, sourceAvailabilityResponse } from "../legal/source-availability";
+import {
+  createMtaStsInitialPreparationService,
+  MtaStsInitialMxUnavailableError,
+} from "../mta-sts/initial-preparation";
 import { createD1MtaStsPolicyRepository } from "../mta-sts/repository";
 import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
 import {
@@ -436,6 +440,7 @@ export async function handleAppRequest(
     );
     const alertRepository = createAlertRepository(createD1AlertDatabase(env.DB as D1Database));
     const domains = createD1MonitoredDomainStore(env.DB);
+    const mtaStsRepository = createD1MtaStsPolicyRepository(env.DB as D1Database);
     const snapshots = createD1DomainSnapshotStore(env.DB as D1Database);
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
@@ -497,6 +502,14 @@ export async function handleAppRequest(
             allowInsecureLoopback: env.ALLOW_INSECURE_LOCAL_RESOLVER === "true",
             ...(env.DNS_RESOLVER_FETCH === undefined ? {} : { fetch: env.DNS_RESOLVER_FETCH }),
           };
+    const initialMtaSts = createMtaStsInitialPreparationService({
+      repository: mtaStsRepository,
+      domains,
+      createResolver: () => {
+        if (resolverEndpoints === null) throw new MtaStsInitialMxUnavailableError();
+        return createResolver(resolverEndpoints);
+      },
+    });
     const response = await routeApiV1Request(request, {
       accessEnvironment,
       accessVerification: verification,
@@ -684,6 +697,7 @@ export async function handleAppRequest(
             createVerificationResolver: (): ReturnType<typeof createResolver> =>
               createResolver(resolverEndpoints),
           }),
+      initialMtaSts,
       ...(coordinator === undefined ? {} : { coordinator }),
     });
     response.headers.set("x-correlation-id", context.correlationId);

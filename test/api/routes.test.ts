@@ -150,6 +150,8 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/domains/:domain/hosted-spf" },
       { method: "PUT", path: "/api/v1/domains/:domain/hosted-spf" },
       { method: "DELETE", path: "/api/v1/domains/:domain/hosted-spf" },
+      { method: "GET", path: "/api/v1/domains/:domain/mta-sts" },
+      { method: "PUT", path: "/api/v1/domains/:domain/mta-sts" },
       { method: "GET", path: "/api/v1/relay" },
       { method: "POST", path: "/api/v1/relay" },
       { method: "GET", path: "/api/v1/domains/:domain/probe" },

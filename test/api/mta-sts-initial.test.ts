@@ -1,0 +1,246 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { handle } from "../../src/api/modules/mta-sts-initial";
+import type { ApiHandlerDependencies } from "../../src/api/routes";
+import type {
+  MtaStsInitialPolicyView,
+  MtaStsInitialPreparationService,
+} from "../../src/mta-sts/initial-preparation";
+import {
+  MtaStsInitialConsistencyError,
+  MtaStsInitialDomainNotFoundError,
+  MtaStsInitialInactiveDomainError,
+  MtaStsInitialMxUnavailableError,
+  MtaStsInitialMxValidationError,
+} from "../../src/mta-sts/initial-preparation";
+import { attachAccessAuthorization } from "../../src/security/roles";
+
+const accessEnvironment = {
+  ACCESS_TEAM_DOMAIN: `https://team.${["cloudflareaccess", "com"].join(".")}`,
+  ACCESS_POLICY_AUD: "a".repeat(32),
+};
+
+describe("initial MTA-STS preparation API", () => {
+  it.each(["admin", "operator"] as const)("allows a resolved %s to prepare", async (role) => {
+    const service = preparationService();
+    const response = await handle(request("PUT", { confirmation: "prepare-testing-policy" }), {
+      ...dependencies(role),
+      initialMtaSts: service,
+    });
+
+    expect(response?.status).toBe(200);
+    expect(service.prepare).toHaveBeenCalledWith("tenant-a", "example.invalid");
+    await expect(response?.json()).resolves.toMatchObject({
+      data: { state: "prepared", created: true, policy: { id: "0123456789abcdef" } },
+    });
+  });
+
+  it.each(["viewer", "unresolved", "claimed-admin"] as const)(
+    "rejects %s without consulting preparation",
+    async (role) => {
+      const service = preparationService();
+      const response = await handle(request("PUT", { confirmation: "prepare-testing-policy" }), {
+        ...dependencies(role),
+        initialMtaSts: service,
+      });
+
+      expect(response?.status).toBe(403);
+      expect(service.prepare).not.toHaveBeenCalled();
+    },
+  );
+
+  it("allows authenticated GET and reports an absent policy without requiring mutation authority", async () => {
+    const service = preparationService({
+      load: vi.fn(() => Promise.resolve({ state: "absent" as const, domain: "example.invalid" })),
+    });
+    const response = await handle(request("GET"), {
+      ...dependencies("unresolved"),
+      initialMtaSts: service,
+    });
+
+    expect(response?.status).toBe(200);
+    expect(service.load).toHaveBeenCalledWith("tenant-a", "example.invalid");
+    await expect(response?.json()).resolves.toMatchObject({ data: { state: "absent" } });
+  });
+
+  it("accepts only the bounded confirmation object", async () => {
+    const service = preparationService();
+    for (const body of [
+      undefined,
+      {},
+      { confirmation: "prepare-testing-policy", mode: "enforce" },
+      { confirmation: "publish-policy" },
+      { confirmation: "prepare-testing-policy", confirmationAgain: true },
+      [],
+    ]) {
+      const response = await handle(request("PUT", body), {
+        ...dependencies("operator"),
+        initialMtaSts: service,
+      });
+      expect(response?.status).toBe(400);
+    }
+    const duplicate = await handle(
+      new Request(url(), {
+        method: "PUT",
+        headers: {
+          ...headers(),
+          "content-type": "application/json",
+        },
+        body: '{"confirmation":"prepare-testing-policy","confirmation":"prepare-testing-policy"}',
+      }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+    expect(duplicate?.status).toBe(400);
+    expect(service.prepare).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized, misframed, and invalid UTF-8 confirmation bodies", async () => {
+    const service = preparationService();
+    const oversized = `{"confirmation":"prepare-testing-policy"}${" ".repeat(500)}`;
+    const oversizedResponse = await handle(
+      new Request(url(), {
+        method: "PUT",
+        headers: {
+          ...headers(),
+          "content-type": "application/json",
+          "content-length": String(new TextEncoder().encode(oversized).byteLength),
+        },
+        body: oversized,
+      }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+    expect(oversizedResponse?.status).toBe(400);
+
+    const validBody = JSON.stringify({ confirmation: "prepare-testing-policy" });
+    const misframedResponse = await handle(
+      new Request(url(), {
+        method: "PUT",
+        headers: {
+          ...headers(),
+          "content-type": "application/json",
+          "content-length": "1",
+        },
+        body: validBody,
+      }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+    expect(misframedResponse?.status).toBe(400);
+
+    const encoded = new Uint8Array([...new TextEncoder().encode(validBody), 0xff]);
+    const invalidUtf8Response = await handle(
+      new Request(url(), {
+        method: "PUT",
+        headers: {
+          ...headers(),
+          "content-type": "application/json",
+          "content-length": String(encoded.byteLength),
+        },
+        body: encoded,
+      }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+    expect(invalidUtf8Response?.status).toBe(400);
+    expect(service.prepare).not.toHaveBeenCalled();
+  });
+
+  it("rejects query strings before consulting the service", async () => {
+    const service = preparationService();
+    const query = await handle(new Request(url() + "?extra=true", { headers: headers() }), {
+      ...dependencies("operator"),
+      initialMtaSts: service,
+    });
+    expect(query?.status).toBe(400);
+    expect(service.load).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [new MtaStsInitialDomainNotFoundError(), 404],
+    [new MtaStsInitialInactiveDomainError(), 409],
+    [new MtaStsInitialConsistencyError(), 409],
+    [new MtaStsInitialMxValidationError(), 422],
+    [new MtaStsInitialMxUnavailableError(), 503],
+  ] as const)("maps %s to its safe API status", async (error, status) => {
+    const service = preparationService({ prepare: vi.fn(() => Promise.reject(error)) });
+    const response = await handle(request("PUT", { confirmation: "prepare-testing-policy" }), {
+      ...dependencies("operator"),
+      initialMtaSts: service,
+    });
+
+    expect(response?.status).toBe(status);
+  });
+});
+
+function preparationService(
+  overrides: Partial<{
+    load: MtaStsInitialPreparationService["load"];
+    prepare: MtaStsInitialPreparationService["prepare"];
+  }> = {},
+): MtaStsInitialPreparationService {
+  const view: MtaStsInitialPolicyView = {
+    state: "prepared",
+    domain: "example.invalid",
+    discovery: "pending",
+    policy: {
+      id: "0123456789abcdef",
+      mode: "testing",
+      mx: ["mx.example.invalid"],
+      maxAge: 86400,
+      body: "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
+      createdAt: "2026-09-14T12:00:00.000Z",
+      publishedAt: null,
+    },
+  };
+  return {
+    load: overrides.load ?? vi.fn(() => Promise.resolve(view)),
+    prepare: overrides.prepare ?? vi.fn(() => Promise.resolve({ view, created: true })),
+  };
+}
+
+function dependencies(role: "admin" | "operator" | "viewer" | "unresolved" | "claimed-admin") {
+  const identityKey = `${role}@example.invalid`;
+  return {
+    accessEnvironment,
+    accessVerification: {
+      verifyToken: vi.fn(() => {
+        if (role === "unresolved" || role === "claimed-admin") {
+          return Promise.resolve({ email: identityKey, role: "admin" });
+        }
+        return Promise.resolve(
+          attachAccessAuthorization(
+            { email: identityKey },
+            {
+              identityKey,
+              role,
+              source: "identity-role",
+              bootstrapOpen: false,
+            },
+          ),
+        );
+      }),
+    },
+    tenantId: "tenant-a",
+    reports: {},
+  } as unknown as ApiHandlerDependencies;
+}
+
+function request(method: "GET" | "PUT", body?: unknown): Request {
+  const serialized = body === undefined ? undefined : JSON.stringify(body);
+  return new Request(url(), {
+    method,
+    headers: {
+      ...headers(),
+      ...(serialized === undefined
+        ? {}
+        : { "content-type": "application/json", "content-length": String(serialized.length) }),
+    },
+    ...(serialized === undefined ? {} : { body: serialized }),
+  });
+}
+
+function headers(): HeadersInit {
+  return { "cf-access-jwt-assertion": "verified-by-test-double" };
+}
+
+function url(): string {
+  return "https://dashboard.example.invalid/api/v1/domains/example.invalid/mta-sts";
+}

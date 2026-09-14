@@ -5,7 +5,12 @@ import {
   type ReportExportRow,
   type SourceExportRow,
 } from "../../api/export";
-import { calculateDueExportPeriod, canonicalExportPeriod, validateExportSchedule } from "./cadence";
+import {
+  calculateDueExportPeriod,
+  canonicalExportPeriod,
+  previousExportPeriod,
+  validateExportSchedule,
+} from "./cadence";
 import { renderStakeholderSummary, renderTechnicalReport } from "./formats";
 import { createCsvBundleStream, createJsonBundleStream } from "./streaming";
 import type {
@@ -14,6 +19,7 @@ import type {
   ExportPeriod,
   ExportSchedule,
   ExportScope,
+  ExportSnapshot,
   GeneratedExportArtifact,
   GeneratedExportPlan,
   RunDueExportsOptions,
@@ -89,6 +95,7 @@ export async function runDueExportSchedules(
     claimed += 1;
 
     let stored: StoredExportArtifact[];
+    let snapshot: ExportSnapshot;
     try {
       const plan = await createGeneratedExportPlan({
         schedule,
@@ -96,6 +103,7 @@ export async function runDueExportSchedules(
         source: options.source,
         createdAt: now.toISOString(),
       });
+      snapshot = plan.snapshot;
       stored = [];
       for (const artifact of plan.artifacts) {
         stored.push(
@@ -142,6 +150,7 @@ export async function runDueExportSchedules(
         schedule,
         due.period,
         stored,
+        snapshot,
         now.toISOString(),
       );
       if (deliveryFailure !== null) {
@@ -169,6 +178,7 @@ async function deliverCompletedExport(
   schedule: ExportSchedule,
   period: ExportPeriod,
   artifacts: readonly StoredExportArtifact[],
+  snapshot: ExportSnapshot,
   attemptedAt: string,
 ): Promise<string | null> {
   const channelId = schedule.emailChannelId;
@@ -179,6 +189,7 @@ async function deliverCompletedExport(
     schedule,
     period,
     artifacts,
+    snapshot,
   );
   const notificationId = scheduledExportNotificationId(schedule.scheduleId, period.key);
   const attempt = {
@@ -273,6 +284,7 @@ async function deliverScheduledExport(
   schedule: ExportSchedule,
   period: ExportPeriod,
   artifacts: readonly StoredExportArtifact[],
+  snapshot: ExportSnapshot,
 ): Promise<{
   readonly outcome: "delivered" | "retryable-failure" | "permanent-failure";
   readonly statusCode: number | null;
@@ -286,7 +298,7 @@ async function deliverScheduledExport(
     };
   }
   try {
-    return await delivery.deliver(tenantId, schedule, period, artifacts);
+    return await delivery.deliver(tenantId, schedule, period, artifacts, snapshot);
   } catch {
     return {
       outcome: "retryable-failure",
@@ -306,7 +318,12 @@ export async function createGeneratedExportPlan(options: {
   const period = canonicalExportPeriod(options.period);
   if (schedule.tenantId.trim() === "") throw new Error("export schedule tenant ID is invalid");
 
-  const snapshot = await options.source.loadSnapshot(schedule.tenantId, schedule.scope, period);
+  const snapshot = await options.source.loadSnapshot(
+    schedule.tenantId,
+    schedule.scope,
+    period,
+    previousExportPeriod(schedule, period),
+  );
   if (snapshot.period.key !== period.key) {
     throw new Error("scheduled export snapshot period does not match claim");
   }
@@ -317,6 +334,7 @@ export async function createGeneratedExportPlan(options: {
     scheduleId: schedule.scheduleId,
     tenantId: schedule.tenantId,
     period,
+    snapshot,
     artifacts: [
       staticArtifact(
         schedule,

@@ -7,6 +7,7 @@ import {
 import type {
   ExportPeriod,
   ExportSchedule,
+  ExportSnapshot,
   StoredExportArtifact,
 } from "../../../src/features/exports/types";
 
@@ -24,21 +25,43 @@ describe("scheduled export delivery", () => {
       downloadBasePath: "https://dashboard.example.invalid/api/v1/scheduled-exports",
     });
 
-    await delivery.deliver("tenant-a", schedule(), period(), [
-      artifact({ kind: "technical", filename: "technical.md" }),
-      artifact({
-        kind: "stakeholder",
-        filename: "summary.html",
-        artifactId: "summary-1",
-      }),
-    ]);
+    await delivery.deliver(
+      "tenant-a",
+      schedule(),
+      period(),
+      [
+        artifact({ kind: "technical", filename: "technical.md" }),
+        artifact({
+          kind: "stakeholder",
+          filename: "summary.html",
+          artifactId: "summary-1",
+        }),
+      ],
+      snapshot(),
+    );
 
     const detail = deliver.mock.calls[0]?.[1].detail ?? "";
-    expect(detail).toContain("Formatted summary: summary.html");
-    expect(detail.indexOf("summary.html")).toBeLessThan(detail.indexOf("technical.md"));
-    expect(detail).toContain(
-      "https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1",
-    );
+    const structured = JSON.parse(detail);
+    expect(structured).toMatchObject({
+      schema: "scheduled-export-summary-v1",
+      periodStart: period().start,
+      periodEnd: period().end,
+      summary: {
+        posture: "Action needed",
+        messageCount: 100,
+        alignedPassRate: 90,
+        previousMessageCount: 80,
+        previousAlignedPassRate: 95,
+      },
+    });
+    expect(structured.summary.attentionItems).toEqual([
+      { title: "Review DMARC policy", policyDomain: "example.invalid", detail: "Policy is none." },
+    ]);
+    expect(structured.downloads[0]).toMatchObject({
+      label: "Formatted summary",
+      filename: "summary.html",
+      href: "https://dashboard.example.invalid/api/v1/scheduled-exports/schedule-1/artifacts/summary-1",
+    });
   });
 });
 
@@ -52,6 +75,64 @@ function schedule(): ExportSchedule {
     enabled: true,
     lastCompletedPeriodEnd: null,
     emailChannelId: "email-primary",
+  };
+}
+
+function snapshot(): ExportSnapshot {
+  return {
+    scope: { kind: "all-domains" },
+    period: period(),
+    generatedAt: "2026-08-02T09:01:00.000Z",
+    totals: {
+      messageCount: 100,
+      alignedMessageCount: 90,
+      failedMessageCount: 10,
+      reportCount: 4,
+      domainsTotal: 1,
+      domainsChecked: 1,
+    },
+    reportInclusion: { defaultIncludedReportCount: 4, operatorIncludedReportCount: 0 },
+    complianceTrend: {
+      direction: "declined",
+      startScore: 90,
+      endScore: 80,
+      domainsCompared: 1,
+    },
+    previousPeriod: {
+      period: {
+        key: "2026-07-31T09:00:00.000Z/2026-08-01T09:00:00.000Z",
+        start: "2026-07-31T09:00:00.000Z",
+        end: "2026-08-01T09:00:00.000Z",
+      },
+      messageCount: 80,
+      alignedPassRate: 0.95,
+      reportCount: 3,
+    },
+    topSources: [],
+    domains: [
+      {
+        policyDomain: "example.invalid",
+        posture: "action-needed",
+        messageCount: 100,
+        alignedPassRate: 0.9,
+        reportCount: 4,
+        assessmentScore: 80,
+        assessmentGrade: "B",
+        criticalFindings: 1,
+        warningFindings: 0,
+        detail: null,
+      },
+    ],
+    findings: [
+      {
+        policyDomain: "example.invalid",
+        title: "Review DMARC policy",
+        status: "fail",
+        severity: "critical",
+        detail: "Policy is none.",
+      },
+    ],
+    changes: [],
   };
 }
 

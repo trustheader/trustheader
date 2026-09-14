@@ -22,7 +22,8 @@ for (const [theme, viewportName, viewport] of appearances) {
     await configureAppearance(page, theme, viewport);
     await installInboundReadRoutes(page);
 
-    await page.goto("/inbound", { waitUntil: "domcontentloaded" });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await clickInboundNavigation(page);
     const dashboard = page.locator('[data-screen="inbound-correspondents"]');
     await expect(dashboard).toHaveAttribute("data-v2-dashboard", "inbound");
     await expect(dashboard.locator("[data-inbound-summary]")).toHaveCount(1);
@@ -61,6 +62,24 @@ for (const [theme, viewportName, viewport] of appearances) {
       "Inbound signals list",
     );
   });
+}
+
+/** @param {import("@playwright/test").Page} page */
+async function clickInboundNavigation(page) {
+  const navigationTrigger = page.getByRole("button", { name: "Open navigation" });
+  if (await navigationTrigger.isVisible()) await navigationTrigger.click();
+
+  const sidebar = page.getByRole("complementary", { name: "Application navigation" });
+  await expect(sidebar).toBeVisible();
+  const primaryNavigation = sidebar.getByRole("navigation", { name: "Primary navigation" });
+  const inboundLink = primaryNavigation.getByRole("link", {
+    name: "Inbound analysis",
+    exact: true,
+  });
+  await expect(inboundLink).toBeVisible();
+  await expect(inboundLink).toHaveAttribute("href", "/inbound");
+  await inboundLink.click();
+  await expect(page).toHaveURL((url) => url.pathname === "/inbound");
 }
 
 /**

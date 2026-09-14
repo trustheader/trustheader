@@ -3,6 +3,7 @@ import type {
   AlertNotificationIdentity,
 } from "../../alerting/channels";
 import type { AlertDispatchRequest } from "../../alerting/engine";
+import { periodicSummaryData } from "./formats";
 import type {
   ExportPeriod,
   ExportSchedule,
@@ -31,7 +32,7 @@ export function createScheduledExportDelivery(options: {
 }): ScheduledExportDelivery {
   const downloadBasePath = normalizeDownloadBasePath(options.downloadBasePath);
   return {
-    async deliver(tenantId, schedule, period, artifacts) {
+    async deliver(tenantId, schedule, period, artifacts, snapshot) {
       const channelId = schedule.emailChannelId;
       if (channelId === null) {
         return {
@@ -49,7 +50,7 @@ export function createScheduledExportDelivery(options: {
         policyDomain: schedule.scope.kind === "policy-domain" ? schedule.scope.policyDomain : null,
         eventType: "scheduled-export",
         severity: "info",
-        detail: deliveryDetail(schedule, period, artifacts, downloadBasePath),
+        detail: deliveryDetail(schedule, period, artifacts, snapshot, downloadBasePath),
         delivery: "immediate",
         channelIds: [channelId],
         dedupeWindowSeconds: 0,
@@ -67,6 +68,7 @@ function deliveryDetail(
   schedule: ExportSchedule,
   period: ExportPeriod,
   artifacts: readonly StoredExportArtifact[],
+  snapshot: Parameters<typeof periodicSummaryData>[0],
   downloadBasePath: string,
 ): string {
   const orderedArtifacts = [...artifacts].sort((left, right) => {
@@ -75,16 +77,23 @@ function deliveryDetail(
     if (right.kind === "stakeholder") return 1;
     return 0;
   });
-  const links = orderedArtifacts.map((artifact) => {
+  const downloads = orderedArtifacts.map((artifact) => {
     const schedulePart = encodeURIComponent(schedule.scheduleId);
     const artifactPart = encodeURIComponent(artifact.artifactId);
     const label = artifact.kind === "stakeholder" ? "Formatted summary" : artifact.filename;
-    return `${label}: ${artifact.filename}: ${downloadBasePath}/${schedulePart}/artifacts/${artifactPart}`;
+    return {
+      label,
+      filename: artifact.filename,
+      href: `${downloadBasePath}/${schedulePart}/artifacts/${artifactPart}`,
+    };
   });
-  return [
-    `Scheduled export for ${period.start} through ${period.end}.`,
-    links.length === 0 ? "No artifacts were generated." : `Downloads: ${links.join(", ")}`,
-  ].join(" ");
+  return JSON.stringify({
+    schema: "scheduled-export-summary-v1",
+    periodStart: period.start,
+    periodEnd: period.end,
+    summary: periodicSummaryData(snapshot),
+    downloads,
+  });
 }
 
 function normalizeDownloadBasePath(value: string | undefined): string {

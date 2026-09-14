@@ -109,3 +109,36 @@ export function isMtastsPreview(preview) {
     typeof preview.body === "string"
   );
 }
+
+const mtastsModes = new Set(["none", "testing", "enforce"]);
+
+export function isMtastsInitialState(value) {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    typeof value.domain !== "string" ||
+    !["absent", "inactive", "prepared"].includes(value.state)
+  )
+    return false;
+  if (value.state !== "prepared") return value.policy === undefined;
+  const policy = value.policy;
+  return (
+    (value.discovery === "pending" || value.discovery === "published") &&
+    policy !== null &&
+    typeof policy === "object" &&
+    !Array.isArray(policy) &&
+    typeof policy.id === "string" &&
+    /^[A-Za-z0-9]{1,32}$/u.test(policy.id) &&
+    mtastsModes.has(policy.mode) &&
+    Array.isArray(policy.mx) &&
+    (policy.mode === "none" ? policy.mx.length === 0 : policy.mx.length > 0) &&
+    policy.mx.every((record) => typeof record === "string") &&
+    Number.isSafeInteger(policy.maxAge) &&
+    policy.maxAge >= 0 &&
+    typeof policy.body === "string" &&
+    policy.body.length > 0 &&
+    typeof policy.createdAt === "string" &&
+    (policy.publishedAt === null || typeof policy.publishedAt === "string")
+  );
+}

@@ -105,6 +105,14 @@ export interface ExportSourceSummary {
   readonly alignedMessageCount: number;
 }
 
+export interface ExportPreviousPeriodSummary {
+  readonly period: ExportPeriod;
+  readonly messageCount: number | null;
+  /** A fraction from 0 through 1, or null when no conclusion is possible. */
+  readonly alignedPassRate: number | null;
+  readonly reportCount: number | null;
+}
+
 export interface ExportSnapshot {
   readonly scope: ExportScope;
   readonly period: ExportPeriod;
@@ -112,6 +120,7 @@ export interface ExportSnapshot {
   readonly totals: ExportTotals;
   readonly reportInclusion: ExportReportInclusion;
   readonly complianceTrend: ExportComplianceTrend;
+  readonly previousPeriod: ExportPreviousPeriodSummary;
   readonly topSources: readonly ExportSourceSummary[];
   readonly domains: readonly ExportDomainSnapshot[];
   readonly findings: readonly ExportFindingSummary[];
@@ -125,7 +134,12 @@ export interface ExportSnapshot {
  * query implementation.
  */
 export interface ScheduledExportDataSource extends Pick<ExportRepository, "streamExportRows"> {
-  loadSnapshot(tenantId: string, scope: ExportScope, period: ExportPeriod): Promise<ExportSnapshot>;
+  loadSnapshot(
+    tenantId: string,
+    scope: ExportScope,
+    period: ExportPeriod,
+    previousPeriod?: ExportPeriod,
+  ): Promise<ExportSnapshot>;
 }
 
 export interface ExportDataStreams {
@@ -260,6 +274,7 @@ export interface GeneratedExportPlan {
   readonly scheduleId: string;
   readonly tenantId: string;
   readonly period: ExportPeriod;
+  readonly snapshot: ExportSnapshot;
   readonly artifacts: readonly GeneratedExportArtifact[];
 }
 
@@ -278,6 +293,7 @@ export interface ScheduledExportDelivery {
     schedule: ExportSchedule,
     period: ExportPeriod,
     artifacts: readonly StoredExportArtifact[],
+    snapshot: ExportSnapshot,
   ): Promise<ExportDeliveryResult>;
 }
 

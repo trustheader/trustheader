@@ -23,8 +23,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator moves from a compact domain list to separate detail and add views", async ({
   page,
 }) => {
-  // This workflow adds exactly three product API GETs: the domain list, the selected domain detail,
-  // and its MTA-STS preview. The add view makes no API request until the operator submits it.
+  // This workflow adds exactly four product API GETs: the domain list, selected domain detail,
+  // MTA-STS preview, and stored initial-policy state. The add view makes no API request until the
+  // operator submits it.
   /** @type {string[]} */
   const productRequests = [];
   page.on("request", (request) => {
@@ -78,10 +79,11 @@ test("an operator moves from a compact domain list to separate detail and add vi
   await expect(screen.locator('[data-v2-list="domains"]')).toHaveCount(0);
   await expect(screen.locator('[data-v2-detail="domains"]')).toHaveCount(0);
 
-  await expect.poll(() => productRequests.length).toBe(3);
+  await expect.poll(() => productRequests.length).toBe(4);
   expect(productRequests[0]).toBe("/api/v1/domains");
   expect(productRequests[1]).toBe(`/api/v1/domains/${encodeURIComponent(domain)}`);
   expect(productRequests[2]).toBe(
     `/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`,
   );
+  expect(productRequests[3]).toBe(`/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`);
 });
