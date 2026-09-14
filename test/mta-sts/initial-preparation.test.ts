@@ -324,6 +324,40 @@ describe("initial MTA-STS preparation service", () => {
     ).resolves.toMatchObject({ confirmed: true });
   });
 
+  it("accepts SP and HTAB around the first field delimiter", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        resolverFor([
+          {
+            name: `_mta-sts.${domain}.`,
+            type: 16,
+            TTL: 300,
+            data: `"v=STSv1 \t; \tid=${current.document.policyId}"`,
+          },
+        ]),
+    });
+
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId),
+    ).resolves.toMatchObject({ confirmed: true });
+  });
+
   it.each([
     ["newline field whitespace", (id: string) => `"v=STSv1;\nid=${id}"`],
     ["control extension value", (id: string) => `"v=STSv1; id=${id}; future=\u0000"`],

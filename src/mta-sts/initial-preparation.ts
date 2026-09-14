@@ -341,7 +341,7 @@ async function lookupLinkedDiscoveryRecords(
           if (decoded === null) throw new MtaStsInitialDiscoveryUnavailableError();
           return decoded;
         })
-        .filter((record) => record.startsWith("v=STSv1;"));
+        .filter((record) => /^v=STSv1[\t ]*;/u.test(record));
     }
     if (cnames.length === 0) return [];
     if (cnames.length !== 1) throw new MtaStsInitialDiscoveryUnavailableError();
@@ -371,7 +371,7 @@ function normalizeDiscoveryName(value: string): string | null {
 
 function parseDiscoveryPolicyId(record: string): string | null {
   const fields = record.split(";");
-  if (fields[0] !== "v=STSv1") return null;
+  if ((fields[0] ?? "").replace(/[\t ]+$/u, "") !== "v=STSv1") return null;
   let policyId: string | null = null;
   for (let index = 1; index < fields.length; index += 1) {
     const field = (fields[index] ?? "").replace(/^[\t ]+|[\t ]+$/gu, "");
