@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createMtaStsInitialPreparationService,
   MtaStsInitialConsistencyError,
+  MtaStsInitialDiscoveryMismatchError,
   MtaStsInitialDomainNotFoundError,
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
@@ -162,6 +163,159 @@ describe("initial MTA-STS preparation service", () => {
       policy: { id: current.document.policyId, publishedAt: "2026-09-14T12:30:00.000Z" },
     });
     expect(repository.confirmInitialPublished).toHaveBeenCalledOnce();
+  });
+
+  it("ignores non-MTA-STS TXT records before applying discovery cardinality", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const resolver = resolverFor([
+      {
+        name: `_mta-sts.${domain}.`,
+        type: 16,
+        TTL: 300,
+        data: '"unrelated=value"',
+      },
+      {
+        name: `_mta-sts.${domain}.`,
+        type: 16,
+        TTL: 300,
+        data: `"v=STSv1; id=${current.document.policyId}"`,
+      },
+    ]);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolver,
+    });
+
+    const result = await service.confirmPublished(tenantId, domain, current.document.policyId);
+
+    expect(result.confirmed).toBe(true);
+    expect(repository.confirmInitialPublished).toHaveBeenCalledOnce();
+  });
+
+  it("treats an authoritative NXDOMAIN discovery response as absent", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        ({
+          query: vi.fn(() =>
+            Promise.resolve({
+              transport: "json",
+              resolver: "primary",
+              message: { Status: 3 },
+            }),
+          ),
+        }) as unknown as Resolver,
+    });
+
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId),
+    ).rejects.toBeInstanceOf(MtaStsInitialDiscoveryMismatchError);
+    expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "truncated answer",
+      response: {
+        transport: "json" as const,
+        resolver: "primary" as const,
+        message: {
+          Status: 0,
+          TC: true,
+          Answer: [
+            {
+              name: `_mta-sts.${domain}.`,
+              type: 16,
+              TTL: 300,
+              data: '"v=STSv1; id=0123456789abcdef"',
+            },
+          ],
+        },
+      },
+    },
+    {
+      name: "unrelated answer owner",
+      response: {
+        transport: "json" as const,
+        resolver: "primary" as const,
+        message: {
+          Status: 0,
+          Answer: [
+            {
+              name: "unrelated.example.invalid.",
+              type: 16,
+              TTL: 300,
+              data: '"v=STSv1; id=0123456789abcdef"',
+            },
+          ],
+        },
+      },
+    },
+  ])("rejects $name without confirming storage", async ({ response }) => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const responseWithCurrentId = {
+      ...response,
+      message: {
+        ...response.message,
+        Answer: response.message.Answer.map((record) => ({
+          ...record,
+          data: `"v=STSv1; id=${current.document.policyId}"`,
+        })),
+      },
+    };
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        ({ query: vi.fn(() => Promise.resolve(responseWithCurrentId)) }) as unknown as Resolver,
+    });
+
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId),
+    ).rejects.toThrow();
+    expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
   });
 
   it("derives a sorted complete MX set and creates one testing policy", async () => {

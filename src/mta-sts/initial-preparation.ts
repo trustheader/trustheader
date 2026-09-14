@@ -1,5 +1,5 @@
 import { parseMxRecord } from "../assessment/checks/mx/dns";
-import { lookupTxt } from "../assessment/checks/dmarc/dns";
+import { decodeTxtPresentation } from "../assessment/checks/txt";
 import type { MonitoredDomainStore } from "../data/domains";
 import { normalizeMonitoredDomain } from "../domains/records";
 import type { DohJsonRecord, Resolver } from "../shared/resolver";
@@ -272,14 +272,10 @@ export function createMtaStsInitialPreparationService(
         throw new MtaStsInitialRefreshConflictError();
       }
 
-      let records: readonly string[];
-      try {
-        records = (
-          await lookupTxt(options.createResolver(), `_mta-sts.${normalizedDomain}`)
-        ).records.filter((record) => record.startsWith("v=STSv1;"));
-      } catch {
-        throw new MtaStsInitialDiscoveryUnavailableError();
-      }
+      const records = await lookupLinkedDiscoveryRecords(
+        options.createResolver(),
+        normalizedDomain,
+      );
       if (records.length !== 1 || parseDiscoveryPolicyId(records[0] ?? "") !== expectedPolicyId) {
         throw new MtaStsInitialDiscoveryMismatchError();
       }
@@ -305,6 +301,71 @@ export function createMtaStsInitialPreparationService(
       return { view: viewFromCurrent(normalizedDomain, after), confirmed: true };
     },
   };
+}
+
+async function lookupLinkedDiscoveryRecords(
+  resolver: Resolver,
+  domain: string,
+): Promise<readonly string[]> {
+  let response;
+  try {
+    response = await resolver.query(`_mta-sts.${domain}`, "TXT", { transport: "json" });
+  } catch {
+    throw new MtaStsInitialDiscoveryUnavailableError();
+  }
+  if (response.transport !== "json" || response.message.TC === true) {
+    throw new MtaStsInitialDiscoveryUnavailableError();
+  }
+  if (response.message.Status === 3) return [];
+  if (response.message.Status !== 0) throw new MtaStsInitialDiscoveryUnavailableError();
+  const answers = response.message.Answer;
+  if (!Array.isArray(answers)) return [];
+  if (answers.some((answer) => !isDnsRecord(answer))) {
+    throw new MtaStsInitialDiscoveryUnavailableError();
+  }
+
+  let owner = `_mta-sts.${domain}`;
+  const visited = new Set<string>();
+  for (let depth = 0; depth <= 8; depth += 1) {
+    if (visited.has(owner)) throw new MtaStsInitialDiscoveryUnavailableError();
+    visited.add(owner);
+    const owned = answers.filter((answer) => normalizeDiscoveryName(answer.name) === owner);
+    const txt = owned.filter((answer) => answer.type === 16);
+    const cnames = owned.filter((answer) => answer.type === 5);
+    if (txt.length > 0) {
+      if (cnames.length > 0) throw new MtaStsInitialDiscoveryUnavailableError();
+      return txt
+        .map((answer) => {
+          const decoded = decodeTxtPresentation(answer.data, { allowUnquoted: true });
+          if (decoded === null) throw new MtaStsInitialDiscoveryUnavailableError();
+          return decoded;
+        })
+        .filter((record) => record.startsWith("v=STSv1;"));
+    }
+    if (cnames.length === 0) return [];
+    if (cnames.length !== 1) throw new MtaStsInitialDiscoveryUnavailableError();
+    const target = normalizeDiscoveryName(cnames[0]?.data ?? "");
+    if (target === null) throw new MtaStsInitialDiscoveryUnavailableError();
+    owner = target;
+  }
+  throw new MtaStsInitialDiscoveryUnavailableError();
+}
+
+function normalizeDiscoveryName(value: string): string | null {
+  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
+  if (normalized === "" || normalized.length > 253) return null;
+  const labels = normalized.split(".");
+  if (
+    labels.some(
+      (label) =>
+        label.length === 0 ||
+        label.length > 63 ||
+        !/^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/u.test(label),
+    )
+  ) {
+    return null;
+  }
+  return normalized;
 }
 
 function parseDiscoveryPolicyId(record: string): string | null {
