@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.27.2](https://github.com/m7kni/dmarc-reporties/compare/v0.27.1...v0.27.2) (2026-09-14)
+
+
+### Documentation
+
+* close Wave 57 delivery tasks ([77a255e](https://github.com/m7kni/dmarc-reporties/commit/77a255e5fa7a19ae1b59226953829787bbd6f580))
+
+
+### Miscellaneous
+
+* refresh Wave 57 tracker identifier baseline ([6ad736e](https://github.com/m7kni/dmarc-reporties/commit/6ad736e38edbff5a847ad5c740efb3e8b8368939))
+
 ## [0.27.1](https://github.com/m7kni/dmarc-reporties/compare/v0.27.0...v0.27.1) (2026-09-14)
 
 
