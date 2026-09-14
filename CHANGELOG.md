@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.26.0](https://github.com/m7kni/dmarc-reporties/compare/v0.25.1...v0.26.0) (2026-09-14)
+
+
+### Features
+
+* retire inbound receiving compatibility ([640ce10](https://github.com/m7kni/dmarc-reporties/commit/640ce10f209f352d89be2caeb326321a508ec455))
+
+
+### Bug Fixes
+
+* **ci:** match inbound setup response ([13a2aa4](https://github.com/m7kni/dmarc-reporties/commit/13a2aa441a1c25a7d077531612a12bf1c41cf2af))
+* **ci:** remove completed wave 55 probe surface ([d4f398c](https://github.com/m7kni/dmarc-reporties/commit/d4f398c5a395eae92906ecab7806c853d926c2b7))
+* **ci:** retain partial live evidence ([49a9319](https://github.com/m7kni/dmarc-reporties/commit/49a9319a792e75af3afd34b734ed98a816f90ca9))
+* **policy:** avoid identifier method false positive ([4f7435e](https://github.com/m7kni/dmarc-reporties/commit/4f7435ebc72441937109caf1954d26afc7dabc29))
+* **policy:** resolve zones without method syntax ([cbbb88b](https://github.com/m7kni/dmarc-reporties/commit/cbbb88b0c5ac49bab8814c0f2c7b1a0f208e9934))
+
+
+### Documentation
+
+* adopt canonical routing and bounded root rescue ([482acd8](https://github.com/m7kni/dmarc-reporties/commit/482acd837ba4ff244446b2374ca51f8067a11427))
+* align recovery contracts and compaction evidence ([9239482](https://github.com/m7kni/dmarc-reporties/commit/9239482ae606741681546e811a1c3fd8f8e09f32))
+* **backlog:** reconcile Wave 54 outcomes ([f3c409b](https://github.com/m7kni/dmarc-reporties/commit/f3c409b2f49eddf69eec85d134e578835b9e5128))
+* **backlog:** record Wave 55 owner decisions and Wave 54 re-grade ([ec8e6e1](https://github.com/m7kni/dmarc-reporties/commit/ec8e6e128e848b1afb48ad6352e8540922442fe9))
+* **backlog:** record wave 55 review corrections ([7490067](https://github.com/m7kni/dmarc-reporties/commit/7490067032542d143dc4deccdd8db248ba5ede33))
+* **backlog:** record wave 55 reviewer corrections ([659e79e](https://github.com/m7kni/dmarc-reporties/commit/659e79e68079b7c32247bcf625000d69d8c9902a))
+* collapse the 0083 horizon with observed queue state ([fa3f395](https://github.com/m7kni/dmarc-reporties/commit/fa3f395334bb179fec9338f4db46747abba7ef52))
+* park the custom-hostname group and authorise 0353 staging ([5be8d23](https://github.com/m7kni/dmarc-reporties/commit/5be8d23eae9a2b567ed119f4f57bb1f64ed94221))
+* record wave 55 live evidence ([af2d5a3](https://github.com/m7kni/dmarc-reporties/commit/af2d5a397f8913ca67fac6f2def8db5959f7b75e))
+* record Wave 56 route and design outcomes ([b698eea](https://github.com/m7kni/dmarc-reporties/commit/b698eea3134fc4c7560e93fd39117a7c00ad4c9d))
+* sync root async question policy ([05f2e26](https://github.com/m7kni/dmarc-reporties/commit/05f2e26690f1f31ed2ba7fac9876d0cc8c61bdd8))
+* sync same-session fan-out recovery contract ([70baf30](https://github.com/m7kni/dmarc-reporties/commit/70baf30171b1d8f92d212a4c84e323b54cb2e0eb))
+
+
+### Build & CI
+
+* add direct email routing reach probe ([0231942](https://github.com/m7kni/dmarc-reporties/commit/023194269acf7c9539f85c9653447465ccea9c6c))
+* add wave 55 live evidence snapshot ([4151c7e](https://github.com/m7kni/dmarc-reporties/commit/4151c7e584ade9daaf2c1dbd521a3a9929daf6ca))
+
+
+### Miscellaneous
+
+* **policy:** record wave 55 evidence history ([bee6778](https://github.com/m7kni/dmarc-reporties/commit/bee6778a958b1fd018faf3dbe27cc085b68ba2ea))
+* **policy:** refresh identifier history baseline ([dae2705](https://github.com/m7kni/dmarc-reporties/commit/dae2705504eafc795e126eb6af6a3941482e7a55))
+* remove graft code graph wiring ([1f291df](https://github.com/m7kni/dmarc-reporties/commit/1f291df9d32b243db8395cf230a185a28aed0384))
+* **reviews:** mute eslint here instead of org-wide ([2a2968c](https://github.com/m7kni/dmarc-reporties/commit/2a2968c7a7be8772f455070c7186000583895e42))
+* **reviews:** mute oxc here instead of org-wide ([d699a73](https://github.com/m7kni/dmarc-reporties/commit/d699a731a9e1e1abd0f898a6ff6f64aa0c95a48e))
+
 ## [0.25.1](https://github.com/m7kni/dmarc-reporties/compare/v0.25.0...v0.25.1) (2026-09-10)
 
 
