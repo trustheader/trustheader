@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.27.0](https://github.com/m7kni/dmarc-reporties/compare/v0.26.0...v0.27.0) (2026-09-14)
+
+
+### Features
+
+* complete Wave 57 console and MTA preparation ([3e93ee2](https://github.com/m7kni/dmarc-reporties/commit/3e93ee27a6cd7393406c4578239d7aae65c5cacb))
+
+
+### Documentation
+
+* sync cost-aware fan-out routing and prompt guidance ([5cc6c09](https://github.com/m7kni/dmarc-reporties/commit/5cc6c09b12cf27f67dbc302060c02b680df62526))
+* sync fixed Astra low orchestration and rescue routing ([75405f8](https://github.com/m7kni/dmarc-reporties/commit/75405f84ee2121ce7d35a0eb1897e2e17bf7f397))
+
+
+### Miscellaneous
+
+* refresh public identifier baseline ([39c4d22](https://github.com/m7kni/dmarc-reporties/commit/39c4d2238e08c4c83e2e5a04b8de9759944545e2))
+
 ## [0.26.0](https://github.com/m7kni/dmarc-reporties/compare/v0.25.1...v0.26.0) (2026-09-14)
 
 
