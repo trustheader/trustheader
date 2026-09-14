@@ -1,4 +1,5 @@
 import { parseMxRecord } from "../assessment/checks/mx/dns";
+import { lookupTxt } from "../assessment/checks/dmarc/dns";
 import type { MonitoredDomainStore } from "../data/domains";
 import { normalizeMonitoredDomain } from "../domains/records";
 import type { DohJsonRecord, Resolver } from "../shared/resolver";
@@ -28,6 +29,10 @@ export interface MtaStsInitialPreparationRepository {
     expected: Extract<MtaStsInitialRepositoryState, { readonly status: "present" }>,
     replacement: MtaStsPolicyVersion,
   ): Promise<"refreshed" | "conflict">;
+  confirmInitialPublished(
+    expected: Extract<MtaStsInitialRepositoryState, { readonly status: "present" }>,
+    publishedAt: string,
+  ): Promise<"confirmed" | "conflict">;
 }
 
 export interface MtaStsInitialPolicyView {
@@ -55,6 +60,11 @@ export interface MtaStsInitialRefreshResult {
   readonly refreshed: boolean;
 }
 
+export interface MtaStsInitialConfirmationResult {
+  readonly view: MtaStsInitialPolicyView;
+  readonly confirmed: boolean;
+}
+
 export interface MtaStsInitialPreparationService {
   load(tenantId: string, domain: string): Promise<MtaStsInitialPolicyView>;
   prepare(tenantId: string, domain: string): Promise<MtaStsInitialPreparationResult>;
@@ -64,6 +74,11 @@ export interface MtaStsInitialPreparationService {
     expectedPolicyId: string,
     maxAge: number,
   ): Promise<MtaStsInitialRefreshResult>;
+  confirmPublished(
+    tenantId: string,
+    domain: string,
+    expectedPolicyId: string,
+  ): Promise<MtaStsInitialConfirmationResult>;
 }
 
 export interface MtaStsInitialPreparationServiceOptions {
@@ -98,6 +113,20 @@ export class MtaStsInitialRefreshConflictError extends Error {
   constructor() {
     super("MTA-STS policy refresh conflicted with current state");
     this.name = "MtaStsInitialRefreshConflictError";
+  }
+}
+
+export class MtaStsInitialDiscoveryMismatchError extends Error {
+  constructor() {
+    super("MTA-STS discovery does not carry the expected policy id");
+    this.name = "MtaStsInitialDiscoveryMismatchError";
+  }
+}
+
+export class MtaStsInitialDiscoveryUnavailableError extends Error {
+  constructor() {
+    super("MTA-STS discovery is temporarily unavailable");
+    this.name = "MtaStsInitialDiscoveryUnavailableError";
   }
 }
 
@@ -221,7 +250,85 @@ export function createMtaStsInitialPreparationService(
       }
       return { view: viewFromCurrent(normalizedDomain, after), refreshed: true };
     },
+
+    async confirmPublished(tenantId, domain, expectedPolicyId) {
+      const normalizedDomain = normalizeRequestedDomain(domain);
+      const monitored = await findOwnedDomain(options.domains, tenantId, normalizedDomain);
+      if (monitored.is_active !== 1) throw new MtaStsInitialInactiveDomainError();
+      const current = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
+      if (
+        current.status !== "present" ||
+        current.version.document.mode !== "testing" ||
+        current.publicationMarker.startsWith("removing:") ||
+        current.version.document.policyId !== expectedPolicyId ||
+        (await policyIdFromBody(current.version.document.body)) !== expectedPolicyId
+      ) {
+        throw new MtaStsInitialRefreshConflictError();
+      }
+      if (current.discovery === "published") {
+        return { view: viewFromCurrent(normalizedDomain, current), confirmed: false };
+      }
+      if (current.publicationMarker !== `pending:${expectedPolicyId}`) {
+        throw new MtaStsInitialRefreshConflictError();
+      }
+
+      let records: readonly string[];
+      try {
+        records = (
+          await lookupTxt(options.createResolver(), `_mta-sts.${normalizedDomain}`)
+        ).records.filter((record) => record.startsWith("v=STSv1;"));
+      } catch {
+        throw new MtaStsInitialDiscoveryUnavailableError();
+      }
+      if (records.length !== 1 || parseDiscoveryPolicyId(records[0] ?? "") !== expectedPolicyId) {
+        throw new MtaStsInitialDiscoveryMismatchError();
+      }
+
+      const confirmedAt = now();
+      if (Number.isNaN(confirmedAt.getTime())) throw new MtaStsInitialConsistencyError();
+      const publishedAt = confirmedAt.toISOString();
+      if (
+        (await options.repository.confirmInitialPublished(current, publishedAt)) !== "confirmed"
+      ) {
+        throw new MtaStsInitialRefreshConflictError();
+      }
+      const after = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
+      if (
+        after.status !== "present" ||
+        after.discovery !== "published" ||
+        after.publicationMarker !== publishedAt ||
+        after.version.publishedAt !== publishedAt ||
+        after.version.document.policyId !== expectedPolicyId
+      ) {
+        throw new MtaStsInitialConsistencyError();
+      }
+      return { view: viewFromCurrent(normalizedDomain, after), confirmed: true };
+    },
   };
+}
+
+function parseDiscoveryPolicyId(record: string): string | null {
+  const fields = record.split(";");
+  if (fields[0] !== "v=STSv1") return null;
+  let policyId: string | null = null;
+  for (let index = 1; index < fields.length; index += 1) {
+    const field = fields[index]?.trim() ?? "";
+    if (field === "" && index === fields.length - 1) continue;
+    const separator = field.indexOf("=");
+    if (
+      separator <= 0 ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/u.test(field.slice(0, separator)) ||
+      !/^[^=;\s]+$/u.test(field.slice(separator + 1))
+    ) {
+      return null;
+    }
+    if (field.slice(0, separator) !== "id") continue;
+    if (policyId !== null) return null;
+    const value = field.slice(separator + 1);
+    if (!/^[A-Za-z0-9]{1,32}$/u.test(value)) return null;
+    policyId = value;
+  }
+  return policyId;
 }
 
 async function findOwnedDomain(

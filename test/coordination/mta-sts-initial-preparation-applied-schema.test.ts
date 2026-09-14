@@ -42,14 +42,15 @@ describe("initial MTA-STS preparation against the applied schema", () => {
     const prepared = await service.prepare(tenantId, refreshDomain);
     const oldId = prepared.view.policy?.id;
     if (oldId === undefined) throw new Error("prepared policy id missing");
+    const confirmation = createMtaStsInitialPreparationService({
+      repository: createD1MtaStsPolicyRepository(database),
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverForTxt(refreshDomain, oldId),
+      now: () => new Date("2026-09-14T12:30:00.000Z"),
+    });
     await expect(
-      createD1MtaStsPolicyRepository(database).markPublished(
-        tenantId,
-        refreshDomain,
-        oldId,
-        "2026-09-14T12:30:00.000Z",
-      ),
-    ).resolves.toBe(true);
+      confirmation.confirmPublished(tenantId, refreshDomain, oldId),
+    ).resolves.toMatchObject({ confirmed: true, view: { discovery: "published" } });
 
     const refreshed = await service.refresh(tenantId, refreshDomain, oldId, 86_401);
 
@@ -86,14 +87,13 @@ describe("initial MTA-STS preparation against the applied schema", () => {
     const prepared = await service.prepare(tenantId, refreshDomain);
     const firstId = prepared.view.policy?.id;
     if (firstId === undefined) throw new Error("prepared policy id missing");
-    await expect(
-      createD1MtaStsPolicyRepository(database).markPublished(
-        tenantId,
-        refreshDomain,
-        firstId,
-        "2026-09-14T12:30:00.000Z",
-      ),
-    ).resolves.toBe(true);
+    const confirmation = createMtaStsInitialPreparationService({
+      repository: createD1MtaStsPolicyRepository(database),
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverForTxt(refreshDomain, firstId),
+      now: () => new Date("2026-09-14T12:30:00.000Z"),
+    });
+    await confirmation.confirmPublished(tenantId, refreshDomain, firstId);
 
     const contenders = await Promise.allSettled([
       service.refresh(tenantId, refreshDomain, firstId, 86_401),
@@ -104,6 +104,14 @@ describe("initial MTA-STS preparation against the applied schema", () => {
     const current = await service.load(tenantId, refreshDomain);
     const secondId = current.policy?.id;
     if (secondId === undefined) throw new Error("refreshed policy id missing");
+
+    const secondConfirmation = createMtaStsInitialPreparationService({
+      repository: createD1MtaStsPolicyRepository(database),
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverForTxt(refreshDomain, secondId),
+      now: () => new Date("2026-09-14T13:30:00.000Z"),
+    });
+    await secondConfirmation.confirmPublished(tenantId, refreshDomain, secondId);
 
     await expect(service.refresh(tenantId, refreshDomain, secondId, 86_400)).rejects.toThrow(
       /conflict/u,
@@ -447,6 +455,28 @@ function resolverFor(recordDomain: string, host: string) {
         message: {
           Status: 0,
           Answer: [{ name: `${recordDomain}.`, type: 15, TTL: 300, data: `10 ${host}.` }],
+        },
+      }),
+    ),
+  };
+}
+
+function resolverForTxt(recordDomain: string, policyId: string) {
+  return {
+    query: vi.fn(() =>
+      Promise.resolve({
+        transport: "json" as const,
+        resolver: "primary" as const,
+        message: {
+          Status: 0,
+          Answer: [
+            {
+              name: `_mta-sts.${recordDomain}.`,
+              type: 16,
+              TTL: 300,
+              data: `"v=STSv1; id=${policyId}"`,
+            },
+          ],
         },
       }),
     ),

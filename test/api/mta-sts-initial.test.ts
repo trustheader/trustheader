@@ -90,6 +90,30 @@ describe("initial MTA-STS preparation API", () => {
     expect(service.refresh).not.toHaveBeenCalled();
   });
 
+  it.each(["admin", "operator"] as const)(
+    "allows a resolved %s to confirm live discovery publication",
+    async (role) => {
+      const service = preparationService();
+      const response = await handle(
+        request("PUT", {
+          confirmation: "confirm-testing-policy",
+          expectedPolicyId: "0123456789abcdef",
+        }),
+        { ...dependencies(role), initialMtaSts: service },
+      );
+
+      expect(response?.status).toBe(200);
+      expect(service.confirmPublished).toHaveBeenCalledWith(
+        "tenant-a",
+        "example.invalid",
+        "0123456789abcdef",
+      );
+      await expect(response?.json()).resolves.toMatchObject({
+        data: { state: "prepared", confirmed: true, discovery: "published" },
+      });
+    },
+  );
+
   it("allows authenticated GET and reports an absent policy without requiring mutation authority", async () => {
     const service = preparationService({
       load: vi.fn(() => Promise.resolve({ state: "absent" as const, domain: "example.invalid" })),
@@ -113,6 +137,7 @@ describe("initial MTA-STS preparation API", () => {
       { confirmation: "publish-policy" },
       { confirmation: "prepare-testing-policy", confirmationAgain: true },
       { confirmation: "refresh-testing-policy" },
+      { confirmation: "confirm-testing-policy" },
       {
         confirmation: "refresh-testing-policy",
         expectedPolicyId: "not-an-id",
@@ -154,6 +179,7 @@ describe("initial MTA-STS preparation API", () => {
     expect(duplicateRefreshField?.status).toBe(400);
     expect(service.prepare).not.toHaveBeenCalled();
     expect(service.refresh).not.toHaveBeenCalled();
+    expect(service.confirmPublished).not.toHaveBeenCalled();
   });
 
   it("rejects oversized, misframed, and invalid UTF-8 confirmation bodies", async () => {
@@ -237,6 +263,7 @@ function preparationService(
     load: MtaStsInitialPreparationService["load"];
     prepare: MtaStsInitialPreparationService["prepare"];
     refresh: MtaStsInitialPreparationService["refresh"];
+    confirmPublished: MtaStsInitialPreparationService["confirmPublished"];
   }> = {},
 ): MtaStsInitialPreparationService {
   const view: MtaStsInitialPolicyView = {
@@ -257,6 +284,14 @@ function preparationService(
     load: overrides.load ?? vi.fn(() => Promise.resolve(view)),
     prepare: overrides.prepare ?? vi.fn(() => Promise.resolve({ view, created: true })),
     refresh: overrides.refresh ?? vi.fn(() => Promise.resolve({ view, refreshed: true })),
+    confirmPublished:
+      overrides.confirmPublished ??
+      vi.fn(() =>
+        Promise.resolve({
+          view: { ...view, discovery: "published" as const },
+          confirmed: true,
+        }),
+      ),
   };
 }
 

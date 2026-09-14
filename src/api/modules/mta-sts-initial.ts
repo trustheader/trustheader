@@ -1,5 +1,7 @@
 import {
   MtaStsInitialConsistencyError,
+  MtaStsInitialDiscoveryMismatchError,
+  MtaStsInitialDiscoveryUnavailableError,
   MtaStsInitialDomainNotFoundError,
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
@@ -82,6 +84,14 @@ export async function handle(
       );
       return apiSuccess({ ...result.view, refreshed: result.refreshed });
     }
+    if (isConfirmationRequest(body)) {
+      const result = await service.confirmPublished(
+        context.tenantId,
+        domain,
+        body.expectedPolicyId,
+      );
+      return apiSuccess({ ...result.view, confirmed: result.confirmed });
+    }
     return invalidRequest();
   } catch (error) {
     if (error instanceof MtaStsInitialDomainNotFoundError) {
@@ -99,6 +109,16 @@ export async function handle(
         "invalid-request",
         "MTA-STS policy refresh conflicts with current state",
       );
+    }
+    if (error instanceof MtaStsInitialDiscoveryMismatchError) {
+      return apiError(
+        409,
+        "invalid-request",
+        "MTA-STS discovery does not match the current policy",
+      );
+    }
+    if (error instanceof MtaStsInitialDiscoveryUnavailableError) {
+      return apiError(503, "internal-error", "MTA-STS discovery is temporarily unavailable");
     }
     if (error instanceof MtaStsInitialMxUnavailableError) {
       return apiError(503, "internal-error", "The published MX state is temporarily unavailable");
@@ -128,6 +148,19 @@ function isRefreshConfirmation(value: Record<string, unknown> | null): value is 
     Number.isSafeInteger(value.maxAge) &&
     value.maxAge >= 300 &&
     value.maxAge <= 31_557_600
+  );
+}
+
+function isConfirmationRequest(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "confirm-testing-policy";
+  readonly expectedPolicyId: string;
+} {
+  return (
+    value !== null &&
+    Object.keys(value).length === 2 &&
+    value.confirmation === "confirm-testing-policy" &&
+    typeof value.expectedPolicyId === "string" &&
+    /^[a-f0-9]{16}$/u.test(value.expectedPolicyId)
   );
 }
 

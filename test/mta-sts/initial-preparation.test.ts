@@ -124,6 +124,46 @@ describe("initial MTA-STS preparation service", () => {
     expect(repository.refreshInitial).not.toHaveBeenCalled();
   });
 
+  it("confirms a pending policy only when live discovery carries its content-addressed id", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const resolver = resolverFor([
+      {
+        name: `_mta-sts.${domain}.`,
+        type: 16,
+        TTL: 300,
+        data: `"v=STSv1; id=${current.document.policyId}; future=value;"`,
+      },
+    ]);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolver,
+      now: () => new Date("2026-09-14T12:30:00.000Z"),
+    });
+
+    const result = await service.confirmPublished(tenantId, domain, current.document.policyId);
+
+    expect(result.confirmed).toBe(true);
+    expect(result.view).toMatchObject({
+      discovery: "published",
+      policy: { id: current.document.policyId, publishedAt: "2026-09-14T12:30:00.000Z" },
+    });
+    expect(repository.confirmInitialPublished).toHaveBeenCalledOnce();
+  });
+
   it("derives a sorted complete MX set and creates one testing policy", async () => {
     const resolver = resolverFor([
       answer("example.invalid.", "20 mx-z.example.invalid."),
@@ -404,6 +444,16 @@ function memoryRepository(initial: MtaStsInitialRepositoryState = { status: "abs
         publicationMarker: `pending:${version.document.policyId}`,
       };
       return "refreshed" as const;
+    }),
+    confirmInitialPublished: vi.fn(async (_expected: unknown, publishedAt: string) => {
+      if (repository.state.status !== "present") return "conflict" as const;
+      repository.state = {
+        ...repository.state,
+        version: { ...repository.state.version, publishedAt },
+        discovery: "published",
+        publicationMarker: publishedAt,
+      };
+      return "confirmed" as const;
     }),
   };
   return repository;

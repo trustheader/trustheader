@@ -422,6 +422,99 @@ export function createD1MtaStsPolicyRepository(
       }
     },
 
+    async confirmInitialPublished(expected, publishedAt) {
+      const { tenantId, document } = expected.version;
+      const pending = pendingMarker(document.policyId);
+      const mxPatterns = JSON.stringify(document.mxPatterns);
+      const results = await database.batch([
+        database
+          .prepare(
+            `UPDATE mta_sts_policy
+             SET published_at = ?
+             WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+               AND mode = ? AND mx_patterns = ? AND max_age = ?
+               AND published_at = ?
+               AND EXISTS (
+                 SELECT 1 FROM monitored_domain
+                 WHERE tenant_id = ? AND domain = ? AND is_active = 1
+               )`,
+          )
+          .bind(
+            publishedAt,
+            tenantId,
+            document.domain,
+            document.policyId,
+            document.mode,
+            mxPatterns,
+            document.maxAge,
+            pending,
+            tenantId,
+            document.domain,
+          ),
+        database
+          .prepare(
+            `UPDATE mta_sts_policy_version
+             SET published_at = ?
+             WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+               AND mode = ? AND mx_patterns = ? AND max_age = ? AND body = ?
+               AND created_at = ? AND published_at IS NULL
+               AND changes() = 1
+               AND EXISTS (
+                 SELECT 1 FROM mta_sts_policy
+                 WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+                   AND published_at = ?
+               )`,
+          )
+          .bind(
+            publishedAt,
+            tenantId,
+            document.domain,
+            document.policyId,
+            document.mode,
+            mxPatterns,
+            document.maxAge,
+            document.body,
+            expected.version.createdAt,
+            tenantId,
+            document.domain,
+            document.policyId,
+            publishedAt,
+          ),
+        database
+          .prepare(
+            `INSERT INTO mta_sts_policy_version
+               (tenant_id, domain, policy_id, mode, mx_patterns, max_age, body,
+                created_at, published_at)
+             SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+             WHERE EXISTS (
+               SELECT 1 FROM mta_sts_policy
+               WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+                 AND published_at = ?
+             )
+               AND NOT EXISTS (
+                 SELECT 1 FROM mta_sts_policy_version
+                 WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+                   AND published_at = ?
+               )`,
+          )
+          .bind(
+            tenantId,
+            document.domain,
+            document.policyId,
+            publishedAt,
+            tenantId,
+            document.domain,
+            document.policyId,
+            publishedAt,
+          ),
+      ]);
+      const currentChanges = resultChanges(results[0]);
+      const historyChanges = resultChanges(results[1]);
+      if (currentChanges === 1 && historyChanges === 1) return "confirmed";
+      if (currentChanges === 0 && historyChanges === 0) return "conflict";
+      throw new Error("MTA-STS publication confirmation was not atomic");
+    },
+
     async findVersion(tenantId, domain, policyId) {
       const row = await database
         .prepare(
