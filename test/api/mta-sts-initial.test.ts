@@ -35,6 +35,32 @@ describe("initial MTA-STS preparation API", () => {
     });
   });
 
+  it.each(["admin", "operator"] as const)(
+    "allows a resolved %s to refresh with an expected id",
+    async (role) => {
+      const service = preparationService();
+      const response = await handle(
+        request("PUT", {
+          confirmation: "refresh-testing-policy",
+          expectedPolicyId: "0123456789abcdef",
+          maxAge: 86_401,
+        }),
+        { ...dependencies(role), initialMtaSts: service },
+      );
+
+      expect(response?.status).toBe(200);
+      expect(service.refresh).toHaveBeenCalledWith(
+        "tenant-a",
+        "example.invalid",
+        "0123456789abcdef",
+        86_401,
+      );
+      await expect(response?.json()).resolves.toMatchObject({
+        data: { state: "prepared", refreshed: true, policy: { id: "0123456789abcdef" } },
+      });
+    },
+  );
+
   it.each(["viewer", "unresolved", "claimed-admin"] as const)(
     "rejects %s without consulting preparation",
     async (role) => {
@@ -48,6 +74,21 @@ describe("initial MTA-STS preparation API", () => {
       expect(service.prepare).not.toHaveBeenCalled();
     },
   );
+
+  it("rejects viewer refresh before consulting the service", async () => {
+    const service = preparationService();
+    const response = await handle(
+      request("PUT", {
+        confirmation: "refresh-testing-policy",
+        expectedPolicyId: "0123456789abcdef",
+        maxAge: 86_401,
+      }),
+      { ...dependencies("viewer"), initialMtaSts: service },
+    );
+
+    expect(response?.status).toBe(403);
+    expect(service.refresh).not.toHaveBeenCalled();
+  });
 
   it("allows authenticated GET and reports an absent policy without requiring mutation authority", async () => {
     const service = preparationService({
@@ -71,6 +112,17 @@ describe("initial MTA-STS preparation API", () => {
       { confirmation: "prepare-testing-policy", mode: "enforce" },
       { confirmation: "publish-policy" },
       { confirmation: "prepare-testing-policy", confirmationAgain: true },
+      { confirmation: "refresh-testing-policy" },
+      {
+        confirmation: "refresh-testing-policy",
+        expectedPolicyId: "not-an-id",
+        maxAge: 86_401,
+      },
+      {
+        confirmation: "refresh-testing-policy",
+        expectedPolicyId: "0123456789abcdef",
+        maxAge: 0,
+      },
       [],
     ]) {
       const response = await handle(request("PUT", body), {
@@ -91,7 +143,17 @@ describe("initial MTA-STS preparation API", () => {
       { ...dependencies("operator"), initialMtaSts: service },
     );
     expect(duplicate?.status).toBe(400);
+    const duplicateRefreshField = await handle(
+      new Request(url(), {
+        method: "PUT",
+        headers: { ...headers(), "content-type": "application/json" },
+        body: '{"confirmation":"refresh-testing-policy","expectedPolicyId":"0123456789abcdef","expected\\u0050olicyId":"0123456789abcdef","maxAge":86401}',
+      }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+    expect(duplicateRefreshField?.status).toBe(400);
     expect(service.prepare).not.toHaveBeenCalled();
+    expect(service.refresh).not.toHaveBeenCalled();
   });
 
   it("rejects oversized, misframed, and invalid UTF-8 confirmation bodies", async () => {
@@ -174,6 +236,7 @@ function preparationService(
   overrides: Partial<{
     load: MtaStsInitialPreparationService["load"];
     prepare: MtaStsInitialPreparationService["prepare"];
+    refresh: MtaStsInitialPreparationService["refresh"];
   }> = {},
 ): MtaStsInitialPreparationService {
   const view: MtaStsInitialPolicyView = {
@@ -193,6 +256,7 @@ function preparationService(
   return {
     load: overrides.load ?? vi.fn(() => Promise.resolve(view)),
     prepare: overrides.prepare ?? vi.fn(() => Promise.resolve({ view, created: true })),
+    refresh: overrides.refresh ?? vi.fn(() => Promise.resolve({ view, refreshed: true })),
   };
 }
 

@@ -166,6 +166,7 @@ export function createD1MtaStsPolicyRepository(
         status: "present",
         version,
         discovery: current.published_at?.startsWith("pending:") === true ? "pending" : "published",
+        publicationMarker: current.published_at as string,
       };
     },
 
@@ -308,6 +309,117 @@ export function createD1MtaStsPolicyRepository(
       if (currentChanges === 1 && historyChanges === 1) return "created";
       if (currentChanges === 0 && historyChanges === 0) return "already-present";
       throw new Error("Initial MTA-STS policy creation was not atomic");
+    },
+
+    async refreshInitial(expected, replacement) {
+      if (replacement.publishedAt !== null) {
+        throw new Error("Refreshed MTA-STS policy must start pending");
+      }
+      const old = expected.version.document;
+      const next = replacement.document;
+      const oldMx = JSON.stringify(old.mxPatterns);
+      const nextMx = JSON.stringify(next.mxPatterns);
+      const pending = pendingMarker(next.policyId);
+      try {
+        const results = await database.batch([
+          database
+            .prepare(
+              `UPDATE mta_sts_policy
+               SET policy_id = ?, mode = ?, mx_patterns = ?, max_age = ?, published_at = ?
+               WHERE tenant_id = ? AND domain = ?
+                 AND policy_id = ? AND mode = ? AND mx_patterns = ? AND max_age = ?
+                 AND published_at = ?
+                 AND EXISTS (
+                   SELECT 1 FROM monitored_domain
+                   WHERE tenant_id = ? AND domain = ? AND is_active = 1
+                 )
+                 AND NOT EXISTS (
+                   SELECT 1 FROM mta_sts_policy_version
+                   WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+                 )`,
+            )
+            .bind(
+              next.policyId,
+              next.mode,
+              nextMx,
+              next.maxAge,
+              pending,
+              replacement.tenantId,
+              next.domain,
+              old.policyId,
+              old.mode,
+              oldMx,
+              old.maxAge,
+              expected.publicationMarker,
+              replacement.tenantId,
+              next.domain,
+              replacement.tenantId,
+              next.domain,
+              next.policyId,
+            ),
+          database
+            .prepare(
+              `INSERT INTO mta_sts_policy_version
+                 (tenant_id, domain, policy_id, mode, mx_patterns, max_age, body,
+                  created_at, published_at)
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL
+               WHERE changes() = 1
+                 AND EXISTS (
+                   SELECT 1 FROM monitored_domain
+                   WHERE tenant_id = ? AND domain = ? AND is_active = 1
+                 )
+                 AND EXISTS (
+                   SELECT 1 FROM mta_sts_policy
+                   WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+                     AND published_at = ?
+                 )
+               UNION ALL
+               SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+               WHERE changes() = 1
+                 AND NOT (
+                   EXISTS (
+                     SELECT 1 FROM monitored_domain
+                     WHERE tenant_id = ? AND domain = ? AND is_active = 1
+                   )
+                   AND EXISTS (
+                     SELECT 1 FROM mta_sts_policy
+                     WHERE tenant_id = ? AND domain = ? AND policy_id = ?
+                       AND published_at = ?
+                   )
+                 )`,
+            )
+            .bind(
+              replacement.tenantId,
+              next.domain,
+              next.policyId,
+              next.mode,
+              nextMx,
+              next.maxAge,
+              next.body,
+              replacement.createdAt,
+              replacement.tenantId,
+              next.domain,
+              replacement.tenantId,
+              next.domain,
+              next.policyId,
+              pending,
+              replacement.tenantId,
+              next.domain,
+              replacement.tenantId,
+              next.domain,
+              next.policyId,
+              pending,
+            ),
+        ]);
+        const currentChanges = resultChanges(results[0]);
+        const historyChanges = resultChanges(results[1]);
+        if (currentChanges === 1 && historyChanges === 1) return "refreshed";
+        if (currentChanges === 0 && historyChanges === 0) return "conflict";
+        throw new Error("MTA-STS policy refresh was not atomic");
+      } catch (error) {
+        if (isUniqueConstraintError(error)) return "conflict";
+        throw error;
+      }
     },
 
     async findVersion(tenantId, domain, policyId) {

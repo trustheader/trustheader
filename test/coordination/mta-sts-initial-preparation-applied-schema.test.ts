@@ -25,6 +25,102 @@ beforeAll(async () => {
 });
 
 describe("initial MTA-STS preparation against the applied schema", () => {
+  it("atomically refreshes current/history and moves public serving before discovery publication", async () => {
+    const refreshDomain = "refresh.example.invalid";
+    const database = requiredDatabase();
+    await resetDomain(database, tenantId, refreshDomain);
+    await insertDomain(database, tenantId, refreshDomain, 1);
+    const service = createMtaStsInitialPreparationService({
+      repository: createD1MtaStsPolicyRepository(database),
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverFor(refreshDomain, "mx-refresh.example.invalid"),
+      now: vi
+        .fn<() => Date>()
+        .mockReturnValueOnce(new Date(createdAt))
+        .mockReturnValueOnce(new Date("2026-09-14T13:00:00.000Z")),
+    });
+    const prepared = await service.prepare(tenantId, refreshDomain);
+    const oldId = prepared.view.policy?.id;
+    if (oldId === undefined) throw new Error("prepared policy id missing");
+    await expect(
+      createD1MtaStsPolicyRepository(database).markPublished(
+        tenantId,
+        refreshDomain,
+        oldId,
+        "2026-09-14T12:30:00.000Z",
+      ),
+    ).resolves.toBe(true);
+
+    const refreshed = await service.refresh(tenantId, refreshDomain, oldId, 86_401);
+
+    expect(refreshed.refreshed).toBe(true);
+    expect(refreshed.view.policy?.id).not.toBe(oldId);
+    expect(refreshed.view.policy?.maxAge).toBe(86_401);
+    await expect(
+      serveMtaStsPolicy(
+        new Request(`https://mta-sts.${refreshDomain}/.well-known/mta-sts.txt`),
+        database,
+      ).then((response) => response.text()),
+    ).resolves.toBe(refreshed.view.policy?.body);
+    await expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM mta_sts_policy_version WHERE tenant_id = ? AND domain = ?",
+        )
+        .bind(tenantId, refreshDomain)
+        .first<{ count: number }>(),
+    ).resolves.toEqual({ count: 2 });
+  });
+
+  it("allows one CAS winner and rejects A-to-B-to-A retained-history reactivation", async () => {
+    const refreshDomain = "refresh-race.example.invalid";
+    const database = requiredDatabase();
+    await resetDomain(database, tenantId, refreshDomain);
+    await insertDomain(database, tenantId, refreshDomain, 1);
+    const service = createMtaStsInitialPreparationService({
+      repository: createD1MtaStsPolicyRepository(database),
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverFor(refreshDomain, "mx-refresh.example.invalid"),
+      now: () => new Date("2026-09-14T13:00:00.000Z"),
+    });
+    const prepared = await service.prepare(tenantId, refreshDomain);
+    const firstId = prepared.view.policy?.id;
+    if (firstId === undefined) throw new Error("prepared policy id missing");
+    await expect(
+      createD1MtaStsPolicyRepository(database).markPublished(
+        tenantId,
+        refreshDomain,
+        firstId,
+        "2026-09-14T12:30:00.000Z",
+      ),
+    ).resolves.toBe(true);
+
+    const contenders = await Promise.allSettled([
+      service.refresh(tenantId, refreshDomain, firstId, 86_401),
+      service.refresh(tenantId, refreshDomain, firstId, 86_401),
+    ]);
+    expect(contenders.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(contenders.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const current = await service.load(tenantId, refreshDomain);
+    const secondId = current.policy?.id;
+    if (secondId === undefined) throw new Error("refreshed policy id missing");
+
+    await expect(service.refresh(tenantId, refreshDomain, secondId, 86_400)).rejects.toThrow(
+      /conflict/u,
+    );
+    await expect(service.load(tenantId, refreshDomain)).resolves.toMatchObject({
+      policy: { id: secondId, maxAge: 86_401 },
+    });
+    await expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM mta_sts_policy_version WHERE tenant_id = ? AND domain = ?",
+        )
+        .bind(tenantId, refreshDomain)
+        .first<{ count: number }>(),
+    ).resolves.toEqual({ count: 2 });
+  });
+
   it("moves public serving from 404 to the exact stored CRLF body through the API", async () => {
     const database = requiredDatabase();
     await resetDomain(database, tenantId, domain);

@@ -7,6 +7,7 @@ import {
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
+  policyIdFromBody,
   type MtaStsInitialRepositoryState,
 } from "../../src/mta-sts/initial-preparation";
 import type { MtaStsPolicyVersion } from "../../src/mta-sts/publication";
@@ -18,6 +19,111 @@ const tenantId = "tenant-a";
 const createdAt = "2026-09-14T12:00:00.000Z";
 
 describe("initial MTA-STS preparation service", () => {
+  it("refreshes a present testing policy with live MX and a bounded new max age", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "published",
+      publicationMarker: "2026-09-14T12:30:00.000Z",
+    });
+    const resolver = resolverFor([answer(domain, "10 mx.example.invalid")]);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolver,
+      now: () => new Date("2026-09-14T13:00:00.000Z"),
+    });
+
+    const result = await service.refresh(tenantId, domain, current.document.policyId, 86_401);
+
+    expect(result.refreshed).toBe(true);
+    expect(result.view).toMatchObject({
+      state: "prepared",
+      discovery: "pending",
+      policy: { mode: "testing", mx: ["mx.example.invalid"], maxAge: 86_401 },
+    });
+    expect(result.view.policy?.body).toBe(
+      "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86401\r\n",
+    );
+    expect(result.view.policy?.id).toMatch(/^[a-f0-9]{16}$/u);
+    expect(result.view.policy?.id).not.toBe(current.document.policyId);
+    expect(repository.refreshInitial).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the current pair and timestamps when refresh serializes the same body", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "published",
+      publicationMarker: "2026-09-14T12:30:00.000Z",
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+    });
+
+    const result = await service.refresh(tenantId, domain, current.document.policyId, 86_400);
+
+    expect(result).toEqual({
+      view: expect.objectContaining({
+        discovery: "published",
+        policy: expect.objectContaining({
+          id: current.document.policyId,
+          createdAt: current.createdAt,
+          publishedAt: current.publishedAt,
+        }),
+      }),
+      refreshed: false,
+    });
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+  });
+
+  it("rejects a storage-pending current policy before resolving MX", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const resolver = resolverFor([answer(domain, "10 mx.example.invalid")]);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolver,
+    });
+
+    await expect(
+      service.refresh(tenantId, domain, current.document.policyId, 86_401),
+    ).rejects.toThrow(/conflict/u);
+    expect(resolver.query).not.toHaveBeenCalled();
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+  });
+
   it("derives a sorted complete MX set and creates one testing policy", async () => {
     const resolver = resolverFor([
       answer("example.invalid.", "20 mx-z.example.invalid."),
@@ -67,6 +173,7 @@ describe("initial MTA-STS preparation service", () => {
       status: "present",
       version: existing,
       discovery: "published",
+      publicationMarker: "2026-09-14T12:30:00.000Z",
     });
     const createResolver = vi.fn(() => resolverFor([]));
     const now = vi.fn(() => new Date(createdAt));
@@ -101,7 +208,12 @@ describe("initial MTA-STS preparation service", () => {
     });
     const repository = memoryRepository({ status: "absent" });
     repository.createInitial.mockImplementationOnce(async () => {
-      repository.state = { status: "present", version: winner, discovery: "pending" };
+      repository.state = {
+        status: "present",
+        version: winner,
+        discovery: "pending",
+        publicationMarker: `pending:${winner.document.policyId}`,
+      };
       return "already-present";
     });
     const service = createMtaStsInitialPreparationService({
@@ -275,8 +387,23 @@ function memoryRepository(initial: MtaStsInitialRepositoryState = { status: "abs
     inspectInitial: vi.fn(async () => repository.state),
     createInitial: vi.fn(async (version: MtaStsPolicyVersion) => {
       if (repository.state.status !== "absent") return "already-present" as const;
-      repository.state = { status: "present", version, discovery: "pending" };
+      repository.state = {
+        status: "present",
+        version,
+        discovery: "pending",
+        publicationMarker: `pending:${version.document.policyId}`,
+      };
       return "created" as const;
+    }),
+    refreshInitial: vi.fn(async (_expected: unknown, version: MtaStsPolicyVersion) => {
+      if (repository.state.status !== "present") return "conflict" as const;
+      repository.state = {
+        status: "present",
+        version,
+        discovery: "pending",
+        publicationMarker: `pending:${version.document.policyId}`,
+      };
+      return "refreshed" as const;
     }),
   };
   return repository;

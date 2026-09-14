@@ -4,6 +4,7 @@ import {
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
+  MtaStsInitialRefreshConflictError,
   type MtaStsInitialPreparationService,
 } from "../../mta-sts/initial-preparation";
 import { authenticateAccessRequest } from "../../security/access";
@@ -68,9 +69,20 @@ export async function handle(
     }
     if (request.method !== "PUT") return methodNotAllowed();
     const body = await readJsonObject(request);
-    if (!isPreparationConfirmation(body)) return invalidRequest();
-    const result = await service.prepare(context.tenantId, domain);
-    return apiSuccess({ ...result.view, created: result.created });
+    if (isPreparationConfirmation(body)) {
+      const result = await service.prepare(context.tenantId, domain);
+      return apiSuccess({ ...result.view, created: result.created });
+    }
+    if (isRefreshConfirmation(body)) {
+      const result = await service.refresh(
+        context.tenantId,
+        domain,
+        body.expectedPolicyId,
+        body.maxAge,
+      );
+      return apiSuccess({ ...result.view, refreshed: result.refreshed });
+    }
+    return invalidRequest();
   } catch (error) {
     if (error instanceof MtaStsInitialDomainNotFoundError) {
       return apiError(404, "resource-not-found", "Monitored domain not found");
@@ -80,6 +92,13 @@ export async function handle(
     }
     if (error instanceof MtaStsInitialConsistencyError) {
       return apiError(409, "invalid-request", "MTA-STS policy state conflicts with its history");
+    }
+    if (error instanceof MtaStsInitialRefreshConflictError) {
+      return apiError(
+        409,
+        "invalid-request",
+        "MTA-STS policy refresh conflicts with current state",
+      );
     }
     if (error instanceof MtaStsInitialMxUnavailableError) {
       return apiError(503, "internal-error", "The published MX state is temporarily unavailable");
@@ -92,6 +111,24 @@ export async function handle(
     }
     return apiError(500, "internal-error", "Internal server error");
   }
+}
+
+function isRefreshConfirmation(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "refresh-testing-policy";
+  readonly expectedPolicyId: string;
+  readonly maxAge: number;
+} {
+  return (
+    value !== null &&
+    Object.keys(value).length === 3 &&
+    value.confirmation === "refresh-testing-policy" &&
+    typeof value.expectedPolicyId === "string" &&
+    /^[a-f0-9]{16}$/u.test(value.expectedPolicyId) &&
+    typeof value.maxAge === "number" &&
+    Number.isSafeInteger(value.maxAge) &&
+    value.maxAge >= 300 &&
+    value.maxAge <= 31_557_600
+  );
 }
 
 function matchPath(pathname: string): string | null {
@@ -167,7 +204,7 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
   try {
     if (declaredBytes !== undefined && declaredBytes !== size) return null;
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
-    if (duplicateConfirmationKey(text)) return null;
+    if (duplicateRequestKey(text)) return null;
     const value: unknown = JSON.parse(text);
     return isRecord(value) ? value : null;
   } catch {
@@ -179,8 +216,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function duplicateConfirmationKey(value: string): boolean {
-  let count = 0;
+function duplicateRequestKey(value: string): boolean {
+  const keys = new Set<string>();
   for (let index = 0; index < value.length; index += 1) {
     if (value[index] !== '"') continue;
     const start = index;
@@ -201,10 +238,9 @@ function duplicateConfirmationKey(value: string): boolean {
     while (/\s/u.test(value[next] ?? "")) next += 1;
     if (value[next] !== ":") continue;
     try {
-      if (JSON.parse(value.slice(start, index + 1)) === "confirmation") {
-        count += 1;
-        if (count > 1) return true;
-      }
+      const key = JSON.parse(value.slice(start, index + 1));
+      if (typeof key === "string" && keys.has(key)) return true;
+      if (typeof key === "string") keys.add(key);
     } catch {
       return false;
     }
