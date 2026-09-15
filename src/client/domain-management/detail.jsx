@@ -484,8 +484,8 @@ export function MtastsInitialPreparation({
                 onClick={() => {
                   const operation = operationOpen;
                   setOperationOpen(null);
-                  if (operation === "confirm") onConfirmPublished(policy.id);
-                  else onRefresh(policy.id, nextMaxAge);
+                  if (operation === "confirm") onConfirmPublished(policy.id, policy.revision);
+                  else onRefresh(policy.id, policy.revision, nextMaxAge);
                 }}
               >
                 {operationOpen === "confirm" ? "Confirm discovery" : "Confirm refresh"}

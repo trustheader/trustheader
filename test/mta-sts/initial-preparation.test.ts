@@ -43,7 +43,7 @@ describe("initial MTA-STS preparation service", () => {
       now: () => new Date("2026-09-14T13:00:00.000Z"),
     });
 
-    const result = await service.refresh(tenantId, domain, current.document.policyId, 86_401);
+    const result = await service.refresh(tenantId, domain, current.document.policyId, 1, 86_401);
 
     expect(result.refreshed).toBe(true);
     expect(result.view).toMatchObject({
@@ -80,7 +80,7 @@ describe("initial MTA-STS preparation service", () => {
       createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
     });
 
-    const result = await service.refresh(tenantId, domain, current.document.policyId, 86_400);
+    const result = await service.refresh(tenantId, domain, current.document.policyId, 1, 86_400);
 
     expect(result).toEqual({
       view: expect.objectContaining({
@@ -119,7 +119,7 @@ describe("initial MTA-STS preparation service", () => {
     });
 
     await expect(
-      service.refresh(tenantId, domain, current.document.policyId, 86_401),
+      service.refresh(tenantId, domain, current.document.policyId, 1, 86_401),
     ).rejects.toThrow(/conflict/u);
     expect(resolver.query).not.toHaveBeenCalled();
     expect(repository.refreshInitial).not.toHaveBeenCalled();
@@ -155,14 +155,61 @@ describe("initial MTA-STS preparation service", () => {
       now: () => new Date("2026-09-14T12:30:00.000Z"),
     });
 
-    const result = await service.confirmPublished(tenantId, domain, current.document.policyId);
+    const result = await service.confirmPublished(tenantId, domain, current.document.policyId, 1);
 
     expect(result.confirmed).toBe(true);
     expect(result.view).toMatchObject({
       discovery: "published",
-      policy: { id: current.document.policyId, publishedAt: "2026-09-14T12:30:00.000Z" },
+      policy: {
+        id: current.document.policyId,
+        publishedAt: "2026-09-14T12:30:00.000Z",
+      },
     });
     expect(repository.confirmInitialPublished).toHaveBeenCalledOnce();
+  });
+
+  it("rejects confirmation completion when readback advances to a later same-id revision", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    repository.confirmInitialPublished.mockImplementationOnce(async (_expected, publishedAt) => {
+      repository.state = {
+        status: "present",
+        version: { ...current, revision: 2, publishedAt },
+        discovery: "published",
+        publicationMarker: publishedAt,
+      };
+      return "confirmed";
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        resolverFor([
+          {
+            name: `_mta-sts.${domain}.`,
+            type: 16,
+            TTL: 300,
+            data: `"v=STSv1; id=${current.document.policyId}"`,
+          },
+        ]),
+      now: () => new Date("2026-09-14T12:30:00.000Z"),
+    });
+
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
+    ).rejects.toBeInstanceOf(MtaStsInitialConsistencyError);
   });
 
   it("ignores non-MTA-STS TXT records before applying discovery cardinality", async () => {
@@ -200,7 +247,7 @@ describe("initial MTA-STS preparation service", () => {
       createResolver: () => resolver,
     });
 
-    const result = await service.confirmPublished(tenantId, domain, current.document.policyId);
+    const result = await service.confirmPublished(tenantId, domain, current.document.policyId, 1);
 
     expect(result.confirmed).toBe(true);
     expect(repository.confirmInitialPublished).toHaveBeenCalledOnce();
@@ -237,7 +284,7 @@ describe("initial MTA-STS preparation service", () => {
     });
 
     await expect(
-      service.confirmPublished(tenantId, domain, current.document.policyId),
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
     ).rejects.toBeInstanceOf(MtaStsInitialDiscoveryMismatchError);
     expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
   });
@@ -285,7 +332,7 @@ describe("initial MTA-STS preparation service", () => {
     });
 
     await expect(
-      service.confirmPublished(tenantId, domain, current.document.policyId),
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
     ).resolves.toMatchObject({ confirmed: true });
     expect(query.mock.calls.map(([name]) => name)).toEqual([`_mta-sts.${domain}`, target]);
   });
@@ -320,7 +367,7 @@ describe("initial MTA-STS preparation service", () => {
     });
 
     await expect(
-      service.confirmPublished(tenantId, domain, current.document.policyId),
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
     ).resolves.toMatchObject({ confirmed: true });
   });
 
@@ -354,7 +401,7 @@ describe("initial MTA-STS preparation service", () => {
     });
 
     await expect(
-      service.confirmPublished(tenantId, domain, current.document.policyId),
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
     ).resolves.toMatchObject({ confirmed: true });
   });
 
@@ -392,7 +439,7 @@ describe("initial MTA-STS preparation service", () => {
     });
 
     await expect(
-      service.confirmPublished(tenantId, domain, current.document.policyId),
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
     ).rejects.toBeInstanceOf(MtaStsInitialDiscoveryMismatchError);
     expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
   });
@@ -464,11 +511,13 @@ describe("initial MTA-STS preparation service", () => {
       repository,
       domains: domainStore(),
       createResolver: () =>
-        ({ query: vi.fn(() => Promise.resolve(responseWithCurrentId)) }) as unknown as Resolver,
+        ({
+          query: vi.fn(() => Promise.resolve(responseWithCurrentId)),
+        }) as unknown as Resolver,
     });
 
     await expect(
-      service.confirmPublished(tenantId, domain, current.document.policyId),
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
     ).rejects.toThrow();
     expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
   });
@@ -506,7 +555,9 @@ describe("initial MTA-STS preparation service", () => {
       "version: STSv1\r\nmode: testing\r\nmx: mx-a.example.invalid\r\nmx: mx-z.example.invalid\r\nmax_age: 86400\r\n",
     );
     expect(result.view.policy?.id).toMatch(/^[a-f0-9]{16}$/u);
-    expect(resolver.query).toHaveBeenCalledWith(domain, "MX", { transport: "json" });
+    expect(resolver.query).toHaveBeenCalledWith(domain, "MX", {
+      transport: "json",
+    });
     expect(repository.createInitial).toHaveBeenCalledTimes(1);
   });
 
@@ -636,7 +687,10 @@ describe("initial MTA-STS preparation service", () => {
       response: {
         transport: "json" as const,
         resolver: "primary" as const,
-        message: { Status: 0, Answer: [null, answer(domain, "10 mx.example.invalid")] },
+        message: {
+          Status: 0,
+          Answer: [null, answer(domain, "10 mx.example.invalid")],
+        },
       },
     },
   ])("rejects $name without persisting a partial policy", async ({ response }) => {
@@ -645,7 +699,9 @@ describe("initial MTA-STS preparation service", () => {
       repository,
       domains: domainStore(),
       createResolver: () =>
-        ({ query: vi.fn(() => Promise.resolve(response)) }) as unknown as Resolver,
+        ({
+          query: vi.fn(() => Promise.resolve(response)),
+        }) as unknown as Resolver,
     });
 
     await expect(service.prepare(tenantId, domain)).rejects.toBeInstanceOf(
@@ -697,7 +753,10 @@ describe("initial MTA-STS preparation service", () => {
   });
 
   it("fails closed on an inconsistent retained policy state", async () => {
-    const repository = memoryRepository({ status: "corrupt", reason: "history" });
+    const repository = memoryRepository({
+      status: "corrupt",
+      reason: "history",
+    });
     const resolver = resolverFor([answer(domain, "10 mx.example.invalid")]);
     const service = createMtaStsInitialPreparationService({
       repository,
@@ -734,26 +793,31 @@ function memoryRepository(initial: MtaStsInitialRepositoryState = { status: "abs
   const repository = {
     state: initial,
     inspectInitial: vi.fn(async () => repository.state),
-    createInitial: vi.fn(async (version: MtaStsPolicyVersion) => {
+    createInitial: vi.fn(async (version: Omit<MtaStsPolicyVersion, "revision">) => {
       if (repository.state.status !== "absent") return "already-present" as const;
       repository.state = {
         status: "present",
-        version,
+        version: { ...version, revision: 1 },
         discovery: "pending",
         publicationMarker: `pending:${version.document.policyId}`,
       };
       return "created" as const;
     }),
-    refreshInitial: vi.fn(async (_expected: unknown, version: MtaStsPolicyVersion) => {
-      if (repository.state.status !== "present") return "conflict" as const;
-      repository.state = {
-        status: "present",
-        version,
-        discovery: "pending",
-        publicationMarker: `pending:${version.document.policyId}`,
-      };
-      return "refreshed" as const;
-    }),
+    refreshInitial: vi.fn(
+      async (_expected: unknown, version: Omit<MtaStsPolicyVersion, "revision">) => {
+        if (repository.state.status !== "present") return "conflict" as const;
+        repository.state = {
+          status: "present",
+          version: {
+            ...version,
+            revision: (repository.state.version.revision ?? 0) + 1,
+          },
+          discovery: "pending",
+          publicationMarker: `pending:${version.document.policyId}`,
+        };
+        return "refreshed" as const;
+      },
+    ),
     confirmInitialPublished: vi.fn(async (_expected: unknown, publishedAt: string) => {
       if (repository.state.status !== "present") return "conflict" as const;
       repository.state = {
@@ -787,6 +851,7 @@ function existingVersion(
     "",
   ].join("\r\n");
   return {
+    revision: 1,
     tenantId,
     document: { ...policy, body },
     createdAt: overrides.createdAt ?? createdAt,

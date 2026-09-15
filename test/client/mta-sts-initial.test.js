@@ -27,6 +27,7 @@ const prepared = {
     body: "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
     createdAt: "2026-09-14T12:00:00.000Z",
     publishedAt: null,
+    revision: 1,
   },
 };
 const { domain: absentDomain } = absent;
@@ -76,12 +77,19 @@ describe("initial MTA-STS console surface", () => {
           ? {
               ...prepared,
               discovery: "published",
-              policy: { ...prepared.policy, publishedAt: "2026-09-14T12:30:00.000Z" },
+              policy: {
+                ...prepared.policy,
+                publishedAt: "2026-09-14T12:30:00.000Z",
+              },
               confirmed: true,
             }
           : {
               ...prepared,
-              policy: { ...prepared.policy, id: "abcdef0123456789", maxAge: 3600 },
+              policy: {
+                ...prepared.policy,
+                id: "abcdef0123456789",
+                maxAge: 3600,
+              },
               refreshed: true,
             };
       return new Response(JSON.stringify({ status: "ok", data }), {
@@ -89,8 +97,19 @@ describe("initial MTA-STS console surface", () => {
         headers: { "content-type": "application/json" },
       });
     };
-    await confirmMtastsPublished("example.invalid", prepared.policy.id, request);
-    await refreshMtastsTesting("example.invalid", prepared.policy.id, 3600, request);
+    await confirmMtastsPublished(
+      "example.invalid",
+      prepared.policy.id,
+      prepared.policy.revision,
+      request,
+    );
+    await refreshMtastsTesting(
+      "example.invalid",
+      prepared.policy.id,
+      prepared.policy.revision,
+      3600,
+      request,
+    );
     expect(
       calls.map(({ path, options }) => ({
         path,
@@ -101,7 +120,11 @@ describe("initial MTA-STS console surface", () => {
       {
         path: "/api/v1/domains/example.invalid/mta-sts",
         method: "PUT",
-        body: { confirmation: "confirm-testing-policy", expectedPolicyId: prepared.policy.id },
+        body: {
+          confirmation: "confirm-testing-policy",
+          expectedPolicyId: prepared.policy.id,
+          expectedRevision: prepared.policy.revision,
+        },
       },
       {
         path: "/api/v1/domains/example.invalid/mta-sts",
@@ -109,6 +132,7 @@ describe("initial MTA-STS console surface", () => {
         body: {
           confirmation: "refresh-testing-policy",
           expectedPolicyId: prepared.policy.id,
+          expectedRevision: prepared.policy.revision,
           maxAge: 3600,
         },
       },
@@ -121,13 +145,21 @@ describe("initial MTA-STS console surface", () => {
   it("reports an API failure without claiming publication succeeded", async () => {
     const request = async () =>
       new Response(
-        JSON.stringify({ status: "error", error: { message: "Discovery does not match" } }),
+        JSON.stringify({
+          status: "error",
+          error: { message: "Discovery does not match" },
+        }),
         {
           status: 409,
         },
       );
     await expect(
-      confirmMtastsPublished("example.invalid", prepared.policy.id, request),
+      confirmMtastsPublished(
+        "example.invalid",
+        prepared.policy.id,
+        prepared.policy.revision,
+        request,
+      ),
     ).rejects.toThrow("Discovery does not match");
   });
 
@@ -147,7 +179,13 @@ describe("initial MTA-STS console surface", () => {
       ),
     ).rejects.toThrow("invalid");
     await expect(
-      refreshMtastsTesting("example.invalid", prepared.policy.id, 3600, responseFor(prepared)),
+      refreshMtastsTesting(
+        "example.invalid",
+        prepared.policy.id,
+        prepared.policy.revision,
+        3600,
+        responseFor(prepared),
+      ),
     ).rejects.toThrow("invalid");
   });
 
@@ -202,7 +240,10 @@ describe("initial MTA-STS console surface", () => {
           initial: {
             ...prepared,
             discovery: "published",
-            policy: { ...prepared.policy, publishedAt: "2026-09-14T12:30:00.000Z" },
+            policy: {
+              ...prepared.policy,
+              publishedAt: "2026-09-14T12:30:00.000Z",
+            },
           },
         },
         busy: false,

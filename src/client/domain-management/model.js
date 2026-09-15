@@ -139,6 +139,8 @@ export function isMtastsInitialState(value) {
     typeof policy.body === "string" &&
     policy.body.length > 0 &&
     typeof policy.createdAt === "string" &&
+    Number.isSafeInteger(policy.revision) &&
+    policy.revision > 0 &&
     (policy.publishedAt === null || typeof policy.publishedAt === "string")
   );
 }

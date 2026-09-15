@@ -42,6 +42,7 @@ describe("D1 MTA-STS publication coordination", () => {
         "tenant-a",
         "example.invalid",
         "Version2",
+        1,
         "2026-08-20T00:00:00.000Z",
       ),
     ).resolves.toBe(true);
@@ -89,7 +90,10 @@ describe("D1 MTA-STS publication coordination", () => {
 
     await expect(repository.inspectInitial("tenant-a", "example.invalid")).resolves.toMatchObject({
       status: "present",
-      version: { tenantId: "tenant-a", document: { domain: "example.invalid" } },
+      version: {
+        tenantId: "tenant-a",
+        document: { domain: "example.invalid" },
+      },
     });
     expect(batches).toBe(1);
   });
@@ -97,6 +101,7 @@ describe("D1 MTA-STS publication coordination", () => {
 
 function currentRow(overrides: Record<string, unknown> = {}) {
   return {
+    id: 1,
     tenant_id: "tenant-a",
     domain: "example.invalid",
     policy_id: "Version2",
@@ -135,6 +140,7 @@ function rowDatabase(rows: unknown[]): Pick<D1Database, "prepare" | "batch"> {
 
 function pendingVersion(): MtaStsPolicyVersion {
   return {
+    revision: 1,
     tenantId: "tenant-a",
     document: {
       domain: "example.invalid",

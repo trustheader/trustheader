@@ -80,6 +80,7 @@ export async function handle(
         context.tenantId,
         domain,
         body.expectedPolicyId,
+        body.expectedRevision,
         body.maxAge,
       );
       return apiSuccess({ ...result.view, refreshed: result.refreshed });
@@ -89,6 +90,7 @@ export async function handle(
         context.tenantId,
         domain,
         body.expectedPolicyId,
+        body.expectedRevision,
       );
       return apiSuccess({ ...result.view, confirmed: result.confirmed });
     }
@@ -136,14 +138,18 @@ export async function handle(
 function isRefreshConfirmation(value: Record<string, unknown> | null): value is {
   readonly confirmation: "refresh-testing-policy";
   readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
   readonly maxAge: number;
 } {
   return (
     value !== null &&
-    Object.keys(value).length === 3 &&
+    Object.keys(value).length === 4 &&
     value.confirmation === "refresh-testing-policy" &&
     typeof value.expectedPolicyId === "string" &&
     /^[a-f0-9]{16}$/u.test(value.expectedPolicyId) &&
+    typeof value.expectedRevision === "number" &&
+    Number.isSafeInteger(value.expectedRevision) &&
+    value.expectedRevision > 0 &&
     typeof value.maxAge === "number" &&
     Number.isSafeInteger(value.maxAge) &&
     value.maxAge >= 300 &&
@@ -154,13 +160,17 @@ function isRefreshConfirmation(value: Record<string, unknown> | null): value is 
 function isConfirmationRequest(value: Record<string, unknown> | null): value is {
   readonly confirmation: "confirm-testing-policy";
   readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
 } {
   return (
     value !== null &&
-    Object.keys(value).length === 2 &&
+    Object.keys(value).length === 3 &&
     value.confirmation === "confirm-testing-policy" &&
     typeof value.expectedPolicyId === "string" &&
-    /^[a-f0-9]{16}$/u.test(value.expectedPolicyId)
+    /^[a-f0-9]{16}$/u.test(value.expectedPolicyId) &&
+    typeof value.expectedRevision === "number" &&
+    Number.isSafeInteger(value.expectedRevision) &&
+    value.expectedRevision > 0
   );
 }
 
@@ -236,7 +246,10 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
   }
   try {
     if (declaredBytes !== undefined && declaredBytes !== size) return null;
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+    const text = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: false,
+    }).decode(bytes);
     if (duplicateRequestKey(text)) return null;
     const value: unknown = JSON.parse(text);
     return isRecord(value) ? value : null;
@@ -286,5 +299,7 @@ function invalidRequest(): Response {
 }
 
 function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET, PUT" });
+  return apiError(405, "method-not-allowed", "Method not allowed", {
+    allow: "GET, PUT",
+  });
 }

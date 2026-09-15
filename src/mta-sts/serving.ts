@@ -58,6 +58,13 @@ export async function serveMtaStsPolicy(
            ON v.tenant_id = p.tenant_id
           AND v.domain = p.domain
           AND v.policy_id = p.policy_id
+          AND v.id = (
+            SELECT MAX(current_version.id)
+            FROM mta_sts_policy_version AS current_version
+            WHERE current_version.tenant_id = p.tenant_id
+              AND current_version.domain = p.domain
+              AND current_version.policy_id = p.policy_id
+          )
          WHERE p.domain = ?`,
       )
       .bind(domain)

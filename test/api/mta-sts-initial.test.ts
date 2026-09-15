@@ -12,6 +12,7 @@ import {
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
+  MtaStsInitialRefreshConflictError,
 } from "../../src/mta-sts/initial-preparation";
 import { attachAccessAuthorization } from "../../src/security/roles";
 
@@ -31,7 +32,11 @@ describe("initial MTA-STS preparation API", () => {
     expect(response?.status).toBe(200);
     expect(service.prepare).toHaveBeenCalledWith("tenant-a", "example.invalid");
     await expect(response?.json()).resolves.toMatchObject({
-      data: { state: "prepared", created: true, policy: { id: "0123456789abcdef" } },
+      data: {
+        state: "prepared",
+        created: true,
+        policy: { id: "0123456789abcdef" },
+      },
     });
   });
 
@@ -43,6 +48,7 @@ describe("initial MTA-STS preparation API", () => {
         request("PUT", {
           confirmation: "refresh-testing-policy",
           expectedPolicyId: "0123456789abcdef",
+          expectedRevision: 1,
           maxAge: 86_401,
         }),
         { ...dependencies(role), initialMtaSts: service },
@@ -53,10 +59,15 @@ describe("initial MTA-STS preparation API", () => {
         "tenant-a",
         "example.invalid",
         "0123456789abcdef",
+        1,
         86_401,
       );
       await expect(response?.json()).resolves.toMatchObject({
-        data: { state: "prepared", refreshed: true, policy: { id: "0123456789abcdef" } },
+        data: {
+          state: "prepared",
+          refreshed: true,
+          policy: { id: "0123456789abcdef" },
+        },
       });
     },
   );
@@ -98,6 +109,7 @@ describe("initial MTA-STS preparation API", () => {
         request("PUT", {
           confirmation: "confirm-testing-policy",
           expectedPolicyId: "0123456789abcdef",
+          expectedRevision: 1,
         }),
         { ...dependencies(role), initialMtaSts: service },
       );
@@ -107,6 +119,7 @@ describe("initial MTA-STS preparation API", () => {
         "tenant-a",
         "example.invalid",
         "0123456789abcdef",
+        1,
       );
       await expect(response?.json()).resolves.toMatchObject({
         data: { state: "prepared", confirmed: true, discovery: "published" },
@@ -116,7 +129,12 @@ describe("initial MTA-STS preparation API", () => {
 
   it("allows authenticated GET and reports an absent policy without requiring mutation authority", async () => {
     const service = preparationService({
-      load: vi.fn(() => Promise.resolve({ state: "absent" as const, domain: "example.invalid" })),
+      load: vi.fn(() =>
+        Promise.resolve({
+          state: "absent" as const,
+          domain: "example.invalid",
+        }),
+      ),
     });
     const response = await handle(request("GET"), {
       ...dependencies("unresolved"),
@@ -125,7 +143,25 @@ describe("initial MTA-STS preparation API", () => {
 
     expect(response?.status).toBe(200);
     expect(service.load).toHaveBeenCalledWith("tenant-a", "example.invalid");
-    await expect(response?.json()).resolves.toMatchObject({ data: { state: "absent" } });
+    await expect(response?.json()).resolves.toMatchObject({
+      data: { state: "absent" },
+    });
+  });
+
+  it("rejects a stale revision request before preparation mutation", async () => {
+    const service = preparationService({
+      refresh: vi.fn(() => Promise.reject(new MtaStsInitialRefreshConflictError())),
+    });
+    const response = await handle(
+      request("PUT", {
+        confirmation: "refresh-testing-policy",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 2,
+        maxAge: 86401,
+      }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+    expect(response?.status).toBe(409);
   });
 
   it("accepts only the bounded confirmation object", async () => {
@@ -199,7 +235,9 @@ describe("initial MTA-STS preparation API", () => {
     );
     expect(oversizedResponse?.status).toBe(400);
 
-    const validBody = JSON.stringify({ confirmation: "prepare-testing-policy" });
+    const validBody = JSON.stringify({
+      confirmation: "prepare-testing-policy",
+    });
     const misframedResponse = await handle(
       new Request(url(), {
         method: "PUT",
@@ -248,7 +286,9 @@ describe("initial MTA-STS preparation API", () => {
     [new MtaStsInitialMxValidationError(), 422],
     [new MtaStsInitialMxUnavailableError(), 503],
   ] as const)("maps %s to its safe API status", async (error, status) => {
-    const service = preparationService({ prepare: vi.fn(() => Promise.reject(error)) });
+    const service = preparationService({
+      prepare: vi.fn(() => Promise.reject(error)),
+    });
     const response = await handle(request("PUT", { confirmation: "prepare-testing-policy" }), {
       ...dependencies("operator"),
       initialMtaSts: service,
@@ -278,6 +318,7 @@ function preparationService(
       body: "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
       createdAt: "2026-09-14T12:00:00.000Z",
       publishedAt: null,
+      revision: 1,
     },
   };
   return {
@@ -330,7 +371,10 @@ function request(method: "GET" | "PUT", body?: unknown): Request {
       ...headers(),
       ...(serialized === undefined
         ? {}
-        : { "content-type": "application/json", "content-length": String(serialized.length) }),
+        : {
+            "content-type": "application/json",
+            "content-length": String(serialized.length),
+          }),
     },
     ...(serialized === undefined ? {} : { body: serialized }),
   });

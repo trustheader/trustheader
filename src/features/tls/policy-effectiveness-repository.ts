@@ -18,7 +18,7 @@ const policyHistorySql = `
     AND published_at IS NOT NULL
     AND published_at NOT LIKE 'pending:%'
     AND published_at NOT LIKE 'removing:%'
-  ORDER BY published_at ASC, policy_id ASC
+  ORDER BY published_at ASC, id ASC
   LIMIT 5001
 `;
 

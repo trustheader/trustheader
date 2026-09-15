@@ -4,7 +4,7 @@ import type { MonitoredDomainStore } from "../data/domains";
 import { normalizeMonitoredDomain } from "../domains/records";
 import type { DohJsonRecord, Resolver } from "../shared/resolver";
 import type { MtaStsPolicyDocument } from "../shared/types";
-import type { MtaStsPolicyVersion } from "./publication";
+import type { MtaStsPolicyCandidate, MtaStsPolicyVersion } from "./publication";
 
 export const INITIAL_MTA_STS_MAX_AGE_SECONDS = 86_400;
 export const INITIAL_MTA_STS_CONFIRMATION = "prepare-testing-policy";
@@ -24,10 +24,10 @@ export type MtaStsInitialRepositoryState =
 
 export interface MtaStsInitialPreparationRepository {
   inspectInitial(tenantId: string, domain: string): Promise<MtaStsInitialRepositoryState>;
-  createInitial(version: MtaStsPolicyVersion): Promise<"created" | "already-present">;
+  createInitial(version: MtaStsPolicyCandidate): Promise<"created" | "already-present">;
   refreshInitial(
     expected: Extract<MtaStsInitialRepositoryState, { readonly status: "present" }>,
-    replacement: MtaStsPolicyVersion,
+    replacement: MtaStsPolicyCandidate,
   ): Promise<"refreshed" | "conflict">;
   confirmInitialPublished(
     expected: Extract<MtaStsInitialRepositoryState, { readonly status: "present" }>,
@@ -47,6 +47,7 @@ export interface MtaStsInitialPolicyView {
     readonly body: string;
     readonly createdAt: string;
     readonly publishedAt: string | null;
+    readonly revision: number;
   };
 }
 
@@ -72,12 +73,14 @@ export interface MtaStsInitialPreparationService {
     tenantId: string,
     domain: string,
     expectedPolicyId: string,
+    expectedRevision: number,
     maxAge: number,
   ): Promise<MtaStsInitialRefreshResult>;
   confirmPublished(
     tenantId: string,
     domain: string,
     expectedPolicyId: string,
+    expectedRevision: number,
   ): Promise<MtaStsInitialConfirmationResult>;
 }
 
@@ -168,7 +171,10 @@ export function createMtaStsInitialPreparationService(
       if (monitored.is_active !== 1) throw new MtaStsInitialInactiveDomainError();
       const current = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
       if (current.status === "present") {
-        return { view: viewFromCurrent(normalizedDomain, current), created: false };
+        return {
+          view: viewFromCurrent(normalizedDomain, current),
+          created: false,
+        };
       }
 
       const document = await generateInitialTestingPolicy(
@@ -179,7 +185,7 @@ export function createMtaStsInitialPreparationService(
       if (Number.isNaN(createdAt.getTime())) {
         throw new MtaStsInitialConsistencyError();
       }
-      const version: MtaStsPolicyVersion = {
+      const version: MtaStsPolicyCandidate = {
         tenantId,
         document,
         createdAt: createdAt.toISOString(),
@@ -199,7 +205,7 @@ export function createMtaStsInitialPreparationService(
       };
     },
 
-    async refresh(tenantId, domain, expectedPolicyId, maxAge) {
+    async refresh(tenantId, domain, expectedPolicyId, expectedRevision, maxAge) {
       const normalizedDomain = normalizeRequestedDomain(domain);
       const monitored = await findOwnedDomain(options.domains, tenantId, normalizedDomain);
       if (monitored.is_active !== 1) throw new MtaStsInitialInactiveDomainError();
@@ -213,6 +219,7 @@ export function createMtaStsInitialPreparationService(
         current.discovery !== "published" ||
         current.publicationMarker.startsWith("removing:") ||
         current.version.document.policyId !== expectedPolicyId ||
+        current.version.revision !== expectedRevision ||
         (await policyIdFromBody(current.version.document.body)) !== expectedPolicyId
       ) {
         throw new MtaStsInitialRefreshConflictError();
@@ -224,14 +231,17 @@ export function createMtaStsInitialPreparationService(
         maxAge,
       );
       if (document.body === current.version.document.body) {
-        return { view: viewFromCurrent(normalizedDomain, current), refreshed: false };
+        return {
+          view: viewFromCurrent(normalizedDomain, current),
+          refreshed: false,
+        };
       }
       if (document.policyId === expectedPolicyId) {
         throw new MtaStsInitialRefreshConflictError();
       }
       const refreshedAt = now();
       if (Number.isNaN(refreshedAt.getTime())) throw new MtaStsInitialConsistencyError();
-      const replacement: MtaStsPolicyVersion = {
+      const replacement: MtaStsPolicyCandidate = {
         tenantId,
         document,
         createdAt: refreshedAt.toISOString(),
@@ -248,10 +258,13 @@ export function createMtaStsInitialPreparationService(
       ) {
         throw new MtaStsInitialConsistencyError();
       }
-      return { view: viewFromCurrent(normalizedDomain, after), refreshed: true };
+      return {
+        view: viewFromCurrent(normalizedDomain, after),
+        refreshed: true,
+      };
     },
 
-    async confirmPublished(tenantId, domain, expectedPolicyId) {
+    async confirmPublished(tenantId, domain, expectedPolicyId, expectedRevision) {
       const normalizedDomain = normalizeRequestedDomain(domain);
       const monitored = await findOwnedDomain(options.domains, tenantId, normalizedDomain);
       if (monitored.is_active !== 1) throw new MtaStsInitialInactiveDomainError();
@@ -261,12 +274,16 @@ export function createMtaStsInitialPreparationService(
         current.version.document.mode !== "testing" ||
         current.publicationMarker.startsWith("removing:") ||
         current.version.document.policyId !== expectedPolicyId ||
+        current.version.revision !== expectedRevision ||
         (await policyIdFromBody(current.version.document.body)) !== expectedPolicyId
       ) {
         throw new MtaStsInitialRefreshConflictError();
       }
       if (current.discovery === "published") {
-        return { view: viewFromCurrent(normalizedDomain, current), confirmed: false };
+        return {
+          view: viewFromCurrent(normalizedDomain, current),
+          confirmed: false,
+        };
       }
       if (current.publicationMarker !== `pending:${expectedPolicyId}`) {
         throw new MtaStsInitialRefreshConflictError();
@@ -293,12 +310,16 @@ export function createMtaStsInitialPreparationService(
         after.status !== "present" ||
         after.discovery !== "published" ||
         after.publicationMarker !== publishedAt ||
+        after.version.revision !== expectedRevision ||
         after.version.publishedAt !== publishedAt ||
         after.version.document.policyId !== expectedPolicyId
       ) {
         throw new MtaStsInitialConsistencyError();
       }
-      return { view: viewFromCurrent(normalizedDomain, after), confirmed: true };
+      return {
+        view: viewFromCurrent(normalizedDomain, after),
+        confirmed: true,
+      };
     },
   };
 }
@@ -337,7 +358,9 @@ async function lookupLinkedDiscoveryRecords(
       if (cnames.length > 0) throw new MtaStsInitialDiscoveryUnavailableError();
       return txt
         .map((answer) => {
-          const decoded = decodeTxtPresentation(answer.data, { allowUnquoted: true });
+          const decoded = decodeTxtPresentation(answer.data, {
+            allowUnquoted: true,
+          });
           if (decoded === null) throw new MtaStsInitialDiscoveryUnavailableError();
           return decoded;
         })
@@ -431,6 +454,7 @@ function viewFromCurrent(
       body: document.body,
       createdAt: current.version.createdAt,
       publishedAt: current.version.publishedAt,
+      revision: current.version.revision,
     },
   };
 }
@@ -559,7 +583,7 @@ function validMxHost(value: string): boolean {
   );
 }
 
-function sameVersion(left: MtaStsPolicyVersion, right: MtaStsPolicyVersion): boolean {
+function sameVersion(left: MtaStsPolicyCandidate, right: MtaStsPolicyCandidate): boolean {
   return (
     left.tenantId === right.tenantId &&
     left.createdAt === right.createdAt &&

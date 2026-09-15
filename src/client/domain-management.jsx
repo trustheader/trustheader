@@ -112,12 +112,21 @@ export async function loadMtastsInitialState(domain, request = defaultFetch) {
     };
   }
 }
-export async function confirmMtastsPublished(domain, expectedPolicyId, request = defaultFetch) {
+export async function confirmMtastsPublished(
+  domain,
+  expectedPolicyId,
+  expectedRevision,
+  request = defaultFetch,
+) {
   const data = await apiRequest(
     `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
     {
       method: "PUT",
-      body: JSON.stringify({ confirmation: "confirm-testing-policy", expectedPolicyId }),
+      body: JSON.stringify({
+        confirmation: "confirm-testing-policy",
+        expectedPolicyId,
+        expectedRevision,
+      }),
     },
     request,
   );
@@ -135,6 +144,7 @@ export async function confirmMtastsPublished(domain, expectedPolicyId, request =
 export async function refreshMtastsTesting(
   domain,
   expectedPolicyId,
+  expectedRevision,
   maxAge,
   request = defaultFetch,
 ) {
@@ -142,7 +152,12 @@ export async function refreshMtastsTesting(
     `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
     {
       method: "PUT",
-      body: JSON.stringify({ confirmation: "refresh-testing-policy", expectedPolicyId, maxAge }),
+      body: JSON.stringify({
+        confirmation: "refresh-testing-policy",
+        expectedPolicyId,
+        expectedRevision,
+        maxAge,
+      }),
     },
     request,
   );
@@ -182,7 +197,11 @@ export function isCurrentMtastsPreparationGeneration(currentGeneration, requestG
 }
 export async function loadDomainListState(request = defaultFetch) {
   try {
-    return { status: "ready", domains: await loadDomainList(request), error: "" };
+    return {
+      status: "ready",
+      domains: await loadDomainList(request),
+      error: "",
+    };
   } catch (cause) {
     return {
       status: "error",
@@ -193,7 +212,11 @@ export async function loadDomainListState(request = defaultFetch) {
 }
 export async function loadDomainDetailState(domain, request = defaultFetch) {
   try {
-    return { status: "ready", detail: await loadDomainDetail(domain, request), error: "" };
+    return {
+      status: "ready",
+      detail: await loadDomainDetail(domain, request),
+      error: "",
+    };
   } catch (cause) {
     return {
       status: "error",
@@ -278,7 +301,11 @@ export default function DomainManagement({ pathname = "/domains" }) {
           setMtastsPreview(
             isMtastsPreview(data?.preview)
               ? { domain, status: "ready", preview: data.preview }
-              : { domain, status: "error", error: "The MTA-STS preview was not returned." },
+              : {
+                  domain,
+                  status: "error",
+                  error: "The MTA-STS preview was not returned.",
+                },
           );
       })
       .catch((cause) => {
@@ -495,7 +522,9 @@ export default function DomainManagement({ pathname = "/domains" }) {
       const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
         method: "PATCH",
         body: JSON.stringify(
-          buildDomainMutationBody(detail, requested, { acknowledgeAddressChange: changedMode }),
+          buildDomainMutationBody(detail, requested, {
+            acknowledgeAddressChange: changedMode,
+          }),
         ),
       });
       setDetail(data.domain);
@@ -603,20 +632,20 @@ export default function DomainManagement({ pathname = "/domains" }) {
           mtastsPreview={mtastsPreview?.domain === detail.domain ? mtastsPreview : null}
           mtastsInitial={mtastsInitial?.domain === detail.domain ? mtastsInitial : null}
           onPrepareMtasts={() => prepareMtasts(detail.domain)}
-          onConfirmMtastsPublished={(expectedPolicyId) =>
+          onConfirmMtastsPublished={(expectedPolicyId, expectedRevision) =>
             mutateMtasts(
               detail.domain,
-              () => confirmMtastsPublished(detail.domain, expectedPolicyId),
+              () => confirmMtastsPublished(detail.domain, expectedPolicyId, expectedRevision),
               (data) =>
                 data.confirmed
                   ? "Discovery matched the stored policy id and is now marked published. No DNS record was written."
                   : "Discovery was already marked published. No DNS record was written.",
             )
           }
-          onRefreshMtasts={(expectedPolicyId, maxAge) =>
+          onRefreshMtasts={(expectedPolicyId, expectedRevision, maxAge) =>
             mutateMtasts(
               detail.domain,
-              () => refreshMtastsTesting(detail.domain, expectedPolicyId, maxAge),
+              () => refreshMtastsTesting(detail.domain, expectedPolicyId, expectedRevision, maxAge),
               (data) =>
                 data.refreshed
                   ? "The new testing body is stored and publicly served with pending discovery. Read it back before changing DNS."

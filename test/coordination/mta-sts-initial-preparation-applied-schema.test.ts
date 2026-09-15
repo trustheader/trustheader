@@ -41,7 +41,9 @@ describe("initial MTA-STS preparation against the applied schema", () => {
     });
     const prepared = await service.prepare(tenantId, refreshDomain);
     const oldId = prepared.view.policy?.id;
-    if (oldId === undefined) throw new Error("prepared policy id missing");
+    const oldRevision = prepared.view.policy?.revision;
+    if (oldId === undefined || oldRevision === undefined)
+      throw new Error("prepared policy id missing");
     const confirmation = createMtaStsInitialPreparationService({
       repository: createD1MtaStsPolicyRepository(database),
       domains: createD1MonitoredDomainStore(database),
@@ -49,10 +51,13 @@ describe("initial MTA-STS preparation against the applied schema", () => {
       now: () => new Date("2026-09-14T12:30:00.000Z"),
     });
     await expect(
-      confirmation.confirmPublished(tenantId, refreshDomain, oldId),
-    ).resolves.toMatchObject({ confirmed: true, view: { discovery: "published" } });
+      confirmation.confirmPublished(tenantId, refreshDomain, oldId, oldRevision),
+    ).resolves.toMatchObject({
+      confirmed: true,
+      view: { discovery: "published" },
+    });
 
-    const refreshed = await service.refresh(tenantId, refreshDomain, oldId, 86_401);
+    const refreshed = await service.refresh(tenantId, refreshDomain, oldId, oldRevision, 86_401);
 
     expect(refreshed.refreshed).toBe(true);
     expect(refreshed.view.policy?.id).not.toBe(oldId);
@@ -73,7 +78,7 @@ describe("initial MTA-STS preparation against the applied schema", () => {
     ).resolves.toEqual({ count: 2 });
   });
 
-  it("allows one CAS winner and rejects A-to-B-to-A retained-history reactivation", async () => {
+  it("allows one CAS winner and accepts A-to-B-to-A retained-history reactivation", async () => {
     const refreshDomain = "refresh-race.example.invalid";
     const database = requiredDatabase();
     await resetDomain(database, tenantId, refreshDomain);
@@ -86,24 +91,28 @@ describe("initial MTA-STS preparation against the applied schema", () => {
     });
     const prepared = await service.prepare(tenantId, refreshDomain);
     const firstId = prepared.view.policy?.id;
-    if (firstId === undefined) throw new Error("prepared policy id missing");
+    const firstRevision = prepared.view.policy?.revision;
+    if (firstId === undefined || firstRevision === undefined)
+      throw new Error("prepared policy id missing");
     const confirmation = createMtaStsInitialPreparationService({
       repository: createD1MtaStsPolicyRepository(database),
       domains: createD1MonitoredDomainStore(database),
       createResolver: () => resolverForTxt(refreshDomain, firstId),
       now: () => new Date("2026-09-14T12:30:00.000Z"),
     });
-    await confirmation.confirmPublished(tenantId, refreshDomain, firstId);
+    await confirmation.confirmPublished(tenantId, refreshDomain, firstId, firstRevision);
 
     const contenders = await Promise.allSettled([
-      service.refresh(tenantId, refreshDomain, firstId, 86_401),
-      service.refresh(tenantId, refreshDomain, firstId, 86_401),
+      service.refresh(tenantId, refreshDomain, firstId, firstRevision, 86_401),
+      service.refresh(tenantId, refreshDomain, firstId, firstRevision, 86_401),
     ]);
     expect(contenders.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(contenders.filter((result) => result.status === "rejected")).toHaveLength(1);
     const current = await service.load(tenantId, refreshDomain);
     const secondId = current.policy?.id;
-    if (secondId === undefined) throw new Error("refreshed policy id missing");
+    const secondRevision = current.policy?.revision;
+    if (secondId === undefined || secondRevision === undefined)
+      throw new Error("refreshed policy id missing");
 
     const secondConfirmation = createMtaStsInitialPreparationService({
       repository: createD1MtaStsPolicyRepository(database),
@@ -111,13 +120,43 @@ describe("initial MTA-STS preparation against the applied schema", () => {
       createResolver: () => resolverForTxt(refreshDomain, secondId),
       now: () => new Date("2026-09-14T13:30:00.000Z"),
     });
-    await secondConfirmation.confirmPublished(tenantId, refreshDomain, secondId);
+    await secondConfirmation.confirmPublished(tenantId, refreshDomain, secondId, secondRevision);
 
-    await expect(service.refresh(tenantId, refreshDomain, secondId, 86_400)).rejects.toThrow(
-      /conflict/u,
+    await expect(
+      service.refresh(tenantId, refreshDomain, secondId, secondRevision, 86_400),
+    ).resolves.toMatchObject({
+      refreshed: true,
+      view: { policy: { id: firstId, maxAge: 86_400 } },
+    });
+    const repeated = await service.load(tenantId, refreshDomain);
+    const repeatedRevision = repeated.policy?.revision;
+    const repeatedBody = repeated.policy?.body;
+    if (repeatedRevision === undefined || repeatedBody === undefined) {
+      throw new Error("repeated policy revision missing");
+    }
+    expect(repeatedRevision).not.toBe(firstRevision);
+
+    const get = await serveMtaStsPolicy(
+      new Request(`https://mta-sts.${refreshDomain}/.well-known/mta-sts.txt`),
+      database,
     );
+    expect(get.status).toBe(200);
+    await expect(get.text()).resolves.toBe(repeatedBody);
+    const head = await serveMtaStsPolicy(
+      new Request(`https://mta-sts.${refreshDomain}/.well-known/mta-sts.txt`, {
+        method: "HEAD",
+      }),
+      database,
+    );
+    expect(head.status).toBe(200);
+    await expect(head.text()).resolves.toBe("");
+
+    await expect(
+      confirmation.confirmPublished(tenantId, refreshDomain, firstId, firstRevision),
+    ).rejects.toThrow(/conflict/u);
     await expect(service.load(tenantId, refreshDomain)).resolves.toMatchObject({
-      policy: { id: secondId, maxAge: 86_401 },
+      discovery: "pending",
+      policy: { id: firstId, revision: repeatedRevision, publishedAt: null },
     });
     await expect(
       database
@@ -126,7 +165,190 @@ describe("initial MTA-STS preparation against the applied schema", () => {
         )
         .bind(tenantId, refreshDomain)
         .first<{ count: number }>(),
-    ).resolves.toEqual({ count: 2 });
+    ).resolves.toEqual({ count: 3 });
+  });
+
+  it("rejects database work captured against an earlier same-id revision", async () => {
+    const staleDomain = "stale-revision.example.invalid";
+    const database = requiredDatabase();
+    await resetDomain(database, tenantId, staleDomain);
+    await insertDomain(database, tenantId, staleDomain, 1);
+    const policyId = "aaaaaaaaaaaaaaaa";
+    const body = "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n";
+    const publishedAt = "2026-09-14T12:30:00.000Z";
+    await database.batch([
+      database
+        .prepare(
+          `INSERT INTO mta_sts_policy
+             (tenant_id, domain, policy_id, mode, mx_patterns, max_age, published_at)
+           VALUES (?, ?, ?, 'testing', '["mx.example.invalid"]', 86400, ?)`,
+        )
+        .bind(tenantId, staleDomain, policyId, publishedAt),
+      database
+        .prepare(
+          `INSERT INTO mta_sts_policy_version
+             (id, tenant_id, domain, policy_id, mode, mx_patterns, max_age, body,
+              created_at, published_at)
+           VALUES
+             (910001, ?, ?, ?, 'testing', '["mx.example.invalid"]', 86400, ?, ?, ?),
+             (910002, ?, ?, 'bbbbbbbbbbbbbbbb', 'testing', '["mx.example.invalid"]', 86401, ?, ?, ?),
+             (910003, ?, ?, ?, 'testing', '["mx.example.invalid"]', 86400, ?, ?, ?)`,
+        )
+        .bind(
+          tenantId,
+          staleDomain,
+          policyId,
+          body,
+          createdAt,
+          publishedAt,
+          tenantId,
+          staleDomain,
+          body.replace("86400", "86401"),
+          createdAt,
+          publishedAt,
+          tenantId,
+          staleDomain,
+          policyId,
+          body,
+          createdAt,
+          publishedAt,
+        ),
+    ]);
+    const repository = createD1MtaStsPolicyRepository(database);
+    const stale = {
+      status: "present" as const,
+      version: {
+        revision: 910001,
+        tenantId,
+        document: {
+          domain: staleDomain,
+          policyId,
+          mode: "testing" as const,
+          mxPatterns: ["mx.example.invalid"],
+          maxAge: 86_400,
+          body,
+        },
+        createdAt,
+        publishedAt,
+      },
+      discovery: "published" as const,
+      publicationMarker: publishedAt,
+    };
+    await expect(
+      repository.refreshInitial(stale, {
+        tenantId,
+        document: {
+          ...stale.version.document,
+          policyId: "cccccccccccccccc",
+          maxAge: 86_402,
+          body: body.replace("86400", "86402"),
+        },
+        createdAt,
+        publishedAt: null,
+      }),
+    ).resolves.toBe("conflict");
+    await expect(
+      database
+        .prepare(
+          "SELECT policy_id, published_at FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?",
+        )
+        .bind(tenantId, staleDomain)
+        .first(),
+    ).resolves.toEqual({ policy_id: policyId, published_at: publishedAt });
+
+    await database
+      .prepare("UPDATE mta_sts_policy SET published_at = ? WHERE tenant_id = ? AND domain = ?")
+      .bind(`pending:${policyId}`, tenantId, staleDomain)
+      .run();
+    await database
+      .prepare("UPDATE mta_sts_policy_version SET published_at = NULL WHERE id = 910003")
+      .run();
+    await expect(
+      repository.confirmInitialPublished(
+        {
+          ...stale,
+          discovery: "pending",
+          publicationMarker: `pending:${policyId}`,
+          version: { ...stale.version, publishedAt: null },
+        },
+        publishedAt,
+      ),
+    ).resolves.toBe("conflict");
+    await expect(
+      database
+        .prepare(
+          `SELECT p.published_at AS current_marker, v.published_at AS current_revision_marker
+           FROM mta_sts_policy AS p
+           JOIN mta_sts_policy_version AS v ON v.id = 910003
+           WHERE p.tenant_id = ? AND p.domain = ?`,
+        )
+        .bind(tenantId, staleDomain)
+        .first(),
+    ).resolves.toEqual({ current_marker: `pending:${policyId}`, current_revision_marker: null });
+
+    await expect(
+      repository.markPublished(tenantId, staleDomain, policyId, 910001, publishedAt),
+    ).resolves.toBe(false);
+    await database.batch([
+      database
+        .prepare("UPDATE mta_sts_policy SET published_at = ? WHERE tenant_id = ? AND domain = ?")
+        .bind(publishedAt, tenantId, staleDomain),
+      database
+        .prepare("UPDATE mta_sts_policy_version SET published_at = ? WHERE id = 910003")
+        .bind(publishedAt),
+    ]);
+    await expect(repository.claimRemoval(tenantId, staleDomain, policyId, 910001)).resolves.toBe(
+      false,
+    );
+    await database
+      .prepare("UPDATE mta_sts_policy SET published_at = ? WHERE tenant_id = ? AND domain = ?")
+      .bind(`removing:${policyId}`, tenantId, staleDomain)
+      .run();
+    await expect(repository.deleteCurrent(tenantId, staleDomain, policyId, 910001)).resolves.toBe(
+      false,
+    );
+    await expect(
+      database
+        .prepare("SELECT COUNT(*) AS count FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?")
+        .bind(tenantId, staleDomain)
+        .first(),
+    ).resolves.toEqual({ count: 1 });
+  });
+
+  it("lets one migrated pending writer append history", async () => {
+    const pendingDomain = "pending-writer.example.invalid";
+    const database = requiredDatabase();
+    await resetDomain(database, tenantId, pendingDomain);
+    await insertDomain(database, tenantId, pendingDomain, 1);
+    const repository = createD1MtaStsPolicyRepository(database);
+    const body = "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n";
+    const candidate = {
+      tenantId,
+      document: {
+        domain: pendingDomain,
+        policyId: "dddddddddddddddd",
+        mode: "testing" as const,
+        mxPatterns: ["mx.example.invalid"],
+        maxAge: 86_400,
+        body,
+      },
+      createdAt,
+      publishedAt: null,
+    };
+
+    const outcomes = await Promise.all([
+      repository.writeCandidate(candidate),
+      repository.writeCandidate(candidate),
+    ]);
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    await expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM mta_sts_policy_version WHERE tenant_id = ? AND domain = ?",
+        )
+        .bind(tenantId, pendingDomain)
+        .first(),
+    ).resolves.toEqual({ count: 1 });
   });
 
   it("moves public serving from 404 to the exact stored CRLF body through the API", async () => {
@@ -269,7 +491,7 @@ describe("initial MTA-STS preparation against the applied schema", () => {
         createdAt,
         publishedAt: null,
       }),
-    ).rejects.toThrow(/UNIQUE constraint failed/u);
+    ).rejects.toThrow(/NOT NULL|not atomic/u);
     await expect(
       database
         .prepare("SELECT COUNT(*) AS count FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?")
@@ -421,7 +643,12 @@ function dependencies(
         Promise.resolve(
           attachAccessAuthorization(
             { email: identityKey },
-            { identityKey, role, source: "identity-role", bootstrapOpen: false },
+            {
+              identityKey,
+              role,
+              source: "identity-role",
+              bootstrapOpen: false,
+            },
           ),
         ),
       ),
@@ -440,7 +667,10 @@ function apiRequest(method: "GET" | "PUT", body?: unknown): Request {
       "cf-access-jwt-assertion": "verified-by-test-double",
       ...(serialized === undefined
         ? {}
-        : { "content-type": "application/json", "content-length": String(serialized.length) }),
+        : {
+            "content-type": "application/json",
+            "content-length": String(serialized.length),
+          }),
     },
     ...(serialized === undefined ? {} : { body: serialized }),
   });
@@ -454,7 +684,14 @@ function resolverFor(recordDomain: string, host: string) {
         resolver: "primary" as const,
         message: {
           Status: 0,
-          Answer: [{ name: `${recordDomain}.`, type: 15, TTL: 300, data: `10 ${host}.` }],
+          Answer: [
+            {
+              name: `${recordDomain}.`,
+              type: 15,
+              TTL: 300,
+              data: `10 ${host}.`,
+            },
+          ],
         },
       }),
     ),

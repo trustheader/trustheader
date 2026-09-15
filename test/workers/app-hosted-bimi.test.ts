@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { loadDelegationExitBundle } from "../../src/workers/app";
 
 const publishedPolicy = {
+  id: 1,
   tenant_id: "tenant-a",
   domain: "example.invalid",
   policy_id: "policy1",
