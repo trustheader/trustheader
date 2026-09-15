@@ -121,6 +121,11 @@ smoke:
 hosted-spf-proof phase:
     node scripts/dev/prove-hosted-spf-lifecycle.mjs --phase {{ quote(phase) }}
 
+# verify one hosted MTA-STS hostname reaches the public Worker for the supported client matrix
+[group('infra')]
+mta-sts-reachability hostname:
+    node scripts/mta-sts-reachability.mjs {{ quote(hostname) }}
+
 # one-command bootstrap of a new self-hosted instance's wrangler config
 [group('dev')]
 [positional-arguments]

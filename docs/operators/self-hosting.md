@@ -508,6 +508,8 @@ may be replaced by “the deploy command succeeded.”
 Also test the anonymous public boundary:
 
 ```sh
+just mta-sts-reachability mta-sts.mail.example
+
 curl -i https://mta-sts.mail.example/.well-known/mta-sts.txt
 curl -i -X POST \
   -H 'content-type: application/tlsrpt+json' \
@@ -519,6 +521,26 @@ The policy request returns `200` with `content-type: text/plain` only after a po
 published for that host. An unconfigured host can return `404`; an Access login page or redirect is
 always a configuration error. A valid TLS report returns an accepted response and follows the same
 R2 and Queue pipeline.
+
+Before considering a hosted policy hostname ready, add a zone custom rule at the
+`http_request_firewall_custom` entrypoint. Use action `skip`, enable logging, select products `bic`,
+`hot`, `securityLevel`, `uaBlock`, and `zoneLockdown`, and use this expression:
+
+```text
+(starts_with(http.host, "mta-sts.")) or (http.request.uri.path eq "/.well-known/mta-sts.txt") or (http.request.uri.path eq "/v1/tls")
+```
+
+This keeps Browser Integrity Check enabled elsewhere while allowing anonymous mail infrastructure
+to fetch a policy and reach the TLS-report Worker regardless of its normal client signature. Run the
+named `just mta-sts-reachability` check after every new hosted hostname is routed; one working client
+does not prove the public surface.
+
+An edge rejection is visible after the fact in Cloudflare Security Events and in the
+`firewallEventsAdaptive` GraphQL dataset, where `source: bic`, the action, request path, timestamp,
+and User-Agent identify the Browser Integrity Check decision. It cannot appear in Worker logs because
+the Worker did not run. Keep logging enabled on the skip rule so matching skip events are available
+in Security Events. Treat these event surfaces as diagnostic evidence rather than a complete traffic
+census.
 
 ## 11. Enable routine CI deployment
 
