@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.1](https://github.com/m7kni/dmarc-reporties/compare/v0.28.0...v0.28.1) (2026-09-15)
+
+
+### Documentation
+
+* park MTA-STS product writes at release broker boundary ([1bb46fd](https://github.com/m7kni/dmarc-reporties/commit/1bb46fdb1ff2085851143e9fcb97b3976ff12d83))
+
 ## [0.28.0](https://github.com/m7kni/dmarc-reporties/compare/v0.27.2...v0.28.0) (2026-09-14)
 
 
