@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.28.2](https://github.com/m7kni/dmarc-reporties/compare/v0.28.1...v0.28.2) (2026-09-15)
+
+
+### Bug Fixes
+
+* key MTA-STS history by revision ([bb21d42](https://github.com/m7kni/dmarc-reporties/commit/bb21d42ce60b0ae05385376db1ae3584de1dbd9c))
+* verify anonymous MTA-STS reachability ([e7c034f](https://github.com/m7kni/dmarc-reporties/commit/e7c034f7bebf86d82daec7533f5b2fdd63fa1f7b))
+
+
+### Documentation
+
+* accept MSS-0400 review and park dormant publication race ([652530a](https://github.com/m7kni/dmarc-reporties/commit/652530a266e1b85f2f7c0a4f1dc5bcf1d6e491bb))
+* close Wave 59 tracker outcomes ([ee0718a](https://github.com/m7kni/dmarc-reporties/commit/ee0718a3429f26237e1c107d788646e0ff19c536))
+* park Wave 60 tasks with evidence ([5d645e1](https://github.com/m7kni/dmarc-reporties/commit/5d645e1fd5fc0e795ff1d154c2da9f48abbc5e10))
+* reconcile local fan-out overrides with root resolution authority ([d2cd9a4](https://github.com/m7kni/dmarc-reporties/commit/d2cd9a405c661253132a946fa230f217eac8eae6))
+* record MSS-0400 history contract and CI trigger decisions ([fc125be](https://github.com/m7kni/dmarc-reporties/commit/fc125be3746b960e8868b0ae39cc3383ad542f4b))
+* sync approved fan-out scheduling and route verification ([41729aa](https://github.com/m7kni/dmarc-reporties/commit/41729aaecb24757f42304ecec5ccf2ea4d48e734))
+* sync fan-out protocol and correct MSS-0400 provenance note ([6c795b6](https://github.com/m7kni/dmarc-reporties/commit/6c795b68667fd8a2cff0d0b0797485f1a4fe9d9d))
+* sync polling and integration contracts ([2d6c4bd](https://github.com/m7kni/dmarc-reporties/commit/2d6c4bd75216fc92d01c36bc47f515f4e417da22))
+* sync wave orchestration and existing-root contracts ([dc5a975](https://github.com/m7kni/dmarc-reporties/commit/dc5a975cf76349cd1bb4bbaf5976f2d27f5b225b))
+
+
+### Miscellaneous
+
+* record reviewed identifier history ([3887ced](https://github.com/m7kni/dmarc-reporties/commit/3887cede92645b92b52a976f26538567cd960b14))
+* refresh identifier baseline ([64a950c](https://github.com/m7kni/dmarc-reporties/commit/64a950cf6cb0207e34ede89a2436e7cdc26e921f))
+
 ## [0.28.1](https://github.com/m7kni/dmarc-reporties/compare/v0.28.0...v0.28.1) (2026-09-15)
 
 
