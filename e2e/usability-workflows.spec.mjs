@@ -538,6 +538,8 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   const sources = [`192.0.2.${String(sourceSuffix)}`, `192.0.2.${String(sourceSuffix + 1)}`];
   const disposableRunId = `${DISPOSABLE_FAILURE_REPORT_ID_PREFIX}${String(Date.now())}`;
   const originalEnvelopeIds = sources.map((_, index) => `${disposableRunId}-${String(index)}`);
+  /** @type {Map<string, number>} */
+  const disposableReportIdsBySource = new Map();
   const payloads = sources.map((source, index) => {
     const originalEnvelopeId = originalEnvelopeIds[index];
     if (originalEnvelopeId === undefined) throw new Error("Disposable report identity is missing.");
@@ -572,6 +574,10 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
   };
   /** @param {string} source */
   const deleteThroughUi = async (source) => {
+    const expectedReportId = disposableReportIdsBySource.get(source);
+    if (expectedReportId === undefined) {
+      throw new Error(`Disposable failure report id is missing for ${source}.`);
+    }
     const row = rowFor(source);
     await expect(row).toHaveCount(1);
     await row.getByRole("button", { name: "Open failure report", exact: true }).click();
@@ -581,7 +587,106 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     const dialog = detail.getByRole("alertdialog");
     await expect(dialog).toBeFocused();
     await expect(dialog).toContainText("raw archived object");
-    await dialog.getByRole("button", { name: "Permanently delete report", exact: true }).click();
+    const expectedPath = `/api/v1/failure-reports/${String(expectedReportId)}`;
+    /** @param {import("@playwright/test").Request} request */
+    const isFailureReportDelete = (request) =>
+      request.method() === "DELETE" &&
+      /^\/api\/v1\/failure-reports\/\d+$/u.test(new URL(request.url()).pathname);
+    /** @type {(outcome: { kind: "response", response: import("@playwright/test").Response } | { kind: "failure", failedRequest: import("@playwright/test").Request }) => void} */
+    let settleDeletionOutcome;
+    const deletionOutcome = new Promise((resolve) => {
+      settleDeletionOutcome = resolve;
+    });
+    /** @param {import("@playwright/test").Response} response */
+    const observeDeletionResponse = (response) => {
+      if (!isFailureReportDelete(response.request())) return;
+      stopObservingDeletionOutcome();
+      settleDeletionOutcome({ kind: "response", response });
+    };
+    /** @param {import("@playwright/test").Request} failedRequest */
+    const observeDeletionFailure = (failedRequest) => {
+      if (!isFailureReportDelete(failedRequest)) return;
+      stopObservingDeletionOutcome();
+      settleDeletionOutcome({ kind: "failure", failedRequest });
+    };
+    function stopObservingDeletionOutcome() {
+      page.off("response", observeDeletionResponse);
+      page.off("requestfailed", observeDeletionFailure);
+    }
+    page.on("response", observeDeletionResponse);
+    page.on("requestfailed", observeDeletionFailure);
+    const deletionRequest = page.waitForRequest(isFailureReportDelete);
+    const deleteStartedAt = performance.now();
+    try {
+      await dialog.getByRole("button", { name: "Permanently delete report", exact: true }).click();
+      let request;
+      try {
+        request = await deletionRequest;
+      } catch (error) {
+        const elapsedMs = Math.round(performance.now() - deleteStartedAt);
+        console.log(
+          JSON.stringify({
+            event: "failure-report-delete",
+            method: "DELETE",
+            pathname: expectedPath,
+            outcome: "request-not-observed",
+            elapsedMs,
+          }),
+        );
+        throw new Error(
+          `Permanent deletion did not issue DELETE ${expectedPath} after ${String(elapsedMs)}ms.`,
+          { cause: error },
+        );
+      }
+      const pathname = new URL(request.url()).pathname;
+      const outcome = await deletionOutcome;
+      const elapsedMs = Math.round(performance.now() - deleteStartedAt);
+      if (outcome.kind === "failure") {
+        const failure = outcome.failedRequest.failure()?.errorText ?? "unknown request failure";
+        console.log(
+          JSON.stringify({
+            event: "failure-report-delete",
+            method: request.method(),
+            pathname,
+            outcome: "request-failed",
+            failure,
+            elapsedMs,
+          }),
+        );
+        throw new Error(
+          `Permanent deletion request DELETE ${pathname} failed after ${String(elapsedMs)}ms: ${failure}`,
+        );
+      }
+      const body = await outcome.response.json().catch(() => null);
+      console.log(
+        JSON.stringify({
+          event: "failure-report-delete",
+          method: request.method(),
+          pathname,
+          outcome: "response",
+          status: outcome.response.status(),
+          purgeReportId: body?.data?.purge?.reportId ?? null,
+          elapsedMs,
+        }),
+      );
+      expect(request.method(), "Permanent deletion must issue DELETE.").toBe("DELETE");
+      expect(pathname, "Permanent deletion must target the exact disposable report.").toBe(
+        expectedPath,
+      );
+      expect(outcome.response.status(), `DELETE ${pathname} must return HTTP 200.`).toBe(200);
+      expect(body?.status, `DELETE ${pathname} must return an ok response.`).toBe("ok");
+      expect(body?.data?.purge?.status, `DELETE ${pathname} must purge the report.`).toBe("purged");
+      expect(
+        body?.data?.purge?.reportId,
+        `DELETE ${pathname} must confirm the exact purged report id.`,
+      ).toBe(expectedReportId);
+      expect(
+        (await listFailureReportsThroughApi()).some((report) => report.id === expectedReportId),
+        `The authenticated API must no longer list failure report ${String(expectedReportId)} after DELETE.`,
+      ).toBe(false);
+    } finally {
+      stopObservingDeletionOutcome();
+    }
     await expect(rowFor(source)).toHaveCount(0);
   };
 
@@ -614,6 +719,17 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
           { timeout: FAILURE_REPORT_PROCESSING_TIMEOUT_MS, intervals: [5_000] },
         )
         .toEqual([true, true]);
+      const reports = await listFailureReportsThroughApi();
+      for (const [index, source] of sources.entries()) {
+        const originalEnvelopeId = originalEnvelopeIds[index];
+        const report = reports.find(
+          (item) => item.sourceIp === source && item.originalEnvelopeId === originalEnvelopeId,
+        );
+        if (report === undefined) {
+          throw new Error(`Disposable failure report id is unavailable for ${source}.`);
+        }
+        disposableReportIdsBySource.set(source, report.id);
+      }
     });
     if (stagingArchiveBucket !== null) {
       await test.step("retain one disposable archive locator only for the staging teardown control", async () => {
