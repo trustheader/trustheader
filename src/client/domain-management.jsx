@@ -112,6 +112,53 @@ export async function loadMtastsInitialState(domain, request = defaultFetch) {
     };
   }
 }
+export async function confirmMtastsPublished(domain, expectedPolicyId, request = defaultFetch) {
+  const data = await apiRequest(
+    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ confirmation: "confirm-testing-policy", expectedPolicyId }),
+    },
+    request,
+  );
+  if (
+    !isMtastsInitialState(data) ||
+    data.state !== "prepared" ||
+    data.domain !== domain ||
+    data.discovery !== "published" ||
+    data.policy.id !== expectedPolicyId ||
+    typeof data.confirmed !== "boolean"
+  )
+    throw new Error("The stored MTA-STS response was invalid.");
+  return data;
+}
+export async function refreshMtastsTesting(
+  domain,
+  expectedPolicyId,
+  maxAge,
+  request = defaultFetch,
+) {
+  const data = await apiRequest(
+    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ confirmation: "refresh-testing-policy", expectedPolicyId, maxAge }),
+    },
+    request,
+  );
+  if (
+    !isMtastsInitialState(data) ||
+    data.state !== "prepared" ||
+    data.domain !== domain ||
+    data.policy.mode !== "testing" ||
+    typeof data.refreshed !== "boolean" ||
+    (data.refreshed
+      ? data.discovery !== "pending" || data.policy.id === expectedPolicyId
+      : data.discovery !== "published" || data.policy.id !== expectedPolicyId)
+  )
+    throw new Error("The stored MTA-STS response was invalid.");
+  return data;
+}
 export function mtastsInitialReloadKey(domain) {
   return domain === null || domain === undefined
     ? null
@@ -295,6 +342,34 @@ export default function DomainManagement({ pathname = "/domains" }) {
         }
         setMtastsInitial({ domain, status: "ready", initial: data });
         setNotice({ tone: "success", text: mtastsPreparationNotice(data) });
+      })
+      .catch((cause) => {
+        if (isCurrent()) setError(errorMessage(cause, "The request failed."));
+      })
+      .finally(() => {
+        if (isCurrentMtastsPreparationGeneration(mtastsPreparationGeneration.current, generation)) {
+          setBusy(false);
+        }
+      });
+  };
+  const mutateMtasts = (domain, action, noticeText) => {
+    const generation = mtastsPreparationGeneration.current + 1;
+    mtastsPreparationGeneration.current = generation;
+    const isCurrent = () =>
+      isCurrentMtastsPreparation(
+        selectedDomain.current,
+        domain,
+        mtastsPreparationGeneration.current,
+        generation,
+      );
+    setBusy(true);
+    setError("");
+    setNotice(null);
+    void action()
+      .then((data) => {
+        if (!isCurrent()) return;
+        setMtastsInitial({ domain, status: "ready", initial: data });
+        setNotice({ tone: "success", text: noticeText(data) });
       })
       .catch((cause) => {
         if (isCurrent()) setError(errorMessage(cause, "The request failed."));
@@ -528,6 +603,26 @@ export default function DomainManagement({ pathname = "/domains" }) {
           mtastsPreview={mtastsPreview?.domain === detail.domain ? mtastsPreview : null}
           mtastsInitial={mtastsInitial?.domain === detail.domain ? mtastsInitial : null}
           onPrepareMtasts={() => prepareMtasts(detail.domain)}
+          onConfirmMtastsPublished={(expectedPolicyId) =>
+            mutateMtasts(
+              detail.domain,
+              () => confirmMtastsPublished(detail.domain, expectedPolicyId),
+              (data) =>
+                data.confirmed
+                  ? "Discovery matched the stored policy id and is now marked published. No DNS record was written."
+                  : "Discovery was already marked published. No DNS record was written.",
+            )
+          }
+          onRefreshMtasts={(expectedPolicyId, maxAge) =>
+            mutateMtasts(
+              detail.domain,
+              () => refreshMtastsTesting(detail.domain, expectedPolicyId, maxAge),
+              (data) =>
+                data.refreshed
+                  ? "The new testing body is stored and publicly served with pending discovery. Read it back before changing DNS."
+                  : "The policy body was unchanged. No DNS record was written.",
+            )
+          }
           onAcknowledge={acknowledgeDomainChange}
           changeConfirmationOpen={changeConfirmationOpen}
           onOpenChangeConfirmation={() => setChangeConfirmationOpen(true)}

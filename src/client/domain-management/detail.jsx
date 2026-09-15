@@ -202,8 +202,20 @@ export function MtastsPreview({ state }) {
   );
 }
 
-export function MtastsInitialPreparation({ state, busy, onPrepare = () => {} }) {
+export function MtastsInitialPreparation({
+  state,
+  busy,
+  onPrepare = () => {},
+  onConfirmPublished = () => {},
+  onRefresh = () => {},
+}) {
   const [confirmationOpen, setConfirmationOpen] = useState(false);
+  const [operationOpen, setOperationOpen] = useState(null);
+  const [maxAgeInput, setMaxAgeInput] = useState("3600");
+  const activePolicy = state?.initial?.policy;
+  useEffect(() => {
+    if (activePolicy) setMaxAgeInput(String(activePolicy.maxAge === 86400 ? 3600 : 86400));
+  }, [activePolicy?.id, activePolicy?.maxAge]);
   if (state === null || state.status === "loading")
     return (
       <section
@@ -321,6 +333,13 @@ export function MtastsInitialPreparation({ state, busy, onPrepare = () => {} }) 
 
   const { policy } = initial;
   if (policy === undefined) return null;
+  const nextMaxAge = Number(maxAgeInput);
+  const validMaxAge =
+    /^\d+$/u.test(maxAgeInput) &&
+    Number.isSafeInteger(nextMaxAge) &&
+    nextMaxAge >= 300 &&
+    nextMaxAge <= 31_557_600 &&
+    nextMaxAge !== policy.maxAge;
   return (
     <section
       className="grid min-w-0 gap-3 border-t border-border pt-4"
@@ -386,6 +405,95 @@ export function MtastsInitialPreparation({ state, busy, onPrepare = () => {} }) 
       <pre className="max-w-full overflow-x-auto" tabIndex={0} aria-label="Stored MTA-STS policy">
         <code>{policy.body}</code>
       </pre>
+      {initial.discovery === "pending" ? (
+        <div className="grid gap-2 border-t border-border pt-3">
+          <p>
+            Confirm DNS discovery only after the served policy body and the published discovery TXT
+            both carry this policy id. The server checks DNS before marking it published. This
+            action does not write DNS.
+          </p>
+          <button
+            className={actionClass}
+            type="button"
+            disabled={busy}
+            onClick={() => setOperationOpen("confirm")}
+          >
+            Confirm DNS discovery
+          </button>
+        </div>
+      ) : policy.mode === "testing" ? (
+        <div className="grid gap-2 border-t border-border pt-3">
+          <p>
+            Refreshing changes the publicly served testing body first and returns discovery to
+            pending. Update the discovery TXT to the new id only after reading back the served body.
+            This action does not write DNS.
+          </p>
+          <label htmlFor="mtasts-refresh-max-age">New max_age in seconds</label>
+          <input
+            id="mtasts-refresh-max-age"
+            className={controlClass}
+            type="number"
+            min="300"
+            max="31557600"
+            step="1"
+            value={maxAgeInput}
+            onChange={(event) => setMaxAgeInput(event.target.value)}
+            disabled={busy}
+          />
+          <button
+            className={actionClass}
+            type="button"
+            disabled={busy || !validMaxAge}
+            onClick={() => setOperationOpen("refresh")}
+          >
+            Refresh testing policy
+          </button>
+        </div>
+      ) : null}
+      {operationOpen !== null && (
+        <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
+          <AlertDialog
+            className="w-full max-w-lg border border-border bg-raised p-5"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="mtasts-operation-heading"
+          >
+            <h4 id="mtasts-operation-heading" className="font-medium">
+              {operationOpen === "confirm"
+                ? "Confirm published discovery"
+                : "Confirm testing refresh"}
+            </h4>
+            <p>
+              {operationOpen === "confirm"
+                ? "The server will check the discovery TXT against this stored policy id before marking it published. No DNS record is written."
+                : `The served body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                className={actionClass}
+                type="button"
+                disabled={busy}
+                onClick={() => setOperationOpen(null)}
+              >
+                Cancel
+              </button>
+              <button
+                className={actionClass}
+                type="button"
+                disabled={busy || (operationOpen === "refresh" && !validMaxAge)}
+                onClick={() => {
+                  const operation = operationOpen;
+                  setOperationOpen(null);
+                  if (operation === "confirm") onConfirmPublished(policy.id);
+                  else onRefresh(policy.id, nextMaxAge);
+                }}
+              >
+                {operationOpen === "confirm" ? "Confirm discovery" : "Confirm refresh"}
+              </button>
+            </div>
+          </AlertDialog>
+        </div>
+      )}
     </section>
   );
 }
@@ -614,6 +722,8 @@ export function DomainDetail({
   mtastsPreview,
   mtastsInitial = null,
   onPrepareMtasts = () => {},
+  onConfirmMtastsPublished = () => {},
+  onRefreshMtasts = () => {},
   onAcknowledge,
   changeConfirmationOpen = false,
   onOpenChangeConfirmation = () => {},
@@ -774,6 +884,8 @@ export function DomainDetail({
           state={mtastsInitial}
           busy={busy}
           onPrepare={onPrepareMtasts}
+          onConfirmPublished={onConfirmMtastsPublished}
+          onRefresh={onRefreshMtasts}
         />
         {verification && (
           <p data-domain-verification={verification.status} role="status">

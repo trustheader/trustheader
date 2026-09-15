@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import {
+  confirmMtastsPublished,
   isCurrentMtastsPreparation,
   isCurrentMtastsPreparationGeneration,
   isMtastsInitialState,
@@ -10,6 +11,7 @@ import {
   MtastsInitialPreparation,
   mtastsInitialReloadKey,
   mtastsPreparationNotice,
+  refreshMtastsTesting,
 } from "../../src/client/domain-management.jsx";
 
 const absent = { state: "absent", domain: "example.invalid" };
@@ -65,6 +67,90 @@ describe("initial MTA-STS console surface", () => {
     ]);
   });
 
+  it("sends only the released confirmation and refresh PUT shapes", async () => {
+    const calls = [];
+    const request = async (path, options) => {
+      calls.push({ path, options });
+      const data =
+        calls.length === 1
+          ? {
+              ...prepared,
+              discovery: "published",
+              policy: { ...prepared.policy, publishedAt: "2026-09-14T12:30:00.000Z" },
+              confirmed: true,
+            }
+          : {
+              ...prepared,
+              policy: { ...prepared.policy, id: "abcdef0123456789", maxAge: 3600 },
+              refreshed: true,
+            };
+      return new Response(JSON.stringify({ status: "ok", data }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    await confirmMtastsPublished("example.invalid", prepared.policy.id, request);
+    await refreshMtastsTesting("example.invalid", prepared.policy.id, 3600, request);
+    expect(
+      calls.map(({ path, options }) => ({
+        path,
+        method: options.method,
+        body: JSON.parse(options.body),
+      })),
+    ).toEqual([
+      {
+        path: "/api/v1/domains/example.invalid/mta-sts",
+        method: "PUT",
+        body: { confirmation: "confirm-testing-policy", expectedPolicyId: prepared.policy.id },
+      },
+      {
+        path: "/api/v1/domains/example.invalid/mta-sts",
+        method: "PUT",
+        body: {
+          confirmation: "refresh-testing-policy",
+          expectedPolicyId: prepared.policy.id,
+          maxAge: 3600,
+        },
+      },
+    ]);
+    expect(
+      calls.every(({ options }) => options.headers["content-type"] === "application/json"),
+    ).toBe(true);
+  });
+
+  it("reports an API failure without claiming publication succeeded", async () => {
+    const request = async () =>
+      new Response(
+        JSON.stringify({ status: "error", error: { message: "Discovery does not match" } }),
+        {
+          status: 409,
+        },
+      );
+    await expect(
+      confirmMtastsPublished("example.invalid", prepared.policy.id, request),
+    ).rejects.toThrow("Discovery does not match");
+  });
+
+  it("rejects mutation responses that cannot establish the requested domain and outcome", async () => {
+    const responseFor = (data) => async () =>
+      new Response(JSON.stringify({ status: "ok", data }), { status: 200 });
+    await expect(
+      confirmMtastsPublished(
+        "example.invalid",
+        prepared.policy.id,
+        responseFor({
+          ...prepared,
+          domain: "other.invalid",
+          discovery: "published",
+          confirmed: true,
+        }),
+      ),
+    ).rejects.toThrow("invalid");
+    await expect(
+      refreshMtastsTesting("example.invalid", prepared.policy.id, 3600, responseFor(prepared)),
+    ).rejects.toThrow("invalid");
+  });
+
   it("explains the public side effect and offers preparation for an absent policy", () => {
     const markup = renderToStaticMarkup(
       createElement(MtastsInitialPreparation, {
@@ -98,6 +184,35 @@ describe("initial MTA-STS console surface", () => {
     expect(markup).toContain("version: STSv1");
     expect(markup).not.toContain("Prepare testing policy");
     expect(markup).not.toMatch(/<button[^>]*>[^<]*publish/iu);
+  });
+
+  it("offers DNS-verified confirmation only while discovery is pending", () => {
+    const pending = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        state: { domain: preparedDomain, status: "ready", initial: prepared },
+        busy: false,
+        onConfirmPublished: () => {},
+      }),
+    );
+    const published = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        state: {
+          domain: preparedDomain,
+          status: "ready",
+          initial: {
+            ...prepared,
+            discovery: "published",
+            policy: { ...prepared.policy, publishedAt: "2026-09-14T12:30:00.000Z" },
+          },
+        },
+        busy: false,
+        onRefresh: () => {},
+      }),
+    );
+    expect(pending).toContain("Confirm DNS discovery");
+    expect(pending).not.toContain("Refresh testing policy");
+    expect(published).toContain("Refresh testing policy");
+    expect(published).not.toContain("Confirm DNS discovery");
   });
 
   it("describes the actual winning policy instead of assuming a testing policy was created", () => {
