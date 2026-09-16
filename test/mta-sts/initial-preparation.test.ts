@@ -8,6 +8,9 @@ import {
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
+  MtaStsInitialPublicationRequiredError,
+  MtaStsInitialStaleRevisionError,
+  MtaStsInitialWrongModeError,
   policyIdFromBody,
   type MtaStsInitialRepositoryState,
 } from "../../src/mta-sts/initial-preparation";
@@ -20,6 +23,151 @@ const tenantId = "tenant-a";
 const createdAt = "2026-09-14T12:00:00.000Z";
 
 describe("initial MTA-STS preparation service", () => {
+  it("promotes a published testing policy and rolls the exact historical testing body back", async () => {
+    const testing = await currentTestingVersion(["mx-live.example.invalid"]);
+    const repository = memoryRepository(publishedState(testing));
+    const resolver = resolverFor([answer(domain, "10 mx-live.example.invalid")]);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolver,
+      now: vi
+        .fn<() => Date>()
+        .mockReturnValueOnce(new Date("2026-09-14T13:00:00.000Z"))
+        .mockReturnValueOnce(new Date("2026-09-14T14:00:00.000Z")),
+    });
+
+    const promoted = await service.promote(tenantId, domain, testing.document.policyId, 1);
+    expect(promoted.view).toMatchObject({
+      discovery: "pending",
+      policy: {
+        mode: "enforce",
+        mx: ["mx-live.example.invalid"],
+        maxAge: testing.document.maxAge,
+        body: "version: STSv1\r\nmode: enforce\r\nmx: mx-live.example.invalid\r\nmax_age: 86400\r\n",
+      },
+    });
+    expect(promoted.view.policy?.id).toBe(await policyIdFromBody(promoted.view.policy?.body ?? ""));
+
+    const policy = promoted.view.policy;
+    if (policy === undefined) throw new Error("promoted policy missing");
+    repository.state = publishedState({
+      revision: policy.revision,
+      tenantId,
+      document: {
+        domain,
+        policyId: policy.id,
+        mode: "enforce",
+        mxPatterns: policy.mx,
+        maxAge: policy.maxAge,
+        body: policy.body,
+      },
+      createdAt: policy.createdAt,
+      publishedAt: "2026-09-14T13:30:00.000Z",
+    });
+    const reverted = await service.revert(tenantId, domain, policy.id, policy.revision);
+
+    expect(reverted.view).toMatchObject({
+      discovery: "pending",
+      policy: {
+        mode: "testing",
+        mx: ["mx-live.example.invalid"],
+        maxAge: testing.document.maxAge,
+        body: "version: STSv1\r\nmode: testing\r\nmx: mx-live.example.invalid\r\nmax_age: 86400\r\n",
+      },
+    });
+    expect(reverted.view.policy?.id).toBe(await policyIdFromBody(reverted.view.policy?.body ?? ""));
+    expect(reverted.view.policy?.id).toBe(testing.document.policyId);
+    expect(repository.refreshInitial).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses absent and inactive domains before inspecting or writing policy state", async () => {
+    const testing = await currentTestingVersion();
+    const absentRepository = memoryRepository(publishedState(testing));
+    const absent = createMtaStsInitialPreparationService({
+      repository: absentRepository,
+      domains: { find: vi.fn(() => Promise.resolve(null)) },
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+    });
+    await expect(
+      absent.promote(tenantId, domain, testing.document.policyId, 1),
+    ).rejects.toBeInstanceOf(MtaStsInitialDomainNotFoundError);
+    expect(absentRepository.inspectInitial).not.toHaveBeenCalled();
+    expect(absentRepository.refreshInitial).not.toHaveBeenCalled();
+
+    const inactiveRepository = memoryRepository(publishedState(testing));
+    const inactive = createMtaStsInitialPreparationService({
+      repository: inactiveRepository,
+      domains: domainStore(0),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+    });
+    await expect(
+      inactive.promote(tenantId, domain, testing.document.policyId, 1),
+    ).rejects.toBeInstanceOf(MtaStsInitialInactiveDomainError);
+    expect(inactiveRepository.inspectInitial).not.toHaveBeenCalled();
+    expect(inactiveRepository.refreshInitial).not.toHaveBeenCalled();
+  });
+
+  it("refuses wrong-mode, stale, and unpublished transitions before any policy write", async () => {
+    const testing = await currentTestingVersion();
+    const cases = [
+      [
+        "wrong mode",
+        publishedState({ ...testing, document: { ...testing.document, mode: "enforce" } }),
+        1,
+        MtaStsInitialWrongModeError,
+      ],
+      ["stale revision", publishedState(testing), 2, MtaStsInitialStaleRevisionError],
+      [
+        "unpublished policy",
+        {
+          ...publishedState(testing),
+          discovery: "pending" as const,
+          publicationMarker: `pending:${testing.document.policyId}`,
+        },
+        1,
+        MtaStsInitialPublicationRequiredError,
+      ],
+    ] as const;
+    for (const [name, state, revision, error] of cases) {
+      const repository = memoryRepository(state);
+      const resolver = resolverFor([answer(domain, "10 mx.example.invalid")]);
+      const service = createMtaStsInitialPreparationService({
+        repository,
+        domains: domainStore(),
+        createResolver: () => resolver,
+      });
+      await expect(
+        service.promote(tenantId, domain, testing.document.policyId, revision),
+        name,
+      ).rejects.toBeInstanceOf(error);
+      expect(resolver.query, name).not.toHaveBeenCalled();
+      expect(repository.refreshInitial, name).not.toHaveBeenCalled();
+    }
+  });
+
+  it("allows one concurrent promotion winner and leaves the losing capture without a partial write", async () => {
+    const testing = await currentTestingVersion();
+    const repository = memoryRepository(publishedState(testing));
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      now: () => new Date("2026-09-14T13:00:00.000Z"),
+    });
+    const outcomes = await Promise.allSettled([
+      service.promote(tenantId, domain, testing.document.policyId, 1),
+      service.promote(tenantId, domain, testing.document.policyId, 1),
+    ]);
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    expect(repository.state).toMatchObject({
+      status: "present",
+      discovery: "pending",
+      version: { revision: 2, document: { mode: "enforce" } },
+    });
+  });
+
   it("refreshes a present testing policy with live MX and a bounded new max age", async () => {
     const template = existingVersion({});
     const current = {
@@ -804,8 +952,10 @@ function memoryRepository(initial: MtaStsInitialRepositoryState = { status: "abs
       return "created" as const;
     }),
     refreshInitial: vi.fn(
-      async (_expected: unknown, version: Omit<MtaStsPolicyVersion, "revision">) => {
-        if (repository.state.status !== "present") return "conflict" as const;
+      async (expected: unknown, version: Omit<MtaStsPolicyVersion, "revision">) => {
+        if (repository.state.status !== "present" || !matchesCurrent(expected, repository.state)) {
+          return "conflict" as const;
+        }
         repository.state = {
           status: "present",
           version: {
@@ -830,6 +980,37 @@ function memoryRepository(initial: MtaStsInitialRepositoryState = { status: "abs
     }),
   };
   return repository;
+}
+
+function matchesCurrent(
+  expected: unknown,
+  current: Extract<MtaStsInitialRepositoryState, { status: "present" }>,
+) {
+  if (typeof expected !== "object" || expected === null || !("version" in expected)) return false;
+  const version = (
+    expected as { version?: { revision?: unknown; document?: { policyId?: unknown } } }
+  ).version;
+  return (
+    version?.revision === current.version.revision &&
+    version.document?.policyId === current.version.document.policyId
+  );
+}
+
+async function currentTestingVersion(mxPatterns?: readonly string[]): Promise<MtaStsPolicyVersion> {
+  const version = existingVersion(mxPatterns === undefined ? {} : { mxPatterns });
+  return {
+    ...version,
+    document: { ...version.document, policyId: await policyIdFromBody(version.document.body) },
+  };
+}
+
+function publishedState(version: MtaStsPolicyVersion): MtaStsInitialRepositoryState {
+  return {
+    status: "present",
+    version,
+    discovery: "published",
+    publicationMarker: version.publishedAt ?? "2026-09-14T12:30:00.000Z",
+  };
 }
 
 function existingVersion(

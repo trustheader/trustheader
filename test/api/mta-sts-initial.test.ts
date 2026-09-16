@@ -12,7 +12,10 @@ import {
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
+  MtaStsInitialPublicationRequiredError,
   MtaStsInitialRefreshConflictError,
+  MtaStsInitialStaleRevisionError,
+  MtaStsInitialWrongModeError,
 } from "../../src/mta-sts/initial-preparation";
 import { attachAccessAuthorization } from "../../src/security/roles";
 
@@ -69,6 +72,33 @@ describe("initial MTA-STS preparation API", () => {
           policy: { id: "0123456789abcdef" },
         },
       });
+    },
+  );
+
+  it.each([
+    ["admin", "promote-to-enforce", "promote"],
+    ["operator", "promote-to-enforce", "promote"],
+    ["admin", "revert-to-testing", "revert"],
+    ["operator", "revert-to-testing", "revert"],
+  ] as const)(
+    "allows a resolved %s to %s through the existing resource",
+    async (role, confirmation, method) => {
+      const service = preparationService();
+      const response = await handle(
+        request("PUT", {
+          confirmation,
+          expectedPolicyId: "0123456789abcdef",
+          expectedRevision: 1,
+        }),
+        { ...dependencies(role), initialMtaSts: service },
+      );
+      expect(response?.status).toBe(200);
+      expect(service[method]).toHaveBeenCalledWith(
+        "tenant-a",
+        "example.invalid",
+        "0123456789abcdef",
+        1,
+      );
     },
   );
 
@@ -175,6 +205,18 @@ describe("initial MTA-STS preparation API", () => {
       { confirmation: "refresh-testing-policy" },
       { confirmation: "confirm-testing-policy" },
       {
+        confirmation: "promote-to-enforce",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 1,
+        maxAge: 86400,
+      },
+      {
+        confirmation: "revert-to-testing",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 1,
+        maxAge: 86400,
+      },
+      {
         confirmation: "refresh-testing-policy",
         expectedPolicyId: "not-an-id",
         maxAge: 86_401,
@@ -216,6 +258,8 @@ describe("initial MTA-STS preparation API", () => {
     expect(service.prepare).not.toHaveBeenCalled();
     expect(service.refresh).not.toHaveBeenCalled();
     expect(service.confirmPublished).not.toHaveBeenCalled();
+    expect(service.promote).not.toHaveBeenCalled();
+    expect(service.revert).not.toHaveBeenCalled();
   });
 
   it("rejects oversized, misframed, and invalid UTF-8 confirmation bodies", async () => {
@@ -285,6 +329,9 @@ describe("initial MTA-STS preparation API", () => {
     [new MtaStsInitialConsistencyError(), 409],
     [new MtaStsInitialMxValidationError(), 422],
     [new MtaStsInitialMxUnavailableError(), 503],
+    [new MtaStsInitialWrongModeError(), 409],
+    [new MtaStsInitialStaleRevisionError(), 409],
+    [new MtaStsInitialPublicationRequiredError(), 409],
   ] as const)("maps %s to its safe API status", async (error, status) => {
     const service = preparationService({
       prepare: vi.fn(() => Promise.reject(error)),
@@ -304,6 +351,8 @@ function preparationService(
     prepare: MtaStsInitialPreparationService["prepare"];
     refresh: MtaStsInitialPreparationService["refresh"];
     confirmPublished: MtaStsInitialPreparationService["confirmPublished"];
+    promote: MtaStsInitialPreparationService["promote"];
+    revert: MtaStsInitialPreparationService["revert"];
   }> = {},
 ): MtaStsInitialPreparationService {
   const view: MtaStsInitialPolicyView = {
@@ -333,6 +382,8 @@ function preparationService(
           confirmed: true,
         }),
       ),
+    promote: overrides.promote ?? vi.fn(() => Promise.resolve({ view, promoted: true })),
+    revert: overrides.revert ?? vi.fn(() => Promise.resolve({ view, reverted: true })),
   };
 }
 

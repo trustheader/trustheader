@@ -25,6 +25,70 @@ beforeAll(async () => {
 });
 
 describe("initial MTA-STS preparation against the applied schema", () => {
+  it("atomically promotes and rolls back through a repeated historical body", async () => {
+    const transitionDomain = "transition.example.invalid";
+    const database = requiredDatabase();
+    await resetDomain(database, tenantId, transitionDomain);
+    await insertDomain(database, tenantId, transitionDomain, 1);
+    const repository = createD1MtaStsPolicyRepository(database);
+    const mx = "mx-transition.example.invalid";
+    const prepare = createMtaStsInitialPreparationService({
+      repository,
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverFor(transitionDomain, mx),
+      now: () => new Date(createdAt),
+    });
+    const prepared = await prepare.prepare(tenantId, transitionDomain);
+    const testing = prepared.view.policy;
+    if (testing === undefined) throw new Error("testing policy missing");
+    const confirmTesting = createMtaStsInitialPreparationService({
+      repository,
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverForTxt(transitionDomain, testing.id),
+      now: () => new Date("2026-09-14T12:30:00.000Z"),
+    });
+    await confirmTesting.confirmPublished(tenantId, transitionDomain, testing.id, testing.revision);
+
+    const promoted = await prepare.promote(
+      tenantId,
+      transitionDomain,
+      testing.id,
+      testing.revision,
+    );
+    const enforce = promoted.view.policy;
+    if (enforce === undefined) throw new Error("enforce policy missing");
+    await expect(
+      serveMtaStsPolicy(
+        new Request(`https://mta-sts.${transitionDomain}/.well-known/mta-sts.txt`),
+        database,
+      ).then((response) => response.text()),
+    ).resolves.toBe(enforce.body);
+
+    const confirmEnforce = createMtaStsInitialPreparationService({
+      repository,
+      domains: createD1MonitoredDomainStore(database),
+      createResolver: () => resolverForTxt(transitionDomain, enforce.id),
+      now: () => new Date("2026-09-14T13:30:00.000Z"),
+    });
+    await confirmEnforce.confirmPublished(tenantId, transitionDomain, enforce.id, enforce.revision);
+    const reverted = await prepare.revert(tenantId, transitionDomain, enforce.id, enforce.revision);
+
+    expect(reverted.view.policy).toMatchObject({
+      id: testing.id,
+      mode: "testing",
+      body: testing.body,
+      revision: expect.any(Number),
+    });
+    await expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM mta_sts_policy_version WHERE tenant_id = ? AND domain = ?",
+        )
+        .bind(tenantId, transitionDomain)
+        .first<{ count: number }>(),
+    ).resolves.toEqual({ count: 3 });
+  });
+
   it("atomically refreshes current/history and moves public serving before discovery publication", async () => {
     const refreshDomain = "refresh.example.invalid";
     const database = requiredDatabase();

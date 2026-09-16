@@ -6,7 +6,10 @@ import {
   MtaStsInitialInactiveDomainError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
+  MtaStsInitialPublicationRequiredError,
   MtaStsInitialRefreshConflictError,
+  MtaStsInitialStaleRevisionError,
+  MtaStsInitialWrongModeError,
   type MtaStsInitialPreparationService,
 } from "../../mta-sts/initial-preparation";
 import { authenticateAccessRequest } from "../../security/access";
@@ -94,6 +97,24 @@ export async function handle(
       );
       return apiSuccess({ ...result.view, confirmed: result.confirmed });
     }
+    if (isPromotionRequest(body)) {
+      const result = await service.promote(
+        context.tenantId,
+        domain,
+        body.expectedPolicyId,
+        body.expectedRevision,
+      );
+      return apiSuccess({ ...result.view, promoted: result.promoted });
+    }
+    if (isRollbackRequest(body)) {
+      const result = await service.revert(
+        context.tenantId,
+        domain,
+        body.expectedPolicyId,
+        body.expectedRevision,
+      );
+      return apiSuccess({ ...result.view, reverted: result.reverted });
+    }
     return invalidRequest();
   } catch (error) {
     if (error instanceof MtaStsInitialDomainNotFoundError) {
@@ -110,6 +131,19 @@ export async function handle(
         409,
         "invalid-request",
         "MTA-STS policy refresh conflicts with current state",
+      );
+    }
+    if (error instanceof MtaStsInitialWrongModeError) {
+      return apiError(409, "invalid-request", "MTA-STS policy mode does not allow this transition");
+    }
+    if (error instanceof MtaStsInitialStaleRevisionError) {
+      return apiError(409, "invalid-request", "MTA-STS policy revision is stale");
+    }
+    if (error instanceof MtaStsInitialPublicationRequiredError) {
+      return apiError(
+        409,
+        "invalid-request",
+        "MTA-STS policy must be published and discovery-confirmed before transition",
       );
     }
     if (error instanceof MtaStsInitialDiscoveryMismatchError) {
@@ -166,6 +200,42 @@ function isConfirmationRequest(value: Record<string, unknown> | null): value is 
     value !== null &&
     Object.keys(value).length === 3 &&
     value.confirmation === "confirm-testing-policy" &&
+    typeof value.expectedPolicyId === "string" &&
+    /^[a-f0-9]{16}$/u.test(value.expectedPolicyId) &&
+    typeof value.expectedRevision === "number" &&
+    Number.isSafeInteger(value.expectedRevision) &&
+    value.expectedRevision > 0
+  );
+}
+
+function isPromotionRequest(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "promote-to-enforce";
+  readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
+} {
+  return isTransitionRequest(value, "promote-to-enforce");
+}
+
+function isRollbackRequest(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "revert-to-testing";
+  readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
+} {
+  return isTransitionRequest(value, "revert-to-testing");
+}
+
+function isTransitionRequest(
+  value: Record<string, unknown> | null,
+  confirmation: "promote-to-enforce" | "revert-to-testing",
+): value is {
+  readonly confirmation: "promote-to-enforce" | "revert-to-testing";
+  readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
+} {
+  return (
+    value !== null &&
+    Object.keys(value).length === 3 &&
+    value.confirmation === confirmation &&
     typeof value.expectedPolicyId === "string" &&
     /^[a-f0-9]{16}$/u.test(value.expectedPolicyId) &&
     typeof value.expectedRevision === "number" &&

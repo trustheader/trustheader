@@ -11,7 +11,9 @@ import {
   MtastsInitialPreparation,
   mtastsInitialReloadKey,
   mtastsPreparationNotice,
+  promoteMtastsToEnforce,
   refreshMtastsTesting,
+  revertMtastsToTesting,
 } from "../../src/client/domain-management.jsx";
 
 const absent = { state: "absent", domain: "example.invalid" };
@@ -142,6 +144,57 @@ describe("initial MTA-STS console surface", () => {
     ).toBe(true);
   });
 
+  it("uses the captured id and revision for both mode transitions without max_age", async () => {
+    const calls = [];
+    const request = async (path, options) => {
+      calls.push({ path, options });
+      const mode = calls.length === 1 ? "enforce" : "testing";
+      return new Response(
+        JSON.stringify({
+          status: "ok",
+          data: {
+            ...prepared,
+            discovery: "pending",
+            policy: {
+              ...prepared.policy,
+              mode,
+              id: mode === "enforce" ? "abcdef0123456789" : prepared.policy.id,
+              revision: mode === "enforce" ? 2 : 3,
+            },
+            [mode === "enforce" ? "promoted" : "reverted"]: true,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    await promoteMtastsToEnforce(
+      "example.invalid",
+      prepared.policy.id,
+      prepared.policy.revision,
+      request,
+    );
+    await revertMtastsToTesting(
+      "example.invalid",
+      "abcdef0123456789",
+      prepared.policy.revision + 1,
+      request,
+    );
+
+    expect(calls.map(({ options }) => JSON.parse(options.body))).toEqual([
+      {
+        confirmation: "promote-to-enforce",
+        expectedPolicyId: prepared.policy.id,
+        expectedRevision: prepared.policy.revision,
+      },
+      {
+        confirmation: "revert-to-testing",
+        expectedPolicyId: "abcdef0123456789",
+        expectedRevision: prepared.policy.revision + 1,
+      },
+    ]);
+  });
+
   it("reports an API failure without claiming publication succeeded", async () => {
     const request = async () =>
       new Response(
@@ -254,6 +307,42 @@ describe("initial MTA-STS console surface", () => {
     expect(pending).not.toContain("Refresh testing policy");
     expect(published).toContain("Refresh testing policy");
     expect(published).not.toContain("Confirm DNS discovery");
+  });
+
+  it("shows the current mode and exposes only the compatible published transition", () => {
+    const testing = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        state: {
+          domain: preparedDomain,
+          status: "ready",
+          initial: { ...prepared, discovery: "published" },
+        },
+        busy: false,
+        onPromote: () => {},
+      }),
+    );
+    const enforce = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        state: {
+          domain: preparedDomain,
+          status: "ready",
+          initial: {
+            ...prepared,
+            discovery: "published",
+            policy: { ...prepared.policy, mode: "enforce" },
+          },
+        },
+        busy: false,
+        onRevert: () => {},
+      }),
+    );
+    expect(testing).toContain("Mode");
+    expect(testing).toContain("testing");
+    expect(testing).toContain("Promote to enforce");
+    expect(testing).not.toContain("Revert to testing");
+    expect(enforce).toContain("enforce");
+    expect(enforce).toContain("Revert to testing");
+    expect(enforce).not.toContain("Promote to enforce");
   });
 
   it("describes the actual winning policy instead of assuming a testing policy was created", () => {

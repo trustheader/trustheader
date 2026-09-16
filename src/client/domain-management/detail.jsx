@@ -208,6 +208,8 @@ export function MtastsInitialPreparation({
   onPrepare = () => {},
   onConfirmPublished = () => {},
   onRefresh = () => {},
+  onPromote = () => {},
+  onRevert = () => {},
 }) {
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [operationOpen, setOperationOpen] = useState(null);
@@ -421,33 +423,62 @@ export function MtastsInitialPreparation({
             Confirm DNS discovery
           </button>
         </div>
-      ) : policy.mode === "testing" ? (
+      ) : initial.discovery === "published" &&
+        (policy.mode === "testing" || policy.mode === "enforce") ? (
         <div className="grid gap-2 border-t border-border pt-3">
-          <p>
-            Refreshing changes the publicly served testing body first and returns discovery to
-            pending. Update the discovery TXT to the new id only after reading back the served body.
-            This action does not write DNS.
-          </p>
-          <label htmlFor="mtasts-refresh-max-age">New max_age in seconds</label>
-          <input
-            id="mtasts-refresh-max-age"
-            className={controlClass}
-            type="number"
-            min="300"
-            max="31557600"
-            step="1"
-            value={maxAgeInput}
-            onChange={(event) => setMaxAgeInput(event.target.value)}
-            disabled={busy}
-          />
-          <button
-            className={actionClass}
-            type="button"
-            disabled={busy || !validMaxAge}
-            onClick={() => setOperationOpen("refresh")}
-          >
-            Refresh testing policy
-          </button>
+          {policy.mode === "testing" ? (
+            <>
+              <p>
+                Refreshing changes the publicly served testing body first and returns discovery to
+                pending. Update the discovery TXT to the new id only after reading back the served
+                body. This action does not write DNS.
+              </p>
+              <label htmlFor="mtasts-refresh-max-age">New max_age in seconds</label>
+              <input
+                id="mtasts-refresh-max-age"
+                className={controlClass}
+                type="number"
+                min="300"
+                max="31557600"
+                step="1"
+                value={maxAgeInput}
+                onChange={(event) => setMaxAgeInput(event.target.value)}
+                disabled={busy}
+              />
+              <button
+                className={actionClass}
+                type="button"
+                disabled={busy || !validMaxAge}
+                onClick={() => setOperationOpen("refresh")}
+              >
+                Refresh testing policy
+              </button>
+              <button
+                className={actionClass}
+                type="button"
+                disabled={busy}
+                onClick={() => setOperationOpen("promote")}
+              >
+                Promote to enforce
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                Rolling back replaces this enforce body with a server-derived testing body at the
+                same max_age and returns discovery to pending. Read the new body before changing
+                DNS. This action does not write DNS.
+              </p>
+              <button
+                className={actionClass}
+                type="button"
+                disabled={busy}
+                onClick={() => setOperationOpen("revert")}
+              >
+                Revert to testing
+              </button>
+            </>
+          )}
         </div>
       ) : null}
       {operationOpen !== null && (
@@ -461,12 +492,20 @@ export function MtastsInitialPreparation({
             <h4 id="mtasts-operation-heading" className="font-medium">
               {operationOpen === "confirm"
                 ? "Confirm published discovery"
-                : "Confirm testing refresh"}
+                : operationOpen === "refresh"
+                  ? "Confirm testing refresh"
+                  : operationOpen === "promote"
+                    ? "Confirm promotion"
+                    : "Confirm rollback"}
             </h4>
             <p>
               {operationOpen === "confirm"
                 ? "The server will check the discovery TXT against this stored policy id before marking it published. No DNS record is written."
-                : `The served body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`}
+                : operationOpen === "refresh"
+                  ? `The served body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`
+                  : operationOpen === "promote"
+                    ? "The server will derive the current MX set and store an enforce body at this max_age. The new id must be read back before updating DNS. No DNS record is written."
+                    : "The server will derive the current MX set and store a testing body at this max_age. The new id must be read back before updating DNS. No DNS record is written."}
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
@@ -485,10 +524,19 @@ export function MtastsInitialPreparation({
                   const operation = operationOpen;
                   setOperationOpen(null);
                   if (operation === "confirm") onConfirmPublished(policy.id, policy.revision);
-                  else onRefresh(policy.id, policy.revision, nextMaxAge);
+                  else if (operation === "refresh")
+                    onRefresh(policy.id, policy.revision, nextMaxAge);
+                  else if (operation === "promote") onPromote(policy.id, policy.revision);
+                  else onRevert(policy.id, policy.revision);
                 }}
               >
-                {operationOpen === "confirm" ? "Confirm discovery" : "Confirm refresh"}
+                {operationOpen === "confirm"
+                  ? "Confirm discovery"
+                  : operationOpen === "refresh"
+                    ? "Confirm refresh"
+                    : operationOpen === "promote"
+                      ? "Confirm promotion"
+                      : "Confirm rollback"}
               </button>
             </div>
           </AlertDialog>
@@ -724,6 +772,8 @@ export function DomainDetail({
   onPrepareMtasts = () => {},
   onConfirmMtastsPublished = () => {},
   onRefreshMtasts = () => {},
+  onPromoteMtasts = () => {},
+  onRevertMtasts = () => {},
   onAcknowledge,
   changeConfirmationOpen = false,
   onOpenChangeConfirmation = () => {},
@@ -886,6 +936,8 @@ export function DomainDetail({
           onPrepare={onPrepareMtasts}
           onConfirmPublished={onConfirmMtastsPublished}
           onRefresh={onRefreshMtasts}
+          onPromote={onPromoteMtasts}
+          onRevert={onRevertMtasts}
         />
         {verification && (
           <p data-domain-verification={verification.status} role="status">

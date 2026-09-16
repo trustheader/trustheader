@@ -174,6 +174,69 @@ export async function refreshMtastsTesting(
     throw new Error("The stored MTA-STS response was invalid.");
   return data;
 }
+async function transitionMtastsPolicy(
+  domain,
+  confirmation,
+  expectedPolicyId,
+  expectedRevision,
+  expectedMode,
+  resultKey,
+  request = defaultFetch,
+) {
+  const data = await apiRequest(
+    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ confirmation, expectedPolicyId, expectedRevision }),
+    },
+    request,
+  );
+  if (
+    !isMtastsInitialState(data) ||
+    data.state !== "prepared" ||
+    data.domain !== domain ||
+    data.discovery !== "pending" ||
+    data.policy.mode !== expectedMode ||
+    data.policy.id === expectedPolicyId ||
+    data.policy.revision <= expectedRevision ||
+    data[resultKey] !== true
+  ) {
+    throw new Error("The stored MTA-STS response was invalid.");
+  }
+  return data;
+}
+export function promoteMtastsToEnforce(
+  domain,
+  expectedPolicyId,
+  expectedRevision,
+  request = defaultFetch,
+) {
+  return transitionMtastsPolicy(
+    domain,
+    "promote-to-enforce",
+    expectedPolicyId,
+    expectedRevision,
+    "enforce",
+    "promoted",
+    request,
+  );
+}
+export function revertMtastsToTesting(
+  domain,
+  expectedPolicyId,
+  expectedRevision,
+  request = defaultFetch,
+) {
+  return transitionMtastsPolicy(
+    domain,
+    "revert-to-testing",
+    expectedPolicyId,
+    expectedRevision,
+    "testing",
+    "reverted",
+    request,
+  );
+}
 export function mtastsInitialReloadKey(domain) {
   return domain === null || domain === undefined
     ? null
@@ -650,6 +713,22 @@ export default function DomainManagement({ pathname = "/domains" }) {
                 data.refreshed
                   ? "The new testing body is stored and publicly served with pending discovery. Read it back before changing DNS."
                   : "The policy body was unchanged. No DNS record was written.",
+            )
+          }
+          onPromoteMtasts={(expectedPolicyId, expectedRevision) =>
+            mutateMtasts(
+              detail.domain,
+              () => promoteMtastsToEnforce(detail.domain, expectedPolicyId, expectedRevision),
+              () =>
+                "The enforce body is stored and publicly served with pending discovery. Read it back before changing DNS.",
+            )
+          }
+          onRevertMtasts={(expectedPolicyId, expectedRevision) =>
+            mutateMtasts(
+              detail.domain,
+              () => revertMtastsToTesting(detail.domain, expectedPolicyId, expectedRevision),
+              () =>
+                "The testing body is stored and publicly served with pending discovery. Read it back before changing DNS.",
             )
           }
           onAcknowledge={acknowledgeDomainChange}

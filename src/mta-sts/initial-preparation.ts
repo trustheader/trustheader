@@ -66,6 +66,16 @@ export interface MtaStsInitialConfirmationResult {
   readonly confirmed: boolean;
 }
 
+export interface MtaStsInitialPromotionResult {
+  readonly view: MtaStsInitialPolicyView;
+  readonly promoted: boolean;
+}
+
+export interface MtaStsInitialRollbackResult {
+  readonly view: MtaStsInitialPolicyView;
+  readonly reverted: boolean;
+}
+
 export interface MtaStsInitialPreparationService {
   load(tenantId: string, domain: string): Promise<MtaStsInitialPolicyView>;
   prepare(tenantId: string, domain: string): Promise<MtaStsInitialPreparationResult>;
@@ -82,6 +92,18 @@ export interface MtaStsInitialPreparationService {
     expectedPolicyId: string,
     expectedRevision: number,
   ): Promise<MtaStsInitialConfirmationResult>;
+  promote(
+    tenantId: string,
+    domain: string,
+    expectedPolicyId: string,
+    expectedRevision: number,
+  ): Promise<MtaStsInitialPromotionResult>;
+  revert(
+    tenantId: string,
+    domain: string,
+    expectedPolicyId: string,
+    expectedRevision: number,
+  ): Promise<MtaStsInitialRollbackResult>;
 }
 
 export interface MtaStsInitialPreparationServiceOptions {
@@ -116,6 +138,27 @@ export class MtaStsInitialRefreshConflictError extends Error {
   constructor() {
     super("MTA-STS policy refresh conflicted with current state");
     this.name = "MtaStsInitialRefreshConflictError";
+  }
+}
+
+export class MtaStsInitialWrongModeError extends Error {
+  constructor() {
+    super("MTA-STS policy mode does not allow this transition");
+    this.name = "MtaStsInitialWrongModeError";
+  }
+}
+
+export class MtaStsInitialStaleRevisionError extends Error {
+  constructor() {
+    super("MTA-STS policy revision is stale");
+    this.name = "MtaStsInitialStaleRevisionError";
+  }
+}
+
+export class MtaStsInitialPublicationRequiredError extends Error {
+  constructor() {
+    super("MTA-STS policy must be published and discovery-confirmed before transition");
+    this.name = "MtaStsInitialPublicationRequiredError";
   }
 }
 
@@ -264,6 +307,34 @@ export function createMtaStsInitialPreparationService(
       };
     },
 
+    async promote(tenantId, domain, expectedPolicyId, expectedRevision) {
+      const result = await transitionPolicy(
+        options,
+        tenantId,
+        domain,
+        expectedPolicyId,
+        expectedRevision,
+        "testing",
+        "enforce",
+        now,
+      );
+      return { view: result.view, promoted: true };
+    },
+
+    async revert(tenantId, domain, expectedPolicyId, expectedRevision) {
+      const result = await transitionPolicy(
+        options,
+        tenantId,
+        domain,
+        expectedPolicyId,
+        expectedRevision,
+        "enforce",
+        "testing",
+        now,
+      );
+      return { view: result.view, reverted: true };
+    },
+
     async confirmPublished(tenantId, domain, expectedPolicyId, expectedRevision) {
       const normalizedDomain = normalizeRequestedDomain(domain);
       const monitored = await findOwnedDomain(options.domains, tenantId, normalizedDomain);
@@ -271,7 +342,8 @@ export function createMtaStsInitialPreparationService(
       const current = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
       if (
         current.status !== "present" ||
-        current.version.document.mode !== "testing" ||
+        (current.version.document.mode !== "testing" &&
+          current.version.document.mode !== "enforce") ||
         current.publicationMarker.startsWith("removing:") ||
         current.version.document.policyId !== expectedPolicyId ||
         current.version.revision !== expectedRevision ||
@@ -322,6 +394,64 @@ export function createMtaStsInitialPreparationService(
       };
     },
   };
+}
+
+async function transitionPolicy(
+  options: MtaStsInitialPreparationServiceOptions,
+  tenantId: string,
+  domain: string,
+  expectedPolicyId: string,
+  expectedRevision: number,
+  expectedMode: MtaStsPolicyDocument["mode"],
+  replacementMode: MtaStsPolicyDocument["mode"],
+  now: () => Date,
+): Promise<{ readonly view: MtaStsInitialPolicyView }> {
+  const normalizedDomain = normalizeRequestedDomain(domain);
+  const monitored = await findOwnedDomain(options.domains, tenantId, normalizedDomain);
+  if (monitored.is_active !== 1) throw new MtaStsInitialInactiveDomainError();
+  const current = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
+  if (current.status !== "present" || current.version.document.mode !== expectedMode) {
+    throw new MtaStsInitialWrongModeError();
+  }
+  if (
+    current.version.document.policyId !== expectedPolicyId ||
+    current.version.revision !== expectedRevision
+  ) {
+    throw new MtaStsInitialStaleRevisionError();
+  }
+  if ((await policyIdFromBody(current.version.document.body)) !== expectedPolicyId) {
+    throw new MtaStsInitialConsistencyError();
+  }
+  if (current.discovery !== "published" || current.publicationMarker.startsWith("removing:")) {
+    throw new MtaStsInitialPublicationRequiredError();
+  }
+
+  const document = await generateInitialTestingPolicy(
+    normalizedDomain,
+    options.createResolver(),
+    current.version.document.maxAge,
+    replacementMode,
+  );
+  const transitionedAt = now();
+  if (Number.isNaN(transitionedAt.getTime())) throw new MtaStsInitialConsistencyError();
+  const replacement: MtaStsPolicyCandidate = {
+    tenantId,
+    document,
+    createdAt: transitionedAt.toISOString(),
+    publishedAt: null,
+  };
+  if ((await options.repository.refreshInitial(current, replacement)) !== "refreshed") {
+    throw new MtaStsInitialStaleRevisionError();
+  }
+  const after = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
+  if (
+    after.status !== "present" ||
+    after.discovery !== "pending" ||
+    !sameVersion(after.version, replacement)
+  ) {
+    throw new MtaStsInitialConsistencyError();
+  }
+  return { view: viewFromCurrent(normalizedDomain, after) };
 }
 
 async function lookupLinkedDiscoveryRecords(
@@ -463,6 +593,7 @@ async function generateInitialTestingPolicy(
   domain: string,
   resolver: Resolver,
   maxAge = INITIAL_MTA_STS_MAX_AGE_SECONDS,
+  mode: MtaStsPolicyDocument["mode"] = "testing",
 ): Promise<MtaStsPolicyDocument> {
   const response = await resolver.query(domain, "MX", { transport: "json" });
   if (response.transport !== "json") {
@@ -511,7 +642,7 @@ async function generateInitialTestingPolicy(
 
   const bodyWithoutId = {
     domain,
-    mode: "testing" as const,
+    mode,
     mxPatterns: sortedMxNames,
     maxAge,
   };
