@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.28.3](https://github.com/m7kni/dmarc-reporties/compare/v0.28.2...v0.28.3) (2026-09-16)
+
+
+### Documentation
+
+* close MSS-0400 after production release ([db44c18](https://github.com/m7kni/dmarc-reporties/commit/db44c18157e14cb030ee661e4120f21b91f48828))
+* correct the service-token reachability finding and open MSS-0402 ([683c040](https://github.com/m7kni/dmarc-reporties/commit/683c040689a6bcc271cea6cbbe5617fb3907ddf5))
+* publish canonical agent documents ([aca1000](https://github.com/m7kni/dmarc-reporties/commit/aca10000c29d2bde126781f06c328538e53a68b4))
+* reconcile production MTA-STS row counts ([5f92076](https://github.com/m7kni/dmarc-reporties/commit/5f92076be153dee4ad1c25248329a60641be1f1d))
+* record the non-browser authenticated write path and correct the MSS-0400 release read-back ([1521fcb](https://github.com/m7kni/dmarc-reporties/commit/1521fcb2c2df514dbc55062fa1df03f53a596bd3))
+* sync wave reliability and worktree contracts ([b422fbd](https://github.com/m7kni/dmarc-reporties/commit/b422fbdbf187f695675ae92ce715eddd56ff2773))
+
+
+### Miscellaneous
+
+* refresh identifier history baseline ([b5c96ff](https://github.com/m7kni/dmarc-reporties/commit/b5c96ffda552e1ada896733a55d02c0822882c67))
+
 ## [0.28.2](https://github.com/m7kni/dmarc-reporties/compare/v0.28.1...v0.28.2) (2026-09-15)
 
 
