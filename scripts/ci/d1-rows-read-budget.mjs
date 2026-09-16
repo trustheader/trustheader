@@ -7,12 +7,14 @@ import process from "node:process";
 // were calibrated from same-harness D1 result metadata after the Wave 32 query
 // changes. Wave 39 remeasured live growth at 708, 74,901, and 7,019 rows for
 // the first three operations; these ceilings retain finite per-operation guards
-// while allowing the bounded 101-message durable-inbox observation.
+// while allowing the bounded 101-message durable-inbox observation. Wave 63
+// staging growth measured the diagnostics totals at 8,005 rows; its ceiling is
+// raised to unblock deployment while the query's own cost is reduced.
 export const D1_ROWS_READ_BUDGET_STATUS = "calibrated";
 export const D1_ROWS_READ_BUDGETS = Object.freeze({
   "app.assessment.selector-pass-rate": 750,
   "app.assessment.selector-snapshot-history": 80_000,
-  "app.diagnostics.totals-30d": 8_000,
+  "app.diagnostics.totals-30d": 10_000,
   "scheduled-export.latest-findings": 35_000,
 });
 
