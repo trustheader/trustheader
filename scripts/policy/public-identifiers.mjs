@@ -113,10 +113,170 @@ function isFileExtension(value) {
   return FILE_EXTENSIONS.has(extension) || FILE_EXTENSIONS.has(parts.at(-1));
 }
 
-function isUnquotedSourceMemberAccess(value, sourceCode) {
-  // A dotted identifier in a source expression is a property read, not a hostname literal.
-  // In non-source text the same shape may be an intentionally unquoted hostname and remains eligible.
-  return sourceCode && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/u.test(value);
+function sourceNonCodeSpans(text) {
+  const spans = [];
+  const record = (start, end) => {
+    if (start < end) spans.push([start, end]);
+  };
+  const scanQuoted = (start) => {
+    const quote = text[start];
+    let index = start + 1;
+    while (index < text.length) {
+      if (text[index] === "\\") index += 2;
+      else if (text[index] === quote) {
+        index += 1;
+        break;
+      } else index += 1;
+    }
+    const end = Math.min(index, text.length);
+    record(start, end);
+    return end;
+  };
+  const scanComment = (start, block) => {
+    const end = block ? text.indexOf("*/", start + 2) : text.indexOf("\n", start + 2);
+    const next = end === -1 ? text.length : block ? end + 2 : end;
+    record(start, next);
+    return next;
+  };
+  const regexPrefixKeywords = new Set([
+    "await",
+    "case",
+    "delete",
+    "do",
+    "else",
+    "in",
+    "instanceof",
+    "of",
+    "return",
+    "throw",
+    "typeof",
+    "void",
+    "yield",
+  ]);
+  const canStartRegex = (start) => {
+    const prefix = text.slice(0, start).trimEnd();
+    if (prefix.length === 0) return true;
+    if (prefix.endsWith("++") || prefix.endsWith("--")) return false;
+    if ("([{=,:;!?&|+-*%^~<>".includes(prefix.at(-1))) return true;
+    const keyword = prefix.match(/([A-Za-z_$][\w$]*)$/u)?.[1];
+    return regexPrefixKeywords.has(keyword);
+  };
+  const scanRegex = (start) => {
+    let characterClass = false;
+    let index = start + 1;
+    while (index < text.length) {
+      const character = text[index];
+      if (character === "\\") index += 2;
+      else if (character === "[") {
+        characterClass = true;
+        index += 1;
+      } else if (character === "]" && characterClass) {
+        characterClass = false;
+        index += 1;
+      } else if (character === "/" && !characterClass) {
+        index += 1;
+        while (/[A-Za-z]/u.test(text[index] ?? "")) index += 1;
+        record(start, index);
+        return index;
+      } else if (character === "\n" || character === "\r") {
+        // Invalid or ambiguous source is reported rather than excluded as member-access code.
+        record(start, index);
+        return index;
+      } else index += 1;
+    }
+    record(start, text.length);
+    return text.length;
+  };
+  const scanTemplate = (start) => {
+    const frames = [{ type: "template", textStart: start }];
+    let index = start + 1;
+    while (index < text.length && frames.length > 0) {
+      const frame = frames.at(-1);
+      const character = text[index];
+      const next = text[index + 1];
+      if (frame.type === "template") {
+        if (character === "\\") index += 2;
+        else if (character === "`") {
+          index += 1;
+          record(frame.textStart, index);
+          frames.pop();
+          if (frames.length === 0) return index;
+        } else if (character === "$" && next === "{") {
+          record(frame.textStart, index + 2);
+          frames.push({ type: "interpolation", braces: 0, start: index + 2 });
+          index += 2;
+        } else index += 1;
+      } else if (character === "'" || character === '"') index = scanQuoted(index);
+      else if (character === "`") {
+        frames.push({ type: "template", textStart: index });
+        index += 1;
+      } else if (character === "/" && (next === "/" || next === "*")) {
+        index = scanComment(index, next === "*");
+      } else if (character === "/" && canStartRegex(index)) {
+        index = scanRegex(index);
+      } else if (character === "{") {
+        frame.braces += 1;
+        index += 1;
+      } else if (character === "}") {
+        if (frame.braces === 0) {
+          frames.pop();
+          const template = frames.at(-1);
+          if (template?.type === "template") template.textStart = index + 1;
+        } else frame.braces -= 1;
+        index += 1;
+      } else index += 1;
+    }
+    for (const frame of frames) {
+      if (frame.type === "template") record(frame.textStart, text.length);
+      else {
+        // Unterminated interpolation is uncertain source, so report rather than exclude matches.
+        record(frame.start, text.length);
+      }
+    }
+    return text.length;
+  };
+  for (let index = 0; index < text.length; ) {
+    const character = text[index];
+    const next = text[index + 1];
+    if (character === "'" || character === '"') index = scanQuoted(index);
+    else if (character === "`") index = scanTemplate(index);
+    else if (character === "/" && (next === "/" || next === "*")) {
+      index = scanComment(index, next === "*");
+    } else if (character === "/" && canStartRegex(index)) {
+      index = scanRegex(index);
+    } else index += 1;
+  }
+  return spans
+    .sort(([leftStart], [rightStart]) => leftStart - rightStart)
+    .reduce((merged, [start, end]) => {
+      const previous = merged.at(-1);
+      if (previous !== undefined && start <= previous[1]) previous[1] = Math.max(previous[1], end);
+      else merged.push([start, end]);
+      return merged;
+    }, []);
+}
+
+function isSourceNonCodePosition(spans, position) {
+  let lower = 0;
+  let upper = spans.length - 1;
+  while (lower <= upper) {
+    const middle = lower + Math.floor((upper - lower) / 2);
+    const [start, end] = spans[middle];
+    if (position < start) upper = middle - 1;
+    else if (position >= end) lower = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+function isUnquotedSourceMemberAccess(value, sourceCode, sourceNonCode, start) {
+  // A dotted identifier in source code is a property read, not a hostname literal. Strings and
+  // comments are scanned as text; uncertain lexical state is therefore reported rather than dropped.
+  return (
+    sourceCode &&
+    !isSourceNonCodePosition(sourceNonCode, start) &&
+    /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/u.test(value)
+  );
 }
 
 function hasSensitiveDomainContext(text, start) {
@@ -239,6 +399,7 @@ function addFinding(findings, identifierClass, value) {
 function scanTextValues(texts, { includeFictional = false, sourceCode = false } = {}) {
   const findings = new Map();
   for (const text of texts) {
+    const sourceNonCode = sourceCode ? sourceNonCodeSpans(text) : [];
     const emailSpans = [];
     for (const match of text.matchAll(EMAIL_PATTERN)) {
       const value = match[0].toLowerCase();
@@ -257,7 +418,7 @@ function scanTextValues(texts, { includeFictional = false, sourceCode = false } 
       if (
         (!includeFictional && isFictionalDomain(domain)) ||
         isFileExtension(domain) ||
-        isUnquotedSourceMemberAccess(match[0], sourceCode) ||
+        isUnquotedSourceMemberAccess(match[0], sourceCode, sourceNonCode, start) ||
         !hasSensitiveDomainContext(text, start)
       ) {
         continue;

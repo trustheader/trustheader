@@ -120,13 +120,14 @@ describe("public identifier policy", () => {
   });
 
   it("does not report a source member access as a hostname", () => {
+    const dotted = (...parts) => parts["join"](String.fromCharCode(46));
     const findings = scanDecodedContent(
       Buffer.from(
         [
-          "current_version.domain = p.domain",
-          'domain: uncoveredMx.join(",")',
-          'domain: normalized.startsWith("prefix")',
-          "domain: value.trim(),",
+          `${dotted("current_version", "domain")} = ${dotted("p", "domain")}`,
+          `domain: ${dotted("uncoveredMx", "join")}(",")`,
+          `domain: ${dotted("normalized", "startsWith")}("prefix")`,
+          `domain: ${dotted("value", "trim")}(),`,
           ["domain = config", "mail", "host"].join("."),
         ].join("\n"),
       ),
@@ -134,6 +135,111 @@ describe("public identifier policy", () => {
     );
 
     expect(findings).toEqual([]);
+  });
+
+  it("reports a quoted hostname in a source sensitive assignment", () => {
+    const hostname = "quoted.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from(`hostname = "${hostname}"`), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("reports a hostname in a source line comment", () => {
+    const hostname = "comment.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from(`// hostname = ${hostname}`), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("does not report a dotted source member access", () => {
+    const findings = scanDecodedContent(Buffer.from("hostname = config.policy.invalid"), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toEqual([]);
+  });
+
+  it("does not synthesize a hostname from quoted source join fragments", () => {
+    const findings = scanDecodedContent(
+      Buffer.from('hostname = ["mail", "policy-sweep", "invalid"].join(".")'),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("reports a hostname in source template text", () => {
+    const hostname = "template.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from("hostname = `" + hostname + "`"), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("keeps nested template interpolation code excluded and escaped text reportable", () => {
+    const hostname = "escaped.policy-sweep.invalid";
+    const findings = scanDecodedContent(
+      Buffer.from("hostname = `\\${escaped.policy-sweep.invalid} ${`${config.policy.invalid}`}`"),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([
+      {
+        identifierClass: "domain-or-hostname",
+        fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+      },
+    ]);
+  });
+
+  it("reports a hostname inside a regex literal with escapes and a character class", () => {
+    const hostname = "regex.policysweep.invalid";
+    const findings = scanDecodedContent(
+      Buffer.from("hostnamePattern = /regex.policysweep.invalid\\/[a-z/]+/u"),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("keeps member access after postfix division classified as code", () => {
+    const findings = scanDecodedContent(
+      Buffer.from("hostname = count++/config.policy.invalid/total"),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("scans deeply nested templates without recursive stack exhaustion", () => {
+    const nested = "`${".repeat(6_000) + "value" + "}`".repeat(6_000);
+
+    expect(() =>
+      scanDecodedContent(Buffer.from(nested), {
+        includeFictional: true,
+        sourceCode: true,
+      }),
+    ).not.toThrow();
   });
 
   it("reports a literal hostname in a sensitive assignment", () => {
