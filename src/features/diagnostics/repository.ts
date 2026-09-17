@@ -150,25 +150,35 @@ const totalsSql = `
     WHERE tenant_id = (SELECT tenant_id FROM window)
       AND received_at >= (SELECT from_at FROM window)
       AND received_at < (SELECT to_at FROM window)
+  ),
+  accepted_report_children AS (
+    SELECT report.r2_key, COUNT(*) AS child_count
+    FROM report
+    INNER JOIN ingest_receipt_event AS receipt
+      ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
+    WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
+      AND receipt.received_at >= (SELECT from_at FROM window)
+      AND receipt.received_at < (SELECT to_at FROM window)
+    GROUP BY report.r2_key
+  ),
+  triage_totals AS (
+    SELECT
+      COUNT(CASE WHEN resolved_at IS NOT NULL
+        AND resolved_at >= (SELECT from_at FROM window)
+        AND resolved_at < (SELECT to_at FROM window) THEN 1 END)
+        AS resolved_classification_records,
+      COUNT(DISTINCT CASE WHEN kind = 'duplicate'
+        AND first_seen_at >= (SELECT from_at FROM window)
+        AND first_seen_at < (SELECT to_at FROM window) THEN r2_key END)
+        AS deduplicated_payloads
+    FROM ingest_triage
+    WHERE tenant_id = (SELECT tenant_id FROM window)
   )
   SELECT
     (SELECT received_payloads FROM receipt_totals) AS tenant_attributed_received_payloads,
-    (SELECT COUNT(DISTINCT report.r2_key) FROM report
-      INNER JOIN ingest_receipt_event AS receipt
-        ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
-      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
-        AND receipt.received_at >= (SELECT from_at FROM window)
-        AND receipt.received_at < (SELECT to_at FROM window)) AS payloads_with_accepted_report_children,
-    (SELECT COUNT(*) FROM report
-      INNER JOIN ingest_receipt_event AS receipt
-        ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
-      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
-        AND receipt.received_at >= (SELECT from_at FROM window)
-        AND receipt.received_at < (SELECT to_at FROM window)) AS accepted_report_children,
-    (SELECT COUNT(*) FROM ingest_triage
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND resolved_at IS NOT NULL
-        AND resolved_at >= (SELECT from_at FROM window)
-        AND resolved_at < (SELECT to_at FROM window)) AS resolved_classification_records,
+    (SELECT COUNT(*) FROM accepted_report_children) AS payloads_with_accepted_report_children,
+    (SELECT COALESCE(SUM(child_count), 0) FROM accepted_report_children) AS accepted_report_children,
+    (SELECT resolved_classification_records FROM triage_totals) AS resolved_classification_records,
     (SELECT COUNT(DISTINCT receipt.r2_key)
       FROM ingest_receipt_event AS receipt
       WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
@@ -187,10 +197,7 @@ const totalsSql = `
           WHERE triage.tenant_id = receipt.tenant_id AND triage.r2_key = receipt.r2_key
             AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved'))
       AS active_unresolved_previous,
-    (SELECT COUNT(DISTINCT r2_key) FROM ingest_triage
-      WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'duplicate'
-        AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window)) AS deduplicated_payloads,
+    (SELECT deduplicated_payloads FROM triage_totals) AS deduplicated_payloads,
     (SELECT dead_lettered_payloads FROM receipt_totals) AS dead_lettered_payloads,
     (SELECT external_dependency_failure_payloads FROM receipt_totals) AS external_dependency_failure_payloads
 `;
