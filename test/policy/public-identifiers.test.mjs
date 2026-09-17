@@ -119,6 +119,54 @@ describe("public identifier policy", () => {
     expect(findings).toEqual([]);
   });
 
+  it("does not report a source member access as a hostname", () => {
+    const findings = scanDecodedContent(
+      Buffer.from(
+        [
+          "current_version.domain = p.domain",
+          'domain: uncoveredMx.join(",")',
+          'domain: normalized.startsWith("prefix")',
+          "domain: value.trim(),",
+          ["domain = config", "mail", "host"].join("."),
+        ].join("\n"),
+      ),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("reports a literal hostname in a sensitive assignment", () => {
+    const hostname = "mail.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from(`hostname = ${hostname}`), {
+      includeFictional: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("reports hostname-like bare values at EOF and before a newline", () => {
+    const hostname = "mail.policy-sweep.invalid";
+    const findings = scanDecodedContent(
+      Buffer.from(
+        `hostname = ${hostname}\ndomain = ${hostname}\nhost = ${["production", "host"].join(".")}`,
+      ),
+      { includeFictional: true },
+    );
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", ["production", "host"].join(".")),
+    });
+  });
+
   it("covers reachable history, commit messages, and the current working overlay", async () => {
     const root = createRepository();
     writeFileSync(

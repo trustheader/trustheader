@@ -52,6 +52,7 @@ const FILE_EXTENSIONS = new Set([
   "yaml",
   "yml",
 ]);
+const SOURCE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"]);
 const DOMAIN_PATTERN =
   /(?<![a-z0-9_-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![a-z0-9_-])/giu;
 const EMAIL_PATTERN =
@@ -110,6 +111,12 @@ function isFileExtension(value) {
   const parts = value.toLowerCase().split(".");
   const extension = parts.slice(-2).join(".");
   return FILE_EXTENSIONS.has(extension) || FILE_EXTENSIONS.has(parts.at(-1));
+}
+
+function isUnquotedSourceMemberAccess(value, sourceCode) {
+  // A dotted identifier in a source expression is a property read, not a hostname literal.
+  // In non-source text the same shape may be an intentionally unquoted hostname and remains eligible.
+  return sourceCode && /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/u.test(value);
 }
 
 function hasSensitiveDomainContext(text, start) {
@@ -229,7 +236,7 @@ function addFinding(findings, identifierClass, value) {
  * Finds sensitive identifier shapes without returning their values. JSON fields are scanned after
  * decoding so escaped values cannot bypass the policy.
  */
-function scanTextValues(texts, { includeFictional = false } = {}) {
+function scanTextValues(texts, { includeFictional = false, sourceCode = false } = {}) {
   const findings = new Map();
   for (const text of texts) {
     const emailSpans = [];
@@ -250,6 +257,7 @@ function scanTextValues(texts, { includeFictional = false } = {}) {
       if (
         (!includeFictional && isFictionalDomain(domain)) ||
         isFileExtension(domain) ||
+        isUnquotedSourceMemberAccess(match[0], sourceCode) ||
         !hasSensitiveDomainContext(text, start)
       ) {
         continue;
@@ -283,6 +291,15 @@ function scanTextValues(texts, { includeFictional = false } = {}) {
 
 export function scanDecodedContent(buffer, options) {
   return scanTextValues(decodedText(buffer), options);
+}
+
+function optionsForPaths(options, paths) {
+  return {
+    ...options,
+    sourceCode: [...(paths ?? [])].some((candidate) =>
+      SOURCE_EXTENSIONS.has(path.extname(candidate).toLowerCase()),
+    ),
+  };
 }
 
 async function exists(candidate) {
@@ -476,7 +493,10 @@ export async function scanRepository(root, options = {}) {
     const pathnames = historyPaths.get(object);
     const identity = historicalIdentity(pathnames, object, content);
     if (identity === object) continue;
-    for (const finding of scanTextValues(decodedText(content), options)) {
+    for (const finding of scanTextValues(
+      decodedText(content),
+      optionsForPaths(options, pathnames),
+    )) {
       if (allowedHistory.has(`${object}:${baselineKey(finding)}`)) {
         allowedCanonicalHistory.add(`${identity}:${baselineKey(finding)}`);
       }
@@ -485,8 +505,8 @@ export async function scanRepository(root, options = {}) {
   for (const { object, content } of blobs) {
     coverage.historyBlobs += 1;
     const texts = decodedText(content);
-    const detected = scanTextValues(texts, options);
     const pathnames = historyPaths.get(object);
+    const detected = scanTextValues(texts, optionsForPaths(options, pathnames));
     const identity = historicalIdentity(pathnames, object, content);
     if (texts.length > 0) coverage.historyTextBlobs += 1;
     for (const finding of detected) {
@@ -530,7 +550,10 @@ export async function scanRepository(root, options = {}) {
     const content = blobContents.get(entry.object);
     if (content === undefined)
       throw new Error(`HEAD blob ${entry.object} was absent from history scan`);
-    for (const finding of scanTextValues(decodedText(content), options)) {
+    for (const finding of scanTextValues(
+      decodedText(content),
+      optionsForPaths(options, [entry.path]),
+    )) {
       proposed.current.push(proposedRecord("path", entry.path, finding));
     }
   }
@@ -539,7 +562,7 @@ export async function scanRepository(root, options = {}) {
     coverage.currentPaths += 1;
     const content = await readFile(path.join(absoluteRoot, relativePath));
     const texts = decodedText(content);
-    const detected = scanTextValues(texts, options);
+    const detected = scanTextValues(texts, optionsForPaths(options, [relativePath]));
     if (texts.length > 0) coverage.currentTextPaths += 1;
     for (const finding of detected) {
       proposed.current.push(proposedRecord("path", relativePath, finding));
