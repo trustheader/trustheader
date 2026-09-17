@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.28.4](https://github.com/m7kni/dmarc-reporties/compare/v0.28.3...v0.28.4) (2026-09-17)
+
+
+### Bug Fixes
+
+* **diagnostics:** reduce totals read cost (MSS-0404) ([e3f8fa6](https://github.com/m7kni/dmarc-reporties/commit/e3f8fa655437a2e437f90bbc8accf644bdc1f7a5))
+* **policy:** distinguish source member access ([f495772](https://github.com/m7kni/dmarc-reporties/commit/f4957726001877d32249a71e33043684fe783a55))
+
+
+### Documentation
+
+* close MSS-0402 after production proof ([76b9e47](https://github.com/m7kni/dmarc-reporties/commit/76b9e476e00572106e2fc5a1f755129879261d2d))
+* publish canonical agent documents ([5edf285](https://github.com/m7kni/dmarc-reporties/commit/5edf285d9dbd7d669383133982bd7b85e4fb9377))
+
+
+### Build & CI
+
+* unblock diagnostics rows-read budget and open parity work ([83ed75a](https://github.com/m7kni/dmarc-reporties/commit/83ed75ad4b29adc8ac9a1c3d53afce1809099754))
+
+
+### Miscellaneous
+
+* park wave 64 blocked tasks ([d6c15be](https://github.com/m7kni/dmarc-reporties/commit/d6c15be875af3a93e26714f62fc09ac78a999bb4))
+
 ## [0.28.3](https://github.com/m7kni/dmarc-reporties/compare/v0.28.2...v0.28.3) (2026-09-16)
 
 
