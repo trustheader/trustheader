@@ -15,7 +15,7 @@ const MAX_DIAGNOSTICS_PROJECTION_DAYS = 60;
  * projection. Release B changes this one value, which is also the complete read-path rollback.
  */
 type DiagnosticsTotalsSource = "dual-read" | "projection";
-export const DIAGNOSTICS_TOTALS_SOURCE: DiagnosticsTotalsSource = "projection";
+export const DIAGNOSTICS_TOTALS_SOURCE = "projection" as const;
 
 export interface DiagnosticsWindow {
   readonly from: string;
@@ -122,7 +122,7 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
       // D1 shares the Worker's six-connection cap with every other binding. Keep these independent
       // reads sequential: none benefits from concurrency, and a diagnostics page must not consume it.
       const incumbentRow =
-        DIAGNOSTICS_TOTALS_SOURCE === "dual-read"
+        selectedTotalsSource() === "dual-read"
           ? await prepareDiagnosticsScoped(database, tenant, totalsSql, [
               window.previousFrom,
               window.from,
