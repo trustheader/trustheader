@@ -137,10 +137,19 @@ export function createD1MtaStsPolicyRepository(
              LIMIT 1`,
           )
           .bind(tenantId, domain),
+        database
+          .prepare(
+            `SELECT 1
+             FROM mta_sts_policy_version
+             WHERE tenant_id = ? AND domain = ? AND published_at IS NOT NULL
+             LIMIT 1`,
+          )
+          .bind(tenantId, domain),
       ]);
       const current = (snapshot[0]?.results[0] as MtaStsCurrentRow | undefined) ?? null;
       const versionRow = (snapshot[1]?.results[0] as MtaStsVersionRow | undefined) ?? null;
       const hasHistory = snapshot[2]?.results.length !== 0;
+      const everPublished = snapshot[3]?.results.length !== 0;
 
       if (current === null) {
         return hasHistory ? { status: "corrupt", reason: "orphan" } : { status: "absent" };
@@ -176,6 +185,7 @@ export function createD1MtaStsPolicyRepository(
         version,
         discovery: current.published_at?.startsWith("pending:") === true ? "pending" : "published",
         publicationMarker: current.published_at as string,
+        everPublished,
       };
     },
 
@@ -318,7 +328,7 @@ export function createD1MtaStsPolicyRepository(
       throw new Error("Initial MTA-STS policy creation was not atomic");
     },
 
-    async refreshInitial(expected, replacement) {
+    async refreshInitialWithCommittedVersion(expected, replacement, options = {}) {
       if (replacement.publishedAt !== null) {
         throw new Error("Refreshed MTA-STS policy must start pending");
       }
@@ -328,7 +338,7 @@ export function createD1MtaStsPolicyRepository(
       const nextMx = JSON.stringify(next.mxPatterns);
       const pending = pendingMarker(next.policyId);
       const revision = expected.version.revision;
-      if (!Number.isSafeInteger(revision) || revision <= 0) return "conflict";
+      if (!Number.isSafeInteger(revision) || revision <= 0) return { status: "conflict" as const };
       const results = await database.batch([
         database
           .prepare(
@@ -341,6 +351,14 @@ export function createD1MtaStsPolicyRepository(
                SELECT 1 FROM monitored_domain
                WHERE tenant_id = ? AND domain = ? AND is_active = 1
              )
+             ${
+               options.requireNeverPublished === true
+                 ? `AND NOT EXISTS (
+               SELECT 1 FROM mta_sts_policy_version
+               WHERE tenant_id = ? AND domain = ? AND published_at IS NOT NULL
+             )`
+                 : ""
+}
              AND ? = (
                SELECT MAX(current_version.id)
                FROM mta_sts_policy_version AS current_version
@@ -364,6 +382,7 @@ export function createD1MtaStsPolicyRepository(
             expected.publicationMarker,
             replacement.tenantId,
             next.domain,
+            ...(options.requireNeverPublished === true ? [replacement.tenantId, next.domain] : []),
             revision,
           ),
         database
@@ -405,9 +424,29 @@ export function createD1MtaStsPolicyRepository(
       ]);
       const currentChanges = resultChanges(results[0]);
       const historyChanges = resultChanges(results[1]);
-      if (currentChanges === 1 && historyChanges === 1) return "refreshed";
-      if (currentChanges === 0 && historyChanges === 0) return "conflict";
+      if (currentChanges === 1 && historyChanges === 1) {
+        const revision = results[1]?.meta.last_row_id;
+        if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision <= 0) {
+          throw new Error("Committed MTA-STS policy revision was unavailable");
+        }
+        return {
+          status: "refreshed" as const,
+          version: {
+            revision,
+            tenantId: replacement.tenantId,
+            document: replacement.document,
+            createdAt: replacement.createdAt,
+            publishedAt: null,
+          },
+        };
+      }
+      if (currentChanges === 0 && historyChanges === 0) return { status: "conflict" as const };
       throw new Error("MTA-STS policy refresh was not atomic");
+    },
+
+    async refreshInitial(expected, replacement, options = {}) {
+      const outcome = await this.refreshInitialWithCommittedVersion(expected, replacement, options);
+      return outcome.status;
     },
 
     async confirmInitialPublished(expected, publishedAt) {

@@ -1,9 +1,15 @@
 import {
   MtaStsInitialConsistencyError,
+  MtaStsInitialAlreadyPublishedError,
+  MtaStsInitialConcurrentTransitionError,
   MtaStsInitialDiscoveryMismatchError,
   MtaStsInitialDiscoveryUnavailableError,
   MtaStsInitialDomainNotFoundError,
   MtaStsInitialInactiveDomainError,
+  MtaStsInitialIncumbentMxMismatchError,
+  MtaStsInitialIncumbentNotEnforceError,
+  MtaStsInitialIncumbentUnreadableError,
+  MtaStsInitialInvalidMaxAgeError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
   MtaStsInitialPublicationRequiredError,
@@ -88,6 +94,26 @@ export async function handle(
       );
       return apiSuccess({ ...result.view, refreshed: result.refreshed });
     }
+    if (isEnforceBeforeFirstPublicationRequest(body)) {
+      const result = await service.enforceBeforeFirstPublication(
+        context.tenantId,
+        domain,
+        body.expectedPolicyId,
+        body.expectedRevision,
+        body.maxAge,
+      );
+      return apiSuccess({ ...result.view, enforced: result.enforced });
+    }
+    if (isSetEnforceMaxAgeRequest(body)) {
+      const result = await service.setEnforceMaxAge(
+        context.tenantId,
+        domain,
+        body.expectedPolicyId,
+        body.expectedRevision,
+        body.maxAge,
+      );
+      return apiSuccess({ ...result.view, changed: result.changed });
+    }
     if (isConfirmationRequest(body)) {
       const result = await service.confirmPublished(
         context.tenantId,
@@ -125,6 +151,28 @@ export async function handle(
     }
     if (error instanceof MtaStsInitialConsistencyError) {
       return apiError(409, "invalid-request", "MTA-STS policy state conflicts with its history");
+    }
+    if (error instanceof MtaStsInitialInvalidMaxAgeError) {
+      return apiError(422, "invalid-request", "MTA-STS max_age is outside the permitted range");
+    }
+    if (error instanceof MtaStsInitialConcurrentTransitionError) {
+      return apiError(
+        409,
+        "invalid-request",
+        "MTA-STS policy transition conflicts with current state",
+      );
+    }
+    if (error instanceof MtaStsInitialAlreadyPublishedError) {
+      return apiError(409, "invalid-request", "MTA-STS policy has already been published");
+    }
+    if (error instanceof MtaStsInitialIncumbentUnreadableError) {
+      return apiError(422, "invalid-request", "Incumbent MTA-STS policy is unreadable");
+    }
+    if (error instanceof MtaStsInitialIncumbentNotEnforceError) {
+      return apiError(422, "invalid-request", "Incumbent MTA-STS policy is not enforce");
+    }
+    if (error instanceof MtaStsInitialIncumbentMxMismatchError) {
+      return apiError(422, "invalid-request", "Incumbent MTA-STS MX set does not match current MX");
     }
     if (error instanceof MtaStsInitialRefreshConflictError) {
       return apiError(
@@ -179,6 +227,49 @@ function isRefreshConfirmation(value: Record<string, unknown> | null): value is 
     value !== null &&
     Object.keys(value).length === 4 &&
     value.confirmation === "refresh-testing-policy" &&
+    typeof value.expectedPolicyId === "string" &&
+    /^[a-f0-9]{16}$/u.test(value.expectedPolicyId) &&
+    typeof value.expectedRevision === "number" &&
+    Number.isSafeInteger(value.expectedRevision) &&
+    value.expectedRevision > 0 &&
+    typeof value.maxAge === "number" &&
+    Number.isSafeInteger(value.maxAge) &&
+    value.maxAge >= 300 &&
+    value.maxAge <= 31_557_600
+  );
+}
+
+function isEnforceBeforeFirstPublicationRequest(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "enforce-before-first-publication";
+  readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
+  readonly maxAge: number;
+} {
+  return isBoundedTransitionRequest(value, "enforce-before-first-publication");
+}
+
+function isSetEnforceMaxAgeRequest(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "set-enforce-max-age";
+  readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
+  readonly maxAge: number;
+} {
+  return isBoundedTransitionRequest(value, "set-enforce-max-age");
+}
+
+function isBoundedTransitionRequest(
+  value: Record<string, unknown> | null,
+  confirmation: "enforce-before-first-publication" | "set-enforce-max-age",
+): value is {
+  readonly confirmation: "enforce-before-first-publication" | "set-enforce-max-age";
+  readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
+  readonly maxAge: number;
+} {
+  return (
+    value !== null &&
+    Object.keys(value).length === 4 &&
+    value.confirmation === confirmation &&
     typeof value.expectedPolicyId === "string" &&
     /^[a-f0-9]{16}$/u.test(value.expectedPolicyId) &&
     typeof value.expectedRevision === "number" &&

@@ -210,6 +210,8 @@ export function MtastsInitialPreparation({
   onRefresh = () => {},
   onPromote = () => {},
   onRevert = () => {},
+  onEnforceBeforeFirstPublication = () => {},
+  onSetEnforceMaxAge = () => {},
 }) {
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [operationOpen, setOperationOpen] = useState(null);
@@ -422,6 +424,30 @@ export function MtastsInitialPreparation({
           >
             Confirm DNS discovery
           </button>
+          {policy.mode === "testing" && (
+            <>
+              <label htmlFor="mtasts-prepublication-max-age">Enforce max_age in seconds</label>
+              <input
+                id="mtasts-prepublication-max-age"
+                className={controlClass}
+                type="number"
+                min="300"
+                max="31557600"
+                step="1"
+                value={maxAgeInput}
+                onChange={(event) => setMaxAgeInput(event.target.value)}
+                disabled={busy}
+              />
+              <button
+                className={actionClass}
+                type="button"
+                disabled={busy || !validMaxAge}
+                onClick={() => setOperationOpen("prepublication-enforce")}
+              >
+                Enforce before first publication
+              </button>
+            </>
+          )}
         </div>
       ) : initial.discovery === "published" &&
         (policy.mode === "testing" || policy.mode === "enforce") ? (
@@ -464,6 +490,26 @@ export function MtastsInitialPreparation({
             </>
           ) : (
             <>
+              <label htmlFor="mtasts-enforce-max-age">New max_age in seconds</label>
+              <input
+                id="mtasts-enforce-max-age"
+                className={controlClass}
+                type="number"
+                min="300"
+                max="31557600"
+                step="1"
+                value={maxAgeInput}
+                onChange={(event) => setMaxAgeInput(event.target.value)}
+                disabled={busy}
+              />
+              <button
+                className={actionClass}
+                type="button"
+                disabled={busy || !validMaxAge}
+                onClick={() => setOperationOpen("set-enforce-max-age")}
+              >
+                Set enforce max_age
+              </button>
               <p>
                 Rolling back replaces this enforce body with a server-derived testing body at the
                 same max_age and returns discovery to pending. Read the new body before changing
@@ -496,7 +542,11 @@ export function MtastsInitialPreparation({
                   ? "Confirm testing refresh"
                   : operationOpen === "promote"
                     ? "Confirm promotion"
-                    : "Confirm rollback"}
+                    : operationOpen === "prepublication-enforce"
+                      ? "Confirm pre-publication enforcement"
+                      : operationOpen === "set-enforce-max-age"
+                        ? "Confirm enforce max_age change"
+                        : "Confirm rollback"}
             </h4>
             <p>
               {operationOpen === "confirm"
@@ -505,7 +555,11 @@ export function MtastsInitialPreparation({
                   ? `The served body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`
                   : operationOpen === "promote"
                     ? "The server will derive the current MX set and store an enforce body at this max_age. The new id must be read back before updating DNS. No DNS record is written."
-                    : "The server will derive the current MX set and store a testing body at this max_age. The new id must be read back before updating DNS. No DNS record is written."}
+                    : operationOpen === "prepublication-enforce"
+                      ? `The server will require a matching incumbent enforce policy before storing an enforce body at max_age ${nextMaxAge}. The new id must be read back before any DNS change. No DNS record is written.`
+                      : operationOpen === "set-enforce-max-age"
+                        ? `The served enforce body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`
+                        : "The server will derive the current MX set and store a testing body at this max_age. The new id must be read back before updating DNS. No DNS record is written."}
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
@@ -519,7 +573,13 @@ export function MtastsInitialPreparation({
               <button
                 className={actionClass}
                 type="button"
-                disabled={busy || (operationOpen === "refresh" && !validMaxAge)}
+                disabled={
+                  busy ||
+                  ((operationOpen === "refresh" ||
+                    operationOpen === "prepublication-enforce" ||
+                    operationOpen === "set-enforce-max-age") &&
+                    !validMaxAge)
+                }
                 onClick={() => {
                   const operation = operationOpen;
                   setOperationOpen(null);
@@ -527,6 +587,10 @@ export function MtastsInitialPreparation({
                   else if (operation === "refresh")
                     onRefresh(policy.id, policy.revision, nextMaxAge);
                   else if (operation === "promote") onPromote(policy.id, policy.revision);
+                  else if (operation === "prepublication-enforce")
+                    onEnforceBeforeFirstPublication(policy.id, policy.revision, nextMaxAge);
+                  else if (operation === "set-enforce-max-age")
+                    onSetEnforceMaxAge(policy.id, policy.revision, nextMaxAge);
                   else onRevert(policy.id, policy.revision);
                 }}
               >
@@ -536,7 +600,11 @@ export function MtastsInitialPreparation({
                     ? "Confirm refresh"
                     : operationOpen === "promote"
                       ? "Confirm promotion"
-                      : "Confirm rollback"}
+                      : operationOpen === "prepublication-enforce"
+                        ? "Confirm enforcement"
+                        : operationOpen === "set-enforce-max-age"
+                          ? "Confirm max_age change"
+                          : "Confirm rollback"}
               </button>
             </div>
           </AlertDialog>
@@ -774,6 +842,8 @@ export function DomainDetail({
   onRefreshMtasts = () => {},
   onPromoteMtasts = () => {},
   onRevertMtasts = () => {},
+  onEnforceMtastsBeforeFirstPublication = () => {},
+  onSetMtastsEnforceMaxAge = () => {},
   onAcknowledge,
   changeConfirmationOpen = false,
   onOpenChangeConfirmation = () => {},
@@ -938,6 +1008,8 @@ export function DomainDetail({
           onRefresh={onRefreshMtasts}
           onPromote={onPromoteMtasts}
           onRevert={onRevertMtasts}
+          onEnforceBeforeFirstPublication={onEnforceMtastsBeforeFirstPublication}
+          onSetEnforceMaxAge={onSetMtastsEnforceMaxAge}
         />
         {verification && (
           <p data-domain-verification={verification.status} role="status">

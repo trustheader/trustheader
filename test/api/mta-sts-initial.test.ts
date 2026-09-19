@@ -76,6 +76,34 @@ describe("initial MTA-STS preparation API", () => {
   );
 
   it.each([
+    ["enforce-before-first-publication", "enforceBeforeFirstPublication", "enforced"],
+    ["set-enforce-max-age", "setEnforceMaxAge", "changed"],
+  ] as const)(
+    "routes %s through the revision-bound max_age service seam",
+    async (confirmation, method, resultKey) => {
+      const service = preparationService();
+      const response = await handle(
+        request("PUT", {
+          confirmation,
+          expectedPolicyId: "0123456789abcdef",
+          expectedRevision: 1,
+          maxAge: 43_200,
+        }),
+        { ...dependencies("operator"), initialMtaSts: service },
+      );
+      expect(response?.status).toBe(200);
+      expect(service[method]).toHaveBeenCalledWith(
+        "tenant-a",
+        "example.invalid",
+        "0123456789abcdef",
+        1,
+        43_200,
+      );
+      await expect(response?.json()).resolves.toMatchObject({ data: { [resultKey]: true } });
+    },
+  );
+
+  it.each([
     ["admin", "promote-to-enforce", "promote"],
     ["operator", "promote-to-enforce", "promote"],
     ["admin", "revert-to-testing", "revert"],
@@ -217,6 +245,24 @@ describe("initial MTA-STS preparation API", () => {
         maxAge: 86400,
       },
       {
+        confirmation: "enforce-before-first-publication",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 1,
+      },
+      {
+        confirmation: "set-enforce-max-age",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 1,
+        maxAge: 299,
+      },
+      {
+        confirmation: "set-enforce-max-age",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 1,
+        maxAge: 43_200,
+        extra: true,
+      },
+      {
         confirmation: "refresh-testing-policy",
         expectedPolicyId: "not-an-id",
         maxAge: 86_401,
@@ -353,6 +399,8 @@ function preparationService(
     confirmPublished: MtaStsInitialPreparationService["confirmPublished"];
     promote: MtaStsInitialPreparationService["promote"];
     revert: MtaStsInitialPreparationService["revert"];
+    enforceBeforeFirstPublication: MtaStsInitialPreparationService["enforceBeforeFirstPublication"];
+    setEnforceMaxAge: MtaStsInitialPreparationService["setEnforceMaxAge"];
   }> = {},
 ): MtaStsInitialPreparationService {
   const view: MtaStsInitialPolicyView = {
@@ -384,6 +432,11 @@ function preparationService(
       ),
     promote: overrides.promote ?? vi.fn(() => Promise.resolve({ view, promoted: true })),
     revert: overrides.revert ?? vi.fn(() => Promise.resolve({ view, reverted: true })),
+    enforceBeforeFirstPublication:
+      overrides.enforceBeforeFirstPublication ??
+      vi.fn(() => Promise.resolve({ view, enforced: true })),
+    setEnforceMaxAge:
+      overrides.setEnforceMaxAge ?? vi.fn(() => Promise.resolve({ view, changed: true })),
   };
 }
 

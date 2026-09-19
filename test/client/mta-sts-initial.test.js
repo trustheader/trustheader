@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   confirmMtastsPublished,
+  enforceMtastsBeforeFirstPublication,
   isCurrentMtastsPreparation,
   isCurrentMtastsPreparationGeneration,
   isMtastsInitialState,
@@ -14,6 +15,7 @@ import {
   promoteMtastsToEnforce,
   refreshMtastsTesting,
   revertMtastsToTesting,
+  setMtastsEnforceMaxAge,
 } from "../../src/client/domain-management.jsx";
 
 const absent = { state: "absent", domain: "example.invalid" };
@@ -195,6 +197,60 @@ describe("initial MTA-STS console surface", () => {
     ]);
   });
 
+  it("uses captured id, revision, and max_age for both parity transitions", async () => {
+    const calls = [];
+    const request = async (path, options) => {
+      calls.push({ path, options });
+      const body = JSON.parse(options.body);
+      const enforce = {
+        ...prepared,
+        discovery: body.confirmation === "set-enforce-max-age" ? "published" : "pending",
+        policy: {
+          ...prepared.policy,
+          id: body.confirmation === "set-enforce-max-age" ? prepared.policy.id : "abcdef0123456789",
+          mode: "enforce",
+          revision: body.confirmation === "set-enforce-max-age" ? prepared.policy.revision : 2,
+          maxAge: body.maxAge,
+        },
+        ...(body.confirmation === "set-enforce-max-age" ? { changed: false } : { enforced: true }),
+      };
+      return new Response(JSON.stringify({ status: "ok", data: enforce }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    await enforceMtastsBeforeFirstPublication(
+      preparedDomain,
+      prepared.policy.id,
+      prepared.policy.revision,
+      1209600,
+      request,
+    );
+    await setMtastsEnforceMaxAge(
+      preparedDomain,
+      prepared.policy.id,
+      prepared.policy.revision,
+      86400,
+      request,
+    );
+
+    expect(calls.map(({ options }) => JSON.parse(options.body))).toEqual([
+      {
+        confirmation: "enforce-before-first-publication",
+        expectedPolicyId: prepared.policy.id,
+        expectedRevision: prepared.policy.revision,
+        maxAge: 1209600,
+      },
+      {
+        confirmation: "set-enforce-max-age",
+        expectedPolicyId: prepared.policy.id,
+        expectedRevision: prepared.policy.revision,
+        maxAge: 86400,
+      },
+    ]);
+  });
+
   it("reports an API failure without claiming publication succeeded", async () => {
     const request = async () =>
       new Response(
@@ -307,6 +363,34 @@ describe("initial MTA-STS console surface", () => {
     expect(pending).not.toContain("Refresh testing policy");
     expect(published).toContain("Refresh testing policy");
     expect(published).not.toContain("Confirm DNS discovery");
+  });
+
+  it("exposes the pre-publication and published-enforce max_age confirmations", () => {
+    const pending = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        state: { domain: preparedDomain, status: "ready", initial: prepared },
+        busy: false,
+        onEnforceBeforeFirstPublication: () => {},
+      }),
+    );
+    const publishedEnforce = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        state: {
+          domain: preparedDomain,
+          status: "ready",
+          initial: {
+            ...prepared,
+            discovery: "published",
+            policy: { ...prepared.policy, mode: "enforce" },
+          },
+        },
+        busy: false,
+        onSetEnforceMaxAge: () => {},
+      }),
+    );
+    expect(pending).toContain("Enforce before first publication");
+    expect(publishedEnforce).toContain("Set enforce max_age");
+    expect(publishedEnforce).toContain("max_age");
   });
 
   it("shows the current mode and exposes only the compatible published transition", () => {

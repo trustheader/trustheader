@@ -2,6 +2,12 @@ import { defaultFetch } from "../../../shared/fetcher";
 import { narrowAssessmentContext } from "../../context";
 import { defineCheck } from "../../registry";
 import type { Finding } from "../../../shared/types";
+import {
+  isPlainText,
+  matchesMx,
+  parseMtaStsPolicy as parsePolicy,
+  readBoundedUtf8,
+} from "../../../mta-sts/incumbent-policy";
 
 import { lookupTxt } from "../dmarc/dns";
 import { jsonQuery, parseMxRecords } from "../mx/dns";
@@ -12,12 +18,6 @@ const ONE_WEEK_SECONDS = 604_800;
 const MAX_POLICY_AGE_SECONDS = 31_557_600;
 const POLICY_FETCH_TIMEOUT_MS = 10_000;
 const MAX_POLICY_BODY_BYTES = 65_536;
-
-interface Policy {
-  readonly mode: "enforce" | "testing" | "none";
-  readonly mxPatterns: readonly string[];
-  readonly maxAge: number;
-}
 
 export default defineCheck(
   {
@@ -209,134 +209,6 @@ function parseDiscoveryRecord(record: string): string | null {
     }
   }
   return policyId;
-}
-
-function isPlainText(contentType: string | null): boolean {
-  if (contentType === null) return false;
-  const [mediaType, ...parameters] = contentType
-    .split(";")
-    .map((part) => part.trim().toLowerCase());
-  if (mediaType !== "text/plain") return false;
-  const charset = parameters
-    .map((parameter) => /^charset\s*=\s*"?([^"\s]+)"?$/.exec(parameter)?.[1])
-    .find((value) => value !== undefined);
-  return charset === undefined || charset === "utf-8" || charset === "us-ascii";
-}
-
-async function readBoundedUtf8(response: Response, maxBytes: number): Promise<string | null> {
-  const declaredLength = response.headers.get("content-length");
-  if (
-    declaredLength !== null &&
-    /^\d+$/.test(declaredLength) &&
-    Number(declaredLength) > maxBytes
-  ) {
-    return null;
-  }
-  const responseBody = response.body as ReadableStream<Uint8Array> | null;
-  if (responseBody === null) return "";
-
-  const reader = responseBody.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  let finished = false;
-  try {
-    while (!finished) {
-      const result = await reader.read();
-      if (result.done) {
-        finished = true;
-        continue;
-      }
-      const chunk = result.value;
-      totalBytes += chunk.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(chunk);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const body = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body);
-}
-
-function parsePolicy(body: string): Policy | null {
-  if (/\r(?!\n)/.test(body)) return null;
-  const lines = body.split(/\r?\n/);
-  if (lines.at(-1) === "") lines.pop();
-  const fields: [string, string][] = [];
-  for (const line of lines) {
-    const separator = line.indexOf(":");
-    if (separator <= 0) return null;
-    const name = line.slice(0, separator).trim();
-    const value = line.slice(separator + 1).trim();
-    if (
-      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name) ||
-      value === "" ||
-      hasControlCharacter(value)
-    ) {
-      return null;
-    }
-    fields.push([name, value]);
-  }
-  const first = (name: string) => fields.find(([field]) => field === name)?.[1];
-  if (first("version") !== "STSv1") return null;
-  const mode = first("mode");
-  if (mode !== "enforce" && mode !== "testing" && mode !== "none") {
-    return null;
-  }
-  const maxAgeText = first("max_age");
-  if (maxAgeText === undefined || !/^\d{1,10}$/.test(maxAgeText)) return null;
-  const maxAge = Number(maxAgeText);
-  if (!Number.isSafeInteger(maxAge) || maxAge < 0) return null;
-  const mxPatterns = fields
-    .filter(([field]) => field === "mx")
-    .map(([, pattern]) => normalizeMxPattern(pattern));
-  if (mxPatterns.some((pattern) => pattern === null)) return null;
-  const validMxPatterns = mxPatterns.filter((pattern): pattern is string => pattern !== null);
-  if (mode !== "none" && validMxPatterns.length === 0) return null;
-  return {
-    mode,
-    mxPatterns: validMxPatterns,
-    maxAge,
-  };
-}
-
-function hasControlCharacter(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const codeUnit = value.charCodeAt(index);
-    if (codeUnit < 32 || codeUnit === 127) return true;
-  }
-  return false;
-}
-
-function normalizeMxPattern(value: string): string | null {
-  const normalized = value.toLowerCase().replace(/\.$/, "");
-  const domain = normalized.startsWith("*.") ? normalized.slice(2) : normalized;
-  if (domain === "" || domain.length > 253) return null;
-  const labels = domain.split(".");
-  if (
-    labels.some(
-      (label) =>
-        label.length === 0 || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label),
-    )
-  ) {
-    return null;
-  }
-  return normalized.startsWith("*.") ? `*.${domain}` : domain;
-}
-
-function matchesMx(pattern: string, host: string): boolean {
-  if (!pattern.startsWith("*.")) return host === pattern;
-  const suffix = pattern.slice(2);
-  return host.endsWith(`.${suffix}`) && host.split(".").length === suffix.split(".").length + 1;
 }
 
 function finding(status: Finding["status"], observed: string | null, detail: string): Finding {

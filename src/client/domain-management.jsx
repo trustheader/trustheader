@@ -237,6 +237,76 @@ export function revertMtastsToTesting(
     request,
   );
 }
+export async function enforceMtastsBeforeFirstPublication(
+  domain,
+  expectedPolicyId,
+  expectedRevision,
+  maxAge,
+  request = defaultFetch,
+) {
+  const data = await apiRequest(
+    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        confirmation: "enforce-before-first-publication",
+        expectedPolicyId,
+        expectedRevision,
+        maxAge,
+      }),
+    },
+    request,
+  );
+  if (
+    !isMtastsInitialState(data) ||
+    data.state !== "prepared" ||
+    data.domain !== domain ||
+    data.discovery !== "pending" ||
+    data.policy.mode !== "enforce" ||
+    data.policy.id === expectedPolicyId ||
+    data.policy.revision <= expectedRevision ||
+    data.policy.maxAge !== maxAge ||
+    data.enforced !== true
+  ) {
+    throw new Error("The stored MTA-STS response was invalid.");
+  }
+  return data;
+}
+export async function setMtastsEnforceMaxAge(
+  domain,
+  expectedPolicyId,
+  expectedRevision,
+  maxAge,
+  request = defaultFetch,
+) {
+  const data = await apiRequest(
+    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        confirmation: "set-enforce-max-age",
+        expectedPolicyId,
+        expectedRevision,
+        maxAge,
+      }),
+    },
+    request,
+  );
+  if (
+    !isMtastsInitialState(data) ||
+    data.state !== "prepared" ||
+    data.domain !== domain ||
+    data.policy.mode !== "enforce" ||
+    data.policy.maxAge !== maxAge ||
+    typeof data.changed !== "boolean" ||
+    (data.changed
+      ? data.discovery !== "pending" || data.policy.id === expectedPolicyId
+      : data.discovery !== "published" || data.policy.id !== expectedPolicyId)
+  ) {
+    throw new Error("The stored MTA-STS response was invalid.");
+  }
+  return data;
+}
 export function mtastsInitialReloadKey(domain) {
   return domain === null || domain === undefined
     ? null
@@ -729,6 +799,31 @@ export default function DomainManagement({ pathname = "/domains" }) {
               () => revertMtastsToTesting(detail.domain, expectedPolicyId, expectedRevision),
               () =>
                 "The testing body is stored and publicly served with pending discovery. Read it back before changing DNS.",
+            )
+          }
+          onEnforceMtastsBeforeFirstPublication={(expectedPolicyId, expectedRevision, maxAge) =>
+            mutateMtasts(
+              detail.domain,
+              () =>
+                enforceMtastsBeforeFirstPublication(
+                  detail.domain,
+                  expectedPolicyId,
+                  expectedRevision,
+                  maxAge,
+                ),
+              () =>
+                "The enforce body is stored and publicly served with pending discovery. Read it back before changing DNS.",
+            )
+          }
+          onSetMtastsEnforceMaxAge={(expectedPolicyId, expectedRevision, maxAge) =>
+            mutateMtasts(
+              detail.domain,
+              () =>
+                setMtastsEnforceMaxAge(detail.domain, expectedPolicyId, expectedRevision, maxAge),
+              (data) =>
+                data.changed
+                  ? "The new enforce body is stored and publicly served with pending discovery. Read it back before changing DNS."
+                  : "The policy body was unchanged. No DNS record was written.",
             )
           }
           onAcknowledge={acknowledgeDomainChange}

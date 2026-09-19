@@ -97,6 +97,58 @@ describe("D1 MTA-STS publication coordination", () => {
     });
     expect(batches).toBe(1);
   });
+
+  it("exposes whether any retained revision was published", async () => {
+    const database: Pick<D1Database, "prepare" | "batch"> = {
+      prepare() {
+        return new PendingStatement();
+      },
+      batch<T>() {
+        return Promise.resolve([
+          rowsResult<T>([currentRow()]),
+          rowsResult<T>([versionRow()]),
+          rowsResult<T>([{ policy_id: "Version2" }]),
+          rowsResult<T>([{ published: 1 }]),
+        ]);
+      },
+    };
+    const repository = createD1MtaStsPolicyRepository(database);
+
+    await expect(repository.inspectInitial("tenant-a", "example.invalid")).resolves.toMatchObject({
+      status: "present",
+      everPublished: true,
+    });
+  });
+
+  it("includes the history-wide published predicate in an atomic pre-publication refresh", async () => {
+    const queries: string[] = [];
+    const database: Pick<D1Database, "prepare" | "batch"> = {
+      prepare(query) {
+        queries.push(query);
+        return new PendingStatement();
+      },
+      batch<T>() {
+        return Promise.resolve([successResult<T>(), successResult<T>()]);
+      },
+    };
+    const current = {
+      status: "present" as const,
+      version: pendingVersion(),
+      discovery: "pending" as const,
+      publicationMarker: "pending:Version2",
+      everPublished: false,
+    };
+    const repository = createD1MtaStsPolicyRepository(database);
+
+    await expect(
+      repository.refreshInitialWithCommittedVersion(
+        current,
+        { ...pendingVersion(), document: { ...pendingVersion().document, policyId: "Version3" } },
+        { requireNeverPublished: true },
+      ),
+    ).resolves.toMatchObject({ status: "refreshed", version: { revision: 1 } });
+    expect(queries[0]).toContain("published_at IS NOT NULL");
+  });
 });
 
 function currentRow(overrides: Record<string, unknown> = {}) {
@@ -182,7 +234,7 @@ class PendingStatement implements D1PreparedStatement {
   }
 }
 
-function successResult<T>(): D1Result<T> {
+function successResult<T>(lastRowId = 1): D1Result<T> {
   return {
     success: true,
     meta: {
@@ -190,7 +242,7 @@ function successResult<T>(): D1Result<T> {
       size_after: 0,
       rows_read: 0,
       rows_written: 0,
-      last_row_id: 0,
+      last_row_id: lastRowId,
       changed_db: true,
       changes: 1,
     },

@@ -2,17 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createMtaStsInitialPreparationService,
+  MtaStsInitialAlreadyPublishedError,
+  MtaStsInitialConcurrentTransitionError,
   MtaStsInitialConsistencyError,
   MtaStsInitialDiscoveryMismatchError,
   MtaStsInitialDomainNotFoundError,
   MtaStsInitialInactiveDomainError,
+  MtaStsInitialIncumbentMxMismatchError,
+  MtaStsInitialIncumbentNotEnforceError,
+  MtaStsInitialIncumbentUnreadableError,
+  MtaStsInitialInvalidMaxAgeError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
   MtaStsInitialPublicationRequiredError,
+  type MtaStsInitialRepositoryState,
   MtaStsInitialStaleRevisionError,
   MtaStsInitialWrongModeError,
   policyIdFromBody,
-  type MtaStsInitialRepositoryState,
 } from "../../src/mta-sts/initial-preparation";
 import type { MtaStsPolicyVersion } from "../../src/mta-sts/publication";
 import type { Resolver } from "../../src/shared/resolver";
@@ -23,6 +29,710 @@ const tenantId = "tenant-a";
 const createdAt = "2026-09-14T12:00:00.000Z";
 
 describe("initial MTA-STS preparation service", () => {
+  it("prepares a never-published pending testing policy at incumbent enforce parity", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    const incumbentFetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response(
+          "version: STSv1\r\nmode: enforce\r\nmx: MX.EXAMPLE.INVALID\r\nmax_age: 1209600\r\n",
+          { headers: { "content-type": "text/plain; charset=utf-8" } },
+        ),
+      );
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: incumbentFetch,
+      now: () => new Date("2026-09-16T12:00:00.000Z"),
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        1_209_600,
+      ),
+    ).resolves.toMatchObject({
+      enforced: true,
+      view: {
+        discovery: "pending",
+        policy: { mode: "enforce", maxAge: 1_209_600, mx: ["mx.example.invalid"] },
+      },
+    });
+    const [url, request] = incumbentFetch.mock.calls[0] ?? [];
+    expect(String(url)).toBe(`https://mta-sts.${domain}/.well-known/mta-sts.txt`);
+    expect(request).toMatchObject({ redirect: "manual", signal: expect.any(AbortSignal) });
+    expect(repository.refreshInitialWithCommittedVersion).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { requireNeverPublished: true },
+    );
+  });
+
+  it("refuses a stalled incumbent after its complete enforce prefix without a write", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    const timeoutController = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeoutController.signal);
+    let emittedPrefix = false;
+    const stalledBody = new ReadableStream<Uint8Array>({
+      pull(streamController) {
+        if (!emittedPrefix) {
+          emittedPrefix = true;
+          streamController.enqueue(new TextEncoder().encode(enforceBody()));
+          return;
+        }
+        setTimeout(() => timeoutController.abort(), 0);
+        return new Promise<void>(() => {});
+      },
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(
+          new Response(stalledBody, { headers: { "content-type": "text/plain" } }),
+        ),
+    });
+
+    try {
+      await expect(
+        service.enforceBeforeFirstPublication(
+          tenantId,
+          domain,
+          current.document.policyId,
+          current.revision,
+          1_209_600,
+        ),
+      ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+      expect(repository.refreshInitial).not.toHaveBeenCalled();
+      expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("refuses a served terminal-dot MX incumbent before any repository write", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const state = {
+      status: "present" as const,
+      version: current,
+      discovery: "pending" as const,
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    };
+    const repository = memoryRepository(state);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(
+          new Response(
+            "version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid.\r\nmax_age: 1209600\r\n",
+            { headers: { "content-type": "text/plain; charset=utf-8" } },
+          ),
+        ),
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        1_209_600,
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+    expect(repository.createInitial).not.toHaveBeenCalled();
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+    expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+    expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
+    expect(repository.state).toEqual(state);
+  });
+
+  it("refuses a valid incumbent prefix followed by an oversize chunk without a write", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    const { body, cancellationRequested } = validPrefixThenOversizeBody();
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(body, { headers: { "content-type": "text/plain" } })),
+    });
+
+    await expect(
+      settlesWithoutHarnessTimeout(
+        service.enforceBeforeFirstPublication(
+          tenantId,
+          domain,
+          current.document.policyId,
+          current.revision,
+          1_209_600,
+        ),
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+    expect(cancellationRequested()).toBe(true);
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+    expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+  });
+
+  it("refuses an incumbent mode with a control character before a write", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(
+          new Response(
+            "version: STSv1\r\nmode: \venforce\r\nmx: mx.example.invalid\r\nmax_age: 1209600\r\n",
+            { headers: { "content-type": "text/plain" } },
+          ),
+        ),
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        1_209_600,
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+    expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["U+00A0 no-break space before mode value", "mode: \u00a0enforce"],
+    ["U+FEFF byte order mark before mode value", "mode: \ufeffenforce"],
+    ["U+2007 figure space around max_age value", "max_age: \u20071209600\u2007"],
+    ["U+2000 en quad in a field name", "mo\u2000de: enforce"],
+    ["U+1680 ogham space mark before mode value", "mode: \u1680enforce"],
+    ["U+2003 em space before mode value", "mode: \u2003enforce"],
+    ["U+200B zero width space before mode value", "mode: \u200benforce"],
+  ])("refuses an incumbent with %s before a write", async (_description, malformedField) => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    const body = [
+      "version: STSv1",
+      malformedField,
+      "mx: mx.example.invalid",
+      malformedField.startsWith("max_age") ? "mode: enforce" : "max_age: 1209600",
+      "",
+    ].join("\r\n");
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(body, { headers: { "content-type": "text/plain" } })),
+    });
+
+    await expect(
+      settlesWithoutHarnessTimeout(
+        service.enforceBeforeFirstPublication(
+          tenantId,
+          domain,
+          current.document.policyId,
+          current.revision,
+          1_209_600,
+        ),
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+    expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["U+00A0 no-break space", "\u00a0"],
+    ["U+200B zero width space", "\u200b"],
+    ["U+FEFF byte order mark", "\ufeff"],
+    ["U+212A Kelvin sign", "\u212a"],
+  ] as const)(
+    "refuses %s in every required field before a transforming parse can write",
+    async (_description, codePoint) => {
+      for (const field of ["version", "mode", "mx", "max_age"] as const) {
+        const current = await currentTestingVersion(["mk.example.invalid"]);
+        const repository = memoryRepository({
+          status: "present",
+          version: current,
+          discovery: "pending",
+          publicationMarker: `pending:${current.document.policyId}`,
+          everPublished: false,
+        });
+        const malformedField = malformedRequiredField(field, codePoint);
+        const body = [
+          field === "version" ? malformedField : "version: STSv1",
+          field === "mode" ? malformedField : "mode: enforce",
+          field === "mx" ? malformedField : "mx: mk.example.invalid",
+          field === "max_age" ? malformedField : "max_age: 1209600",
+          "",
+        ].join("\r\n");
+        const service = createMtaStsInitialPreparationService({
+          repository,
+          domains: domainStore(),
+          createResolver: () => resolverFor([answer(domain, "10 mk.example.invalid")]),
+          fetch: vi
+            .fn<typeof globalThis.fetch>()
+            .mockResolvedValue(new Response(body, { headers: { "content-type": "text/plain" } })),
+        });
+
+        await expect(
+          service.enforceBeforeFirstPublication(
+            tenantId,
+            domain,
+            current.document.policyId,
+            current.revision,
+            1_209_600,
+          ),
+        ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+        expect(repository.refreshInitial).not.toHaveBeenCalled();
+        expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("preserves a leading UTF-8 BOM so the grammar gate refuses it before a write", async () => {
+    const current = await currentTestingVersion(["mk.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    const body = new Uint8Array([
+      0xef,
+      0xbb,
+      0xbf,
+      ...new TextEncoder().encode(
+        "version: STSv1\r\nmode: enforce\r\nmx: mk.example.invalid\r\nmax_age: 1209600\r\n",
+      ),
+    ]);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mk.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(body, { headers: { "content-type": "text/plain" } })),
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        1_209_600,
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+    expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["malformed", 'text/plain; charset="utf-16 broken"'],
+    ["unsupported", "text/plain; charset=utf-16"],
+  ])("refuses an incumbent with a %s charset before a write", async (_description, contentType) => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+        new Response(enforceBody(), {
+          headers: { "content-type": contentType },
+        }),
+      ),
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        1_209_600,
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+    expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["was already published", true, undefined, MtaStsInitialAlreadyPublishedError],
+    ["incumbent is testing", false, "testing", MtaStsInitialIncumbentNotEnforceError],
+    [
+      "incumbent has a literal wildcard mismatch",
+      false,
+      "enforce",
+      MtaStsInitialIncumbentMxMismatchError,
+    ],
+  ] as const)(
+    "refuses pre-publication parity when %s without a write",
+    async (_name, everPublished, incumbentMode, error) => {
+      const current = await currentTestingVersion(["mx.example.invalid"]);
+      const repository = memoryRepository({
+        status: "present",
+        version: current,
+        discovery: "pending",
+        publicationMarker: `pending:${current.document.policyId}`,
+        everPublished,
+      });
+      const body =
+        incumbentMode === undefined
+          ? "version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: 1209600\r\n"
+          : `version: STSv1\r\nmode: ${incumbentMode}\r\nmx: ${
+              incumbentMode === "enforce" ? "*.example.invalid" : "mx.example.invalid"
+            }\r\nmax_age: 1209600\r\n`;
+      const service = createMtaStsInitialPreparationService({
+        repository,
+        domains: domainStore(),
+        createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+        fetch: vi
+          .fn<typeof globalThis.fetch>()
+          .mockResolvedValue(new Response(body, { headers: { "content-type": "text/plain" } })),
+      });
+
+      await expect(
+        service.enforceBeforeFirstPublication(
+          tenantId,
+          domain,
+          current.document.policyId,
+          current.revision,
+          1_209_600,
+        ),
+      ).rejects.toBeInstanceOf(error);
+      expect(repository.refreshInitial).not.toHaveBeenCalled();
+      expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects redirects, oversized, malformed, and unreachable incumbents without a write", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    for (const incumbentFetch of [
+      vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 301 })),
+      vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+        new Response("x", {
+          headers: { "content-type": "text/plain", "content-length": "65537" },
+        }),
+      ),
+      vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+        new Response("version: STSv1\r\nmode: enforce\r\nmax_age: 1209600\r\n", {
+          headers: { "content-type": "text/plain" },
+        }),
+      ),
+      vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("network rejected")),
+    ]) {
+      const repository = memoryRepository({
+        status: "present",
+        version: current,
+        discovery: "pending",
+        publicationMarker: `pending:${current.document.policyId}`,
+        everPublished: false,
+      });
+      const service = createMtaStsInitialPreparationService({
+        repository,
+        domains: domainStore(),
+        createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+        fetch: incumbentFetch,
+      });
+      await expect(
+        service.enforceBeforeFirstPublication(
+          tenantId,
+          domain,
+          current.document.policyId,
+          current.revision,
+          1_209_600,
+        ),
+      ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+      expect(repository.refreshInitial).not.toHaveBeenCalled();
+      expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+    }
+  });
+
+  it("changes max_age on a published enforce policy and rejects testing mode", async () => {
+    const enforce = await currentTestingVersion(["mx.example.invalid"]);
+    const enforceState = {
+      ...enforce,
+      document: {
+        ...enforce.document,
+        mode: "enforce" as const,
+        body: "version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
+      },
+    };
+    enforceState.document.policyId = await policyIdFromBody(enforceState.document.body);
+    const repository = memoryRepository(publishedState(enforceState));
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      now: () => new Date("2026-09-16T12:00:00.000Z"),
+    });
+    await expect(
+      service.setEnforceMaxAge(tenantId, domain, enforceState.document.policyId, 1, 43_200),
+    ).resolves.toMatchObject({
+      changed: true,
+      view: { discovery: "pending", policy: { mode: "enforce", maxAge: 43_200 } },
+    });
+
+    const testing = await currentTestingVersion(["mx.example.invalid"]);
+    const testingService = createMtaStsInitialPreparationService({
+      repository: memoryRepository(publishedState(testing)),
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+    });
+    await expect(
+      testingService.setEnforceMaxAge(tenantId, domain, testing.document.policyId, 1, 43_200),
+    ).rejects.toBeInstanceOf(MtaStsInitialWrongModeError);
+  });
+
+  it("returns the committed pre-publication revision despite a later interleaving", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+      everPublished: false,
+    });
+    repository.refreshInitial.mockImplementationOnce(async () => {
+      repository.state = publishedState(current);
+      return "refreshed" as const;
+    });
+    repository.refreshInitialWithCommittedVersion.mockImplementationOnce(
+      async (_expected, version) => {
+        const committed = { ...version, revision: 73 };
+        repository.state = publishedState(current);
+        return { status: "refreshed" as const, version: committed };
+      },
+    );
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(
+          new Response(enforceBody(), { headers: { "content-type": "text/plain" } }),
+        ),
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        1_209_600,
+      ),
+    ).resolves.toMatchObject({
+      enforced: true,
+      view: { discovery: "pending", policy: { revision: 73, mode: "enforce" } },
+    });
+    expect(repository.inspectInitial).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the committed enforce max_age revision despite a later interleaving", async () => {
+    const current = await enforceVersion(86_400);
+    const repository = memoryRepository(publishedState(current));
+    repository.refreshInitial.mockImplementationOnce(async () => {
+      repository.state = publishedState(current);
+      return "refreshed" as const;
+    });
+    repository.refreshInitialWithCommittedVersion.mockImplementationOnce(
+      async (_expected, version) => {
+        const committed = { ...version, revision: 74 };
+        repository.state = publishedState(current);
+        return { status: "refreshed" as const, version: committed };
+      },
+    );
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+    });
+
+    await expect(
+      service.setEnforceMaxAge(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        43_200,
+      ),
+    ).resolves.toMatchObject({
+      changed: true,
+      view: { discovery: "pending", policy: { revision: 74, maxAge: 43_200 } },
+    });
+    expect(repository.inspectInitial).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a published testing policy before reading an incumbent", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const service = createMtaStsInitialPreparationService({
+      repository: memoryRepository({
+        status: "present",
+        version: current,
+        discovery: "published",
+        publicationMarker: current.publishedAt ?? "2026-09-14T12:30:00.000Z",
+        everPublished: true,
+      }),
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+      fetch,
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        1,
+        1_209_600,
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialAlreadyPublishedError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("returns no change for the existing enforce max_age without a repository write", async () => {
+    const body = "version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n";
+    const current: MtaStsPolicyVersion = {
+      revision: 1,
+      tenantId,
+      document: {
+        domain,
+        policyId: await policyIdFromBody(body),
+        mode: "enforce",
+        mxPatterns: ["mx.example.invalid"],
+        maxAge: 86400,
+        body,
+      },
+      createdAt,
+      publishedAt: "2026-09-14T12:30:00.000Z",
+    };
+    const repository = memoryRepository(publishedState(current));
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+    });
+    await expect(
+      service.setEnforceMaxAge(tenantId, domain, current.document.policyId, 1, 86_400),
+    ).resolves.toMatchObject({ changed: false, view: { discovery: "published" } });
+    expect(repository.refreshInitial).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "absent domain",
+      { find: vi.fn(() => Promise.resolve(null)) },
+      undefined,
+      1_209_600,
+      MtaStsInitialDomainNotFoundError,
+    ],
+    ["inactive domain", domainStore(0), undefined, 1_209_600, MtaStsInitialInactiveDomainError],
+    ["wrong mode", domainStore(), "enforce", 1_209_600, MtaStsInitialWrongModeError],
+    ["stale revision", domainStore(), undefined, 1_209_600, MtaStsInitialStaleRevisionError],
+    ["out-of-bounds max_age", domainStore(), undefined, 299, MtaStsInitialInvalidMaxAgeError],
+    [
+      "concurrent transition",
+      domainStore(),
+      undefined,
+      1_209_600,
+      MtaStsInitialConcurrentTransitionError,
+    ],
+  ] as const)(
+    "refuses %s before incumbent work or a write",
+    async (name, domains, mode, maxAge, error) => {
+      const current = await currentTestingVersion(["mx.example.invalid"]);
+      const repository = memoryRepository({
+        status: "present",
+        version: { ...current, document: { ...current.document, mode: mode ?? "testing" } },
+        discovery: "pending",
+        publicationMarker:
+          name === "concurrent transition"
+            ? "pending:another-policy"
+            : `pending:${current.document.policyId}`,
+        everPublished: false,
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const service = createMtaStsInitialPreparationService({
+        repository,
+        domains,
+        createResolver: () => resolverFor([answer(domain, "10 mx.example.invalid")]),
+        fetch,
+      });
+      await expect(
+        service.enforceBeforeFirstPublication(
+          tenantId,
+          domain,
+          current.document.policyId,
+          name === "stale revision" ? 2 : current.revision,
+          maxAge,
+        ),
+      ).rejects.toBeInstanceOf(error);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(repository.refreshInitial).not.toHaveBeenCalled();
+      expect(repository.refreshInitialWithCommittedVersion).not.toHaveBeenCalled();
+    },
+  );
+
   it("promotes a published testing policy and rolls the exact historical testing body back", async () => {
     const testing = await currentTestingVersion(["mx-live.example.invalid"]);
     const repository = memoryRepository(publishedState(testing));
@@ -968,6 +1678,31 @@ function memoryRepository(initial: MtaStsInitialRepositoryState = { status: "abs
         return "refreshed" as const;
       },
     ),
+    refreshInitialWithCommittedVersion: vi.fn(
+      async (
+        expected: unknown,
+        version: Omit<MtaStsPolicyVersion, "revision">,
+        options?: { readonly requireNeverPublished?: boolean },
+      ) => {
+        if (repository.state.status !== "present" || !matchesCurrent(expected, repository.state)) {
+          return { status: "conflict" as const };
+        }
+        if (options?.requireNeverPublished === true && repository.state.everPublished === true) {
+          return { status: "conflict" as const };
+        }
+        const committed = {
+          ...version,
+          revision: (repository.state.version.revision ?? 0) + 1,
+        };
+        repository.state = {
+          status: "present",
+          version: committed,
+          discovery: "pending",
+          publicationMarker: `pending:${version.document.policyId}`,
+        };
+        return { status: "refreshed" as const, version: committed };
+      },
+    ),
     confirmInitialPublished: vi.fn(async (_expected: unknown, publishedAt: string) => {
       if (repository.state.status !== "present") return "conflict" as const;
       repository.state = {
@@ -1002,6 +1737,79 @@ async function currentTestingVersion(mxPatterns?: readonly string[]): Promise<Mt
     ...version,
     document: { ...version.document, policyId: await policyIdFromBody(version.document.body) },
   };
+}
+
+async function enforceVersion(maxAge: number): Promise<MtaStsPolicyVersion> {
+  const body = `version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: ${maxAge}\r\n`;
+  return {
+    revision: 1,
+    tenantId,
+    document: {
+      domain,
+      policyId: await policyIdFromBody(body),
+      mode: "enforce",
+      mxPatterns: ["mx.example.invalid"],
+      maxAge,
+      body,
+    },
+    createdAt,
+    publishedAt: "2026-09-14T12:30:00.000Z",
+  };
+}
+
+function enforceBody(): string {
+  return "version: STSv1\r\nmode: enforce\r\nmx: mx.example.invalid\r\nmax_age: 1209600\r\n";
+}
+
+function malformedRequiredField(
+  field: "version" | "mode" | "mx" | "max_age",
+  codePoint: string,
+): string {
+  switch (field) {
+    case "version":
+      return `version: ${codePoint}STSv1`;
+    case "mode":
+      return `mode: ${codePoint}enforce`;
+    case "mx":
+      return codePoint === "\u212a"
+        ? "mx: m\u212a.example.invalid"
+        : `mx: ${codePoint}mk.example.invalid`;
+    case "max_age":
+      return `max_age: ${codePoint}1209600`;
+  }
+}
+
+function validPrefixThenOversizeBody(): {
+  readonly body: ReadableStream<Uint8Array>;
+  readonly cancellationRequested: () => boolean;
+} {
+  const prefix = new TextEncoder().encode(enforceBody());
+  let cancelled = false;
+  return {
+    body: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(prefix);
+        controller.enqueue(new Uint8Array(65_536 - prefix.byteLength + 1));
+      },
+      cancel() {
+        cancelled = true;
+        return new Promise<void>(() => {});
+      },
+    }),
+    cancellationRequested: () => cancelled,
+  };
+}
+
+async function settlesWithoutHarnessTimeout<T>(promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("MTA-STS transition did not settle")), 100);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function publishedState(version: MtaStsPolicyVersion): MtaStsInitialRepositoryState {
