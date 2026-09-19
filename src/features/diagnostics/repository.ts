@@ -14,8 +14,8 @@ const MAX_DIAGNOSTICS_PROJECTION_DAYS = 60;
  * Release A retains the incumbent result while returning its signed difference from the daily
  * projection. Release B changes this one value, which is also the complete read-path rollback.
  */
-export const DIAGNOSTICS_TOTALS_SOURCE = "dual-read" as const;
 type DiagnosticsTotalsSource = "dual-read" | "projection";
+export const DIAGNOSTICS_TOTALS_SOURCE: DiagnosticsTotalsSource = "projection";
 
 export interface DiagnosticsWindow {
   readonly from: string;

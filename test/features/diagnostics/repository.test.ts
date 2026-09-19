@@ -10,7 +10,7 @@ const window = {
 };
 
 describe("D1 diagnostics repository", () => {
-  it("dual-reads identical day-aligned windows and serves incumbent totals", async () => {
+  it("serves projection totals from identical day-aligned windows", async () => {
     const queries: { sql: string; values: unknown[] }[] = [];
     const diagnostics = await createD1DiagnosticsRepository(database(queries)).load(
       "tenant-a",
@@ -30,13 +30,8 @@ describe("D1 diagnostics repository", () => {
       deadLetteredPayloads: 1,
       externalDependencyFailurePayloads: 2,
     });
-    expect(diagnostics.dualRead).toEqual({
-      served: "incumbent",
-      projected: { currentWindow: currentCounters(), previousWindow: previousCounters() },
-      differences: { currentWindow: emptyCounters(), previousWindow: emptyCounters() },
-    });
+    expect(diagnostics.dualRead).toEqual({ served: "projection" });
     expect(queries.map(({ values }) => values)).toEqual([
-      ["tenant-a", window.previousFrom, window.from, window.to],
       ["tenant-a", "2026-06-21", "2026-07-21", "2026-08-20"],
       ["tenant-a", window.from, window.to],
       ["tenant-a", window.from, window.to],
@@ -44,16 +39,12 @@ describe("D1 diagnostics repository", () => {
       ["tenant-a", window.from, window.to, 501],
       ["tenant-a", window.from, window.to, 101],
     ]);
-    expect(queries[0]?.sql).toContain("MIN(first_seen_at)");
-    expect(queries[0]?.sql).toContain("INDEXED BY ingest_triage_by_tenant_kind");
-    expect(queries[0]?.sql).toContain("resolved_at >= (SELECT previous_from_at FROM window)");
-    expect(queries[0]?.sql).toContain("previous_deduplicated_payloads");
-    expect(queries[1]?.sql).toContain("FROM diagnostics_daily_counters");
-    expect(queries[1]?.sql).toContain("COALESCE(SUM(tenant_attributed_received_payloads), 0)");
-    expect(queries[1]?.sql).toContain("LIMIT 2");
+    expect(queries[0]?.sql).toContain("FROM diagnostics_daily_counters");
+    expect(queries[0]?.sql).toContain("COALESCE(SUM(tenant_attributed_received_payloads), 0)");
+    expect(queries[0]?.sql).toContain("LIMIT 2");
   });
 
-  it("reports signed differences for every counter in both windows", async () => {
+  it("serves projection totals when incumbent values differ", async () => {
     const diagnostics = await createD1DiagnosticsRepository(
       database([], incumbentCounters(), [
         {
@@ -65,12 +56,7 @@ describe("D1 diagnostics repository", () => {
       ]),
     ).load("tenant-a", window);
 
-    expect(diagnostics.dualRead.served).toBe("incumbent");
-    if (diagnostics.dualRead.served !== "incumbent") throw new Error("expected dual-read result");
-    expect(diagnostics.dualRead.differences).toEqual({
-      currentWindow: { ...emptyCounters(), active_unresolved: -1 },
-      previousWindow: { ...emptyCounters(), active_unresolved: -2 },
-    });
+    expect(diagnostics.dualRead).toEqual({ served: "projection" });
   });
 
   it("rejects non-midnight windows and projection rows outside the authenticated tenant", async () => {
