@@ -7,7 +7,7 @@ describe("Wave 17 two-tenant isolation inventory", () => {
     const canonical = API_V1_ROUTES.map(routeKey);
     const inventory = routeInventory.map(routeKey);
 
-    expect(inventory).toHaveLength(116);
+    expect(inventory).toHaveLength(117);
     expect(new Set(inventory).size).toBe(inventory.length);
     expect(inventory).toEqual(canonical);
   });
@@ -26,6 +26,7 @@ describe("Wave 17 two-tenant isolation inventory", () => {
       "POST /api/v1/domains",
       "POST /api/v1/alerts/channels",
       "POST /api/v1/alerts/template-trigger",
+      "POST /api/v1/diagnostics/counters/rebuild",
     ]);
     expect(blocked.every((route) => route.blockedReason.length > 80)).toBe(true);
   });

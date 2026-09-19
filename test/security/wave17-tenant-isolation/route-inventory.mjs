@@ -291,6 +291,12 @@ export const routeInventory = [
   ),
   route("GET", "/api/v1/rollout", "rollout", "tenant-collection"),
   route("GET", "/api/v1/diagnostics", "diagnostics", "tenant-collection"),
+  blocked(
+    "POST",
+    "/api/v1/diagnostics/counters/rebuild",
+    "diagnostics",
+    "The route rebuilds only the authenticated caller tenant and has no foreign identifier. The applied matrix executes it under tenant A and snapshots tenant B around the operation.",
+  ),
 ];
 
 function route(method, path, family, probe, expectedStatuses = [200]) {

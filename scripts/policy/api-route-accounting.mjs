@@ -75,6 +75,12 @@ export const PROGRAMMATIC_ONLY_ROUTES = [
   },
   {
     method: "POST",
+    path: "/api/v1/diagnostics/counters/rebuild",
+    reason:
+      "Authenticated admin-only staging rebuild used to verify the diagnostics counter projection without a dashboard control.",
+  },
+  {
+    method: "POST",
     path: "/api/v1/reports/synthetic-control/resolve",
     reason:
       "Authenticated cleanup control used only after deployed-browser synthetic evidence, without a dashboard control.",

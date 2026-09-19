@@ -490,6 +490,7 @@ export function createD1ReportAuthenticityOverrideStore(
         SET authenticity_effective_disposition = ?
         WHERE tenant_id = ? AND id = ?
           AND authenticity_effective_disposition = ?
+        RETURNING id
       `;
       assertTenantScopedSql(appendSql);
       assertTenantScopedSql(updateSql);
@@ -696,6 +697,7 @@ function nullableReplayState(
 
 function statementChanges(value: unknown): number {
   const result = record(value);
+  if (Array.isArray(result.results) && result.results.length > 0) return result.results.length;
   const direct = result.changes;
   const meta =
     result.meta !== null && typeof result.meta === "object" && !Array.isArray(result.meta)

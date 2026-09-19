@@ -81,11 +81,12 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
                    triage.kind IN ('unknown', 'malformed')
                    OR (triage.kind = 'duplicate' AND triage.error_code = 'duplicate-report')
                  )
-             )`,
+             )
+           RETURNING id`,
         )
         .bind(requiredTimestamp(cutoff, "receipt retention cutoff"))
-        .run();
-      return result.meta.changes;
+        .all<{ id: number }>();
+      return result.results.length;
     },
   };
 }
@@ -99,15 +100,16 @@ async function annotate(
   const result = await database
     .prepare(
       `UPDATE ingest_receipt_event SET ${assignment}
-       WHERE tenant_id = ? AND r2_key = ?`,
+       WHERE tenant_id = ? AND r2_key = ?
+       RETURNING id`,
     )
     .bind(
       ...values,
       required(message.tenantId, "receipt tenant"),
       required(message.r2Key, "receipt archive key"),
     )
-    .run();
-  if (result.meta.changes !== 1) {
+    .all<{ id: number }>();
+  if (result.results.length === 0) {
     throw new Error("receipt event must exist before its processing outcome is recorded");
   }
 }

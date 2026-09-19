@@ -260,6 +260,7 @@ describe("API v1 routing and authentication", () => {
       { method: "POST", path: "/api/v1/alerts/template-trigger" },
       { method: "GET", path: "/api/v1/rollout" },
       { method: "GET", path: "/api/v1/diagnostics" },
+      { method: "POST", path: "/api/v1/diagnostics/counters/rebuild" },
     ]);
   });
 

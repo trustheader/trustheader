@@ -135,9 +135,9 @@ describe("diagnostics repository against the applied schema", () => {
       .run();
 
     const diagnostics = await createD1DiagnosticsRepository(required(env.DB)).load(tenantId, {
-      previousFrom: "2026-06-20T12:00:00.000Z",
-      from: "2026-07-20T12:00:00.000Z",
-      to: "2026-08-19T12:00:00.000Z",
+      previousFrom: "2026-06-21T00:00:00.000Z",
+      from: "2026-07-21T00:00:00.000Z",
+      to: "2026-08-20T00:00:00.000Z",
     });
 
     expect(diagnostics.totals).toEqual({

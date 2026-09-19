@@ -174,11 +174,11 @@ it("lists diagnostic context and exposes durable unknown volume", async () => {
 it("reclassifies a retained payload and requests local reprocessing", async () => {
   const commands: TriageSqlCommand[] = [];
   const db: TriageDatabase = {
-    run(command): Promise<{ changes: number }> {
+    run: () => Promise.resolve({ changes: 0 }),
+    all<T>(command: TriageSqlCommand) {
       commands.push(command);
-      return Promise.resolve({ changes: 1 });
+      return Promise.resolve([{ id: 7 }] as T[]);
     },
-    all: () => Promise.resolve([]),
     first: () => Promise.resolve(null),
   };
 
@@ -191,6 +191,7 @@ it("reclassifies a retained payload and requests local reprocessing", async () =
     }),
   ).resolves.toBe(true);
   expect(commands[0]?.sql).toContain("reprocess_status = 'requested'");
+  expect(commands[0]?.sql).toContain("RETURNING id");
   expect(commands[0]?.params).toEqual([
     "dmarc-aggregate",
     "2026-08-18T02:00:00.000Z",
@@ -202,11 +203,11 @@ it("reclassifies a retained payload and requests local reprocessing", async () =
 it("resolves only classification triage for one tenant-bound attachment", async () => {
   const commands: TriageSqlCommand[] = [];
   const db: TriageDatabase = {
-    run(command): Promise<{ changes: number }> {
+    run: () => Promise.resolve({ changes: 0 }),
+    all<T>(command: TriageSqlCommand) {
       commands.push(command);
-      return Promise.resolve({ changes: 2 });
+      return Promise.resolve([{ id: 7 }, { id: 8 }] as T[]);
     },
-    all: () => Promise.resolve([]),
     first: () => Promise.resolve(null),
   };
 
@@ -219,6 +220,7 @@ it("resolves only classification triage for one tenant-bound attachment", async 
     }),
   ).resolves.toBe(2);
   expect(commands[0]?.sql).toContain("reprocess_status = 'resolved'");
+  expect(commands[0]?.sql).toContain("RETURNING id");
   expect(commands[0]?.sql).toContain(
     "kind IN ('unknown', 'malformed', 'processing-failure', 'unmonitored', 'unsupported')",
   );

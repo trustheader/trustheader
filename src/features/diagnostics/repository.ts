@@ -1,7 +1,21 @@
 import type { TenantDatabase, TenantStatement } from "../../data/tenant";
+import {
+  DIAGNOSTICS_COUNTER_COLUMNS,
+  type DiagnosticsCounterValues,
+  type RebuildResult,
+  rebuildDiagnosticsCounters,
+} from "../../storage/diagnostics-counters";
 
 const MAX_THROUGHPUT_ROWS = 500;
 const MAX_PIPELINE_ALERT_HISTORY_ROWS = 100;
+const MAX_DIAGNOSTICS_PROJECTION_DAYS = 60;
+
+/**
+ * Release A retains the incumbent result while returning its signed difference from the daily
+ * projection. Release B changes this one value, which is also the complete read-path rollback.
+ */
+export const DIAGNOSTICS_TOTALS_SOURCE = "dual-read" as const;
+type DiagnosticsTotalsSource = "dual-read" | "projection";
 
 export interface DiagnosticsWindow {
   readonly from: string;
@@ -32,6 +46,11 @@ export interface DiagnosticsSnapshot {
     readonly deadLetteredPayloads: number;
     readonly externalDependencyFailurePayloads: number;
   };
+  /**
+   * The projection is observed alongside the incumbent totals until root switches the served
+   * value. Differences are incumbent minus projection, so a non-zero value is evidence of drift.
+   */
+  readonly dualRead: DiagnosticsDualRead;
   readonly retainedPayloadClasses: {
     readonly standardsShapedNoStoredChild: number;
     readonly acceptedChildLifecycleHistory: number;
@@ -46,6 +65,20 @@ export interface DiagnosticsSnapshot {
   };
   readonly unavailable: Readonly<Record<string, string>>;
 }
+
+export type DiagnosticsDualRead =
+  | {
+      readonly served: "incumbent";
+      readonly projected: {
+        readonly currentWindow: DiagnosticsCounterValues;
+        readonly previousWindow: DiagnosticsCounterValues;
+      };
+      readonly differences: {
+        readonly currentWindow: DiagnosticsCounterValues;
+        readonly previousWindow: DiagnosticsCounterValues;
+      };
+    }
+  | { readonly served: "projection" };
 
 export interface DiagnosticsThroughputRow {
   readonly key: string;
@@ -70,6 +103,7 @@ export interface DiagnosticsPipelineAlertDelivery {
 
 export interface DiagnosticsRepository {
   load(tenantId: string, window: DiagnosticsWindow): Promise<DiagnosticsSnapshot>;
+  rebuild(tenantId: string, fromDay: string, toDay: string): Promise<RebuildResult>;
 }
 
 /**
@@ -81,13 +115,25 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
       const tenant = requiredTenant(tenantId);
       validateWindow(window);
 
+      const previousFromDay = windowDay(window.previousFrom);
+      const fromDay = windowDay(window.from);
+      const toDay = windowDay(window.to);
+
       // D1 shares the Worker's six-connection cap with every other binding. Keep these independent
       // reads sequential: none benefits from concurrency, and a diagnostics page must not consume it.
-      const totalsRow = await prepareDiagnosticsScoped(database, tenant, totalsSql, [
-        window.from,
-        window.to,
-        window.previousFrom,
-      ]).first();
+      const incumbentRow =
+        DIAGNOSTICS_TOTALS_SOURCE === "dual-read"
+          ? await prepareDiagnosticsScoped(database, tenant, totalsSql, [
+              window.previousFrom,
+              window.from,
+              window.to,
+            ]).first()
+          : null;
+      const projectionRows = await prepareDiagnosticsScoped(database, tenant, projectionTotalsSql, [
+        previousFromDay,
+        fromDay,
+        toDay,
+      ]).all();
       const provenanceRow = await prepareDiagnosticsScoped(database, tenant, provenanceSql, [
         window.from,
         window.to,
@@ -115,11 +161,21 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
         [window.from, window.to, MAX_PIPELINE_ALERT_HISTORY_ROWS + 1],
       ).all();
 
-      const totals = totalsFromRow(totalsRow);
+      const projection = projectionFromRows(projectionRows.results, tenant, previousFromDay, toDay);
+      const incumbent = incumbentRow === null ? null : incumbentFromRow(incumbentRow);
+      const servedCounters =
+        selectedTotalsSource() === "projection"
+          ? projection.currentWindow
+          : requiredIncumbent(incumbent).currentWindow;
+      const previousActiveUnresolved =
+        selectedTotalsSource() === "projection"
+          ? projection.previousWindow.active_unresolved
+          : requiredIncumbent(incumbent).previousWindow.active_unresolved;
       return {
-        totals,
+        totals: totalsFromCounters(servedCounters, previousActiveUnresolved),
         activeUnresolvedByProvenance: provenanceFromRow(provenanceRow),
-        lifecycleAnnotations: annotationsFromRow(totalsRow),
+        lifecycleAnnotations: annotationsFromCounters(servedCounters),
+        dualRead: dualReadFrom(incumbent, projection),
         retainedPayloadClasses: retainedPayloadClassesFromRow(retainedPayloadClassesRow),
         pipelineAlertHistory: pipelineAlertHistoryFromRows(
           pipelineAlertHistoryRows.results,
@@ -137,69 +193,111 @@ export function createD1DiagnosticsRepository(database: TenantDatabase): Diagnos
         },
       };
     },
+    async rebuild(tenantId, fromDay, toDay) {
+      return rebuildDiagnosticsCounters(
+        database as D1Database,
+        requiredTenant(tenantId),
+        fromDay,
+        toDay,
+      );
+    },
   };
 }
 
-const totalsSql = `
-  WITH window (tenant_id, from_at, to_at, previous_from_at) AS (VALUES (?, ?, ?, ?)),
+export const totalsSql = `
+  WITH window (tenant_id, previous_from_at, from_at, to_at) AS (VALUES (?, ?, ?, ?)),
+  duplicates AS (
+    SELECT r2_key, MIN(first_seen_at) AS first_seen_at
+    FROM ingest_triage
+    WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'duplicate'
+    GROUP BY r2_key
+  ),
   receipt_totals AS (
-    SELECT COUNT(*) AS received_payloads,
-      COUNT(CASE WHEN dead_lettered_at IS NOT NULL THEN 1 END) AS dead_lettered_payloads,
-      COUNT(CASE WHEN external_dependency_failed_at IS NOT NULL THEN 1 END) AS external_dependency_failure_payloads
+    SELECT
+      COUNT(CASE WHEN received_at >= (SELECT from_at FROM window) THEN 1 END) AS current_received,
+      COUNT(CASE WHEN received_at < (SELECT from_at FROM window) THEN 1 END) AS previous_received,
+      COUNT(CASE WHEN received_at >= (SELECT from_at FROM window) AND dead_lettered_at IS NOT NULL THEN 1 END) AS current_dead_lettered,
+      COUNT(CASE WHEN received_at < (SELECT from_at FROM window) AND dead_lettered_at IS NOT NULL THEN 1 END) AS previous_dead_lettered,
+      COUNT(CASE WHEN received_at >= (SELECT from_at FROM window) AND external_dependency_failed_at IS NOT NULL THEN 1 END) AS current_external_failure,
+      COUNT(CASE WHEN received_at < (SELECT from_at FROM window) AND external_dependency_failed_at IS NOT NULL THEN 1 END) AS previous_external_failure
     FROM ingest_receipt_event
     WHERE tenant_id = (SELECT tenant_id FROM window)
-      AND received_at >= (SELECT from_at FROM window)
+      AND received_at >= (SELECT previous_from_at FROM window)
       AND received_at < (SELECT to_at FROM window)
   ),
   accepted_report_children AS (
-    SELECT report.r2_key, COUNT(*) AS child_count
+    SELECT report.r2_key, receipt.received_at, COUNT(*) AS child_count
     FROM report
     INNER JOIN ingest_receipt_event AS receipt
       ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
     WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
-      AND receipt.received_at >= (SELECT from_at FROM window)
+      AND receipt.received_at >= (SELECT previous_from_at FROM window)
       AND receipt.received_at < (SELECT to_at FROM window)
-    GROUP BY report.r2_key
+    GROUP BY report.r2_key, receipt.received_at
   ),
   triage_totals AS (
     SELECT
-      COUNT(CASE WHEN resolved_at IS NOT NULL
-        AND resolved_at >= (SELECT from_at FROM window)
-        AND resolved_at < (SELECT to_at FROM window) THEN 1 END)
-        AS resolved_classification_records,
-      COUNT(DISTINCT CASE WHEN kind = 'duplicate'
-        AND first_seen_at >= (SELECT from_at FROM window)
-        AND first_seen_at < (SELECT to_at FROM window) THEN r2_key END)
-        AS deduplicated_payloads
+      COUNT(CASE WHEN resolved_at IS NOT NULL AND resolved_at >= (SELECT from_at FROM window)
+        AND resolved_at < (SELECT to_at FROM window) THEN 1 END) AS current_resolved,
+      COUNT(CASE WHEN resolved_at IS NOT NULL AND resolved_at >= (SELECT previous_from_at FROM window)
+        AND resolved_at < (SELECT from_at FROM window) THEN 1 END) AS previous_resolved
     FROM ingest_triage
     WHERE tenant_id = (SELECT tenant_id FROM window)
   )
   SELECT
-    (SELECT received_payloads FROM receipt_totals) AS tenant_attributed_received_payloads,
-    (SELECT COUNT(*) FROM accepted_report_children) AS payloads_with_accepted_report_children,
-    (SELECT COALESCE(SUM(child_count), 0) FROM accepted_report_children) AS accepted_report_children,
-    (SELECT resolved_classification_records FROM triage_totals) AS resolved_classification_records,
-    (SELECT COUNT(DISTINCT receipt.r2_key)
-      FROM ingest_receipt_event AS receipt
-      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
-        AND receipt.received_at >= (SELECT from_at FROM window)
-        AND receipt.received_at < (SELECT to_at FROM window)
-        AND EXISTS (SELECT 1 FROM ingest_triage AS triage
+    (SELECT current_received FROM receipt_totals) AS current_tenant_attributed_received_payloads,
+    (SELECT previous_received FROM receipt_totals) AS previous_tenant_attributed_received_payloads,
+    (SELECT COUNT(*) FROM accepted_report_children WHERE received_at >= (SELECT from_at FROM window)) AS current_payloads_with_accepted_report_children,
+    (SELECT COUNT(*) FROM accepted_report_children WHERE received_at < (SELECT from_at FROM window)) AS previous_payloads_with_accepted_report_children,
+    (SELECT COALESCE(SUM(child_count), 0) FROM accepted_report_children WHERE received_at >= (SELECT from_at FROM window)) AS current_accepted_report_children,
+    (SELECT COALESCE(SUM(child_count), 0) FROM accepted_report_children WHERE received_at < (SELECT from_at FROM window)) AS previous_accepted_report_children,
+    (SELECT current_resolved FROM triage_totals) AS current_resolved_classification_records,
+    (SELECT previous_resolved FROM triage_totals) AS previous_resolved_classification_records,
+    (SELECT COUNT(DISTINCT receipt.r2_key) FROM ingest_receipt_event AS receipt
+      WHERE receipt.tenant_id = (SELECT tenant_id FROM window) AND receipt.received_at >= (SELECT from_at FROM window)
+        AND receipt.received_at < (SELECT to_at FROM window) AND EXISTS (SELECT 1 FROM ingest_triage AS triage
           WHERE triage.tenant_id = receipt.tenant_id AND triage.r2_key = receipt.r2_key
-            AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved'))
-      AS active_unresolved_current,
-    (SELECT COUNT(DISTINCT receipt.r2_key)
-      FROM ingest_receipt_event AS receipt
-      WHERE receipt.tenant_id = (SELECT tenant_id FROM window)
-        AND receipt.received_at >= (SELECT previous_from_at FROM window)
-        AND receipt.received_at < (SELECT from_at FROM window)
-        AND EXISTS (SELECT 1 FROM ingest_triage AS triage
+            AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved')) AS current_active_unresolved,
+    (SELECT COUNT(DISTINCT receipt.r2_key) FROM ingest_receipt_event AS receipt
+      WHERE receipt.tenant_id = (SELECT tenant_id FROM window) AND receipt.received_at >= (SELECT previous_from_at FROM window)
+        AND receipt.received_at < (SELECT from_at FROM window) AND EXISTS (SELECT 1 FROM ingest_triage AS triage
           WHERE triage.tenant_id = receipt.tenant_id AND triage.r2_key = receipt.r2_key
-            AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved'))
-      AS active_unresolved_previous,
-    (SELECT deduplicated_payloads FROM triage_totals) AS deduplicated_payloads,
-    (SELECT dead_lettered_payloads FROM receipt_totals) AS dead_lettered_payloads,
-    (SELECT external_dependency_failure_payloads FROM receipt_totals) AS external_dependency_failure_payloads
+            AND triage.resolved_at IS NULL AND triage.reprocess_status != 'resolved')) AS previous_active_unresolved,
+    (SELECT COUNT(*) FROM duplicates WHERE first_seen_at >= (SELECT from_at FROM window)
+      AND first_seen_at < (SELECT to_at FROM window)) AS current_deduplicated_payloads,
+    (SELECT COUNT(*) FROM duplicates WHERE first_seen_at >= (SELECT previous_from_at FROM window)
+      AND first_seen_at < (SELECT from_at FROM window)) AS previous_deduplicated_payloads,
+    (SELECT current_dead_lettered FROM receipt_totals) AS current_dead_lettered_payloads,
+    (SELECT previous_dead_lettered FROM receipt_totals) AS previous_dead_lettered_payloads,
+    (SELECT current_external_failure FROM receipt_totals) AS current_external_dependency_failure_payloads,
+    (SELECT previous_external_failure FROM receipt_totals) AS previous_external_dependency_failure_payloads
+`;
+
+/**
+ * Daily rows are bounded by the two adjacent 30-day windows. Keep the limit as a defensive
+ * measured-row ceiling even though the tenant/day primary key makes a valid request at most 60
+ * rows. The incumbent totalsSql above remains intact for rollback and is still the served source.
+ */
+export const projectionTotalsSql = `
+  WITH bounds (tenant_id, previous_from_day, from_day, to_day) AS (VALUES (?, ?, ?, ?))
+  SELECT
+    tenant_id,
+    CASE WHEN day < (SELECT from_day FROM bounds) THEN 'previous' ELSE 'current' END AS window,
+    COALESCE(SUM(tenant_attributed_received_payloads), 0) AS tenant_attributed_received_payloads,
+    COALESCE(SUM(payloads_with_accepted_report_children), 0) AS payloads_with_accepted_report_children,
+    COALESCE(SUM(accepted_report_children), 0) AS accepted_report_children,
+    COALESCE(SUM(resolved_classification_records), 0) AS resolved_classification_records,
+    COALESCE(SUM(active_unresolved), 0) AS active_unresolved,
+    COALESCE(SUM(deduplicated_payloads), 0) AS deduplicated_payloads,
+    COALESCE(SUM(dead_lettered_payloads), 0) AS dead_lettered_payloads,
+    COALESCE(SUM(external_dependency_failure_payloads), 0) AS external_dependency_failure_payloads
+  FROM diagnostics_daily_counters
+  WHERE tenant_id = (SELECT tenant_id FROM bounds)
+    AND day >= (SELECT previous_from_day FROM bounds)
+    AND day < (SELECT to_day FROM bounds)
+  GROUP BY tenant_id,
+    CASE WHEN day < (SELECT from_day FROM bounds) THEN 'previous' ELSE 'current' END
+  LIMIT 2
 `;
 
 const provenanceSql = `
@@ -368,14 +466,13 @@ const pipelineAlertHistorySql = `
   LIMIT ?
 `;
 
-function totalsFromRow(value: unknown): DiagnosticsSnapshot["totals"] {
-  const row = objectRow(value, "diagnostics totals");
-  const received = nonnegativeInteger(
-    row.tenant_attributed_received_payloads,
-    "tenant-attributed received payload count",
-  );
+function totalsFromCounters(
+  counters: DiagnosticsCounterValues,
+  previousActiveUnresolved: number,
+): DiagnosticsSnapshot["totals"] {
+  const received = counters.tenant_attributed_received_payloads;
   const acceptedPayloads = nonnegativeInteger(
-    row.payloads_with_accepted_report_children,
+    counters.payloads_with_accepted_report_children,
     "payloads with accepted report children count",
   );
   return {
@@ -383,24 +480,130 @@ function totalsFromRow(value: unknown): DiagnosticsSnapshot["totals"] {
     payloadsWithAcceptedReportChildren: acceptedPayloads,
     payloadAcceptanceRate: received === 0 ? 0 : (acceptedPayloads / received) * 100,
     activeUnresolvedPayloads: {
-      currentWindow: nonnegativeInteger(
-        row.active_unresolved_current,
-        "active unresolved current count",
-      ),
-      previousWindow: nonnegativeInteger(
-        row.active_unresolved_previous,
-        "active unresolved previous count",
-      ),
+      currentWindow: counters.active_unresolved,
+      previousWindow: previousActiveUnresolved,
     },
-    acceptedReportChildren: nonnegativeInteger(
-      row.accepted_report_children,
-      "accepted report children count",
-    ),
-    resolvedClassificationRecords: nonnegativeInteger(
-      row.resolved_classification_records,
-      "resolved classification record count",
-    ),
+    acceptedReportChildren: counters.accepted_report_children,
+    resolvedClassificationRecords: counters.resolved_classification_records,
   };
+}
+
+interface IncumbentCounters {
+  readonly currentWindow: DiagnosticsCounterValues;
+  readonly previousWindow: DiagnosticsCounterValues;
+}
+
+function incumbentFromRow(value: unknown): IncumbentCounters {
+  const row = objectRow(value, "diagnostics totals");
+  return {
+    currentWindow: counterValuesFromRow(row, "current_", "current diagnostics total"),
+    previousWindow: counterValuesFromRow(row, "previous_", "previous diagnostics total"),
+  };
+}
+
+function counterValuesFromRow(
+  row: Record<string, unknown>,
+  prefix: string,
+  label: string,
+): DiagnosticsCounterValues {
+  const values = {} as DiagnosticsCounterValues;
+  for (const column of DIAGNOSTICS_COUNTER_COLUMNS) {
+    values[column] = nonnegativeInteger(row[`${prefix}${column}`], `${label} ${column}`);
+  }
+  return values;
+}
+
+function projectionFromRows(
+  values: readonly unknown[],
+  tenantId: string,
+  previousFromDay: string,
+  toDay: string,
+): {
+  readonly currentWindow: DiagnosticsCounterValues;
+  readonly previousWindow: DiagnosticsCounterValues;
+} {
+  if (values.length > 2) {
+    throw new Error("diagnostics daily counter projection aggregate row limit exceeded");
+  }
+  if (daysBetween(previousFromDay, toDay) > MAX_DIAGNOSTICS_PROJECTION_DAYS) {
+    throw new Error("diagnostics daily counter projection exceeded two windows");
+  }
+
+  const currentWindow = emptyCounterValues();
+  const previousWindow = emptyCounterValues();
+  for (const value of values) {
+    const row = objectRow(value, "diagnostics daily counter projection");
+    if (row.tenant_id !== tenantId || (row.window !== "current" && row.window !== "previous")) {
+      throw new Error("diagnostics daily counter projection row is invalid");
+    }
+    const target = row.window === "current" ? currentWindow : previousWindow;
+    for (const column of DIAGNOSTICS_COUNTER_COLUMNS) {
+      target[column] = nonnegativeInteger(row[column], `diagnostics ${column} projection`);
+    }
+  }
+  return { currentWindow, previousWindow };
+}
+
+function dualReadFrom(
+  incumbent: IncumbentCounters | null,
+  projection: {
+    readonly currentWindow: DiagnosticsCounterValues;
+    readonly previousWindow: DiagnosticsCounterValues;
+  },
+): DiagnosticsDualRead {
+  if (selectedTotalsSource() === "projection") {
+    return { served: "projection" };
+  }
+  const source = requiredIncumbent(incumbent);
+  return {
+    served: "incumbent",
+    projected: projection,
+    differences: {
+      currentWindow: counterDifferences(source.currentWindow, projection.currentWindow),
+      previousWindow: counterDifferences(source.previousWindow, projection.previousWindow),
+    },
+  };
+}
+
+function selectedTotalsSource(): DiagnosticsTotalsSource {
+  return DIAGNOSTICS_TOTALS_SOURCE;
+}
+
+function requiredIncumbent(value: IncumbentCounters | null): IncumbentCounters {
+  if (value === null) throw new Error("incumbent diagnostics totals are missing");
+  return value;
+}
+
+function emptyCounterValues(): DiagnosticsCounterValues {
+  return {
+    tenant_attributed_received_payloads: 0,
+    payloads_with_accepted_report_children: 0,
+    accepted_report_children: 0,
+    resolved_classification_records: 0,
+    active_unresolved: 0,
+    deduplicated_payloads: 0,
+    dead_lettered_payloads: 0,
+    external_dependency_failure_payloads: 0,
+  };
+}
+
+function counterDifferences(
+  incumbent: DiagnosticsCounterValues,
+  projection: DiagnosticsCounterValues,
+): DiagnosticsCounterValues {
+  const differences = emptyCounterValues();
+  for (const column of DIAGNOSTICS_COUNTER_COLUMNS) {
+    differences[column] = signedDifference(incumbent[column], projection[column]);
+  }
+  return differences;
+}
+
+function signedDifference(incumbent: number, projection: number): number {
+  const difference = incumbent - projection;
+  if (!Number.isSafeInteger(difference)) {
+    throw new Error("diagnostics counter difference is not an exact integer");
+  }
+  return difference;
 }
 
 function provenanceFromRow(value: unknown): DiagnosticsSnapshot["activeUnresolvedByProvenance"] {
@@ -419,21 +622,13 @@ function provenanceFromRow(value: unknown): DiagnosticsSnapshot["activeUnresolve
   };
 }
 
-function annotationsFromRow(value: unknown): DiagnosticsSnapshot["lifecycleAnnotations"] {
-  const row = objectRow(value, "diagnostics lifecycle annotations");
+function annotationsFromCounters(
+  counters: DiagnosticsCounterValues,
+): DiagnosticsSnapshot["lifecycleAnnotations"] {
   return {
-    deduplicatedPayloads: nonnegativeInteger(
-      row.deduplicated_payloads,
-      "deduplicated payload count",
-    ),
-    deadLetteredPayloads: nonnegativeInteger(
-      row.dead_lettered_payloads,
-      "dead-lettered payload count",
-    ),
-    externalDependencyFailurePayloads: nonnegativeInteger(
-      row.external_dependency_failure_payloads,
-      "external dependency failure payload count",
-    ),
+    deduplicatedPayloads: counters.deduplicated_payloads,
+    deadLetteredPayloads: counters.dead_lettered_payloads,
+    externalDependencyFailurePayloads: counters.external_dependency_failure_payloads,
   };
 }
 
@@ -550,7 +745,11 @@ function prepareDiagnosticsScoped(
 
 function validateWindow(window: DiagnosticsWindow): void {
   for (const [name, value] of Object.entries(window)) {
-    if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) {
+    if (
+      typeof value !== "string" ||
+      !Number.isFinite(Date.parse(value)) ||
+      windowDay(value) === ""
+    ) {
       throw new Error(`diagnostics ${name} is invalid`);
     }
   }
@@ -560,6 +759,19 @@ function validateWindow(window: DiagnosticsWindow): void {
   ) {
     throw new Error("diagnostics window is invalid");
   }
+}
+
+function windowDay(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/u.test(value)) return "";
+  return value.slice(0, 10);
+}
+
+function daysBetween(fromDay: string, toDay: string): number {
+  const difference = Date.parse(`${toDay}T00:00:00.000Z`) - Date.parse(`${fromDay}T00:00:00.000Z`);
+  if (!Number.isSafeInteger(difference) || difference < 0 || difference % 86_400_000 !== 0) {
+    throw new Error("diagnostics daily counter projection window is invalid");
+  }
+  return difference / 86_400_000;
 }
 
 function objectRow(value: unknown, label: string): Record<string, unknown> {

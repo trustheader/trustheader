@@ -70,7 +70,8 @@ export function createD1RetainedReconciliationStore(
                  AND owned.reprocess_status != 'resolved'
                  AND owned.resolved_at IS NULL
                  AND owned.reconciliation_screened_at IS NULL
-             )`,
+             )
+           RETURNING id`,
         )
         .bind(
           message.envelopeFrom,
@@ -81,8 +82,8 @@ export function createD1RetainedReconciliationStore(
           row.id,
           message.r2Key,
         )
-        .run();
-      if (result.meta.changes < 1) return null;
+        .all<{ readonly id: number }>();
+      if (result.results.length < 1) return null;
       return { message, provenance: null };
     },
   };
@@ -177,7 +178,8 @@ export function createD1RetainedReconciliationStore(
              AND kind = 'unknown'
              AND error_code = 'unclassified-payload'
              AND reconciliation_screened_at IS NULL
-             AND EXISTS (SELECT 1 FROM owned_candidate)`,
+             AND EXISTS (SELECT 1 FROM owned_candidate)
+           RETURNING id`,
         )
         .bind(
           ...attachmentIndexes,
@@ -190,8 +192,8 @@ export function createD1RetainedReconciliationStore(
           tenantId,
           r2Key,
         )
-        .run();
-      if (result.meta.changes < 1) {
+        .all<{ readonly id: number }>();
+      if (result.results.length < 1) {
         throw new Error("resolved reconciliation screening did not update its owned payload");
       }
     },
@@ -211,7 +213,8 @@ export function createD1RetainedReconciliationStore(
            AND kind = 'unknown'
            AND error_code = 'unclassified-payload'
            AND reprocess_status != 'resolved'
-           AND resolved_at IS NULL`,
+           AND resolved_at IS NULL
+         RETURNING id`,
       )
       .bind(
         requiredTimestamp(screenedAt),
@@ -219,8 +222,8 @@ export function createD1RetainedReconciliationStore(
         requiredTenant(message.tenantId),
         requiredKey(message.r2Key),
       )
-      .run();
-    if (result.meta.changes < 1) {
+      .all<{ readonly id: number }>();
+    if (result.results.length < 1) {
       throw new Error("terminal reconciliation screening did not update an active candidate");
     }
   }
@@ -300,11 +303,12 @@ export function createD1RetainedReconciliationStore(
                FROM eligible_payload AS eligible
                WHERE eligible.tenant_id = stale.tenant_id
                  AND eligible.r2_key = stale.r2_key
-             )`,
+             )
+           RETURNING id`,
         )
         .bind(requiredLimit(limit), requiredTimestamp(repairedAt))
-        .run();
-      return result.meta.changes;
+        .all<{ readonly id: number }>();
+      return result.results.length;
     },
     async listCandidates(limit) {
       const safeLimit = requiredLimit(limit);

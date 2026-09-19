@@ -260,7 +260,8 @@ export async function refreshReceiptAuthenticity(
          AND COALESCE((
            SELECT replay.state FROM report_authenticity_replay AS replay
            WHERE replay.tenant_id = report.tenant_id AND replay.report_id = report.id
-         ), '') = ?`,
+         ), '') = ?
+       RETURNING id`,
       [
         receipt.envelopeFrom,
         verification.evidence.spfAligned,
@@ -701,6 +702,7 @@ function prepare(
 
 function statementChanges(value: unknown): number {
   const result = record(value);
+  if (Array.isArray(result.results) && result.results.length > 0) return result.results.length;
   const meta = recordOrNull(result.meta);
   const changes = result.changes ?? meta?.changes;
   if (typeof changes !== "number" || !Number.isSafeInteger(changes)) {

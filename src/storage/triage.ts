@@ -205,14 +205,15 @@ export async function requestTriageReprocess(
     readonly requestedAt: string;
   },
 ): Promise<boolean> {
-  const result = await db.run({
+  const rows = await db.all<{ id: number }>({
     sql: `UPDATE ingest_triage
       SET requested_report_type = ?, reprocess_status = 'requested',
           last_seen_at = ?, resolved_at = NULL
-      WHERE tenant_id = ? AND id = ?`,
+      WHERE tenant_id = ? AND id = ?
+      RETURNING id`,
     params: [input.reportType, input.requestedAt, input.tenantId, input.id],
   });
-  return result.changes === 1;
+  return rows.length === 1;
 }
 
 export async function resolveClassifiedTriage(
@@ -224,7 +225,7 @@ export async function resolveClassifiedTriage(
     readonly resolvedAt: string;
   },
 ): Promise<number> {
-  const result = await db.run({
+  const rows = await db.all<{ id: number }>({
     sql: `WITH input (tenant_id, r2_key, attachment_index, resolved_at) AS (
       VALUES (?, ?, ?, ?)
     )
@@ -236,8 +237,9 @@ export async function resolveClassifiedTriage(
         AND r2_key = (SELECT r2_key FROM input)
         AND attachment_index = (SELECT attachment_index FROM input)
         AND kind IN ('unknown', 'malformed', 'processing-failure', 'unmonitored', 'unsupported')
-        AND reprocess_status != 'resolved'`,
+        AND reprocess_status != 'resolved'
+      RETURNING id`,
     params: [input.tenantId, input.r2Key, input.attachmentIndex, input.resolvedAt],
   });
-  return result.changes;
+  return rows.length;
 }

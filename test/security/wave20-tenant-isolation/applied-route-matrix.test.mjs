@@ -96,7 +96,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
       expect(foreignProbes).toHaveLength(106);
-      expect(createProbes).toHaveLength(10);
+      expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
       );
@@ -175,7 +175,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
         alert_rule: 9,
-        audit_event: 10,
+        audit_event: 11,
+        diagnostics_daily_counters: 60,
         dkim_key_observation: 6,
         dkim_selector_snapshot_history: 6,
         domain_dns_snapshot: 1,
@@ -749,6 +750,7 @@ function createOnlyProbes() {
         201,
       ),
       jsonProbe("POST", "/api/v1/alerts/template-trigger", { template: "new-sender" }, 404),
+      probe("POST", "/api/v1/diagnostics/counters/rebuild", 200),
       jsonProbe(
         "POST",
         "/api/v1/proof-dns/scratch",
@@ -1036,14 +1038,12 @@ function d1Database(sqlite) {
           return d1Result(sqlite.prepare(sql).all(...bindings));
         },
         async run() {
-          if (sql.includes("END AS state") || sql.includes("SELECT d.disposed_at")) {
-            return d1Result(sqlite.prepare(sql).all(...bindings));
+          const prepared = sqlite.prepare(sql);
+          if (prepared.columns().length > 0) {
+            const rows = prepared.all(...bindings);
+            return d1Result(rows, /\bRETURNING\b/iu.test(sql) ? rows.length : 0);
           }
-          if (/\bRETURNING\b/iu.test(sql)) {
-            const rows = sqlite.prepare(sql).all(...bindings);
-            return d1Result(rows, rows.length);
-          }
-          const result = sqlite.prepare(sql).run(...bindings);
+          const result = prepared.run(...bindings);
           return d1Result([], Number(result.changes), Number(result.lastInsertRowid));
         },
       };
@@ -1779,6 +1779,9 @@ function teardownSyntheticState(sqlite, archive, referenceData, queue, coordinat
   for (const table of tenantTables(sqlite)) {
     sqlite.exec(`DELETE FROM ${quotedIdentifier(table)}`);
   }
+  // Source-table delete triggers can recreate zero/negative projection rows after its alphabetical
+  // pass, so clear the derived table after every trigger source is empty.
+  sqlite.exec('DELETE FROM "diagnostics_daily_counters"');
   sqlite.exec("PRAGMA foreign_keys = ON");
   archive.clear();
   referenceData.clear();

@@ -655,6 +655,28 @@
         }
       }
     },
+    "/api/v1/diagnostics/counters/rebuild": {
+      "post": {
+        "operationId": "rebuildDiagnosticsCounters",
+        "description": "Rebuilds the bounded tenant diagnostics counter projection for an authenticated administrator.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Projection comparison and rebuild result for the bounded diagnostics window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessEnvelope"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/roles": {
       "get": {
         "operationId": "listIdentityRoles",

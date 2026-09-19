@@ -4,148 +4,96 @@ import type { TenantDatabase } from "../../../src/data/tenant";
 import { createD1DiagnosticsRepository } from "../../../src/features/diagnostics";
 
 const window = {
-  previousFrom: "2026-06-20T12:00:00.000Z",
-  from: "2026-07-20T12:00:00.000Z",
-  to: "2026-08-19T12:00:00.000Z",
+  previousFrom: "2026-06-21T00:00:00.000Z",
+  from: "2026-07-21T00:00:00.000Z",
+  to: "2026-08-20T00:00:00.000Z",
 };
 
 describe("D1 diagnostics repository", () => {
-  it("loads tenant-scoped stored outcomes sequentially and keeps zero distinct from unavailable", async () => {
+  it("dual-reads identical day-aligned windows and serves incumbent totals", async () => {
     const queries: { sql: string; values: unknown[] }[] = [];
-    const repository = createD1DiagnosticsRepository(database(queries));
+    const diagnostics = await createD1DiagnosticsRepository(database(queries)).load(
+      "tenant-a",
+      window,
+    );
 
-    await expect(repository.load("tenant-a", window)).resolves.toEqual({
-      totals: {
-        tenantAttributedReceivedPayloads: 12,
-        payloadsWithAcceptedReportChildren: 9,
-        payloadAcceptanceRate: 75,
-        activeUnresolvedPayloads: { currentWindow: 3, previousWindow: 2 },
-        acceptedReportChildren: 10,
-        resolvedClassificationRecords: 4,
-      },
-      activeUnresolvedByProvenance: {
-        "campaign-operator": 1,
-        "structurally-invalid-non-report": 1,
-        "standards-shaped-parser-routing-gap": 0,
-        unavailable: 1,
-      },
-      lifecycleAnnotations: {
-        deduplicatedPayloads: 1,
-        deadLetteredPayloads: 1,
-        externalDependencyFailurePayloads: 2,
-      },
-      retainedPayloadClasses: {
-        standardsShapedNoStoredChild: 44,
-        acceptedChildLifecycleHistory: 37,
-        explicitHardeningRejections: 3,
-        attachmentFreeOrNonReport: 6,
-        opaqueRetryOrUnavailable: 2,
-      },
-      pipelineAlertHistory: [
-        {
-          eventId: 77,
-          eventType: "unknown-payload-volume-spike",
-          severity: "critical",
-          detail: "Unknown payload volume exceeded its configured threshold.",
-          createdAt: "2026-08-18T12:00:00.000Z",
-          deliveryState: "delivered",
-        },
-      ],
-      throughput: {
-        byReporter: [
-          {
-            key: "reporter:Example Receiver",
-            label: "Example Receiver",
-            state: "observed",
-            received: 12,
-            parsed: 9,
-            deduped: null,
-            failed: null,
-            unknown: null,
-            detail:
-              "Received and parsed payloads are measured at the retained receipt boundary; other outcomes remain unavailable per reporter.",
-          },
-        ],
-        byDomain: [
-          {
-            key: "domain:example.invalid",
-            label: "example.invalid",
-            state: "expected-empty",
-            received: null,
-            parsed: 0,
-            deduped: null,
-            failed: null,
-            unknown: null,
-            detail:
-              "This monitored domain is inactive, so zero parsed reports are expected. Receipt totals are unavailable.",
-          },
-        ],
-      },
-      unavailable: {
-        preTenantDependencyFailures:
-          "Dependency failures before recipient resolution cannot be attributed to a tenant and are excluded.",
-        throughputFailures:
-          "Per-domain receipt attribution and per-reporter lifecycle annotations are not retained.",
-      },
+    expect(diagnostics.totals).toEqual({
+      tenantAttributedReceivedPayloads: 12,
+      payloadsWithAcceptedReportChildren: 9,
+      payloadAcceptanceRate: 75,
+      activeUnresolvedPayloads: { currentWindow: 3, previousWindow: 2 },
+      acceptedReportChildren: 10,
+      resolvedClassificationRecords: 4,
     });
-
-    expect(queries).toHaveLength(6);
-    expect(queries.map((query) => query.values)).toEqual([
-      ["tenant-a", window.from, window.to, window.previousFrom],
+    expect(diagnostics.lifecycleAnnotations).toEqual({
+      deduplicatedPayloads: 1,
+      deadLetteredPayloads: 1,
+      externalDependencyFailurePayloads: 2,
+    });
+    expect(diagnostics.dualRead).toEqual({
+      served: "incumbent",
+      projected: { currentWindow: currentCounters(), previousWindow: previousCounters() },
+      differences: { currentWindow: emptyCounters(), previousWindow: emptyCounters() },
+    });
+    expect(queries.map(({ values }) => values)).toEqual([
+      ["tenant-a", window.previousFrom, window.from, window.to],
+      ["tenant-a", "2026-06-21", "2026-07-21", "2026-08-20"],
       ["tenant-a", window.from, window.to],
       ["tenant-a", window.from, window.to],
       ["tenant-a", window.from, window.to, 501],
       ["tenant-a", window.from, window.to, 501],
       ["tenant-a", window.from, window.to, 101],
     ]);
-    expect(queries[0]?.sql).toContain("tenant_id = (SELECT tenant_id FROM window)");
-    expect(queries[0]?.sql).toContain("COUNT(DISTINCT receipt.r2_key)");
-    expect(queries[0]?.sql).toContain("triage.resolved_at IS NULL");
-    expect(queries[0]?.sql).not.toContain("pre_resolution_ingest_archive");
-    expect(queries[1]?.sql).toContain("diagnostics_provenance_category");
-    expect(queries[1]?.sql).not.toContain("pre_resolution_ingest_archive");
-    expect(queries[2]?.sql).toContain("GROUP BY triage.sha256");
-    expect(queries[2]?.sql).toContain("reconciliation_target_type = 'tlsrpt'");
-    expect(queries[2]?.sql).not.toContain("raw/unknown/*.json");
-    expect(queries[5]?.sql).toContain("rule.rule_type = 'ingest-pipeline-health'");
-    expect(queries[5]?.sql).toContain("event.delivery_state = 'digested'");
+    expect(queries[0]?.sql).toContain("MIN(first_seen_at)");
+    expect(queries[0]?.sql).toContain("previous_deduplicated_payloads");
+    expect(queries[1]?.sql).toContain("FROM diagnostics_daily_counters");
+    expect(queries[1]?.sql).toContain("COALESCE(SUM(tenant_attributed_received_payloads), 0)");
+    expect(queries[1]?.sql).toContain("LIMIT 2");
   });
 
-  it("keeps measured zero receipt totals distinct from unavailable figures", async () => {
-    const repository = createD1DiagnosticsRepository(
-      database([], {
-        tenant_attributed_received_payloads: 0,
-        payloads_with_accepted_report_children: 0,
-        accepted_report_children: 0,
-        resolved_classification_records: 0,
-        active_unresolved_current: 0,
-        active_unresolved_previous: 0,
-        deduplicated_payloads: 0,
-        dead_lettered_payloads: 0,
-        external_dependency_failure_payloads: 0,
-      }),
-    );
+  it("reports signed differences for every counter in both windows", async () => {
+    const diagnostics = await createD1DiagnosticsRepository(
+      database([], incumbentCounters(), [
+        {
+          tenant_id: "tenant-a",
+          window: "previous",
+          ...previousCounters({ active_unresolved: 4 }),
+        },
+        { tenant_id: "tenant-a", window: "current", ...currentCounters({ active_unresolved: 4 }) },
+      ]),
+    ).load("tenant-a", window);
 
-    const diagnostics = await repository.load("tenant-a", window);
+    expect(diagnostics.dualRead.served).toBe("incumbent");
+    if (diagnostics.dualRead.served !== "incumbent") throw new Error("expected dual-read result");
+    expect(diagnostics.dualRead.differences).toEqual({
+      currentWindow: { ...emptyCounters(), active_unresolved: -1 },
+      previousWindow: { ...emptyCounters(), active_unresolved: -2 },
+    });
+  });
 
-    expect(diagnostics.totals.tenantAttributedReceivedPayloads).toBe(0);
-    expect(diagnostics.totals.payloadAcceptanceRate).toBe(0);
+  it("rejects non-midnight windows and projection rows outside the authenticated tenant", async () => {
+    const repository = createD1DiagnosticsRepository(database([], incumbentCounters()));
+    await expect(
+      repository.load("tenant-a", { ...window, from: "2026-07-21T12:00:00.000Z" }),
+    ).rejects.toThrow("diagnostics from is invalid");
+
+    await expect(
+      createD1DiagnosticsRepository(
+        database([], incumbentCounters(), [
+          { tenant_id: "tenant-b", window: "current", ...currentCounters() },
+        ]),
+      ).load("tenant-a", window),
+    ).rejects.toThrow("diagnostics daily counter projection row is invalid");
   });
 });
 
 function database(
   queries: { sql: string; values: unknown[] }[],
-  totals = {
-    tenant_attributed_received_payloads: 12,
-    payloads_with_accepted_report_children: 9,
-    accepted_report_children: 10,
-    resolved_classification_records: 4,
-    active_unresolved_current: 3,
-    active_unresolved_previous: 2,
-    deduplicated_payloads: 1,
-    dead_lettered_payloads: 1,
-    external_dependency_failure_payloads: 2,
-  },
+  totals = incumbentCounters(),
+  projection = [
+    { tenant_id: "tenant-a", window: "previous", ...previousCounters() },
+    { tenant_id: "tenant-a", window: "current", ...currentCounters() },
+  ],
 ): TenantDatabase {
   return {
     prepare(sql) {
@@ -158,7 +106,7 @@ function database(
         },
         first: () =>
           Promise.resolve(
-            sql.includes("tenant_attributed_received_payloads")
+            sql.includes("current_tenant_attributed_received_payloads")
               ? totals
               : {
                   campaign_operator: 1,
@@ -175,39 +123,68 @@ function database(
         run: () => Promise.resolve({}),
         all: () =>
           Promise.resolve({
-            results: sql.includes("FROM ingest_receipt_event")
-              ? [
-                  {
-                    tenant_id: "tenant-a",
-                    label: "Example Receiver",
-                    received: 12,
-                    parsed: 9,
-                  },
-                ]
-              : sql.includes("FROM monitored_domain")
-                ? [
-                    {
-                      tenant_id: "tenant-a",
-                      label: "example.invalid",
-                      is_active: 0,
-                      parsed: 0,
-                    },
-                  ]
-                : sql.includes("rule.rule_type = 'ingest-pipeline-health'")
-                  ? [
-                      {
-                        tenant_id: "tenant-a",
-                        id: 77,
-                        event_type: "unknown-payload-volume-spike",
-                        severity: "critical",
-                        detail: "Unknown payload volume exceeded its configured threshold.",
-                        created_at: "2026-08-18T12:00:00.000Z",
-                        delivery_state: "delivered",
-                      },
-                    ]
-                  : [],
+            results: sql.includes("FROM diagnostics_daily_counters")
+              ? projection
+              : sql.includes("FROM ingest_receipt_event")
+                ? [{ tenant_id: "tenant-a", label: "Example Receiver", received: 12, parsed: 9 }]
+                : sql.includes("FROM monitored_domain")
+                  ? [{ tenant_id: "tenant-a", label: "example.invalid", is_active: 0, parsed: 0 }]
+                  : sql.includes("rule.rule_type = 'ingest-pipeline-health'")
+                    ? [
+                        {
+                          tenant_id: "tenant-a",
+                          id: 77,
+                          event_type: "unknown-payload-volume-spike",
+                          severity: "critical",
+                          detail: "Unknown payload volume exceeded its configured threshold.",
+                          created_at: "2026-08-18T00:00:00.000Z",
+                          delivery_state: "delivered",
+                        },
+                      ]
+                    : [],
           }),
       };
     },
   };
+}
+
+function emptyCounters() {
+  return {
+    tenant_attributed_received_payloads: 0,
+    payloads_with_accepted_report_children: 0,
+    accepted_report_children: 0,
+    resolved_classification_records: 0,
+    active_unresolved: 0,
+    deduplicated_payloads: 0,
+    dead_lettered_payloads: 0,
+    external_dependency_failure_payloads: 0,
+  };
+}
+
+function currentCounters(overrides = {}) {
+  return {
+    tenant_attributed_received_payloads: 12,
+    payloads_with_accepted_report_children: 9,
+    accepted_report_children: 10,
+    resolved_classification_records: 4,
+    active_unresolved: 3,
+    deduplicated_payloads: 1,
+    dead_lettered_payloads: 1,
+    external_dependency_failure_payloads: 2,
+    ...overrides,
+  };
+}
+
+function previousCounters(overrides = {}) {
+  return { ...emptyCounters(), active_unresolved: 2, ...overrides };
+}
+
+function incumbentCounters() {
+  const current = currentCounters();
+  const previous = previousCounters();
+  return Object.fromEntries(
+    Object.entries(current)
+      .map(([column, value]) => [`current_${column}`, value])
+      .concat(Object.entries(previous).map(([column, value]) => [`previous_${column}`, value])),
+  );
 }

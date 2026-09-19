@@ -16,6 +16,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "correspondent_assessment_budget",
   "correspondent_posture",
   "dependency_state",
+  "diagnostics_daily_counters",
   "dkim_key_observation",
   "dkim_selector_provenance",
   "dkim_selector_snapshot_history",
@@ -140,7 +141,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(92);
+      ).toBe(93);
     } finally {
       closeAndProveTeardown(database);
     }

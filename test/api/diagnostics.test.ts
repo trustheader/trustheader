@@ -42,15 +42,49 @@ describe("diagnostics API", () => {
 
     expect(response.status).toBe(200);
     expect(load).toHaveBeenCalledWith("tenant-a", {
-      from: "2026-07-20T12:00:00.000Z",
-      to: "2026-08-19T12:00:00.000Z",
-      previousFrom: "2026-06-20T12:00:00.000Z",
+      from: "2026-07-21T00:00:00.000Z",
+      to: "2026-08-20T00:00:00.000Z",
+      previousFrom: "2026-06-21T00:00:00.000Z",
     });
     await expect(response.json()).resolves.toMatchObject({
       status: "ok",
       data: {
         diagnostics: { authorizationBootstrapOpen: true, ...measuredDiagnostics },
       },
+    });
+  });
+
+  it("rebuilds only the authenticated tenant over both day windows without loading diagnostics", async () => {
+    const load = vi.fn();
+    const rebuild = vi.fn(() =>
+      Promise.resolve({
+        rowsWritten: 60,
+        projected: counters(),
+        authoritative: counters(),
+        differences: counters(),
+      }),
+    );
+
+    const response = await handleDiagnosticsRequest(
+      new Request("https://dashboard.example.invalid/api/v1/diagnostics/counters/rebuild", {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      {
+        ...dependencies(load),
+        accessVerification: {
+          verifyToken: vi.fn(() => Promise.resolve({ email: "admin@example.invalid" })),
+        },
+        diagnostics: { load, rebuild },
+      } as never,
+    );
+
+    expect(response.status).toBe(200);
+    expect(rebuild).toHaveBeenCalledWith("tenant-a", "2026-06-21", "2026-08-20");
+    expect(load).not.toHaveBeenCalled();
+    await expect(response.json()).resolves.toMatchObject({
+      status: "ok",
+      data: { diagnosticsCounters: { rowsWritten: 60, differences: counters() } },
     });
   });
 
@@ -86,6 +120,19 @@ function dependencies(load: ReturnType<typeof vi.fn>): DiagnosticsHandlerDepende
     tenantId: "tenant-a",
     diagnostics: { load },
   } as never;
+}
+
+function counters() {
+  return {
+    tenant_attributed_received_payloads: 0,
+    payloads_with_accepted_report_children: 0,
+    accepted_report_children: 0,
+    resolved_classification_records: 0,
+    active_unresolved: 0,
+    deduplicated_payloads: 0,
+    dead_lettered_payloads: 0,
+    external_dependency_failure_payloads: 0,
+  };
 }
 
 const measuredDiagnostics = {

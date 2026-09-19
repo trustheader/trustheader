@@ -79,6 +79,7 @@ DELETE FROM subdomain_observation WHERE tenant_id = 'demo';
 DELETE FROM tlsrpt_failure WHERE tenant_id = 'demo';
 DELETE FROM tlsrpt_policy WHERE tenant_id = 'demo';
 DELETE FROM report WHERE tenant_id = 'demo';
+DELETE FROM diagnostics_daily_counters WHERE tenant_id = 'demo';
 DELETE FROM pending_change_transition WHERE tenant_id = 'demo';
 DELETE FROM pending_change WHERE tenant_id = 'demo';
 DELETE FROM hosted_bimi_asset WHERE tenant_id = 'demo';

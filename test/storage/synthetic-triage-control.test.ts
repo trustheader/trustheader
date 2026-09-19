@@ -37,8 +37,10 @@ describe("synthetic triage control resolution", () => {
     expect(commands?.[0]?.sql).toContain("reprocess_status != 'resolved'");
     expect(commands?.[0]?.sql).toContain("receipt.ingest_origin = 'operator-upload'");
     expect(commands?.[0]?.sql).toContain("NOT EXISTS");
+    expect(commands?.[0]?.sql).toContain("RETURNING id");
     expect(commands?.[1]?.sql).toContain("INSERT INTO synthetic_triage_resolution");
     expect(commands?.[1]?.sql).toContain("ON CONFLICT (tenant_id, r2_key) DO NOTHING");
+    expect(commands?.[1]?.sql).toContain("RETURNING tenant_id");
     expect(
       commands?.every((command: SyntheticTriageSqlCommand) => command.params.includes("tenant-a")),
     ).toBe(true);

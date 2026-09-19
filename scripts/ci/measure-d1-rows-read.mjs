@@ -7,9 +7,12 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "../..");
 const options = parseArguments(process.argv.slice(2));
 const now = new Date();
-const to = now.toISOString();
-const before30Days = new Date(now.valueOf() - 30 * 86_400_000).toISOString();
-const before60Days = new Date(now.valueOf() - 60 * 86_400_000).toISOString();
+const toDay = utcDayAfter(now);
+const fromDay = shiftUtcDays(toDay, -30);
+const previousFromDay = shiftUtcDays(fromDay, -30);
+const to = midnightIso(toDay);
+const from = midnightIso(fromDay);
+const previousFrom = midnightIso(previousFromDay);
 
 const snapshotScope = selectOne(`
   SELECT snapshot.tenant_id, snapshot.domain
@@ -49,6 +52,7 @@ const exportScope = selectOne(`
 
 const assessmentSource = source("src/features/assessments/repository.ts");
 const diagnosticsSource = source("src/features/diagnostics/repository.ts");
+const diagnosticsTotals = diagnosticsTotalsMeasurement(diagnosticsSource);
 const exportSource = source("src/features/exports/source.ts");
 const exportTenant = requiredText(exportScope.tenant_id, "export tenant");
 const operations = [
@@ -73,11 +77,9 @@ const operations = [
   measure(
     "app.diagnostics.totals-30d",
     "diagnostics.totals",
-    bind(constantSql(diagnosticsSource, "totalsSql"), [
+    bind(diagnosticsTotals.sql, [
       requiredText(diagnosticsScope.tenant_id, "diagnostics tenant"),
-      before30Days,
-      to,
-      before60Days,
+      ...diagnosticsTotals.values({ previousFrom, from, to, previousFromDay, fromDay, toDay }),
     ]),
   ),
   measure(
@@ -117,6 +119,41 @@ function constantSql(contents, name) {
   const match = contents.match(new RegExp(`const ${name} = \`([\\s\\S]*?)\`;`, "u"));
   if (match?.[1] === undefined) throw new Error(`Unable to locate ${name}.`);
   return match[1];
+}
+
+function diagnosticsTotalsMeasurement(contents) {
+  const match = contents.match(
+    /export const DIAGNOSTICS_TOTALS_SOURCE = "(dual-read|projection)" as const;/u,
+  );
+  if (match?.[1] === "dual-read") {
+    return {
+      sql: constantSql(contents, "totalsSql"),
+      values: ({ previousFrom, from, to }) => [previousFrom, from, to],
+    };
+  }
+  if (match?.[1] === "projection") {
+    return {
+      sql: constantSql(contents, "projectionTotalsSql"),
+      values: ({ previousFromDay, fromDay, toDay }) => [previousFromDay, fromDay, toDay],
+    };
+  }
+  throw new Error("Diagnostics totals source is missing or invalid.");
+}
+
+function utcDayAfter(value) {
+  return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate() + 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+function shiftUtcDays(day, days) {
+  return new Date(Date.parse(`${day}T00:00:00.000Z`) + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function midnightIso(day) {
+  return `${day}T00:00:00.000Z`;
 }
 
 function loadFindingsSql(contents) {

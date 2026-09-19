@@ -25,6 +25,7 @@ import type { SyntheticTriageControlStore } from "../storage/synthetic-triage-co
 import { type AlertApiStore, handleAlertsRequest, isAlertsPath } from "./alerts";
 import { authorize } from "./authorization";
 import {
+  DIAGNOSTICS_COUNTER_REBUILD_PATH,
   DIAGNOSTICS_PATH,
   type DiagnosticsHandlerDependencies,
   handleDiagnosticsRequest,
@@ -192,6 +193,7 @@ export const API_V1_ROUTES = [
   { method: "POST", path: "/api/v1/alerts/template-trigger" },
   { method: "GET", path: "/api/v1/rollout" },
   { method: "GET", path: "/api/v1/diagnostics" },
+  { method: "POST", path: "/api/v1/diagnostics/counters/rebuild" },
 ] as const;
 
 export interface ApiAssessmentCoordinator {
@@ -487,7 +489,7 @@ async function dispatchApiV1Request(
   if (isFailureReportsPath(pathname)) {
     return handleFailureReportsRequest(request, dependencies);
   }
-  if (pathname === DIAGNOSTICS_PATH) {
+  if (pathname === DIAGNOSTICS_PATH || pathname === DIAGNOSTICS_COUNTER_REBUILD_PATH) {
     return handleDiagnosticsRequest(request, dependencies);
   }
   if (pathname === ROLLOUT_PATH) {

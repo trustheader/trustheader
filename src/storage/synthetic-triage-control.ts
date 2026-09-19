@@ -58,7 +58,7 @@ export function createD1SyntheticTriageControlStore(
       const results = await database.batch(
         commands.map((command) => database.prepare(command.sql).bind(...command.params)),
       );
-      return results.map((result) => ({ changes: result.meta.changes }));
+      return results.map((result) => ({ changes: result.results.length }));
     },
     async all<T>(command: SyntheticTriageSqlCommand): Promise<readonly T[]> {
       const result = await database
@@ -167,7 +167,8 @@ function resolutionCommands(input: {
           AND NOT EXISTS (
             SELECT 1 FROM synthetic_triage_resolution
             WHERE tenant_id = ? AND r2_key = ?
-          )`,
+          )
+        RETURNING id`,
       params: [
         input.resolvedAt,
         input.resolvedAt,
@@ -198,7 +199,8 @@ function resolutionCommands(input: {
                 AND receipt.ingest_origin = 'operator-upload'
             )
         )
-        ON CONFLICT (tenant_id, r2_key) DO NOTHING`,
+        ON CONFLICT (tenant_id, r2_key) DO NOTHING
+        RETURNING tenant_id`,
       params: [
         input.tenantId,
         input.r2Key,

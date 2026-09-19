@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { authorize } from "../../src/api/authorization";
+import { DIAGNOSTICS_COUNTER_REBUILD_PATH } from "../../src/api/diagnostics";
 import { API_V1_ROUTES } from "../../src/api/routes";
 import { attachAccessAuthorization } from "../../src/security/roles";
 
@@ -33,6 +34,24 @@ describe("API role authorization", () => {
         operator,
         { method: "POST", path: "/api/v1/relay" },
         new Request("https://dashboard.example.invalid/api/v1/relay", { method: "POST" }),
+      ),
+    ).resolves.toMatchObject({ allowed: false });
+    await expect(
+      authorize(
+        operator,
+        { method: "POST", path: DIAGNOSTICS_COUNTER_REBUILD_PATH },
+        new Request(`https://dashboard.example.invalid${DIAGNOSTICS_COUNTER_REBUILD_PATH}`, {
+          method: "POST",
+        }),
+      ),
+    ).resolves.toMatchObject({ allowed: false });
+    await expect(
+      authorize(
+        identity("viewer"),
+        { method: "POST", path: DIAGNOSTICS_COUNTER_REBUILD_PATH },
+        new Request(`https://dashboard.example.invalid${DIAGNOSTICS_COUNTER_REBUILD_PATH}`, {
+          method: "POST",
+        }),
       ),
     ).resolves.toMatchObject({ allowed: false });
     for (const path of ["/api/v1/proof-dns/scratch", "/api/v1/proof-dns/teardown"]) {

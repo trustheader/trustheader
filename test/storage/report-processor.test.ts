@@ -620,8 +620,8 @@ it("retries when the exceptional triage-resolution write fails after storage", a
     archive: archiveWith(aggregateXml({ includeReporterEmail: true })),
     reports,
     triage: {
-      run: () => Promise.reject(new Error("triage resolve unavailable")),
-      all: () => Promise.resolve([]),
+      run: () => Promise.resolve({ changes: 1 }),
+      all: () => Promise.reject(new Error("triage resolve unavailable")),
       first: () => Promise.resolve(null),
     },
     analytics: { writeDataPoint: () => undefined },
@@ -1148,7 +1148,10 @@ function capturingTriageDatabase(commands: TriageSqlCommand[]): TriageDatabase {
       commands.push(command);
       return Promise.resolve({ changes: 1 });
     },
-    all: () => Promise.resolve([]),
+    all<T>(command: TriageSqlCommand): Promise<readonly T[]> {
+      commands.push(command);
+      return Promise.resolve([{ id: 1 }] as unknown as readonly T[]);
+    },
     first: () => Promise.resolve(null),
   };
 }
