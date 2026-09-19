@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.30.0](https://github.com/m7kni/dmarc-reporties/compare/v0.29.0...v0.30.0) (2026-09-19)
+
+
+### Features
+
+* serve bounded diagnostics projection ([dba6000](https://github.com/m7kni/dmarc-reporties/commit/dba6000fc9bf53ad15e1f0f0486cbb0817484e97))
+
+
+### Bug Fixes
+
+* preserve diagnostics measurement contract ([2f3cd7e](https://github.com/m7kni/dmarc-reporties/commit/2f3cd7ea2a594da0b128ff645dee2ca2ab03cd8d))
+
+
+### Miscellaneous
+
+* refresh identifier history baseline ([2bd9c3e](https://github.com/m7kni/dmarc-reporties/commit/2bd9c3eae8a8cad83b1875860f81afa9126c8617))
+* refresh identifier history baseline ([d615769](https://github.com/m7kni/dmarc-reporties/commit/d6157696c032d3e7319d59b9b0d1f8d4afd45472))
+
 ## [0.29.0](https://github.com/m7kni/dmarc-reporties/compare/v0.28.4...v0.29.0) (2026-09-19)
 
 
