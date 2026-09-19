@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.29.0](https://github.com/m7kni/dmarc-reporties/compare/v0.28.4...v0.29.0) (2026-09-19)
+
+
+### Features
+
+* **diagnostics:** maintain daily counter projection with dual-read (MSS-0406) ([a275266](https://github.com/m7kni/dmarc-reporties/commit/a2752662932e4917eaaa50bca71da7991a9db0a4))
+* **mta-sts:** prepare parity with an incumbent enforce policy before first publication (MSS-0403) ([d2d1993](https://github.com/m7kni/dmarc-reporties/commit/d2d19934776052fd2f5a9b69dc9d0fe23b861594))
+
+
+### Bug Fixes
+
+* **api:** accept bodyless diagnostics rebuild ([0bd800e](https://github.com/m7kni/dmarc-reporties/commit/0bd800e3f06189bfada8f3ec084e320a73ec29e5))
+* **policy:** classify source literals accurately (MSS-0139) ([7ffb1c0](https://github.com/m7kni/dmarc-reporties/commit/7ffb1c0ebadacdd262010545d7e8c888e2e9c4bb))
+
+
+### Performance
+
+* **diagnostics:** bound the incumbent totals query (MSS-0406) ([5a514f4](https://github.com/m7kni/dmarc-reporties/commit/5a514f4bc61add6b4480b1adcbc219f17cde9583))
+
+
+### Documentation
+
+* reconcile Wave 70 task evidence ([89aa8f3](https://github.com/m7kni/dmarc-reporties/commit/89aa8f3b26e840522bb10efc40a742f68485edd2))
+* reconcile wave70 evidence and wave71 design boundary ([09583b2](https://github.com/m7kni/dmarc-reporties/commit/09583b2b3dc2daec9323772c0bbc1ad582b07ec9))
+
+
+### Miscellaneous
+
+* **backlog:** correct Wave 69 verification mapping ([fea0f16](https://github.com/m7kni/dmarc-reporties/commit/fea0f16ff290467218e477d594fe0f4b4bc0dc4b))
+* **backlog:** finalize MSS-0404 ([b971358](https://github.com/m7kni/dmarc-reporties/commit/b971358d6632f772a1c39416624d46e4e38205da))
+* **backlog:** finish Wave 67 reconciliation ([44fc7b1](https://github.com/m7kni/dmarc-reporties/commit/44fc7b1ffd3c343a11735382a84e467690aa47df))
+* **backlog:** reconcile Wave 66 outcomes ([fc9ce55](https://github.com/m7kni/dmarc-reporties/commit/fc9ce55aa5784db63ff5f5fc1c458ee9d8720f4e))
+* **backlog:** reconcile Wave 67 tasks ([257f83f](https://github.com/m7kni/dmarc-reporties/commit/257f83f0bad1165e80a960b12fb4e68fcfa83016))
+* **backlog:** record MSS-0406 staging budget finding and owner fallback ([1c7d942](https://github.com/m7kni/dmarc-reporties/commit/1c7d94236da381c5741879eb45844d29362e9b15))
+* **backlog:** record owner decisions for MSS-0353, MSS-0403 and MSS-0406 ([4a92ad1](https://github.com/m7kni/dmarc-reporties/commit/4a92ad13562136a409b2ecf62a2baa5dfbd0a149))
+* **backlog:** record Wave 68 park state ([b297c0b](https://github.com/m7kni/dmarc-reporties/commit/b297c0b4bf42b88275f804da14c30966fe7267af))
+* **backlog:** record Wave 69 outcomes ([42e4e99](https://github.com/m7kni/dmarc-reporties/commit/42e4e99128735ddad685bc08f3d106f0f545a677))
+* **ci:** raise the diagnostics dual-read rows-read ceiling (MSS-0406) ([b792b9e](https://github.com/m7kni/dmarc-reporties/commit/b792b9e2729b8e74d0bc10fd413db65ab454d52c))
+* **policy:** record authorised identifier history for MSS-0406 ([74da5bb](https://github.com/m7kni/dmarc-reporties/commit/74da5bbab50ce04d58a0ef437bf4b285eeb8bc0c))
+* **policy:** record authorised tracker history (MSS-0139) ([f50839e](https://github.com/m7kni/dmarc-reporties/commit/f50839e21e1b32860759d28c78d2f491dc72ce42))
+* **policy:** record MSS-0406 identifier history ([930ea94](https://github.com/m7kni/dmarc-reporties/commit/930ea94ed8c09ef8d2d73aac8adba7df36e33b2a))
+* **policy:** refresh identifier history ([2bbf136](https://github.com/m7kni/dmarc-reporties/commit/2bbf1368dfd01212c4bb24c75cea9a5c50f59e6b))
+* **policy:** regenerate identifier baseline (MSS-0139) ([4bda54f](https://github.com/m7kni/dmarc-reporties/commit/4bda54f222abec3d2c3e400a80966e6fdb2cedd2))
+
 ## [0.28.4](https://github.com/m7kni/dmarc-reporties/compare/v0.28.3...v0.28.4) (2026-09-17)
 
 
