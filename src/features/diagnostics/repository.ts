@@ -208,9 +208,11 @@ export const totalsSql = `
   WITH window (tenant_id, previous_from_at, from_at, to_at) AS (VALUES (?, ?, ?, ?)),
   duplicates AS (
     SELECT r2_key, MIN(first_seen_at) AS first_seen_at
-    FROM ingest_triage
+    FROM ingest_triage INDEXED BY ingest_triage_by_tenant_kind
     WHERE tenant_id = (SELECT tenant_id FROM window) AND kind = 'duplicate'
     GROUP BY r2_key
+    HAVING MIN(first_seen_at) >= (SELECT previous_from_at FROM window)
+      AND MIN(first_seen_at) < (SELECT to_at FROM window)
   ),
   receipt_totals AS (
     SELECT
@@ -243,6 +245,8 @@ export const totalsSql = `
         AND resolved_at < (SELECT from_at FROM window) THEN 1 END) AS previous_resolved
     FROM ingest_triage
     WHERE tenant_id = (SELECT tenant_id FROM window)
+      AND resolved_at >= (SELECT previous_from_at FROM window)
+      AND resolved_at < (SELECT to_at FROM window)
   )
   SELECT
     (SELECT current_received FROM receipt_totals) AS current_tenant_attributed_received_payloads,

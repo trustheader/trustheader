@@ -45,6 +45,8 @@ describe("D1 diagnostics repository", () => {
       ["tenant-a", window.from, window.to, 101],
     ]);
     expect(queries[0]?.sql).toContain("MIN(first_seen_at)");
+    expect(queries[0]?.sql).toContain("INDEXED BY ingest_triage_by_tenant_kind");
+    expect(queries[0]?.sql).toContain("resolved_at >= (SELECT previous_from_at FROM window)");
     expect(queries[0]?.sql).toContain("previous_deduplicated_payloads");
     expect(queries[1]?.sql).toContain("FROM diagnostics_daily_counters");
     expect(queries[1]?.sql).toContain("COALESCE(SUM(tenant_attributed_received_payloads), 0)");
