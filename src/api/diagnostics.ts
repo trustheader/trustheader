@@ -10,7 +10,7 @@ import {
   roleResolutionEnvironment,
 } from "../security/roles";
 import { diagnosticsDayWindowFor } from "../storage/diagnostics-counters";
-import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export const DIAGNOSTICS_PATH = "/api/v1/diagnostics";
 export const DIAGNOSTICS_COUNTER_REBUILD_PATH = "/api/v1/diagnostics/counters/rebuild";
@@ -44,7 +44,11 @@ export async function handleDiagnosticsRequest(
       allow: "GET, POST",
     });
   }
-  if (request.body !== null || [...new URL(request.url).searchParams].length !== 0) {
+  if (
+    (request.method === "GET" && request.body !== null) ||
+    (request.method === "POST" && hasRequestBody(request)) ||
+    [...new URL(request.url).searchParams].length !== 0
+  ) {
     return apiError(400, "invalid-request", "Request is invalid");
   }
 

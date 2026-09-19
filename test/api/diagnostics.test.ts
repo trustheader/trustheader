@@ -54,6 +54,155 @@ describe("diagnostics API", () => {
     });
   });
 
+  it("accepts a bodyless admin rebuild when the runtime presents an immediately closed stream", async () => {
+    const load = vi.fn();
+    const rebuild = vi.fn(() =>
+      Promise.resolve({
+        rowsWritten: 60,
+        projected: counters(),
+        authoritative: counters(),
+        differences: counters(),
+      }),
+    );
+    const request = new Request(
+      "https://dashboard.example.invalid/api/v1/diagnostics/counters/rebuild",
+      {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.close();
+          },
+        }),
+        // @ts-expect-error undici requires duplex for a stream body
+        duplex: "half",
+      },
+    );
+    expect(request.body).not.toBeNull();
+
+    const response = await handleDiagnosticsRequest(request, {
+      ...dependencies(load),
+      accessVerification: {
+        verifyToken: vi.fn(() => Promise.resolve({ email: "admin@example.invalid" })),
+      },
+      diagnostics: { load, rebuild },
+    } as never);
+
+    expect(response.status).toBe(200);
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    expect(rebuild).toHaveBeenCalledWith("tenant-a", "2026-06-21", "2026-08-20");
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("accepts an explicitly zero-length framed admin rebuild", async () => {
+    const load = vi.fn();
+    const rebuild = vi.fn(() =>
+      Promise.resolve({
+        rowsWritten: 60,
+        projected: counters(),
+        authoritative: counters(),
+        differences: counters(),
+      }),
+    );
+    const response = await handleDiagnosticsRequest(
+      new Request("https://dashboard.example.invalid/api/v1/diagnostics/counters/rebuild", {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "verified-by-test-double",
+          "content-length": "0",
+        },
+        body: "",
+      }),
+      {
+        ...dependencies(load),
+        accessVerification: {
+          verifyToken: vi.fn(() => Promise.resolve({ email: "admin@example.invalid" })),
+        },
+        diagnostics: { load, rebuild },
+      } as never,
+    );
+
+    expect(response.status).toBe(200);
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("rejects nonempty or chunked framing and query input before any rebuild", async () => {
+    const load = vi.fn();
+    const rebuild = vi.fn();
+    const admin = {
+      ...dependencies(load),
+      accessVerification: {
+        verifyToken: vi.fn(() => Promise.resolve({ email: "admin@example.invalid" })),
+      },
+      diagnostics: { load, rebuild },
+    } as never;
+    const declaredNonempty = new Request(
+      "https://dashboard.example.invalid/api/v1/diagnostics/counters/rebuild",
+      {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "verified-by-test-double",
+          "content-length": "1",
+        },
+        body: "x",
+      },
+    );
+    const chunked = new Request(
+      "https://dashboard.example.invalid/api/v1/diagnostics/counters/rebuild",
+      {
+        method: "POST",
+        headers: {
+          "cf-access-jwt-assertion": "verified-by-test-double",
+          "transfer-encoding": "chunked",
+        },
+        body: "x",
+      },
+    );
+    const query = new Request(
+      "https://dashboard.example.invalid/api/v1/diagnostics/counters/rebuild?unexpected=true",
+      {
+        method: "POST",
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      },
+    );
+
+    const responses = await Promise.all([
+      handleDiagnosticsRequest(declaredNonempty, admin),
+      handleDiagnosticsRequest(chunked, admin),
+      handleDiagnosticsRequest(query, admin),
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([400, 400, 400]);
+    expect(rebuild).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("denies operator and viewer rebuilds without touching the repository", async () => {
+    for (const role of ["operator", "viewer"] as const) {
+      const load = vi.fn();
+      const rebuild = vi.fn();
+      const response = await handleDiagnosticsRequest(
+        new Request("https://dashboard.example.invalid/api/v1/diagnostics/counters/rebuild", {
+          method: "POST",
+          headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+        }),
+        {
+          ...dependencies(load),
+          accessEnvironment: accessEnvironmentForRole(role),
+          accessVerification: {
+            verifyToken: vi.fn(() => Promise.resolve({ email: `${role}@example.invalid` })),
+          },
+          diagnostics: { load, rebuild },
+        } as never,
+      );
+
+      expect(response.status).toBe(403);
+      expect(rebuild).not.toHaveBeenCalled();
+      expect(load).not.toHaveBeenCalled();
+    }
+  });
+
   it("rebuilds only the authenticated tenant over both day windows without loading diagnostics", async () => {
     const load = vi.fn();
     const rebuild = vi.fn(() =>
@@ -108,6 +257,25 @@ function authenticatedRequest(): Request {
   return new Request("https://dashboard.example.invalid/api/v1/diagnostics", {
     headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
   });
+}
+
+function accessEnvironmentForRole(role: "operator" | "viewer") {
+  return {
+    ...accessEnvironment,
+    DB: {
+      prepare() {
+        const statement = {
+          bind() {
+            return statement;
+          },
+          first() {
+            return Promise.resolve({ role, assignment_count: 1 });
+          },
+        };
+        return statement;
+      },
+    },
+  };
 }
 
 function dependencies(load: ReturnType<typeof vi.fn>): DiagnosticsHandlerDependencies {
