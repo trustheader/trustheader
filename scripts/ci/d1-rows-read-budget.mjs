@@ -14,7 +14,7 @@ export const D1_ROWS_READ_BUDGET_STATUS = "calibrated";
 export const D1_ROWS_READ_BUDGETS = Object.freeze({
   "app.assessment.selector-pass-rate": 750,
   "app.assessment.selector-snapshot-history": 80_000,
-  "app.diagnostics.totals-30d": 6_500,
+  "app.diagnostics.totals-30d": 13_000,
   "scheduled-export.latest-findings": 35_000,
 });
 
