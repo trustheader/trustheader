@@ -7,6 +7,7 @@ import type { ExactValueDnsPublisher } from "../../src/dns/exact-value-publisher
 import {
   applyExactValue,
   type ExactValueDnsOperation,
+  writeMtaStsDiscovery,
   proofHostedSpfFixtureTeardown,
   proofScratchWrite,
   proofTeardown,
@@ -24,6 +25,68 @@ const operation = {
 } satisfies ExactValueDnsOperation;
 
 describe("report-authorization exact-value state machine", () => {
+  it("publishes hosted MTA-STS discovery only beneath the configured reporting zone", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current: readonly string[] = [];
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (!same(current, expected)) return "stale-current";
+        current = [...proposed];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read: async () => current, replace })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+
+    await expect(
+      writeMtaStsDiscovery(
+        environment(database) as never,
+        { tenantId },
+        { domain: "customer.example.invalid", policyId: "0123456789abcdef" },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "verified" });
+    expect(replace).toHaveBeenCalledWith(
+      `_mta-sts.customer.example.invalid.${reportingDomain}`,
+      "TXT",
+      [],
+      ["v=STSv1; id=0123456789abcdef"],
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    sqlite.close();
+  });
+
+  it("removes hosted MTA-STS discovery through the same exact-value state machine", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    let current: readonly string[] = ["v=STSv1; id=0123456789abcdef"];
+    const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+      async (_name, _type, expected, proposed) => {
+        if (!same(current, expected)) return "stale-current";
+        current = [...proposed];
+        return "applied";
+      },
+    );
+    const runtime = {
+      createPublisher: vi.fn(() => ({ read: async () => current, replace })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+
+    await expect(
+      writeMtaStsDiscovery(
+        environment(database) as never,
+        { tenantId },
+        { domain: "customer.example.invalid", policyId: null },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "verified" });
+    expect(replace.mock.calls[0]?.[3]).toEqual([]);
+    sqlite.close();
+  });
+
   it("requires matching primary and secondary recursive read-back before recording success", async () => {
     const sqlite = schema();
     const database = d1(sqlite);

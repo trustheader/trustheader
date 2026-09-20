@@ -1,13 +1,27 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createMtaStsPublicationService,
+  createMtaStsPublicationService as createRawMtaStsPublicationService,
+  type MtaStsPublicationCoordinatorNamespace,
+  type MtaStsPublicationOptions,
   type MtaStsDnsWriter,
   type MtaStsPolicyCandidate,
   type MtaStsPolicyRepository,
   type MtaStsPolicyVersion,
 } from "../../src/mta-sts/publication";
 import type { MtaStsPolicyDocument } from "../../src/shared/types";
+
+function createMtaStsPublicationService(
+  repository: MtaStsPolicyRepository,
+  dnsWriter: MtaStsDnsWriter,
+  options: Omit<MtaStsPublicationOptions, "coordinator"> = {},
+  coordinator: MtaStsPublicationCoordinatorNamespace = new MemoryCoordinatorNamespace(),
+) {
+  return createRawMtaStsPublicationService(repository, dnsWriter, {
+    ...options,
+    coordinator,
+  });
+}
 
 describe("MTA-STS publication", () => {
   it("persists the served body before publishing its TXT id", async () => {
@@ -188,9 +202,94 @@ describe("MTA-STS publication", () => {
     ]);
   });
 
-  it("rejects a second service instance before it can replace a pending body", async () => {
+  it("serializes the opposite cross-instance ordering when the later revision acquires first", async () => {
+    const events: string[] = [];
+    const coordinator = new MemoryCoordinatorNamespace();
+    let releaseLaterDns: (() => void) | undefined;
+    const laterDns = new Promise<void>((resolve) => {
+      releaseLaterDns = resolve;
+    });
+    const repository = memoryRepository(events);
+    const dnsWriter: MtaStsDnsWriter = {
+      publishPolicyId(_domain, policyId) {
+        events.push(`dns:${policyId}`);
+        return policyId === "Version3" ? laterDns : Promise.resolve();
+      },
+      removePolicyId: () => Promise.resolve(),
+    };
+    const firstService = createMtaStsPublicationService(repository, dnsWriter, {}, coordinator);
+    const secondService = createMtaStsPublicationService(repository, dnsWriter, {}, coordinator);
+
+    const later = secondService.publish("tenant-a", policy("Version3"));
+    await flush();
+    const earlier = firstService.publish("tenant-a", policy());
+    await flush();
+
+    expect(events).toEqual(["store:Version3", "dns:Version3"]);
+    releaseLaterDns?.();
+    await expect(later).resolves.toEqual({ status: "published" });
+    await expect(earlier).resolves.toEqual({ status: "published" });
+    expect(events).toEqual([
+      "store:Version3",
+      "dns:Version3",
+      "published:Version3",
+      "store:Version2",
+      "dns:Version2",
+      "published:Version2",
+    ]);
+  });
+
+  it("repairs discovery to the CAS winner when confirmation loses", async () => {
+    const events: string[] = [];
+    const earlier: MtaStsPolicyVersion = {
+      revision: 1,
+      tenantId: "tenant-a",
+      document: policy("Version2"),
+      createdAt: "2026-08-20T00:00:00.000Z",
+      publishedAt: null,
+    };
+    const later: MtaStsPolicyVersion = {
+      revision: 2,
+      tenantId: "tenant-a",
+      document: policy("Version3"),
+      createdAt: "2026-08-20T00:01:00.000Z",
+      publishedAt: "2026-08-20T00:02:00.000Z",
+    };
+    let current: MtaStsPolicyVersion | null = null;
+    let currentReads = 0;
+    const repository: MtaStsPolicyRepository = {
+      writeCandidate(version) {
+        current = { ...version, revision: earlier.revision };
+        return Promise.resolve(true);
+      },
+      findVersion: () => Promise.resolve(current),
+      findCurrent: () => {
+        currentReads += 1;
+        if (currentReads === 2) current = later;
+        return Promise.resolve(current);
+      },
+      markPublished: () => Promise.resolve(false),
+      claimRemoval: () => Promise.resolve(false),
+      deleteCurrent: () => Promise.resolve(false),
+    };
+    const service = createMtaStsPublicationService(repository, {
+      publishPolicyId(_domain, policyId) {
+        events.push(`dns:${policyId}`);
+        return Promise.resolve();
+      },
+      removePolicyId: () => Promise.resolve(),
+    });
+
+    await expect(service.publish("tenant-a", policy("Version2"))).rejects.toThrow(
+      "lost its durable coordination claim",
+    );
+    expect(events).toEqual(["dns:Version2", "dns:Version3"]);
+  });
+
+  it("serializes a delayed earlier DNS write before a later cross-instance publication", async () => {
     const events: string[] = [];
     const repository = durableRepository(events);
+    const coordinator = new MemoryCoordinatorNamespace();
     let releaseDns: (() => void) | undefined;
     const firstDns = new Promise<void>((resolve) => {
       releaseDns = resolve;
@@ -202,18 +301,25 @@ describe("MTA-STS publication", () => {
       },
       removePolicyId: () => Promise.resolve(),
     };
-    const firstService = createMtaStsPublicationService(repository, dnsWriter);
-    const secondService = createMtaStsPublicationService(repository, dnsWriter);
+    const firstService = createMtaStsPublicationService(repository, dnsWriter, {}, coordinator);
+    const secondService = createMtaStsPublicationService(repository, dnsWriter, {}, coordinator);
 
     const first = firstService.publish("tenant-a", policy());
     await flush();
-    await expect(secondService.publish("tenant-a", policy("Version3"))).rejects.toThrow(
-      "already pending",
-    );
+    const second = secondService.publish("tenant-a", policy("Version3"));
+    await flush();
     expect(events).toEqual(["store:Version2", "dns:Version2"]);
     releaseDns?.();
     await expect(first).resolves.toEqual({ status: "published" });
-    expect(events).toEqual(["store:Version2", "dns:Version2", "published:Version2"]);
+    await expect(second).resolves.toEqual({ status: "published" });
+    expect(events).toEqual([
+      "store:Version2",
+      "dns:Version2",
+      "published:Version2",
+      "store:Version3",
+      "dns:Version3",
+      "published:Version3",
+    ]);
   });
 
   it("allows another service to retry only the shared pending projection", async () => {
@@ -230,8 +336,9 @@ describe("MTA-STS publication", () => {
       },
       removePolicyId: () => Promise.resolve(),
     };
-    const firstService = createMtaStsPublicationService(repository, dnsWriter);
-    const secondService = createMtaStsPublicationService(repository, dnsWriter);
+    const coordinator = new MemoryCoordinatorNamespace();
+    const firstService = createMtaStsPublicationService(repository, dnsWriter, {}, coordinator);
+    const secondService = createMtaStsPublicationService(repository, dnsWriter, {}, coordinator);
 
     await expect(firstService.publish("tenant-a", policy())).resolves.toEqual({
       status: "pending",
@@ -699,4 +806,37 @@ function durableRepository(events: string[]): MtaStsPolicyRepository {
       return Promise.resolve(true);
     },
   };
+}
+
+class MemoryCoordinatorNamespace implements MtaStsPublicationCoordinatorNamespace {
+  private readonly locks = new Map<string, { leaseId: string; expiresAt: number }>();
+  private sequence = 0;
+
+  getByName(name: string) {
+    return {
+      acquireDomainLock: async (leaseMs: number) => {
+        const current = this.locks.get(name);
+        const now = Date.now();
+        if (current !== undefined && current.expiresAt > now) {
+          return { acquired: false, leaseId: null, expiresAt: current.expiresAt };
+        }
+        const leaseId = `lease-${String(++this.sequence)}`;
+        const expiresAt = now + leaseMs;
+        this.locks.set(name, { leaseId, expiresAt });
+        return { acquired: true, leaseId, expiresAt };
+      },
+      renewDomainLock: async (leaseId: string, leaseMs: number) => {
+        const current = this.locks.get(name);
+        if (current?.leaseId !== leaseId || current.expiresAt <= Date.now()) return false;
+        current.expiresAt = Date.now() + leaseMs;
+        return true;
+      },
+      releaseDomainLock: async (leaseId: string) => {
+        const current = this.locks.get(name);
+        if (current?.leaseId !== leaseId) return false;
+        this.locks.delete(name);
+        return true;
+      },
+    };
+  }
 }

@@ -375,6 +375,10 @@
           {
             "name": "AUTHENTICATED_API_RATE_LIMITER",
             "class_name": "AuthenticatedApiRateLimiter"
+          },
+          {
+            "name": "MTA_STS_PUBLICATION_COORDINATOR",
+            "class_name": "MtaStsPublicationCoordinator"
           }
         ]
       },
@@ -391,6 +395,10 @@
         {
           "tag": "v1",
           "new_sqlite_classes": ["AuthenticatedApiRateLimiter"]
+        },
+        {
+          "tag": "v2",
+          "new_sqlite_classes": ["MtaStsPublicationCoordinator"]
         }
       ],
       "analytics_engine_datasets": [

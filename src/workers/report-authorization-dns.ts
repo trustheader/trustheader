@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { ulid } from "ulid";
 import { parseWireMessage, type WireMessage } from "../assessment/checks/dnssec/wire";
 import { createAuthorizationPublisher } from "../dns/authorization-publisher";
 import {
@@ -62,6 +63,11 @@ export type ExactValueDnsResult =
 export type ExactValueDnsReadBack =
   | { readonly status: "verified"; readonly values: readonly string[] }
   | { readonly status: "denied" | "unavailable" };
+
+export interface MtaStsDiscoveryWriteInput {
+  readonly domain: string;
+  readonly policyId: string | null;
+}
 
 function unavailableAt(stage?: ExactValueDnsFailureStage): ExactValueDnsResult {
   return stage === undefined ? { status: "unavailable" } : { status: "unavailable", stage };
@@ -185,6 +191,26 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
   }
 
   /**
+   * Tenant-fixed publication seam for hosted MTA-STS discovery. The caller
+   * supplies only the monitored domain and content-addressed policy id; this
+   * Worker derives the target beneath its configured reporting zone and
+   * verifies both recursive resolvers before returning success.
+   */
+  async writeMtaStsDiscovery(input: MtaStsDiscoveryWriteInput): Promise<ExactValueDnsResult> {
+    const operation = createOperationContext();
+    return observeDirectOtlp(
+      {
+        worker: "report_auth_dns",
+        operation: "rpc",
+        correlationId: operation.correlationId,
+        environment: this.env,
+        context: this.ctx,
+      },
+      () => writeMtaStsDiscovery(this.env, this.ctx.props, input),
+    );
+  }
+
+  /**
    * Proof-only DNS mutation. Its caller never supplies an operation ID, zone,
    * tenant, or provider configuration; the generated proof namespace is the
    * durable audit marker for the fixture-only operation.
@@ -252,6 +278,51 @@ export async function applyExactValue(
   runtime: ExactValueDnsRuntime = {},
 ): Promise<ExactValueDnsResult> {
   return applyExactValueInternal(env, props, input, runtime, false);
+}
+
+export async function writeMtaStsDiscovery(
+  env: ReportAuthorizationDnsEnvironment,
+  props: ReportAuthorizationDnsProps,
+  input: unknown,
+  runtime: ExactValueDnsRuntime = {},
+): Promise<ExactValueDnsResult> {
+  const tenantId = props.tenantId?.trim() ?? "";
+  const reportingDomain = normalizeMonitoredDomain(env.REPORTING_DOMAIN ?? "");
+  if (!isMtaStsDiscoveryWriteInput(input) || tenantId === "" || reportingDomain === null) {
+    if (env.DB !== undefined) await appendDenial(env.DB, tenantId, null, "mta-sts-target-denied");
+    return { status: "denied" };
+  }
+  const domain = normalizeMonitoredDomain(input.domain);
+  const target = domain === null ? null : normalizeDnsName(`_mta-sts.${domain}.${reportingDomain}`);
+  if (target === null || !insideZone(target, reportingDomain)) {
+    if (env.DB !== undefined) await appendDenial(env.DB, tenantId, null, "mta-sts-target-denied");
+    return { status: "denied" };
+  }
+  const proposed =
+    input.policyId === null ? [] : ([`v=STSv1; id=${input.policyId}`] satisfies readonly string[]);
+  const observed = await (runtime.readBack ?? readBack)(env, props, {
+    name: target,
+    type: "TXT",
+  });
+  if (observed.status !== "verified") return { status: observed.status };
+  if (sameValues(observed.values, proposed)) return { status: "already-verified" };
+  return applyExactValueInternal(
+    env,
+    props,
+    {
+      operationId: ulid(),
+      tenantId,
+      name: target,
+      type: "TXT",
+      expectedCurrent: observed.values,
+      proposed,
+    },
+    runtime,
+    false,
+    false,
+    false,
+    true,
+  );
 }
 
 export async function proofScratchWrite(
@@ -615,6 +686,7 @@ async function applyExactValueInternal(
   proofOperation: boolean,
   reservationAlreadyHeld = false,
   exposeFailureStage = false,
+  allowRemoval = false,
 ): Promise<ExactValueDnsResult> {
   const unavailable = (stage: ExactValueDnsFailureStage) =>
     exposeFailureStage ? unavailableAt(stage) : unavailableAt();
@@ -625,7 +697,7 @@ async function applyExactValueInternal(
     return unavailable("publication");
   const name = normalizeDnsName(input.name);
   if (
-    !validInput(input, proofOperation) ||
+    !validInput(input, proofOperation, allowRemoval) ||
     input.tenantId !== tenantId ||
     name === null ||
     !insideZone(name, reportingDomain)
@@ -753,7 +825,11 @@ function validatedResolverEndpoints(
   }
 }
 
-function validInput(input: ExactValueDnsOperation, proofOperation = false): boolean {
+function validInput(
+  input: ExactValueDnsOperation,
+  proofOperation = false,
+  allowRemoval = false,
+): boolean {
   return (
     (proofOperation
       ? validProofOperationId(input.operationId)
@@ -762,12 +838,23 @@ function validInput(input: ExactValueDnsOperation, proofOperation = false): bool
     Array.isArray(input.expectedCurrent) &&
     Array.isArray(input.proposed) &&
     input.expectedCurrent.every((value) => typeof value === "string") &&
-    (proofOperation || input.proposed.length > 0) &&
+    (proofOperation || allowRemoval || input.proposed.length > 0) &&
     input.expectedCurrent.length <= 16 &&
     input.proposed.length <= 16 &&
     [...input.expectedCurrent, ...input.proposed].every(
       (value) => typeof value === "string" && value.length > 0 && value.length <= 4096,
     )
+  );
+}
+
+function isMtaStsDiscoveryWriteInput(value: unknown): value is MtaStsDiscoveryWriteInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    Object.keys(candidate).length === 2 &&
+    typeof candidate.domain === "string" &&
+    (candidate.policyId === null ||
+      (typeof candidate.policyId === "string" && /^[a-f0-9]{16}$/u.test(candidate.policyId)))
   );
 }
 function validOperationId(value: string): boolean {

@@ -1,11 +1,152 @@
+import { DurableObject } from "cloudflare:workers";
+
 import type { MtaStsPolicyDocument } from "../shared/types";
 import { policyIdFromBody } from "./initial-preparation";
 import { serializeMtaStsPolicy } from "./serving";
+
+export const MTA_STS_PUBLICATION_LOCK_DEFAULT_LEASE_MS = 60_000;
+export const MTA_STS_PUBLICATION_LOCK_MIN_LEASE_MS = 1_000;
+export const MTA_STS_PUBLICATION_LOCK_MAX_LEASE_MS = 900_000;
+const MTA_STS_PUBLICATION_LOCK_WAIT_MS = 120_000;
+
+export interface MtaStsPublicationLock {
+  readonly acquired: boolean;
+  readonly leaseId: string | null;
+  readonly expiresAt: number;
+}
+
+export interface MtaStsPublicationCoordinatorStub {
+  acquireDomainLock(leaseMs: number): Promise<MtaStsPublicationLock>;
+  renewDomainLock(leaseId: string, leaseMs: number): Promise<boolean>;
+  releaseDomainLock(leaseId: string): Promise<boolean>;
+}
+
+export interface MtaStsPublicationCoordinatorNamespace {
+  getByName(name: string): MtaStsPublicationCoordinatorStub;
+}
+
+type PublicationLockRow = Record<string, SqlStorageValue> & {
+  lease_id: string;
+  expires_at: number;
+};
+
+/**
+ * One named object coordinates all publication transitions for one tenant/domain.
+ * The caller holds its durable lease while doing the external DNS write and the
+ * revision-bound D1 confirmation, so separate Worker instances cannot interleave
+ * those two sides of publication.
+ */
+export class MtaStsPublicationCoordinator extends DurableObject<Cloudflare.AppEnv> {
+  constructor(ctx: DurableObjectState, env: Cloudflare.AppEnv) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS publication_lock (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          lease_id TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        )
+      `);
+    });
+  }
+
+  acquireDomainLock(leaseMs: number): Promise<MtaStsPublicationLock> {
+    const now = Date.now();
+    const current = this.#currentLock();
+    if (current !== null && current.expires_at > now) {
+      return Promise.resolve({
+        acquired: false,
+        leaseId: null,
+        expiresAt: current.expires_at,
+      });
+    }
+    if (current !== null) {
+      this.ctx.storage.sql.exec(
+        "DELETE FROM publication_lock WHERE singleton = 1 AND lease_id = ?",
+        current.lease_id,
+      );
+    }
+    const leaseId = crypto.randomUUID();
+    const expiresAt = now + normalizedLeaseMs(leaseMs);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO publication_lock (singleton, lease_id, expires_at) VALUES (1, ?, ?)",
+      leaseId,
+      expiresAt,
+    );
+    return Promise.resolve({ acquired: true, leaseId, expiresAt });
+  }
+
+  renewDomainLock(leaseId: string, leaseMs: number): Promise<boolean> {
+    const normalizedLeaseId = requiredLeaseId(leaseId);
+    const now = Date.now();
+    const expiresAt = now + normalizedLeaseMs(leaseMs);
+    const result = this.ctx.storage.sql.exec(
+      `UPDATE publication_lock
+       SET expires_at = ?
+       WHERE singleton = 1 AND lease_id = ? AND expires_at > ?`,
+      expiresAt,
+      normalizedLeaseId,
+      now,
+    );
+    return Promise.resolve(result.rowsWritten === 1);
+  }
+
+  releaseDomainLock(leaseId: string): Promise<boolean> {
+    const normalizedLeaseId = requiredLeaseId(leaseId);
+    const result = this.ctx.storage.sql.exec(
+      "DELETE FROM publication_lock WHERE singleton = 1 AND lease_id = ?",
+      normalizedLeaseId,
+    );
+    return Promise.resolve(result.rowsWritten === 1);
+  }
+
+  #currentLock(): PublicationLockRow | null {
+    return (
+      this.ctx.storage.sql
+        .exec<PublicationLockRow>(
+          "SELECT lease_id, expires_at FROM publication_lock WHERE singleton = 1",
+        )
+        .toArray()[0] ?? null
+    );
+  }
+}
 
 export interface MtaStsDnsWriter {
   publishPolicyId(domain: string, policyId: string): Promise<void>;
   /** Resolves successfully when the policy ID is already absent. */
   removePolicyId(domain: string): Promise<void>;
+}
+
+export interface MtaStsDiscoveryPublisher {
+  writeMtaStsDiscovery(input: {
+    readonly domain: string;
+    readonly policyId: string | null;
+  }): Promise<{
+    readonly status:
+      | "verified"
+      | "already-verified"
+      | "denied"
+      | "conflict"
+      | "stale-current"
+      | "unavailable";
+  }>;
+}
+
+export function createHostedMtaStsDnsWriter(publisher: MtaStsDiscoveryPublisher): MtaStsDnsWriter {
+  return {
+    async publishPolicyId(domain, policyId) {
+      const result = await publisher.writeMtaStsDiscovery({ domain, policyId });
+      if (result.status !== "verified" && result.status !== "already-verified") {
+        throw new Error("Hosted MTA-STS discovery publication was not verified.");
+      }
+    },
+    async removePolicyId(domain) {
+      const result = await publisher.writeMtaStsDiscovery({ domain, policyId: null });
+      if (result.status !== "verified" && result.status !== "already-verified") {
+        throw new Error("Hosted MTA-STS discovery removal was not verified.");
+      }
+    },
+  };
 }
 
 export interface MtaStsPolicyCandidate {
@@ -58,6 +199,7 @@ export interface MtaStsPublicationService {
     tenantId: string,
     domain: string,
     policyId: string,
+    expectedRevision?: number,
   ): Promise<{ status: "published" | "pending" }>;
   rollback(
     tenantId: string,
@@ -76,34 +218,43 @@ export interface MtaStsPublicationService {
 }
 
 export interface MtaStsPublicationOptions {
+  /** Required durable cross-instance coordinator for the mounted service. */
+  coordinator: MtaStsPublicationCoordinatorNamespace;
   now?: () => Date;
   /** Retained for source compatibility; policy IDs are content-derived. */
   nextPolicyId?: () => string;
+  /** Maximum time held by one lease before a heartbeat renewal. */
+  lockLeaseMs?: number;
 }
 
 export function createMtaStsPublicationService(
   repository: MtaStsPolicyRepository,
   dnsWriter: MtaStsDnsWriter,
-  options: MtaStsPublicationOptions = {},
+  options: MtaStsPublicationOptions,
 ): MtaStsPublicationService {
   const now = options.now ?? (() => new Date());
-  const locks = new Map<string, Promise<void>>();
+  const lockLeaseMs = normalizedLeaseMs(
+    options.lockLeaseMs ?? MTA_STS_PUBLICATION_LOCK_DEFAULT_LEASE_MS,
+  );
 
   return {
     async publish(tenantId, document) {
-      return withDomainLock(locks, tenantId, document.domain, () =>
+      return withDomainLock(options.coordinator, tenantId, document.domain, lockLeaseMs, () =>
         publishDocument(repository, dnsWriter, tenantId, document, now),
       );
     },
 
-    async retry(tenantId, domain, policyId) {
-      return withDomainLock(locks, tenantId, domain, async () => {
+    async retry(tenantId, domain, policyId, expectedRevision) {
+      return withDomainLock(options.coordinator, tenantId, domain, lockLeaseMs, async () => {
         const version = await repository.findVersion(tenantId, domain, policyId);
         if (version === null) {
           throw new Error("MTA-STS policy version was not found.");
         }
         assertVersionIdentity(version, tenantId, domain);
         assertValidDocument(version.document);
+        if (expectedRevision !== undefined && version.revision !== expectedRevision) {
+          throw new Error("Pending MTA-STS policy revision does not match the request.");
+        }
         const current = await repository.findCurrent(tenantId, domain);
         if (
           current?.document.policyId !== version.document.policyId ||
@@ -119,7 +270,7 @@ export function createMtaStsPublicationService(
     },
 
     async rollback(tenantId, domain, priorPolicyId) {
-      return withDomainLock(locks, tenantId, domain, async () => {
+      return withDomainLock(options.coordinator, tenantId, domain, lockLeaseMs, async () => {
         const prior = await repository.findVersion(tenantId, domain, priorPolicyId);
         if (prior === null) {
           throw new Error("MTA-STS policy version was not found.");
@@ -137,7 +288,7 @@ export function createMtaStsPublicationService(
     },
 
     async beginRemoval(tenantId, domain, maxAge) {
-      return withDomainLock(locks, tenantId, domain, async () => {
+      return withDomainLock(options.coordinator, tenantId, domain, lockLeaseMs, async () => {
         const current = await repository.findCurrent(tenantId, domain);
         if (current !== null) {
           assertVersionIdentity(current, tenantId, domain);
@@ -164,7 +315,7 @@ export function createMtaStsPublicationService(
     },
 
     async finalizeRemoval(tenantId, domain) {
-      return withDomainLock(locks, tenantId, domain, async () => {
+      return withDomainLock(options.coordinator, tenantId, domain, lockLeaseMs, async () => {
         const current = await repository.findCurrent(tenantId, domain);
         if (!matchesVersionIdentity(current, tenantId, domain)) {
           return { status: "not-ready" };
@@ -266,7 +417,29 @@ async function publishPendingVersion(
   ) {
     return { status: "published" };
   }
+  await restoreDiscoveryForCurrent(
+    repository,
+    dnsWriter,
+    version.tenantId,
+    version.document.domain,
+  );
   throw new Error("MTA-STS publication lost its durable coordination claim.");
+}
+
+async function restoreDiscoveryForCurrent(
+  repository: MtaStsPolicyRepository,
+  dnsWriter: MtaStsDnsWriter,
+  tenantId: string,
+  domain: string,
+): Promise<void> {
+  const current = await repository.findCurrent(tenantId, domain);
+  if (current === null) {
+    await dnsWriter.removePolicyId(domain);
+    return;
+  }
+  assertVersionIdentity(current, tenantId, domain);
+  assertValidDocument(current.document);
+  await dnsWriter.publishPolicyId(domain, current.document.policyId);
 }
 
 function policyDocument(policy: Omit<MtaStsPolicyDocument, "body">): MtaStsPolicyDocument {
@@ -352,27 +525,80 @@ function validMxPattern(pattern: string): boolean {
 }
 
 async function withDomainLock<T>(
-  locks: Map<string, Promise<void>>,
+  coordinator: MtaStsPublicationCoordinatorNamespace,
   tenantId: string,
   domain: string,
+  leaseMs: number,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const key = `${tenantId}\u0000${domain}`;
-  const previous = locks.get(key) ?? Promise.resolve();
-  let release: (() => void) | undefined;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  locks.set(key, current);
-  await previous;
-  try {
-    return await operation();
-  } finally {
-    release?.();
-    if (locks.get(key) === current) {
-      locks.delete(key);
-    }
+  const stub = coordinator.getByName(publicationCoordinatorName(tenantId, domain));
+  const lease = await acquireDomainLock(stub, leaseMs);
+  if (!lease.acquired || lease.leaseId === null) {
+    throw new Error("MTA-STS publication coordinator did not grant a lease.");
   }
+  const heartbeatMs = Math.max(MTA_STS_PUBLICATION_LOCK_MIN_LEASE_MS, Math.floor(leaseMs / 3));
+  let renewalFailed = false;
+  const heartbeat = setInterval(() => {
+    void stub
+      .renewDomainLock(lease.leaseId as string, leaseMs)
+      .then((renewed) => {
+        if (!renewed) renewalFailed = true;
+      })
+      .catch(() => {
+        renewalFailed = true;
+      });
+  }, heartbeatMs);
+  try {
+    const result = await operation();
+    if (renewalFailed) {
+      throw new Error("MTA-STS publication coordinator lease renewal failed.");
+    }
+    return result;
+  } finally {
+    clearInterval(heartbeat);
+    await stub.releaseDomainLock(lease.leaseId);
+  }
+}
+
+async function acquireDomainLock(
+  stub: MtaStsPublicationCoordinatorStub,
+  leaseMs: number,
+): Promise<MtaStsPublicationLock> {
+  const deadline = Date.now() + MTA_STS_PUBLICATION_LOCK_WAIT_MS;
+  let delayMs = 5;
+  for (;;) {
+    const lock = await stub.acquireDomainLock(leaseMs);
+    if (lock.acquired && lock.leaseId !== null) return lock;
+    if (Date.now() >= deadline) {
+      throw new Error("MTA-STS publication coordinator lease acquisition timed out.");
+    }
+    const untilExpiry = Math.max(1, lock.expiresAt - Date.now());
+    await delay(Math.min(delayMs, untilExpiry, 250));
+    delayMs = Math.min(delayMs * 2, 250);
+  }
+}
+
+function publicationCoordinatorName(tenantId: string, domain: string): string {
+  return `mta-sts:${tenantId.length}:${tenantId}:${domain.length}:${domain}`;
+}
+
+function normalizedLeaseMs(value: number): number {
+  if (!Number.isSafeInteger(value)) return MTA_STS_PUBLICATION_LOCK_DEFAULT_LEASE_MS;
+  return Math.min(
+    MTA_STS_PUBLICATION_LOCK_MAX_LEASE_MS,
+    Math.max(MTA_STS_PUBLICATION_LOCK_MIN_LEASE_MS, value),
+  );
+}
+
+function requiredLeaseId(value: string): string {
+  if (typeof value !== "string" || value.length < 1 || value.length > 128) {
+    throw new Error("MTA-STS publication lease ID is invalid.");
+  }
+  return value;
+}
+
+async function delay(milliseconds: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function hasElapsed(publishedAt: string, maxAge: number, current: Date): boolean {

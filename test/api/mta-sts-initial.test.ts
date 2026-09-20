@@ -17,6 +17,7 @@ import {
   MtaStsInitialStaleRevisionError,
   MtaStsInitialWrongModeError,
 } from "../../src/mta-sts/initial-preparation";
+import type { MtaStsPublicationService } from "../../src/mta-sts/publication";
 import { attachAccessAuthorization } from "../../src/security/roles";
 
 const accessEnvironment = {
@@ -184,6 +185,67 @@ describe("initial MTA-STS preparation API", () => {
       });
     },
   );
+
+  it("publishes the exact pending revision through the mounted product service", async () => {
+    const pending = preparedView();
+    if (pending.policy === undefined) throw new Error("prepared test policy is missing");
+    const published = {
+      ...pending,
+      discovery: "published" as const,
+      policy: { ...pending.policy, publishedAt: "2026-09-20T09:30:00.000Z" },
+    };
+    const service = preparationService({
+      load: vi
+        .fn<MtaStsInitialPreparationService["load"]>()
+        .mockResolvedValueOnce(pending)
+        .mockResolvedValueOnce(published),
+    });
+    const publication = publicationService();
+
+    const response = await handle(
+      request("PUT", {
+        confirmation: "publish-policy",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 1,
+      }),
+      {
+        ...dependencies("operator"),
+        initialMtaSts: service,
+        mtaStsPublication: publication,
+      },
+    );
+
+    expect(response?.status).toBe(200);
+    expect(publication.retry).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      "0123456789abcdef",
+      1,
+    );
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        state: "prepared",
+        discovery: "published",
+        publication: "published",
+        published: true,
+      },
+    });
+  });
+
+  it("fails closed when the product publication service is not mounted", async () => {
+    const service = preparationService();
+    const response = await handle(
+      request("PUT", {
+        confirmation: "publish-policy",
+        expectedPolicyId: "0123456789abcdef",
+        expectedRevision: 1,
+      }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+
+    expect(response?.status).toBe(503);
+    expect(service.load).not.toHaveBeenCalled();
+  });
 
   it("allows authenticated GET and reports an absent policy without requiring mutation authority", async () => {
     const service = preparationService({
@@ -403,21 +465,7 @@ function preparationService(
     setEnforceMaxAge: MtaStsInitialPreparationService["setEnforceMaxAge"];
   }> = {},
 ): MtaStsInitialPreparationService {
-  const view: MtaStsInitialPolicyView = {
-    state: "prepared",
-    domain: "example.invalid",
-    discovery: "pending",
-    policy: {
-      id: "0123456789abcdef",
-      mode: "testing",
-      mx: ["mx.example.invalid"],
-      maxAge: 86400,
-      body: "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
-      createdAt: "2026-09-14T12:00:00.000Z",
-      publishedAt: null,
-      revision: 1,
-    },
-  };
+  const view = preparedView();
   return {
     load: overrides.load ?? vi.fn(() => Promise.resolve(view)),
     prepare: overrides.prepare ?? vi.fn(() => Promise.resolve({ view, created: true })),
@@ -437,6 +485,34 @@ function preparationService(
       vi.fn(() => Promise.resolve({ view, enforced: true })),
     setEnforceMaxAge:
       overrides.setEnforceMaxAge ?? vi.fn(() => Promise.resolve({ view, changed: true })),
+  };
+}
+
+function preparedView(): MtaStsInitialPolicyView {
+  return {
+    state: "prepared",
+    domain: "example.invalid",
+    discovery: "pending",
+    policy: {
+      id: "0123456789abcdef",
+      mode: "testing",
+      mx: ["mx.example.invalid"],
+      maxAge: 86400,
+      body: "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
+      createdAt: "2026-09-14T12:00:00.000Z",
+      publishedAt: null,
+      revision: 1,
+    },
+  };
+}
+
+function publicationService(): MtaStsPublicationService {
+  return {
+    publish: vi.fn(() => Promise.resolve({ status: "published" as const })),
+    retry: vi.fn(() => Promise.resolve({ status: "published" as const })),
+    rollback: vi.fn(() => Promise.resolve({ status: "published" as const })),
+    beginRemoval: vi.fn(() => Promise.resolve({ status: "published" as const })),
+    finalizeRemoval: vi.fn(() => Promise.resolve({ status: "removed" as const })),
   };
 }
 

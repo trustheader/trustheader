@@ -18,6 +18,7 @@ import {
   MtaStsInitialWrongModeError,
   type MtaStsInitialPreparationService,
 } from "../../mta-sts/initial-preparation";
+import type { MtaStsPublicationService } from "../../mta-sts/publication";
 import { authenticateAccessRequest } from "../../security/access";
 import { accessAuthorizationFromPayload } from "../../security/roles";
 import { DnsResolutionError } from "../../shared/resolver";
@@ -30,6 +31,7 @@ const BODY_LIMIT_BYTES = 512;
 
 export interface MtaStsInitialPreparationApiDependencies {
   readonly initialMtaSts?: MtaStsInitialPreparationService;
+  readonly mtaStsPublication?: MtaStsPublicationService;
 }
 
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -113,6 +115,42 @@ export async function handle(
         body.maxAge,
       );
       return apiSuccess({ ...result.view, changed: result.changed });
+    }
+    if (isPublicationRequest(body)) {
+      const publication = context.mtaStsPublication;
+      if (publication === undefined) {
+        return apiError(503, "configuration-error", "MTA-STS publication is unavailable");
+      }
+      const before = await service.load(context.tenantId, domain);
+      if (
+        before.state !== "prepared" ||
+        before.discovery !== "pending" ||
+        before.policy?.id !== body.expectedPolicyId ||
+        before.policy.revision !== body.expectedRevision
+      ) {
+        throw new MtaStsInitialRefreshConflictError();
+      }
+      const result = await publication.retry(
+        context.tenantId,
+        domain,
+        body.expectedPolicyId,
+        body.expectedRevision,
+      );
+      const after = await service.load(context.tenantId, domain);
+      if (
+        result.status === "published" &&
+        (after.state !== "prepared" ||
+          after.discovery !== "published" ||
+          after.policy?.id !== body.expectedPolicyId ||
+          after.policy.revision !== body.expectedRevision)
+      ) {
+        throw new MtaStsInitialConsistencyError();
+      }
+      return apiSuccess({
+        ...after,
+        publication: result.status,
+        published: result.status === "published",
+      });
     }
     if (isConfirmationRequest(body)) {
       const result = await service.confirmPublished(
@@ -299,6 +337,14 @@ function isConfirmationRequest(value: Record<string, unknown> | null): value is 
   );
 }
 
+function isPublicationRequest(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "publish-policy";
+  readonly expectedPolicyId: string;
+  readonly expectedRevision: number;
+} {
+  return isTransitionRequest(value, "publish-policy");
+}
+
 function isPromotionRequest(value: Record<string, unknown> | null): value is {
   readonly confirmation: "promote-to-enforce";
   readonly expectedPolicyId: string;
@@ -317,9 +363,9 @@ function isRollbackRequest(value: Record<string, unknown> | null): value is {
 
 function isTransitionRequest(
   value: Record<string, unknown> | null,
-  confirmation: "promote-to-enforce" | "revert-to-testing",
+  confirmation: "promote-to-enforce" | "revert-to-testing" | "publish-policy",
 ): value is {
-  readonly confirmation: "promote-to-enforce" | "revert-to-testing";
+  readonly confirmation: "promote-to-enforce" | "revert-to-testing" | "publish-policy";
   readonly expectedPolicyId: string;
   readonly expectedRevision: number;
 } {

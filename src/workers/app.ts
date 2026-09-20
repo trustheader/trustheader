@@ -101,6 +101,12 @@ import {
   createMtaStsInitialPreparationService,
   MtaStsInitialMxUnavailableError,
 } from "../mta-sts/initial-preparation";
+import {
+  createHostedMtaStsDnsWriter,
+  createMtaStsPublicationService,
+  MtaStsPublicationCoordinator as MtaStsPublicationCoordinatorBase,
+  type MtaStsDiscoveryPublisher,
+} from "../mta-sts/publication";
 import { createD1MtaStsPolicyRepository } from "../mta-sts/repository";
 import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability";
 import {
@@ -144,6 +150,7 @@ import { createD1SyntheticTriageControlStore } from "../storage/synthetic-triage
 export { default as ChatProductEntrypoint } from "../integrations/chat/product-entrypoint";
 export type { Finding, ReportType } from "../shared/types";
 export class AuthenticatedApiRateLimiter extends AuthenticatedApiRateLimiterBase {}
+export class MtaStsPublicationCoordinator extends MtaStsPublicationCoordinatorBase {}
 
 /**
  * Fail-closed composition seam for the Wave 25 implementation lane. No route
@@ -295,8 +302,11 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   DNS_RESOLVER_SECONDARY?: string;
   DNS_RESOLVER_FETCH?: typeof fetch;
   ALLOW_INSECURE_LOCAL_RESOLVER?: string;
-  REPORT_AUTH_DNS?: ReportAuthorizationDnsService & Partial<ExactValueDnsRpc>;
+  REPORT_AUTH_DNS?: ReportAuthorizationDnsService &
+    Partial<ExactValueDnsRpc> &
+    Partial<MtaStsDiscoveryPublisher>;
   TENANT_COORDINATOR?: DurableObjectNamespace<TenantCoordinator>;
+  MTA_STS_PUBLICATION_COORDINATOR?: DurableObjectNamespace<MtaStsPublicationCoordinator>;
   ARCHIVE?: ArchiveBucket;
   HOSTED_ASSETS?: R2Bucket;
   CACHE?: UsageCache;
@@ -510,6 +520,16 @@ export async function handleAppRequest(
         return createResolver(resolverEndpoints);
       },
     });
+    const mtaStsPublication =
+      env.MTA_STS_PUBLICATION_COORDINATOR === undefined ||
+      env.REPORT_AUTH_DNS === undefined ||
+      typeof env.REPORT_AUTH_DNS.writeMtaStsDiscovery !== "function"
+        ? undefined
+        : createMtaStsPublicationService(
+            mtaStsRepository,
+            createHostedMtaStsDnsWriter(env.REPORT_AUTH_DNS as MtaStsDiscoveryPublisher),
+            { coordinator: env.MTA_STS_PUBLICATION_COORDINATOR },
+          );
     const response = await routeApiV1Request(request, {
       accessEnvironment,
       accessVerification: verification,
@@ -698,6 +718,7 @@ export async function handleAppRequest(
               createResolver(resolverEndpoints),
           }),
       initialMtaSts,
+      ...(mtaStsPublication === undefined ? {} : { mtaStsPublication }),
       ...(coordinator === undefined ? {} : { coordinator }),
     });
     response.headers.set("x-correlation-id", context.correlationId);
@@ -1060,9 +1081,13 @@ export default {
         handleAppRequest(request, {
           ...env,
           TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+          MTA_STS_PUBLICATION_COORDINATOR:
+            env.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
           AUTHENTICATED_API_RATE_LIMITER:
             env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
+          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as NonNullable<
+            AppEnvironment["REPORT_AUTH_DNS"]
+          >,
         }),
     );
   },
@@ -1080,9 +1105,13 @@ export default {
         handleAppScheduled({
           ...env,
           TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+          MTA_STS_PUBLICATION_COORDINATOR:
+            env.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
           AUTHENTICATED_API_RATE_LIMITER:
             env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as ReportAuthorizationDnsService,
+          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as NonNullable<
+            AppEnvironment["REPORT_AUTH_DNS"]
+          >,
         }),
     );
   },
