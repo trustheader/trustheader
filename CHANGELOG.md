@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.30.4](https://github.com/m7kni/dmarc-reporties/compare/v0.30.3...v0.30.4) (2026-09-20)
+
+
+### Bug Fixes
+
+* **ci:** provision Node for the result aggregate ([ec6b83a](https://github.com/m7kni/dmarc-reporties/commit/ec6b83a7d94ff30d3b4c8f590e8e4b02889d407b))
+* **console:** repair four colour utilities that name no theme token ([367bb83](https://github.com/m7kni/dmarc-reporties/commit/367bb83b0813f77e052ea7c7956ea7cc381b428b))
+* **console:** tone the spam-check error panel as a failure ([fca1659](https://github.com/m7kni/dmarc-reporties/commit/fca1659ced72b90cc043fa8afd49452cd4da7760))
+
+
+### Refactoring
+
+* **console:** route the callout idiom through one builder ([9879533](https://github.com/m7kni/dmarc-reporties/commit/98795332fe93ad4534dd0a1c9d16f99cfd1b0b10))
+
+
+### Documentation
+
+* reconcile Wave 72 deferred lanes ([2853012](https://github.com/m7kni/dmarc-reporties/commit/2853012b5dcea73a8ed15647896dd52ff55f8a40))
+* record MSS-0409 findings and the open browser-evidence gap ([e75df01](https://github.com/m7kni/dmarc-reporties/commit/e75df01560b438020f5afdd0611c1864f74c8c67))
+
+
+### Build & CI
+
+* restore split deployment pipeline ([637dff2](https://github.com/m7kni/dmarc-reporties/commit/637dff26e43428f5fe45f44d4aac2e71156135c3))
+* run actionlint on the self-hosted runner ([34b3d65](https://github.com/m7kni/dmarc-reporties/commit/34b3d6587a5ca8de291ff07f3f29e56cfabad8ea))
+
 ## [0.30.3](https://github.com/m7kni/dmarc-reporties/compare/v0.30.2...v0.30.3) (2026-09-20)
 
 
