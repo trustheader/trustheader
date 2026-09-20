@@ -4,35 +4,16 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
-const workflow = readFileSync(path.join(repositoryRoot, ".github/workflows/deploy.yml"), "utf8");
+const workflow = readFileSync(path.join(repositoryRoot, ".github/workflows/ci.yml"), "utf8");
 const releaseWorkflow = readFileSync(
   path.join(repositoryRoot, ".github/workflows/release.yml"),
   "utf8",
 );
 describe("production deployment workflow", () => {
-  it("waits for successful main CI and checks out its exact head SHA", () => {
-    expect(workflow).toContain("name: Deploy");
-    expect(workflow).toContain("workflows: [CI]");
-    expect(workflow).toContain("types: [completed]");
-    expect(workflow).toContain("github.event.workflow_run.conclusion == 'success'");
-    expect(workflow).toContain("github.event.workflow_run.event == 'push'");
-    expect(workflow).toContain("github.event.workflow_run.head_branch == 'main'");
-    expect(workflow).toContain(
-      "github.event.workflow_run.head_repository.full_name == github.repository",
-    );
-    expect(workflow).toContain("TESTED_SHA: ${{ github.event.workflow_run.head_sha }}");
-    expect(workflow).toContain("ref: ${{ github.event.workflow_run.head_sha }}");
-    expect(workflow).toContain("group: dmarc-reporties-publish");
-    expect(workflow).toContain("cancel-in-progress: false");
-    expect(releaseWorkflow).toContain("workflow_run:");
-    expect(releaseWorkflow).toContain("workflows: [CI]");
-    expect(releaseWorkflow).not.toContain("workflow_call:");
-  });
-
   it("deploys the Container Worker separately, then ordinary versions, then live triggers", () => {
     expect(workflow).toContain("- name: Build and deploy the SMTP probe Container Worker");
     expect(workflow).toContain(
-      'wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env smtp_probe --tag "$TESTED_SHA" --containers-rollout immediate',
+      'wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env smtp_probe --tag "$GITHUB_SHA" --containers-rollout immediate',
     );
     expect(workflow).toContain("npx wrangler versions upload");
     expect(workflow).toContain("npx wrangler versions deploy");
