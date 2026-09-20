@@ -3,6 +3,8 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
+const aggregateJobSource = source.match(/  ci-success:[\s\S]*$/u)?.[0];
+if (!aggregateJobSource) throw new Error("CI aggregate job not found");
 const script = source.match(/<<'JS'\n([\s\S]*?)\n\s+JS\s*$/u)?.[1];
 if (!script) throw new Error("CI aggregate program not found");
 
@@ -55,6 +57,12 @@ describe("CI sensor aggregate", () => {
     );
     expect(source).not.toMatch(
       /uses:\s*rknightion\/\.github\/\.github\/workflows\/(?:zizmor|dependency-review|scorecard|codeql|docker-security)\.yml@/u,
+    );
+  });
+
+  it("installs Node before running the aggregate program", () => {
+    expect(aggregateJobSource).toContain(
+      "uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0",
     );
   });
 });
