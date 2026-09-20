@@ -5,6 +5,7 @@ import SourceDrilldown from "../features/sources/source-drilldown.jsx";
 import { NamedSourceInventory } from "../features/sources/source-inventory.jsx";
 import { platformRemediationForEntity } from "../reference-data/platform-remediation.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 import {
   SourceInventoryRegion,
   updateSourceDecision,
@@ -87,7 +88,7 @@ export function SenderOnboardingQueue({ entries, busy = false, onResolve }) {
         </p>
       </header>
       {entries.length === 0 ? (
-        <div className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+        <div className={calloutClass()} role="status">
           <h3 className="text-sm font-semibold text-ink">No senders have been detected yet</h3>
           <p className="mt-1 text-sm text-ink-soft">
             The queue will appear after aggregate-report evidence arrives.
@@ -294,7 +295,7 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
       )}
       {decisionState.error === null ? null : (
         <p
-          className="border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+          className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}
           role="alert"
         >
           {decisionState.error}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const relayPath = "/api/v1/relay";
 
@@ -128,7 +128,7 @@ export default function RelayPage({ request = defaultFetch }) {
         </ErrorState>
       ) : null}
       {state.status === "ready" && state.credentials.length === 0 ? (
-        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+        <section className={calloutClass()} role="status">
           <h2 className="text-sm font-semibold text-ink">No relay credentials</h2>
           <p className="mt-1 text-sm text-ink-soft">
             An administrator can issue the first credential.
@@ -181,7 +181,10 @@ export default function RelayPage({ request = defaultFetch }) {
           </Button>
         </form>
         {issuedCredential === null ? null : (
-          <section className="border-l-2 border-warn bg-raised px-4 py-3" role="status">
+          <section
+            className={calloutClass({ tone: "warn", surface: "raised", density: "compact" })}
+            role="status"
+          >
             <h3 className="text-sm font-semibold text-ink">New credential</h3>
             <p className="mt-1 font-mono text-xs text-ink break-all">{issuedCredential}</p>
           </section>

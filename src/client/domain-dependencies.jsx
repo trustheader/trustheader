@@ -3,6 +3,7 @@ import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 
 export const statusCopy = {
   healthy: "Healthy",
@@ -173,7 +174,7 @@ function V2LoadingState({ label }) {
 }
 function V2ErrorState({ title, children, action = null }) {
   return (
-    <section className="flex gap-3 border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+    <section className={calloutClass({ tone: "fail", className: "flex gap-3" })} role="alert">
       <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-fail" />
       <div>
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
@@ -185,7 +186,7 @@ function V2ErrorState({ title, children, action = null }) {
 }
 function V2EmptyState({ title, children }) {
   return (
-    <section className="flex gap-3 border-l-2 border-strong bg-surface px-6 py-4" role="status">
+    <section className={calloutClass({ className: "flex gap-3" })} role="status">
       <InfoIcon aria-hidden="true" className="mt-0.5 size-4 text-ink-muted" />
       <div>
         <h2 className="text-sm font-semibold text-ink">{title}</h2>

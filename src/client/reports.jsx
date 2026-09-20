@@ -18,6 +18,7 @@ import {
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import ReportCharts from "./report-charts.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 
 const reportTabs = [
   { id: "reports", label: "Ingested reports" },
@@ -84,7 +85,7 @@ function Explanation({ id = null, summary, className = "", children }) {
 
 function EmptyState({ title, children }) {
   return (
-    <section className="border-l-2 border-border-strong bg-surface px-6 py-4" role="status">
+    <section className={calloutClass()} role="status">
       <h2 className="text-sm font-semibold text-ink">{title}</h2>
       <div className="mt-1 text-sm text-ink-soft">{children}</div>
     </section>
@@ -94,7 +95,7 @@ function EmptyState({ title, children }) {
 function ErrorState({ title, action = null, children }) {
   return (
     <section
-      className="grid grid-cols-[auto_1fr] gap-3 border-l-2 border-fail bg-surface px-6 py-4"
+      className={calloutClass({ tone: "fail", className: "grid grid-cols-[auto_1fr] gap-3" })}
       role="alert"
     >
       <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-fail" />
@@ -277,7 +278,7 @@ export default function ReportsPage({
           </p>
         </Explanation>
         <p
-          className="border-l-2 border-border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
+          className={calloutClass({ className: "text-sm text-ink-soft" })}
           role="note"
           data-report-inclusion-disclosure=""
         >
@@ -467,7 +468,7 @@ export function EvidenceAvailabilityNotice({ availability }) {
   if (availability === "retention-expired") {
     return (
       <p
-        className="border-l-2 border-warn bg-surface px-6 py-4 text-sm text-ink-soft"
+        className={calloutClass({ tone: "warn", className: "text-sm text-ink-soft" })}
         role="status"
       >
         Retention expired for this window
@@ -476,10 +477,7 @@ export function EvidenceAvailabilityNotice({ availability }) {
   }
   if (availability === "never-received") {
     return (
-      <p
-        className="border-l-2 border-border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
-        role="status"
-      >
+      <p className={calloutClass({ className: "text-sm text-ink-soft" })} role="status">
         No reports received for this window
       </p>
     );
@@ -1375,7 +1373,11 @@ export function FailureReportControls({
       </div>
       {purgeStatus === null ? null : (
         <p
-          className="border-l-2 border-border-strong px-4 py-2 text-sm text-ink-soft"
+          className={calloutClass({
+            surface: "none",
+            density: "tight",
+            className: "text-sm text-ink-soft",
+          })}
           role="status"
         >
           {purgeStatus}
@@ -1383,7 +1385,12 @@ export function FailureReportControls({
       )}
       {deletionStatus === null ? null : (
         <p
-          className="border-l-2 border-ok px-4 py-2 text-sm text-ink-soft"
+          className={calloutClass({
+            tone: "ok",
+            surface: "none",
+            density: "tight",
+            className: "text-sm text-ink-soft",
+          })}
           ref={deletionStatusRef}
           role="status"
           tabIndex={-1}
@@ -1392,7 +1399,7 @@ export function FailureReportControls({
         </p>
       )}
       {reports.length === 0 ? (
-        <div className="border-l-2 border-border-strong px-6 py-4" role="status">
+        <div className={calloutClass({ surface: "none" })} role="status">
           <h3 className="text-sm font-semibold text-ink">No failure reports received</h3>
           <p className="mt-1 text-sm text-ink-soft">
             Most major providers do not send DMARC failure reports. An empty list is normal and does
@@ -1527,7 +1534,14 @@ export function FailureReportControls({
           </div>
         </div>
       ) : (
-        <div className="grid gap-3 border-l-2 border-fail px-4 py-3">
+        <div
+          className={calloutClass({
+            tone: "fail",
+            surface: "none",
+            density: "compact",
+            className: "grid gap-3",
+          })}
+        >
           <p className="text-sm text-ink-soft">{FAILURE_REPORT_DOMAIN_PURGE_NOTICE}</p>
           <Button
             intent="danger"
@@ -1628,7 +1642,14 @@ export function FailureReportDetailView({
           </div>
         </div>
       ) : (
-        <div className="grid gap-3 border-l-2 border-fail px-4 py-3">
+        <div
+          className={calloutClass({
+            tone: "fail",
+            surface: "none",
+            density: "compact",
+            className: "grid gap-3",
+          })}
+        >
           <p className="text-sm text-ink-soft">{FAILURE_REPORT_DELETION_NOTICE}</p>
           <Button intent="danger" onClick={onRequestDelete}>
             Delete failure report

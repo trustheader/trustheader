@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
 export function managedRecordsPath(domain) {
@@ -114,7 +115,7 @@ export default function DomainManagedRecordsPage({ domain }) {
       {state.status !== "ready" ? (
         <SurfaceState state={state} />
       ) : data === null || data.policyDomain !== domain ? (
-        <section className="border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+        <section className={calloutClass({ tone: "fail" })} role="alert">
           <h3 className="text-sm font-semibold">Managed record history could not be read</h3>
           <p className="mt-1 text-sm text-ink-soft">
             The tenant-scoped drift response was invalid.
@@ -132,7 +133,7 @@ export default function DomainManagedRecordsPage({ domain }) {
         />
       )}
       {restoreError === null ? null : (
-        <section className="border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+        <section className={calloutClass({ tone: "fail" })} role="alert">
           <h3 className="text-sm font-semibold">The verified value was not restored</h3>
           <p className="mt-1 text-sm text-ink-soft">{restoreError}</p>
         </section>
@@ -152,7 +153,7 @@ export function ManagedRecordDrift({
 }) {
   if (records.length === 0) {
     return (
-      <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <h3 className="text-sm font-semibold">No record drift found</h3>
         <p className="mt-1 text-sm text-ink-soft">
           The two latest DNS snapshots for {domain} do not contain changed records.

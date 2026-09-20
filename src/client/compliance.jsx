@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 
 const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 const controlClass =
@@ -151,16 +152,13 @@ export default function CompliancePage({ request = defaultFetch }) {
         </button>
       </form>
       {state.loading ? (
-        <p
-          className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
-          role="status"
-        >
+        <p className={calloutClass({ className: "text-sm text-ink-soft" })} role="status">
           Building compliance evidence…
         </p>
       ) : null}
       {state.error ? (
         <p
-          className="border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+          className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}
           role="alert"
         >
           {state.error}

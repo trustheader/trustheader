@@ -1,8 +1,10 @@
+import { calloutClass } from "./shell-primitives.jsx";
+
 export default function NotFoundPage() {
   return (
     <section
       aria-labelledby="not-found-heading"
-      className="grid max-w-xl gap-4 border-l-2 border-border-strong bg-surface px-6 py-5"
+      className={calloutClass({ density: "none", className: "grid max-w-xl gap-4 px-6 py-5" })}
       data-screen="not-found"
       data-v2-states="not-found"
     >

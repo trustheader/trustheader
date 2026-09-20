@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const SPF_VIEW_STATES = Object.freeze(["pending", "active", "failed", "stale", "rollback"]);
 const LOOKUP_LIMIT = 10;
@@ -142,7 +142,7 @@ function HostedSpfErrorState({ message, onRetry }) {
 function UnconfiguredHostedSpf({ domain }) {
   return (
     <section
-      className="flex gap-3 border-l-2 border-strong bg-surface px-6 py-4"
+      className={calloutClass({ className: "flex gap-3" })}
       data-hosted-spf-status="absent"
       role="status"
     >
@@ -174,7 +174,7 @@ function ConfiguredHostedSpf({ data, domain }) {
       data-lookup-budget={budgetAttribute}
       data-v2-hosted-spf="configured"
     >
-      <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <h2 className="text-sm font-semibold text-ink">{statusHeading}</h2>
         <p className="mt-1 text-sm text-ink-soft">{hostedSpfStatusDescription(status, domain)}</p>
         {data.failureDetail || data.failureCode ? (

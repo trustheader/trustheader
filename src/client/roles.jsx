@@ -3,7 +3,13 @@ import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import {
+  Button,
+  calloutClass,
+  ErrorState,
+  FieldError,
+  RouteLoadingState,
+} from "./shell-primitives.jsx";
 
 export async function loadRoles(request = defaultFetch) {
   const response = await request("/api/v1/roles", { headers: { accept: "application/json" } });
@@ -185,7 +191,7 @@ export function RolesView({
       {roles.authorizationBootstrapOpen ? (
         <section
           aria-label="Authorization bootstrap warning"
-          className="border-l-2 border-warn bg-surface px-6 py-4"
+          className={calloutClass({ tone: "warn" })}
           role="alert"
         >
           <h2 className="text-sm font-semibold text-ink">Authorization is bootstrap-open</h2>
@@ -232,7 +238,7 @@ export function RolesView({
           </p>
         </header>
         {roles.assignments.length === 0 ? (
-          <p className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft">
+          <p className={calloutClass({ className: "text-sm text-ink-soft" })}>
             No stored role assignments.
           </p>
         ) : (
@@ -339,11 +345,7 @@ export function RolesView({
           ) : null}
         </div>
       </form>
-      {error !== "" ? (
-        <p className="border-l-2 border-fail px-3 text-sm text-fail" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error !== "" ? <FieldError className="text-sm">{error}</FieldError> : null}
     </section>
   );
 }

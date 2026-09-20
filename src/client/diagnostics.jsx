@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const alertSeverities = new Set(["warn", "critical", "info"]);
 const deliveryStates = new Set(["pending", "delivered", "digested", "failed"]);
@@ -112,7 +112,7 @@ export function DiagnosticsView({ diagnostics }) {
       </header>
 
       {diagnostics.authorizationBootstrapOpen ? (
-        <section className="border-l-2 border-warn bg-surface px-6 py-4" role="alert">
+        <section className={calloutClass({ tone: "warn" })} role="alert">
           <h2 className="text-sm font-semibold text-ink">Authorization bootstrap warning</h2>
           <p className="mt-1 text-sm text-ink-soft">
             Every verified Access identity currently has administrator access. Configure the
@@ -172,7 +172,7 @@ export function DiagnosticsView({ diagnostics }) {
         </p>
       </header>
       {diagnostics.pipelineAlertHistory.length === 0 ? (
-        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+        <section className={calloutClass()} role="status">
           <h3 className="text-sm font-semibold text-ink">No recent pipeline alert deliveries</h3>
           <p className="mt-1 text-sm text-ink-soft">
             No ingest-pipeline alert deliveries were recorded in this window.
@@ -429,7 +429,7 @@ function ThroughputState({ state }) {
 
 function EmptyState({ title, children }) {
   return (
-    <section className="mt-4 border-l-2 border-strong bg-surface px-6 py-4" role="status">
+    <section className={calloutClass({ className: "mt-4" })} role="status">
       <h3 className="text-sm font-semibold text-ink">{title}</h3>
       <div className="mt-1 text-sm text-ink-soft">{children}</div>
     </section>

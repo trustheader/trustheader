@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import AssessmentSurface from "../features/assessments/assessment-surface.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { calloutClass } from "./shell-primitives.jsx";
 import {
   isDomainList,
   parameter,
@@ -123,7 +124,7 @@ export function DomainScopeSelector({
   }
   if (state.data.domains.length === 0) {
     return (
-      <section className="border-l-2 border-border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <h2 className="text-sm font-semibold text-ink">No monitored domains yet</h2>
         <p className="mt-1 text-sm text-ink-soft">
           Add a monitored domain before viewing {surface.toLowerCase()}.

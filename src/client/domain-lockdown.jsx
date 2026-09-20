@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 
 const verificationCopy = {
   locked: "Locked down",
@@ -88,7 +89,7 @@ export default function DomainLockdownPage({ domain, request = defaultFetch }) {
       {state.status === "loading" ? (
         <Skeleton className="h-24 w-full" aria-label="Loading non-sending lockdown" role="status" />
       ) : state.status === "error" ? (
-        <section className="border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+        <section className={calloutClass({ tone: "fail" })} role="alert">
           <h2 className="text-sm font-semibold">The lockdown guide could not load</h2>
           <p className="mt-1 text-sm text-ink-soft">{state.detail}</p>
         </section>
@@ -103,7 +104,7 @@ export function LockdownGuide({ guide, busy, onVerify }) {
   if (!guide.eligible) {
     return (
       <>
-        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+        <section className={calloutClass()} role="status">
           <h2 className="text-sm font-semibold">This domain is not marked non-sending</h2>
           <p className="mt-1 text-sm text-ink-soft">
             Mark the domain intentionally non-sending only after confirming that no legitimate mail

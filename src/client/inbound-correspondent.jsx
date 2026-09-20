@@ -8,7 +8,7 @@ import {
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export function inboundCorrespondentPath(domain) {
   return `/api/v1/inbound/correspondents/${encodeURIComponent(domain)}`;
@@ -203,7 +203,10 @@ function VerdictMix({ verdictMix }) {
 
 function WrittenEmptyState() {
   return (
-    <div className="mt-3 border-l-2 border-strong py-2 pl-4" role="status">
+    <div
+      className={calloutClass({ surface: "none", density: "none", className: "mt-3 py-2 pl-4" })}
+      role="status"
+    >
       <h3 className="text-sm font-semibold text-ink">No retained header evidence</h3>
       <p className="mt-1 text-sm text-ink-soft">
         This screen does not recover a message body or subject.

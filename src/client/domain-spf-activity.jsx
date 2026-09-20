@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { calloutClass } from "./shell-primitives.jsx";
 
 const evidenceCopy = {
   observed: "Observed traffic",
@@ -21,7 +22,7 @@ export function SpfActivityResults({ activity }) {
           Mechanism activity
         </h2>
         {activity.terms.length === 0 ? (
-          <div className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+          <div className={calloutClass()} role="status">
             <p className="text-sm font-semibold">
               No attributable SPF mechanisms are available for the current record.
             </p>
@@ -88,10 +89,7 @@ export function SpfActivityResults({ activity }) {
           </div>
         )}
       </section>
-      <aside
-        className="border-l-2 border-strong bg-surface px-6 py-4"
-        aria-labelledby="spf-activity-caveats-heading"
-      >
+      <aside className={calloutClass()} aria-labelledby="spf-activity-caveats-heading">
         <h2 className="text-sm font-semibold" id="spf-activity-caveats-heading">
           Before changing SPF
         </h2>

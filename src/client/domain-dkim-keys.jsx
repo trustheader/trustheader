@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 
 const ageGuidanceCopy = {
   current: "Observed for less than 180 days.",
@@ -21,7 +22,7 @@ export function dkimKeysHref(domain) {
 export function DkimKeyObservationList({ domain, keys }) {
   if (keys.length === 0)
     return (
-      <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <h2 className="text-sm font-semibold">No DKIM key observations yet</h2>
         <p className="mt-1 text-sm text-ink-soft">
           Run and retain a DNS snapshot after the selector has been discovered. This screen does not
@@ -156,16 +157,13 @@ export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
         </p>
       </header>
       {state.status === "loading" ? (
-        <p
-          className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
-          aria-live="polite"
-        >
+        <p className={calloutClass({ className: "text-sm text-ink-soft" })} aria-live="polite">
           Loading DKIM key history…
         </p>
       ) : null}
       {state.status === "error" ? (
         <p
-          className="border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+          className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}
           role="alert"
         >
           {state.message}

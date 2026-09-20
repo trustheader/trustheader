@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 function Button({ intent = "primary", as = undefined, href = undefined, children, ...props }) {
   const variant = intent === "primary" ? "default" : intent;
@@ -33,7 +33,7 @@ function Surface({ as: Tag = "section", className = "", children, ...props }) {
 }
 function EmptySurface({ title, action = null, children }) {
   return (
-    <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+    <section className={calloutClass()} role="status">
       <h2 className="text-sm font-semibold text-ink">{title}</h2>
       <div className="mt-1 text-sm text-ink-soft">{children}</div>
       {action === null ? null : <div className="mt-3">{action}</div>}
@@ -403,7 +403,11 @@ function RolloutAssessmentSection({ assessment, id }) {
           )}
           {assessment.nextAction === null ? null : (
             <div
-              className="border-l-2 border-strong bg-canvas px-4 py-3 text-sm text-ink-soft"
+              className={calloutClass({
+                surface: "canvas",
+                density: "compact",
+                className: "text-sm text-ink-soft",
+              })}
               role="note"
             >
               <p>
@@ -459,7 +463,11 @@ function SenderRemediation({ remediation }) {
 
       {remediation.progress === "dismissed-illegitimate" ? (
         <p
-          className="border-l-2 border-strong bg-canvas px-4 py-3 text-sm text-ink-soft"
+          className={calloutClass({
+            surface: "canvas",
+            density: "compact",
+            className: "text-sm text-ink-soft",
+          })}
           role="note"
         >
           This sender is recorded as unauthorized through the existing source decision. It is
@@ -469,7 +477,11 @@ function SenderRemediation({ remediation }) {
         <div className="grid min-w-0 gap-3">
           {remediation.exactRecords.map((record) => (
             <div
-              className="border-l-2 border-strong bg-canvas px-4 py-3 text-sm text-ink-soft"
+              className={calloutClass({
+                surface: "canvas",
+                density: "compact",
+                className: "text-sm text-ink-soft",
+              })}
               key={`${record.kind}:${record.recordName}:${record.value}`}
             >
               <p>{record.instruction}</p>
@@ -484,7 +496,11 @@ function SenderRemediation({ remediation }) {
         </div>
       ) : (
         <p
-          className="border-l-2 border-strong bg-canvas px-4 py-3 text-sm text-ink-soft"
+          className={calloutClass({
+            surface: "canvas",
+            density: "compact",
+            className: "text-sm text-ink-soft",
+          })}
           role="note"
         >
           Exact SPF or DKIM record unavailable. Obtain the value from the sender owner; TrustHeader

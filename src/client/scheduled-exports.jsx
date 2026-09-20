@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 function Button({ intent = "primary", as = undefined, href = undefined, children, ...props }) {
   const variant = intent === "primary" ? "default" : intent;
@@ -41,7 +41,7 @@ function Surface({ as: Tag = "section", className = "", children, ...props }) {
 }
 function EmptySurface({ title, children }) {
   return (
-    <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+    <section className={calloutClass()} role="status">
       <h2 className="text-sm font-semibold text-ink">{title}</h2>
       <div className="mt-1 text-sm text-ink-soft">{children}</div>
     </section>

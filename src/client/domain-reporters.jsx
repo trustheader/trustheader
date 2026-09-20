@@ -2,7 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, ErrorState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState } from "./shell-primitives.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
 export function reporterCoveragePath(domain) {
@@ -96,7 +96,7 @@ export function ReporterCoverage({ data, domain, onRetry = undefined }) {
     );
   if (data.receiptEvidence === "no-receipts")
     return (
-      <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <div className="flex gap-2">
           <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-muted" />
           <div>

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export function domainTlsPolicyHref(domain) {
   return `/api/v1/tls-policy-effectiveness?policyDomain=${encodeURIComponent(domain)}`;
@@ -107,7 +107,7 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
   }
   if (data.evidenceAvailability === "no-reports") {
     return (
-      <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <div className="flex items-start gap-2">
           <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-muted" />
           <div>

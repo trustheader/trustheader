@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { FieldError } from "./shell-primitives.jsx";
 
 export const BULK_EXPORT_RESOURCES = ["reports", "sources", "findings"];
 export const BULK_EXPORT_FORMATS = ["csv", "json"];
@@ -328,11 +329,7 @@ export default function BulkExportPage({ request = defaultFetch, environment = g
 
       <BulkExportGuidance />
 
-      {state.error ? (
-        <p role="alert" className="border-l-2 border-fail px-3 text-fail">
-          {state.error}
-        </p>
-      ) : null}
+      {state.error ? <FieldError>{state.error}</FieldError> : null}
 
       <section
         aria-labelledby="bulk-export-form-title"

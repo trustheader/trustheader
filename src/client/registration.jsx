@@ -2,7 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export async function loadRegistrations(request = defaultFetch) {
   const response = await request("/api/v1/registration");
@@ -107,7 +107,7 @@ export default function RegistrationPage({ request = defaultFetch }) {
 export function RegistrationView({ registrations }) {
   if (registrations.length === 0) {
     return (
-      <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <h2 className="text-sm font-semibold text-ink">No registration data is available</h2>
         <p className="mt-1 text-sm text-ink-soft">
           Registration observations appear after a monitored domain has been checked.

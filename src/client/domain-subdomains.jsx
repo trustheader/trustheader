@@ -2,6 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
 const provenanceLabels = {
@@ -65,7 +66,7 @@ export default function DomainSubdomainsPage({ domain }) {
 export function SubdomainInventory({ data, domain, onRetry = undefined }) {
   if (data === null || data.policyDomain !== domain)
     return (
-      <section className="border-l-2 border-warn bg-surface px-6 py-4" role="alert">
+      <section className={calloutClass({ tone: "warn" })} role="alert">
         <h2 className="text-base font-semibold">Subdomain inventory could not be read</h2>
         <p className="mt-1 text-sm text-ink-soft">The subdomain evidence response was invalid.</p>
         {typeof onRetry === "function" ? (
@@ -99,7 +100,7 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
       </section>
       {data.inventoryTruncated ? (
         <p
-          className="flex gap-2 border-l-2 border-warn bg-surface px-6 py-4 text-sm text-ink-soft"
+          className={calloutClass({ tone: "warn", className: "flex gap-2 text-sm text-ink-soft" })}
           role="status"
         >
           <WarningIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
@@ -108,7 +109,7 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
         </p>
       ) : null}
       {data.inventory.length === 0 ? (
-        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+        <section className={calloutClass()} role="status">
           <h2 className="text-sm font-semibold">No subdomains observed</h2>
           <p className="mt-1 text-sm text-ink-soft">
             No report or persisted certificate evidence currently identifies a subdomain.

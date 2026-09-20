@@ -8,7 +8,7 @@ import {
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export const inboundSignalsPath = "/api/v1/inbound/signals";
 
@@ -88,7 +88,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
         <InboundExtractionLossDisclosure extractionLoss={state.extractionLoss} />
       ) : null}
       {state.status === "ready" && state.signals.length === 0 ? (
-        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+        <section className={calloutClass()} role="status">
           <h2 className="text-sm font-semibold text-ink">No inbound signals</h2>
           <p className="mt-1 text-sm text-ink-soft">
             No signal has been derived from retained evidence.

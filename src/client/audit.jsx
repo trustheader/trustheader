@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const DEFAULT_FILTERS = Object.freeze({
   actor: "",
@@ -321,7 +321,7 @@ export function AuditLogView({
 }) {
   if (events.length === 0 && !hasMore) {
     return (
-      <section className="border-l-2 border-border-strong bg-surface px-6 py-4" role="status">
+      <section className={calloutClass()} role="status">
         <h2 className="text-sm font-semibold text-ink">No audit events match these filters</h2>
         <div className="mt-1 text-sm text-ink-soft">
           Try changing the filters to see other authenticated mutations.

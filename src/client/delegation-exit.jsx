@@ -3,6 +3,7 @@ import { CopyIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
 import { useId, useState } from "react";
 
 import { Timestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 
 const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 
@@ -201,7 +202,7 @@ export function DelegationExitPage({ bundle = null, onDownload = downloadDelegat
         data-screen="delegation-exit"
         data-v2-detail="delegation-exit"
       >
-        <section className="border-l-2 border-fail bg-surface px-6 py-4" role="alert">
+        <section className={calloutClass({ tone: "fail" })} role="alert">
           <h1 className="text-sm font-semibold">Exit bundle is unavailable</h1>
           <p className="mt-1 text-sm text-ink-soft">
             The complete portability export could not be loaded. No partial or synthetic export is
@@ -458,7 +459,7 @@ export function DelegationExitPage({ bundle = null, onDownload = downloadDelegat
           </p>
         </div>
         {bundle.retainedData.changeHistory.length === 0 ? (
-          <p className="border-l-2 border-strong bg-surface px-6 py-4 text-sm" role="status">
+          <p className={calloutClass({ className: "text-sm" })} role="status">
             No changes are recorded for this export.
           </p>
         ) : (

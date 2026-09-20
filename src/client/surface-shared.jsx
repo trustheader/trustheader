@@ -2,6 +2,7 @@ import { Button, Skeleton } from "@m7kni/ui";
 import { useEffect, useId, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { calloutClass } from "./shell-primitives.jsx";
 
 export function useSurface(path) {
   const [retryToken, setRetryToken] = useState(0);
@@ -56,7 +57,10 @@ export function SurfaceState({ state }) {
 export function SurfaceError({ detail, onRetry = undefined }) {
   return (
     <section
-      className="grid min-w-0 gap-2 border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+      className={calloutClass({
+        tone: "fail",
+        className: "grid min-w-0 gap-2 text-sm text-ink-soft",
+      })}
       role="alert"
     >
       <h2 className="text-md font-semibold text-ink">This view could not be loaded</h2>

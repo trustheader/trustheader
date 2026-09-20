@@ -3,6 +3,7 @@ import { ShieldCheckIcon, WarningIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { calloutClass } from "./shell-primitives.jsx";
 
 export async function submitSpamCheck(file, request = defaultFetch) {
   if (!(file instanceof Blob) || file.size === 0) {
@@ -179,7 +180,7 @@ export default function SpamCheckPage({ request = defaultFetch }) {
       {state.status === "error" ? (
         <section
           aria-label="Spam check error"
-          className="grid grid-cols-[auto_1fr] gap-3 border-l-2 border-border-strong bg-surface px-6 py-4"
+          className={calloutClass({ className: "grid grid-cols-[auto_1fr] gap-3" })}
           role="alert"
         >
           <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-ink-muted" />
@@ -261,7 +262,7 @@ export function SpamCheckResult({ result }) {
       </section>
       <section
         aria-label="Recommended next step"
-        className="border-l-2 border-border-strong bg-surface px-6 py-4"
+        className={calloutClass()}
         data-v2-remediation="spam-check"
       >
         <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">

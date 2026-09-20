@@ -2,7 +2,7 @@ import { Button } from "@m7kni/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher";
-import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { ErrorState, FieldError, RouteLoadingState } from "./shell-primitives.jsx";
 import { useSurface } from "./surface-shared.jsx";
 
 const pendingChangesPath = "/api/v1/pending-changes";
@@ -47,11 +47,7 @@ export default function PendingChangesPage() {
           without action.
         </p>
       </header>
-      {decisionError === null ? null : (
-        <p role="alert" className="border-l-2 border-fail px-3 text-fail">
-          {decisionError}
-        </p>
-      )}
+      {decisionError === null ? null : <FieldError>{decisionError}</FieldError>}
       {state.status === "loading" ? <RouteLoadingState label="Loading pending changes" /> : null}
       {state.status === "error" ? (
         <ErrorState

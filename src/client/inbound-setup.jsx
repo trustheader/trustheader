@@ -8,7 +8,7 @@ import {
   InboundExtractionLossDisclosure,
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
 
@@ -148,7 +148,7 @@ export function PrivacyBoundary() {
   return (
     <section
       aria-label="Inbound privacy boundary"
-      className="border-l-2 border-warn bg-surface px-6 py-4"
+      className={calloutClass({ tone: "warn" })}
       data-inbound-privacy="body-discard"
     >
       <h2 className="text-sm font-semibold text-ink">Metadata only. Bodies are discarded.</h2>

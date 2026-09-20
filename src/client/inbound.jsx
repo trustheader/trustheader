@@ -8,7 +8,7 @@ import {
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export const inboundCorrespondentsPath = "/api/v1/inbound/correspondents";
 
@@ -233,7 +233,7 @@ export function VerdictMix({ verdictMix }) {
 
 export function WrittenEmptyState({ title, detail }) {
   return (
-    <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+    <section className={calloutClass()} role="status">
       <h2 className="text-sm font-semibold text-ink">{title}</h2>
       <p className="mt-1 text-sm text-ink-soft">{detail}</p>
     </section>

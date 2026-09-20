@@ -1,5 +1,6 @@
 import { INBOUND_EXTRACTION_REJECTION_REASONS } from "../shared/inbound-extraction-reasons";
 import { formatOperatorTimestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
 
 /** @type {ReadonlySet<string>} */
 const inboundExtractionReasons = new Set(INBOUND_EXTRACTION_REJECTION_REASONS);
@@ -8,7 +9,7 @@ export function InboundCoverageDisclosure() {
   return (
     <section
       aria-label="Inbound evidence coverage"
-      className="border-l-2 border-warn bg-surface px-6 py-4"
+      className={calloutClass({ tone: "warn" })}
       data-inbound-coverage="carried-sealed-chain-survival"
     >
       <h2 className="text-sm font-semibold text-ink">
@@ -63,7 +64,7 @@ export function InboundExtractionLossDisclosure({ extractionLoss }) {
     return (
       <section
         aria-label="Inbound extraction-loss observation"
-        className="border-l-2 border-warn bg-surface px-6 py-4"
+        className={calloutClass({ tone: "warn" })}
         data-inbound-extraction-loss="unavailable"
       >
         <h2 className="text-sm font-semibold text-ink">Extraction-loss observation unavailable</h2>
@@ -77,7 +78,7 @@ export function InboundExtractionLossDisclosure({ extractionLoss }) {
   return (
     <section
       aria-label="Inbound extraction-loss observation"
-      className="border-l-2 border-warn bg-surface px-6 py-4"
+      className={calloutClass({ tone: "warn" })}
       data-inbound-extraction-loss="partial"
       data-inbound-extraction-recorded-count={observation.recordedRejections}
     >

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { Button } from "./shell-primitives.jsx";
+import { Button, calloutClass } from "./shell-primitives.jsx";
 
 const groupDefinitions = Object.freeze([
   ["domains", "Monitored domains"],
@@ -90,26 +90,20 @@ export function SearchView({ query = "", state = { status: "ready" }, result = n
         <Button type="submit">Search</Button>
       </form>
       {state.status === "loading" ? (
-        <p
-          className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
-          role="status"
-        >
+        <p className={calloutClass({ className: "text-sm text-ink-soft" })} role="status">
           Searching…
         </p>
       ) : null}
       {state.status === "error" ? (
         <p
-          className="border-l-2 border-fail bg-surface px-6 py-4 text-sm text-ink-soft"
+          className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}
           role="alert"
         >
           {state.message}
         </p>
       ) : null}
       {result?.totalResults === 0 ? (
-        <section
-          aria-label="No search results"
-          className="border-l-2 border-strong bg-surface px-6 py-4"
-        >
+        <section aria-label="No search results" className={calloutClass()}>
           <h2 className="text-sm font-semibold text-ink">No results for “{result.query}”</h2>
           <p className="mt-1 text-sm text-ink-soft">
             Searched monitored domains, source addresses, DKIM selectors, reporters, and report IDs.
@@ -128,7 +122,7 @@ export function SearchView({ query = "", state = { status: "ready" }, result = n
           {result.truncated ? (
             <p
               aria-live="polite"
-              className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
+              className={calloutClass({ className: "text-sm text-ink-soft" })}
               role="status"
             >
               Results are limited. Refine the search to see a narrower set.
