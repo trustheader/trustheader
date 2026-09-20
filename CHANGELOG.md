@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.30.2](https://github.com/m7kni/dmarc-reporties/compare/v0.30.1...v0.30.2) (2026-09-20)
+
+
+### Bug Fixes
+
+* serialize MTA-STS publication ([8c512b3](https://github.com/m7kni/dmarc-reporties/commit/8c512b34eae3950f22fc553e9f8d7c6e1eccad8c))
+
+
+### Documentation
+
+* park Wave 72 blocked lanes ([59acb2c](https://github.com/m7kni/dmarc-reporties/commit/59acb2c66960a8350ae910a4b74ebc32603808b7))
+* point MSS-0409 at the console-design-refresh branch ([54355a3](https://github.com/m7kni/dmarc-reporties/commit/54355a36710b4606573e0978c005976ec0481993))
+* reconcile Wave 72 external evidence ([5485fd8](https://github.com/m7kni/dmarc-reporties/commit/5485fd878a24c1998b5bcafd7514181bae075f91))
+
+
+### Build & CI
+
+* split deployment from repository gate ([baeec3f](https://github.com/m7kni/dmarc-reporties/commit/baeec3f6843a62e5f0965973034f9344a11a5a8e))
+
+
+### Miscellaneous
+
+* refresh identifier baseline ([06c30e5](https://github.com/m7kni/dmarc-reporties/commit/06c30e5d714f0e426b2261067162c6ef0b2fcd06))
+
+
+### Reverts
+
+* restore release pipeline for MSS-0401 ([f355086](https://github.com/m7kni/dmarc-reporties/commit/f355086b0f7ebfff18149b80418b4190e2618845))
+
 ## [0.30.1](https://github.com/m7kni/dmarc-reporties/compare/v0.30.0...v0.30.1) (2026-09-20)
 
 
