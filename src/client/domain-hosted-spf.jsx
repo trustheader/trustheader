@@ -278,7 +278,7 @@ function LookupBudget({ band, data, lookupAfter }) {
             </p>
           ) : null}
           {band === "fail" ? (
-            <p className="text-sm text-danger">
+            <p className="text-sm text-fail">
               Failure band: The SPF lookup ceiling has been reached.
             </p>
           ) : null}

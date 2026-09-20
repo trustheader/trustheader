@@ -272,9 +272,7 @@ export function ReceiptVerification({ verification }) {
       className="border-y border-border bg-surface px-6 py-4"
     >
       <h2 className="text-sm font-semibold text-ink">Receipt verification</h2>
-      <p
-        className={`mt-2 font-mono text-xs font-semibold ${observed ? "text-success" : "text-warn"}`}
-      >
+      <p className={`mt-2 font-mono text-xs font-semibold ${observed ? "text-ok" : "text-warn"}`}>
         {observed ? "● RECEIPT OBSERVED" : "◆ RECEIPT UNVERIFIED"}
       </p>
       <p className="mt-1 text-sm text-ink-soft" data-receipt-verification={verification.state}>

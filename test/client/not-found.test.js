@@ -16,7 +16,10 @@ it("renders an accessible not-found state with a route home", () => {
   );
   expect(markup).toContain("border-l-2 border-border-strong bg-surface");
   expect(markup).toContain("bg-accent");
-  expect(markup).toContain("text-on-accent");
+  // Was `text-on-accent`, which names no token, so the link label rendered with no colour against
+  // the accent background. The theme's token for this is `fg-on-accent`. Asserting a class string
+  // cannot catch that on its own; theme-token-resolution.test.js checks resolution.
+  expect(markup).toContain("text-fg-on-accent");
   expect(markup).not.toContain("eyebrow");
   expect(markup).not.toContain("button-primary");
   expect(markup).not.toContain("data-wave24-stub");

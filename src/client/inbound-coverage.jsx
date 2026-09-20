@@ -39,7 +39,7 @@ export function InboundVerdictQualityBanner({ quality }) {
   return (
     <section
       aria-label="Inbound verdict quality"
-      className={`border-l-2 bg-surface px-6 py-4 ${excluded ? "border-warn" : "border-success"}`}
+      className={`border-l-2 bg-surface px-6 py-4 ${excluded ? "border-warn" : "border-ok"}`}
       data-inbound-verdict-quality={status}
     >
       <h2 className="text-sm font-semibold text-ink">Verdict quality</h2>
