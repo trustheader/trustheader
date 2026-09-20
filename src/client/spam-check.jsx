@@ -180,7 +180,7 @@ export default function SpamCheckPage({ request = defaultFetch }) {
       {state.status === "error" ? (
         <section
           aria-label="Spam check error"
-          className={calloutClass({ className: "grid grid-cols-[auto_1fr] gap-3" })}
+          className={calloutClass({ tone: "fail", className: "grid grid-cols-[auto_1fr] gap-3" })}
           role="alert"
         >
           <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-ink-muted" />
