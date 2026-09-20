@@ -35,7 +35,10 @@ describe("public production readiness", () => {
           env: {
             public: {
               name: domain.service,
-              routes: [{ custom_domain: true, pattern: domain.hostname }],
+              routes: [
+                { custom_domain: true, pattern: domain.hostname },
+                { custom_domain: true, pattern: "mta-sts.owner.example.invalid" },
+              ],
               vars: { PUBLIC_HOSTED_ASSET_ORIGIN: `https://${domain.hostname}` },
             },
           },

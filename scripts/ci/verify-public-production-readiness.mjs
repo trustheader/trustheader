@@ -28,16 +28,16 @@ export function exactPublicTarget(config, publicBaseUrl) {
   const worker = config.env?.public;
   if (!worker || typeof worker.name !== "string") fail("public Worker config is missing");
   const domains = (worker.routes ?? []).filter((route) => route.custom_domain === true);
-  if (domains.length !== 1 || typeof domains[0].pattern !== "string") {
-    fail("public Worker must declare exactly one custom domain");
-  }
   const origin = new URL(publicBaseUrl);
+  const matches = domains.filter((route) => route.pattern === origin.hostname);
+  if (matches.length !== 1 || domains.some((route) => typeof route.pattern !== "string")) {
+    fail("PUBLIC_BASE_URL must select exactly one configured public custom domain");
+  }
   if (
     origin.protocol !== "https:" ||
     origin.pathname !== "/" ||
     origin.search !== "" ||
-    origin.hash !== "" ||
-    origin.hostname !== domains[0].pattern
+    origin.hash !== ""
   ) {
     fail("PUBLIC_BASE_URL must be the exact configured public custom-domain origin");
   }
