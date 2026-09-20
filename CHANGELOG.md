@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.30.5](https://github.com/m7kni/dmarc-reporties/compare/v0.30.4...v0.30.5) (2026-09-20)
+
+
+### Bug Fixes
+
+* **release:** probe canonical public route in multi-domain config ([2ef1ab3](https://github.com/m7kni/dmarc-reporties/commit/2ef1ab33192f7a8caa830bad58fbe42884535be1))
+
+
+### Miscellaneous
+
+* **policy:** record readiness probe history ([0764234](https://github.com/m7kni/dmarc-reporties/commit/0764234992514c2686f303d182935a3990b6fb5f))
+
 ## [0.30.4](https://github.com/m7kni/dmarc-reporties/compare/v0.30.3...v0.30.4) (2026-09-20)
 
 
