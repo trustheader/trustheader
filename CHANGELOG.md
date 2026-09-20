@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.30.1](https://github.com/m7kni/dmarc-reporties/compare/v0.30.0...v0.30.1) (2026-09-20)
+
+
+### Documentation
+
+* close Wave 71 delivery evidence ([1c5831f](https://github.com/m7kni/dmarc-reporties/commit/1c5831f152ceefe201ab331fa7dcc90644860383))
+* re-scope MSS-0353 and select wave 72 ([59c3ec1](https://github.com/m7kni/dmarc-reporties/commit/59c3ec110b2650ecb633fa2808155565e6188e5e))
+* track console design system conformance ([d35f95f](https://github.com/m7kni/dmarc-reporties/commit/d35f95fadf1a98956c7e7653ac9bfba3c203102a))
+
 ## [0.30.0](https://github.com/m7kni/dmarc-reporties/compare/v0.29.0...v0.30.0) (2026-09-19)
 
 
