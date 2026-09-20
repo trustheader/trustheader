@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.3](https://github.com/m7kni/dmarc-reporties/compare/v0.30.2...v0.30.3) (2026-09-20)
+
+
+### Bug Fixes
+
+* apply MTA-STS coordinator migration ([2166e41](https://github.com/m7kni/dmarc-reporties/commit/2166e41b1bc3b9c063f9fcfadaece05587e1a7d2))
+
 ## [0.30.2](https://github.com/m7kni/dmarc-reporties/compare/v0.30.1...v0.30.2) (2026-09-20)
 
 
