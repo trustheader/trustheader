@@ -9,7 +9,10 @@ function resolvedProductionConfig() {
   return {
     env: {
       app: {
-        migrations: [{ tag: "v1", new_sqlite_classes: ["AuthenticatedApiRateLimiter"] }],
+        migrations: [
+          { tag: "v1", new_sqlite_classes: ["AuthenticatedApiRateLimiter"] },
+          { tag: "v2", new_sqlite_classes: ["MtaStsPublicationCoordinator"] },
+        ],
       },
       ingest: {
         migrations: [
@@ -32,13 +35,13 @@ function resolvedProductionConfig() {
 }
 
 describe("Durable Object class migration release guard", () => {
-  it("accepts the exact historical migrations already applied in production", () => {
+  it("accepts historical migrations plus the current explicitly deployed migration", () => {
     expect(
       verifyClassMigrations({
         config: resolvedProductionConfig(),
         workflowSource: releaseWorkflow,
       }),
-    ).toEqual({ migrationCount: 7, requiredDeployments: [] });
+    ).toEqual({ migrationCount: 8, requiredDeployments: ["app:v2"] });
   });
 
   it("rejects a resolved migration with no explicit release deploy step", () => {
@@ -70,8 +73,8 @@ describe("Durable Object class migration release guard", () => {
     );
 
     expect(verifyClassMigrations({ config, workflowSource })).toEqual({
-      migrationCount: 8,
-      requiredDeployments: ["ingest:v4"],
+      migrationCount: 9,
+      requiredDeployments: ["app:v2", "ingest:v4"],
     });
   });
 
@@ -134,7 +137,7 @@ ${runLine}
       - name: Upload the six ordinary Workers without plain upload secrets`,
       );
 
-    expect(() => verifyClassMigrations({ config, workflowSource })).toThrow("ingest:v4");
+    expect(() => verifyClassMigrations({ config, workflowSource })).toThrow("app:v2");
   });
 
   it("runs the guard against the prepared production configuration before any upload", () => {
