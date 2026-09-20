@@ -54,7 +54,10 @@ jobs:
   actionlint:
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@81fc55183265da0b21e92e690f70d679b20ed822 # v1.21.0
+    uses: rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0
+    with:
+      runs-on: arc-arm64
+      harden: false
 
   # The organisation-enforced security configuration disables the five other
   # shared sensors for this private repository: zizmor, dependency-review,

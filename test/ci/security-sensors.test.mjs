@@ -51,7 +51,7 @@ describe("CI sensor aggregate", () => {
 
   it("calls only the pinned actionlint reusable", () => {
     expect(source).toContain(
-      "rknightion/.github/.github/workflows/actionlint.yml@81fc55183265da0b21e92e690f70d679b20ed822 # v1.21.0",
+      "rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0",
     );
     expect(source).not.toMatch(
       /uses:\s*rknightion\/\.github\/\.github\/workflows\/(?:zizmor|dependency-review|scorecard|codeql|docker-security)\.yml@/u,
