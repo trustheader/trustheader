@@ -10,6 +10,7 @@ import ts from "typescript";
 import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
+import { validateProtectedConfigLogging } from "./protected-config-logging.mjs";
 import { validateProductionDeployInvocations } from "./production-deploy.mjs";
 import { scanRepository as scanPublicIdentifiers } from "./public-identifiers.mjs";
 import { validateUnusedDeclarations } from "./unused-declarations.mjs";
@@ -425,6 +426,11 @@ async function main() {
     failures.push(...(await validateProductionDeployInvocations(root)));
   } catch (error) {
     failures.push(`Production deploy policy: ${error.message}`);
+  }
+  try {
+    failures.push(...(await validateProtectedConfigLogging(root)));
+  } catch (error) {
+    failures.push(`Protected configuration logging policy: ${error.message}`);
   }
   try {
     failures.push(...(await validateAlertUids(root)));

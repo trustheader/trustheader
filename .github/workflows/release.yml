@@ -248,8 +248,11 @@ jobs:
       - name: Build client assets
         run: npm run build
       - name: Resolve and validate the immutable production configuration
+        # The same-named release environment variable remains the readable
+        # rollback preimage. The secret is its masked runtime copy; update both
+        # from the same source payload.
         env:
-          DEPLOYMENT_PROTECTED_CONFIG: ${{ vars.DEPLOYMENT_PROTECTED_CONFIG }}
+          DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
         run: |
           node scripts/ci/resolve-config.mjs \
             --input wrangler.jsonc \
@@ -289,7 +292,7 @@ jobs:
         run: node scripts/ci/verify-class-migrations.mjs --config "$RUNNER_TEMP/wrangler.production.json" --workflow .github/workflows/release.yml
       - name: Prove release authority cannot resolve staging configuration
         env:
-          DEPLOYMENT_PROTECTED_CONFIG: ${{ vars.DEPLOYMENT_PROTECTED_CONFIG }}
+          DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
         run: |
           if node scripts/ci/resolve-config.mjs \
             --input wrangler.jsonc \
