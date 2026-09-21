@@ -244,10 +244,11 @@ export function createAlertChannelRelayMailer(options: {
   };
 }
 
-const alertEmailLinks = {
-  surfaceHref: "/alerts",
-  settingsHref: "/alerts",
-} as const;
+// Mail clients cannot resolve a relative href, so email links use the
+// configured absolute application URL whenever one is supplied.
+function alertEmailLinks(alertHref: string): EmailLinks {
+  return { surfaceHref: alertHref, settingsHref: alertHref };
+}
 
 export function createAlertChannelDelivery(options: {
   readonly channels: AlertChannelTargetStore;
@@ -299,7 +300,10 @@ export function createAlertChannelDelivery(options: {
         if (options.emailFrom.trim() === "") {
           return permanent("Alert notification sender is not configured safely.");
         }
-        const rendered = renderAlertDispatchEmail(event, options.emailLinks ?? alertEmailLinks);
+        const rendered = renderAlertDispatchEmail(
+          event,
+          options.emailLinks ?? alertEmailLinks(alertHref),
+        );
         try {
           await options.email.send({
             from: options.emailFrom,
@@ -417,7 +421,10 @@ export function createAlertDigestDelivery(options: {
         if (options.emailFrom.trim() === "") {
           return permanent("Alert notification sender is not configured safely.");
         }
-        const rendered = renderDailyDigestEmail(digest, options.emailLinks ?? alertEmailLinks);
+        const rendered = renderDailyDigestEmail(
+          digest,
+          options.emailLinks ?? alertEmailLinks(alertHref),
+        );
         try {
           await options.email.send({
             from: options.emailFrom,

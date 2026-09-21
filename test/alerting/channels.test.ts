@@ -166,6 +166,7 @@ describe("alert channel delivery", () => {
       request,
       email: { send },
       emailFrom: "alerts@example.invalid",
+      alertHref: "https://app.example.invalid/alerts",
     });
 
     await expect(delivery.deliver("primary", event, eventIdentity)).resolves.toEqual({
@@ -184,6 +185,8 @@ describe("alert channel delivery", () => {
     expect(sentMessage.text).toContain("Event type: condition");
     expect(sentMessage.text).not.toContain("Synthetic detail.");
     expect(sentMessage.html).toContain("TrustHeader");
+    expect(sentMessage.html).toContain('href="https://app.example.invalid/alerts');
+    expect(sentMessage.html).not.toContain('href="/');
   });
 
   it("surfaces a restricted-recipient binding rejection as permanent", async () => {
@@ -249,6 +252,7 @@ describe("alert channel delivery", () => {
       email: { send },
       emailFrom: "alerts@example.invalid",
       tenantId: "default",
+      alertHref: "https://app.example.invalid/alerts",
     });
 
     await expect(
@@ -285,6 +289,8 @@ describe("alert channel delivery", () => {
     expect(message.subject).toContain("daily");
     expect(message.text).toContain("example.invalid");
     expect(message.text).not.toContain("must stay in the application");
+    expect(message.html).toContain('href="https://app.example.invalid/alerts"');
+    expect(message.html).not.toContain('href="/');
   });
 
   it("reports a missing channel without exposing any target", async () => {
