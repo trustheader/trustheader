@@ -11,7 +11,8 @@ test("an operator reviews changed DNS values and an explicit managed restore bou
 }) => {
   // Preflight the domain list and comparisons to select a populated drift row. The workflow then
   // deliberately does not submit a restore against deployed DNS.
-  const domain = await monitoredDomainWithUnmanagedDrift(page);
+  const fixture = await monitoredDomainWithManagedRestoreBoundary(page);
+  const { domain } = fixture;
 
   /** @type {number[]} */
   const comparisonResponses = [];
@@ -31,7 +32,7 @@ test("an operator reviews changed DNS values and an explicit managed restore bou
   await expect(screen.locator("[data-wave24-stub]")).toHaveCount(0);
 
   // A populated unmanaged row is required: an empty state cannot prove the side-by-side copy path.
-  const unmanaged = screen.locator('[data-record-key][data-management="unmanaged"]').first();
+  const unmanaged = recordRow(screen, fixture.unmanagedKey);
   await expect(unmanaged).toBeVisible({ timeout: 30_000 });
   await expect(unmanaged.getByRole("heading", { name: "Previous verified value" })).toBeVisible();
   await expect(unmanaged.getByRole("heading", { name: "Current observed value" })).toBeVisible();
@@ -48,20 +49,27 @@ test("an operator reviews changed DNS values and an explicit managed restore bou
   ).toHaveCount(0);
   await expect(unmanaged.getByRole("button", { name: "Restore known-good value" })).toHaveCount(0);
 
-  const managed = screen.locator('[data-record-key][data-management="managed"]').first();
-  if ((await managed.count()) > 0) {
-    await expect(
-      managed.getByText("Confirm that the current observed value is still shown", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      managed.getByRole("button", { name: "Restore known-good value", exact: true }),
-    ).toBeVisible();
-  }
+  const managed = recordRow(screen, fixture.restorableManagedKey);
+  await expect(
+    managed.getByText("Confirm that the current observed value is still shown", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    managed.getByRole("button", { name: "Restore known-good value", exact: true }),
+  ).toBeVisible();
+
+  const ineligibleManaged = recordRow(screen, fixture.ineligibleManagedKey);
+  await expect(ineligibleManaged).toHaveAttribute("data-management", "managed");
+  await expect(
+    ineligibleManaged.getByText("Confirm that the current observed value is still shown"),
+  ).toHaveCount(0);
+  await expect(
+    ineligibleManaged.getByRole("button", { name: "Restore known-good value" }),
+  ).toHaveCount(0);
   expect(comparisonResponses).toEqual([200]);
 });
 
 /** @param {import("@playwright/test").Page} page */
-async function monitoredDomainWithUnmanagedDrift(page) {
+async function monitoredDomainWithManagedRestoreBoundary(page) {
   const domainsResponse = await page.request.get("/api/v1/domains", {
     headers: { accept: "application/json", ...accessHeaders },
   });
@@ -81,21 +89,45 @@ async function monitoredDomainWithUnmanagedDrift(page) {
     expect(recordsResponse.ok()).toBe(true);
     const recordsBody = await recordsResponse.json();
     const records = recordsBody?.data?.records;
+    if (recordsBody?.data?.policyDomain !== domain || !Array.isArray(records)) continue;
+    const unmanaged = records.find(
+      (record) =>
+        record?.management === "unmanaged" &&
+        Array.isArray(record.previous?.values) &&
+        record.previous.values.some(
+          /** @param {unknown} value */
+          (value) => typeof value === "string" && value.trim() !== "",
+        ),
+    );
+    const restorableManaged = records.find(
+      (record) => record?.management === "managed" && record.restore?.available === true,
+    );
+    const ineligibleManaged = records.find(
+      (record) => record?.management === "managed" && record.restore?.available === false,
+    );
     if (
-      recordsBody?.data?.policyDomain === domain &&
-      Array.isArray(records) &&
-      records.some(
-        (record) =>
-          record?.management === "unmanaged" &&
-          Array.isArray(record.previous?.values) &&
-          record.previous.values.some(
-            /** @param {unknown} value */
-            (value) => typeof value === "string" && value.trim() !== "",
-          ),
-      )
-    ) {
-      return domain;
-    }
+      typeof unmanaged?.recordKey === "string" &&
+      typeof restorableManaged?.recordKey === "string" &&
+      typeof ineligibleManaged?.recordKey === "string"
+    )
+      return {
+        domain,
+        unmanagedKey: unmanaged.recordKey,
+        restorableManagedKey: restorableManaged.recordKey,
+        ineligibleManagedKey: ineligibleManaged.recordKey,
+      };
   }
-  throw new Error("No monitored domain has an unmanaged drift row for rollback proof.");
+  throw new Error(
+    "No monitored domain has the eligible, ineligible, and unmanaged rows required for rollback proof.",
+  );
+}
+
+/** @param {import("@playwright/test").Locator} screen @param {string} key */
+function recordRow(screen, key) {
+  return screen.locator(`[data-record-key="${cssAttributeValue(key)}"]`);
+}
+
+/** @param {string} value */
+function cssAttributeValue(value) {
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }

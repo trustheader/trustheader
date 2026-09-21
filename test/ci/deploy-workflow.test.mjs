@@ -67,4 +67,18 @@ describe("production deployment workflow", () => {
       "- name: Record and prove a restorable pre-migration database boundary",
     );
   });
+
+  it("bounds the managed-record browser fixture around the deployed proof", () => {
+    const setup = workflow.indexOf("- name: Prepare managed-record browser proof fixture");
+    const exercise = workflow.indexOf(
+      "- name: Exercise deployed application as an authenticated person",
+    );
+    const teardown = workflow.indexOf("- name: Remove managed-record browser proof fixture");
+    expect(setup).toBeGreaterThan(-1);
+    expect(exercise).toBeGreaterThan(setup);
+    expect(teardown).toBeGreaterThan(exercise);
+    expect(workflow.slice(teardown, teardown + 500)).toContain("if: always()");
+    expect(workflow).toContain("wave77-managed-records-setup.sql");
+    expect(workflow).toContain("wave77-managed-records-teardown.sql");
+  });
 });
