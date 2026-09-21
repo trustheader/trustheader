@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.30.7](https://github.com/m7kni/dmarc-reporties/compare/v0.30.6...v0.30.7) (2026-09-21)
+
+
+### Documentation
+
+* record wave 76 owner decisions and new staging tasks ([55e75d6](https://github.com/m7kni/dmarc-reporties/commit/55e75d6f4e32461a9e0988ff2f8ede9d911a25fc))
+* unpark MSS-0410 after release token widening ([8424e8f](https://github.com/m7kni/dmarc-reporties/commit/8424e8f37d3833b6597e234d95d44ea2f49b7f1e))
+
+
+### Miscellaneous
+
+* **backlog:** record wave 75 parks ([7824b70](https://github.com/m7kni/dmarc-reporties/commit/7824b70b7f2859cdc95c7967ad7af846ca2103c3))
+
 ## [0.30.6](https://github.com/m7kni/dmarc-reporties/compare/v0.30.5...v0.30.6) (2026-09-21)
 
 
