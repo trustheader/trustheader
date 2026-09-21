@@ -231,6 +231,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
         retryName: "Retry loading the delegation exit bundle",
         loadingName: "Loading the delegation exit bundle",
         ready: page.getByRole("heading", { name: "Exit and portability" }),
+        successBody: delegationExitSuccessBody(policyDomain),
       },
       {
         path: "/relay",
@@ -273,6 +274,14 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
             status: 503,
             contentType: "application/json",
             body: JSON.stringify({ status: "error", error: { message: "Temporary failure." } }),
+          });
+          return;
+        }
+        if ("successBody" in surface) {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(surface.successBody),
           });
           return;
         }
@@ -569,6 +578,90 @@ async function firstMonitoredDomain(page) {
     throw new Error("The live tenant has no monitored domain for screen proof.");
   }
   return first.domain;
+}
+
+/** @param {string} domain */
+function delegationExitSuccessBody(domain) {
+  const policyId = "Test2026";
+  const policyIdRecord = {
+    kind: "mta-sts",
+    name: `_mta-sts.${domain}`,
+    type: "TXT",
+    value: `v=STSv1; id=${policyId}`,
+  };
+  return {
+    status: "ok",
+    data: {
+      bundle: {
+        domain,
+        directRecords: [
+          {
+            kind: "dmarc",
+            name: `_dmarc.${domain}`,
+            type: "TXT",
+            value: `v=DMARC1; p=reject; rua=mailto:aggregate@${domain}`,
+          },
+          policyIdRecord,
+          {
+            kind: "tls-rpt",
+            name: `_smtp._tls.${domain}`,
+            type: "TXT",
+            value: `v=TLSRPTv1; rua=mailto:tls@${domain}`,
+          },
+        ],
+        retainedData: {
+          mtaStsPolicy: {
+            id: policyId,
+            mode: "enforce",
+            maxAgeSeconds: 86_400,
+            mxPatterns: [`mx.${domain}`],
+            publishedAt: "2026-09-21T00:00:00.000Z",
+            policyUrl: `https://mta-sts.${domain}/.well-known/mta-sts.txt`,
+            policyBody: `version: STSv1\r\nmode: enforce\r\nmx: mx.${domain}\r\nmax_age: 86400\r\n`,
+            policyIdRecord,
+            certificateHostname: `mta-sts.${domain}`,
+            trustedCertificateRequired: true,
+          },
+          changeHistory: [],
+        },
+        procedure: [
+          {
+            order: 1,
+            action: "download-exit-bundle",
+            detail: "Save the records, MTA-STS policy, and change history outside the service.",
+          },
+          {
+            order: 2,
+            action: "prepare-direct-mta-sts-endpoint",
+            detail: `Serve the exported policy at https://mta-sts.${domain}/.well-known/mta-sts.txt before changing DNS.`,
+          },
+          {
+            order: 3,
+            action: "publish-direct-records",
+            detail: "Publish every exported TXT record in the customer-controlled DNS zone.",
+          },
+          {
+            order: 4,
+            action: "verify-direct-control",
+            detail: "Read back the exact TXT records and fetch the direct MTA-STS policy endpoint.",
+          },
+          {
+            order: 5,
+            action: "remove-delegation",
+            detail:
+              "Remove the prior delegation only after direct records and policy serving verify.",
+          },
+        ],
+        navigation: {
+          id: "delegation-exit",
+          label: "Exit and portability",
+          route: `/domains/${domain}/exit`,
+          summary: "Download direct DNS records, policy, and change history.",
+        },
+        requiresPlatformCooperation: false,
+      },
+    },
+  };
 }
 
 /** @param {import('@playwright/test').Page} page */

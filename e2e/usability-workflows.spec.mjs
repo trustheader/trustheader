@@ -803,9 +803,11 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
       await purgeDialog
         .getByRole("button", { name: "Purge up to 16 failure reports", exact: true })
         .click();
-      await expect(screen.getByRole("status")).toContainText(
-        "0 failure reports were permanently deleted",
-      );
+      await expect(
+        screen
+          .getByRole("status")
+          .filter({ hasText: "0 failure reports were permanently deleted" }),
+      ).toContainText("0 failure reports were permanently deleted");
       expect(boundedPurgeRequests).toBe(1);
       await expect(rowFor(sources[0])).toHaveCount(1);
       await expect(rowFor(sources[1])).toHaveCount(1);

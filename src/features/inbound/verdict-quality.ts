@@ -347,11 +347,11 @@ export function assessInboundEvidence(input: InboundQualityInput): InboundQualit
   const presentHeaders = expectedHeaders.filter((name) =>
     headerPresent(name, headers, authentication),
   );
-  const gatewayPatternHosts = hosts.filter(looksLikeGatewayHost);
   const mailboxHosts = hosts.filter((host) =>
     expectedMailboxDomains.some((expected) => sameOrSubdomain(host, expected)),
   );
   const nonMailboxHosts = hosts.filter((host) => !mailboxHosts.includes(host));
+  const gatewayPatternHosts = nonMailboxHosts.filter(looksLikeGatewayHost);
   const skipListedHosts = nonMailboxHosts.filter((host) =>
     skipListedGatewayDomains.some((listed) => sameOrSubdomain(host, listed)),
   );

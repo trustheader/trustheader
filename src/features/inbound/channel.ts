@@ -3,6 +3,8 @@ import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 export type InboundProviderPath = "microsoft-365" | "google-workspace";
 export type InboundReceiptVerificationState = "unverified" | "receipt-observed";
 
+const MICROSOFT_365_MAILBOX_MX_SUFFIXES = Object.freeze(["mail.protection.outlook.com"]);
+
 export interface InboundChannel {
   readonly channelId: string;
   readonly addressToken: string;
@@ -116,14 +118,43 @@ export function createD1InboundChannelStore(
     providerPath: InboundProviderPath,
     updatedAt: string,
   ): Promise<InboundChannel> => {
-    await prepareTenantScoped(
+    const unchangedProviderUpdate = prepareTenantScoped(
+      database,
+      tenantId,
+      `UPDATE inbound_channel_v2
+          SET opt_in_state = 'enabled', provider_path = ?2, updated_at = ?3
+        WHERE tenant_id = ?1 AND channel_id = ?4 AND provider_path = ?2`,
+      [providerPath, updatedAt, channelId],
+    );
+    if (mutationChanges(await unchangedProviderUpdate.run()) === 1) {
+      const updated = await loadChannel(tenantId, channelId);
+      if (updated === null) throw new Error("inbound channel did not persist");
+      return updated;
+    }
+    const clearProviderBoundRoute = prepareTenantScoped(
+      database,
+      tenantId,
+      `DELETE FROM inbound_receiving_route_v2
+        WHERE tenant_id = ?1 AND channel_id = ?2
+          AND EXISTS (
+            SELECT 1
+              FROM inbound_channel_v2
+             WHERE tenant_id = ?1 AND channel_id = ?2 AND provider_path <> ?3
+          )`,
+      [channelId, providerPath],
+    );
+    const update = prepareTenantScoped(
       database,
       tenantId,
       `UPDATE inbound_channel_v2
           SET opt_in_state = 'enabled', provider_path = ?2, updated_at = ?3
         WHERE tenant_id = ?1 AND channel_id = ?4`,
       [providerPath, updatedAt, channelId],
-    ).run();
+    );
+    if (database.batch === undefined) {
+      throw new Error("Inbound channel provider changes require atomic D1 batch support.");
+    }
+    await database.batch([clearProviderBoundRoute, update]);
     const updated = await loadChannel(tenantId, channelId);
     if (updated === null) throw new Error("inbound channel did not persist");
     return updated;
@@ -204,7 +235,7 @@ export function createD1InboundChannelStore(
         tenantId,
         `SELECT route.tenant_id, route.channel_id, route.receiving_domain,
                 route.expected_mailbox_domains_json, route.approved_gateway_domains_json,
-                route.updated_at
+                route.updated_at, channel.provider_path
            FROM inbound_receiving_route_v2 AS route
            JOIN inbound_channel_v2 AS channel
              ON channel.tenant_id = route.tenant_id
@@ -225,8 +256,11 @@ export function createD1InboundChannelStore(
         tenantId,
         `SELECT route.tenant_id, route.channel_id, route.receiving_domain,
                 route.expected_mailbox_domains_json, route.approved_gateway_domains_json,
-                route.updated_at
+                route.updated_at, channel.provider_path
            FROM inbound_receiving_route_v2 AS route
+           JOIN inbound_channel_v2 AS channel
+             ON channel.tenant_id = route.tenant_id
+            AND channel.channel_id = route.channel_id
            JOIN monitored_domain AS domain
              ON domain.tenant_id = route.tenant_id
             AND domain.domain = route.receiving_domain
@@ -240,30 +274,43 @@ export function createD1InboundChannelStore(
     },
     async saveReceivingRoute(tenantId, channelId, route) {
       const id = requiredChannelId(channelId);
-      if ((await loadChannel(tenantId, id)) === null) throw new InboundChannelNotFoundError();
-      const normalizedRoute = requiredInboundReceivingRoute(route);
+      const input = requiredInboundReceivingRoute(route);
       const updatedAt = now().toISOString();
-      await prepareTenantScoped(
-        database,
-        tenantId,
-        `INSERT INTO inbound_receiving_route_v2 (
-            tenant_id, channel_id, receiving_domain, expected_mailbox_domains_json,
-            approved_gateway_domains_json, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?)
-          ON CONFLICT (tenant_id, channel_id) DO UPDATE SET
-            receiving_domain = excluded.receiving_domain,
-            expected_mailbox_domains_json = excluded.expected_mailbox_domains_json,
-            approved_gateway_domains_json = excluded.approved_gateway_domains_json,
-            updated_at = excluded.updated_at`,
-        [
-          id,
-          normalizedRoute.receivingDomain,
-          JSON.stringify(normalizedRoute.expectedMailboxDomains),
-          JSON.stringify(normalizedRoute.approvedGatewayDomains),
-          updatedAt,
-        ],
-      ).run();
-      return Object.freeze({ ...normalizedRoute, channelId: id, updatedAt });
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const channel = await loadChannel(tenantId, id);
+        if (channel === null) throw new InboundChannelNotFoundError();
+        const normalizedRoute = receivingRouteForProvider(channel.providerPath, input);
+        const result = await prepareTenantScoped(
+          database,
+          tenantId,
+          `INSERT INTO inbound_receiving_route_v2 (
+              tenant_id, channel_id, receiving_domain, expected_mailbox_domains_json,
+              approved_gateway_domains_json, updated_at
+            ) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+              WHERE EXISTS (
+                SELECT 1
+                  FROM inbound_channel_v2
+                 WHERE tenant_id = ?1 AND channel_id = ?2 AND provider_path = ?7
+              )
+            ON CONFLICT (tenant_id, channel_id) DO UPDATE SET
+              receiving_domain = excluded.receiving_domain,
+              expected_mailbox_domains_json = excluded.expected_mailbox_domains_json,
+              approved_gateway_domains_json = excluded.approved_gateway_domains_json,
+              updated_at = excluded.updated_at`,
+          [
+            id,
+            normalizedRoute.receivingDomain,
+            JSON.stringify(normalizedRoute.expectedMailboxDomains),
+            JSON.stringify(normalizedRoute.approvedGatewayDomains),
+            updatedAt,
+            channel.providerPath,
+          ],
+        ).run();
+        if (mutationChanges(result) === 1) {
+          return Object.freeze({ ...normalizedRoute, channelId: id, updatedAt });
+        }
+      }
+      throw new Error("inbound receiving route changed while saving");
     },
     enable,
     async markReceiptObserved(tenantId, channelId, observedAt) {
@@ -360,7 +407,23 @@ function inboundReceivingRouteFromRow(
     expectedMailboxDomains: jsonDomainArray(record.expected_mailbox_domains_json),
     approvedGatewayDomains: jsonDomainArray(record.approved_gateway_domains_json),
   });
-  return Object.freeze({ ...route, channelId, updatedAt: requiredTimestamp(record.updated_at) });
+  const providerPath = requiredProviderPath(record.provider_path);
+  return Object.freeze({
+    ...receivingRouteForProvider(providerPath, route),
+    channelId,
+    updatedAt: requiredTimestamp(record.updated_at),
+  });
+}
+
+function receivingRouteForProvider(
+  providerPath: InboundProviderPath,
+  route: InboundReceivingRouteInput,
+): InboundReceivingRouteInput {
+  if (providerPath !== "microsoft-365") return route;
+  return Object.freeze({
+    ...route,
+    expectedMailboxDomains: MICROSOFT_365_MAILBOX_MX_SUFFIXES,
+  });
 }
 
 function requiredInboundReceivingRoute(value: unknown): InboundReceivingRouteInput {
@@ -423,6 +486,21 @@ function requiredTimestamp(value: unknown): string {
     throw new Error("inbound channel timestamp is invalid");
   }
   return value;
+}
+
+function mutationChanges(value: unknown): number {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    !("meta" in value) ||
+    value.meta === null ||
+    typeof value.meta !== "object" ||
+    !("changes" in value.meta) ||
+    typeof value.meta.changes !== "number"
+  ) {
+    return 0;
+  }
+  return value.meta.changes;
 }
 
 function normalizedDomain(value: string): string {
