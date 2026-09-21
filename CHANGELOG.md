@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.30.6](https://github.com/m7kni/dmarc-reporties/compare/v0.30.5...v0.30.6) (2026-09-21)
+
+
+### Documentation
+
+* close wave 73 tasks ([8902fc4](https://github.com/m7kni/dmarc-reporties/commit/8902fc4731415ad5c6034a3c32f14a8df8949e27))
+* reconcile wave 74 live evidence ([f9af8c4](https://github.com/m7kni/dmarc-reporties/commit/f9af8c4e8e01cb372ddbc6b14519f4ee2f6a0d0c))
+* record wave 75 owner decisions for MSS-0353, MSS-0386 and MSS-0410 ([44e3834](https://github.com/m7kni/dmarc-reporties/commit/44e38340f0ac6e21aead3a65eb1bfeae399b434c))
+* track remaining owner domain onboarding ([3df9030](https://github.com/m7kni/dmarc-reporties/commit/3df90301a4b96b6c7c55023dcbc1f5275f9e8fe2))
+
 ## [0.30.5](https://github.com/m7kni/dmarc-reporties/compare/v0.30.4...v0.30.5) (2026-09-20)
 
 
