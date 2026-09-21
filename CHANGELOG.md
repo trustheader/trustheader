@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.31.0](https://github.com/m7kni/dmarc-reporties/compare/v0.30.7...v0.31.0) (2026-09-21)
+
+
+### Features
+
+* support first-time MTA-STS enforcement ([90b4589](https://github.com/m7kni/dmarc-reporties/commit/90b4589be4948e2dd6d4b946d92d4b9581df1a52))
+
+
+### Bug Fixes
+
+* harden inbound routing and deployed browser recovery ([070730e](https://github.com/m7kni/dmarc-reporties/commit/070730ea9d1d887fb564277e434c9d510a584ab4))
+* keep protected deployment config out of logs ([26cabe5](https://github.com/m7kni/dmarc-reporties/commit/26cabe5c6cd6731bbbf47a8eefb9a6c3e4f0c9e6))
+* make managed records proof deterministic ([cb9137f](https://github.com/m7kni/dmarc-reporties/commit/cb9137f42922b7dc1ca74860844c1aec47603524))
+* **policy:** baseline the edited alert channel test blob ([7f3b4cb](https://github.com/m7kni/dmarc-reporties/commit/7f3b4cb18373fa5c4579a06e2d9cdee49073a031))
+* use absolute application URL in alert and digest email links ([f65757b](https://github.com/m7kni/dmarc-reporties/commit/f65757b9e2ba970dad18023b461222a6d1e2f7cd))
+
+
+### Documentation
+
+* publish canonical agent documents ([0648021](https://github.com/m7kni/dmarc-reporties/commit/0648021fe1e77d6c6c40755e167b90e99150cf4e))
+* record wave 77 owner decisions and new tasks ([0eb63a8](https://github.com/m7kni/dmarc-reporties/commit/0eb63a8c4557bc07062a85cbe1684e62ae0e84bb))
+
+
+### Miscellaneous
+
+* record wave 76 outcomes ([8374217](https://github.com/m7kni/dmarc-reporties/commit/83742176bd44616657b602a98071b7cf56e3f3f3))
+
 ## [0.30.7](https://github.com/m7kni/dmarc-reporties/compare/v0.30.6...v0.30.7) (2026-09-21)
 
 
