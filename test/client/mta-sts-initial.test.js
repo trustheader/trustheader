@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   confirmMtastsPublished,
   enforceMtastsBeforeFirstPublication,
+  enforceMtastsWithoutReadableIncumbent,
   isCurrentMtastsPreparation,
   isCurrentMtastsPreparationGeneration,
   isMtastsInitialState,
@@ -251,6 +252,30 @@ describe("initial MTA-STS console surface", () => {
     ]);
   });
 
+  it("submits the distinct first-time enforce confirmation and requires an enforce result", async () => {
+    const calls = [];
+    const request = async (path, options) => {
+      calls.push({ path, options });
+      return new Response(
+        JSON.stringify({
+          status: "ok",
+          data: {
+            ...prepared,
+            policy: { ...prepared.policy, mode: "enforce", maxAge: 3600 },
+            enforced: true,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    await enforceMtastsWithoutReadableIncumbent(absentDomain, 3600, request);
+
+    expect(calls.map(({ options }) => JSON.parse(options.body))).toEqual([
+      { confirmation: "enforce-without-readable-incumbent", maxAge: 3600 },
+    ]);
+  });
+
   it("reports an API failure without claiming publication succeeded", async () => {
     const request = async () =>
       new Response(
@@ -298,7 +323,7 @@ describe("initial MTA-STS console surface", () => {
     ).rejects.toThrow("invalid");
   });
 
-  it("explains the public side effect and offers preparation for an absent policy", () => {
+  it("offers a distinct enforce-first confirmation for an absent policy", () => {
     const markup = renderToStaticMarkup(
       createElement(MtastsInitialPreparation, {
         state: { domain: absentDomain, status: "ready", initial: absent },
@@ -309,10 +334,13 @@ describe("initial MTA-STS console surface", () => {
 
     expect(markup).toContain("Prepare an MTA-STS testing policy");
     expect(markup).toContain("Prepare testing policy");
+    expect(markup).toContain("Enforce without a readable incumbent");
+    expect(markup).toContain("Enforce max_age in seconds");
+    expect(markup).toContain("can make senders fail delivery when MX is wrong");
     expect(markup).toContain("makes the testing policy body publicly available immediately");
     expect(markup).toContain("Pending DNS discovery is not a private draft");
     expect(markup).toContain("This action does not write DNS");
-    expect(markup).not.toMatch(/<button[^>]*>[^<]*(publish|enforce)/iu);
+    expect(markup).toMatch(/<button[^>]*>Enforce without a readable incumbent<\/button>/u);
   });
 
   it("renders the stored id, actual mode, original timestamps, body and pending state", () => {

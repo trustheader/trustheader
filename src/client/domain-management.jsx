@@ -272,6 +272,35 @@ export async function enforceMtastsBeforeFirstPublication(
   }
   return data;
 }
+export async function enforceMtastsWithoutReadableIncumbent(
+  domain,
+  maxAge,
+  request = defaultFetch,
+) {
+  const data = await apiRequest(
+    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+    {
+      method: "PUT",
+      body: JSON.stringify({
+        confirmation: "enforce-without-readable-incumbent",
+        maxAge,
+      }),
+    },
+    request,
+  );
+  if (
+    !isMtastsInitialState(data) ||
+    data.state !== "prepared" ||
+    data.domain !== domain ||
+    data.discovery !== "pending" ||
+    data.policy.mode !== "enforce" ||
+    data.policy.maxAge !== maxAge ||
+    data.enforced !== true
+  ) {
+    throw new Error("The stored MTA-STS response was invalid.");
+  }
+  return data;
+}
 export async function setMtastsEnforceMaxAge(
   domain,
   expectedPolicyId,
@@ -813,6 +842,14 @@ export default function DomainManagement({ pathname = "/domains" }) {
                 ),
               () =>
                 "The enforce body is stored and publicly served with pending discovery. Read it back before changing DNS.",
+            )
+          }
+          onEnforceMtastsWithoutReadableIncumbent={(maxAge) =>
+            mutateMtasts(
+              detail.domain,
+              () => enforceMtastsWithoutReadableIncumbent(detail.domain, maxAge),
+              () =>
+                "The initial enforce body is stored and publicly served with pending discovery. Read it back before changing DNS.",
             )
           }
           onSetMtastsEnforceMaxAge={(expectedPolicyId, expectedRevision, maxAge) =>

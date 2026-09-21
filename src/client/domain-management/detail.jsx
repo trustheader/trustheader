@@ -211,12 +211,20 @@ export function MtastsInitialPreparation({
   onPromote = () => {},
   onRevert = () => {},
   onEnforceBeforeFirstPublication = () => {},
+  onEnforceWithoutReadableIncumbent = () => {},
   onSetEnforceMaxAge = () => {},
 }) {
   const [confirmationOpen, setConfirmationOpen] = useState(false);
+  const [initialEnforceConfirmationOpen, setInitialEnforceConfirmationOpen] = useState(false);
   const [operationOpen, setOperationOpen] = useState(null);
   const [maxAgeInput, setMaxAgeInput] = useState("3600");
   const activePolicy = state?.initial?.policy;
+  const requestedMaxAge = Number(maxAgeInput);
+  const hasValidMaxAge =
+    /^\d+$/u.test(maxAgeInput) &&
+    Number.isSafeInteger(requestedMaxAge) &&
+    requestedMaxAge >= 300 &&
+    requestedMaxAge <= 31_557_600;
   useEffect(() => {
     if (activePolicy) setMaxAgeInput(String(activePolicy.maxAge === 86400 ? 3600 : 86400));
   }, [activePolicy?.id, activePolicy?.maxAge]);
@@ -282,6 +290,33 @@ export function MtastsInitialPreparation({
           MTA-STS hostname is routed. Pending DNS discovery is not a private draft, proof of HTTPS
           reachability, or proof of current DNS verification. This action does not write DNS.
         </p>
+        <div className="grid gap-2 border-t border-border pt-3">
+          <p id="mtasts-initial-enforce-consequence">
+            Enforce-first can make senders fail delivery when MX is wrong. Use this only when no
+            incumbent policy is readable; a readable incumbent must use the parity path. This action
+            does not write DNS.
+          </p>
+          <label htmlFor="mtasts-incumbentless-enforce-max-age">Enforce max_age in seconds</label>
+          <input
+            id="mtasts-incumbentless-enforce-max-age"
+            className={controlClass}
+            type="number"
+            min="300"
+            max="31557600"
+            step="1"
+            value={maxAgeInput}
+            onChange={(event) => setMaxAgeInput(event.target.value)}
+            disabled={busy}
+          />
+          <button
+            className={actionClass}
+            type="button"
+            onClick={() => setInitialEnforceConfirmationOpen(true)}
+            disabled={busy || !hasValidMaxAge}
+          >
+            Enforce without a readable incumbent
+          </button>
+        </div>
         <button
           className={actionClass}
           type="button"
@@ -332,18 +367,54 @@ export function MtastsInitialPreparation({
             </AlertDialog>
           </div>
         )}
+        {initialEnforceConfirmationOpen && (
+          <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
+            <AlertDialog
+              className="w-full max-w-lg border border-border bg-raised p-5"
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="mtasts-initial-enforce-confirmation-heading"
+              aria-describedby="mtasts-initial-enforce-consequence"
+            >
+              <h4 id="mtasts-initial-enforce-confirmation-heading" className="font-medium">
+                Confirm enforce without incumbent
+              </h4>
+              <p>
+                This creates and publicly serves an enforce policy with a max_age of{" "}
+                {requestedMaxAge} seconds. It can make senders fail delivery when MX is wrong. No
+                DNS record is written by this action.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  className={actionClass}
+                  type="button"
+                  onClick={() => setInitialEnforceConfirmationOpen(false)}
+                  disabled={busy}
+                >
+                  Cancel
+                </button>
+                <button
+                  className={actionClass}
+                  type="button"
+                  onClick={() => {
+                    setInitialEnforceConfirmationOpen(false);
+                    onEnforceWithoutReadableIncumbent(requestedMaxAge);
+                  }}
+                  disabled={busy}
+                >
+                  Confirm initial enforcement
+                </button>
+              </div>
+            </AlertDialog>
+          </div>
+        )}
       </section>
     );
 
   const { policy } = initial;
   if (policy === undefined) return null;
-  const nextMaxAge = Number(maxAgeInput);
-  const validMaxAge =
-    /^\d+$/u.test(maxAgeInput) &&
-    Number.isSafeInteger(nextMaxAge) &&
-    nextMaxAge >= 300 &&
-    nextMaxAge <= 31_557_600 &&
-    nextMaxAge !== policy.maxAge;
+  const nextMaxAge = requestedMaxAge;
+  const validMaxAge = hasValidMaxAge && nextMaxAge !== policy.maxAge;
   return (
     <section
       className="grid min-w-0 gap-3 border-t border-border pt-4"
@@ -843,6 +914,7 @@ export function DomainDetail({
   onPromoteMtasts = () => {},
   onRevertMtasts = () => {},
   onEnforceMtastsBeforeFirstPublication = () => {},
+  onEnforceMtastsWithoutReadableIncumbent = () => {},
   onSetMtastsEnforceMaxAge = () => {},
   onAcknowledge,
   changeConfirmationOpen = false,
@@ -1009,6 +1081,7 @@ export function DomainDetail({
           onPromote={onPromoteMtasts}
           onRevert={onRevertMtasts}
           onEnforceBeforeFirstPublication={onEnforceMtastsBeforeFirstPublication}
+          onEnforceWithoutReadableIncumbent={onEnforceMtastsWithoutReadableIncumbent}
           onSetEnforceMaxAge={onSetMtastsEnforceMaxAge}
         />
         {verification && (

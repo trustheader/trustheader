@@ -99,9 +99,19 @@ export interface MtaStsInitialEnforceMaxAgeResult {
   readonly changed: boolean;
 }
 
+export interface MtaStsInitialIncumbentlessEnforceResult {
+  readonly view: MtaStsInitialPolicyView;
+  readonly enforced: boolean;
+}
+
 export interface MtaStsInitialPreparationService {
   load(tenantId: string, domain: string): Promise<MtaStsInitialPolicyView>;
   prepare(tenantId: string, domain: string): Promise<MtaStsInitialPreparationResult>;
+  enforceWithoutReadableIncumbent(
+    tenantId: string,
+    domain: string,
+    maxAge: number,
+  ): Promise<MtaStsInitialIncumbentlessEnforceResult>;
   refresh(
     tenantId: string,
     domain: string,
@@ -257,6 +267,13 @@ export class MtaStsInitialIncumbentUnreadableError extends Error {
   }
 }
 
+export class MtaStsInitialReadableIncumbentError extends Error {
+  constructor() {
+    super("A readable incumbent MTA-STS policy exists");
+    this.name = "MtaStsInitialReadableIncumbentError";
+  }
+}
+
 export class MtaStsInitialIncumbentNotEnforceError extends Error {
   constructor() {
     super("Incumbent MTA-STS policy is not enforce");
@@ -327,6 +344,45 @@ export function createMtaStsInitialPreparationService(
         view: viewFromCurrent(normalizedDomain, after),
         created: outcome === "created",
       };
+    },
+
+    async enforceWithoutReadableIncumbent(tenantId, domain, maxAge) {
+      const normalizedDomain = normalizeRequestedDomain(domain);
+      const monitored = await findOwnedDomain(options.domains, tenantId, normalizedDomain);
+      if (monitored.is_active !== 1) throw new MtaStsInitialInactiveDomainError();
+      assertValidMaxAge(maxAge);
+      const current = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
+      if (current.status !== "absent") throw new MtaStsInitialRefreshConflictError();
+
+      const document = await generateInitialTestingPolicy(
+        normalizedDomain,
+        options.createResolver(),
+        maxAge,
+        "enforce",
+      );
+      if ((await fetchMtaStsPolicy(normalizedDomain, fetcher)) !== null) {
+        throw new MtaStsInitialReadableIncumbentError();
+      }
+      const createdAt = now();
+      if (Number.isNaN(createdAt.getTime())) throw new MtaStsInitialConsistencyError();
+      const version: MtaStsPolicyCandidate = {
+        tenantId,
+        document,
+        createdAt: createdAt.toISOString(),
+        publishedAt: null,
+      };
+      if ((await options.repository.createInitial(version)) !== "created") {
+        throw new MtaStsInitialConcurrentTransitionError();
+      }
+      const after = await inspectOrThrow(options.repository, tenantId, normalizedDomain);
+      if (
+        after.status !== "present" ||
+        after.discovery !== "pending" ||
+        !sameVersion(after.version, version)
+      ) {
+        throw new MtaStsInitialConsistencyError();
+      }
+      return { view: viewFromCurrent(normalizedDomain, after), enforced: true };
     },
 
     async refresh(tenantId, domain, expectedPolicyId, expectedRevision, maxAge) {

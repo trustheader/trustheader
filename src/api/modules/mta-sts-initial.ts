@@ -9,6 +9,7 @@ import {
   MtaStsInitialIncumbentMxMismatchError,
   MtaStsInitialIncumbentNotEnforceError,
   MtaStsInitialIncumbentUnreadableError,
+  MtaStsInitialReadableIncumbentError,
   MtaStsInitialInvalidMaxAgeError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
@@ -85,6 +86,14 @@ export async function handle(
     if (isPreparationConfirmation(body)) {
       const result = await service.prepare(context.tenantId, domain);
       return apiSuccess({ ...result.view, created: result.created });
+    }
+    if (isEnforceWithoutReadableIncumbentRequest(body)) {
+      const result = await service.enforceWithoutReadableIncumbent(
+        context.tenantId,
+        domain,
+        body.maxAge,
+      );
+      return apiSuccess({ ...result.view, enforced: result.enforced });
     }
     if (isRefreshConfirmation(body)) {
       const result = await service.refresh(
@@ -203,6 +212,13 @@ export async function handle(
     if (error instanceof MtaStsInitialAlreadyPublishedError) {
       return apiError(409, "invalid-request", "MTA-STS policy has already been published");
     }
+    if (error instanceof MtaStsInitialReadableIncumbentError) {
+      return apiError(
+        422,
+        "invalid-request",
+        "A readable incumbent MTA-STS policy exists; use the incumbent-parity path",
+      );
+    }
     if (error instanceof MtaStsInitialIncumbentUnreadableError) {
       return apiError(422, "invalid-request", "Incumbent MTA-STS policy is unreadable");
     }
@@ -284,6 +300,21 @@ function isEnforceBeforeFirstPublicationRequest(value: Record<string, unknown> |
   readonly maxAge: number;
 } {
   return isBoundedTransitionRequest(value, "enforce-before-first-publication");
+}
+
+function isEnforceWithoutReadableIncumbentRequest(value: Record<string, unknown> | null): value is {
+  readonly confirmation: "enforce-without-readable-incumbent";
+  readonly maxAge: number;
+} {
+  return (
+    value !== null &&
+    Object.keys(value).length === 2 &&
+    value.confirmation === "enforce-without-readable-incumbent" &&
+    typeof value.maxAge === "number" &&
+    Number.isSafeInteger(value.maxAge) &&
+    value.maxAge >= 300 &&
+    value.maxAge <= 31_557_600
+  );
 }
 
 function isSetEnforceMaxAgeRequest(value: Record<string, unknown> | null): value is {

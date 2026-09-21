@@ -13,6 +13,7 @@ import {
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
   MtaStsInitialPublicationRequiredError,
+  MtaStsInitialReadableIncumbentError,
   MtaStsInitialRefreshConflictError,
   MtaStsInitialStaleRevisionError,
   MtaStsInitialWrongModeError,
@@ -26,6 +27,55 @@ const accessEnvironment = {
 };
 
 describe("initial MTA-STS preparation API", () => {
+  it.each(["admin", "operator"] as const)(
+    "allows a resolved %s to enforce without a readable incumbent",
+    async (role) => {
+      const service = preparationService();
+      const response = await handle(
+        request("PUT", { confirmation: "enforce-without-readable-incumbent", maxAge: 43_200 }),
+        { ...dependencies(role), initialMtaSts: service },
+      );
+
+      expect(response?.status).toBe(200);
+      expect(service.enforceWithoutReadableIncumbent).toHaveBeenCalledWith(
+        "tenant-a",
+        "example.invalid",
+        43_200,
+      );
+      await expect(response?.json()).resolves.toMatchObject({ data: { enforced: true } });
+    },
+  );
+
+  it("rejects first-time enforcement for an unauthorised role before consulting the service", async () => {
+    const service = preparationService();
+    const response = await handle(
+      request("PUT", { confirmation: "enforce-without-readable-incumbent", maxAge: 43_200 }),
+      { ...dependencies("viewer"), initialMtaSts: service },
+    );
+
+    expect(response?.status).toBe(403);
+    expect(service.enforceWithoutReadableIncumbent).not.toHaveBeenCalled();
+  });
+
+  it("returns a specific refusal when a readable incumbent exists", async () => {
+    const service = preparationService({
+      enforceWithoutReadableIncumbent: vi.fn(() =>
+        Promise.reject(new MtaStsInitialReadableIncumbentError()),
+      ),
+    });
+    const response = await handle(
+      request("PUT", { confirmation: "enforce-without-readable-incumbent", maxAge: 43_200 }),
+      { ...dependencies("operator"), initialMtaSts: service },
+    );
+
+    expect(response?.status).toBe(422);
+    await expect(response?.json()).resolves.toMatchObject({
+      error: {
+        message: "A readable incumbent MTA-STS policy exists; use the incumbent-parity path",
+      },
+    });
+  });
+
   it.each(["admin", "operator"] as const)("allows a resolved %s to prepare", async (role) => {
     const service = preparationService();
     const response = await handle(request("PUT", { confirmation: "prepare-testing-policy" }), {
@@ -317,6 +367,7 @@ describe("initial MTA-STS preparation API", () => {
         expectedRevision: 1,
         maxAge: 299,
       },
+      { confirmation: "enforce-without-readable-incumbent", maxAge: 299 },
       {
         confirmation: "set-enforce-max-age",
         expectedPolicyId: "0123456789abcdef",
@@ -368,6 +419,7 @@ describe("initial MTA-STS preparation API", () => {
     expect(service.confirmPublished).not.toHaveBeenCalled();
     expect(service.promote).not.toHaveBeenCalled();
     expect(service.revert).not.toHaveBeenCalled();
+    expect(service.enforceWithoutReadableIncumbent).not.toHaveBeenCalled();
   });
 
   it("rejects oversized, misframed, and invalid UTF-8 confirmation bodies", async () => {
@@ -461,11 +513,14 @@ function preparationService(
     confirmPublished: MtaStsInitialPreparationService["confirmPublished"];
     promote: MtaStsInitialPreparationService["promote"];
     revert: MtaStsInitialPreparationService["revert"];
+    enforceWithoutReadableIncumbent: MtaStsInitialPreparationService["enforceWithoutReadableIncumbent"];
     enforceBeforeFirstPublication: MtaStsInitialPreparationService["enforceBeforeFirstPublication"];
     setEnforceMaxAge: MtaStsInitialPreparationService["setEnforceMaxAge"];
   }> = {},
 ): MtaStsInitialPreparationService {
   const view = preparedView();
+  const policy = view.policy;
+  if (policy === undefined) throw new Error("prepared test policy is missing");
   return {
     load: overrides.load ?? vi.fn(() => Promise.resolve(view)),
     prepare: overrides.prepare ?? vi.fn(() => Promise.resolve({ view, created: true })),
@@ -480,6 +535,14 @@ function preparationService(
       ),
     promote: overrides.promote ?? vi.fn(() => Promise.resolve({ view, promoted: true })),
     revert: overrides.revert ?? vi.fn(() => Promise.resolve({ view, reverted: true })),
+    enforceWithoutReadableIncumbent:
+      overrides.enforceWithoutReadableIncumbent ??
+      vi.fn(() =>
+        Promise.resolve({
+          view: { ...view, policy: { ...policy, mode: "enforce" as const } },
+          enforced: true,
+        }),
+      ),
     enforceBeforeFirstPublication:
       overrides.enforceBeforeFirstPublication ??
       vi.fn(() => Promise.resolve({ view, enforced: true })),

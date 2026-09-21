@@ -11,6 +11,7 @@ import {
   MtaStsInitialIncumbentMxMismatchError,
   MtaStsInitialIncumbentNotEnforceError,
   MtaStsInitialIncumbentUnreadableError,
+  MtaStsInitialReadableIncumbentError,
   MtaStsInitialInvalidMaxAgeError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
@@ -29,6 +30,91 @@ const tenantId = "tenant-a";
 const createdAt = "2026-09-14T12:00:00.000Z";
 
 describe("initial MTA-STS preparation service", () => {
+  it("creates an initial enforce policy from every live MX host when no incumbent is readable", async () => {
+    const repository = memoryRepository();
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        resolverFor([
+          answer(domain, "20 backup.example.invalid"),
+          answer(domain, "10 primary.example.invalid"),
+        ]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(null, { status: 404 })),
+      now: () => new Date("2026-09-21T12:00:00.000Z"),
+    });
+
+    await expect(
+      service.enforceWithoutReadableIncumbent(tenantId, domain, 43_200),
+    ).resolves.toMatchObject({
+      enforced: true,
+      view: {
+        discovery: "pending",
+        policy: {
+          mode: "enforce",
+          maxAge: 43_200,
+          mx: ["primary.example.invalid", "backup.example.invalid"],
+        },
+      },
+    });
+    expect(repository.createInitial).toHaveBeenCalledOnce();
+  });
+
+  it("refuses first-time enforcement when an incumbent policy is readable", async () => {
+    const repository = memoryRepository();
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 primary.example.invalid")]),
+      fetch: vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(
+          new Response(enforceBody(), { headers: { "content-type": "text/plain" } }),
+        ),
+    });
+
+    await expect(
+      service.enforceWithoutReadableIncumbent(tenantId, domain, 43_200),
+    ).rejects.toBeInstanceOf(MtaStsInitialReadableIncumbentError);
+    expect(repository.createInitial).not.toHaveBeenCalled();
+  });
+
+  it("permits first-time enforcement when the incumbent policy is unreadable", async () => {
+    const repository = memoryRepository();
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolverFor([answer(domain, "10 primary.example.invalid")]),
+      fetch: vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("unreachable")),
+    });
+
+    await expect(
+      service.enforceWithoutReadableIncumbent(tenantId, domain, 43_200),
+    ).resolves.toMatchObject({
+      enforced: true,
+      view: { policy: { mode: "enforce", mx: ["primary.example.invalid"] } },
+    });
+    expect(repository.createInitial).toHaveBeenCalledOnce();
+  });
+
+  it("refuses an out-of-range first-time enforce max_age before DNS or a write", async () => {
+    const repository = memoryRepository();
+    const resolver = resolverFor([answer(domain, "10 primary.example.invalid")]);
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () => resolver,
+    });
+
+    await expect(
+      service.enforceWithoutReadableIncumbent(tenantId, domain, 299),
+    ).rejects.toBeInstanceOf(MtaStsInitialInvalidMaxAgeError);
+    expect(resolver.query).not.toHaveBeenCalled();
+    expect(repository.createInitial).not.toHaveBeenCalled();
+  });
+
   it("prepares a never-published pending testing policy at incumbent enforce parity", async () => {
     const current = await currentTestingVersion(["mx.example.invalid"]);
     const repository = memoryRepository({
