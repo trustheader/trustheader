@@ -9,7 +9,9 @@ import ts from "typescript";
 
 import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
+import { validateConfigurationDocumentation } from "./config-docs.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
+import { validateDocsNavigation } from "./docs-nav.mjs";
 import { validateProtectedConfigLogging } from "./protected-config-logging.mjs";
 import { validateProductionDeployInvocations } from "./production-deploy.mjs";
 import { scanRepository as scanPublicIdentifiers } from "./public-identifiers.mjs";
@@ -442,6 +444,8 @@ async function main() {
   } catch (error) {
     failures.push(`API route accounting: ${error.message}`);
   }
+  failures.push(...(await validateConfigurationDocumentation(root)));
+  failures.push(...(await validateDocsNavigation(root)));
   try {
     const identifierResult = await scanPublicIdentifiers(root);
     for (const finding of identifierResult.findings) {

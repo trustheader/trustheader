@@ -89,6 +89,9 @@ Alerting = [
     { "Audit log" = "operators/audit-log.md" },
     { "Sending sources" = "operators/sources.md" },
     { "Scheduled exports" = "operators/scheduled-exports.md" },
+    { "Scheduled summary reports" = "operators/scheduled-summary-reports.md" },
+    { "Compliance evidence export" = "operators/compliance-evidence-export.md" },
+    { "MTA-STS enforcement" = "operators/mta-sts-enforcement.md" },
     { "MCP access" = "operators/mcp.md" },
 ]
 

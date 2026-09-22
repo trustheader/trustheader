@@ -12,6 +12,9 @@ unresolved lookup remains unknown rather than being called missing. It does not
 publish DNS, create a custom hostname, request a certificate, or claim that a
 live hostname is ready.
 
+For the operator workflow after onboarding, including first enforcement and
+rollback, see [MTA-STS enforcement](../../operators/mta-sts-enforcement.md).
+
 Readiness requires all three exact CNAME targets to be independently observed,
 hostname ownership validation to be active, and the literal-host certificate to
 be active. The UI keeps those two provider states distinct: ownership may be
