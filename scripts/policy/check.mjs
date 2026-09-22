@@ -9,6 +9,7 @@ import ts from "typescript";
 
 import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
+import { validateCapabilityStatus } from "./capability-status.mjs";
 import { validateConfigurationDocumentation } from "./config-docs.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
 import { validateDocsNavigation } from "./docs-nav.mjs";
@@ -444,8 +445,21 @@ async function main() {
   } catch (error) {
     failures.push(`API route accounting: ${error.message}`);
   }
-  failures.push(...(await validateConfigurationDocumentation(root)));
-  failures.push(...(await validateDocsNavigation(root)));
+  try {
+    failures.push(...(await validateCapabilityStatus(root)));
+  } catch (error) {
+    failures.push(`Capability status policy: ${error.message}`);
+  }
+  try {
+    failures.push(...(await validateConfigurationDocumentation(root)));
+  } catch (error) {
+    failures.push(`Configuration documentation: ${error.message}`);
+  }
+  try {
+    failures.push(...(await validateDocsNavigation(root)));
+  } catch (error) {
+    failures.push(`Documentation navigation: ${error.message}`);
+  }
   try {
     const identifierResult = await scanPublicIdentifiers(root);
     for (const finding of identifierResult.findings) {
