@@ -22,8 +22,13 @@ author = "Rob Knight"
 # stylesheets. It is a specification for building the client, not a page anyone
 # reads. Publishing it would put a second, competing description of every
 # surface next to the real one.
+# `security/private-vulnerability-reporting.md` records the future reporting
+# channel's publication prerequisite. The repository remains private, so the
+# page cannot accurately offer that channel until the owner authorises the
+# visibility transition tracked by MSS-0150.
 exclude = [
     "design/trustheader/**",
+    "security/private-vulnerability-reporting.md",
 ]
 
 [[site.nav]]
@@ -35,6 +40,8 @@ Platform = [
     { "Data flow" = "architecture/data-flow.md" },
     { "Storage and queues" = "architecture/storage.md" },
     { "Security boundaries" = "architecture/security-boundaries.md" },
+    { "Hosted SPF zone authority" = "architecture/hosted-spf-zone-authority.md" },
+    { "Multi-tenant hosting decision" = "architecture/multi-tenant-hosting-decision.md" },
 ]
 
 [[site.nav]]
@@ -60,6 +67,8 @@ Platform = [
         { "DKIM selectors" = "data-sources/dkim-selectors.md" },
         { "IP to ASN" = "data-sources/ip-to-asn.md" },
         { "Public Suffix List" = "data-sources/public-suffix-list.md" },
+        { "Inbound channel setup" = "data-sources/inbound-channel-setup.md" },
+        { "Provider API inbound evidence" = "data-sources/provider-api-inbound-evidence-decision.md" },
     ] },
 ]
 
@@ -113,6 +122,10 @@ Runbooks = [
     { "Reprocess a stored report" = "runbooks/reprocess-a-report.md" },
     { "Rotate a deployment credential" = "runbooks/rotate-a-deployment-credential.md" },
     { "Back up and restore" = "runbooks/backup-and-restore.md" },
+    { "Assessment result health" = "runbooks/assessment-result-health.md" },
+    { "Inbound structure capture" = "runbooks/inbound-structure-capture.md" },
+    { "Production deploy configuration" = "runbooks/production-deploy-config.md" },
+    { "Registration change evidence" = "runbooks/registration-change-evidence.md" },
 ]
 
 [[site.nav]]
@@ -120,6 +133,7 @@ Verification = [
     { "Test strategy" = "testing/test-strategy.md" },
     { "SPF conformance corpus" = "testing/spf-rfc7208-conformance.md" },
     { "Synthetic reporter" = "testing/synthetic-reporter.md" },
+    { "Seeded corpus" = "testing/seeded-corpus.md" },
 ]
 
 [[site.nav]]
@@ -134,11 +148,16 @@ Verification = [
     { "Secure relay" = "design/secure-relay.md" },
     { "Browser reporting ingest" = "design/browser-reporting.md" },
     { "DKIM2 readiness" = "design/dkim2-readiness.md" },
+    { "Chat operations" = "design/chat-ops.md" },
+    { "Public-domain checker decision" = "design/public-domain-checker-decision.md" },
+    { "Relay provider reconciliation" = "design/relay-provider-reconciliation.md" },
+    { "Trusted email routing activity" = "design/trusted-email-routing-activity.md" },
 ]
 
 [[site.nav]]
 "Security and licensing" = [
     { "XML parser decision" = "security/xml-parser-decision.md" },
     { "Failure-report privacy" = "security/failure-report-privacy.md" },
+    { "Access roles" = "security/roles.md" },
     { "Dependency and licence audit" = "legal/dependency-supply-chain-and-licence-audit.md" },
 ]
