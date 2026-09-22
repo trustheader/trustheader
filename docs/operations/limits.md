@@ -80,3 +80,45 @@ causes a hostile-input rejection. [src/ingest/budget.ts:20-30](../../src/ingest/
 Rate limits are admission controls, not a substitute for the content and size ceilings above. When a
 required limiter binding is unavailable, the SMTP ingest path fails closed
 ([src/workers/ingest.ts:139-148](../../src/workers/ingest.ts)).
+
+### Inbound-copy admission
+
+Inbound-copy analysis has an independent, tenant-scoped admission policy. The deployment values are
+declared in the ingest configuration, and the admission code requires both values to be present,
+canonical positive integers. They are not runtime fallbacks: a missing or malformed value refuses
+admission rather than silently selecting the source constant's value
+([src/ingest/inbound/admission.ts:11-24](../../src/ingest/inbound/admission.ts#L11-L24)).
+
+| Limit | Configuration key | Tracked default | Window | Source |
+| --- | --- | ---: | --- | --- |
+| Per-tenant inbound-copy rate | `INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE` | 60 messages | Fixed 60-second bucket | [`INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantRateMessagesPerMinute`](../../src/ingest/inbound/admission.ts#L21-L24), [`INBOUND_COPY_ADMISSION_DEFAULTS.tenantRateMessagesPerMinute` and `INBOUND_COPY_ADMISSION_WINDOWS_SECONDS.rate`](../../src/ingest/inbound/admission.ts#L16-L29); tracked in [`wrangler.jsonc:115`](../../wrangler.jsonc#L115) |
+| Per-tenant daily inbound-copy cardinality | `INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY` | 10,000 messages | UTC day (86,400-second bucket) | [`INBOUND_COPY_ADMISSION_CONFIG_KEYS.tenantCardinalityMessagesPerDay`](../../src/ingest/inbound/admission.ts#L21-L24), [`INBOUND_COPY_ADMISSION_DEFAULTS.tenantCardinalityMessagesPerDay` and `INBOUND_COPY_ADMISSION_WINDOWS_SECONDS.daily`](../../src/ingest/inbound/admission.ts#L16-L29); tracked in [`wrangler.jsonc:116`](../../wrangler.jsonc#L116) |
+| Raw inbound message size | Not configurable by this policy | 25 MiB (26,214,400 bytes) | Per message | [`INBOUND_MESSAGE_MAX_BYTES`](../../src/ingest/inbound/admission.ts#L1), enforced at the edge ([src/ingest/inbound/edge.ts:89-95](../../src/ingest/inbound/edge.ts#L89-L95)) |
+
+The daily cardinality value also derives the tenant's daily byte quota: one message equivalent is
+256 KiB (`INBOUND_COPY_ADMISSION_MESSAGE_EQUIVALENT_BYTES`), so the tracked 10,000-message value is
+2,621,440,000 bytes (2,500 MiB). One tenth of the daily message and byte capacity is reserved for
+correspondents not yet observed in that UTC day: 1,000 messages and 262,144,000 bytes at the
+tracked default. These are derived values, not additional configuration keys
+([src/ingest/inbound/admission.ts:3-9](../../src/ingest/inbound/admission.ts#L3-L9),
+[src/ingest/inbound/admission.ts:52-97](../../src/ingest/inbound/admission.ts#L52-L97)).
+
+Admission is per tenant because the state Durable Object is addressed by the resolved tenant ID
+([src/workers/ingest.ts:461-468](../../src/workers/ingest.ts#L461-L468)). A reservation checks the
+novelty reserve first, then the daily byte quota, the 60-second message rate, and the UTC-day
+cardinality; successful reservations increment all three counters atomically
+([src/ingest/inbound/admission-state.ts:55-130](../../src/ingest/inbound/admission-state.ts#L55-L130)).
+An already-observed correspondent cannot consume the protected novelty reserve, so it can receive
+`fairness-reserved` before the overall daily limit; a new correspondent can use that reserve
+([src/ingest/inbound/admission-state.ts:135-151](../../src/ingest/inbound/admission-state.ts#L135-L151)).
+
+When admission refuses a copy for an invalid or oversized raw size, disabled or unavailable
+analysis, an unknown/inactive/ambiguous recipient, missing or invalid configuration, an unavailable
+correspondent identity, an unavailable admission policy, a quota/rate/cardinality bound, or the
+novelty reserve, the edge cancels or has already consumed only the bounded extraction stream, sends
+an SMTP rejection, and queues no inbound-copy message. Capacity and policy refusals use the same
+external reason, `inbound analysis capacity unavailable`, so the pseudonymous consuming
+correspondent key is not exposed to the sender; for those admission outcomes, the structured log
+retains the internal reason and bound for operator diagnostics
+([src/ingest/inbound/edge.ts:156-187](../../src/ingest/inbound/edge.ts#L156-L187),
+[src/ingest/inbound/edge.ts:370-374](../../src/ingest/inbound/edge.ts#L370-L374)).
