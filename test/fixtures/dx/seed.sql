@@ -2,9 +2,8 @@ PRAGMA foreign_keys = ON;
 
 INSERT INTO tenant (tenant_id, name, created_at)
 VALUES ('default', 'Synthetic tenant', '2026-08-17T18:00:00Z')
-ON CONFLICT (tenant_id) DO UPDATE SET
-  name = excluded.name,
-  created_at = excluded.created_at;
+ON CONFLICT (tenant_id) DO NOTHING;
+SELECT 'tenant' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO monitored_domain (
   tenant_id, domain, added_at, ingest_mode, report_token, is_active
@@ -17,6 +16,7 @@ ON CONFLICT (tenant_id, domain) DO UPDATE SET
   ingest_mode = excluded.ingest_mode,
   report_token = excluded.report_token,
   is_active = excluded.is_active;
+SELECT 'monitored_domain' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO ingest_address (
   tenant_id, policy_domain, ingest_mode, address_kind, address_key,
@@ -32,6 +32,7 @@ DO UPDATE SET
   ingest_mode = excluded.ingest_mode,
   state = excluded.state,
   updated_at = excluded.updated_at;
+SELECT 'ingest_address' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO identity_role (tenant_id, identity_key, role, updated_at, updated_by)
 VALUES ('default', 'local-seeded-admin', 'admin', datetime('now'), 'seed-operator')
@@ -39,6 +40,7 @@ ON CONFLICT (tenant_id, identity_key) DO UPDATE SET
   role = excluded.role,
   updated_at = excluded.updated_at,
   updated_by = excluded.updated_by;
+SELECT 'identity_role' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO report (
   id, tenant_id, report_type, reporter_org, reporter_email,
@@ -65,6 +67,7 @@ ON CONFLICT (id) DO UPDATE SET
   schema_generation = excluded.schema_generation,
   received_at = excluded.received_at,
   record_count = excluded.record_count;
+SELECT 'report' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO dmarc_row (
   id, tenant_id, report_id, source_ip, count, disposition,
@@ -77,6 +80,7 @@ SELECT
 WHERE NOT EXISTS (
   SELECT 1 FROM dmarc_row WHERE tenant_id = 'default' AND id = 9101
 );
+SELECT 'dmarc_row' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO dmarc_auth_dkim (
   tenant_id, dmarc_row_id, domain, selector, result, human_result
@@ -87,6 +91,7 @@ WHERE NOT EXISTS (
   WHERE tenant_id = 'default' AND dmarc_row_id = 9101
     AND domain = 'example.invalid' AND selector = 'synthetic'
 );
+SELECT 'dmarc_auth_dkim' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO dmarc_auth_spf (
   tenant_id, dmarc_row_id, domain, scope, result
@@ -97,6 +102,7 @@ WHERE NOT EXISTS (
   WHERE tenant_id = 'default' AND dmarc_row_id = 9101
     AND domain = 'example.invalid' AND scope = 'mfrom'
 );
+SELECT 'dmarc_auth_spf' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source (
   tenant_id, ip, ptr, fcrdns_ok, asn, as_org, provider_key,
@@ -115,6 +121,7 @@ ON CONFLICT (tenant_id, ip) DO UPDATE SET
   provider_key = excluded.provider_key,
   classification = excluded.classification,
   last_seen = excluded.last_seen;
+SELECT 'source' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source_label (
   tenant_id, source_ip, label, note, is_approved, created_at, updated_at
@@ -127,6 +134,7 @@ WHERE NOT EXISTS (
   WHERE tenant_id = 'default' AND source_ip = '192.0.2.1'
     AND label = 'synthetic'
 );
+SELECT 'source_label' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO assessment_run (
   id, tenant_id, domain, started_at, finished_at, score, grade, outcome
@@ -143,6 +151,7 @@ ON CONFLICT (id) DO UPDATE SET
   score = excluded.score,
   grade = excluded.grade,
   outcome = excluded.outcome;
+SELECT 'assessment_run' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO assessment_finding (
   tenant_id, assessment_run_id, check_id, status, severity,
@@ -156,6 +165,7 @@ WHERE NOT EXISTS (
   WHERE tenant_id = 'default' AND assessment_run_id = 9201
     AND check_id = 'dmarc-policy-published'
 );
+SELECT 'assessment_finding' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO mta_sts_policy (
   tenant_id, domain, policy_id, mode, mx_patterns, max_age, published_at
@@ -170,6 +180,7 @@ ON CONFLICT (tenant_id, domain) DO UPDATE SET
   mx_patterns = excluded.mx_patterns,
   max_age = excluded.max_age,
   published_at = excluded.published_at;
+SELECT 'mta_sts_policy' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO tlsrpt_policy (
   id, tenant_id, report_id, policy_type, policy_domain,
@@ -187,6 +198,7 @@ ON CONFLICT (id) DO UPDATE SET
   mx_host = excluded.mx_host,
   success_count = excluded.success_count,
   failure_count = excluded.failure_count;
+SELECT 'tlsrpt_policy' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO tlsrpt_failure (
   tenant_id, tlsrpt_policy_id, result_type, sending_mta_ip,
@@ -202,12 +214,13 @@ WHERE NOT EXISTS (
   WHERE tenant_id = 'default' AND tlsrpt_policy_id = 9301
     AND result_type = 'certificate-mismatch'
 );
+SELECT 'tlsrpt_failure' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO alert_rule (
   id, tenant_id, rule_type, config_json, is_enabled, created_at, updated_at
 )
 VALUES (
-  9401, 'default', 'new-source', '{"threshold":1}', 1,
+  9401, 'default', 'new-source', '{"threshold":1,"_seed":"dx-corpus"}', 1,
   '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
 )
 ON CONFLICT (id) DO UPDATE SET
@@ -216,6 +229,7 @@ ON CONFLICT (id) DO UPDATE SET
   config_json = excluded.config_json,
   is_enabled = excluded.is_enabled,
   updated_at = excluded.updated_at;
+SELECT 'alert_rule' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO alert_event (
   id, tenant_id, alert_rule_id, domain, event_type, severity,
@@ -234,6 +248,7 @@ ON CONFLICT (id) DO UPDATE SET
   detail = excluded.detail,
   created_at = excluded.created_at,
   delivered_at = excluded.delivered_at;
+SELECT 'alert_event' AS seed_class, changes() AS direct_changes;
 
 -- Wave 25 seeded-corpus markers. Every value is fictional and reserved for
 -- local development. Timestamps that model recent observation deliberately
@@ -255,6 +270,7 @@ VALUES
 ON CONFLICT (tenant_id, domain) DO UPDATE SET
   is_active = excluded.is_active,
   intentionally_non_sending = excluded.intentionally_non_sending;
+SELECT 'monitored_domain' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO ingest_address (
   tenant_id, policy_domain, ingest_mode, address_kind, address_key, state, created_at, updated_at
@@ -271,6 +287,7 @@ VALUES
 ON CONFLICT (tenant_id, policy_domain, address_kind, address_key) DO UPDATE SET
   state = excluded.state,
   updated_at = excluded.updated_at;
+SELECT 'ingest_address' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO report (
   id, tenant_id, report_type, reporter_org, reporter_email, external_report_id,
@@ -309,6 +326,7 @@ ON CONFLICT (id) DO UPDATE SET
   period_end = excluded.period_end,
   received_at = excluded.received_at,
   record_count = excluded.record_count;
+SELECT 'report' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source (
   tenant_id, ip, ptr, fcrdns_ok, asn, as_org, provider_key, classification, first_seen, last_seen
@@ -323,6 +341,7 @@ VALUES
 ON CONFLICT (tenant_id, ip) DO UPDATE SET
   ptr = excluded.ptr, fcrdns_ok = excluded.fcrdns_ok, asn = excluded.asn, as_org = excluded.as_org,
   provider_key = excluded.provider_key, classification = excluded.classification, last_seen = excluded.last_seen;
+SELECT 'source' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO dmarc_row (
   id, tenant_id, report_id, source_ip, count, disposition, dkim_evaluated, spf_evaluated,
@@ -346,30 +365,37 @@ ON CONFLICT (id) DO UPDATE SET
   disposition = excluded.disposition, dkim_evaluated = excluded.dkim_evaluated,
   spf_evaluated = excluded.spf_evaluated, header_from = excluded.header_from,
   envelope_from = excluded.envelope_from, envelope_to = excluded.envelope_to;
+SELECT 'dmarc_row' AS seed_class, changes() AS direct_changes;
 
-DELETE FROM dmarc_auth_dkim
-WHERE tenant_id = 'default' AND dmarc_row_id BETWEEN 10101 AND 10106;
-
-INSERT INTO dmarc_auth_dkim (tenant_id, dmarc_row_id, domain, selector, result, human_result)
-VALUES
+WITH seed_rows (tenant_id, dmarc_row_id, domain, selector, result, human_result) AS (VALUES
   ('default', 10101, 'example.invalid', 'seed-arc-2026', 'pass', 'pass'),
   ('default', 10102, 'example.invalid', 'seed-platform-2026', 'fail', 'fail'),
   ('default', 10103, 'example.invalid', 'seed-platform-2026', 'fail', 'fail'),
   ('default', 10104, 'example.invalid', 'seed-spoof-2026', 'fail', 'fail'),
   ('default', 10105, 'example.invalid', 'seed-arc-2026', 'pass', 'pass'),
-  ('default', 10106, 'example.invalid', 'seed-spoof-2026', 'fail', 'fail');
+  ('default', 10106, 'example.invalid', 'seed-spoof-2026', 'fail', 'fail'))
+INSERT INTO dmarc_auth_dkim (tenant_id, dmarc_row_id, domain, selector, result, human_result)
+SELECT s.tenant_id, s.dmarc_row_id, s.domain, s.selector, s.result, s.human_result
+FROM seed_rows s WHERE NOT EXISTS (
+  SELECT 1 FROM dmarc_auth_dkim d WHERE d.tenant_id = s.tenant_id
+  AND d.dmarc_row_id = s.dmarc_row_id AND d . domain = s . domain AND d.selector = s.selector
+);
+SELECT 'dmarc_auth_dkim' AS seed_class, changes() AS direct_changes;
 
-DELETE FROM dmarc_auth_spf
-WHERE tenant_id = 'default' AND dmarc_row_id BETWEEN 10101 AND 10106;
-
-INSERT INTO dmarc_auth_spf (tenant_id, dmarc_row_id, domain, scope, result)
-VALUES
+WITH seed_rows (tenant_id, dmarc_row_id, domain, scope, result) AS (VALUES
   ('default', 10101, 'example.invalid', 'mfrom', 'fail'),
   ('default', 10102, 'example.invalid', 'mfrom', 'fail'),
   ('default', 10103, 'example.invalid', 'mfrom', 'fail'),
   ('default', 10104, 'example.invalid', 'mfrom', 'fail'),
   ('default', 10105, 'example.invalid', 'mfrom', 'fail'),
-  ('default', 10106, 'example.invalid', 'mfrom', 'fail');
+  ('default', 10106, 'example.invalid', 'mfrom', 'fail'))
+INSERT INTO dmarc_auth_spf (tenant_id, dmarc_row_id, domain, scope, result)
+SELECT s.tenant_id, s.dmarc_row_id, s.domain, s.scope, s.result
+FROM seed_rows s WHERE NOT EXISTS (
+  SELECT 1 FROM dmarc_auth_spf d WHERE d.tenant_id = s.tenant_id
+  AND d.dmarc_row_id = s.dmarc_row_id AND d . domain = s . domain AND d.scope = s.scope
+);
+SELECT 'dmarc_auth_spf' AS seed_class, changes() AS direct_changes;
 
 -- DMARC reason_type is intentionally open text; ARC is retained as evidence,
 -- not treated as proof that a message was safe.
@@ -378,15 +404,15 @@ SELECT 'default', 10101, 'arc', 'SEED-ARC-EVIDENCE: preserved authentication cha
 WHERE NOT EXISTS (
   SELECT 1 FROM dmarc_override WHERE tenant_id = 'default' AND dmarc_row_id = 10101 AND reason_type = 'arc'
 );
+SELECT 'dmarc_override' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source_entity (tenant_id, entity_key, name, attribution, weak, proposed_decision, decision_conflict)
 VALUES
   ('default', 'address:192.0.2.53', 'Fictional benign forwarder', 'ptr-base-domain', 0, 'forwarder', NULL),
   ('default', 'catalogue:microsoft-365', 'Microsoft 365', 'catalogue', 0, NULL, NULL),
   ('default', 'address:192.0.2.56', 'Fictional spoofing cluster', 'unresolved', 0, NULL, NULL)
-ON CONFLICT (tenant_id, entity_key) DO UPDATE SET
-  name = excluded.name, attribution = excluded.attribution, weak = excluded.weak,
-  proposed_decision = excluded.proposed_decision, decision_conflict = excluded.decision_conflict;
+ON CONFLICT (tenant_id, entity_key) DO NOTHING;
+SELECT 'source_entity' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source_entity_address (tenant_id, source_ip, entity_key)
 VALUES
@@ -394,15 +420,15 @@ VALUES
   ('default', '192.0.2.54', 'catalogue:microsoft-365'),
   ('default', '192.0.2.56', 'address:192.0.2.56')
 ON CONFLICT (tenant_id, source_ip) DO UPDATE SET entity_key = excluded.entity_key;
+SELECT 'source_entity_address' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source_entity_decision (tenant_id, entity_key, decision, operator_override, decided_at, decided_by)
 VALUES
   ('default', 'address:192.0.2.53', 'forwarder', 1, datetime('now', '-2 days'), 'seed-operator'),
   ('default', 'catalogue:microsoft-365', 'authorized', 1, datetime('now', '-2 days'), 'seed-operator'),
   ('default', 'address:192.0.2.56', 'suspicious', 1, datetime('now', '-2 days'), 'seed-operator')
-ON CONFLICT (tenant_id, entity_key) DO UPDATE SET
-  decision = excluded.decision, operator_override = excluded.operator_override,
-  decided_at = excluded.decided_at, decided_by = excluded.decided_by;
+ON CONFLICT (tenant_id, entity_key) DO NOTHING;
+SELECT 'source_entity_decision' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source_decision (
   tenant_id, source_ip, decision, tags, note, muted_until, forwarding_verdict, decided_at, decided_by
@@ -415,6 +441,7 @@ ON CONFLICT (tenant_id, source_ip) DO UPDATE SET
   decision = excluded.decision, tags = excluded.tags, note = excluded.note,
   forwarding_verdict = excluded.forwarding_verdict, decided_at = excluded.decided_at,
   decided_by = excluded.decided_by;
+SELECT 'source_decision' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at, trigger)
 VALUES
@@ -424,6 +451,7 @@ VALUES
   ('default', 'seed-snapshot-cname', 'example.invalid', datetime('now', '-1 day'), 'scheduled'),
   ('default', 'seed-snapshot-unavailable', 'unavailable.example.invalid', datetime('now', '-1 hour'), 'scheduled')
 ON CONFLICT (tenant_id, id) DO UPDATE SET observed_at = excluded.observed_at;
+SELECT 'domain_dns_snapshot' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO domain_dns_snapshot_record (
   tenant_id, snapshot_id, record_kind, lookup_name, record_type, selector_key, answer_index,
@@ -437,6 +465,7 @@ VALUES
   ('default', 'seed-snapshot-unavailable', 'dmarc', '_dmarc.unavailable.example.invalid', 'TXT', '', 0, 'unresolved', NULL, NULL, 'dns-error')
 ON CONFLICT (tenant_id, snapshot_id, record_kind, lookup_name, record_type, selector_key, answer_index)
 DO UPDATE SET state = excluded.state, value = excluded.value, error_code = excluded.error_code;
+SELECT 'domain_dns_snapshot_record' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO dkim_key_observation (
   tenant_id, snapshot_id, domain, selector, lookup_name, observed_at, state, answer_count,
@@ -453,6 +482,7 @@ VALUES
    'seed-managed._domainkey.example.invalid', datetime('now', '-1 day'), 'present', 0, NULL,
    'selector.provider.example.invalid')
 ON CONFLICT (tenant_id, snapshot_id, selector) DO NOTHING;
+SELECT 'dkim_key_observation' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO mta_sts_policy_version (
   id, tenant_id, domain, policy_id, mode, mx_patterns, max_age, body, created_at, published_at
@@ -464,6 +494,7 @@ VALUES
    'version: STSv1\nmode: testing\nmx: mx-b.example.invalid\nmax_age: 86400\n', datetime('now', '-3 days'), datetime('now', '-3 days'))
 ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, mx_patterns = excluded.mx_patterns,
   max_age = excluded.max_age, body = excluded.body, published_at = excluded.published_at;
+SELECT 'mta_sts_policy_version' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO tlsrpt_policy (
   id, tenant_id, report_id, policy_type, policy_domain, mx_host, success_count, failure_count
@@ -473,19 +504,28 @@ VALUES
   (10302, 'default', 10006, 'sts', 'example.invalid', 'mx-a.example.invalid', 12, 1)
 ON CONFLICT (id) DO UPDATE SET report_id = excluded.report_id, mx_host = excluded.mx_host,
   success_count = excluded.success_count, failure_count = excluded.failure_count;
+SELECT 'tlsrpt_policy' AS seed_class, changes() AS direct_changes;
 
-DELETE FROM tlsrpt_failure
-WHERE tenant_id = 'default' AND tlsrpt_policy_id IN (10301, 10302);
-
+WITH seed_rows (
+  tenant_id, tlsrpt_policy_id, result_type, sending_mta_ip, receiving_mx_hostname, receiving_mx_helo,
+  receiving_ip, failed_session_count, additional_information, failure_reason_code
+) AS (VALUES
+  ('default', 10301, 'sts-policy-fetch-error', '192.0.2.70', 'mx-b.example.invalid',
+   'helo.sender.example.invalid', '192.0.2.71', 3, 'SEED-TLS-POLICY-VERSION-B', 'seed-policy'),
+  ('default', 10301, 'starttls-not-supported', '192.0.2.70', 'mx-b.example.invalid',
+   'helo.sender.example.invalid', '192.0.2.71', 2, 'SEED-TLS-DELIVERY-PATH', 'seed-delivery'))
 INSERT INTO tlsrpt_failure (
   tenant_id, tlsrpt_policy_id, result_type, sending_mta_ip, receiving_mx_hostname, receiving_mx_helo,
   receiving_ip, failed_session_count, additional_information, failure_reason_code
 )
-VALUES
-  ('default', 10301, 'sts-policy-fetch-error', '192.0.2.70', 'mx-b.example.invalid',
-   'helo.sender.example.invalid', '192.0.2.71', 3, 'SEED-TLS-POLICY-VERSION-B', 'seed-policy'),
-  ('default', 10301, 'starttls-not-supported', '192.0.2.70', 'mx-b.example.invalid',
-   'helo.sender.example.invalid', '192.0.2.71', 2, 'SEED-TLS-DELIVERY-PATH', 'seed-delivery');
+SELECT s.tenant_id, s.tlsrpt_policy_id, s.result_type, s.sending_mta_ip, s.receiving_mx_hostname,
+  s.receiving_mx_helo, s.receiving_ip, s.failed_session_count, s.additional_information,
+  s.failure_reason_code
+FROM seed_rows s WHERE NOT EXISTS (
+  SELECT 1 FROM tlsrpt_failure f WHERE f.tenant_id = s.tenant_id
+  AND f.tlsrpt_policy_id = s.tlsrpt_policy_id AND f.result_type = s.result_type
+);
+SELECT 'tlsrpt_failure' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO subdomain_observation (
   tenant_id, policy_domain, subdomain, provenance, first_observed_at, last_observed_at
@@ -496,6 +536,7 @@ VALUES
   ('default', 'uncovered.invalid', 'orphan.uncovered.invalid', 'certificate-transparency', datetime('now', '-5 days'), datetime('now', '-1 day'))
 ON CONFLICT (tenant_id, policy_domain, subdomain, provenance) DO UPDATE SET
   first_observed_at = excluded.first_observed_at, last_observed_at = excluded.last_observed_at;
+SELECT 'subdomain_observation' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO registration_state (
   tenant_id, domain, observed_at, expires_at, lock_codes_json, nameservers_json, registrant_handle,
@@ -513,6 +554,7 @@ ON CONFLICT (tenant_id, domain) DO UPDATE SET observed_at = excluded.observed_at
   nameservers_json = excluded.nameservers_json, registrant_handle = excluded.registrant_handle,
   delegation_signed = excluded.delegation_signed, rdap_url = excluded.rdap_url,
   changed_fields_json = excluded.changed_fields_json;
+SELECT 'registration_state' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO dependency_state (
   tenant_id, policy_domain, dependency_kind, dependency, status, previous_status, detail, checked_at, state_changed_at
@@ -525,6 +567,7 @@ VALUES
 ON CONFLICT (tenant_id, policy_domain, dependency_kind, dependency) DO UPDATE SET
   status = excluded.status, previous_status = excluded.previous_status, detail = excluded.detail,
   checked_at = excluded.checked_at, state_changed_at = excluded.state_changed_at;
+SELECT 'dependency_state' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO lockdown_state (
   tenant_id, policy_domain, status, previous_status, checked_at, state_changed_at, observed_message_count, records_json
@@ -535,6 +578,7 @@ VALUES
 ON CONFLICT (tenant_id, policy_domain) DO UPDATE SET status = excluded.status,
   checked_at = excluded.checked_at, state_changed_at = excluded.state_changed_at,
   observed_message_count = excluded.observed_message_count, records_json = excluded.records_json;
+SELECT 'lockdown_state' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO spoof_incident (
   tenant_id, incident_id, source_ip, source_network, status, opened_at, last_observed_at, resolution, updated_at, updated_by
@@ -544,6 +588,7 @@ VALUES
    datetime('now', '-2 days'), datetime('now', '-1 day'), NULL, datetime('now', '-1 day'), 'seed-processor')
 ON CONFLICT (tenant_id, incident_id) DO UPDATE SET status = excluded.status,
   last_observed_at = excluded.last_observed_at, updated_at = excluded.updated_at;
+SELECT 'spoof_incident' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO spoof_incident_evidence (
   tenant_id, incident_id, observation_key, report_id, source_ip, source_network, observed_at, volume,
@@ -557,9 +602,11 @@ VALUES
    datetime('now', '-1 day', '+1 hour'), 37, 'fail', 'observed', 'example.invalid', 'receiver.example.invalid',
    'Stopped Fictional Receiver', datetime('now', '-2 days'), datetime('now', '-1 day'))
 ON CONFLICT (tenant_id, observation_key) DO NOTHING;
+SELECT 'spoof_incident_evidence' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO spoof_incident_timeline (tenant_id, incident_id, event_id, event_kind, occurred_at, actor, detail)
 VALUES
   ('default', 'seed-spoof-burst', 'seed-spoof-opened', 'opened', datetime('now', '-2 days'), 'seed-processor', 'SEED-SPOOF-BURST opened.'),
   ('default', 'seed-spoof-burst', 'seed-spoof-clustered', 'observation', datetime('now', '-1 day'), 'seed-processor', 'SEED-SPOOF-BURST clustered evidence.')
 ON CONFLICT (tenant_id, incident_id, event_id) DO NOTHING;
+SELECT 'spoof_incident_timeline' AS seed_class, changes() AS direct_changes;
