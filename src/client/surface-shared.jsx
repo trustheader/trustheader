@@ -54,7 +54,11 @@ export function SurfaceState({ state }) {
   );
 }
 
-export function SurfaceError({ detail, onRetry = undefined }) {
+export function SurfaceError({
+  detail,
+  onRetry = undefined,
+  title = "This view could not be loaded",
+}) {
   return (
     <section
       className={calloutClass({
@@ -63,7 +67,7 @@ export function SurfaceError({ detail, onRetry = undefined }) {
       })}
       role="alert"
     >
-      <h2 className="text-md font-semibold text-ink">This view could not be loaded</h2>
+      <h2 className="text-md font-semibold text-ink">{title}</h2>
       <p className="m-0 break-words">{detail}</p>
       {typeof onRetry === "function" ? (
         <Button className="w-fit" aria-label="Retry loading this view" onClick={onRetry}>

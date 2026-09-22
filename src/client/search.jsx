@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, calloutClass } from "./shell-primitives.jsx";
+import { SurfaceError } from "./surface-shared.jsx";
 
 const groupDefinitions = Object.freeze([
   ["domains", "Monitored domains"],
@@ -28,6 +29,7 @@ export async function loadSearch(query, request = defaultFetch) {
 export default function SearchPage({ search = "", request = defaultFetch }) {
   const query = queryFromSearch(search);
   const [state, setState] = useState({ status: query === null ? "idle" : "loading" });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     if (query === null) {
       setState({ status: "idle" });
@@ -46,11 +48,18 @@ export default function SearchPage({ search = "", request = defaultFetch }) {
         }
       });
     return () => controller.abort();
-  }, [query, request]);
-  return <SearchView query={query ?? ""} state={state} result={state.result} />;
+  }, [query, request, retryToken]);
+  return (
+    <SearchView
+      onRetry={() => setRetryToken((current) => current + 1)}
+      query={query ?? ""}
+      result={state.result}
+      state={state}
+    />
+  );
 }
 
-export function SearchView({ query = "", state = { status: "ready" }, result = null }) {
+export function SearchView({ query = "", state = { status: "ready" }, result = null, onRetry }) {
   return (
     <section
       aria-labelledby="search-heading"
@@ -95,12 +104,7 @@ export function SearchView({ query = "", state = { status: "ready" }, result = n
         </p>
       ) : null}
       {state.status === "error" ? (
-        <p
-          className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}
-          role="alert"
-        >
-          {state.message}
-        </p>
+        <SurfaceError detail={state.message} onRetry={onRetry} title="Search is unavailable" />
       ) : null}
       {result?.totalResults === 0 ? (
         <section aria-label="No search results" className={calloutClass()}>

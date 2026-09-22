@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { calloutClass } from "./shell-primitives.jsx";
+import { SurfaceError } from "./surface-shared.jsx";
 
 const evidenceCopy = {
   observed: "Observed traffic",
@@ -133,11 +134,17 @@ export function SpfActivityResults({ activity }) {
 export default function DomainSpfActivityPage({ domain, request = defaultFetch }) {
   const [rangeDays, setRangeDays] = useState(30);
   const [state, setState] = useState({ status: "loading", activity: null });
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     const normalized = domain?.trim().toLowerCase() ?? "";
     if (normalized === "") {
-      setState({ status: "error", activity: null, message: "The monitored domain is invalid." });
+      setState({
+        status: "error",
+        activity: null,
+        message: "The monitored domain is invalid.",
+        retryable: false,
+      });
       return undefined;
     }
     const controller = new AbortController();
@@ -160,13 +167,14 @@ export default function DomainSpfActivityPage({ domain, request = defaultFetch }
           status: "error",
           activity: null,
           message: error instanceof Error ? error.message : "SPF activity could not be loaded.",
+          retryable: true,
         });
       });
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [domain, rangeDays, request]);
+  }, [domain, rangeDays, request, retryToken]);
 
   return (
     <section
@@ -203,7 +211,13 @@ export default function DomainSpfActivityPage({ domain, request = defaultFetch }
         </label>
       </header>
       {state.status === "loading" ? <p aria-live="polite">Loading SPF activity…</p> : null}
-      {state.status === "error" ? <p role="alert">{state.message}</p> : null}
+      {state.status === "error" ? (
+        <SurfaceError
+          detail={state.message}
+          onRetry={state.retryable ? () => setRetryToken((current) => current + 1) : undefined}
+          title="SPF activity is unavailable"
+        />
+      ) : null}
       {state.status === "ready" ? <SpfActivityResults activity={state.activity} /> : null}
     </section>
   );

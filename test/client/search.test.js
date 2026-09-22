@@ -126,6 +126,32 @@ describe("global search client", () => {
     expect(markup).toContain("Results are limited. Refine the search");
   });
 
+  it("renders the shared retry control for an invalid read without changing the empty state", () => {
+    const failed = renderToStaticMarkup(
+      createElement(SearchView, {
+        query: "example",
+        state: { status: "error", message: "Synthetic search read failed." },
+        onRetry: vi.fn(),
+      }),
+    );
+    const empty = renderToStaticMarkup(
+      createElement(SearchView, {
+        query: "example",
+        result: {
+          query: "example",
+          groups: groups.map((group) => ({ ...group, results: [] })),
+          totalResults: 0,
+          truncated: false,
+        },
+      }),
+    );
+
+    expect(failed).toContain('aria-label="Retry loading this view"');
+    expect(failed).toContain("Synthetic search read failed.");
+    expect(empty).toContain("No results for");
+    expect(empty).not.toContain("Retry loading this view");
+  });
+
   it("rejects malformed responses and non-local result links", async () => {
     const malformed = vi.fn(async () =>
       success({

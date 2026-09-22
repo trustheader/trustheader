@@ -17,6 +17,7 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
   const [durationSeconds, setDurationSeconds] = useState(300);
   const [busy, setBusy] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
   const mounted = useRef(false);
 
   useEffect(() => {
@@ -35,12 +36,13 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
         setState({
           status: "error",
           detail: error instanceof Error ? error.message : "Capture status is unavailable.",
+          retryable: true,
         }),
     );
     return () => {
       active = false;
     };
-  }, [request]);
+  }, [request, retryToken]);
 
   useEffect(() => {
     if (state.status !== "ready" || state.window === null) return undefined;
@@ -56,6 +58,7 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
           setState({
             status: "error",
             detail: error instanceof Error ? error.message : "Capture status is unavailable.",
+            retryable: true,
           });
         }
       },
@@ -82,6 +85,7 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
         setState({
           status: "error",
           detail: error instanceof Error ? error.message : "Capture window could not be opened.",
+          retryable: false,
         });
       }
     } finally {
@@ -106,6 +110,7 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
         durationSeconds={durationSeconds}
         onDurationChange={(event) => setDurationSeconds(Number(event.target.value))}
         onOpen={open}
+        onRetry={() => setRetryToken((current) => current + 1)}
         busy={busy}
       />
     </section>
@@ -117,13 +122,25 @@ export function InboundCaptureWindowState({
   durationSeconds,
   onDurationChange,
   onOpen,
+  onRetry,
   busy,
 }) {
   return (
     <>
       {state.status === "loading" ? <RouteLoadingState label="Loading capture status" /> : null}
       {state.status === "error" ? (
-        <ErrorState title="Capture window unavailable">{state.detail}</ErrorState>
+        <ErrorState
+          action={
+            state.retryable ? (
+              <Button aria-label="Retry loading capture status" onClick={onRetry} type="button">
+                Try again
+              </Button>
+            ) : null
+          }
+          title="Capture window unavailable"
+        >
+          {state.detail}
+        </ErrorState>
       ) : null}
       {state.status === "ready" && state.window !== null ? (
         <p className="font-mono text-xs text-warn" data-inbound-capture-window="active">

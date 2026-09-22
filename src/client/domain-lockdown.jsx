@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
+import { SurfaceError } from "./surface-shared.jsx";
 
 const verificationCopy = {
   locked: "Locked down",
@@ -30,6 +31,7 @@ export function lockdownVerifyPath(domain) {
 export default function DomainLockdownPage({ domain, request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
   const [busy, setBusy] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,13 +46,14 @@ export default function DomainLockdownPage({ domain, request = defaultFetch }) {
         setState({
           status: "error",
           detail: error instanceof Error ? error.message : "The lockdown guide could not load.",
+          retryable: true,
         });
       });
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [domain, request]);
+  }, [domain, request, retryToken]);
 
   async function verify() {
     setBusy(true);
@@ -61,6 +64,7 @@ export default function DomainLockdownPage({ domain, request = defaultFetch }) {
       setState({
         status: "error",
         detail: error instanceof Error ? error.message : "Lockdown verification failed.",
+        retryable: false,
       });
     } finally {
       setBusy(false);
@@ -89,10 +93,11 @@ export default function DomainLockdownPage({ domain, request = defaultFetch }) {
       {state.status === "loading" ? (
         <Skeleton className="h-24 w-full" aria-label="Loading non-sending lockdown" role="status" />
       ) : state.status === "error" ? (
-        <section className={calloutClass({ tone: "fail" })} role="alert">
-          <h2 className="text-sm font-semibold">The lockdown guide could not load</h2>
-          <p className="mt-1 text-sm text-ink-soft">{state.detail}</p>
-        </section>
+        <SurfaceError
+          detail={state.detail}
+          onRetry={state.retryable ? () => setRetryToken((current) => current + 1) : undefined}
+          title="The lockdown guide could not load"
+        />
       ) : (
         <LockdownGuide guide={state.guide} busy={busy} onVerify={verify} />
       )}

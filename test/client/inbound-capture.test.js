@@ -145,6 +145,32 @@ describe("inbound capture window response helpers", () => {
       ),
     ).rejects.toThrow();
   });
+
+  it("offers a read-only retry for a failed status read, not an open failure", () => {
+    const retryable = renderToStaticMarkup(
+      createElement(InboundCaptureWindowState, {
+        state: { status: "error", detail: "Synthetic read failed.", retryable: true },
+        durationSeconds: 300,
+        onDurationChange: vi.fn(),
+        onOpen: vi.fn(),
+        onRetry: vi.fn(),
+        busy: false,
+      }),
+    );
+    const mutationFailure = renderToStaticMarkup(
+      createElement(InboundCaptureWindowState, {
+        state: { status: "error", detail: "Synthetic open failed.", retryable: false },
+        durationSeconds: 300,
+        onDurationChange: vi.fn(),
+        onOpen: vi.fn(),
+        onRetry: vi.fn(),
+        busy: false,
+      }),
+    );
+
+    expect(retryable).toContain('aria-label="Retry loading capture status"');
+    expect(mutationFailure).not.toContain("Retry loading capture status");
+  });
 });
 
 function requestWith(response) {

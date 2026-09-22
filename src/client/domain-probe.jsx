@@ -1,4 +1,4 @@
-import { Skeleton } from "@m7kni/ui";
+import { Button, Skeleton } from "@m7kni/ui";
 import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -124,7 +124,9 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
       </p>
       {state.status === "loading" ? <V2LoadingState label="Loading authentication probe" /> : null}
       {state.status === "error" ? (
-        <V2ErrorState title="Probe is unavailable">{state.message}</V2ErrorState>
+        <V2ErrorState onRetry={() => void refresh()} title="Probe is unavailable">
+          {state.message}
+        </V2ErrorState>
       ) : null}
       {state.status === "ready" ? (
         <>
@@ -221,13 +223,18 @@ function V2LoadingState({ label }) {
     </section>
   );
 }
-function V2ErrorState({ title, children }) {
+function V2ErrorState({ title, children, onRetry }) {
   return (
     <section className={calloutClass({ tone: "fail", className: "flex gap-3" })} role="alert">
       <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-fail" />
       <div>
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
         <div className="mt-1 text-sm text-ink-soft">{children}</div>
+        {typeof onRetry === "function" ? (
+          <Button aria-label="Retry loading this view" className="mt-3 w-fit" onClick={onRetry}>
+            Try again
+          </Button>
+        ) : null}
       </div>
     </section>
   );

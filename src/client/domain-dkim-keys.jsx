@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
+import { SurfaceError } from "./surface-shared.jsx";
 
 const ageGuidanceCopy = {
   current: "Observed for less than 180 days.",
@@ -105,10 +106,16 @@ export function DualSelectorRotationGuidance() {
 }
 export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading", keys: [] });
+  const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     const normalizedDomain = domain?.trim().toLowerCase() ?? "";
     if (normalizedDomain === "") {
-      setState({ status: "error", keys: [], message: "The monitored domain is invalid." });
+      setState({
+        status: "error",
+        keys: [],
+        message: "The monitored domain is invalid.",
+        retryable: false,
+      });
       return undefined;
     }
     const controller = new AbortController();
@@ -130,13 +137,14 @@ export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
           status: "error",
           keys: [],
           message: error instanceof Error ? error.message : "DKIM key history could not be loaded.",
+          retryable: true,
         });
       });
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [domain, request]);
+  }, [domain, request, retryToken]);
   return (
     <section
       aria-labelledby="domain-dkim-keys-heading"
@@ -162,12 +170,11 @@ export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
         </p>
       ) : null}
       {state.status === "error" ? (
-        <p
-          className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}
-          role="alert"
-        >
-          {state.message}
-        </p>
+        <SurfaceError
+          detail={state.message}
+          onRetry={state.retryable ? () => setRetryToken((current) => current + 1) : undefined}
+          title="DKIM key history is unavailable"
+        />
       ) : null}
       {state.status === "ready" ? (
         <DkimKeyObservationList domain={domain} keys={state.keys} />

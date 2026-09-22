@@ -1,8 +1,9 @@
-import { Skeleton, StatusWord } from "@m7kni/ui";
+import { Button, Skeleton, StatusWord } from "@m7kni/ui";
 import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { calloutClass } from "./shell-primitives.jsx";
+import { SurfaceError } from "./surface-shared.jsx";
 
 export function domainHostedBimiHref(domain) {
   return `/api/v1/domains/${encodeURIComponent(domain)}/hosted-bimi`;
@@ -19,7 +20,11 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
   const refreshHosted = useCallback(async () => {
     const normalized = normalizeDomainInput(domain);
     if (normalized === null) {
-      setHostedState({ status: "error", message: "The monitored domain is invalid." });
+      setHostedState({
+        status: "error",
+        message: "The monitored domain is invalid.",
+        retryable: false,
+      });
       return;
     }
     setHostedState({ status: "loading" });
@@ -36,6 +41,7 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
       setHostedState({
         status: "error",
         message: error instanceof Error ? error.message : "Hosted BIMI could not be loaded.",
+        retryable: true,
       });
     }
   }, [domain, request]);
@@ -43,7 +49,11 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
   const refreshReporting = useCallback(async () => {
     const normalized = normalizeDomainInput(domain);
     if (normalized === null) {
-      setReportingState({ status: "error", message: "The monitored domain is invalid." });
+      setReportingState({
+        status: "error",
+        message: "The monitored domain is invalid.",
+        retryable: false,
+      });
       return;
     }
     setReportingState({ status: "loading" });
@@ -61,6 +71,7 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
         status: "error",
         message:
           error instanceof Error ? error.message : "BIMI reporting evidence could not be loaded.",
+        retryable: true,
       });
     }
   }, [domain, request]);
@@ -95,14 +106,19 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
         </p>
       ) : null}
       {hostedState.status === "error" ? (
-        <p role="alert" className="text-sm text-fail">
-          {hostedState.message}
-        </p>
+        <SurfaceError
+          detail={hostedState.message}
+          onRetry={hostedState.retryable ? refreshHosted : undefined}
+          title="Hosted BIMI is unavailable"
+        />
       ) : null}
       {hostedState.status === "ready" ? (
         <HostedBimiAssets data={hostedState.data} request={request} refresh={refreshHosted} />
       ) : null}
-      <BimiReportingPanel state={reportingState} />
+      <BimiReportingPanel
+        state={reportingState}
+        onRetry={reportingState.retryable ? refreshReporting : undefined}
+      />
     </section>
   );
 }
@@ -184,7 +200,7 @@ function HostedBimiAssets({ data, request, refresh }) {
   );
 }
 
-function BimiReportingPanel({ state }) {
+function BimiReportingPanel({ state, onRetry }) {
   return (
     <V2Region aria-label="BIMI reporting evidence" data-bimi-reporting-state={state.status}>
       <h2>BIMI reporting evidence</h2>
@@ -196,7 +212,9 @@ function BimiReportingPanel({ state }) {
         <V2LoadingState label="Loading BIMI reporting evidence" />
       ) : null}
       {state.status === "error" ? (
-        <V2ErrorState title="Reporting evidence is unavailable">{state.message}</V2ErrorState>
+        <V2ErrorState onRetry={onRetry} title="Reporting evidence is unavailable">
+          {state.message}
+        </V2ErrorState>
       ) : null}
       {state.status === "ready" ? <BimiReportingState data={state.data} /> : null}
     </V2Region>
@@ -448,13 +466,18 @@ function V2LoadingState({ label }) {
   );
 }
 
-function V2ErrorState({ title, children }) {
+function V2ErrorState({ title, children, onRetry }) {
   return (
     <section className={calloutClass({ tone: "fail", className: "flex gap-3" })} role="alert">
       <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-fail" />
       <div>
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
         <div className="mt-1 text-sm text-ink-soft">{children}</div>
+        {typeof onRetry === "function" ? (
+          <Button aria-label="Retry loading this view" className="mt-3 w-fit" onClick={onRetry}>
+            Try again
+          </Button>
+        ) : null}
       </div>
     </section>
   );
