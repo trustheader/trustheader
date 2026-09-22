@@ -505,7 +505,9 @@ async function currentPaths(root) {
 
 function loadBaseline(buffer) {
   const baseline = JSON.parse(buffer.toString("utf8"));
-  if (baseline.schemaVersion !== 1) throw new Error("identifier baseline schemaVersion must be 1");
+  if (baseline.schemaVersion !== 1 && baseline.schemaVersion !== 2) {
+    throw new Error("identifier baseline schemaVersion must be 1 or 2");
+  }
   for (const section of ["history", "commits", "current"]) {
     if (!Array.isArray(baseline[section])) {
       throw new Error(`identifier baseline ${section} must be an array`);
@@ -513,6 +515,12 @@ function loadBaseline(buffer) {
   }
   if (baseline.packageLockHistory !== undefined && !Array.isArray(baseline.packageLockHistory)) {
     throw new Error("identifier baseline packageLockHistory must be an array");
+  }
+  if (
+    (baseline.schemaVersion === 2 || baseline.historyRejects !== undefined) &&
+    !Array.isArray(baseline.historyRejects)
+  ) {
+    throw new Error("identifier baseline historyRejects must be an array");
   }
   return baseline;
 }
@@ -596,13 +604,53 @@ function historicalObjectPaths(root, objectLines) {
   return paths;
 }
 
-function historicalDisplayPath(pathnames, object) {
-  if (pathnames?.has(PACKAGE_LOCK_PATH)) return PACKAGE_LOCK_PATH;
-  return pathnames === undefined ? `git-object:${object.slice(0, 12)}` : [...pathnames].sort()[0];
+function historicalPathKeys(pathnames, object) {
+  if (pathnames === undefined || pathnames.size === 0) return [`git-object:${object}`];
+  return [...pathnames].sort();
 }
 
 function baselineSet(records, sourceKey) {
   return new Set(records.map((record) => `${record[sourceKey]}:${baselineKey(record)}`));
+}
+
+function historicalAllowances(baseline, blobs, historyPaths, options = {}) {
+  const historySourceKey = baseline.schemaVersion === 1 ? "object" : "path";
+  const allowedHistory = baselineSet(baseline.history, historySourceKey);
+  const allowedCanonicalHistory = baselineSet(baseline.packageLockHistory ?? [], "identity");
+  const rejectedHistory = baselineSet(baseline.historyRejects ?? [], "object");
+
+  // Schema 1 recorded both the object and the canonical lockfile identity. Promote any reviewed
+  // object-only lockfile record while reading the legacy shape so migration cannot lose approval.
+  if (baseline.schemaVersion === 1) {
+    for (const { object, content } of blobs) {
+      const pathnames = historyPaths.get(object);
+      const identity = historicalIdentity(pathnames, object, content);
+      if (identity === object) continue;
+      for (const finding of scanTextValues(
+        decodedText(content),
+        optionsForPaths(options, pathnames),
+      )) {
+        if (allowedHistory.has(`${object}:${baselineKey(finding)}`)) {
+          allowedCanonicalHistory.add(`${identity}:${baselineKey(finding)}`);
+        }
+      }
+    }
+  }
+
+  return { allowedCanonicalHistory, allowedHistory, rejectedHistory };
+}
+
+function isHistoricalFindingAllowed(baseline, allowances, { object, identity, pathname, finding }) {
+  const key = baselineKey(finding);
+  if (allowances.rejectedHistory.has(`${object}:${key}`)) return false;
+  if (identity !== object) {
+    return (
+      allowances.allowedCanonicalHistory.has(`${identity}:${key}`) ||
+      (baseline.schemaVersion === 1 && allowances.allowedHistory.has(`${object}:${key}`))
+    );
+  }
+  const source = baseline.schemaVersion === 1 ? object : pathname;
+  return allowances.allowedHistory.has(`${source}:${key}`);
 }
 
 function proposedRecord(scope, source, finding) {
@@ -623,14 +671,134 @@ function headEntries(root) {
     .filter((entry) => entry.type === "blob");
 }
 
+function historicalInventory(root) {
+  const objectLines = runGit(root, ["rev-list", "--objects", "--all"])
+    .toString("utf8")
+    .split("\n")
+    .filter(Boolean);
+  const historyPaths = historicalObjectPaths(root, objectLines);
+  const objects = [...new Set(objectLines.map((line) => line.split(" ", 1)[0]))];
+  return { objectLines, historyPaths, objects, blobs: historyBlobs(root, objects) };
+}
+
+export function migratePublicIdentifierBaseline(root, legacyBaseline, options = {}) {
+  if (legacyBaseline.schemaVersion !== 1) {
+    throw new Error("identifier baseline migration requires schemaVersion 1 input");
+  }
+  const absoluteRoot = path.resolve(root);
+  const { historyPaths, blobs } = historicalInventory(absoluteRoot);
+  const blobContents = new Map(blobs.map(({ object, content }) => [object, content]));
+  const history = [];
+  const packageLockHistory = [...(legacyBaseline.packageLockHistory ?? [])];
+
+  for (const record of legacyBaseline.history) {
+    const content = blobContents.get(record.object);
+    if (content === undefined) {
+      throw new Error(`cannot migrate unreachable historical object ${record.object}`);
+    }
+    const pathnames = historyPaths.get(record.object);
+    const identity = historicalIdentity(pathnames, record.object, content);
+    const finding = {
+      identifierClass: record.identifierClass,
+      fingerprint: record.fingerprint,
+    };
+    if (identity !== record.object) {
+      packageLockHistory.push(proposedRecord("identity", identity, finding));
+      continue;
+    }
+    for (const pathname of historicalPathKeys(pathnames, record.object)) {
+      history.push(proposedRecord("path", pathname, finding));
+    }
+  }
+
+  const migrated = {
+    schemaVersion: 2,
+    history: deduplicate(history, "path"),
+    historyRejects: [],
+    commits: deduplicate(legacyBaseline.commits, "commit"),
+    current: deduplicate(legacyBaseline.current, "path"),
+    packageLockHistory: deduplicate(packageLockHistory, "identity"),
+  };
+  const initialComparison = compareHistoricalBaselineVerdicts(
+    absoluteRoot,
+    legacyBaseline,
+    migrated,
+    options,
+  );
+  const invalidNarrowing = initialComparison.differences.filter(
+    ({ beforeAccepted, afterAccepted }) => beforeAccepted && !afterAccepted,
+  );
+  if (invalidNarrowing.length > 0) {
+    throw new Error(
+      `identifier baseline migration rejected ${invalidNarrowing.length} previously accepted verdicts`,
+    );
+  }
+  migrated.historyRejects = deduplicate(
+    initialComparison.differences.map(({ object, identifierClass, fingerprint }) => ({
+      object,
+      identifierClass,
+      fingerprint,
+    })),
+    "object",
+  );
+  return migrated;
+}
+
+export function compareHistoricalBaselineVerdicts(root, before, after, options = {}) {
+  const absoluteRoot = path.resolve(root);
+  const { objectLines, historyPaths, objects, blobs } = historicalInventory(absoluteRoot);
+  const beforeAllowances = historicalAllowances(before, blobs, historyPaths, options);
+  const afterAllowances = historicalAllowances(after, blobs, historyPaths, options);
+  const differences = [];
+  let textBlobs = 0;
+  let verdicts = 0;
+
+  for (const { object, content } of blobs) {
+    const texts = decodedText(content);
+    if (texts.length > 0) textBlobs += 1;
+    const pathnames = historyPaths.get(object);
+    const detected = scanTextValues(texts, optionsForPaths(options, pathnames));
+    const identity = historicalIdentity(pathnames, object, content);
+    const pathKeys =
+      identity === object ? historicalPathKeys(pathnames, object) : [PACKAGE_LOCK_PATH];
+    for (const finding of detected) {
+      for (const pathname of pathKeys) {
+        verdicts += 1;
+        const context = { object, identity, pathname, finding };
+        const beforeAccepted = isHistoricalFindingAllowed(before, beforeAllowances, context);
+        const afterAccepted = isHistoricalFindingAllowed(after, afterAllowances, context);
+        if (beforeAccepted !== afterAccepted) {
+          differences.push({
+            object,
+            path: pathname,
+            identifierClass: finding.identifierClass,
+            fingerprint: finding.fingerprint,
+            beforeAccepted,
+            afterAccepted,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    reachableObjects: new Set(objectLines.map((line) => line.split(" ", 1)[0])).size,
+    inspectedObjects: objects.length,
+    historyBlobs: blobs.length,
+    historyTextBlobs: textBlobs,
+    verdicts,
+    differences: differences.sort((left, right) =>
+      JSON.stringify(left).localeCompare(JSON.stringify(right)),
+    ),
+  };
+}
+
 export async function scanRepository(root, options = {}) {
   const absoluteRoot = path.resolve(root);
   const baselinePath = path.join(absoluteRoot, options.baselinePath ?? BASELINE_RELATIVE_PATH);
   const baseline = options.baseline ?? loadBaseline(await readFile(baselinePath));
-  const allowedHistory = baselineSet(baseline.history, "object");
   const allowedCommits = baselineSet(baseline.commits, "commit");
   const allowedCurrent = baselineSet(baseline.current, "path");
-  const allowedCanonicalHistory = baselineSet(baseline.packageLockHistory ?? [], "identity");
   const findings = [];
   const proposed = { history: [], commits: [], current: [], packageLockHistory: [] };
   const coverage = {
@@ -642,27 +810,9 @@ export async function scanRepository(root, options = {}) {
     currentTextPaths: 0,
   };
 
-  const objectLines = runGit(absoluteRoot, ["rev-list", "--objects", "--all"])
-    .toString("utf8")
-    .split("\n")
-    .filter(Boolean);
-  const historyPaths = historicalObjectPaths(absoluteRoot, objectLines);
-  const objects = [...new Set(objectLines.map((line) => line.split(" ", 1)[0]))];
-  const blobs = historyBlobs(absoluteRoot, objects);
+  const { historyPaths, blobs } = historicalInventory(absoluteRoot);
   const blobContents = new Map(blobs.map(({ object, content }) => [object, content]));
-  for (const { object, content } of blobs) {
-    const pathnames = historyPaths.get(object);
-    const identity = historicalIdentity(pathnames, object, content);
-    if (identity === object) continue;
-    for (const finding of scanTextValues(
-      decodedText(content),
-      optionsForPaths(options, pathnames),
-    )) {
-      if (allowedHistory.has(`${object}:${baselineKey(finding)}`)) {
-        allowedCanonicalHistory.add(`${identity}:${baselineKey(finding)}`);
-      }
-    }
-  }
+  const allowances = historicalAllowances(baseline, blobs, historyPaths, options);
   for (const { object, content } of blobs) {
     coverage.historyBlobs += 1;
     const texts = decodedText(content);
@@ -671,19 +821,32 @@ export async function scanRepository(root, options = {}) {
     const identity = historicalIdentity(pathnames, object, content);
     if (texts.length > 0) coverage.historyTextBlobs += 1;
     for (const finding of detected) {
-      proposed.history.push(proposedRecord("object", object, finding));
       if (identity !== object) {
         proposed.packageLockHistory.push(proposedRecord("identity", identity, finding));
+        if (
+          !isHistoricalFindingAllowed(baseline, allowances, {
+            object,
+            identity,
+            pathname: PACKAGE_LOCK_PATH,
+            finding,
+          })
+        ) {
+          findings.push({ scope: "history", path: PACKAGE_LOCK_PATH, ...finding });
+        }
+        continue;
       }
-      if (
-        !allowedHistory.has(`${object}:${baselineKey(finding)}`) &&
-        !allowedCanonicalHistory.has(`${identity}:${baselineKey(finding)}`)
-      ) {
-        findings.push({
-          scope: "history",
-          path: historicalDisplayPath(pathnames, object),
-          ...finding,
-        });
+      for (const pathname of historicalPathKeys(pathnames, object)) {
+        proposed.history.push(proposedRecord("path", pathname, finding));
+        if (
+          !isHistoricalFindingAllowed(baseline, allowances, {
+            object,
+            identity,
+            pathname,
+            finding,
+          })
+        ) {
+          findings.push({ scope: "history", path: pathname, ...finding });
+        }
       }
     }
   }
@@ -750,8 +913,9 @@ function deduplicate(records, sourceKey) {
 
 export function createBaseline(proposed) {
   return {
-    schemaVersion: 1,
-    history: deduplicate(proposed.history, "object"),
+    schemaVersion: 2,
+    history: deduplicate(proposed.history, "path"),
+    historyRejects: [],
     commits: deduplicate(proposed.commits, "commit"),
     current: deduplicate(proposed.current, "path"),
     packageLockHistory: deduplicate(proposed.packageLockHistory ?? [], "identity"),
@@ -778,8 +942,9 @@ function parseArguments(args) {
 async function main() {
   const options = parseArguments(process.argv.slice(2));
   const provisional = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     history: [],
+    historyRejects: [],
     commits: [],
     current: [],
     packageLockHistory: [],

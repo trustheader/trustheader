@@ -8,8 +8,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  compareHistoricalBaselineVerdicts,
   createBaseline,
   identifierFingerprint,
+  migratePublicIdentifierBaseline,
   scanDecodedContent,
   scanRepository,
 } from "../../scripts/policy/public-identifiers.mjs";
@@ -336,7 +338,7 @@ describe("public identifier policy", () => {
     expect(output).not.toContain("history@sweep-synthetic-customer.invalid");
   });
 
-  it("keeps ordinary historical allowances scoped to the exact object", async () => {
+  it("inherits an approved historical fingerprint across a new blob at the same path", async () => {
     const root = createRepository();
     const firstPass = await scanRepository(root, {
       baseline: emptyBaseline(),
@@ -344,6 +346,32 @@ describe("public identifier policy", () => {
     });
     const baseline = createBaseline(firstPass.proposed);
 
+    git(root, ["rm", "tracked.json"]);
+    commitAll(root, "delete reviewed identifier carrier");
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({
+        report: "mailto:history@sweep-synthetic-customer.invalid",
+        reviewed: true,
+      }),
+    );
+    commitAll(root, "restore reviewed identifier carrier");
+    const result = await scanRepository(root, { baseline, includeFictional: true });
+
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "history", path: "tracked.json" }),
+    );
+  });
+
+  it("does not inherit an approved historical fingerprint at a different path", async () => {
+    const root = createRepository();
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = createBaseline(firstPass.proposed);
+
+    git(root, ["mv", "tracked.json", "historical-copy.json"]);
     writeFileSync(
       path.join(root, "historical-copy.json"),
       JSON.stringify({
@@ -351,12 +379,114 @@ describe("public identifier policy", () => {
         copied: true,
       }),
     );
-    commitAll(root, "copy approved identifier to another historical object");
+    commitAll(root, "move approved identifier to another historical path");
     const result = await scanRepository(root, { baseline, includeFictional: true });
 
     expect(result.findings).toContainEqual(
       expect.objectContaining({ scope: "history", path: "historical-copy.json" }),
     );
+  });
+
+  it("rejects a new historical fingerprint at an approved path", async () => {
+    const root = createRepository();
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = createBaseline(firstPass.proposed);
+    const identifier = "fresh@sweep-synthetic-second.invalid";
+
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({ report: `mailto:${identifier}` }),
+    );
+    commitAll(root, "change reviewed identifier");
+    const result = await scanRepository(root, { baseline, includeFictional: true });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        scope: "history",
+        path: "tracked.json",
+        fingerprint: identifierFingerprint("report-address", identifier),
+      }),
+    );
+  });
+
+  it("migrates object allowances to paths with identical all-ref historical verdicts", () => {
+    const root = createRepository();
+    const object = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
+    const legacy = {
+      ...emptyBaseline(),
+      history: [
+        {
+          object,
+          identifierClass: "report-address",
+          fingerprint: identifierFingerprint(
+            "report-address",
+            "history@sweep-synthetic-customer.invalid",
+          ),
+        },
+      ],
+    };
+
+    const migrated = migratePublicIdentifierBaseline(root, legacy, { includeFictional: true });
+    const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
+      includeFictional: true,
+    });
+
+    expect(migrated).toMatchObject({
+      schemaVersion: 2,
+      history: [expect.objectContaining({ path: "tracked.json" })],
+    });
+    expect(comparison.verdicts).toBeGreaterThan(0);
+    expect(comparison.differences).toEqual([]);
+
+    const broken = { ...migrated, history: [] };
+    expect(
+      compareHistoricalBaselineVerdicts(root, legacy, broken, { includeFictional: true })
+        .differences,
+    ).toContainEqual(
+      expect.objectContaining({
+        object,
+        path: "tracked.json",
+        beforeAccepted: true,
+        afterAccepted: false,
+      }),
+    );
+  });
+
+  it("preserves a legacy rejection that predates path approval", () => {
+    const root = createRepository();
+    const rejectedObject = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({
+        report: "mailto:history@sweep-synthetic-customer.invalid",
+        reviewed: true,
+      }),
+    );
+    commitAll(root, "approve identifier at its existing path");
+    const acceptedObject = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
+    const finding = {
+      identifierClass: "report-address",
+      fingerprint: identifierFingerprint(
+        "report-address",
+        "history@sweep-synthetic-customer.invalid",
+      ),
+    };
+    const legacy = {
+      ...emptyBaseline(),
+      history: [{ object: acceptedObject, ...finding }],
+    };
+
+    const migrated = migratePublicIdentifierBaseline(root, legacy, { includeFictional: true });
+    const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
+      includeFictional: true,
+    });
+
+    expect(migrated.history).toContainEqual({ path: "tracked.json", ...finding });
+    expect(migrated.historyRejects).toContainEqual({ object: rejectedObject, ...finding });
+    expect(comparison.differences).toEqual([]);
   });
 
   it("inherits approved package-lock history across only root version changes", async () => {
