@@ -1,6 +1,31 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "local>m7kni/renovate-config"
+  "extends": ["local>m7kni/renovate-config"],
+  "prConcurrentLimit": 2,
+  "separateMajorMinor": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "fileMatch": ["/^justfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+(?:[A-Za-z0-9_]+) := \\\"(?<currentValue>[^\\\"]+)\\\""
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest",
+        "lockFileMaintenance",
+        "rollback",
+        "replacement"
+      ],
+      "groupName": "non-major dependency updates",
+      "groupSlug": "non-major-dependency-updates"
+    }
   ]
 }
