@@ -1,0 +1,472 @@
+import { defaultFetch } from "../shared/fetcher";
+
+/** IANA's authoritative DNS registration bootstrap. Never replace with a redirector. */
+export const IANA_DNS_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json";
+export const RDAP_BOOTSTRAP_TTL_SECONDS = 86_400;
+export const RDAP_LOOKUP_TTL_SECONDS = 3_600;
+export const RDAP_MAX_RESPONSE_BYTES = 524_288;
+export const RDAP_MAX_ATTEMPTS = 2;
+
+export interface RdapTldOverride {
+  readonly baseUrl: string;
+  readonly reason: string;
+  readonly verifiedOn: string;
+}
+
+/**
+ * Reviewed authoritative bases for TLDs missing from IANA's DNS RDAP bootstrap.
+ * These are fallback entries, not redirectors, and may never shadow an IANA service.
+ */
+export const RDAP_TLD_OVERRIDES: Readonly<Record<string, RdapTldOverride>> = Object.freeze({
+  io: Object.freeze({
+    baseUrl: "https://rdap.identitydigital.services/rdap/",
+    reason: "The TLD is absent from the IANA DNS RDAP bootstrap registry.",
+    verifiedOn: "2026-08-28",
+  }),
+});
+
+/** The six transfer/update/delete prohibitions are the actionable lock signals. */
+export const EPP_LOCK_CODES = new Set([
+  "client delete prohibited",
+  "client transfer prohibited",
+  "client update prohibited",
+  "server delete prohibited",
+  "server transfer prohibited",
+  "server update prohibited",
+]);
+
+export interface RdapCache {
+  match(request: RequestInfo | URL): Promise<Response | undefined>;
+  put(request: RequestInfo | URL, response: Response): Promise<void>;
+}
+
+export interface RegistrationState {
+  /** Additive for callers with pre-registration-date test doubles. The live client always returns it. */
+  readonly registeredAt?: string | null;
+  readonly expiryAt: string | null;
+  readonly lockCodes: readonly string[];
+  readonly nameservers: readonly string[];
+  readonly registrantHandle: string | null;
+  readonly delegationSigned: boolean | null;
+  readonly rdapUrl: string;
+}
+
+export interface RdapClient {
+  lookup(domain: string): Promise<RegistrationState>;
+}
+
+/**
+ * The authoritative bootstrap and reviewed overrides name no service for this
+ * TLD. This is an outcome, rather than a retryable registry lookup failure.
+ */
+export class RdapNoServicePublishedError extends Error {
+  constructor(readonly tld: string) {
+    super("No RDAP service is published for this TLD");
+    this.name = "RdapNoServicePublishedError";
+  }
+}
+
+export interface RdapClientOptions {
+  readonly cache?: RdapCache;
+  readonly fetch?: typeof fetch;
+  readonly now?: () => Date;
+  readonly sleep?: (milliseconds: number) => Promise<void>;
+}
+
+interface Bootstrap {
+  readonly services: readonly (readonly [readonly string[], readonly string[]])[];
+}
+
+export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
+  const fetcher = options.fetch ?? defaultFetch;
+  const now = options.now ?? (() => new Date());
+  const sleep =
+    options.sleep ??
+    ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
+  return {
+    async lookup(domain) {
+      const normalized = normalizedDomain(domain);
+      if (normalized === null) throw new Error("RDAP domain is invalid");
+      const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep);
+      const baseUrl =
+        authoritativeBaseUrl(bootstrap, normalized) ?? authoritativeOverrideBaseUrl(normalized);
+      if (baseUrl === null) {
+        const tld = topLevelDomain(normalized);
+        if (tld === null) throw new Error("RDAP domain is invalid");
+        throw new RdapNoServicePublishedError(tld);
+      }
+      const endpoint = new URL(`domain/${encodeURIComponent(normalized)}`, baseUrl).toString();
+      const cacheKey = new Request(endpoint, { method: "GET" });
+      const cached = await loadCachedState(options.cache, cacheKey, endpoint);
+      if (cached !== null) return cached;
+      const response = await fetchRdap(fetcher, endpoint, sleep, now);
+      const state = parseRegistrationState(await boundedJson(response), endpoint);
+      await cacheState(options.cache, cacheKey, state);
+      return state;
+    },
+  };
+}
+
+async function loadBootstrap(
+  fetcher: typeof fetch,
+  cache: RdapCache | undefined,
+  now: () => Date,
+  sleep: (milliseconds: number) => Promise<void>,
+): Promise<Bootstrap> {
+  const key = new Request(IANA_DNS_BOOTSTRAP_URL, { method: "GET" });
+  const cached = await cacheMatch(cache, key);
+  if (cached !== undefined) {
+    try {
+      return parseBootstrap(await boundedJson(cached));
+    } catch {
+      // A corrupt or stale cache entry must not make authoritative discovery unavailable.
+    }
+  }
+  const response = await fetchRdap(fetcher, IANA_DNS_BOOTSTRAP_URL, sleep, now);
+  const bootstrap = parseBootstrap(await boundedJson(response));
+  await cachePut(
+    cache,
+    key,
+    new Response(JSON.stringify(bootstrap), {
+      headers: {
+        "cache-control": `s-maxage=${String(RDAP_BOOTSTRAP_TTL_SECONDS)}`,
+        "content-type": "application/json",
+      },
+    }),
+  );
+  return bootstrap;
+}
+
+async function fetchRdap(
+  fetcher: typeof fetch,
+  url: string,
+  sleep: (milliseconds: number) => Promise<void>,
+  now: () => Date,
+): Promise<Response> {
+  let failure: Error | null = null;
+  for (let attempt = 0; attempt < RDAP_MAX_ATTEMPTS; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetcher(url, {
+        headers: { accept: "application/rdap+json, application/json" },
+      });
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error("RDAP request failed");
+      if (attempt + 1 < RDAP_MAX_ATTEMPTS) {
+        await sleep(500);
+      }
+      continue;
+    }
+    if (response.ok) return response;
+    if (response.status !== 429 && response.status < 500) {
+      throw new Error(`RDAP request failed with ${String(response.status)}`);
+    }
+    failure = new Error(`RDAP request retryable failure ${String(response.status)}`);
+    const retryAfter = retryAfterMilliseconds(response.headers.get("retry-after"), now());
+    if (attempt + 1 < RDAP_MAX_ATTEMPTS) {
+      await sleep(retryAfter ?? 500);
+    }
+  }
+  throw failure ?? new Error("RDAP request failed");
+}
+
+function parseBootstrap(value: unknown): Bootstrap {
+  if (!isRecord(value) || !Array.isArray(value.services))
+    throw new Error("IANA bootstrap is invalid");
+  const services: [string[], string[]][] = [];
+  for (const service of value.services) {
+    if (
+      !Array.isArray(service) ||
+      service.length !== 2 ||
+      !Array.isArray(service[0]) ||
+      !Array.isArray(service[1])
+    )
+      continue;
+    const suffixes = service[0]
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.toLowerCase());
+    const urls = service[1]
+      .filter((item): item is string => typeof item === "string")
+      .filter(isRdapBaseUrl);
+    if (suffixes.length > 0 && urls.length > 0) services.push([suffixes, urls]);
+  }
+  if (services.length === 0) throw new Error("IANA bootstrap has no usable services");
+  return { services };
+}
+
+function authoritativeBaseUrl(bootstrap: Bootstrap, domain: string): string | null {
+  const labels = domain.split(".");
+  let match: readonly string[] | null = null;
+  let length = -1;
+  for (const [suffixes, urls] of bootstrap.services) {
+    for (const suffix of suffixes) {
+      const suffixLabels = suffix === "" ? [] : suffix.split(".");
+      if (suffixLabels.length < length || suffixLabels.length > labels.length) continue;
+      if (suffixLabels.length > 0 && labels.slice(-suffixLabels.length).join(".") !== suffix) {
+        continue;
+      }
+      match = urls;
+      length = suffixLabels.length;
+    }
+  }
+  if (match === null) return null;
+  return (
+    [...match].sort(
+      (left, right) => Number(right.startsWith("https://")) - Number(left.startsWith("https://")),
+    )[0] ?? null
+  );
+}
+
+function authoritativeOverrideBaseUrl(domain: string): string | null {
+  const tld = topLevelDomain(domain);
+  if (tld === null) return null;
+  return RDAP_TLD_OVERRIDES[tld]?.baseUrl ?? null;
+}
+
+function topLevelDomain(domain: string): string | null {
+  return domain.split(".").at(-1) ?? null;
+}
+
+function parseRegistrationState(value: unknown, rdapUrl: string): RegistrationState {
+  if (!isRecord(value) || value.objectClassName !== "domain")
+    throw new Error("RDAP domain response is invalid");
+  const status = stringArray(value.status).map(normalizeStatus);
+  const nameservers = array(value.nameservers)
+    .map((item) =>
+      isRecord(item) && typeof item.ldhName === "string"
+        ? item.ldhName.toLowerCase().replace(/\.$/u, "")
+        : null,
+    )
+    .filter((item): item is string => item !== null)
+    .sort();
+  const registrant = array(value.entities).find(
+    (entity) =>
+      isRecord(entity) && stringArray(entity.roles).map(normalizeStatus).includes("registrant"),
+  );
+  const secureDns = isRecord(value.secureDNS) ? value.secureDNS : null;
+  return {
+    registeredAt: registrationDate(value.events),
+    expiryAt: expiryDate(value.events),
+    lockCodes: status.filter((item) => EPP_LOCK_CODES.has(item)).sort(),
+    nameservers,
+    registrantHandle:
+      isRecord(registrant) &&
+      typeof registrant.handle === "string" &&
+      registrant.handle.trim() !== ""
+        ? registrant.handle
+        : null,
+    delegationSigned:
+      secureDns !== null && typeof secureDns.delegationSigned === "boolean"
+        ? secureDns.delegationSigned
+        : null,
+    rdapUrl,
+  };
+}
+
+function registrationDate(value: unknown): string | null {
+  for (const event of array(value)) {
+    if (
+      !isRecord(event) ||
+      event.eventAction !== "registration" ||
+      typeof event.eventDate !== "string"
+    )
+      continue;
+    if (Number.isFinite(Date.parse(event.eventDate)))
+      return new Date(event.eventDate).toISOString();
+  }
+  return null;
+}
+
+function expiryDate(value: unknown): string | null {
+  for (const event of array(value)) {
+    if (
+      !isRecord(event) ||
+      event.eventAction !== "expiration" ||
+      typeof event.eventDate !== "string"
+    )
+      continue;
+    if (Number.isFinite(Date.parse(event.eventDate)))
+      return new Date(event.eventDate).toISOString();
+  }
+  return null;
+}
+
+async function boundedJson(response: Response): Promise<unknown> {
+  if (!response.ok) throw new Error(`RDAP request failed with ${String(response.status)}`);
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > RDAP_MAX_RESPONSE_BYTES)
+    throw new Error("RDAP response exceeds byte limit");
+  if (response.body === null) throw new Error("RDAP response body is missing");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const read = await reader.read();
+    if (read.done) break;
+    size += read.value.byteLength;
+    if (size > RDAP_MAX_RESPONSE_BYTES) throw new Error("RDAP response exceeds byte limit");
+    chunks.push(read.value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
+    ) as unknown;
+  } catch {
+    throw new Error("RDAP response is not valid JSON");
+  }
+}
+
+async function loadCachedState(
+  cache: RdapCache | undefined,
+  key: Request,
+  endpoint: string,
+): Promise<RegistrationState | null> {
+  const cached = await cacheMatch(cache, key);
+  if (cached === undefined) return null;
+  try {
+    return parseCachedState(await boundedJson(cached), endpoint);
+  } catch {
+    // Cache is an availability optimisation, never the source of truth.
+    return null;
+  }
+}
+
+async function cacheState(
+  cache: RdapCache | undefined,
+  key: Request,
+  state: RegistrationState,
+): Promise<void> {
+  await cachePut(
+    cache,
+    key,
+    new Response(JSON.stringify(state), {
+      headers: {
+        "cache-control": `s-maxage=${String(RDAP_LOOKUP_TTL_SECONDS)}`,
+        "content-type": "application/json",
+      },
+    }),
+  );
+}
+
+async function cacheMatch(
+  cache: RdapCache | undefined,
+  key: Request,
+): Promise<Response | undefined> {
+  if (cache === undefined) return undefined;
+  try {
+    return await cache.match(key);
+  } catch {
+    return undefined;
+  }
+}
+
+async function cachePut(
+  cache: RdapCache | undefined,
+  key: Request,
+  value: Response,
+): Promise<void> {
+  if (cache === undefined) return;
+  try {
+    await cache.put(key, value);
+  } catch {
+    // Cache failure must not block live authoritative RDAP.
+  }
+}
+
+function parseCachedState(value: unknown, endpoint: string): RegistrationState {
+  if (!isRecord(value)) throw new Error("RDAP cache entry is invalid");
+  if (
+    (value.registeredAt !== undefined &&
+      value.registeredAt !== null &&
+      typeof value.registeredAt !== "string") ||
+    (value.expiryAt !== null && typeof value.expiryAt !== "string") ||
+    !isStringArray(value.lockCodes) ||
+    !isStringArray(value.nameservers) ||
+    (value.registrantHandle !== null && typeof value.registrantHandle !== "string") ||
+    (value.delegationSigned !== null && typeof value.delegationSigned !== "boolean")
+  ) {
+    throw new Error("RDAP cache entry is invalid");
+  }
+  const registeredAt =
+    value.registeredAt === null || typeof value.registeredAt === "string"
+      ? value.registeredAt
+      : null;
+  const expiryAt =
+    value.expiryAt === null || typeof value.expiryAt === "string" ? value.expiryAt : null;
+  const registrantHandle =
+    value.registrantHandle === null || typeof value.registrantHandle === "string"
+      ? value.registrantHandle
+      : null;
+  const delegationSigned =
+    value.delegationSigned === null || typeof value.delegationSigned === "boolean"
+      ? value.delegationSigned
+      : null;
+  return {
+    registeredAt,
+    expiryAt,
+    lockCodes: stringArray(value.lockCodes)
+      .map(normalizeStatus)
+      .filter((item) => EPP_LOCK_CODES.has(item))
+      .sort(),
+    nameservers: stringArray(value.nameservers)
+      .map((item) => item.toLowerCase().replace(/\.$/u, ""))
+      .sort(),
+    registrantHandle,
+    delegationSigned,
+    rdapUrl: endpoint,
+  };
+}
+
+function normalizedDomain(value: string): string | null {
+  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
+  if (
+    domain.length === 0 ||
+    domain.length > 253 ||
+    domain.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+  )
+    return null;
+  return domain;
+}
+function isRdapBaseUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && value.endsWith("/");
+  } catch {
+    return false;
+  }
+}
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function array(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+function stringArray(value: unknown): readonly string[] {
+  return array(value).filter((item): item is string => typeof item === "string");
+}
+function isStringArray(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+function normalizeStatus(value: string): string {
+  return value
+    .trim()
+    .replace(/([a-z])([A-Z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[\s-]+/gu, " ");
+}
+function retryAfterMilliseconds(value: string | null, now: Date): number | null {
+  if (value === null) return null;
+  if (/^[0-9]+$/u.test(value)) {
+    const seconds = Number(value);
+    return Number.isSafeInteger(seconds) ? Math.min(seconds * 1_000, 60_000) : null;
+  }
+  const retryAt = Date.parse(value);
+  if (!Number.isFinite(retryAt)) return null;
+  return Math.min(Math.max(retryAt - now.getTime(), 0), 60_000);
+}

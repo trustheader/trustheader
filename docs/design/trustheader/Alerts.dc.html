@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/colors.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/typography.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/radius.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/elevation.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/motion.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/base.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/styles.css">
+<script src="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/_ds_bundle.js"></script>
+</helmet>
+<div class="{{ shellClass }}" style="display:flex;height:100vh;overflow:hidden;background:var(--color-canvas);font-family:var(--font-sans);color:var(--color-ink)">
+<aside style="width:15rem;flex-shrink:0;display:flex;flex-direction:column;height:100%;color:#fff;background:linear-gradient(180deg,var(--color-sidebar-top) 0%,var(--color-sidebar) 100%)">
+<div style="display:flex;align-items:center;gap:0.625rem;height:3.5rem;padding:0 1.25rem;flex-shrink:0">
+<div style="width:2rem;height:2rem;border-radius:0.5rem;background:var(--color-accent-product-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-check" size="18" color="var(--color-accent-product)" hint-size="18px,18px"></x-import>
+</div>
+<span style="font-size:0.9375rem;font-weight:700;letter-spacing:-0.01em;color:#fff">TrustHeader</span>
+</div>
+<nav style="display:flex;flex-direction:column;gap:1.25rem;padding:0.75rem;flex:1;overflow-y:auto">
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Monitoring</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Overview.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="layout-dashboard" size="18" hint-size="18px,18px"></x-import>Overview</a>
+<a href="Domains.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="18" hint-size="18px,18px"></x-import>Domains</a>
+<a href="Reports.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="file-text" size="18" hint-size="18px,18px"></x-import>Reports</a>
+<a href="Assessments.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="stethoscope" size="18" hint-size="18px,18px"></x-import>Assessments</a>
+<a href="Sources.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="server" size="18" hint-size="18px,18px"></x-import>Sources</a>
+<a href="TLS.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-alert" size="18" hint-size="18px,18px"></x-import>TLS delivery</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Policy</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Rollout.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="plane" size="18" hint-size="18px,18px"></x-import>Rollout &amp; enforcement</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Automation</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Alerts.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:#fff;background:var(--color-sidebar-active)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="triangle-alert" size="18" hint-size="18px,18px"></x-import>Alerts &amp; notifications</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Platform</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Diagnostics.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="activity" size="18" hint-size="18px,18px"></x-import>Diagnostics</a>
+</div>
+</div>
+</nav>
+<div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Operator" size="sm" hint-size="28px,28px"></x-import>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Operator</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">Signed in via Access</p>
+</div>
+</div>
+</aside>
+<main style="flex:1;min-width:0;overflow-y:auto">
+<div style="position:sticky;top:0;z-index:30;border-bottom:1px solid var(--color-border);background:color-mix(in oklab, var(--color-surface) 80%, transparent);backdrop-filter:blur(6px)">
+<div style="display:flex;height:3rem;align-items:center;justify-content:space-between;gap:1rem;padding:0 1.5rem;max-width:72rem;margin:0 auto">
+<nav style="display:flex;align-items:center;gap:0.25rem;font-size:0.875rem">
+<a href="Overview.dc.html" style="color:var(--color-muted);text-decoration:none">TrustHeader</a>
+<span style="color:var(--color-muted);display:flex"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="chevron-right" size="14" hint-size="14px,14px"></x-import></span>
+<span style="color:var(--color-ink);font-weight:500">Alerts</span>
+</nav>
+<div style="display:flex;align-items:center;gap:0.5rem">
+<label style="display:inline-flex;align-items:center;gap:0.375rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;padding:0 0.5rem;height:2rem;cursor:pointer">
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Theme</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="14" hint-size="14px,14px"></x-import>
+<select onChange="{{ setTheme }}" value="{{ theme }}" style="border:none;background:transparent;color:inherit;font-family:var(--font-sans);font-size:0.8125rem;cursor:pointer;outline:none">
+<option value="system">System</option>
+<option value="light">Light</option>
+<option value="dark">Dark</option>
+</select>
+</label>
+<button type="button" disabled aria-label="Search is not available yet" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:not-allowed;opacity:0.5">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
+<span>Search...</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
+</button>
+</div>
+</div>
+</div>
+<div style="max-width:72rem;margin:0 auto;padding:2rem 1.5rem 4rem">
+
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1.25rem">
+<div>
+<h1 style="font-size:1.5rem;line-height:2rem;font-weight:700;letter-spacing:-0.02em;color:var(--color-ink);margin:0">Alerts &amp; notifications</h1>
+<p style="font-size:0.875rem;color:var(--color-ink-faint);margin:2px 0 0">Configure what fires and where it goes, then review what already has.</p>
+</div>
+<div style="text-align:right">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" icon="plus" disabled="{{ true }}" hint-size="110px,40px">New rule</x-import>
+<p style="margin:0.375rem 0 0;font-size:0.75rem;color:var(--color-muted)">Custom rule creation is not available yet.</p>
+</div>
+</div>
+
+<div style="margin-bottom:1.5rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Tabs" tabs="{{ tabs }}" active="{{ tab }}" onChange="{{ setTab }}" hint-size="440px,40px"></x-import>
+</div>
+
+<sc-if value="{{ isRules }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;flex-direction:column;gap:1.25rem;margin-bottom:1.5rem">
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">New sender detected</p>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Fires when a previously-unseen source sends above 5 messages in a day for a monitored domain. Approved and muted sources never fire.</p>
+<div style="display:flex;gap:0.375rem;margin-top:0.625rem">
+<span style="font-size:0.75rem;font-weight:500;color:var(--color-ink-faint);border:1px solid var(--color-border);border-radius:999px;padding:2px 9px">Email</span>
+<span style="font-size:0.75rem;font-weight:500;color:var(--color-ink-faint);border:1px solid var(--color-border);border-radius:999px;padding:2px 9px">Webhook</span>
+</div>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Toggle" checked="{{ true }}" hint-size="36px,20px"></x-import>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--color-border)">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Severity<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option selected="{{ true }}">info</option><option>warn</option><option>critical</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Delivery<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option selected="{{ true }}">immediate</option><option>digest</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Scope<input value="all" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:7rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Threshold<input value="5" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:4rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted);flex:1;min-width:10rem">Parameters (JSON)<input value="{&quot;comparisonWindowDays&quot;:1}" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink);background:var(--color-surface)"></label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" hint-size="84px,32px">Save rule</x-import>
+</div>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="chart-column" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">Compliance regression</p>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Fires when the aligned pass rate over the last day drops more than 10 points against the trailing 14-day baseline, or assessment score regresses.</p>
+<div style="display:flex;gap:0.375rem;margin-top:0.625rem">
+<span style="font-size:0.75rem;font-weight:500;color:var(--color-ink-faint);border:1px solid var(--color-border);border-radius:999px;padding:2px 9px">Email</span>
+</div>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Toggle" checked="{{ true }}" hint-size="36px,20px"></x-import>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--color-border)">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Severity<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option>info</option><option>warn</option><option selected="{{ true }}">critical</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Delivery<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option selected="{{ true }}">immediate</option><option>digest</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Scope<input value="all" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:7rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Threshold<input value="10" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:4rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted);flex:1;min-width:10rem">Parameters (JSON)<input value="{&quot;minimumComparedMessages&quot;:100}" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink);background:var(--color-surface)"></label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" hint-size="84px,32px">Save rule</x-import>
+</div>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="git-compare" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">DNS drift &amp; policy downgrade</p>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:2px 9px;font-size:0.6875rem;font-weight:600;text-transform:uppercase;letter-spacing:0.03em">High severity</span>
+</div>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Fires immediately when DMARC, SPF, DKIM, MX, MTA-STS or TLS-RPT records change or disappear. Changes made through TrustHeader never fire this.</p>
+<div style="display:flex;gap:0.375rem;margin-top:0.625rem">
+<span style="font-size:0.75rem;font-weight:500;color:var(--color-ink-faint);border:1px solid var(--color-border);border-radius:999px;padding:2px 9px">Email</span>
+<span style="font-size:0.75rem;font-weight:500;color:var(--color-ink-faint);border:1px solid var(--color-border);border-radius:999px;padding:2px 9px">Webhook</span>
+</div>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Toggle" checked="{{ true }}" hint-size="36px,20px"></x-import>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--color-border)">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Severity<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option>info</option><option>warn</option><option selected="{{ true }}">critical</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Delivery<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option selected="{{ true }}">immediate</option><option>digest</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Scope<input value="all" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:7rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Threshold<input value="0" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:4rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted);flex:1;min-width:10rem">Parameters (JSON)<input value="{}" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink);background:var(--color-surface)"></label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" hint-size="84px,32px">Save rule</x-import>
+</div>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block;opacity:0.6" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="triangle-alert" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">Failure spike &amp; TLS delivery</p>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Fires on authentication failures above baseline, or a certificate-expired result reported in a TLS report. Off until at least 7 days of baseline data exist.</p>
+<div style="display:flex;gap:0.375rem;margin-top:0.625rem">
+<span style="font-size:0.75rem;font-weight:500;color:var(--color-ink-faint);border:1px solid var(--color-border);border-radius:999px;padding:2px 9px">Email</span>
+</div>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Toggle" checked="{{ false }}" hint-size="36px,20px"></x-import>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--color-border)">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Severity<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option>info</option><option selected="{{ true }}">warn</option><option>critical</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Delivery<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option selected="{{ true }}">immediate</option><option>digest</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Scope<input value="all" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:7rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Threshold<input value="5" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:4rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted);flex:1;min-width:10rem">Parameters (JSON)<input value="{&quot;minimumBaselineDays&quot;:7}" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink);background:var(--color-surface)"></label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" hint-size="84px,32px">Save rule</x-import>
+</div>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,110px">
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:flex-start;justify-content:space-between">
+<div style="display:flex;gap:0.875rem;min-width:0;flex:1">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="activity" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">Ingest pipeline health</p>
+<p style="margin:3px 0 0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Fires when unknown or malformed payload volume spikes at least 2&times; over baseline. Tenant-wide: this rule cannot be scoped to individual domains.</p>
+<div style="display:flex;gap:0.375rem;margin-top:0.625rem">
+<span style="font-size:0.75rem;font-weight:500;color:var(--color-ink-faint);border:1px solid var(--color-border);border-radius:999px;padding:2px 9px">Webhook</span>
+</div>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Toggle" checked="{{ true }}" hint-size="36px,20px"></x-import>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:end;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--color-border)">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Severity<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option>info</option><option selected="{{ true }}">warn</option><option>critical</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Delivery<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option selected="{{ true }}">immediate</option><option>digest</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Scope<input value="all (tenant-wide)" disabled="{{ true }}" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-muted);background:var(--color-canvas-deep);width:9rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Threshold<input value="50" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:4rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted);flex:1;min-width:10rem">Parameters (JSON)<input value="{&quot;spikeMultiplier&quot;:2}" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink);background:var(--color-surface)"></label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" hint-size="84px,32px">Save rule</x-import>
+</div>
+</x-import>
+
+</div>
+
+</sc-if>
+
+<sc-if value="{{ isChannels }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;flex-direction:column;gap:1.25rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.5rem" style="display:block" hint-size="100%,150px">
+<h2 style="margin:0 0 0.25rem;font-size:1rem;font-weight:600;color:var(--color-ink)">Add a delivery channel</h2>
+<p style="margin:0 0 1rem;font-size:0.8125rem;color:var(--color-ink-faint)">An allowlisted email address or an HTTPS webhook. Slack and Teams can be added but do not deliver yet.</p>
+<div style="display:flex;flex-wrap:wrap;gap:0.875rem;align-items:end">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Channel ID<input placeholder="ops-email" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);width:10rem"></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Kind<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"><option>email</option><option>webhook</option><option>slack</option><option>teams</option></select></label>
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted);flex:1;min-width:14rem">Target<input placeholder="ops@example.com" style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.375rem 0.5rem;font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface)"></label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" size="sm" hint-size="108px,32px">Add channel</x-import>
+</div>
+</x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block" hint-size="100%,140px">
+<div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Configured channels</div>
+<div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="log-out" size="16" color="var(--color-ink-faint)" hint-size="16px,16px"></x-import>
+<div style="flex:1;min-width:0">
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">ops-email</p>
+<p style="margin:1px 0 0;font-size:0.75rem;color:var(--color-ink-faint);font-family:var(--font-mono)">••••••••@example.com</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Delivered</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" hint-size="52px,30px">Test</x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" hint-size="72px,30px">Remove</x-import>
+</div>
+<div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="external-link" size="16" color="var(--color-ink-faint)" hint-size="16px,16px"></x-import>
+<div style="flex:1;min-width:0">
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">ops-webhook</p>
+<p style="margin:1px 0 0;font-size:0.75rem;color:var(--color-ink-faint);font-family:var(--font-mono)">https://hooks.example.com/••••••••</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-canvas-deep);color:var(--color-ink-faint);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Not tested</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" hint-size="52px,30px">Test</x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" hint-size="72px,30px">Remove</x-import>
+</div>
+</x-import>
+</div>
+</sc-if>
+
+<sc-if value="{{ isHistory }}" hint-placeholder-val="{{ false }}">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block;overflow:hidden" hint-size="100%,400px">
+<div style="overflow-x:auto">
+<table style="width:100%;border-collapse:collapse;font-size:0.8125rem">
+<caption style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Alert history, newest first</caption>
+<thead>
+<tr>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Severity</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Alert</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Domain</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Detail</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Fired</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Critical</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">Policy downgrade detected</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">northwind.example</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">DMARC policy weakened from reject to none</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-muted);text-align:right;white-space:nowrap">12m ago</td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-warn-light);color:var(--color-warn);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Warn</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">Compliance regression</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">fabrikam.example</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">Aligned pass rate dropped 14.2 points vs trailing baseline</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-muted);text-align:right;white-space:nowrap">3h ago</td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-accent-light);color:var(--color-accent);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Info</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">New sender detected</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">acme.example</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">203.0.113.44 · 340 messages, no prior history</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-muted);text-align:right;white-space:nowrap">1d ago</td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-warn-light);color:var(--color-warn);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Warn</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">Failure spike</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">contoso.example</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">SPF failures 3.4x above 14-day baseline</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-muted);text-align:right;white-space:nowrap">2d ago</td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Critical</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:600;color:var(--color-ink)">TLS delivery issue</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">acme.example</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">certificate-expired reported by 2 senders</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-muted);text-align:right;white-space:nowrap">3d ago</td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-accent-light);color:var(--color-accent);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Info</span></td>
+<td style="padding:0.875rem 1.25rem;font-weight:600;color:var(--color-ink)">Weekly digest sent</td>
+<td style="padding:0.875rem 1.25rem;color:var(--color-ink-light)">All domains</td>
+<td style="padding:0.875rem 1.25rem;color:var(--color-ink-faint)">4 domains, 3 open findings</td>
+<td style="padding:0.875rem 1.25rem;color:var(--color-muted);text-align:right;white-space:nowrap">6d ago</td>
+</tr>
+</tbody>
+</table>
+</div>
+</x-import>
+
+<div style="margin-top:1.5rem">
+<h2 style="margin:0 0 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink)">Digests</h2>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block" hint-size="100%,120px">
+<div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)">
+<div>
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">ops-email</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint)">19 Aug 00:00 &ndash; 20 Aug 00:00 UTC &middot; 3 events</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Delivered</span>
+</div>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:0.875rem 1.25rem">
+<div>
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">ops-email</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint)">18 Aug 00:00 &ndash; 19 Aug 00:00 UTC &middot; 1 event</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Delivered</span>
+</div>
+</x-import>
+</div>
+</sc-if>
+
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { theme: 'light', tab: 'rules' };
+  renderVals() {
+    const theme = this.state.theme;
+    const tab = this.state.tab;
+    return {
+      shellClass: theme === 'dark' ? 'dark' : '',
+      theme,
+      themeIcon: theme === 'dark' ? 'moon' : 'sun',
+      setTheme: (e) => this.setState({ theme: e.target.value }),
+      tabs: [{ id: 'rules', label: 'Rules' }, { id: 'channels', label: 'Delivery channels' }, { id: 'history', label: 'Alert history' }],
+      tab,
+      setTab: (id) => this.setState({ tab: id }),
+      isRules: tab === 'rules',
+      isChannels: tab === 'channels',
+      isHistory: tab === 'history',
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+From: discarded-envelope-sender@sender.example.invalid
+To: discarded-envelope-recipient@recipient.example.invalid
+Subject: discarded outer subject marker
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=feedback-report; boundary="synthetic-arf"
+
+--synthetic-arf
+Content-Type: text/plain; charset=utf-8
+
+Discarded human-readable body marker.
+--synthetic-arf
+Content-Type: message/feedback-report
+
+Feedback-Type: auth-failure
+User-Agent: synthetic-report-generator/1.0
+Version: 1
+Auth-Failure: dmarc
+Identity-Alignment: dkim
+Original-Envelope-Id: synthetic-feedback-001
+Original-Mail-From: discarded-local-part@sender.example.invalid
+Original-Rcpt-To: discarded-recipient@recipient.example.invalid
+Reported-Domain: example.invalid
+Source-IP: 192.0.2.55
+DKIM-Identity: discarded-dkim-local@signing.example.invalid
+X-Unnamed-Private-Header: discarded unnamed header marker
+--synthetic-arf
+Content-Type: text/rfc822-headers
+
+From: discarded-original-sender@sender.example.invalid
+To: discarded-original-recipient@recipient.example.invalid
+Subject: discarded original subject marker
+X-Private-Header: discarded original header marker
+--synthetic-arf--

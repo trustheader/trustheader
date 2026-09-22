@@ -1,0 +1,396 @@
+import { Button } from "@m7kni/ui";
+import { CopyIcon } from "@phosphor-icons/react";
+import { useEffect, useId, useRef, useState } from "react";
+
+import { defaultFetch } from "../shared/fetcher.ts";
+import { Timestamp } from "./presentation.jsx";
+import { calloutClass } from "./shell-primitives.jsx";
+import { SurfaceState, useSurface } from "./surface-shared.jsx";
+
+export function managedRecordsPath(domain) {
+  return `/api/v1/managed-records?policyDomain=${encodeURIComponent(domain)}`;
+}
+
+export default function DomainManagedRecordsPage({ domain }) {
+  const [reload, setReload] = useState(0);
+  const [restoringKey, setRestoringKey] = useState(null);
+  const [restoreError, setRestoreError] = useState(null);
+  const [restoreStatus, setRestoreStatus] = useState("idle");
+  const [confirmationRecord, setConfirmationRecord] = useState(null);
+  const restoreStatusRef = useRef(null);
+  const restoreTriggerRef = useRef(null);
+  const restoreOperations = useRef(new Map());
+  const state = useSurface(
+    typeof domain === "string" ? `${managedRecordsPath(domain)}#request-${reload}` : null,
+  );
+  const data = state.status === "ready" ? managedRecordsState(state.data) : null;
+
+  async function restore(record) {
+    setRestoringKey(record.recordKey);
+    setRestoreError(null);
+    setRestoreStatus("restoring");
+    const operationId = restoreOperations.current.get(record.recordKey) ?? crypto.randomUUID();
+    restoreOperations.current.set(record.recordKey, operationId);
+    try {
+      const response = await defaultFetch(
+        `/api/v1/managed-records/${encodeURIComponent(record.recordKey)}/restore?policyDomain=${encodeURIComponent(domain)}`,
+        {
+          method: "POST",
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: JSON.stringify({
+            confirm: true,
+            expectedCurrentValues: record.current.values,
+            operationId,
+          }),
+        },
+      );
+      const body = await response.json();
+      if (!response.ok || body?.status !== "ok") {
+        throw new Error(body?.error?.message ?? `The restore failed with ${response.status}.`);
+      }
+      restoreOperations.current.delete(record.recordKey);
+      setRestoreStatus("restored");
+      setReload((value) => value + 1);
+    } catch (error) {
+      setRestoreError(error instanceof Error ? error.message : "The record could not be restored.");
+      setRestoreStatus("failed");
+    } finally {
+      setRestoringKey(null);
+    }
+  }
+
+  function closeConfirmation() {
+    setConfirmationRecord(null);
+    const trigger = restoreTriggerRef.current;
+    queueMicrotask(() => trigger?.focus());
+  }
+
+  function requestRestore(record, trigger) {
+    restoreTriggerRef.current = trigger;
+    setRestoreStatus("idle");
+    setConfirmationRecord(record);
+  }
+
+  async function confirmRestore() {
+    const record = confirmationRecord;
+    if (record === null) return;
+    setConfirmationRecord(null);
+    await restore(record);
+    restoreStatusRef.current?.focus();
+  }
+
+  return (
+    <section
+      aria-label="Managed records and rollback"
+      className="grid min-w-0 gap-6 text-ink"
+      data-screen="domain-managed-records"
+      data-v2-editor="domain-managed-records"
+    >
+      <header className="border-b border-border pb-5">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          DNS drift recovery
+        </p>
+        <h2 className="mt-1 text-lg font-semibold">Managed records for {domain}</h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          Changed records show the previous verified and current observed values. Restoration is
+          only offered when this service owns the record and the last verified value is unambiguous.
+        </p>
+      </header>
+      <p
+        aria-live="polite"
+        className="sr-only"
+        data-restore-status={restoreStatus}
+        ref={restoreStatusRef}
+        role="status"
+        tabIndex={-1}
+      >
+        {restoreStatus === "idle"
+          ? "No restore is in progress."
+          : restoreStatus === "restoring"
+            ? "Restoring the verified value."
+            : restoreStatus === "restored"
+              ? "The verified value was restored. Refreshing managed record history."
+              : "The verified value could not be restored."}
+      </p>
+      {state.status !== "ready" ? (
+        <SurfaceState state={state} />
+      ) : data === null || data.policyDomain !== domain ? (
+        <section className={calloutClass({ tone: "fail" })} role="alert">
+          <h3 className="text-sm font-semibold">Managed record history could not be read</h3>
+          <p className="mt-1 text-sm text-ink-soft">
+            The tenant-scoped drift response was invalid.
+          </p>
+        </section>
+      ) : (
+        <ManagedRecordDrift
+          domain={domain}
+          records={data.records}
+          onRestore={requestRestore}
+          restoringKey={restoringKey}
+          confirmationRecord={confirmationRecord}
+          onCancelRestore={closeConfirmation}
+          onConfirmRestore={confirmRestore}
+        />
+      )}
+      {restoreError === null ? null : (
+        <section className={calloutClass({ tone: "fail" })} role="alert">
+          <h3 className="text-sm font-semibold">The verified value was not restored</h3>
+          <p className="mt-1 text-sm text-ink-soft">{restoreError}</p>
+        </section>
+      )}
+    </section>
+  );
+}
+
+export function ManagedRecordDrift({
+  domain,
+  records,
+  onRestore,
+  restoringKey,
+  confirmationRecord = null,
+  onCancelRestore = () => {},
+  onConfirmRestore = () => {},
+}) {
+  if (records.length === 0) {
+    return (
+      <section className={calloutClass()} role="status">
+        <h3 className="text-sm font-semibold">No record drift found</h3>
+        <p className="mt-1 text-sm text-ink-soft">
+          The two latest DNS snapshots for {domain} do not contain changed records.
+        </p>
+      </section>
+    );
+  }
+  return (
+    <div className="grid min-w-0 gap-6" aria-label={`Changed DNS records for ${domain}`}>
+      {records.map((record) => (
+        <section
+          className="grid min-w-0 gap-4 border-y border-border bg-surface px-6 py-4"
+          key={record.recordKey}
+          data-record-key={record.recordKey}
+          data-management={record.management}
+        >
+          <h3 className="text-sm font-semibold">{record.recordName}</h3>
+          <p className="text-sm text-ink-soft">
+            <code>{record.recordType}</code> / {record.recordKind} /{" "}
+            <span data-v2-status-word="management">
+              {record.management === "managed" ? "Managed by this service" : "Unmanaged"}
+            </span>
+          </p>
+          <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+            <RecordValue title="Previous verified value" observation={record.previous} copyable />
+            <RecordValue title="Current observed value" observation={record.current} />
+          </div>
+          {record.management === "managed" && record.restore.available ? (
+            <div className="grid gap-2 border-t border-border pt-4">
+              <p className="text-sm text-ink-soft">
+                <strong>Confirm that the current observed value is still shown</strong>
+              </p>
+              <Button
+                className="min-h-0 w-fit"
+                size="sm"
+                disabled={restoringKey !== null}
+                onClick={(event) => onRestore(record, event.currentTarget)}
+                aria-busy={restoringKey === record.recordKey}
+              >
+                {restoringKey === record.recordKey
+                  ? "Restoring verified value…"
+                  : "Restore known-good value"}
+              </Button>
+            </div>
+          ) : null}
+        </section>
+      ))}
+      {confirmationRecord === null ? null : (
+        <RestoreConfirmation
+          record={confirmationRecord}
+          onCancel={onCancelRestore}
+          onConfirm={onConfirmRestore}
+          busy={restoringKey !== null}
+        />
+      )}
+    </div>
+  );
+}
+
+function RestoreConfirmation({ record, onCancel, onConfirm, busy }) {
+  const ownerRef = useRef(null);
+  useEffect(() => {
+    const owner = ownerRef.current;
+    owner?.showModal();
+    owner?.focus();
+    return () => {
+      if (owner?.open) owner.close();
+    };
+  }, []);
+  return (
+    <dialog
+      aria-describedby="managed-record-restore-consequence"
+      aria-labelledby="managed-record-restore-heading"
+      aria-modal="true"
+      className="m-auto w-[calc(100%_-_2rem)] max-w-lg border border-strong bg-raised p-5 text-ink shadow-sm backdrop:bg-inverse/20"
+      onCancel={(event) => {
+        event.preventDefault();
+        onCancel();
+      }}
+      ref={ownerRef}
+      role="alertdialog"
+      tabIndex={-1}
+    >
+      <div className="grid gap-4">
+        <h3 className="text-base font-semibold" id="managed-record-restore-heading">
+          Restore the previous verified value?
+        </h3>
+        <p className="text-sm text-ink-soft" id="managed-record-restore-consequence">
+          This writes the previous verified value for {record.recordName}. Confirm that the current
+          observed value shown in this diff is still current before restoring it.
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            className="min-h-0"
+            size="sm"
+            variant="outline"
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+          <Button
+            className="min-h-0"
+            size="sm"
+            variant="destructive"
+            type="button"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            Confirm restore
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+function RecordValue({ title, observation, copyable = false }) {
+  return (
+    <section className="min-w-0" aria-label={title}>
+      <h4 className="text-sm font-semibold">{title}</h4>
+      <p className="mt-1 text-xs text-ink-muted">
+        <span
+          className="font-mono font-semibold uppercase"
+          data-observation-state={observation.state}
+        >
+          {observation.state === "unresolved" ? "○ SKIPPED unresolved" : observation.state}
+        </span>{" "}
+        at <Timestamp value={observation.observedAt} />
+      </p>
+      {observation.values.length === 0 ? (
+        <p>No value observed.</p>
+      ) : (
+        <ul className="mt-3 grid gap-2">
+          {observation.values.map((value) => (
+            <li className="grid min-w-0 gap-2 border-t border-border pt-2" key={value}>
+              <code
+                className="break-all text-xs"
+                {...(copyable ? { "data-copy-value": value } : {})}
+              >
+                {value}
+              </code>
+              {copyable ? <CopyValueButton label={title.toLowerCase()} value={value} /> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function CopyValueButton({ label, value }) {
+  const [state, setState] = useState("idle");
+  const statusId = useId();
+  async function copy() {
+    try {
+      if (typeof globalThis.navigator?.clipboard?.writeText !== "function") {
+        throw new Error("Clipboard access is unavailable.");
+      }
+      await globalThis.navigator.clipboard.writeText(value);
+      setState("success");
+    } catch {
+      setState("failure");
+    }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        className="min-h-0 w-fit"
+        size="sm"
+        variant="outline"
+        type="button"
+        aria-describedby={statusId}
+        aria-label={`Copy ${label}: ${value}`}
+        onClick={() => void copy()}
+      >
+        <CopyIcon aria-hidden="true" size={14} /> Copy value
+      </Button>
+      <span
+        className="text-xs text-ink-muted"
+        id={statusId}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {state === "success"
+          ? "Copied exactly."
+          : state === "failure"
+            ? "Copy failed. Select and copy the value manually."
+            : "Copies this exact value."}
+      </span>
+    </div>
+  );
+}
+
+export function managedRecordsState(value) {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    typeof value.policyDomain !== "string" ||
+    !Array.isArray(value.records) ||
+    !value.records.every(isManagedRecord)
+  ) {
+    return null;
+  }
+  return value;
+}
+
+function isManagedRecord(record) {
+  return (
+    record !== null &&
+    typeof record === "object" &&
+    typeof record.recordKey === "string" &&
+    typeof record.recordKind === "string" &&
+    typeof record.recordName === "string" &&
+    typeof record.recordType === "string" &&
+    ["managed", "unmanaged"].includes(record.management) &&
+    isObservation(record.previous) &&
+    isObservation(record.current) &&
+    record.restore !== null &&
+    typeof record.restore === "object" &&
+    typeof record.restore.available === "boolean" &&
+    (record.restore.value === null || typeof record.restore.value === "string") &&
+    (record.management === "managed" || record.restore.available === false)
+  );
+}
+
+function isObservation(observation) {
+  return (
+    observation !== null &&
+    typeof observation === "object" &&
+    ["present", "absent", "unresolved"].includes(observation.state) &&
+    Array.isArray(observation.values) &&
+    observation.values.every((value) => typeof value === "string") &&
+    typeof observation.observedAt === "string" &&
+    !Number.isNaN(new Date(observation.observedAt).valueOf())
+  );
+}

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/colors.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/typography.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/radius.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/elevation.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/motion.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/base.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/styles.css">
+<script src="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/_ds_bundle.js"></script>
+</helmet>
+<div class="{{ shellClass }}" style="display:flex;height:100vh;overflow:hidden;background:var(--color-canvas);font-family:var(--font-sans);color:var(--color-ink)">
+<aside style="width:15rem;flex-shrink:0;display:flex;flex-direction:column;height:100%;color:#fff;background:linear-gradient(180deg,var(--color-sidebar-top) 0%,var(--color-sidebar) 100%)">
+<div style="display:flex;align-items:center;gap:0.625rem;height:3.5rem;padding:0 1.25rem;flex-shrink:0">
+<div style="width:2rem;height:2rem;border-radius:0.5rem;background:var(--color-accent-product-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-check" size="18" color="var(--color-accent-product)" hint-size="18px,18px"></x-import>
+</div>
+<span style="font-size:0.9375rem;font-weight:700;letter-spacing:-0.01em;color:#fff">TrustHeader</span>
+</div>
+<nav style="display:flex;flex-direction:column;gap:1.25rem;padding:0.75rem;flex:1;overflow-y:auto">
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Monitoring</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Overview.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="layout-dashboard" size="18" hint-size="18px,18px"></x-import>Overview</a>
+<a href="Domains.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="18" hint-size="18px,18px"></x-import>Domains</a>
+<a href="Reports.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:#fff;background:var(--color-sidebar-active)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="file-text" size="18" hint-size="18px,18px"></x-import>Reports</a>
+<a href="Assessments.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="stethoscope" size="18" hint-size="18px,18px"></x-import>Assessments</a>
+<a href="Sources.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="server" size="18" hint-size="18px,18px"></x-import>Sources</a>
+<a href="TLS.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-alert" size="18" hint-size="18px,18px"></x-import>TLS delivery</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Policy</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Rollout.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="plane" size="18" hint-size="18px,18px"></x-import>Rollout &amp; enforcement</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Automation</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Alerts.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="triangle-alert" size="18" hint-size="18px,18px"></x-import>Alerts &amp; notifications</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Platform</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Diagnostics.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="activity" size="18" hint-size="18px,18px"></x-import>Diagnostics</a>
+</div>
+</div>
+</nav>
+<div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Operator" size="sm" hint-size="28px,28px"></x-import>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Operator</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">Signed in via Access</p>
+</div>
+</div>
+</aside>
+<main style="flex:1;min-width:0;overflow-y:auto">
+<div style="position:sticky;top:0;z-index:30;border-bottom:1px solid var(--color-border);background:color-mix(in oklab, var(--color-surface) 80%, transparent);backdrop-filter:blur(6px)">
+<div style="display:flex;height:3rem;align-items:center;justify-content:space-between;gap:1rem;padding:0 1.5rem;max-width:72rem;margin:0 auto">
+<nav style="display:flex;align-items:center;gap:0.25rem;font-size:0.875rem">
+<a href="Overview.dc.html" style="color:var(--color-muted);text-decoration:none">TrustHeader</a>
+<span style="color:var(--color-muted);display:flex"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="chevron-right" size="14" hint-size="14px,14px"></x-import></span>
+<span style="color:var(--color-ink);font-weight:500">Reports</span>
+</nav>
+<div style="display:flex;align-items:center;gap:0.5rem">
+<label style="display:inline-flex;align-items:center;gap:0.375rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;padding:0 0.5rem;height:2rem;cursor:pointer">
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Theme</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="14" hint-size="14px,14px"></x-import>
+<select onChange="{{ setTheme }}" value="{{ theme }}" style="border:none;background:transparent;color:inherit;font-family:var(--font-sans);font-size:0.8125rem;cursor:pointer;outline:none">
+<option value="system">System</option>
+<option value="light">Light</option>
+<option value="dark">Dark</option>
+</select>
+</label>
+<button type="button" disabled aria-label="Search is not available yet" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:not-allowed;opacity:0.5">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
+<span>Search...</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
+</button>
+</div>
+</div>
+</div>
+<div style="max-width:72rem;margin:0 auto;padding:2rem 1.5rem 4rem">
+
+<div style="margin-bottom:1.25rem">
+<h1 style="font-size:1.5rem;line-height:2rem;font-weight:700;letter-spacing:-0.02em;color:var(--color-ink);margin:0">Reports</h1>
+<p style="font-size:0.875rem;color:var(--color-ink-faint);margin:2px 0 0">Ingested reports, count-weighted alignment, and anything still waiting on triage, for acme.example.</p>
+</div>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;margin-bottom:1.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Reports ingested (30d)" value="187" icon="file-text" hint-size="100%,104px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Records processed" value="28,109" icon="database" hint-size="100%,104px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Unresolved payloads" value="2" icon="circle-alert" hint-size="100%,104px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.StatCard" label="Failure reports (30d)" value="0" icon="file-text" hint-size="100%,104px"></x-import>
+</div>
+
+<div style="margin-bottom:1.5rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Tabs" tabs="{{ tabs }}" active="{{ tab }}" onChange="{{ setTab }}" hint-size="420px,40px"></x-import>
+</div>
+
+<sc-if value="{{ isBrowser }}" hint-placeholder-val="{{ true }}">
+<div style="margin-bottom:1.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.1rem 1.25rem" style="display:block" hint-size="100%,80px">
+<div style="display:flex;flex-wrap:wrap;gap:0.875rem;align-items:flex-end">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.TextField" label="Reporter" placeholder="e.g. google.com" hint-size="200px,60px"></x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Select" label="Report type" options="{{ reportTypeOptions }}" value="all" hint-size="180px,60px"></x-import>
+<div>
+<p style="margin:0 0 0.375rem;font-size:0.8125rem;font-weight:500;color:var(--color-ink)">Period</p>
+<p style="margin:0;padding:0.5rem 0.75rem;border:1px solid var(--color-border);border-radius:var(--radius-lg);font-size:0.875rem;color:var(--color-ink-faint);background:var(--color-canvas)">Last 30 days</p>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" icon="funnel" hint-size="130px,40px">Apply filters</x-import>
+</div>
+</x-import>
+</div>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block;overflow:hidden" hint-size="100%,400px">
+<div style="overflow-x:auto">
+<table style="width:100%;border-collapse:collapse;font-size:0.8125rem">
+<caption style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Ingested reports, newest first</caption>
+<thead>
+<tr>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Reporter · type</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Period · received</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Warnings</th>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Authenticity</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Archive</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="font-weight:600;color:var(--color-ink)">google.com</span><br><span style="color:var(--color-ink-faint);font-size:0.75rem">DMARC aggregate · 14,208 records</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">18–19 Aug 2026<br><span style="color:var(--color-muted);font-size:0.75rem">received 2h ago</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">None recorded</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>High</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);text-align:right"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" icon="download" hint-size="100px,30px">Download</x-import></td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="font-weight:600;color:var(--color-ink)">outlook.com</span><br><span style="color:var(--color-ink-faint);font-size:0.75rem">DMARC aggregate · 9,532 records</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">18–19 Aug 2026<br><span style="color:var(--color-muted);font-size:0.75rem">received 3h ago</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">None recorded</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>High</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);text-align:right"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" icon="download" hint-size="100px,30px">Download</x-import></td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="font-weight:600;color:var(--color-ink)">yahoo.com</span><br><span style="color:var(--color-ink-faint);font-size:0.75rem">DMARC aggregate · 3,014 records</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">17–18 Aug 2026<br><span style="color:var(--color-muted);font-size:0.75rem">received 1d ago</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-warn)">1 warning: unrecognised policy_override value on 4 rows</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-warn-light);color:var(--color-warn);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Medium: relayed through a third party</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);text-align:right"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" icon="download" hint-size="100px,30px">Download</x-import></td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="font-weight:600;color:var(--color-ink)">mail.fabrikam-vendor.example</span><br><span style="color:var(--color-ink-faint);font-size:0.75rem">DMARC aggregate · 640 records</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">18–19 Aug 2026<br><span style="color:var(--color-muted);font-size:0.75rem">received 5h ago</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-faint)">None recorded</td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Low: self-reported, no corroborating signature</span></td>
+<td style="padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);text-align:right;color:var(--color-muted);font-size:0.75rem">Archive expired before indexing</td>
+</tr>
+<tr>
+<td style="padding:0.875rem 1.25rem"><span style="font-weight:600;color:var(--color-ink)">amazonses.com</span><br><span style="color:var(--color-ink-faint);font-size:0.75rem">SMTP TLS · 218 records</span></td>
+<td style="padding:0.875rem 1.25rem;color:var(--color-ink-light)">17–18 Aug 2026<br><span style="color:var(--color-muted);font-size:0.75rem">received 8h ago</span></td>
+<td style="padding:0.875rem 1.25rem;color:var(--color-ink-faint)">None recorded</td>
+<td style="padding:0.875rem 1.25rem"><span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-weight:500"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>High</span></td>
+<td style="padding:0.875rem 1.25rem;text-align:right"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" icon="download" hint-size="100px,30px">Download</x-import></td>
+</tr>
+</tbody>
+</table>
+</div>
+</x-import>
+</sc-if>
+
+<sc-if value="{{ isAlignment }}" hint-placeholder-val="{{ false }}">
+<div style="margin-bottom:1.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.5rem" style="display:block" hint-size="100%,220px">
+<h2 style="margin:0 0 0.75rem;font-size:1.0625rem;font-weight:600;color:var(--color-ink)">Authentication and alignment</h2>
+<p style="margin:0 0 1.25rem;font-size:0.875rem;color:var(--color-ink-light);line-height:1.6">27,624 of 28,109 messages with a known evaluated outcome passed DMARC (98.3%). DKIM or SPF may satisfy DMARC; both are not required. 197 messages had unknown outcomes and were excluded from both the pass and fail counts.</p>
+<div style="overflow-x:auto">
+<table style="width:100%;border-collapse:collapse;font-size:0.8125rem">
+<thead>
+<tr>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Aligned mechanism</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Messages</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Share</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">DMARC result</th>
+</tr>
+</thead>
+<tbody>
+<tr><th scope="row" style="text-align:left;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:500;color:var(--color-ink)">Both DKIM and SPF aligned</th><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">26,010</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">92.5%</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-success)">Pass</td></tr>
+<tr><th scope="row" style="text-align:left;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:500;color:var(--color-ink)">DKIM aligned only</th><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">1,180</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">4.2%</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-success)">Pass</td></tr>
+<tr><th scope="row" style="text-align:left;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:500;color:var(--color-ink)">SPF aligned only</th><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">434</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">1.5%</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-success)">Pass</td></tr>
+<tr><th scope="row" style="text-align:left;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);font-weight:500;color:var(--color-ink)">Neither aligned</th><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">288</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">1.0%</td><td style="text-align:right;padding:0.75rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ember)">Fail</td></tr>
+<tr><th scope="row" style="text-align:left;padding:0.75rem 1.25rem;font-weight:500;color:var(--color-ink)">Unknown outcome</th><td style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-ink-light)">197</td><td style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-ink-light)">0.7%</td><td style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted)">Excluded · unknown</td></tr>
+</tbody>
+</table>
+</div>
+</x-import>
+</div>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block;overflow:hidden" hint-size="100%,260px">
+<div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Top sending sources</div>
+<div style="overflow-x:auto">
+<table style="width:100%;border-collapse:collapse;font-size:0.8125rem">
+<thead>
+<tr>
+<th scope="col" style="text-align:left;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Source</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Messages</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Aligned pass</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Aligned fail</th>
+<th scope="col" style="text-align:right;padding:0.75rem 1.25rem;color:var(--color-muted);font-weight:600;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--color-border)">Pass rate</th>
+</tr>
+</thead>
+<tbody>
+<tr><th scope="row" style="text-align:left;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-family:var(--font-mono);font-weight:600;color:var(--color-ink)">209.85.220.41<br><small style="font-family:var(--font-sans);font-weight:400;color:var(--color-ink-faint)">Google Workspace</small></th><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">14,208</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">14,190</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">12</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">99.9%</td></tr>
+<tr><th scope="row" style="text-align:left;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-family:var(--font-mono);font-weight:600;color:var(--color-ink)">40.107.65.90<br><small style="font-family:var(--font-sans);font-weight:400;color:var(--color-ink-faint)">Microsoft 365</small></th><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">9,532</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">9,501</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">24</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">99.7%</td></tr>
+<tr><th scope="row" style="text-align:left;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);font-family:var(--font-mono);font-weight:600;color:var(--color-ink)">54.240.8.25<br><small style="font-family:var(--font-sans);font-weight:400;color:var(--color-ink-faint)">Amazon SES</small></th><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">3,551</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">3,498</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink-light)">40</td><td style="text-align:right;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);color:var(--color-ink)">98.9%</td></tr>
+<tr><th scope="row" style="text-align:left;padding:0.875rem 1.25rem;font-weight:500;color:var(--color-ink-faint)">42 additional sources</th><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink-faint)">618</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink-faint)">435</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-ink-faint)">142</td><td style="text-align:right;padding:0.875rem 1.25rem;color:var(--color-muted);font-size:0.75rem">Grouped to keep this view bounded</td></tr>
+</tbody>
+</table>
+</div>
+</x-import>
+</sc-if>
+
+<sc-if value="{{ isTriage }}" hint-placeholder-val="{{ false }}">
+<div style="margin-bottom:1.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block;overflow:hidden" hint-size="100%,220px">
+<div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Unknown and unparsed payloads</div>
+<div style="padding:1.1rem 1.25rem;border-bottom:1px solid var(--color-border)">
+<div style="display:flex;flex-wrap:wrap;gap:0.625rem;align-items:baseline;margin-bottom:0.375rem">
+<span style="font-weight:600;color:var(--color-ink);font-size:0.875rem">Malformed payload</span>
+<span style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-muted)">ERR_XML_MALFORMED</span>
+<span style="color:var(--color-muted);font-size:0.75rem">received 6h ago</span>
+</div>
+<p style="margin:0 0 0.375rem;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Root element was not &lt;feedback&gt;. This payload may be a bounce notification misrouted to the reports address rather than a DMARC report.</p>
+<p style="margin:0;font-size:0.75rem;color:var(--color-muted)">Reprocessing: pending</p>
+</div>
+<div style="padding:1.1rem 1.25rem">
+<div style="display:flex;flex-wrap:wrap;gap:0.625rem;align-items:baseline;margin-bottom:0.375rem">
+<span style="font-weight:600;color:var(--color-ink);font-size:0.875rem">Archive missing</span>
+<span style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-muted)">ERR_ARCHIVE_MISSING</span>
+<span style="color:var(--color-muted);font-size:0.75rem">received 2d ago</span>
+</div>
+<p style="margin:0 0 0.375rem;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">The original object could not be found in the archive at ingest time, so there is nothing to reprocess.</p>
+<p style="margin:0;font-size:0.75rem;color:var(--color-muted)">Reprocessing: resolved</p>
+</div>
+</x-import>
+</div>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.25rem 1.5rem" style="display:block" hint-size="100%,90px">
+<p style="margin:0;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.6"><strong style="color:var(--color-ink)">No failure reports received.</strong> Most major providers do not send DMARC failure reports, even when a domain publishes a failure-reporting address. An empty list here is normal on its own and does not indicate a reporting problem.</p>
+</x-import>
+</sc-if>
+
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { theme: 'light', tab: 'browser' };
+  renderVals() {
+    const theme = this.state.theme;
+    const tab = this.state.tab;
+    return {
+      shellClass: theme === 'dark' ? 'dark' : '',
+      theme,
+      themeIcon: theme === 'dark' ? 'moon' : 'sun',
+      setTheme: (e) => this.setState({ theme: e.target.value }),
+      tabs: [
+        { id: 'browser', label: 'Ingested reports' },
+        { id: 'alignment', label: 'Alignment & volume' },
+        { id: 'triage', label: 'Needs triage' },
+      ],
+      tab,
+      setTab: (id) => this.setState({ tab: id }),
+      isBrowser: tab === 'browser',
+      isAlignment: tab === 'alignment',
+      isTriage: tab === 'triage',
+      reportTypeOptions: [
+        { value: 'all', label: 'All report types' },
+        { value: 'dmarc-aggregate', label: 'DMARC aggregate' },
+        { value: 'dmarc-failure', label: 'DMARC failure' },
+        { value: 'tlsrpt', label: 'SMTP TLS' },
+        { value: 'unknown', label: 'Unknown' },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

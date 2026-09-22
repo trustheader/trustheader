@@ -1,0 +1,612 @@
+/* global process */
+
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  PROGRAMMATIC_ONLY_ROUTES,
+  validateApiRouteAccounting,
+} from "../../scripts/policy/api-route-accounting.mjs";
+import {
+  UNIMPORTED_MODULE_EXCEPTIONS,
+  validateUnusedDeclarations,
+} from "../../scripts/policy/unused-declarations.mjs";
+
+const repositoryRoot = path.resolve(import.meta.dirname, "../..");
+const policyCheck = path.join(repositoryRoot, "scripts/policy/check.mjs");
+const temporaryRoots = [];
+
+function createFixture(options = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), "dmarc-reporties-policy-"));
+  temporaryRoots.push(root);
+  mkdirSync(path.join(root, "src/shared"), { recursive: true });
+  mkdirSync(path.join(root, "src/api"), { recursive: true });
+  mkdirSync(path.join(root, "src/client"), { recursive: true });
+  mkdirSync(path.join(root, "src/observability"), { recursive: true });
+  mkdirSync(path.join(root, "migrations"), { recursive: true });
+  writeFileSync(
+    path.join(root, "src/shared/resolver.ts"),
+    options.resolverSource ?? "export {};\n",
+  );
+  writeFileSync(path.join(root, "src/example.ts"), options.source ?? "export {};\n");
+  writeFileSync(
+    path.join(root, "src/observability/alerts.ts"),
+    `export const NO_REPORT_ALERT_TEMPLATE = { uid: "dmarc-ingest-no-report" };
+     export const STATIC_ALERT = { uid: "dmarc-ingest-fixture" };\n`,
+  );
+  writeFileSync(
+    path.join(root, "src/observability/telemetry.ts"),
+    "const SUBJECT_KEY_PATTERN = /^[0-9a-f]{16}$/u;\n",
+  );
+  const routeSource =
+    options.routeSource ??
+    `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/example" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
+      ] as const;\n`;
+  const registrySeams = PROGRAMMATIC_ONLY_ROUTES.filter(
+    ({ path: routePath }) =>
+      routePath !== "/api/v1/alerts/template-trigger" &&
+      routePath !== "/api/v1/pending-changes/detect",
+  )
+    .map(
+      ({ method, path: routePath }) =>
+        `        { method: ${JSON.stringify(method)}, path: ${JSON.stringify(routePath)} },`,
+    )
+    .join("\n");
+  writeFileSync(
+    path.join(root, "src/api/routes.ts"),
+    routeSource.replace(
+      "export const API_V1_ROUTES = [",
+      `export const API_V1_ROUTES = [\n${registrySeams}`,
+    ),
+  );
+  writeFileSync(
+    path.join(root, "src/client/example.jsx"),
+    options.clientSource ??
+      `export async function load(request) { return request("/api/v1/example"); }\n`,
+  );
+  for (const exception of UNIMPORTED_MODULE_EXCEPTIONS) {
+    const exceptionPath = path.join(root, exception.path);
+    mkdirSync(path.dirname(exceptionPath), { recursive: true });
+    writeFileSync(exceptionPath, "export {};\n");
+  }
+  writeFileSync(
+    path.join(root, "src/fixture-entry.ts"),
+    `import "./example";
+import "./shared/resolver";
+import "./api/routes";
+import "./client/example.jsx";
+import "./observability/alerts";
+import "./observability/telemetry";
+`,
+  );
+  writeFileSync(
+    path.join(root, "src/client/main.jsx"),
+    options.entrySource ?? `import "./example.jsx";\n`,
+  );
+  mkdirSync(path.join(root, "docs/data-sources"), { recursive: true });
+  const reviewedSource = options.source ?? "export {};\n";
+  const metadata = {
+    status: "active",
+    sourceUrls: ["https://example.invalid/data"],
+    checkedAt: "2026-08-20",
+    licence: { spdx: "CC0-1.0", evidenceUrl: "https://example.invalid/licence" },
+    acquisitionMode: "source-embedded",
+    redistribution: { verdict: "permitted", evidence: "Fixture grant." },
+    consumers: ["src/example.ts"],
+  };
+  writeFileSync(
+    path.join(root, "docs/data-sources/inventory.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      excludedScopes: ["e2e", "report-inbox", "test"],
+      entries: [
+        {
+          id: "fixture-data",
+          name: "Fixture data",
+          ...metadata,
+          reviewedMetadataSha256: createHash("sha256")
+            .update(JSON.stringify(metadata))
+            .digest("hex"),
+          reviewedInputs: [
+            {
+              path: "src/example.ts",
+              sha256: createHash("sha256").update(reviewedSource).digest("hex"),
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  mkdirSync(path.join(root, ".github/workflows"), { recursive: true });
+  writeFileSync(
+    path.join(root, ".github/workflows/ci.yml"),
+    `jobs:
+  gate:
+    runs-on: ${options.runnerLabel ?? "arc-arm64"}
+  deploy:
+    environment: production
+    steps:
+      - run: npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env app
+`,
+  );
+  writeFileSync(
+    path.join(root, "package.json"),
+    JSON.stringify({
+      scripts: {
+        "deploy:dry-run":
+          'wrangler deploy --dry-run --cwd /tmp --config "$repo_root/wrangler.jsonc" --env app',
+      },
+    }),
+  );
+  writeFileSync(
+    path.join(root, "migrations/0001_initial.sql"),
+    options.migration ??
+      "CREATE TABLE example (tenant_id TEXT NOT NULL, id INTEGER PRIMARY KEY);\n",
+  );
+
+  const signal = (destination) => ({
+    enabled: true,
+    destinations: [destination],
+    head_sampling_rate: 1,
+    persist: false,
+  });
+  const worker =
+    options.observability === false
+      ? { main: "src/fixture-entry.ts" }
+      : {
+          main: "src/fixture-entry.ts",
+          observability: {
+            logs: signal("grafana-logs"),
+            traces: signal("grafana-traces"),
+          },
+        };
+  const app = {
+    ...worker,
+    assets: {
+      binding: "ASSETS",
+      not_found_handling: "single-page-application",
+      run_worker_first: options.appWorkerFirst !== false,
+    },
+  };
+  writeFileSync(
+    path.join(root, "wrangler.jsonc"),
+    JSON.stringify({
+      env: {
+        ingest: worker,
+        processor: worker,
+        report_auth_dns: worker,
+        app,
+        mcp: worker,
+        public: worker,
+      },
+    }),
+  );
+  return root;
+}
+
+function runPolicy(root) {
+  try {
+    return execFileSync(process.execPath, [policyCheck, root], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    return error.stderr;
+  }
+}
+
+afterEach(() => {
+  for (const root of temporaryRoots.splice(0)) rmSync(root, { force: true, recursive: true });
+});
+
+describe("Workers policy check", () => {
+  it("accepts the required signal shape and tenant-scoped migration", () => {
+    expect(runPolicy(createFixture())).not.toContain("API route accounting:");
+  });
+
+  it("rejects a newly canonical route without a client caller", async () => {
+    const root = createFixture({
+      routeSource: `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/example" },
+        { method: "GET", path: "/api/v1/newly-uncalled" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
+      ] as const;\n`,
+    });
+
+    await expect(validateApiRouteAccounting(root)).resolves.toMatchObject({
+      failures: [
+        "API route accounting: no shipping client caller or programmatic-only reason: GET /api/v1/newly-uncalled.",
+      ],
+    });
+  });
+
+  it("rejects a Wrangler binding that shipping source never reads", async () => {
+    const root = createFixture();
+    const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
+    config.env.app.ratelimits = [
+      { name: "UNUSED_FIXTURE_LIMITER", namespace_id: "1000", simple: { limit: 1, period: 60 } },
+    ];
+
+    await expect(validateUnusedDeclarations(root, config)).resolves.toContain(
+      "Unused binding declaration: app binding UNUSED_FIXTURE_LIMITER is never read under src/.",
+    );
+  });
+
+  it("rejects a source module that no shipping source imports", async () => {
+    const root = createFixture();
+    const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
+    writeFileSync(path.join(root, "src/unimported.ts"), "export const unused = true;\n");
+
+    await expect(validateUnusedDeclarations(root, config)).resolves.toContain(
+      "Unimported source module: src/unimported.ts has no importer under src/.",
+    );
+  });
+
+  it("reports a missing source tree through the policy failure aggregator", () => {
+    const root = createFixture();
+    rmSync(path.join(root, "src"), { recursive: true });
+
+    expect(runPolicy(root)).toContain("Unused declarations: required input is missing: src/");
+  });
+
+  it("rejects token reasons and stale exact-path declaration exceptions", async () => {
+    const root = createFixture();
+    const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
+
+    await expect(
+      validateUnusedDeclarations(
+        root,
+        config,
+        [{ environment: "app", name: "REMOVED_BINDING", reason: "legacy" }],
+        [{ path: "src/removed.ts", reason: "legacy" }],
+      ),
+    ).resolves.toEqual(
+      expect.arrayContaining([
+        "Unused binding declaration: exception needs a substantive reason: app:REMOVED_BINDING.",
+        "Unused binding declaration: exception is stale: app:REMOVED_BINDING.",
+        "Unimported source module: exception needs a substantive reason: src/removed.ts.",
+        "Unimported source module: exception is stale: src/removed.ts.",
+      ]),
+    );
+  });
+
+  it("rejects a programmatic-only route that is no longer canonical", async () => {
+    const root = createFixture();
+    const stale = [
+      ...PROGRAMMATIC_ONLY_ROUTES,
+      { method: "GET", path: "/api/v1/removed", reason: "No longer a real endpoint." },
+    ];
+
+    await expect(validateApiRouteAccounting(root, stale)).resolves.toMatchObject({
+      failures: ["API route accounting: programmatic-only entry is stale: GET /api/v1/removed."],
+    });
+  });
+
+  it("rejects a programmatic-only entry with a blank reason", async () => {
+    const root = createFixture();
+    await expect(
+      validateApiRouteAccounting(root, [
+        { method: "POST", path: "/api/v1/alerts/template-trigger", reason: "   " },
+      ]),
+    ).resolves.toMatchObject({
+      failures: expect.arrayContaining([
+        "API route accounting: programmatic-only entry needs a non-empty reason: POST /api/v1/alerts/template-trigger.",
+      ]),
+    });
+  });
+
+  it("rejects a programmatic-only entry with a token reason", async () => {
+    const root = createFixture();
+    await expect(
+      validateApiRouteAccounting(root, [
+        { method: "POST", path: "/api/v1/alerts/template-trigger", reason: "harness" },
+      ]),
+    ).resolves.toMatchObject({
+      failures: expect.arrayContaining([
+        "API route accounting: programmatic-only entry needs a substantive reason: POST /api/v1/alerts/template-trigger.",
+      ]),
+    });
+  });
+
+  it("matches parameterized caller construction but not an unrelated route literal", async () => {
+    const root = createFixture({
+      routeSource: `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/reports/:reportId" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
+        { method: "GET", path: "/api/v1/uncalled" },
+      ] as const;\n`,
+      clientSource: `
+        const unrelated = "/api/v1/uncalled";
+        console.info(unrelated);
+        export async function load(reportId, request) {
+          return request(\`/api/v1/reports/\${encodeURIComponent(reportId)}\`);
+        }
+      `,
+    });
+    const result = await validateApiRouteAccounting(root);
+
+    expect(result.inventory).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/reports/:reportId",
+        status: "reached",
+      }),
+    );
+    expect(result.failures).toContain(
+      "API route accounting: no shipping client caller or programmatic-only reason: GET /api/v1/uncalled.",
+    );
+  });
+
+  it("does not count an unimported client caller as a reached route", async () => {
+    const root = createFixture({
+      routeSource: `export const API_V1_ROUTES = [
+        { method: "GET", path: "/api/v1/example" },
+        { method: "GET", path: "/api/v1/export" },
+        { method: "POST", path: "/api/v1/alerts/template-trigger" },
+        { method: "POST", path: "/api/v1/pending-changes/detect" },
+      ] as const;\n`,
+    });
+    writeFileSync(
+      path.join(root, "src/client/orphan-export.jsx"),
+      `import { exportData } from "./orphan-export-helper.jsx";
+       void exportData();\n`,
+    );
+    writeFileSync(
+      path.join(root, "src/client/orphan-export-helper.jsx"),
+      `export async function exportData(request) { return request("/api/v1/export"); }\n`,
+    );
+
+    const result = await validateApiRouteAccounting(root);
+    expect(result.inventory).toContainEqual(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/v1/export",
+        status: "currently-unreachable",
+      }),
+    );
+    expect(result.failures).toContain(
+      "API route accounting: no shipping client caller or programmatic-only reason: GET /api/v1/export.",
+    );
+  });
+
+  it("counts a caller reachable through a mounted dynamic import", async () => {
+    const root = createFixture({ entrySource: `void import("./example.jsx");\n` });
+    await expect(validateApiRouteAccounting(root)).resolves.toMatchObject({ failures: [] });
+  });
+
+  it("fails rather than skipping missing observability input", () => {
+    expect(runPolicy(createFixture({ observability: false }))).toContain(
+      "Design rule 11: ingest observability.logs.enabled must be explicitly true.",
+    );
+  });
+
+  it("rejects a workflow job on a GitHub-hosted runner", () => {
+    expect(runPolicy(createFixture({ runnerLabel: "ubuntu-latest" }))).toContain(
+      "runs-on must be a self-hosted label (arc-arm64), not ubuntu-latest.",
+    );
+  });
+
+  it("requires all application assets to traverse Worker authentication", () => {
+    expect(runPolicy(createFixture({ appWorkerFirst: false }))).toContain(
+      "app assets must set run_worker_first to true",
+    );
+  });
+
+  it("flags unbounded mapped I/O and resolver URLs assigned before fetch", () => {
+    const output = runPolicy(
+      createFixture({
+        source: `
+        const names = ['a'];
+        await Promise.all(names.map((name) => fetch(name)));
+        const resolverUrl = env.DNS_RESOLVER_PRIMARY;
+        await fetch(resolverUrl);
+      `,
+      }),
+    );
+    expect(output).toContain(
+      "Design rule 3: src/example.ts uses Promise.all() over a mapped collection.",
+    );
+    expect(output).toContain("fetches a DNS resolver outside src/shared/resolver.ts");
+  });
+
+  it("allows resolver URLs assigned before fetch inside the resolver module", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          resolverSource: `
+            const resolverUrl = env.DNS_RESOLVER_PRIMARY;
+            await fetch(resolverUrl);
+          `,
+        }),
+      ),
+    ).not.toContain("API route accounting:");
+  });
+
+  it.each([
+    'await fetch(new URL("/dns-query", env.DNS_RESOLVER_PRIMARY));',
+    "await fetch(`${env.DNS_RESOLVER_PRIMARY}/dns-query`);",
+    'await fetch(env.DNS_RESOLVER_PRIMARY + "/dns-query");',
+  ])("flags a constructed resolver URL outside the resolver module", (source) => {
+    expect(runPolicy(createFixture({ source }))).toContain(
+      "fetches a DNS resolver outside src/shared/resolver.ts",
+    );
+  });
+
+  it("flags a migration table that omits tenant_id", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: "CREATE TABLE example (id INTEGER PRIMARY KEY);\n",
+        }),
+      ),
+    ).toContain(
+      "Domain contract §2.2: migrations/0001_initial.sql table example omits tenant_id TEXT NOT NULL.",
+    );
+  });
+
+  it("accepts a tenant primary key whose not-null constraint is enforced by WITHOUT ROWID", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: "CREATE TABLE example (tenant_id TEXT PRIMARY KEY) WITHOUT ROWID;\n",
+        }),
+      ),
+    ).not.toContain("table example omits tenant_id TEXT NOT NULL");
+  });
+
+  it("permits only the named pre-resolution lifecycle table without tenant ownership", () => {
+    const output = runPolicy(
+      createFixture({
+        migration: `CREATE TABLE pre_resolution_ingest_archive (
+          r2_key TEXT PRIMARY KEY,
+          received_at TEXT NOT NULL,
+          resolution_outcome TEXT NOT NULL CHECK (
+            resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous')
+          ),
+          first_observed_at TEXT NOT NULL,
+          raw_deleted_at TEXT
+        ) WITHOUT ROWID;`,
+      }),
+    );
+
+    expect(output).not.toContain("pre_resolution_ingest_archive omits tenant_id");
+  });
+
+  it.each(["'processing', 'retention'", "'processing', 'retention', 'replay'"])(
+    "permits the exact reference-bound pre-resolution lease kinds %s",
+    (kinds) => {
+      const output = runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_processing_lease (
+          r2_key TEXT PRIMARY KEY,
+          claim_token TEXT NOT NULL,
+          claim_kind TEXT NOT NULL,
+          claimed_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          FOREIGN KEY (r2_key) REFERENCES pre_resolution_ingest_archive (r2_key) ON DELETE CASCADE,
+          CHECK (length(claim_token) BETWEEN 1 AND 128),
+          CHECK (claim_kind IN (${kinds})),
+          CHECK (claimed_at >= 0),
+          CHECK (expires_at > claimed_at)
+        ) WITHOUT ROWID;`,
+        }),
+      );
+
+      expect(output).not.toContain("pre_resolution_processing_lease omits tenant_id");
+      expect(output).not.toContain("table pre_resolution_processing_lease does not match");
+    },
+  );
+
+  it("rejects an unreferenced copy of the global pre-resolution lease exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_processing_lease (
+            r2_key TEXT PRIMARY KEY,
+            claim_token TEXT NOT NULL,
+            claim_kind TEXT NOT NULL,
+            claimed_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+          );`,
+        }),
+      ),
+    ).toContain("table pre_resolution_processing_lease does not match");
+  });
+
+  it("rejects a malformed copy of the named global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT,
+            received_at TEXT NOT NULL
+          );`,
+        }),
+      ),
+    ).toContain("Domain contract §2.2.1");
+  });
+
+  it("rejects extra columns on the exact global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT PRIMARY KEY,
+            received_at TEXT NOT NULL,
+            resolution_outcome TEXT NOT NULL CHECK (
+              resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous')
+            ),
+            first_observed_at TEXT NOT NULL,
+            raw_deleted_at TEXT,
+            payload TEXT
+          );`,
+        }),
+      ),
+    ).toContain("Domain contract §2.2.1");
+  });
+
+  it("rejects an expanded outcome set on the exact global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT PRIMARY KEY,
+            received_at TEXT NOT NULL,
+            resolution_outcome TEXT NOT NULL CHECK (
+              resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous', 'tenant-owned')
+            ),
+            first_observed_at TEXT NOT NULL,
+            raw_deleted_at TEXT
+          );`,
+        }),
+      ),
+    ).toContain("Domain contract §2.2.1");
+  });
+
+  it("rejects later columns added to the exact global lifecycle exception", () => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `CREATE TABLE pre_resolution_ingest_archive (
+            r2_key TEXT PRIMARY KEY,
+            received_at TEXT NOT NULL,
+            resolution_outcome TEXT NOT NULL CHECK (
+              resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous')
+            ),
+            first_observed_at TEXT NOT NULL,
+            raw_deleted_at TEXT
+          );
+          ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;`,
+        }),
+      ),
+    ).toContain("alters the exact global pre-resolution lifecycle shape");
+  });
+
+  it("ignores transient migration tables without relaxing application-table scoping", () => {
+    const output = runPolicy(
+      createFixture({
+        migration: `
+          CREATE TABLE migration_0016_count_guard (
+            difference INTEGER NOT NULL CHECK (difference = 0)
+          );
+          CREATE TABLE example (id INTEGER PRIMARY KEY);
+        `,
+      }),
+    );
+
+    expect(output).not.toContain("table migration_0016_count_guard omits");
+    expect(output).toContain(
+      "Domain contract §2.2: migrations/0001_initial.sql table example omits tenant_id TEXT NOT NULL.",
+    );
+  });
+});

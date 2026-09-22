@@ -1,0 +1,614 @@
+import { DurableObject } from "cloudflare:workers";
+
+import type {
+  ClaimResult,
+  CoordinatorFailure,
+  EnqueueResult,
+  LeaseKind,
+  LeaseResult,
+  RunOutcome,
+  RunState,
+} from "../shared/types";
+import { createLeaseKindHandlerRegistry, type LeaseKindHandlerRegistry } from "./handlers";
+
+export const CLAIM_GRACE_MS = 60_000;
+export const DAILY_ASSESSMENT_CRON = "0 12 * * *";
+export const TWICE_DAILY_ASSESSMENT_CRON = "17 15 * * *";
+
+export function assessmentScheduleDue(value: string | undefined, cron: string): boolean {
+  const schedule = value?.trim().toLowerCase() === "twice-daily" ? "twice-daily" : "daily";
+  return (
+    cron === DAILY_ASSESSMENT_CRON ||
+    (schedule === "twice-daily" && cron === TWICE_DAILY_ASSESSMENT_CRON)
+  );
+}
+
+const LEASE_KINDS: readonly LeaseKind[] = [
+  "assessment",
+  "alert-evaluation",
+  "index-refresh",
+  "backfill",
+];
+const MIN_LEASE_TTL_MS = 1_000;
+const MAX_LEASE_TTL_MS = 900_000;
+const HANDLER_LEASE_TTL_MS = 30_000;
+const HANDLER_DEADLINE_SAFETY_MS = 1_000;
+const RETRY_DELAY_BASE_MS = 5_000;
+const RETRY_DELAY_MAX_MS = 15 * 60_000;
+
+type LeaseRow = Record<string, SqlStorageValue> & {
+  lease_id: string;
+  expires_at: number;
+};
+
+type ScheduleRow = Record<string, SqlStorageValue> & {
+  kind: LeaseKind;
+  next_run_at: number;
+};
+
+type RunStateRow = Record<string, SqlStorageValue> & {
+  last_started_at: number | null;
+  last_finished_at: number | null;
+  last_outcome: RunOutcome | null;
+  last_error_code: string | null;
+  consecutive_failures: number;
+  cursor: string | null;
+};
+
+type ClaimRow = Record<string, SqlStorageValue> & {
+  claim_token: string;
+  claimed_at: number;
+  confirmed_at: number | null;
+};
+
+type SubjectRow = Record<string, SqlStorageValue> & {
+  subject: string;
+};
+
+type DequeuedSubject = SubjectRow & {
+  enqueued_at: number;
+};
+
+export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
+  readonly #handlers: LeaseKindHandlerRegistry;
+
+  constructor(ctx: DurableObjectState, env: Cloudflare.ProcessorEnv) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS lease (
+        kind TEXT PRIMARY KEY,
+        lease_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS schedule (
+        kind TEXT PRIMARY KEY,
+        next_run_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS run_state (
+        kind TEXT PRIMARY KEY,
+        last_started_at INTEGER,
+        last_finished_at INTEGER,
+        last_outcome TEXT,
+        last_error_code TEXT,
+        consecutive_failures INTEGER NOT NULL DEFAULT 0,
+        cursor TEXT
+      );
+      CREATE TABLE IF NOT EXISTS event_claim (
+        event_key TEXT PRIMARY KEY,
+        claim_token TEXT NOT NULL,
+        claimed_at INTEGER NOT NULL,
+        confirmed_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS pending_subject (
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        enqueued_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, subject)
+      );
+      CREATE INDEX IF NOT EXISTS pending_subject_by_kind_enqueued_at
+        ON pending_subject (kind, enqueued_at, subject);
+    `);
+    this.#handlers = createLeaseKindHandlerRegistry(this.env);
+  }
+
+  acquireLease(kind: LeaseKind, ttlMs: number): Promise<LeaseResult> {
+    const now = Date.now();
+    const current = this.#lease(kind);
+    if (current !== null && current.expires_at > now) {
+      return Promise.resolve({
+        acquired: false,
+        leaseId: null,
+        expiresAt: current.expires_at,
+      });
+    }
+
+    if (current !== null) {
+      this.ctx.storage.sql.exec("DELETE FROM lease WHERE kind = ?", kind);
+    }
+    const leaseId = crypto.randomUUID();
+    const expiresAt = now + clampLeaseTtl(Number.isFinite(ttlMs) ? ttlMs : MIN_LEASE_TTL_MS);
+    this.ctx.storage.sql.exec(
+      "INSERT INTO lease (kind, lease_id, expires_at) VALUES (?, ?, ?)",
+      kind,
+      leaseId,
+      expiresAt,
+    );
+    return Promise.resolve({ acquired: true, leaseId, expiresAt });
+  }
+
+  releaseLease(kind: LeaseKind, leaseId: string): Promise<boolean> {
+    const current = this.#lease(kind);
+    if (current === null || current.expires_at <= Date.now() || current.lease_id !== leaseId) {
+      if (current !== null && current.expires_at <= Date.now()) {
+        this.ctx.storage.sql.exec(
+          "DELETE FROM lease WHERE kind = ? AND lease_id = ?",
+          kind,
+          current.lease_id,
+        );
+      }
+      return Promise.resolve(false);
+    }
+    this.ctx.storage.sql.exec("DELETE FROM lease WHERE kind = ? AND lease_id = ?", kind, leaseId);
+    return Promise.resolve(true);
+  }
+
+  async scheduleNextRun(kind: LeaseKind, atEpochMs: number): Promise<void> {
+    const scheduledAt = normalizedEpochMs(atEpochMs);
+    this.ctx.storage.sql.exec(
+      `INSERT INTO schedule (kind, next_run_at) VALUES (?, ?)
+       ON CONFLICT (kind) DO UPDATE SET next_run_at = excluded.next_run_at`,
+      kind,
+      scheduledAt,
+    );
+    await this.#rearmAlarm();
+  }
+
+  claimEvent(key: string, withinMs: number): Promise<ClaimResult> {
+    const eventKey = requiredValue(key, "event key");
+    const now = Date.now();
+    const existing = this.ctx.storage.sql
+      .exec<ClaimRow>(
+        `SELECT claim_token, claimed_at, confirmed_at
+         FROM event_claim WHERE event_key = ?`,
+        eventKey,
+      )
+      .toArray()[0];
+    if (existing !== undefined) {
+      const suppressedUntil =
+        existing.confirmed_at === null
+          ? existing.claimed_at + CLAIM_GRACE_MS
+          : existing.confirmed_at + normalizedWindow(withinMs);
+      if (suppressedUntil > now) {
+        return Promise.resolve({
+          claimed: false,
+          claimToken: null,
+          suppressedUntil,
+        });
+      }
+    }
+
+    const claimToken = crypto.randomUUID();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO event_claim
+         (event_key, claim_token, claimed_at, confirmed_at)
+       VALUES (?, ?, ?, NULL)
+       ON CONFLICT (event_key) DO UPDATE SET
+         claim_token = excluded.claim_token,
+         claimed_at = excluded.claimed_at,
+         confirmed_at = NULL`,
+      eventKey,
+      claimToken,
+      now,
+    );
+    return Promise.resolve({
+      claimed: true,
+      claimToken,
+      suppressedUntil: null,
+    });
+  }
+
+  confirmEvent(key: string, claimToken: string): Promise<boolean> {
+    const now = Date.now();
+    const existing = this.#claim(key);
+    if (
+      existing?.claim_token !== claimToken ||
+      existing.confirmed_at !== null ||
+      existing.claimed_at + CLAIM_GRACE_MS <= now
+    ) {
+      return Promise.resolve(false);
+    }
+    this.ctx.storage.sql.exec(
+      `UPDATE event_claim SET confirmed_at = ?
+       WHERE event_key = ? AND claim_token = ? AND confirmed_at IS NULL`,
+      now,
+      key,
+      claimToken,
+    );
+    return Promise.resolve(true);
+  }
+
+  releaseClaim(key: string, claimToken: string): Promise<boolean> {
+    const existing = this.#claim(key);
+    if (existing?.claim_token !== claimToken || existing.confirmed_at !== null) {
+      return Promise.resolve(false);
+    }
+    this.ctx.storage.sql.exec(
+      `DELETE FROM event_claim
+       WHERE event_key = ? AND claim_token = ? AND confirmed_at IS NULL`,
+      key,
+      claimToken,
+    );
+    return Promise.resolve(true);
+  }
+
+  async enqueueSubject(kind: LeaseKind, subject: string): Promise<EnqueueResult> {
+    const pendingSubject = requiredValue(subject, "subject");
+    const now = Date.now();
+    const state = this.#stateRow(kind);
+    const lease = this.#lease(kind);
+    if (state?.cursor === pendingSubject && lease !== null && lease.expires_at > now) {
+      return { enqueued: false, state: "running", scheduledFor: null };
+    }
+    const queued = this.ctx.storage.sql
+      .exec<{ subject: string }>(
+        `SELECT subject FROM pending_subject
+         WHERE kind = ? AND subject = ?`,
+        kind,
+        pendingSubject,
+      )
+      .toArray()[0];
+    if (queued !== undefined) {
+      return {
+        enqueued: false,
+        state: "already-queued",
+        scheduledFor: this.#nextRunAt(kind),
+      };
+    }
+
+    this.ctx.storage.sql.exec(
+      `INSERT INTO pending_subject (kind, subject, enqueued_at)
+       VALUES (?, ?, ?)`,
+      kind,
+      pendingSubject,
+      now,
+    );
+    const existing = this.#nextRunAt(kind);
+    const scheduledFor = existing !== null && existing <= now ? existing : now;
+    if (existing === null || existing > now) {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO schedule (kind, next_run_at) VALUES (?, ?)
+         ON CONFLICT (kind) DO UPDATE SET next_run_at = excluded.next_run_at`,
+        kind,
+        scheduledFor,
+      );
+    }
+    await this.#rearmAlarm();
+    return { enqueued: true, state: "queued", scheduledFor };
+  }
+
+  getRunState(kind: LeaseKind): Promise<RunState> {
+    const now = Date.now();
+    const lease = this.#lease(kind);
+    const liveLease = lease !== null && lease.expires_at > now ? lease : null;
+    if (lease !== null && liveLease === null) {
+      this.ctx.storage.sql.exec("DELETE FROM lease WHERE kind = ?", kind);
+    }
+    const nextRunAt = this.#nextRunAt(kind);
+    const state = this.#stateRow(kind);
+    return Promise.resolve({
+      kind,
+      status: liveLease !== null ? "running" : nextRunAt !== null ? "scheduled" : "idle",
+      leaseHolder: liveLease?.lease_id ?? null,
+      leaseExpiresAt: liveLease?.expires_at ?? null,
+      nextRunAt,
+      lastStartedAt: state?.last_started_at ?? null,
+      lastFinishedAt: state?.last_finished_at ?? null,
+      lastOutcome: state?.last_outcome ?? null,
+      lastErrorCode: state?.last_error_code ?? null,
+      consecutiveFailures: state?.consecutive_failures ?? 0,
+      cursor: state?.cursor ?? null,
+    });
+  }
+
+  async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
+    const retryCount = alarmInfo?.retryCount ?? 0;
+    await this.#rearmAlarm();
+    const dueKinds = this.#dueKinds(Date.now());
+    if (retryCount >= 5) {
+      for (const kind of dueKinds) {
+        const cursor = this.#stateRow(kind)?.cursor ?? null;
+        let errorCode = "poison-alarm";
+        try {
+          await this.#writeCoordinatorFailure({
+            tenantId: this.ctx.id.name ?? "",
+            kind,
+            errorCode,
+            retryCount,
+            cursor,
+            occurredAt: new Date().toISOString(),
+          });
+        } catch {
+          errorCode = "history-write-failed";
+        }
+        this.#clearSchedule(kind);
+        this.#finishRunState(kind, "failed", errorCode, cursor);
+      }
+      await this.#rearmAlarm();
+      return;
+    }
+
+    for (const kind of LEASE_KINDS) {
+      if (!dueKinds.includes(kind)) continue;
+      this.#clearSchedule(kind);
+      await this.#dispatchKind(kind, retryCount);
+    }
+    await this.#rearmAlarm();
+  }
+
+  async #dispatchKind(kind: LeaseKind, retryCount: number): Promise<void> {
+    const lease = await this.acquireLease(kind, HANDLER_LEASE_TTL_MS);
+    if (!lease.acquired || lease.leaseId === null) return;
+
+    const tenantId = requiredValue(this.ctx.id.name ?? "", "tenant id");
+    const startedAt = Date.now();
+    const dequeuedSubject = this.#dequeueSubject(kind);
+    const subject = dequeuedSubject?.subject ?? null;
+    this.#startRunState(kind, startedAt, subject);
+    try {
+      const result = await this.#handlers[kind].runChunk({
+        tenantId,
+        leaseId: lease.leaseId,
+        cursor: subject,
+        deadlineAt: lease.expiresAt - HANDLER_DEADLINE_SAFETY_MS,
+      });
+      const nextSubject = this.#peekSubject(kind);
+      const cursor = result.cursor ?? nextSubject;
+      this.#finishRunState(kind, result.outcome, result.errorCode, cursor);
+      if (cursor !== null) {
+        await this.scheduleNextRun(kind, Date.now());
+      }
+    } catch {
+      let errorCode = "handler-threw";
+      try {
+        if (subject !== null && kind === "assessment") {
+          await this.#writeFailedAssessmentRun(tenantId, subject, startedAt, errorCode);
+        } else {
+          await this.#writeCoordinatorFailure({
+            tenantId,
+            kind,
+            errorCode,
+            retryCount,
+            cursor: subject,
+            occurredAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        errorCode = "history-write-failed";
+      }
+      if (dequeuedSubject !== null) {
+        this.#requeueSubject(kind, dequeuedSubject);
+      }
+      const cursor = this.#peekSubject(kind);
+      this.#finishRunState(kind, "failed", errorCode, cursor);
+      const failures = this.#stateRow(kind)?.consecutive_failures ?? 1;
+      await this.scheduleNextRun(kind, Date.now() + retryDelayMs(failures));
+    } finally {
+      await this.releaseLease(kind, lease.leaseId);
+    }
+  }
+
+  #lease(kind: LeaseKind): LeaseRow | null {
+    return (
+      this.ctx.storage.sql
+        .exec<LeaseRow>("SELECT lease_id, expires_at FROM lease WHERE kind = ?", kind)
+        .toArray()[0] ?? null
+    );
+  }
+
+  #claim(key: string): ClaimRow | null {
+    return (
+      this.ctx.storage.sql
+        .exec<ClaimRow>(
+          `SELECT claim_token, claimed_at, confirmed_at
+           FROM event_claim WHERE event_key = ?`,
+          key,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
+  #stateRow(kind: LeaseKind): RunStateRow | null {
+    return (
+      this.ctx.storage.sql
+        .exec<RunStateRow>(
+          `SELECT last_started_at, last_finished_at, last_outcome,
+                  last_error_code, consecutive_failures, cursor
+           FROM run_state WHERE kind = ?`,
+          kind,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
+  #nextRunAt(kind: LeaseKind): number | null {
+    return (
+      this.ctx.storage.sql
+        .exec<{ next_run_at: number }>("SELECT next_run_at FROM schedule WHERE kind = ?", kind)
+        .toArray()[0]?.next_run_at ?? null
+    );
+  }
+
+  #dueKinds(now: number): LeaseKind[] {
+    const due = new Set(
+      this.ctx.storage.sql
+        .exec<ScheduleRow>("SELECT kind, next_run_at FROM schedule WHERE next_run_at <= ?", now)
+        .toArray()
+        .map(({ kind }) => kind),
+    );
+    return LEASE_KINDS.filter((kind) => due.has(kind));
+  }
+
+  #dequeueSubject(kind: LeaseKind): DequeuedSubject | null {
+    const subject =
+      this.ctx.storage.sql
+        .exec<DequeuedSubject>(
+          `SELECT subject, enqueued_at FROM pending_subject WHERE kind = ?
+           ORDER BY enqueued_at, subject LIMIT 1`,
+          kind,
+        )
+        .toArray()[0] ?? null;
+    if (subject !== null) {
+      this.ctx.storage.sql.exec(
+        "DELETE FROM pending_subject WHERE kind = ? AND subject = ?",
+        kind,
+        subject.subject,
+      );
+    }
+    return subject;
+  }
+
+  #requeueSubject(kind: LeaseKind, subject: DequeuedSubject): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO pending_subject (kind, subject, enqueued_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (kind, subject) DO NOTHING`,
+      kind,
+      subject.subject,
+      subject.enqueued_at,
+    );
+  }
+
+  #peekSubject(kind: LeaseKind): string | null {
+    return (
+      this.ctx.storage.sql
+        .exec<SubjectRow>(
+          `SELECT subject FROM pending_subject WHERE kind = ?
+           ORDER BY enqueued_at, subject LIMIT 1`,
+          kind,
+        )
+        .toArray()[0]?.subject ?? null
+    );
+  }
+
+  #clearSchedule(kind: LeaseKind): void {
+    this.ctx.storage.sql.exec("DELETE FROM schedule WHERE kind = ?", kind);
+  }
+
+  #startRunState(kind: LeaseKind, startedAt: number, cursor: string | null): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO run_state
+         (kind, last_started_at, last_finished_at, last_outcome,
+          last_error_code, consecutive_failures, cursor)
+       VALUES (?, ?, NULL, NULL, NULL, 0, ?)
+       ON CONFLICT (kind) DO UPDATE SET
+         last_started_at = excluded.last_started_at,
+         cursor = excluded.cursor`,
+      kind,
+      startedAt,
+      cursor,
+    );
+  }
+
+  #finishRunState(
+    kind: LeaseKind,
+    outcome: RunOutcome,
+    errorCode: string | null,
+    cursor: string | null,
+  ): void {
+    const previousFailures = this.#stateRow(kind)?.consecutive_failures ?? 0;
+    const failures = outcome === "failed" ? previousFailures + 1 : 0;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO run_state
+         (kind, last_started_at, last_finished_at, last_outcome,
+          last_error_code, consecutive_failures, cursor)
+       VALUES (?, NULL, ?, ?, ?, ?, ?)
+       ON CONFLICT (kind) DO UPDATE SET
+         last_finished_at = excluded.last_finished_at,
+         last_outcome = excluded.last_outcome,
+         last_error_code = excluded.last_error_code,
+         consecutive_failures = excluded.consecutive_failures,
+         cursor = excluded.cursor`,
+      kind,
+      Date.now(),
+      outcome,
+      errorCode,
+      failures,
+      cursor,
+    );
+  }
+
+  async #rearmAlarm(): Promise<void> {
+    const earliest = this.ctx.storage.sql
+      .exec<{ next_run_at: number }>(
+        "SELECT next_run_at FROM schedule ORDER BY next_run_at LIMIT 1",
+      )
+      .toArray()[0]?.next_run_at;
+    if (earliest === undefined) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    await this.ctx.storage.setAlarm(Math.max(earliest, Date.now()));
+  }
+
+  async #writeCoordinatorFailure(failure: CoordinatorFailure): Promise<void> {
+    await this.env.DB.prepare(
+      `INSERT INTO coordinator_failure
+         (tenant_id, kind, error_code, retry_count, cursor, occurred_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        failure.tenantId,
+        failure.kind,
+        failure.errorCode,
+        failure.retryCount,
+        failure.cursor,
+        failure.occurredAt,
+      )
+      .run();
+  }
+
+  async #writeFailedAssessmentRun(
+    tenantId: string,
+    subject: string,
+    startedAt: number,
+    errorCode: string,
+  ): Promise<void> {
+    await this.env.DB.prepare(
+      `INSERT INTO assessment_run
+         (tenant_id, domain, started_at, finished_at, score, grade,
+          kind, outcome, error_code)
+       VALUES (?, ?, ?, ?, NULL, NULL, 'assessment', 'failed', ?)`,
+    )
+      .bind(
+        tenantId,
+        subject,
+        new Date(startedAt).toISOString(),
+        new Date().toISOString(),
+        errorCode,
+      )
+      .run();
+  }
+}
+
+function clampLeaseTtl(value: number): number {
+  return Math.min(Math.max(Math.trunc(value), MIN_LEASE_TTL_MS), MAX_LEASE_TTL_MS);
+}
+
+function normalizedEpochMs(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : Date.now();
+}
+
+function normalizedWindow(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
+
+function retryDelayMs(consecutiveFailures: number): number {
+  const exponent = Math.max(0, Math.trunc(consecutiveFailures) - 1);
+  return Math.min(RETRY_DELAY_BASE_MS * 2 ** exponent, RETRY_DELAY_MAX_MS);
+}
+
+function requiredValue(value: string, label: string): string {
+  const normalized = value.trim();
+  if (normalized.length === 0) throw new Error(`${label} is required.`);
+  return normalized;
+}

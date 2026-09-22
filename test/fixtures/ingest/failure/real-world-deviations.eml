@@ -1,0 +1,30 @@
+From: sender@sender.example.invalid
+To: report@reporter.example.invalid
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=feedback-report; boundary="deviation-arf"
+
+--deviation-arf
+Content-Type: text/plain; charset=utf-8
+
+A synthetic failure report with reporter-shaped omissions.
+--deviation-arf
+Content-Type: message/feedback-report
+
+Feedback-Type: AUTH-FAILURE
+User-Agent: synthetic-report-generator/2.0
+Version: 1
+Auth-Failure: DMARC
+Auth-Failure: FUTURE-MECHANISM
+Identity-Alignment: NoNe
+Delivery-Result:
+Original-Mail-From:
+Original-Rcpt-To:
+Reported-Domain:
+Source-IP:
+--deviation-arf
+Content-Type: text/rfc822-headers
+
+From: sender@sender.example.invalid
+To: recipient@recipient.example.invalid
+Subject: synthetic failure
+--deviation-arf--

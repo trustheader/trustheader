@@ -1,0 +1,30 @@
+{
+    "name": "postal-mime",
+    "version": "3.0.0-dmarc-reporties.1",
+    "description": "Email parser for Node.js and browser environments",
+    "main": "./dist/postal-mime.cjs",
+    "module": "./src/postal-mime.js",
+    "exports": {
+        ".": {
+            "types": "./postal-mime.d.ts",
+            "import": "./src/postal-mime.js",
+            "require": "./dist/postal-mime.cjs"
+        }
+    },
+    "type": "module",
+    "types": "postal-mime.d.ts",
+    "keywords": [
+        "mime",
+        "email"
+    ],
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/postalsys/postal-mime.git"
+    },
+    "bugs": {
+        "url": "https://github.com/postalsys/postal-mime/issues"
+    },
+    "homepage": "https://postal-mime.postalsys.com",
+    "author": "Andris Reinman",
+    "license": "MIT-0"
+}

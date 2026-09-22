@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/tokens/tokens.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<script src="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/_ds_bundle.js"></script>
+<style>
+  body { margin: 0; background: var(--color-bg-canvas); color: var(--color-fg-default); font-family: var(--font-family-sans); font-size: var(--font-size-md); }
+  a { color: var(--color-bg-accent); text-decoration: none; }
+  a:hover { color: var(--color-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+  i.ph { line-height: 0; }
+</style>
+</helmet>
+
+<div style="display:flex;flex-direction:column;gap:24px;padding:48px;background:oklch(0.93 0.006 227);font-family:var(--font-family-sans)">
+  <div style="display:flex;align-items:baseline;gap:12px">
+    <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">06 - Assessment and posture</span>
+    <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Graded findings with evidence and a recommended fix. Semantic colour plus a shape plus a word on every outcome, including skipped, which is never a pass.</span>
+  </div>
+
+  <div style="display:flex;gap:32px">
+    <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+        <div data-theme="{{ frame.theme }}" data-screen-label="Assessment {{ frame.label }}" style="width:1440px;height:1120px;display:flex;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+
+          <aside style="width:200px;flex-shrink:0;display:flex;flex-direction:column;background:var(--color-bg-surface);border-right:1px solid var(--color-border-default)">
+            <div style="display:flex;align-items:center;gap:8px;padding:12px 16px">
+              <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+              <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+              <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">2.14.0</span>
+            </div>
+            <nav aria-label="Primary navigation" style="flex:1;min-height:0;overflow-y:auto;padding:8px 0">
+              <sc-for list="{{ nav }}" as="group" hint-placeholder-count="5">
+                <div style="margin-bottom:8px">
+                  <div style="display:flex;align-items:center;gap:6px;padding:0 16px 4px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">
+                    <i class="ph ph-caret-down" style="font-size:9px" aria-hidden="true"></i><span>{{ group.label }}</span>
+                  </div>
+                  <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+                    <a href="#" aria-current="{{ item.current }}" style="{{ item.style }}" style-hover="background:var(--color-bg-hover)">
+                      <i class="ph {{ item.icon }}" style="font-size:15px" aria-hidden="true"></i>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.label }}</span>
+                      <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;font-variant-numeric:tabular-nums;color:var(--color-fg-muted)">{{ item.count }}</span>
+                    </a>
+                  </sc-for>
+                </div>
+              </sc-for>
+            </nav>
+            <div style="border-top:1px solid var(--color-border-default);padding:8px 16px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">Last report 14m ago</div>
+          </aside>
+
+          <div style="display:flex;flex-direction:column;flex:1;min-width:0">
+            <header style="display:flex;align-items:center;gap:12px;padding:10px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <a href="#" style="display:grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-control);color:var(--color-fg-muted)" aria-label="Back to assessments" style-hover="background:var(--color-bg-hover)"><i class="ph ph-arrow-left" style="font-size:15px" aria-hidden="true"></i></a>
+              <h1 style="margin:0;font-family:var(--font-family-mono);font-size:15px;font-weight:600">northbeamgroup.com</h1>
+              <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">run 8841 &middot; 31 Aug 2026 09:42 UTC</span>
+              <span style="display:inline-flex;align-items:baseline;gap:8px">
+                <span style="font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:.04em;color:var(--color-status-warn)">&#9670; WARN</span>
+                <span style="font-size:11px;color:var(--color-fg-muted)">4 checks need action, 2 could not run</span>
+              </span>
+              <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+                <span style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);font-family:var(--font-family-mono);font-size:11px">run 8841<i class="ph ph-caret-down" style="font-size:10px;color:var(--color-fg-muted)" aria-hidden="true"></i></span>
+                <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-size:12.5px;font-weight:500;cursor:pointer"><i class="ph ph-stethoscope" style="font-size:14px" aria-hidden="true"></i>Run assessment</button>
+              </div>
+            </header>
+
+            <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <sc-for list="{{ facts }}" as="fact" hint-placeholder-count="6">
+                <div style="{{ fact.style }}">
+                  <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ fact.label }}</div>
+                  <div style="{{ fact.valueStyle }}">{{ fact.value }}</div>
+                  <div style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">{{ fact.note }}</div>
+                </div>
+              </sc-for>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:10px;padding:8px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <div style="display:inline-flex;align-items:center;gap:1px;padding:3px;border-radius:var(--radius-control);background:var(--color-bg-hover)">
+                <sc-for list="{{ segments }}" as="seg" hint-placeholder-count="5">
+                  <button type="button" style="{{ seg.style }}">{{ seg.label }}</button>
+                </sc-for>
+              </div>
+              <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">18 checks &middot; worst first &middot; skipped excluded from the score</span>
+            </div>
+
+            <div style="flex:1;min-height:0;overflow-y:auto;background:var(--color-bg-surface)">
+              <sc-for list="{{ findings }}" as="f" hint-placeholder-count="7">
+                <article style="display:grid;grid-template-columns:184px 1fr 260px;gap:0 20px;padding:14px 24px;border-bottom:1px solid var(--color-border-default)">
+                  <div style="display:flex;flex-direction:column;gap:5px">
+                    <span style="display:inline-flex;align-items:baseline;gap:8px">
+                      <span style="{{ f.statusStyle }}">{{ f.statusWord }}</span>
+                    </span>
+                    <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ f.category }} &middot; {{ f.severity }}</span>
+                    <span style="font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">{{ f.checkId }}</span>
+                    <span style="font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-muted)">weight {{ f.weight }}</span>
+                  </div>
+
+                  <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+                    <h3 style="margin:0;font-size:13.5px;font-weight:600">{{ f.title }}</h3>
+                    <p style="margin:0;font-size:12.5px;color:var(--color-fg-soft);text-wrap:pretty">{{ f.detail }}</p>
+                    <div style="display:grid;grid-template-columns:72px 1fr;gap:3px 10px;margin-top:2px">
+                      <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted);padding-top:2px">Observed</span>
+                      <code style="{{ f.observedStyle }}">{{ f.observed }}</code>
+                      <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted);padding-top:2px">Expected</span>
+                      <code style="{{ f.expectedStyle }}">{{ f.expected }}</code>
+                    </div>
+                  </div>
+
+                  <div style="display:flex;flex-direction:column;gap:6px">
+                    <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Recommended fix</span>
+                    <p style="margin:0;font-size:12.5px;color:var(--color-fg-soft);text-wrap:pretty">{{ f.fix }}</p>
+                    <div style="display:flex;gap:8px;margin-top:2px">
+                      <button type="button" style="{{ f.actionStyle }}">{{ f.action }}</button>
+                      <a href="#" style="align-self:center;font-size:12.5px">Read the check</a>
+                    </div>
+                  </div>
+                </article>
+              </sc-for>
+
+              <div role="note" style="display:grid;grid-template-columns:auto 1fr;gap:2px 8px;margin:16px 24px;padding:8px 10px;border:1px dashed var(--color-border-strong);border-radius:var(--radius-control)">
+                <i class="ph ph-info" style="font-size:15px;grid-row:span 2;transform:translateY(2px);color:var(--color-fg-muted)" aria-hidden="true"></i>
+                <span style="font-size:12.5px;font-weight:500">A skipped check is not a pass</span>
+                <span style="font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">Skipped checks are excluded from both the numerator and the denominator of the score. Two checks could not run in this assessment because no external SMTP prober is configured.</span>
+              </div>
+
+              <section>
+                <div style="display:flex;align-items:baseline;gap:8px;padding:12px 24px 8px;border-top:1px solid var(--color-border-default);border-bottom:1px solid var(--color-border-default)">
+                  <h2 style="margin:0;font-size:13.5px;font-weight:600">Assessment history</h2>
+                  <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">newest posture runs and score changes</span>
+                </div>
+                <table style="width:100%;border-collapse:collapse;font-size:12.5px">
+                  <thead>
+                    <tr style="border-bottom:1px solid var(--color-border-default)">
+                      <th style="height:28px;padding:0 8px 0 24px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Started</th>
+                      <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Outcome</th>
+                      <th style="height:28px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Score</th>
+                      <th style="height:28px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Change</th>
+                      <th style="height:28px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Skipped</th>
+                      <th style="height:28px;padding:0 24px 0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Runs</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <sc-for list="{{ runHistory }}" as="hist" hint-placeholder-count="5">
+                      <tr style="height:36px;border-bottom:1px solid var(--color-border-default)" style-hover="background:var(--color-bg-hover)">
+                        <td style="padding:0 8px 0 24px;font-family:var(--font-family-mono);font-size:12.5px"><a href="#">{{ hist.started }}</a></td>
+                        <td style="padding:0 8px;font-size:12.5px">{{ hist.outcome }}</td>
+                        <td style="padding:0 8px;text-align:right;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums">{{ hist.score }}</td>
+                        <td style="padding:0 8px;text-align:right"><span style="{{ hist.changeStyle }}">{{ hist.change }}</span></td>
+                        <td style="padding:0 8px;text-align:right;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums;color:var(--color-fg-muted)">{{ hist.skipped }}</td>
+                        <td style="padding:0 24px 0 8px;font-size:12.5px;color:var(--color-fg-muted)">{{ hist.runs }}</td>
+                      </tr>
+                    </sc-for>
+                  </tbody>
+                </table>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:3040,&quot;height&quot;:1240}}">
+const SHAPES = { ok: "\u25A0", warn: "\u25C6", fail: "\u25CF" };
+const STATUS_COLOUR = {
+  ok: "var(--color-status-ok)",
+  warn: "var(--color-status-warn)",
+  fail: "var(--color-status-fail)",
+  neutral: "var(--color-fg-muted)",
+};
+
+// The six repo finding outcomes mapped onto the system's three shapes plus a
+// neutral pair for the two that are neither a pass nor a failure.
+const OUTCOME = {
+  pass: { shape: SHAPES.ok, word: "PASS", tone: "ok" },
+  warn: { shape: SHAPES.warn, word: "WARN", tone: "warn" },
+  fail: { shape: SHAPES.fail, word: "FAIL", tone: "fail" },
+  error: { shape: SHAPES.fail, word: "ERROR", tone: "fail" },
+  skipped: { shape: "\u25CB", word: "SKIPPED", tone: "neutral" },
+  info: { shape: "\u25AB", word: "INFO", tone: "neutral" },
+};
+
+const outcomeWord = (o) => OUTCOME[o].shape + " " + OUTCOME[o].word;
+const outcomeStyle = (o) =>
+  "font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:0.04em;white-space:nowrap;color:" +
+  STATUS_COLOUR[OUTCOME[o].tone];
+
+const NAV = [
+  {
+    label: "Monitoring",
+    items: [
+      ["ph-squares-four", "Overview", null],
+      ["ph-tree-structure", "Domains", "7"],
+      ["ph-file-text", "Reports", null],
+      ["ph-stethoscope", "Assessments", "4", true],
+      ["ph-hard-drives", "Sources", "38"],
+      ["ph-lock-key", "TLS delivery", null],
+      ["ph-siren", "Spoof incidents", "2"],
+      ["ph-identification-card", "Registrations", null],
+      ["ph-tray-arrow-down", "Inbound analysis", null],
+    ],
+  },
+  {
+    label: "Policy",
+    items: [
+      ["ph-paper-plane-tilt", "Rollout \u0026 enforcement", null],
+      ["ph-seal-check", "Compliance evidence", null],
+    ],
+  },
+  {
+    label: "Automation",
+    items: [
+      ["ph-bell", "Alerts \u0026 notifications", null],
+      ["ph-calendar-dot", "Scheduled exports", null],
+      ["ph-download-simple", "Data export", null],
+      ["ph-arrows-left-right", "Relay", null],
+    ],
+  },
+  {
+    label: "Tools",
+    items: [
+      ["ph-shield-check", "Spam check", null],
+      ["ph-pulse", "Diagnostics", null],
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      ["ph-users-three", "Access and roles", null],
+      ["ph-list-magnifying-glass", "Audit log", null],
+      ["ph-database", "Storage and usage", null],
+      ["ph-clock-counter-clockwise", "Retention", null],
+      ["ph-git-pull-request", "Pending changes", "1"],
+    ],
+  },
+];
+
+const FINDINGS = [
+  [
+    "fail", "DKIM", "high", "dkim-selector-dns", "0.15",
+    "Selector legacy07 has no DNS record",
+    "41 messages signed with this selector failed DKIM in the last 7 days. The selector is still in report evidence, so something is still signing with it.",
+    "Unavailable (NXDOMAIN)",
+    "legacy07._domainkey.northbeamgroup.com  TXT  v=DKIM1; k=rsa; p=...",
+    "Either republish the key for legacy07, or stop the sender using it. Do not remove the selector from DNS while mail is still signed with it.",
+    "Open DKIM keys", true,
+  ],
+  [
+    "fail", "SPF", "high", "spf-alignment", "0.15",
+    "Two sending sources are not SPF aligned",
+    "sendgrid.net and 198.51.100.203 account for 5,124 unaligned messages, 5.8% of observed mail for this domain.",
+    "5,124 messages with aligned SPF failing",
+    "All sending sources present in the published SPF record",
+    "Add the two ranges to the hosted SPF record, or move that mail to a subdomain with its own policy. Hosted SPF is at 6 of 10 lookups, so there is room.",
+    "Edit hosted SPF", true,
+  ],
+  [
+    "warn", "DMARC", "medium", "dmarc-policy-strength", "0.20",
+    "Policy has been at quarantine for 34 days",
+    "Alignment has stayed above 94% for the whole period. The evidence supports moving to reject, once the two unaligned sources are resolved.",
+    "v=DMARC1; p=quarantine; pct=50",
+    "v=DMARC1; p=reject; pct=100",
+    "Resolve the SPF alignment finding first, then raise pct in steps. Rollout and enforcement holds the staged plan.",
+    "Open rollout", false,
+  ],
+  [
+    "warn", "MTA-STS", "medium", "tls-mta-sts", "0.10",
+    "MTA-STS policy is still in testing mode",
+    "34 days in testing. 3 reporters are submitting TLS reports and none of the reported failures are attributable to the policy.",
+    "v=STSv1; id=20260831T0940  mode=testing",
+    "mode=enforce",
+    "Nothing in the reports argues against enforcing. Switch the mode, keeping max_age at 86400 until the next reporting cycle confirms it.",
+    "Edit MTA-STS policy", false,
+  ],
+  [
+    "warn", "BIMI", "low", "bimi-vmc", "0.05",
+    "BIMI record has no verified mark certificate",
+    "The logo is served and reachable over HTTPS. The a= tag is empty, so most mailbox providers will not display it.",
+    "v=BIMI1; l=https://bimi.northbeam.co.uk/logo.svg; a=",
+    "a=https://bimi.northbeam.co.uk/vmc.pem",
+    "A VMC is bought from a mark verifying authority and needs a registered trademark. This is a cost decision, not a configuration fault.",
+    "Open hosted BIMI", false,
+  ],
+  [
+    "skipped", "DANE", "medium", "dane-tlsa", "0.00",
+    "TLSA records could not be checked",
+    "The Worker runtime cannot open outbound connections on port 25, and no external SMTP prober is configured. This check contributes neither a pass nor a failure.",
+    "Not observed",
+    "TLSA records for each MX host, or a configured prober",
+    "Configure an external prober if you need live port 25 evidence. Without one this check stays skipped and is excluded from the score.",
+    "Open diagnostics", false,
+  ],
+  [
+    "pass", "DNSSEC", "medium", "dnssec-chain", "0.10",
+    "DNSSEC chain validates",
+    "The delegation is signed and the chain validated at the resolver on this run.",
+    "Signed, validated 31 Aug 2026 09:42 UTC",
+    "Signed and validating delegation",
+    "No action. Re-checked on every assessment run.",
+    "", false,
+  ],
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    const segBase =
+      "border:1px solid transparent;border-radius:var(--radius-control);padding:0 8px;height:22px;font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;";
+    const codeStyle =
+      "display:block;padding:5px 8px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:var(--color-bg-canvas);font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft);overflow-wrap:anywhere";
+
+    return {
+      themes: [
+        { theme: "", label: "Light" },
+        { theme: "dark", label: "Dark" },
+      ],
+
+      nav: NAV.map((group) => ({
+        label: group.label,
+        items: group.items.map(([icon, label, count, active]) => ({
+          icon,
+          label,
+          count: count ?? "",
+          current: active ? "page" : undefined,
+          style:
+            "display:flex;align-items:center;gap:8px;padding:6px 16px;font-size:12.5px;text-decoration:none;" +
+            (active
+              ? "border-left:2px solid var(--color-bg-accent);background:var(--color-bg-selected);color:var(--color-fg-default);font-weight:500;"
+              : "border-left:2px solid transparent;color:var(--color-fg-soft);"),
+        })),
+      })),
+
+      facts: [
+        ["Score", "82", "grade B \u00B7 down 4 on run 8802", false],
+        ["Derivation", "0.72 / 0.88", "earned weight over available", true],
+        ["Need action", "4", "2 fail \u00B7 2 warn", false],
+        ["Passing", "12", "of 16 checks that ran", false],
+        ["Could not run", "2", "no external prober configured", false],
+        ["Outcome", "partial", "run 8841 \u00B7 finished in 4.2s", false],
+      ].map(([label, value, note, mono], i) => ({
+        label,
+        value,
+        note,
+        style:
+          "flex:1;min-width:0;padding:10px 20px;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+        valueStyle:
+          "font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2;" +
+          (mono ? "font-family:var(--font-family-mono);font-size:18px;padding:3px 0;" : ""),
+      })),
+
+      segments: [
+        ["All", true],
+        ["Need action", false],
+        ["Passing", false],
+        ["Could not run", false],
+        ["Informational", false],
+      ].map(([label, active]) => ({
+        label,
+        style:
+          segBase +
+          (active
+            ? "background:var(--color-bg-canvas);color:var(--color-fg-default);box-shadow:0 1px 2px color-mix(in oklab, var(--color-fg-default) 8%, transparent);"
+            : "background:transparent;color:var(--color-fg-muted);"),
+      })),
+
+      findings: FINDINGS.map(
+        ([outcome, category, severity, checkId, weight, title, detail, observed, expected, fix, action, primary]) => ({
+          category,
+          severity,
+          checkId,
+          weight,
+          title,
+          detail,
+          observed,
+          expected,
+          fix,
+          action: action || "",
+          statusWord: outcomeWord(outcome),
+          statusStyle: outcomeStyle(outcome),
+          observedStyle: codeStyle,
+          expectedStyle: codeStyle,
+          actionStyle: action
+            ? "display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;border-radius:var(--radius-control);font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;" +
+              (primary
+                ? "border:1px solid transparent;background:var(--color-bg-accent);color:var(--color-fg-on-accent);"
+                : "border:1px solid var(--color-border-default);background:transparent;color:var(--color-fg-default);")
+            : "display:none",
+        }),
+      ),
+
+      runHistory: [
+        ["31 Aug 09:42", "partial", "82 \u00B7 B", "-4", "fail", "2", "1 run"],
+        ["30 Aug 09:41", "complete", "86 \u00B7 B", "+1", "ok", "0", "1 run"],
+        ["27 Aug 09:40", "complete", "85 \u00B7 B", "+11", "ok", "0", "3 identical consecutive runs"],
+        ["24 Aug 09:40", "complete", "74 \u00B7 C", "-2", "fail", "0", "1 run"],
+        ["23 Aug 09:39", "failed", "Not available", "No comparison", "neutral", "0", "1 run"],
+      ].map(([started, outcome, score, change, tone, skipped, runs]) => ({
+        started,
+        outcome,
+        score,
+        change,
+        skipped,
+        runs,
+        changeStyle:
+          "font-family:var(--font-family-mono);font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;color:" +
+          STATUS_COLOUR[tone === "neutral" ? "neutral" : tone],
+      })),
+    };
+  }
+}
+
+</script>
+</body>
+</html>

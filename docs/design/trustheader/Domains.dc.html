@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/colors.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/typography.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/spacing.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/radius.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/elevation.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/motion.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/tokens/base.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/styles.css">
+<script src="_ds/m7kni-design-system-441c8683-3b32-4b12-bcb9-10dd548ec2d3/_ds_bundle.js"></script>
+</helmet>
+<div class="{{ shellClass }}" style="display:flex;height:100vh;overflow:hidden;background:var(--color-canvas);font-family:var(--font-sans);color:var(--color-ink)">
+<aside style="width:15rem;flex-shrink:0;display:flex;flex-direction:column;height:100%;color:#fff;background:linear-gradient(180deg,var(--color-sidebar-top) 0%,var(--color-sidebar) 100%)">
+<div style="display:flex;align-items:center;gap:0.625rem;height:3.5rem;padding:0 1.25rem;flex-shrink:0">
+<div style="width:2rem;height:2rem;border-radius:0.5rem;background:var(--color-accent-product-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-check" size="18" color="var(--color-accent-product)" hint-size="18px,18px"></x-import>
+</div>
+<span style="font-size:0.9375rem;font-weight:700;letter-spacing:-0.01em;color:#fff">TrustHeader</span>
+</div>
+<nav style="display:flex;flex-direction:column;gap:1.25rem;padding:0.75rem;flex:1;overflow-y:auto">
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Monitoring</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Overview.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="layout-dashboard" size="18" hint-size="18px,18px"></x-import>Overview</a>
+<a href="Domains.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:#fff;background:var(--color-sidebar-active)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="18" hint-size="18px,18px"></x-import>Domains</a>
+<a href="Reports.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="file-text" size="18" hint-size="18px,18px"></x-import>Reports</a>
+<a href="Assessments.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="stethoscope" size="18" hint-size="18px,18px"></x-import>Assessments</a>
+<a href="Sources.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="server" size="18" hint-size="18px,18px"></x-import>Sources</a>
+<a href="TLS.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="shield-alert" size="18" hint-size="18px,18px"></x-import>TLS delivery</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Policy</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Rollout.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="plane" size="18" hint-size="18px,18px"></x-import>Rollout &amp; enforcement</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Automation</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Alerts.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="triangle-alert" size="18" hint-size="18px,18px"></x-import>Alerts &amp; notifications</a>
+</div>
+</div>
+<div>
+<p style="margin:0 0 0.25rem;padding:0 0.75rem;font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:rgba(255,255,255,0.4)">Platform</p>
+<div style="display:flex;flex-direction:column;gap:2px">
+<a href="Diagnostics.dc.html" style="display:flex;align-items:center;gap:0.75rem;border-radius:0.5rem;padding:0.5rem 0.75rem;font-size:0.875rem;font-weight:500;text-decoration:none;color:rgba(255,255,255,0.7)"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="activity" size="18" hint-size="18px,18px"></x-import>Diagnostics</a>
+</div>
+</div>
+</nav>
+<div style="border-top:1px solid var(--color-sidebar-border);padding:1rem;display:flex;align-items:center;gap:0.75rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Avatar" name="Operator" size="sm" hint-size="28px,28px"></x-import>
+<div style="min-width:0">
+<p style="margin:0;font-size:0.875rem;font-weight:500;color:#fff">Operator</p>
+<p style="margin:0;font-size:0.75rem;color:rgba(255,255,255,0.4)">Signed in via Access</p>
+</div>
+</div>
+</aside>
+<main style="flex:1;min-width:0;overflow-y:auto">
+<div style="position:sticky;top:0;z-index:30;border-bottom:1px solid var(--color-border);background:color-mix(in oklab, var(--color-surface) 80%, transparent);backdrop-filter:blur(6px)">
+<div style="display:flex;height:3rem;align-items:center;justify-content:space-between;gap:1rem;padding:0 1.5rem;max-width:72rem;margin:0 auto">
+<nav style="display:flex;align-items:center;gap:0.25rem;font-size:0.875rem">
+<a href="Overview.dc.html" style="color:var(--color-muted);text-decoration:none">TrustHeader</a>
+<span style="color:var(--color-muted);display:flex"><x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="chevron-right" size="14" hint-size="14px,14px"></x-import></span>
+<span style="color:var(--color-ink);font-weight:500">Domains</span>
+</nav>
+<div style="display:flex;align-items:center;gap:0.5rem">
+<label style="display:inline-flex;align-items:center;gap:0.375rem;border:1px solid var(--color-border);background:var(--color-surface);color:var(--color-ink-faint);border-radius:0.5rem;padding:0 0.5rem;height:2rem;cursor:pointer">
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Theme</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="{{ themeIcon }}" size="14" hint-size="14px,14px"></x-import>
+<select onChange="{{ setTheme }}" value="{{ theme }}" style="border:none;background:transparent;color:inherit;font-family:var(--font-sans);font-size:0.8125rem;cursor:pointer;outline:none">
+<option value="system">System</option>
+<option value="light">Light</option>
+<option value="dark">Dark</option>
+</select>
+</label>
+<button type="button" disabled aria-label="Search is not available yet" style="display:inline-flex;align-items:center;gap:0.5rem;border:1px solid var(--color-border);background:var(--color-canvas);color:var(--color-muted);border-radius:0.5rem;padding:0.375rem 0.75rem;font-family:var(--font-sans);font-size:0.875rem;cursor:not-allowed;opacity:0.5">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="search" size="14" hint-size="14px,14px"></x-import>
+<span>Search...</span>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Kbd" hint-size="30px,18px">⌘K</x-import>
+</button>
+</div>
+</div>
+</div>
+<div style="max-width:72rem;margin:0 auto;padding:2rem 1.5rem 4rem">
+
+<div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:1.5rem">
+<div>
+<h1 style="font-size:1.5rem;line-height:2rem;font-weight:700;letter-spacing:-0.02em;color:var(--color-ink);margin:0">Monitored domains</h1>
+<p style="font-size:0.875rem;color:var(--color-ink-faint);margin:2px 0 0">Add a domain, publish the records it needs, then verify what's actually in DNS.</p>
+</div>
+<div style="display:flex;gap:0.5rem;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="ghost" size="sm" icon="refresh-cw" hint-size="96px,32px">Refresh</x-import>
+</div>
+</div>
+
+<div style="display:grid;grid-template-columns:0.9fr 1.1fr;gap:1.5rem;margin-bottom:1.75rem;align-items:start">
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.5rem" style="display:block" hint-size="100%,360px">
+<h2 style="margin:0 0 1.1rem;font-size:1.0625rem;font-weight:600;color:var(--color-ink)">Add a domain</h2>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.TextField" label="Monitored domain" placeholder="your-domain.example" hint-size="100%,64px"></x-import>
+<p style="margin:1.25rem 0 0.625rem;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">Ingest mode</p>
+<div style="border:1px solid var(--color-accent);background:var(--color-accent-subtle);border-radius:var(--radius-lg);padding:0.75rem 0.875rem;display:flex;gap:0.625rem;margin-bottom:0.625rem">
+<div style="width:16px;height:16px;border-radius:50%;border:5px solid var(--color-accent);background:var(--color-surface);flex-shrink:0;margin-top:2px"></div>
+<div>
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">Central routing</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);line-height:1.5">Uses a per-domain report token at the reporting domain. Centralises routing while keeping each monitored domain distinct.</p>
+</div>
+</div>
+<div style="border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:0.75rem 0.875rem;display:flex;gap:0.625rem;margin-bottom:1.5rem">
+<div style="width:16px;height:16px;border-radius:50%;border:1.5px solid var(--color-border-hover);flex-shrink:0;margin-top:2px"></div>
+<div>
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">Per-domain routing</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint);line-height:1.5">Uses an address matching the monitored domain below the reporting domain. Easier to inspect, but needs matching routing configuration.</p>
+</div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" full-width="{{ true }}" icon="plus" hint-size="100%,40px">Add domain</x-import>
+</x-import>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" variant="flush" style="display:block" hint-size="100%,360px">
+<div style="padding:1.1rem 1.25rem 0.75rem;font-size:1rem;font-weight:600;color:var(--color-ink);border-bottom:1px solid var(--color-border)">Monitored domains</div>
+<div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0;flex:1">
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">acme.example</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint)">Central routing</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Verified</span>
+</div>
+<div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border);background:var(--color-accent-subtle)">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0;flex:1">
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">northwind.example</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint)">Per-domain routing · viewing below</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Mismatch</span>
+</div>
+<div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem;border-bottom:1px solid var(--color-border)">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0;flex:1">
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">contoso.example</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint)">Central routing</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-canvas-deep);color:var(--color-ink-faint);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Pending</span>
+</div>
+<div style="display:flex;align-items:center;gap:0.875rem;padding:0.875rem 1.25rem">
+<div style="width:2.25rem;height:2.25rem;border-radius:var(--radius-lg);background:var(--color-accent-light);display:flex;align-items:center;justify-content:center;flex-shrink:0">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Icon" name="network" size="16" color="var(--color-accent)" hint-size="16px,16px"></x-import>
+</div>
+<div style="min-width:0;flex:1">
+<p style="margin:0;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">fabrikam.example</p>
+<p style="margin:2px 0 0;font-size:0.75rem;color:var(--color-ink-faint)">Central routing</p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:3px 10px;font-size:0.75rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Verified</span>
+</div>
+</x-import>
+</div>
+
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Panel" padding="1.75rem" style="display:block" hint-size="100%,520px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:1rem;align-items:start;margin-bottom:1.25rem">
+<div>
+<h2 style="margin:0 0 0.375rem;font-size:1.0625rem;font-weight:600;color:var(--color-ink)">DNS records for northwind.example</h2>
+<p style="margin:0;font-size:0.8125rem;color:var(--color-ink-faint)">Reports are sent to <code style="font-family:var(--font-mono);background:var(--color-canvas-deep);padding:2px 6px;border-radius:4px;font-size:0.75rem">r-9f4k2p@reports.trustheader.example</code></p>
+</div>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:4px 12px;font-size:0.8125rem;font-weight:500;flex-shrink:0"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>Action needed · checked 8 minutes ago</span>
+</div>
+
+<div style="border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:1.1rem 1.25rem;margin-bottom:1.5rem;background:var(--color-canvas)">
+<h3 style="margin:0 0 0.375rem;font-size:0.9375rem;font-weight:600;color:var(--color-ink)">Edit monitored domain</h3>
+<p style="margin:0 0 1rem;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Change how reports are routed or pause attribution without removing the domain and its history.</p>
+<div style="display:flex;flex-wrap:wrap;gap:1rem;align-items:end;margin-bottom:1rem">
+<label style="display:flex;flex-direction:column;gap:0.25rem;font-size:0.75rem;color:var(--color-muted)">Ingest mode
+<select style="border:1px solid var(--color-border);border-radius:0.375rem;padding:0.5rem 0.625rem;font-family:var(--font-sans);font-size:0.8125rem;color:var(--color-ink);background:var(--color-surface);min-width:11rem">
+<option>Per-domain routing</option>
+<option selected="{{ true }}">Central routing</option>
+</select>
+</label>
+<label style="display:flex;align-items:center;gap:0.5rem;font-size:0.8125rem;color:var(--color-ink);padding-bottom:0.5rem">
+<input type="checkbox" checked="{{ true }}" style="width:16px;height:16px">
+Active
+</label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" hint-size="140px,32px">Preview changes</x-import>
+</div>
+<div style="border-top:1px solid var(--color-border);padding-top:1rem">
+<h4 style="margin:0 0 0.625rem;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">Review before applying</h4>
+<p style="margin:0 0 0.75rem;font-size:0.8125rem;color:var(--color-ink-light);line-height:1.5">Switching to per-domain routing changes the report address. The DMARC record below must be republished with the new address.</p>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.75rem;font-size:0.8125rem;margin-bottom:1rem">
+<div><p style="margin:0;color:var(--color-muted);font-size:0.75rem">Current report address</p><code style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink)">r-9f4k2p@reports.trustheader.example</code></div>
+<div><p style="margin:0;color:var(--color-muted);font-size:0.75rem">Resulting report address</p><code style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink)">dmarc@northwind.example</code></div>
+<div><p style="margin:0;color:var(--color-muted);font-size:0.75rem">Report token</p><span style="color:var(--color-ink)">Preserved</span></div>
+</div>
+<p style="margin:0 0 0.5rem;font-size:0.8125rem;font-weight:600;color:var(--color-ink)">Required DNS record changes</p>
+<div style="border:1px solid var(--color-border);border-radius:var(--radius-md);padding:0.75rem 0.875rem;margin-bottom:1rem">
+<p style="margin:0 0 3px;font-size:0.8125rem;color:var(--color-ink)"><strong>Update</strong> <code style="font-family:var(--font-mono);font-size:0.75rem">_dmarc.northwind.example</code></p>
+<p style="margin:0;font-size:0.75rem;color:var(--color-ink-faint);font-family:var(--font-mono);overflow-wrap:anywhere">v=DMARC1; p=quarantine; rua=mailto:dmarc@northwind.example</p>
+</div>
+<label style="display:flex;align-items:flex-start;gap:0.5rem;font-size:0.8125rem;color:var(--color-ink-light);margin-bottom:1rem;line-height:1.5">
+<input type="checkbox" style="width:16px;height:16px;margin-top:2px">
+I understand that changing ingest mode changes the report address and requires the DNS changes shown above.
+</label>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" size="sm" hint-size="120px,32px">Apply changes</x-import>
+</div>
+</div>
+
+<div style="border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:1.1rem;margin-bottom:1.5rem">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.75rem;align-items:baseline;margin-bottom:0.5rem">
+<h3 style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink);font-family:var(--font-mono)">_dmarc.northwind.example</h3>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-ember-light);color:var(--color-ember);border-radius:999px;padding:2px 10px;font-size:0.75rem;font-weight:500">Does not match</span>
+</div>
+<p style="margin:0 0 0.75rem;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Tells receivers where to send aggregate reports and what to do with mail that fails authentication.</p>
+<div style="display:grid;gap:0.4rem;font-size:0.8125rem;margin-bottom:0.75rem">
+<div style="display:grid;grid-template-columns:6rem 1fr;gap:0.75rem"><span style="color:var(--color-muted)">Type</span><span style="color:var(--color-ink)">TXT</span></div>
+<div style="display:grid;grid-template-columns:6rem 1fr;gap:0.75rem"><span style="color:var(--color-muted)">Value</span><code style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink);overflow-wrap:anywhere">v=DMARC1; p=quarantine; rua=mailto:r-9f4k2p@reports.trustheader.example</code></div>
+<div style="display:grid;grid-template-columns:6rem 1fr;gap:0.75rem"><span style="color:var(--color-muted)">Published by</span><span style="color:var(--color-ink)">You, in your DNS provider</span></div>
+</div>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="secondary" size="sm" icon="copy" hint-size="130px,32px">Copy value</x-import>
+<p style="margin:0.75rem 0 0;font-size:0.8125rem;color:var(--color-ember)">What DNS currently returns: <code style="font-family:var(--font-mono);font-size:0.75rem">v=DMARC1; p=none; rua=mailto:reports@northwind.example</code></p>
+</div>
+
+<div style="border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:1.1rem;margin-bottom:1.5rem">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:0.75rem;align-items:baseline;margin-bottom:0.5rem">
+<h3 style="margin:0;font-size:0.9375rem;font-weight:600;color:var(--color-ink);font-family:var(--font-mono)">northwind.example._report._dmarc.reports.trustheader.example</h3>
+<span style="display:inline-flex;align-items:center;gap:6px;background:var(--color-success-light);color:var(--color-success);border-radius:999px;padding:2px 10px;font-size:0.75rem;font-weight:500">Published</span>
+</div>
+<p style="margin:0 0 0.75rem;font-size:0.8125rem;color:var(--color-ink-faint);line-height:1.5">Authorises reports.trustheader.example to receive reports for this domain, as required by receivers that check external reporting authorisation.</p>
+<div style="display:grid;gap:0.4rem;font-size:0.8125rem">
+<div style="display:grid;grid-template-columns:6rem 1fr;gap:0.75rem"><span style="color:var(--color-muted)">Type</span><span style="color:var(--color-ink)">TXT</span></div>
+<div style="display:grid;grid-template-columns:6rem 1fr;gap:0.75rem"><span style="color:var(--color-muted)">Value</span><code style="font-family:var(--font-mono);font-size:0.75rem;color:var(--color-ink)">v=DMARC1</code></div>
+<div style="display:grid;grid-template-columns:6rem 1fr;gap:0.75rem"><span style="color:var(--color-muted)">Published by</span><span style="color:var(--color-ink)">This platform, automatically</span></div>
+</div>
+</div>
+
+<div style="background:var(--color-canvas);border:1px solid var(--color-border);border-radius:var(--radius-lg);padding:1rem 1.1rem;margin-bottom:1.75rem">
+<h3 style="margin:0 0 0.5rem;font-size:0.875rem;font-weight:600;color:var(--color-ink)">Still to publish</h3>
+<p style="margin:0;font-size:0.8125rem;font-family:var(--font-mono);color:var(--color-ink-light);overflow-wrap:anywhere"><code>_dmarc.northwind.example</code>: <code>v=DMARC1; p=quarantine; rua=mailto:r-9f4k2p@reports.trustheader.example</code></p>
+</div>
+
+<div style="display:flex;flex-wrap:wrap;gap:0.625rem;margin-bottom:1rem">
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="primary" icon="refresh-cw" hint-size="150px,40px">Verify DNS now</x-import>
+<x-import component-from-global-scope="M7kniDesignSystem_441c86.Button" variant="destructive" icon="trash-2" hint-size="150px,40px">Remove domain</x-import>
+</div>
+<p style="margin:0;font-size:0.8125rem;color:var(--color-muted);line-height:1.5">Removing this domain stops new reports from being accepted. Already-ingested reports stay in the permanent archive; derived detail and rollups follow the standard retention window.</p>
+</x-import>
+
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { theme: 'light' };
+  renderVals() {
+    const theme = this.state.theme;
+    return {
+      shellClass: theme === 'dark' ? 'dark' : '',
+      theme,
+      themeIcon: theme === 'dark' ? 'moon' : 'sun',
+      setTheme: (e) => this.setState({ theme: e.target.value }),
+    };
+  }
+}
+</script>
+</body>
+</html>

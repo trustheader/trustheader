@@ -1,1 +1,2 @@
 worker-configuration.d.ts whitespace=-trailing-space
+test/fixtures/dx/email-message.eml text eol=crlf

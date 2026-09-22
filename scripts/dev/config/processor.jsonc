@@ -1,0 +1,86 @@
+{
+  "$schema": "../../../node_modules/wrangler/config-schema.json",
+  "name": "dmarc-reporties-processor-local",
+  "main": "../local-processor.ts",
+  "compatibility_date": "2026-08-17",
+  "workers_dev": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dmarc-reporties-local",
+      "migrations_dir": "../../../migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ARCHIVE",
+      "bucket_name": "dmarc-reporties-archive-local"
+    },
+    {
+      "binding": "REFERENCE_DATA",
+      "bucket_name": "dmarc-reporties-reference-data-local"
+    }
+  ],
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_destination_addresses": ["alerts@example.invalid"]
+    }
+  ],
+  "triggers": {
+    "crons": ["0 12 * * *"]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      "id": "local-cache-namespace"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "INGEST_QUEUE",
+        "queue": "dmarc-reporties-ingest-local"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "dmarc-reporties-ingest-local",
+        "max_retries": 5,
+        "dead_letter_queue": "dmarc-reporties-ingest-local-dlq"
+      }
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TENANT_COORDINATOR",
+        "class_name": "TenantCoordinator"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TenantCoordinator"]
+    }
+  ],
+  "vars": {
+    "DEFAULT_TENANT_ID": "default",
+    "REPORTING_DOMAIN": "reports.example.invalid",
+    "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
+    "APPLICATION_BASE_URL": "https://app.example.invalid",
+    "ASSESSMENT_SCHEDULE": "daily",
+    "ALERT_CHANNEL_APPROVED_HOSTS": "[]",
+    "DETAIL_RETENTION_DAYS": "730",
+    "MAX_RAW_REPORT_BYTES": "26214400",
+    "MAX_DECOMPRESSED_BYTES": "26214400",
+    "BLOCKLIST_ENABLED": "false",
+    "BLOCKLIST_DQS_KEY": "",
+    "LOOKALIKE_ENABLED": "false",
+    "LOOKALIKE_MAX_DOMAINS": "2",
+    "LOOKALIKE_CT_QUERY_BUDGET": "2",
+    "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
+    "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query"
+  }
+}

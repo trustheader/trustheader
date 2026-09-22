@@ -8,6 +8,8 @@ docs/superpowers/
 # Node
 node_modules/
 dist/
+!vendor/postal-mime/dist/
+!vendor/postal-mime/dist/*.cjs
 build/
 *.tsbuildinfo
 npm-debug.log*
@@ -45,3 +47,7 @@ test-results/
 codex/
 tmp/
 *.local
+
+# Operator-supplied reports, dropped locally for import. Real reporter
+# addresses and monitored domains live here; this repository goes public.
+report-inbox/

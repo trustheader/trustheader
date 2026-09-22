@@ -1,0 +1,988 @@
+import type { ObservedSource } from "../enrichment/observed-source";
+import { writeTlsRptReport } from "../features/tls/report-writer";
+import {
+  createEmailRoutingReceiptAuthenticationEvidence,
+  createOperatorUploadAuthenticationEvidence,
+  type TrustedAuthenticationEvidence,
+} from "../ingest/authenticity-provenance";
+import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../ingest/budget";
+import {
+  assertNoDoctypeOrEntity,
+  concatBytes,
+  DEFAULT_MAX_COMPRESSED_BYTES,
+  type DecodedReport,
+  DecodeError,
+  decodeMessage,
+  disambiguateReport,
+  isTlsRptMessage,
+  isTlsRptReportPart,
+  type MimeParseResult,
+  unwrapPayload,
+} from "../ingest/decode";
+import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
+import { verifyReportArcAuthentication } from "../ingest/report-arc-authentication";
+import { ExternalDependencyFailure, InternalFailure, MalformedInput } from "../shared/errors";
+import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
+import type { Resolver } from "../shared/resolver";
+import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
+import { recordDmarcAggregateArrival } from "./aggregate-arrivals";
+import type { AnalyticsWriter } from "./analytics";
+import { PermanentQueueFailure } from "./queue-consumer";
+import {
+  claimPendingAuthenticityReplay,
+  finishAuthenticityReplay,
+  isAuthenticityReplayClaimActive,
+  releaseAuthenticityReplayClaim,
+} from "./report-authenticity";
+import {
+  type RollupBudget,
+  type RollupWriteResult,
+  writeReportRollups,
+  writeRollup,
+} from "./report-rollup";
+import { type ReportDatabase, writeAggregateReport, writeFailureReport } from "./report-writer";
+import {
+  recordResolvedDuplicateTriage,
+  recordResolvedTriage,
+  recordTriage,
+  resolveClassifiedTriage,
+  type TriageDatabase,
+  type TriageKind,
+} from "./triage";
+
+export interface ArchiveReader {
+  get(key: string): Promise<{ readonly body: ReadableStream<Uint8Array> } | null>;
+}
+
+export interface ArchivedReportProcessorOptions {
+  readonly archive: ArchiveReader;
+  readonly reports: ReportDatabase;
+  readonly triage: TriageDatabase;
+  readonly analytics: AnalyticsWriter;
+  readonly rollupBudgetFactory: () => RollupBudget;
+  readonly maxDecompressedBytes: number;
+  readonly maxRawBytes?: number;
+  readonly enrichSource?: (source: ObservedSource) => Promise<void>;
+  readonly observeSpoof?: (observation: {
+    readonly tenantId: string;
+    readonly observationKey: string;
+    readonly reportId: number;
+    readonly sourceIp: string;
+    readonly observedAt: string;
+    readonly volume: number;
+    readonly verdict: string;
+    readonly policyDomain: string;
+    readonly recipientDomain: string | null;
+    readonly reporterOrg: string;
+    readonly reportPeriodStart: string;
+    readonly reportPeriodEnd: string;
+  }) => Promise<void>;
+  readonly arcAuthenticationResolver?: Resolver;
+  readonly now?: () => Date;
+  readonly logger?: ReturnType<typeof createLogger>;
+  readonly telemetry?: ArchivedReportProcessorTelemetry;
+}
+
+export interface ArchivedReportProcessorTelemetry {
+  parsed(message: IngestMessage, reportType: ReportType): Promise<void>;
+  deduped(message: IngestMessage, reportType: ReportType): Promise<void>;
+  unknown(message: IngestMessage): Promise<void>;
+  failed(message: IngestMessage, stage: "decode" | "parse" | "storage"): Promise<void>;
+}
+
+const MAX_ENRICHED_SOURCES_PER_MESSAGE = 100;
+
+export function createArchivedReportProcessor(options: ArchivedReportProcessorOptions) {
+  const now = options.now ?? (() => new Date());
+  const logger = options.logger ?? createLogger("processor");
+  return {
+    async process(
+      message: IngestMessage,
+      attempts: number,
+      context?: OperationContext,
+    ): Promise<void> {
+      const correlation = context ?? correlationFromR2Key(message.r2Key);
+      const rollupBudget = options.rollupBudgetFactory();
+      const ingestBudget = new ReceiptIngestBudget();
+      const sourceIps = new Set<string>();
+      let archived: Awaited<ReturnType<ArchiveReader["get"]>>;
+      try {
+        archived = await options.archive.get(message.r2Key);
+      } catch (error: unknown) {
+        throw new ExternalDependencyFailure(
+          "the archived payload could not be read",
+          "r2",
+          "unavailable",
+          { cause: error },
+        );
+      }
+      if (archived === null) {
+        throw new PermanentQueueFailure("archive-missing", "the archived payload does not exist");
+      }
+      let decodedReports: readonly DecodedReport[];
+      let decodedMime: MimeParseResult | null = null;
+      let rawMessageBytes: Uint8Array | null = null;
+      if (isDirectArchiveKey(message.r2Key)) {
+        try {
+          decodedReports = await decodeDirectArchive(
+            archived.body,
+            message.r2Key,
+            options.maxRawBytes ?? DEFAULT_MAX_COMPRESSED_BYTES,
+            options.maxDecompressedBytes,
+            ingestBudget,
+          );
+        } catch (error: unknown) {
+          if (!(error instanceof DecodeError)) throw error;
+          await safeTelemetry(() => options.telemetry?.failed(message, "decode"));
+          await recordTriage(options.triage, {
+            message:
+              message.reportTypeHint === "dmarc-failure"
+                ? minimizedFailureTriageMessage(message)
+                : message,
+            policyDomain: null,
+            kind: "malformed",
+            detectedReportType: message.reportTypeHint,
+            attachmentIndex: 0,
+            attachmentFilename: null,
+            attachmentContentType: null,
+            errorCode: error.code,
+            errorDetail: error.message,
+            attempts,
+            observedAt: now().toISOString(),
+          });
+          throw new PermanentQueueFailure(error.code, error.message);
+        }
+      } else {
+        rawMessageBytes = await readBoundedArchive(
+          archived.body,
+          options.maxRawBytes ?? DEFAULT_MAX_COMPRESSED_BYTES,
+        );
+        const decoded = await decodeMessage(rawMessageBytes, {
+          maxDecompressedBytes: options.maxDecompressedBytes,
+          ingestBudget,
+        });
+        decodedMime = decoded.mime;
+        decodedReports = decoded.reports;
+      }
+      const detectedFailureIndex = decodedReports.findIndex(
+        (report) => report.reportType === "dmarc-failure",
+      );
+      const hintedFailureMissingChild =
+        message.reportTypeHint === "dmarc-failure" && detectedFailureIndex < 0;
+      const failureChildMissingDetail =
+        "The message was marked as a failure report but no failure report child was decoded.";
+      const failureSensitiveIndex =
+        detectedFailureIndex >= 0
+          ? detectedFailureIndex
+          : message.reportTypeHint === "dmarc-failure"
+            ? 0
+            : null;
+      const privacyScopedMessage =
+        failureSensitiveIndex === null ? message : minimizedFailureTriageMessage(message);
+      const indexedReports = [...decodedReports.entries()] as readonly (readonly [
+        number,
+        DecodedReport,
+      ])[];
+      const reportsToProcess: readonly (readonly [number, DecodedReport])[] =
+        detectedFailureIndex >= 0
+          ? [
+              ...indexedReports.filter(([, report]) => report.reportType === "dmarc-failure"),
+              ...indexedReports.filter(([, report]) => report.reportType !== "dmarc-failure"),
+            ]
+          : indexedReports;
+      let permanentFailure: PermanentQueueFailure | null = hintedFailureMissingChild
+        ? new PermanentQueueFailure("failure-child-missing", failureChildMissingDetail)
+        : null;
+      let permanentFailureStage: "parse" | "storage" = "parse";
+      let failureRejected = false;
+      let failureReceiptDuplicate = false;
+      for (const [attachmentIndex, decodedReport] of reportsToProcess) {
+        const attachment = decodedReport.attachment;
+        // Mailed queue pointers intentionally carry an unknown hint. MIME metadata may select the
+        // TLS parser only after magic-byte unwrapping; the parser still validates the JSON schema.
+        const tlsRptParserHint =
+          message.reportTypeHint === "tlsrpt" ||
+          isTlsRptReportPart(attachment?.mimeType) ||
+          (decodedMime !== null && isTlsRptMessage(decodedMime));
+        const isFailureTriage = failureSensitiveIndex !== null;
+        const triage = (
+          kind: TriageKind,
+          errorCode: string,
+          errorDetail: string,
+          policyDomain: string | null = null,
+        ): Promise<void> =>
+          recordTriage(options.triage, {
+            message: privacyScopedMessage,
+            policyDomain,
+            kind,
+            detectedReportType: decodedReport.reportType,
+            attachmentIndex,
+            attachmentFilename: isFailureTriage ? null : (attachment?.filename ?? null),
+            attachmentContentType: isFailureTriage ? null : (attachment?.mimeType ?? null),
+            errorCode,
+            errorDetail,
+            attempts,
+            observedAt: now().toISOString(),
+          });
+        const recordDuplicateReference = (policyDomain: string | null = null): Promise<void> =>
+          recordResolvedTriage(options.triage, {
+            message: privacyScopedMessage,
+            policyDomain,
+            kind: "duplicate",
+            detectedReportType: decodedReport.reportType,
+            attachmentIndex,
+            attachmentFilename: null,
+            attachmentContentType: null,
+            errorCode: "duplicate-report",
+            errorDetail:
+              "The report content was already stored; this raw receipt remains referenced for expiry.",
+            attempts,
+            observedAt: now().toISOString(),
+          });
+        if (hintedFailureMissingChild) {
+          await triage("malformed", "failure-child-missing", failureChildMissingDetail);
+          continue;
+        }
+        if (failureRejected && decodedReport.reportType !== "dmarc-failure") {
+          await triage(
+            "malformed",
+            "failure-sibling-withheld",
+            "The sibling was not stored because the failure report in the same message was malformed.",
+          );
+          continue;
+        }
+        if (
+          failureReceiptDuplicate &&
+          decodedReport.reportType === "unknown" &&
+          (attachment?.mimeType.toLowerCase() === "message/rfc822" ||
+            attachment?.mimeType.toLowerCase() === "text/rfc822-headers")
+        ) {
+          await safeTelemetry(() => options.telemetry?.unknown(message));
+          await recordDuplicateReference();
+          await resolveClassifiedTriage(options.triage, {
+            tenantId: message.tenantId,
+            r2Key: message.r2Key,
+            attachmentIndex,
+            resolvedAt: now().toISOString(),
+          });
+          continue;
+        }
+        if (decodedReport.error !== null) {
+          await triage("malformed", decodedReport.error.code, decodedReport.error.message);
+          permanentFailure ??= new PermanentQueueFailure(
+            decodedReport.error.code,
+            decodedReport.error.message,
+          );
+          if (decodedReport.reportType === "dmarc-failure") {
+            failureRejected = true;
+          }
+          continue;
+        }
+        if (
+          decodedReport.payload === null ||
+          (decodedReport.reportType === "unknown" &&
+            !(tlsRptParserHint && decodedReport.payload.format === "json"))
+        ) {
+          await triage("unknown", "unclassified-payload", "payload format was not recognised");
+          if (decodedReport.reportType === "dmarc-failure") {
+            failureRejected = true;
+          }
+          continue;
+        }
+        if (decodedReport.reportType === "dmarc-failure") {
+          const failureBytes =
+            attachment?.mimeType.toLowerCase() === "message/feedback-report"
+              ? (rawMessageBytes ?? decodedReport.payload.bytes)
+              : decodedReport.payload.bytes;
+          try {
+            assertNoDoctypeOrEntity(failureBytes);
+          } catch (error: unknown) {
+            if (!(error instanceof DecodeError)) throw error;
+            await triage("malformed", error.code, error.message);
+            permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+            failureRejected = true;
+            continue;
+          }
+          let parsed: Awaited<ReturnType<typeof parseFailureReport>>;
+          try {
+            parsed = await parseFailureReport(failureBytes, ingestBudget);
+          } catch (error: unknown) {
+            if (!(error instanceof ReceiptIngestBudgetError)) throw error;
+            await triage("malformed", error.code, error.message);
+            permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+            failureRejected = true;
+            continue;
+          }
+          if (!parsed.ok || parsed.data === null) {
+            const detail = failureParseDetail(parsed.error, parsed.warnings);
+            await triage("malformed", "failure-parse-failed", detail);
+            permanentFailure ??= new PermanentQueueFailure("failure-parse-failed", detail);
+            failureRejected = true;
+            continue;
+          }
+          const failurePolicyDomain = parsed.data.reportedDomain;
+          await safeTelemetry(() => options.telemetry?.parsed(message, "dmarc-failure"));
+
+          let result: Awaited<ReturnType<typeof writeFailureReport>>;
+          try {
+            result = await writeFailureReport(
+              options.reports,
+              {
+                tenantId: message.tenantId,
+                r2Key: message.r2Key,
+                receivedAt: message.receivedAt,
+                rawSize: message.rawSize,
+                sha256: message.sha256,
+                envelopeFrom: privacyScopedMessage.envelopeFrom,
+                warnings: parsed.warnings,
+                report: parsed.data,
+              },
+              { ingestBudget },
+            );
+          } catch (error: unknown) {
+            if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
+              throw error;
+            await triage("malformed", error.code, error.message, failurePolicyDomain);
+            if (permanentFailure === null) {
+              permanentFailure = new PermanentQueueFailure(error.code, error.message);
+              permanentFailureStage = "storage";
+            }
+            failureRejected = true;
+            continue;
+          }
+          if (result.status === "unmonitored") {
+            await triage(
+              "unmonitored",
+              "unmonitored-domain",
+              `policy domain ${result.policyDomain} is not monitored`,
+              result.policyDomain,
+            );
+            continue;
+          }
+          if (result.status === "duplicate") {
+            await safeTelemetry(() => options.telemetry?.deduped(message, "dmarc-failure"));
+            await recordDuplicateReference(failurePolicyDomain);
+            failureReceiptDuplicate = true;
+          }
+          logger.info("storage-write-complete", correlation, {
+            reportType: "dmarc-failure",
+            outcome: result.status,
+            itemCount: 1,
+          });
+          await resolveClassifiedTriage(options.triage, {
+            tenantId: message.tenantId,
+            r2Key: message.r2Key,
+            attachmentIndex,
+            resolvedAt: now().toISOString(),
+          });
+          continue;
+        }
+        if (
+          decodedReport.reportType === "tlsrpt" ||
+          (tlsRptParserHint && decodedReport.payload.format === "json")
+        ) {
+          let parsed: ReturnType<typeof parseTlsRptReport>;
+          try {
+            parsed = parseTlsRptReport(decodedReport.payload.bytes, ingestBudget);
+          } catch (error: unknown) {
+            if (!(error instanceof ReceiptIngestBudgetError)) throw error;
+            await triage("malformed", error.code, error.message);
+            permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+            continue;
+          }
+          if (!parsed.ok || parsed.data === null) {
+            await triage(
+              "malformed",
+              "tlsrpt-parse-failed",
+              parsed.error ?? "TLS-RPT report parsing failed",
+            );
+            permanentFailure ??= new PermanentQueueFailure(
+              "tlsrpt-parse-failed",
+              parsed.error ?? "TLS-RPT report parsing failed",
+            );
+            continue;
+          }
+          const firstTlsPolicyDomain = parsed.data.policies[0]?.policy.policyDomain ?? null;
+          const tlsPolicyDomain =
+            firstTlsPolicyDomain !== null &&
+            parsed.data.policies.every(({ policy }) => policy.policyDomain === firstTlsPolicyDomain)
+              ? firstTlsPolicyDomain
+              : null;
+          await safeTelemetry(() => options.telemetry?.parsed(message, "tlsrpt"));
+
+          let result: Awaited<ReturnType<typeof writeTlsRptReport>>;
+          try {
+            result = await writeTlsRptReport(
+              options.reports,
+              {
+                tenantId: message.tenantId,
+                r2Key: message.r2Key,
+                receivedAt: message.receivedAt,
+                rawSize: message.rawSize,
+                sha256: message.sha256,
+                envelopeFrom: privacyScopedMessage.envelopeFrom,
+                warnings: parsed.warnings,
+                report: parsed.data,
+              },
+              { ingestBudget },
+            );
+          } catch (error: unknown) {
+            if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
+              throw error;
+            await triage("malformed", error.code, error.message, tlsPolicyDomain);
+            if (permanentFailure === null) {
+              permanentFailure = new PermanentQueueFailure(error.code, error.message);
+              permanentFailureStage = "storage";
+            }
+            continue;
+          }
+          if (result.status === "unmonitored") {
+            await triage(
+              "unmonitored",
+              "unmonitored-domain",
+              `policy domain ${result.policyDomain} is not monitored`,
+              result.policyDomain,
+            );
+            continue;
+          }
+          if (result.status === "duplicate") {
+            await safeTelemetry(() => options.telemetry?.deduped(message, "tlsrpt"));
+          }
+          logger.info("storage-write-complete", correlation, {
+            reportType: "tlsrpt",
+            outcome: result.status,
+            itemCount: result.failureDetailCount,
+          });
+          await resolveClassifiedTriage(options.triage, {
+            tenantId: message.tenantId,
+            r2Key: message.r2Key,
+            attachmentIndex,
+            resolvedAt: now().toISOString(),
+          });
+          continue;
+        }
+
+        if (decodedReport.reportType !== "dmarc-aggregate") {
+          await triage(
+            "unsupported",
+            "parser-unavailable",
+            "the detected report type has no storage parser yet",
+          );
+          permanentFailure ??= new PermanentQueueFailure(
+            "parser-unavailable",
+            "the detected report type has no storage parser yet",
+          );
+          continue;
+        }
+
+        let parsed: ReturnType<typeof parseAggregateReport>;
+        try {
+          parsed = parseAggregateReport(decodedReport.payload.bytes, ingestBudget);
+        } catch (error: unknown) {
+          if (!(error instanceof ReceiptIngestBudgetError)) throw error;
+          await triage("malformed", error.code, error.message);
+          permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+          continue;
+        }
+        if (!parsed.ok || parsed.data === null) {
+          await triage(
+            "malformed",
+            "aggregate-parse-failed",
+            parsed.error ?? "aggregate report parsing failed",
+          );
+          permanentFailure ??= new PermanentQueueFailure(
+            "aggregate-parse-failed",
+            parsed.error ?? "aggregate report parsing failed",
+          );
+          continue;
+        }
+        const aggregatePolicyDomain = parsed.data.policyPublished.domain;
+        const aggregateReporterEmail = parsed.data.reportMetadata.email;
+        await safeTelemetry(() => options.telemetry?.parsed(message, "dmarc-aggregate"));
+        let authenticationEvidence: Promise<TrustedAuthenticationEvidence> | null = null;
+        const resolveAuthenticationEvidence = (): Promise<TrustedAuthenticationEvidence> => {
+          authenticationEvidence ??= resolveMessageAuthenticationEvidence(
+            message,
+            rawMessageBytes,
+            aggregateReporterEmail,
+            options.arcAuthenticationResolver,
+          );
+          return authenticationEvidence;
+        };
+
+        let result: Awaited<ReturnType<typeof writeAggregateReport>>;
+        try {
+          result = await writeAggregateReport(
+            options.reports,
+            {
+              tenantId: message.tenantId,
+              r2Key: message.r2Key,
+              receivedAt: message.receivedAt,
+              schemaGeneration: parsed.schemaGeneration,
+              rawSize: message.rawSize,
+              sha256: message.sha256,
+              envelopeFrom: privacyScopedMessage.envelopeFrom,
+              resolveAuthenticationEvidence,
+              authenticityAssessedAt: now().toISOString(),
+              warnings: parsed.warnings,
+              report: parsed.data,
+            },
+            { ingestBudget },
+          );
+        } catch (error: unknown) {
+          if (error instanceof InternalFailure) {
+            await triage("processing-failure", error.code, error.message, aggregatePolicyDomain);
+            if (permanentFailure === null) {
+              permanentFailure = new PermanentQueueFailure(error.code, error.message);
+              permanentFailureStage = "storage";
+            }
+            continue;
+          }
+          if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
+            throw error;
+          await triage("malformed", error.code, error.message, aggregatePolicyDomain);
+          if (permanentFailure === null) {
+            permanentFailure = new PermanentQueueFailure(error.code, error.message);
+            permanentFailureStage = "storage";
+          }
+          continue;
+        }
+        if (result.status === "unmonitored") {
+          await triage(
+            "unmonitored",
+            "unmonitored-domain",
+            `policy domain ${result.policyDomain} is not monitored`,
+            result.policyDomain,
+          );
+          continue;
+        }
+        await recordDmarcAggregateArrival(options.reports, {
+          tenantId: message.tenantId,
+          r2Key: message.r2Key,
+          policyDomain: parsed.data.policyPublished.domain ?? "",
+          receivedAt: message.receivedAt,
+          parsedAt: now().toISOString(),
+          ingestOrigin: message.ingestOrigin ?? "smtp",
+          storageAdmission: result.status,
+        });
+        if (result.status === "duplicate") {
+          await safeTelemetry(() => options.telemetry?.deduped(message, "dmarc-aggregate"));
+          await recordResolvedDuplicateTriage(options.triage, {
+            message: privacyScopedMessage,
+            policyDomain: aggregatePolicyDomain,
+            detectedReportType: decodedReport.reportType,
+            attachmentIndex,
+            attempts,
+            observedAt: now().toISOString(),
+          });
+          const replayClaim = await claimPendingAuthenticityReplay(
+            options.reports,
+            message.tenantId,
+            result.reportId,
+            now().toISOString(),
+          );
+          if (replayClaim !== null) {
+            let analyticsWriteAttempted = false;
+            try {
+              const replayResult = await writeAuthenticityReplayRollups(
+                options,
+                message.tenantId,
+                result.reportId,
+                replayClaim,
+                rollupBudget,
+                () => {
+                  analyticsWriteAttempted = true;
+                },
+              );
+              const updatedAt = now().toISOString();
+              await finishAuthenticityReplay(
+                options.reports,
+                message.tenantId,
+                result.reportId,
+                replayResult.failed === 0 && replayResult.overflow === 0
+                  ? {
+                      state: "completed",
+                      claimToken: replayClaim.claimToken,
+                      updatedAt,
+                    }
+                  : {
+                      state: "failed",
+                      claimToken: replayClaim.claimToken,
+                      failureDetail: authenticityReplayFailure(replayResult),
+                      updatedAt,
+                    },
+              );
+              for (const issue of rollupTriageIssues(replayResult)) {
+                await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
+              }
+            } catch (error: unknown) {
+              await settleUnexpectedAuthenticityReplay(
+                options.reports,
+                message.tenantId,
+                result.reportId,
+                replayClaim.claimToken,
+                analyticsWriteAttempted,
+                error,
+                now().toISOString(),
+              );
+              throw error;
+            }
+          }
+        }
+        logger.info("storage-write-complete", correlation, {
+          reportType: "dmarc-aggregate",
+          outcome: result.status,
+          itemCount: result.detailRowCount,
+        });
+        await resolveClassifiedTriage(options.triage, {
+          tenantId: message.tenantId,
+          r2Key: message.r2Key,
+          attachmentIndex,
+          resolvedAt: now().toISOString(),
+        });
+        if (result.status === "stored") {
+          const rollup = await writeReportRollups(options.analytics, result.rollups, rollupBudget);
+          for (const issue of rollupTriageIssues(rollup)) {
+            await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
+          }
+        }
+        if (result.status === "stored" && result.rollups.length > 0) {
+          for (const { row } of parsed.data.records) {
+            if (row.sourceIp !== null) sourceIps.add(row.sourceIp);
+          }
+        }
+        if (result.status === "stored" && options.observeSpoof !== undefined) {
+          const periodStart = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.begin);
+          const periodEnd = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.end);
+          for (const [recordIndex, record] of parsed.data.records.entries()) {
+            const { sourceIp, count, policyEvaluated } = record.row;
+            if (
+              sourceIp === null ||
+              count === null ||
+              count < 1 ||
+              policyEvaluated.dkim !== "fail" ||
+              policyEvaluated.spf !== "fail" ||
+              aggregatePolicyDomain === null ||
+              periodStart === null ||
+              periodEnd === null
+            ) {
+              continue;
+            }
+            try {
+              await options.observeSpoof({
+                tenantId: message.tenantId,
+                observationKey: `${String(result.reportId)}:${String(recordIndex)}`,
+                reportId: result.reportId,
+                sourceIp,
+                observedAt: message.receivedAt,
+                volume: count,
+                verdict: "dkim-fail-spf-fail",
+                policyDomain: aggregatePolicyDomain,
+                recipientDomain: domainFromAddress(record.identifiers.envelopeTo),
+                reporterOrg: parsed.data.reportMetadata.orgName ?? "Unnamed reporter",
+                reportPeriodStart: periodStart,
+                reportPeriodEnd: periodEnd,
+              });
+            } catch (error: unknown) {
+              logger.error("operation-failed", correlation, error, {
+                reportType: "dmarc-aggregate",
+                outcome: "unavailable",
+                dependency: "d1",
+              });
+            }
+          }
+        }
+      }
+      if (options.enrichSource !== undefined) {
+        const selectedSources = [...sourceIps].slice(0, MAX_ENRICHED_SOURCES_PER_MESSAGE);
+        for (const ip of selectedSources) {
+          try {
+            await options.enrichSource({
+              tenantId: message.tenantId,
+              ip,
+              observedAt: message.receivedAt,
+            });
+          } catch (error: unknown) {
+            logger.error("operation-failed", correlation, error, {
+              reportType: "dmarc-aggregate",
+              outcome: "unavailable",
+              dependency: "d1",
+            });
+          }
+        }
+        if (sourceIps.size > selectedSources.length) {
+          logger.warn("operation-failed", correlation, {
+            reportType: "dmarc-aggregate",
+            outcome: "unavailable",
+            itemCount: sourceIps.size - selectedSources.length,
+          });
+        }
+      }
+      if (permanentFailure !== null) {
+        await safeTelemetry(() => options.telemetry?.failed(message, permanentFailureStage));
+        throw permanentFailure;
+      }
+    },
+  };
+}
+
+function reportPeriodTimestamp(value: number | null): string | null {
+  if (value === null || !Number.isSafeInteger(value) || value < 0) return null;
+  const milliseconds = value * 1000;
+  return Number.isFinite(milliseconds) ? new Date(milliseconds).toISOString() : null;
+}
+
+function domainFromAddress(value: string | null): string | null {
+  if (value === null) return null;
+  const separator = value.lastIndexOf("@");
+  const domain = (separator < 0 ? value : value.slice(separator + 1)).trim().toLowerCase();
+  return domain === "" || domain.length > 253 ? null : domain;
+}
+
+async function resolveMessageAuthenticationEvidence(
+  message: IngestMessage,
+  rawMessageBytes: Uint8Array | null,
+  reporterEmail: string | null,
+  resolver?: Resolver,
+): Promise<TrustedAuthenticationEvidence> {
+  if (message.ingestOrigin === "operator-upload") {
+    return createOperatorUploadAuthenticationEvidence(message.receivedAt);
+  }
+  const envelope = {
+    envelopeFrom: message.envelopeFrom,
+    envelopeTo: message.envelopeTo,
+    messageId: message.messageId,
+    receivedAt: message.receivedAt,
+  };
+  const reporterDomain = domainFromAddress(reporterEmail);
+  if (resolver !== undefined && rawMessageBytes !== null && reporterDomain !== null) {
+    return (
+      await verifyReportArcAuthentication(
+        rawMessageBytes,
+        reporterDomain,
+        message.receivedAt,
+        resolver,
+      )
+    ).evidence;
+  }
+  return createEmailRoutingReceiptAuthenticationEvidence(envelope);
+}
+
+async function safeTelemetry(operation: () => Promise<void> | undefined): Promise<void> {
+  try {
+    await operation();
+  } catch {
+    // Telemetry must never change report storage or retry behavior.
+  }
+}
+
+async function decodeDirectArchive(
+  body: ReadableStream<Uint8Array>,
+  r2Key: string,
+  maxRawBytes: number,
+  maxDecompressedBytes: number,
+  ingestBudget: ReceiptIngestBudget,
+): Promise<readonly DecodedReport[]> {
+  const bytes = await readBoundedArchive(body, maxRawBytes);
+  const filename = r2Key.split("/").at(-1) ?? null;
+  const payloads = await unwrapPayload(bytes, {
+    filename,
+    maxDecompressedBytes,
+    ingestBudget,
+  });
+  const reports: DecodedReport[] = [];
+  for (const payload of payloads) {
+    ingestBudget.charge("parsedChildren");
+    reports.push({
+      reportType: disambiguateReport({
+        bytes: payload.bytes,
+        filename: payload.diagnostics.filename,
+      }).reportType,
+      payload,
+      attachment: null,
+      error: null,
+    });
+  }
+  return reports;
+}
+
+function isDirectArchiveKey(r2Key: string): boolean {
+  return /\.(?:gz|zip|xml|json)$/u.test(r2Key);
+}
+
+function minimizedFailureTriageMessage(message: IngestMessage): IngestMessage {
+  return {
+    ...message,
+    envelopeFrom: addressDomain(message.envelopeFrom),
+    envelopeTo: addressDomain(message.envelopeTo),
+    messageId: null,
+  };
+}
+
+function addressDomain(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  const separator = normalized.lastIndexOf("@");
+  const domain = (separator >= 0 ? normalized.slice(separator + 1) : normalized)
+    .replace(/\.$/u, "")
+    .trim();
+  return domain.length > 0 && !/[\s@<>]/u.test(domain) ? domain : "unknown.invalid";
+}
+
+function failureParseDetail(error: string | null, warnings: readonly ParseWarning[]): string {
+  void error;
+  const summaries = warnings.slice(0, 12).map((item) => {
+    const code = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(item.code)
+      ? item.code
+      : "invalid-parser-warning";
+    const path =
+      item.path !== null && /^message\/feedback-report\/[a-z0-9/-]+$/u.test(item.path)
+        ? ` (${item.path})`
+        : "";
+    return `${code}${path}`;
+  });
+  return summaries.length === 0
+    ? "Failure report parsing failed."
+    : `Failure report parsing failed; warnings: ${summaries.join(", ")}.`;
+}
+
+async function readBoundedArchive(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      total += next.value.byteLength;
+      if (total > maxBytes) {
+        throw new DecodeError(
+          `archived input exceeds ${String(maxBytes)} bytes`,
+          "compressed-size-exceeded",
+        );
+      }
+      chunks.push(new Uint8Array(next.value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return concatBytes(chunks);
+}
+
+export function rollupTriageIssues(
+  result: Pick<RollupWriteResult, "failed" | "overflow">,
+): readonly {
+  kind: Extract<TriageKind, "rollup-failed" | "rollup-overflow">;
+  errorCode: string;
+  errorDetail: string;
+}[] {
+  const issues: {
+    kind: Extract<TriageKind, "rollup-failed" | "rollup-overflow">;
+    errorCode: string;
+    errorDetail: string;
+  }[] = [];
+  if (result.failed > 0) {
+    issues.push({
+      kind: "rollup-failed",
+      errorCode: "rollup-write-failed",
+      errorDetail: `${String(result.failed)} rollup points failed to write`,
+    });
+  }
+  if (result.overflow > 0) {
+    issues.push({
+      kind: "rollup-overflow",
+      errorCode: "rollup-cap-exceeded",
+      errorDetail: `${String(result.overflow)} rollup points require reprocessing`,
+    });
+  }
+  return issues;
+}
+
+function authenticityReplayFailure(result: RollupWriteResult): string {
+  return `Authenticity replay wrote ${String(result.written)} of ${String(
+    result.attempted,
+  )} rollup points; ${String(result.failed)} failed and ${String(
+    result.overflow,
+  )} exceeded the per-message limit.`;
+}
+
+class AuthenticityReplayClaimLostError extends Error {
+  constructor() {
+    super("Authenticity replay claim was lost or cancelled.");
+    this.name = "AuthenticityReplayClaimLostError";
+  }
+}
+
+async function settleUnexpectedAuthenticityReplay(
+  database: ReportDatabase,
+  tenantId: string,
+  reportId: number,
+  claimToken: string,
+  analyticsWriteAttempted: boolean,
+  error: unknown,
+  updatedAt: string,
+): Promise<void> {
+  if (error instanceof AuthenticityReplayClaimLostError) return;
+  try {
+    if (!analyticsWriteAttempted) {
+      await releaseAuthenticityReplayClaim(database, tenantId, reportId, claimToken, updatedAt);
+      return;
+    }
+    await finishAuthenticityReplay(database, tenantId, reportId, {
+      state: "failed",
+      claimToken,
+      failureDetail:
+        "Unexpected authenticity replay failure after an Analytics write attempt; replay stopped to prevent duplicate points.",
+      updatedAt,
+    });
+  } catch {
+    // D1 and Analytics Engine cannot transact. Preserve the in-flight claim
+    // rather than rearming a set that may already contain appended points.
+  }
+}
+
+async function writeAuthenticityReplayRollups(
+  options: Pick<ArchivedReportProcessorOptions, "analytics" | "reports">,
+  tenantId: string,
+  reportId: number,
+  claim: {
+    readonly claimToken: string;
+    readonly points: readonly import("./analytics").RollupPoint[];
+  },
+  budget: RollupBudget,
+  markAnalyticsWriteAttempted: () => void,
+): Promise<RollupWriteResult> {
+  let written = 0;
+  let failed = 0;
+  let overflow = 0;
+  for (const point of claim.points) {
+    if (budget.remaining === 0) {
+      overflow += 1;
+      continue;
+    }
+    if (
+      !(await isAuthenticityReplayClaimActive(
+        options.reports,
+        tenantId,
+        reportId,
+        claim.claimToken,
+      ))
+    ) {
+      throw new AuthenticityReplayClaimLostError();
+    }
+    budget.remaining -= 1;
+    markAnalyticsWriteAttempted();
+    try {
+      // D1 and Analytics Engine cannot share a transaction. The claim check
+      // prevents writes after an observed cancellation, but exclusion can
+      // still race the boundary between this check and the append-only write.
+      await writeRollup(options.analytics, point);
+      written += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { attempted: claim.points.length, written, failed, overflow };
+}

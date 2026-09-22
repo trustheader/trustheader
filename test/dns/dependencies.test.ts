@@ -1,0 +1,205 @@
+import { describe, expect, it, vi } from "vitest";
+import type { TenantDatabase, TenantStatement } from "../../src/data/tenant";
+import {
+  createD1DependencyStateStore,
+  createDependencyMonitor,
+  type DependencyStateStore,
+} from "../../src/dns/dependencies";
+import type { DnsResponse, RecordType, Resolver } from "../../src/shared/resolver";
+
+describe("external dependency monitor", () => {
+  it("retries a transient SPF target once and stores the recovered state", async () => {
+    let targetAttempts = 0;
+    const resolver = resolverFor((name) => {
+      if (name === "example.invalid") return txt("v=spf1 include:spf.example.invalid -all");
+      if (name === "spf.example.invalid") {
+        targetAttempts += 1;
+        if (targetAttempts === 1) throw new Error("temporary DNS failure");
+        return txt("v=spf1 -all");
+      }
+      return nxdomain();
+    });
+    const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
+    const expected = [state({ status: "healthy" })];
+    const monitor = createDependencyMonitor({
+      resolver,
+      states: {
+        replace,
+        list: async () => expected,
+        listTransitionFailures: async () => [],
+      },
+      now: () => new Date("2026-08-24T12:00:00.000Z"),
+      fetch: vi.fn(() => Promise.resolve(new Response(null, { status: 404 }))),
+    });
+
+    await expect(monitor.check("tenant-a", "EXAMPLE.INVALID")).resolves.toBe(expected);
+    expect(targetAttempts).toBe(2);
+    expect(replace).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      expect.arrayContaining([
+        expect.objectContaining({
+          dependency: "spf.example.invalid",
+          status: "healthy",
+          checkedAt: "2026-08-24T12:00:00.000Z",
+        }),
+      ]),
+    );
+  });
+
+  it("does not retry a conclusive MTA-STS HTTP failure", async () => {
+    const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 404 })));
+    const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
+    const monitor = createDependencyMonitor({
+      resolver: resolverFor((name) =>
+        name === "_mta-sts.example.invalid" ? txt("v=STSv1; id=policy-1") : nxdomain(),
+      ),
+      states: {
+        replace,
+        list: async () => [],
+        listTransitionFailures: async () => [],
+      },
+      fetch: fetcher,
+    });
+
+    await monitor.check("tenant-a", "example.invalid");
+
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(replace).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "mta-sts-policy",
+          status: "hard-failure",
+        }),
+      ]),
+    );
+  });
+
+  it("caps an SPF include fan-out at sixteen target lookups", async () => {
+    const includes = Array.from({ length: 20 }, (_, index) => `include:spf-${index}.invalid`).join(
+      " ",
+    );
+    const queriedTargets: string[] = [];
+    const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
+    const monitor = createDependencyMonitor({
+      resolver: resolverFor((name) => {
+        if (name === "example.invalid") return txt(`v=spf1 ${includes} -all`);
+        if (name.startsWith("spf-")) {
+          queriedTargets.push(name);
+          return txt("v=spf1 -all");
+        }
+        return nxdomain();
+      }),
+      states: {
+        replace,
+        list: async () => [],
+        listTransitionFailures: async () => [],
+      },
+    });
+
+    await monitor.check("tenant-a", "example.invalid");
+
+    expect(queriedTargets).toHaveLength(16);
+    const persisted = replace.mock.calls[0]?.[2] ?? [];
+    expect(persisted.filter((item) => item.kind === "spf-include")).toHaveLength(16);
+  });
+});
+
+describe("D1 dependency state store", () => {
+  it("upserts current observations and removes stale rows in one batch", async () => {
+    const harness = databaseHarness();
+    const store = createD1DependencyStateStore(harness.database);
+
+    await store.replace("tenant-a", "example.invalid", [state({})]);
+
+    expect(harness.batches).toHaveLength(1);
+    const statements = harness.batches[0] ?? [];
+    expect(statements).toHaveLength(2);
+    expect(statements[0]?.query).toContain("INSERT INTO dependency_state");
+    expect(statements[1]?.query).toContain("DELETE FROM dependency_state");
+    expect(statements[1]?.values).toEqual([
+      "tenant-a",
+      "example.invalid",
+      "spf-include",
+      "spf.example.invalid",
+    ]);
+  });
+
+  it("rejects a cross-domain observation before writing", async () => {
+    const harness = databaseHarness();
+    const store = createD1DependencyStateStore(harness.database);
+
+    await expect(store.replace("tenant-a", "other.invalid", [state({})])).rejects.toThrow(
+      "different policy domain",
+    );
+    expect(harness.batches).toHaveLength(0);
+  });
+});
+
+function state(overrides: Partial<ReturnType<typeof baseState>>) {
+  return { ...baseState(), ...overrides };
+}
+
+function baseState() {
+  return {
+    policyDomain: "example.invalid",
+    kind: "spf-include" as const,
+    dependency: "spf.example.invalid",
+    status: "healthy" as const,
+    detail: "The referenced SPF record was resolved.",
+    checkedAt: "2026-08-24T12:00:00.000Z",
+    stateChangedAt: "2026-08-24T12:00:00.000Z",
+    previousStatus: null,
+  };
+}
+
+function resolverFor(load: (name: string, type: RecordType) => DnsResponse): Resolver {
+  return { query: async (name, type) => load(name, type) };
+}
+
+function txt(value: string): DnsResponse {
+  return {
+    transport: "json",
+    resolver: "primary",
+    message: {
+      Status: 0,
+      Answer: [{ name: "example.invalid", type: 16, TTL: 300, data: `"${value}"` }],
+    },
+  };
+}
+
+function nxdomain(): DnsResponse {
+  return { transport: "json", resolver: "primary", message: { Status: 3 } };
+}
+
+interface RecordedStatement extends TenantStatement {
+  readonly query: string;
+  values: unknown[];
+}
+
+function databaseHarness() {
+  const batches: RecordedStatement[][] = [];
+  const database: TenantDatabase = {
+    prepare(query) {
+      const statement: RecordedStatement = {
+        query,
+        values: [],
+        bind(...values) {
+          statement.values = values;
+          return statement;
+        },
+        first: async () => null,
+        all: async () => ({ results: [] }),
+        run: async () => undefined,
+      };
+      return statement;
+    },
+    batch: async (statements) => {
+      batches.push(statements as RecordedStatement[]);
+      return [];
+    },
+  };
+  return { batches, database };
+}

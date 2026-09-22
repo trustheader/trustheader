@@ -7,151 +7,818 @@
       "main": "src/workers/ingest.ts",
       "workers_dev": false,
       "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "dmarc-reporties-archive",
+          "bucket_name": "dmarc-reporties-archive"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "INBOUND_ADMISSION_STATE",
+            "class_name": "InboundAdmissionState"
+          },
+          {
+            "name": "DURABLE_INBOX",
+            "class_name": "PreQueueDurableInbox"
+          },
+          {
+            "name": "INBOUND_EXTRACTION_COUNTER",
+            "class_name": "InboundExtractionCounterState"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["InboundAdmissionState"]
         },
+        {
+          "tag": "v2",
+          "new_sqlite_classes": ["PreQueueDurableInbox"]
+        },
+        {
+          "tag": "v3",
+          "new_sqlite_classes": ["InboundExtractionCounterState"]
+        }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "dmarc-reporties-ingest",
-          },
-        ],
+            "queue": "dmarc-reporties-ingest"
+          }
+        ]
+      },
+      "ratelimits": [
+        {
+          "name": "INGEST_RATE_LIMITER",
+          "namespace_id": "1003",
+          "simple": {
+            "limit": 120,
+            "period": 60
+          }
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "TELEMETRY_SUBJECT_KEY_SECRET_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "TELEMETRY_SUBJECT_KEY_SECRET"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      // OUT_OF_SCOPE_MAIL_FORWARD_TO is bound as a SECRET, not a var. It is a
+      // real mailbox address and this repository is going public. Set it with:
+      //   npx wrangler secret put OUT_OF_SCOPE_MAIL_FORWARD_TO --env ingest -c wrangler.jsonc
+      // The destination must already be a verified Email Routing destination
+      // address, or Cloudflare refuses the forward at delivery time.
+      "secrets": {
+        "required": ["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]
       },
       "vars": {
+        "TELEMETRY_SERVICE_NAME": "dmarc-reporties-ingest",
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
+        "OUT_OF_SCOPE_MAIL_DISPOSITION": "forward",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
-      },
+        "INGEST_RECIPIENT_WINDOW_LIMIT": "120",
+        "INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE": "60",
+        "INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY": "10000",
+        "DURABLE_INBOX_BYTE_CAPACITY": "268435456",
+        "DURABLE_INBOX_OBJECT_CAPACITY": "128",
+        "DURABLE_INBOX_ACTIVE_IDENTITY_CAPACITY": "32",
+        // Owner decision 2026-08-26: inbound analysis is enabled for real use.
+        // RELAY_ENABLED and PROBE_ENABLED remain intentionally absent until
+        // their bounded live-proof windows.
+        "INBOUND_ANALYSIS_ENABLED": "true"
+      }
     },
     "processor": {
       "name": "dmarc-reporties-processor",
       "main": "src/workers/processor.ts",
       "workers_dev": false,
       "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "dmarc-reporties",
-          "migrations_dir": "migrations",
-        },
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "TENANT_COORDINATOR",
+            "class_name": "TenantCoordinator"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["TenantCoordinator"]
+        }
       ],
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "dmarc-reporties-archive",
+          "bucket_name": "dmarc-reporties-archive"
         },
+        {
+          "binding": "REFERENCE_DATA",
+          "bucket_name": "dmarc-reporties-reference-data"
+        }
       ],
+      "triggers": {
+        "crons": ["0 12 * * *", "*/5 * * * *"]
+      },
       "analytics_engine_datasets": [
         {
           "binding": "ANALYTICS",
-          "dataset": "dmarc-reporties",
-        },
+          "dataset": "dmarc-reporties"
+        }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "dmarc-reporties-ingest",
+            "queue": "dmarc-reporties-ingest"
           },
+          {
+            "binding": "INGEST_DLQ",
+            "queue": "dmarc-reporties-ingest-dlq"
+          }
         ],
         "consumers": [
           {
             "queue": "dmarc-reporties-ingest",
             "max_retries": 5,
-            "dead_letter_queue": "dmarc-reporties-ingest-dlq",
+            "retry_delay": 30,
+            "dead_letter_queue": "dmarc-reporties-ingest-dlq"
           },
-        ],
+          {
+            "queue": "dmarc-reporties-ingest-dlq",
+            "max_retries": 5,
+            "retry_delay": 30
+            // No recursive third sink: terminal D1 failure is made loud by the
+            // dead-letter-recording-terminal-failure structured-log alert.
+          }
+        ]
       },
       "kv_namespaces": [
         {
-          "binding": "CACHE",
-        },
+          "binding": "CACHE"
+        }
       ],
       "send_email": [
         {
+          // Scoped to an allowlist so a bug cannot mail arbitrary addresses.
+          // Every entry must also be a verified destination address on the
+          // account, which additionally keeps these sends free and off the
+          // monthly quota.
           "name": "EMAIL",
-        },
+          "allowed_destination_addresses": ["operator@example.invalid"]
+        }
       ],
-      "vars": {
-        "DEFAULT_TENANT_ID": "default",
-        "DETAIL_RETENTION_DAYS": "730",
-        "MAX_DECOMPRESSED_BYTES": "26214400",
-        "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
-        "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
+      "services": [
+        {
+          "binding": "SMTP_PROBE",
+          "service": "dmarc-reporties-smtp-probe"
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "TELEMETRY_SUBJECT_KEY_SECRET_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "TELEMETRY_SUBJECT_KEY_SECRET"
+        },
+        {
+          "binding": "WEBHOOK_SIGNING_SECRET_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "WEBHOOK_SIGNING_SECRET"
+        },
+        {
+          "binding": "ALERT_CHANNEL_APPROVED_HOSTS_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
+        },
+        {
+          "binding": "BLOCKLIST_DQS_KEY_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "BLOCKLIST_DQS_KEY"
+        },
+        {
+          "binding": "SMTP_PROBE_SIGNING_IDENTITIES_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "SMTP_PROBE_SIGNING_IDENTITIES"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
       },
+      "vars": {
+        "TELEMETRY_SERVICE_NAME": "dmarc-reporties-processor",
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
+        "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
+        "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
+        "DEFAULT_TENANT_ID": "default",
+        "ASSESSMENT_SCHEDULE": "daily",
+        "CORRESPONDENT_ASSESSMENT_BUDGET": "25",
+        "AUDIT_RETENTION_DAYS": "365",
+        "DETAIL_RETENTION_DAYS": "730",
+        "INBOUND_EVIDENCE_RETENTION_DAYS": "30",
+        "FAILURE_REPORT_RETENTION_DAYS": "7",
+        "MAX_RAW_REPORT_BYTES": "26214400",
+        "MAX_DECOMPRESSED_BYTES": "26214400",
+        // Blocklist checking is enabled here; the provider key is supplied
+        // through the processor's Secrets Store binding.
+        "BLOCKLIST_ENABLED": "true",
+        // CT observation is cron-only. The budget stays below the provider's
+        // free hourly allowance when several domains share one invocation.
+        "LOOKALIKE_ENABLED": "true",
+        "LOOKALIKE_MAX_DOMAINS": "6",
+        "LOOKALIKE_CT_QUERY_BUDGET": "16",
+        "LOOKALIKE_COMMUNITY_ENDPOINT": "https://crt.sh/",
+        // The primary JSON endpoint is converted to RFC 8484 for wire queries.
+        // The secondary must stay on an independent, non-Cloudflare network:
+        // Workers cannot subrequest a Cloudflare-owned IP (error 1024).
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query"
+      }
     },
     "app": {
       "name": "dmarc-reporties-app",
       "main": "src/workers/app.ts",
+      "assets": {
+        "directory": "./dist/client",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": true
+      },
       "workers_dev": false,
       "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "dmarc.example.invalid",
+          "custom_domain": true
+        }
+      ],
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "dmarc-reporties",
-          "migrations_dir": "migrations",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "workflows": [
+        {
+          "binding": "PENDING_CHANGES_WORKFLOW",
+          "name": "dmarc-reporties-pending-changes",
+          "class_name": "PendingChangeWorkflow"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "ARCHIVE",
+          "bucket_name": "dmarc-reporties-archive"
         },
+        {
+          "binding": "HOSTED_ASSETS",
+          "bucket_name": "dmarc-reporties-hosted-assets"
+        },
+        {
+          "binding": "REFERENCE_DATA",
+          "bucket_name": "dmarc-reporties-reference-data"
+        }
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "INGEST_QUEUE",
+            "queue": "dmarc-reporties-ingest"
+          }
+        ]
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "TENANT_COORDINATOR",
+            "class_name": "TenantCoordinator",
+            "script_name": "dmarc-reporties-processor"
+          },
+          {
+            "name": "AUTHENTICATED_API_RATE_LIMITER",
+            "class_name": "AuthenticatedApiRateLimiter"
+          },
+          {
+            "name": "MTA_STS_PUBLICATION_COORDINATOR",
+            "class_name": "MtaStsPublicationCoordinator"
+          }
+        ]
+      },
+      "services": [
+        {
+          "binding": "REPORT_AUTH_DNS",
+          "service": "dmarc-reporties-report-authorization-dns",
+          "props": {
+            "tenantId": "default"
+          }
+        }
+      ],
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["AuthenticatedApiRateLimiter"]
+        },
+        {
+          "tag": "v2",
+          "new_sqlite_classes": ["MtaStsPublicationCoordinator"]
+        }
       ],
       "analytics_engine_datasets": [
         {
           "binding": "ANALYTICS",
-          "dataset": "dmarc-reporties",
-        },
+          "dataset": "dmarc-reporties"
+        }
       ],
+      "triggers": {
+        "crons": ["0 12 * * *"]
+      },
       "kv_namespaces": [
         {
-          "binding": "CACHE",
-        },
+          "binding": "CACHE"
+        }
       ],
       "send_email": [
         {
+          // Scoped to an allowlist so a bug cannot mail arbitrary addresses.
+          // Every entry must also be a verified destination address on the
+          // account, which additionally keeps these sends free and off the
+          // monthly quota.
           "name": "EMAIL",
-        },
+          "allowed_destination_addresses": ["operator@example.invalid"]
+        }
       ],
+      "secrets_store_secrets": [
+        {
+          "binding": "ACCESS_TEAM_DOMAIN_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "ACCESS_TEAM_DOMAIN"
+        },
+        {
+          "binding": "ACCESS_POLICY_AUD_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "ACCESS_POLICY_AUD"
+        },
+        {
+          "binding": "WEBHOOK_SIGNING_SECRET_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "WEBHOOK_SIGNING_SECRET"
+        },
+        {
+          "binding": "ALERT_CHANNEL_APPROVED_HOSTS_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "ALERT_CHANNEL_APPROVED_HOSTS"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+      },
       "vars": {
-        "ACCESS_TEAM_DOMAIN": "https://access.example.invalid",
-        "ACCESS_POLICY_AUD": "replace-at-deploy",
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
+        "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
+        "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
+        "PUBLIC_HOSTED_ASSET_ORIGIN": "https://mta-sts.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
-        "DNS_RESOLVER_PRIMARY": "https://resolver-primary.invalid/dns-query",
-        "DNS_RESOLVER_SECONDARY": "https://resolver-secondary.invalid/dns-query",
+        "INBOUND_EVIDENCE_RETENTION_DAYS": "30",
+        "MAX_RAW_REPORT_BYTES": "26214400",
+        // Owner decision 2026-08-26: inbound analysis is enabled for real use.
+        // RELAY_ENABLED and PROBE_ENABLED remain intentionally absent until
+        // their bounded live-proof windows.
+        "INBOUND_ANALYSIS_ENABLED": "true",
+        // The primary JSON endpoint is converted to RFC 8484 for wire queries.
+        // The secondary must stay on an independent, non-Cloudflare network:
+        // Workers cannot subrequest a Cloudflare-owned IP (error 1024).
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query"
+      }
+    },
+    "report_auth_dns": {
+      "name": "dmarc-reporties-report-authorization-dns",
+      "main": "src/workers/report-authorization-dns.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
       },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "REPORT_AUTH_DNS_TOKEN_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "REPORT_AUTH_DNS_TOKEN"
+        },
+        {
+          "binding": "REPORT_AUTH_ZONE_ID_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "REPORT_AUTH_ZONE_ID"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+      },
+      "vars": {
+        // Proof RPCs fail closed unless root temporarily narrows this to the
+        // fixture name during an authorized live-proof window.
+        "DNS_PROOF_ALLOWLIST": "",
+        // Hosted-SPF fixture cleanup derives its random target from D1 and
+        // fails closed unless this exact parent is set for the proof window.
+        "HOSTED_SPF_PROOF_PARENT_ALLOWLIST": "",
+        // Exact-value DNS writes verify the published RRset through two
+        // independent public resolvers before recording a successful ledger.
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query",
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
+        "REPORTING_DOMAIN": "reports.example.invalid"
+      }
+    },
+    "mcp": {
+      "name": "dmarc-reporties-mcp",
+      "main": "src/workers/mcp.ts",
+      "workers_dev": true,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      "secrets": {
+        "required": ["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]
+      },
+      "vars": {
+        "DEFAULT_TENANT_ID": "default",
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp"
+      }
+    },
+    "smtp_probe": {
+      "name": "dmarc-reporties-smtp-probe",
+      "main": "src/workers/smtp-probe.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "SMTP_PROBE_CONTAINER",
+            "class_name": "SmtpProbeContainer"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["SmtpProbeContainer"]
+        }
+      ],
+      "containers": [
+        {
+          "class_name": "SmtpProbeContainer",
+          "image": "./container/smtp-probe/Dockerfile",
+          "instance_type": "lite",
+          "max_instances": 1
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "SMTP_PROBE_VERIFYING_IDENTITIES_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "SMTP_PROBE_VERIFYING_IDENTITIES"
+        },
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
+        "DNS_RESOLVER_PRIMARY": "https://dns.google/resolve",
+        "DNS_RESOLVER_SECONDARY": "https://dns.quad9.net/dns-query"
+      }
     },
     "public": {
       "name": "dmarc-reporties-public",
       "main": "src/workers/public.ts",
       "workers_dev": false,
       "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "mta-sts.example.invalid",
+          "custom_domain": true
+        }
+      ],
+      "services": [
+        {
+          "binding": "CHAT_PRODUCT",
+          "service": "dmarc-reporties-app",
+          "entrypoint": "ChatProductEntrypoint",
+          "props": {
+            "tenantId": "default"
+          }
+        }
+      ],
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "dmarc-reporties",
-          "migrations_dir": "migrations",
-        },
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
       ],
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "dmarc-reporties-archive",
+          "bucket_name": "dmarc-reporties-archive"
         },
+        {
+          "binding": "HOSTED_ASSETS",
+          "bucket_name": "dmarc-reporties-hosted-assets"
+        }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "dmarc-reporties-ingest",
-          },
-        ],
+            "queue": "dmarc-reporties-ingest"
+          }
+        ]
+      },
+      "ratelimits": [
+        {
+          "name": "TLSRPT_RATE_LIMITER",
+          "namespace_id": "1001",
+          "simple": {
+            "limit": 100,
+            "period": 60
+          }
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "CHAT_THREAD_STATE",
+            "class_name": "ChatThreadState"
+          }
+        ]
+      },
+      "migrations": [
+        {
+          "tag": "v1",
+          "new_sqlite_classes": ["ChatThreadState"]
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "OTLP_EXPORT_AUTHORIZATION_STORE",
+          "store_id": "00000000000000000000000000000000",
+          "secret_name": "OTLP_EXPORT_AUTHORIZATION"
+        }
+      ],
+      "secrets": {
+        "required": ["OTLP_EXPORT_AUTHORIZATION"]
       },
       "vars": {
+        "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
+        "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
+        "PUBLIC_HOSTED_ASSET_ORIGIN": "https://mta-sts.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
-      },
+        "MAX_RAW_REPORT_BYTES": "26214400"
+      }
     },
-  },
+    "relay_control": {
+      "name": "dmarc-reporties-relay-control",
+      "main": "src/workers/relay-control.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dmarc-reporties",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ]
+    },
+    "relay": {
+      "name": "dmarc-reporties-relay",
+      "main": "src/workers/relay.ts",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [
+        {
+          "pattern": "relay.example.invalid",
+          "custom_domain": true
+        }
+      ],
+      "observability": {
+        "logs": {
+          "enabled": true,
+          "destinations": ["grafana-logs"],
+          "head_sampling_rate": 1,
+          "persist": false
+        },
+        "traces": {
+          "enabled": true,
+          "destinations": ["grafana-traces"],
+          "head_sampling_rate": 1,
+          "persist": false
+        }
+      },
+      "send_email": [
+        {
+          "name": "EMAIL"
+        }
+      ],
+      "services": [
+        {
+          "binding": "RELAY_CONTROL",
+          "service": "dmarc-reporties-relay-control"
+        }
+      ],
+      "vars": {
+        "RELAY_FROM_ADDRESS": "relay@sending.example.invalid"
+      }
+    }
+  }
 }

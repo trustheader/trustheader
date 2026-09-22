@@ -1,0 +1,9 @@
+From: sender@reporter.example.invalid
+To: ingest@reports.example.invalid
+Date: Mon, 17 Aug 2026 18:00:00 +0000
+Message-ID: <dx-fixture-001@reporter.example.invalid>
+Subject: Local report fixture
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+This synthetic message is used only by the local email trigger.

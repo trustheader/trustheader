@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!DOCTYPE feedback [<!ENTITY bimi-description "sender-controlled expansion">]>
+<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0" xmlns:bimi="urn:example:bimi-reporting:draft-11">
+  <report_metadata><org_name>Synthetic Mail Desk</org_name><email>reports@reporter.example.invalid</email><report_id>synthetic-bimi-entity</report_id><date_range><begin>1786924800</begin><end>1787011200</end></date_range></report_metadata>
+  <policy_published><domain>example.invalid</domain><p>none</p></policy_published>
+  <extension><bimi:bimi><bimi:domain aligned="example.invalid" assertion="example.invalid"><bimi:assertion selector="default" l="unpublished" a=""><bimi:errors><bimi:undefined class="perm" description="&bimi-description;">1</bimi:undefined></bimi:errors></bimi:assertion></bimi:domain></bimi:bimi></extension>
+</feedback>

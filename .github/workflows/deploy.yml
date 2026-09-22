@@ -1,0 +1,223 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+# Serialize every staging publication for this repository. A completed CI run
+# is never replaced by a newer run while it is publishing.
+concurrency:
+  group: dmarc-reporties-publish
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  deploy:
+    name: Deploy Workers
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: arc-arm64
+    # The existing protected GitHub environment named production owns the
+    # staging deployment credentials. Production promotion remains in the
+    # separate self-contained release workflow.
+    environment: production
+    env:
+      DEPLOYMENT_ENVIRONMENT: staging
+      TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build client assets
+        run: npm run build
+      - name: Resolve deployment configuration
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
+        run: |
+          node scripts/ci/resolve-config.mjs --input wrangler.jsonc --output "$RUNNER_TEMP/wrangler.resolved.json" --deployment-environment "$DEPLOYMENT_ENVIRONMENT"
+          jq --arg run_id "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+            '.env |= with_entries(.value.vars = ((.value.vars // {}) + {OTLP_DEPLOYMENT_RUN_ID: $run_id}))' \
+            "$RUNNER_TEMP/wrangler.resolved.json" > "$RUNNER_TEMP/wrangler.with-run-id.json"
+          mv "$RUNNER_TEMP/wrangler.with-run-id.json" "$RUNNER_TEMP/wrangler.resolved.json"
+          jq '.env |= with_entries(del(.value.routes, .value.triggers))' \
+            "$RUNNER_TEMP/wrangler.resolved.json" > "$RUNNER_TEMP/wrangler.staging-bootstrap.json"
+          chmod 600 "$RUNNER_TEMP/wrangler.staging-bootstrap.json"
+          archive_bucket="$(jq -er \
+            '[.env.processor.r2_buckets[] | select(.binding == "ARCHIVE")] | if length == 1 then .[0].bucket_name else error("expected one processor ARCHIVE binding") end' \
+            "$RUNNER_TEMP/wrangler.resolved.json")"
+          if [[ "${archive_bucket}" == *$'\n'* || "${archive_bucket}" == *$'\r'* ]]; then
+            echo "Resolved staging archive bucket contains a line break" >&2
+            exit 1
+          fi
+          printf 'E2E_STAGING_ARCHIVE_BUCKET=%s\n' "$archive_bucket" >> "$GITHUB_ENV"
+      - name: Prove staging authority cannot resolve production configuration
+        env:
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
+          OPPOSITE_ENV: production
+        run: |
+          if node scripts/ci/resolve-config.mjs \
+            --input wrangler.jsonc \
+            --output "$RUNNER_TEMP/opposite-environment.json" \
+            --deployment-environment "$OPPOSITE_ENV" > /dev/null 2>&1; then
+            echo "Staging authority unexpectedly resolved production configuration" >&2
+            exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/opposite-environment.json"
+      # Cross-Worker deploys are not atomic. Validate every local bundle first so
+      # a config or build failure in a later Worker cannot follow earlier deploys.
+      - name: Preflight all Worker bundles
+        run: |
+          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public; do
+            npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
+          done
+      - name: Measure selector history headroom before migrations
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: just selector-history-headroom "$RUNNER_TEMP/wrangler.resolved.json" processor "$RUNNER_TEMP/selector-history-headroom.json"
+      - name: Apply database migrations
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler d1 migrations apply DB --remote --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env processor
+      - name: Enforce measured D1 rows-read budgets
+        if: env.DEPLOYMENT_ENVIRONMENT == 'staging'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node scripts/ci/measure-d1-rows-read.mjs \
+            --config "$RUNNER_TEMP/wrangler.resolved.json" \
+            --env processor \
+            --output "$RUNNER_TEMP/d1-rows-read.json"
+          node scripts/ci/d1-rows-read-budget.mjs "$RUNNER_TEMP/d1-rows-read.json"
+      # Container images require wrangler deploy; version uploads do not build
+      # or roll out their image. Deploy the route-less probe first so the
+      # processor service binding resolves before its version upload.
+      - name: Build and deploy the SMTP probe Container Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env smtp_probe --tag "$TESTED_SHA" --containers-rollout immediate
+      # Upload and deploy ordinary code versions next. CI then writes the
+      # authorised cron sets and reads every cron, classic-route, and
+      # custom-domain set. Classic-route creation remains separately authorised.
+      - name: Upload all ordinary Worker versions
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          for worker_env in ingest processor report_auth_dns app mcp public; do
+            set +e
+            upload_output="$(npx wrangler versions upload --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$TESTED_SHA" 2>&1)"
+            upload_exit=$?
+            set -e
+            if [[ $upload_exit -ne 0 ]]; then
+              printf '%s\n' "$upload_output"
+              if [[ "$upload_output" != *"[code: 10211]"* &&
+                    "$upload_output" != *"You cannot upload a new version of a Worker that does not yet exist."* ]]; then
+                exit "$upload_exit"
+              fi
+              # Cloudflare requires a one-time non-versioned deployment for a
+              # missing Worker or a new Durable Object class migration. Keep
+              # routes and triggers out of this bootstrap; later steps apply
+              # those mutations explicitly under their narrower authority.
+              npx wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.staging-bootstrap.json" --env "$worker_env"
+              upload_output="$(npx wrangler versions upload --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$TESTED_SHA")"
+            fi
+            printf '%s\n' "$upload_output"
+            version_id="$(printf '%s\n' "$upload_output" | sed -n 's/^Worker Version ID: //p' | tail -n 1)"
+            if [[ ! "$version_id" =~ ^[0-9a-f-]{36}$ ]]; then
+              echo "Unable to resolve uploaded version ID for $worker_env" >&2
+              exit 1
+            fi
+            printf '%s\n' "$version_id" > "$RUNNER_TEMP/$worker_env-version-id"
+          done
+      - name: Deploy all ordinary Worker versions
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          for worker_env in processor ingest report_auth_dns app mcp public; do
+            version_id="$(<"$RUNNER_TEMP/$worker_env-version-id")"
+            npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
+          done
+      - name: Apply cron triggers and verify all deployed trigger sets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node scripts/ci/resolve-trigger-config.mjs --input "$RUNNER_TEMP/wrangler.resolved.json" --output "$RUNNER_TEMP/wrangler.triggers.json"
+          for worker_env in processor app; do
+            npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env "$worker_env"
+          done
+          node scripts/ci/verify-deployed-triggers.mjs --config "$RUNNER_TEMP/wrangler.resolved.json" --deployment-environment "$DEPLOYMENT_ENVIRONMENT"
+      - name: Authenticated post-deploy smoke
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          E2E_ALLOWED_ORIGIN: ${{ vars.E2E_ALLOWED_ORIGIN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/ci/authenticated-smoke.mjs
+      - name: Install deployed-browser test runtime
+        run: npx playwright install --with-deps chromium
+      - name: Wait for the deployed origin to serve this build
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/ci/await-deployed-assets.mjs
+      - name: Prepare managed-record browser proof fixture
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP"
+          --config "$RUNNER_TEMP/wrangler.resolved.json" --env processor
+          --file "$GITHUB_WORKSPACE/e2e/fixtures/wave77-managed-records-setup.sql"
+      - name: Exercise deployed application as an authenticated person
+        env:
+          E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          E2E_REQUIRE_STAGING_ARCHIVE_CONTROL: "true"
+          WAVE19_DOMAIN: ${{ secrets.E2E_MONITORED_DOMAIN }}
+          # action-needed, not healthy, since 2026-09-08. The owner-authorised
+          # aggregate destination split removed the staging reporting
+          # destination from this domain's DMARC record, so staging's own
+          # verification correctly reports status=incomplete with one record
+          # needing action. The domain is not broken and the test is not weaker:
+          # it still forces a re-check and asserts the surface names the state.
+          # Do not set this back to healthy to make CI green; that would assert
+          # a posture the records do not support.
+          WAVE19_DOMAIN_STATE: action-needed
+        run: npm run test:e2e:deployed
+      - name: Remove managed-record browser proof fixture
+        if: always()
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >-
+          npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP"
+          --config "$RUNNER_TEMP/wrangler.resolved.json" --env processor
+          --file "$GITHUB_WORKSPACE/e2e/fixtures/wave77-managed-records-teardown.sql"

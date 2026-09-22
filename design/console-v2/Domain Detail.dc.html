@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/tokens/tokens.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<script src="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/_ds_bundle.js"></script>
+<style>
+  body { margin: 0; background: var(--color-bg-canvas); color: var(--color-fg-default); font-family: var(--font-family-sans); font-size: var(--font-size-md); }
+  a { color: var(--color-bg-accent); text-decoration: none; }
+  a:hover { color: var(--color-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+  i.ph { line-height: 0; }
+</style>
+</helmet>
+
+<div style="display:flex;flex-direction:column;gap:24px;padding:48px;background:oklch(0.93 0.006 227);font-family:var(--font-family-sans)">
+  <div style="display:flex;align-items:baseline;gap:12px">
+    <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">04 - Domain detail</span>
+    <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">Detail archetype: identity header with one rolled-up status, fact strip, tabs for the twelve domain sections, attention aside. Machine text is mono throughout.</span>
+  </div>
+
+  <div style="display:flex;gap:32px">
+    <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+        <div data-theme="{{ frame.theme }}" data-screen-label="Domain detail {{ frame.label }}" style="width:1440px;height:1180px;display:flex;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+
+          <aside style="width:200px;flex-shrink:0;display:flex;flex-direction:column;background:var(--color-bg-surface);border-right:1px solid var(--color-border-default)">
+            <div style="display:flex;align-items:center;gap:8px;padding:12px 16px">
+              <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+              <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+              <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">2.14.0</span>
+            </div>
+            <nav aria-label="Primary navigation" style="flex:1;min-height:0;overflow-y:auto;padding:8px 0">
+              <sc-for list="{{ nav }}" as="group" hint-placeholder-count="5">
+                <div style="margin-bottom:8px">
+                  <div style="display:flex;align-items:center;gap:6px;padding:0 16px 4px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">
+                    <i class="ph ph-caret-down" style="font-size:9px" aria-hidden="true"></i><span>{{ group.label }}</span>
+                  </div>
+                  <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+                    <a href="#" aria-current="{{ item.current }}" style="{{ item.style }}" style-hover="background:var(--color-bg-hover)">
+                      <i class="ph {{ item.icon }}" style="font-size:15px" aria-hidden="true"></i>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.label }}</span>
+                      <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;font-variant-numeric:tabular-nums;color:var(--color-fg-muted)">{{ item.count }}</span>
+                    </a>
+                  </sc-for>
+                </div>
+              </sc-for>
+            </nav>
+            <div style="border-top:1px solid var(--color-border-default);padding:8px 16px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">Last report 14m ago</div>
+          </aside>
+
+          <div style="display:flex;flex-direction:column;flex:1;min-width:0">
+            <header style="display:flex;align-items:center;gap:12px;padding:10px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <a href="#" style="display:grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-control);color:var(--color-fg-muted)" aria-label="Back to domains" style-hover="background:var(--color-bg-hover)"><i class="ph ph-arrow-left" style="font-size:15px" aria-hidden="true"></i></a>
+              <h1 style="margin:0;font-family:var(--font-family-mono);font-size:15px;font-weight:600">northbeamgroup.com</h1>
+              <span style="display:inline-flex;align-items:baseline;gap:8px">
+                <span style="font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:.04em;color:var(--color-status-warn)">&#9670; WARN</span>
+                <span style="font-size:11px;color:var(--color-fg-muted)">2 sources unaligned, policy at quarantine</span>
+              </span>
+              <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+                <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-size:12.5px;font-weight:500;cursor:pointer"><i class="ph ph-stethoscope" style="font-size:14px" aria-hidden="true"></i>Run assessment</button>
+                <button type="button" aria-label="More domain actions" style="display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-soft);cursor:pointer" style-hover="background:var(--color-bg-hover)"><i class="ph ph-dots-three" style="font-size:15px" aria-hidden="true"></i></button>
+              </div>
+            </header>
+
+            <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <sc-for list="{{ facts }}" as="fact" hint-placeholder-count="6">
+                <div style="{{ fact.style }}">
+                  <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ fact.label }}</div>
+                  <div style="{{ fact.valueStyle }}">{{ fact.value }}</div>
+                </div>
+              </sc-for>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:4px;padding:6px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default);overflow-x:auto">
+              <sc-for list="{{ tabs }}" as="tab" hint-placeholder-count="8">
+                <button type="button" style="{{ tab.style }}">{{ tab.label }}</button>
+              </sc-for>
+            </div>
+
+            <div style="flex:1;min-height:0;overflow-y:auto;display:flex">
+              <div style="flex:1;min-width:0;display:flex;flex-direction:column;background:var(--color-bg-surface)">
+
+                <section>
+                  <div style="display:flex;align-items:baseline;gap:8px;padding:12px 24px 8px;border-bottom:1px solid var(--color-border-default)">
+                    <h2 style="margin:0;font-size:13.5px;font-weight:600">DNS records</h2>
+                    <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">snapshot 31 Aug 2026 09:42 UTC</span>
+                    <a href="#" style="margin-left:auto;font-size:12.5px">Managed records and rollback</a>
+                  </div>
+                  <sc-for list="{{ records }}" as="rec" hint-placeholder-count="5">
+                    <div style="display:grid;grid-template-columns:150px 1fr auto;gap:4px 16px;padding:10px 24px;border-bottom:1px solid var(--color-border-default);align-items:start">
+                      <div style="display:flex;flex-direction:column;gap:2px">
+                        <span style="font-size:12.5px;font-weight:500">{{ rec.kind }}</span>
+                        <span style="font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-muted)">{{ rec.type }}</span>
+                      </div>
+                      <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
+                        <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted);overflow-wrap:anywhere">{{ rec.name }}</span>
+                        <code style="{{ rec.valueStyle }}">{{ rec.value }}</code>
+                        <span style="font-size:11px;color:var(--color-fg-muted)">{{ rec.note }}</span>
+                      </div>
+                      <span style="display:inline-flex;align-items:baseline;gap:8px;white-space:nowrap">
+                        <span style="{{ rec.statusStyle }}">{{ rec.statusWord }}</span>
+                      </span>
+                    </div>
+                  </sc-for>
+                </section>
+
+                <section>
+                  <div style="display:flex;align-items:baseline;gap:8px;padding:12px 24px 8px;border-bottom:1px solid var(--color-border-default)">
+                    <h2 style="margin:0;font-size:13.5px;font-weight:600">DKIM keys</h2>
+                    <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">4 selectors observed</span>
+                  </div>
+                  <table style="width:100%;border-collapse:collapse;font-size:12.5px">
+                    <thead>
+                      <tr style="border-bottom:1px solid var(--color-border-default)">
+                        <th style="height:28px;padding:0 8px 0 24px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Selector</th>
+                        <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Discovery</th>
+                        <th style="height:28px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Pass rate</th>
+                        <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Key</th>
+                        <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Rotation</th>
+                        <th style="height:28px;padding:0 24px 0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <sc-for list="{{ selectors }}" as="sel" hint-placeholder-count="4">
+                        <tr style="height:36px;border-bottom:1px solid var(--color-border-default)" style-hover="background:var(--color-bg-hover)">
+                          <td style="padding:0 8px 0 24px;font-family:var(--font-family-mono);font-size:12.5px;font-weight:500">{{ sel.selector }}</td>
+                          <td style="padding:0 8px;font-size:12.5px;color:var(--color-fg-soft)">{{ sel.discovery }}</td>
+                          <td style="padding:0 8px;text-align:right;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums">{{ sel.passRate }}</td>
+                          <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft)">{{ sel.key }}</td>
+                          <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">{{ sel.rotation }}</td>
+                          <td style="padding:0 24px 0 8px">
+                            <span style="display:inline-flex;align-items:baseline;gap:8px">
+                              <span style="{{ sel.statusStyle }}">{{ sel.statusWord }}</span>
+                              <span style="font-size:11px;color:var(--color-fg-muted)">{{ sel.statusNote }}</span>
+                            </span>
+                          </td>
+                        </tr>
+                      </sc-for>
+                    </tbody>
+                  </table>
+                </section>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--color-border-default);border-top:1px solid var(--color-border-default)">
+                  <section style="background:var(--color-bg-surface)">
+                    <div style="display:flex;align-items:baseline;gap:8px;padding:12px 20px 8px;border-bottom:1px solid var(--color-border-default)">
+                      <h2 style="margin:0;font-size:13.5px;font-weight:600">Hosted SPF</h2>
+                      <span style="display:inline-flex;align-items:baseline;gap:6px"><span style="font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:.04em;color:var(--color-status-ok)">&#9632; OK</span></span>
+                      <a href="#" style="margin-left:auto;font-size:12.5px">Edit</a>
+                    </div>
+                    <div style="padding:10px 20px;display:flex;flex-direction:column;gap:8px">
+                      <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Flattened record, 6 of 10 lookups</span>
+                      <code style="display:block;padding:8px 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:var(--color-bg-canvas);font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft);overflow-wrap:anywhere">v=spf1 ip4:203.0.113.0/24 ip4:198.51.100.16/28 include:_spf.northbeam.co.uk include:sendgrid.net ~all</code>
+                      <span style="display:inline-flex;align-items:center;gap:8px">
+                        <span aria-hidden="true" style="display:inline-block;height:4px;width:96px;overflow:hidden;border-radius:var(--radius-full);background:color-mix(in oklab, var(--color-fg-default) 14%, var(--color-bg-surface))"><span style="display:block;height:100%;width:60%;background:var(--color-status-warn)"></span></span>
+                        <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-status-warn);font-variant-numeric:tabular-nums">6 / 10 DNS lookups</span>
+                      </span>
+                      <span style="font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">Republished 4h ago after sendgrid.net changed its published ranges.</span>
+                    </div>
+                  </section>
+
+                  <section style="background:var(--color-bg-surface)">
+                    <div style="display:flex;align-items:baseline;gap:8px;padding:12px 20px 8px;border-bottom:1px solid var(--color-border-default)">
+                      <h2 style="margin:0;font-size:13.5px;font-weight:600">Hosted BIMI</h2>
+                      <span style="display:inline-flex;align-items:baseline;gap:6px"><span style="font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:.04em;color:var(--color-status-warn)">&#9670; WARN</span><span style="font-size:11px;color:var(--color-fg-muted)">no VMC</span></span>
+                      <a href="#" style="margin-left:auto;font-size:12.5px">Edit</a>
+                    </div>
+                    <div style="padding:10px 20px;display:flex;flex-direction:column;gap:8px">
+                      <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Served record</span>
+                      <code style="display:block;padding:8px 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:var(--color-bg-canvas);font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft);overflow-wrap:anywhere">v=BIMI1; l=https://bimi.northbeam.co.uk/logo.svg; a=</code>
+                      <span style="font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">The logo is served and reachable. Without a verified mark certificate in the a= tag, most mailbox providers will not display it.</span>
+                    </div>
+                  </section>
+                </div>
+
+                <section style="border-top:1px solid var(--color-border-default)">
+                  <div style="display:flex;align-items:baseline;gap:8px;padding:12px 24px 8px;border-bottom:1px solid var(--color-border-default)">
+                    <h2 style="margin:0;font-size:13.5px;font-weight:600">Setup journey</h2>
+                    <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">stage 4 of 6 &middot; 34 days at quarantine</span>
+                    <a href="#" style="margin-left:auto;font-size:12.5px">Open rollout &amp; enforcement</a>
+                  </div>
+                  <div style="display:flex;padding:14px 24px 18px;gap:0">
+                    <sc-for list="{{ journey }}" as="step" hint-placeholder-count="6">
+                      <div style="{{ step.wrapStyle }}">
+                        <div style="display:flex;align-items:center;gap:0">
+                          <span style="{{ step.dotStyle }}"><i class="ph {{ step.icon }}" style="{{ step.iconStyle }}" aria-hidden="true"></i></span>
+                          <span style="{{ step.lineStyle }}"></span>
+                        </div>
+                        <div style="display:flex;flex-direction:column;gap:1px;padding-right:16px">
+                          <span style="{{ step.labelStyle }}">{{ step.label }}</span>
+                          <span style="font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-muted)">{{ step.when }}</span>
+                        </div>
+                      </div>
+                    </sc-for>
+                  </div>
+                </section>
+              </div>
+
+              <aside style="width:280px;flex-shrink:0;background:var(--color-bg-surface);border-left:1px solid var(--color-border-default);display:flex;flex-direction:column">
+                <div style="padding:12px 16px 8px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Needs attention</div>
+                <sc-for list="{{ aside }}" as="item" hint-placeholder-count="5">
+                  <a href="#" style="display:flex;flex-direction:column;gap:3px;padding:10px 16px;border-bottom:1px solid var(--color-border-default);text-decoration:none;color:inherit" style-hover="background:var(--color-bg-hover)">
+                    <span style="display:inline-flex;align-items:baseline;gap:8px">
+                      <span style="{{ item.statusStyle }}">{{ item.statusWord }}</span>
+                      <span style="font-size:12.5px;font-weight:500">{{ item.title }}</span>
+                    </span>
+                    <span style="font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">{{ item.note }}</span>
+                  </a>
+                </sc-for>
+                <div style="padding:12px 16px;font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">These are the sub-statuses that rolled up into the header status. One status per row, worst state wins.</div>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:3040,&quot;height&quot;:1300}}">
+const SHAPES = { ok: "\u25A0", warn: "\u25C6", fail: "\u25CF" };
+const WORDS = { ok: "OK", warn: "WARN", fail: "FAIL" };
+const STATUS_COLOUR = {
+  ok: "var(--color-status-ok)",
+  warn: "var(--color-status-warn)",
+  fail: "var(--color-status-fail)",
+};
+const statusWord = (s) => SHAPES[s] + " " + WORDS[s];
+const statusStyle = (s) =>
+  "font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:0.04em;white-space:nowrap;color:" +
+  STATUS_COLOUR[s];
+
+const NAV = [
+  {
+    label: "Monitoring",
+    items: [
+      ["ph-squares-four", "Overview", null],
+      ["ph-tree-structure", "Domains", "7", true],
+      ["ph-file-text", "Reports", null],
+      ["ph-stethoscope", "Assessments", "4"],
+      ["ph-hard-drives", "Sources", "38"],
+      ["ph-lock-key", "TLS delivery", null],
+      ["ph-siren", "Spoof incidents", "2"],
+      ["ph-identification-card", "Registrations", null],
+      ["ph-tray-arrow-down", "Inbound analysis", null],
+    ],
+  },
+  {
+    label: "Policy",
+    items: [
+      ["ph-paper-plane-tilt", "Rollout \u0026 enforcement", null],
+      ["ph-seal-check", "Compliance evidence", null],
+    ],
+  },
+  {
+    label: "Automation",
+    items: [
+      ["ph-bell", "Alerts \u0026 notifications", null],
+      ["ph-calendar-dot", "Scheduled exports", null],
+      ["ph-download-simple", "Data export", null],
+      ["ph-arrows-left-right", "Relay", null],
+    ],
+  },
+  {
+    label: "Tools",
+    items: [
+      ["ph-shield-check", "Spam check", null],
+      ["ph-pulse", "Diagnostics", null],
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      ["ph-users-three", "Access and roles", null],
+      ["ph-list-magnifying-glass", "Audit log", null],
+      ["ph-database", "Storage and usage", null],
+      ["ph-clock-counter-clockwise", "Retention", null],
+      ["ph-git-pull-request", "Pending changes", "1"],
+    ],
+  },
+];
+
+class Component extends DCLogic {
+  renderVals() {
+    const codeStyle =
+      "display:block;padding:6px 8px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:var(--color-bg-canvas);font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft);overflow-wrap:anywhere";
+
+    return {
+      themes: [
+        { theme: "", label: "Light" },
+        { theme: "dark", label: "Dark" },
+      ],
+
+      nav: NAV.map((group) => ({
+        label: group.label,
+        items: group.items.map(([icon, label, count, active]) => ({
+          icon,
+          label,
+          count: count ?? "",
+          current: active ? "page" : undefined,
+          style:
+            "display:flex;align-items:center;gap:8px;padding:6px 16px;font-size:12.5px;text-decoration:none;" +
+            (active
+              ? "border-left:2px solid var(--color-bg-accent);background:var(--color-bg-selected);color:var(--color-fg-default);font-weight:500;"
+              : "border-left:2px solid transparent;color:var(--color-fg-soft);"),
+        })),
+      })),
+
+      facts: [
+        ["Ingest mode", "per-zone", true],
+        ["Report address", "northbeamgroup.com@rpt.northbeam.co.uk", true],
+        ["Policy", "p=quarantine \u00B7 pct=50", true],
+        ["Posture score", "82 \u00B7 grade B", true],
+        ["Reporters, 30d", "5", true],
+        ["Added", "14 Feb 2026", true],
+      ].map(([label, value, mono], i) => ({
+        label,
+        value,
+        style:
+          "flex:1;min-width:0;padding:10px 20px;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+        valueStyle:
+          "margin-top:2px;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" +
+          (mono
+            ? "font-family:var(--font-family-mono);font-variant-numeric:tabular-nums;"
+            : ""),
+      })),
+
+      tabs: [
+        ["Overview", true],
+        ["Setup journey", false],
+        ["SPF activity", false],
+        ["DKIM keys", false],
+        ["Subdomains", false],
+        ["Reporters", false],
+        ["Dependencies", false],
+        ["Non-sending lockdown", false],
+        ["MTA-STS effectiveness", false],
+        ["Hosted BIMI", false],
+        ["Managed records and rollback", false],
+        ["Hosted SPF", false],
+        ["Authentication probe", false],
+      ].map(([label, active]) => ({
+        label,
+        style:
+          "position:relative;height:26px;padding:0 8px;border:1px solid transparent;border-radius:var(--radius-control);background:transparent;font-family:var(--font-family-sans);font-size:12.5px;font-weight:500;white-space:nowrap;cursor:pointer;" +
+          (active
+            ? "color:var(--color-fg-default);box-shadow:inset 0 -2px 0 var(--color-fg-default);"
+            : "color:var(--color-fg-muted);"),
+      })),
+
+      records: [
+        [
+          "DMARC policy",
+          "TXT",
+          "_dmarc.northbeamgroup.com",
+          "v=DMARC1; p=quarantine; pct=50; rua=mailto:northbeamgroup.com@rpt.northbeam.co.uk; fo=1",
+          "Published and matching the value this service generated.",
+          "ok",
+        ],
+        [
+          "SPF",
+          "TXT",
+          "northbeamgroup.com",
+          "v=spf1 ip4:203.0.113.0/24 ip4:198.51.100.16/28 include:_spf.northbeam.co.uk include:sendgrid.net ~all",
+          "Served from the hosted SPF record. 6 of 10 DNS lookups used.",
+          "ok",
+        ],
+        [
+          "MTA-STS policy",
+          "TXT and HTTPS",
+          "_mta-sts.northbeamgroup.com",
+          "v=STSv1; id=20260831T0940",
+          "Policy is served in testing mode. No enforcement failures can be attributed to it yet.",
+          "warn",
+        ],
+        [
+          "TLS reporting",
+          "TXT",
+          "_smtp._tls.northbeamgroup.com",
+          "v=TLSRPTv1; rua=https://tlsrpt.northbeam.co.uk/v1/tls",
+          "Published and matching. 3 reporters submitting.",
+          "ok",
+        ],
+        [
+          "BIMI",
+          "TXT",
+          "default._bimi.northbeamgroup.com",
+          "v=BIMI1; l=https://bimi.northbeam.co.uk/logo.svg; a=",
+          "Record present without a verified mark certificate. Not a failure, but most providers will not display the logo.",
+          "warn",
+        ],
+      ].map(([kind, type, name, value, note, status]) => ({
+        kind,
+        type,
+        name,
+        value,
+        note,
+        valueStyle: codeStyle,
+        statusWord: statusWord(status),
+        statusStyle: statusStyle(status),
+      })),
+
+      selectors: [
+        ["s1nb2026", "Report observed", "99.8%", "rsa-2048", "142 days", "ok", ""],
+        ["sg-nb01", "Report observed", "99.1%", "rsa-2048", "38 days", "ok", ""],
+        ["mkt2024", "Catalogue probe", "61.4%", "rsa-1024", "612 days", "warn", "key below 2048 bits"],
+        ["legacy07", "Report observed", "0.0%", "Unavailable", "Not assessed", "fail", "DNS record missing"],
+      ].map(([selector, discovery, passRate, key, rotation, status, note]) => ({
+        selector,
+        discovery,
+        passRate,
+        key,
+        rotation,
+        statusWord: statusWord(status),
+        statusStyle: statusStyle(status),
+        statusNote: note,
+      })),
+
+      journey: [
+        ["Domain added", "14 Feb 2026", "done"],
+        ["Records published", "16 Feb 2026", "done"],
+        ["First report received", "21 Feb 2026", "done"],
+        ["Monitoring at p=none", "21 Feb to 28 Jul", "done"],
+        ["Quarantine at pct=50", "28 Jul, 34 days", "current"],
+        ["Reject at pct=100", "Not started", "todo"],
+      ].map(([label, when, state], i, arr) => ({
+        label,
+        when,
+        // Phosphor only. A completed step gets CheckIcon; the current step is carried by
+        // the accent ring and soft fill, so it needs no glyph.
+        icon: state === "done" ? "ph-check" : "",
+        iconStyle: state === "done" ? "font-size:10px" : "display:none",
+        wrapStyle: "flex:1;min-width:0;display:flex;flex-direction:column;gap:6px",
+        dotStyle:
+          "display:inline-grid;place-items:center;width:16px;height:16px;flex-shrink:0;border-radius:var(--radius-full);line-height:1;" +
+          (state === "done"
+            ? "background:var(--color-bg-accent);color:var(--color-fg-on-accent);"
+            : state === "current"
+              ? "background:var(--color-bg-accent-soft);border:2px solid var(--color-bg-accent);"
+              : "background:transparent;border:1px solid var(--color-border-strong);"),
+        lineStyle:
+          i === arr.length - 1
+            ? "display:none"
+            : "flex:1;height:1px;background:" +
+              (state === "done"
+                ? "var(--color-bg-accent)"
+                : "var(--color-border-strong)"),
+        labelStyle:
+          "font-size:12.5px;" +
+          (state === "current"
+            ? "font-weight:600;color:var(--color-fg-default);"
+            : state === "done"
+              ? "color:var(--color-fg-soft);"
+              : "color:var(--color-fg-muted);"),
+      })),
+
+      aside: [
+        ["warn", "MTA-STS in testing", "34 days in testing mode. No policy-attributable failures reported. Open MTA-STS effectiveness."],
+        ["warn", "BIMI has no VMC", "The a= tag is empty, so providers will not render the logo."],
+        ["fail", "Selector legacy07 missing", "Mail signed with this selector fails DKIM. 41 messages in the last 7 days."],
+        ["warn", "2 sources unaligned", "sendgrid.net and 198.51.100.203 account for 5,124 unaligned messages."],
+        ["warn", "Policy at quarantine", "Alignment has held above 94% for 34 days. Reject is the next step."],
+      ].map(([status, title, note]) => ({
+        title,
+        note,
+        statusWord: statusWord(status),
+        statusStyle: statusStyle(status),
+      })),
+    };
+  }
+}
+
+</script>
+</body>
+</html>

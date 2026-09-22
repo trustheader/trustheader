@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">
+  <report_metadata>
+    <org_name>Synthetic Mail Desk</org_name>
+    <email>reports@reporter.example.invalid</email>
+    <report_id>synthetic-zero-record-001</report_id>
+    <date_range>
+      <begin>1786924800</begin>
+      <end>1787011200</end>
+    </date_range>
+  </report_metadata>
+  <policy_published>
+    <domain>example.invalid</domain>
+    <adkim>r</adkim>
+    <aspf>r</aspf>
+    <p>none</p>
+    <sp>none</sp>
+  </policy_published>
+</feedback>

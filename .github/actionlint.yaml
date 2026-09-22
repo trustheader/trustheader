@@ -1,0 +1,14 @@
+self-hosted-runner:
+  labels:
+    - arc-arm64
+
+paths:
+  .github/workflows/deploy.yml:
+    ignore:
+      # Same GitHub concurrency.queue syntax as the release workflow below.
+      - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/release.yml:
+    ignore:
+      # GitHub Actions now accepts concurrency.queue, but actionlint v1.7.12
+      # predates that workflow-syntax addition.
+      - 'unexpected key "queue" for "concurrency" section'

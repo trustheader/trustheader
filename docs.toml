@@ -1,0 +1,166 @@
+# Documentation site manifest.
+#
+# This repository owns the documentation content under `docs/` and this file.
+# The presentation repository `m7kni/dmarc-reporties-docs` owns the theme, the
+# strict build, the Worker configuration and the deployment. Nothing about how
+# the site is built belongs here, and nothing about what the product does
+# belongs there.
+#
+# Every navigation target below must resolve to a Markdown file that exists and
+# is not excluded. The build fails otherwise, rather than shipping a sidebar
+# entry that goes nowhere.
+
+[site]
+name = "TrustHeader documentation"
+description = "Engineering and operations documentation for TrustHeader: report ingestion, domain assessment, alerting, and running the platform."
+author = "Rob Knight"
+
+# Excluded from the published site.
+#
+# `design/trustheader/` is the exported design handoff — artboards in a
+# design-tool component format, notification email renders, and token
+# stylesheets. It is a specification for building the client, not a page anyone
+# reads. Publishing it would put a second, competing description of every
+# surface next to the real one.
+# `security/private-vulnerability-reporting.md` records the future reporting
+# channel's publication prerequisite. The repository remains private, so the
+# page cannot accurately offer that channel until the owner authorises the
+# visibility transition tracked by MSS-0150.
+exclude = [
+    "design/trustheader/**",
+    "security/private-vulnerability-reporting.md",
+]
+
+[[site.nav]]
+Home = "index.md"
+
+[[site.nav]]
+Platform = [
+    { Architecture = "architecture/overview.md" },
+    { "Data flow" = "architecture/data-flow.md" },
+    { "Storage and queues" = "architecture/storage.md" },
+    { "Security boundaries" = "architecture/security-boundaries.md" },
+    { "Hosted SPF zone authority" = "architecture/hosted-spf-zone-authority.md" },
+    { "Multi-tenant hosting decision" = "architecture/multi-tenant-hosting-decision.md" },
+]
+
+[[site.nav]]
+"Report ingestion" = [
+    { "Receiving reports" = "ingest/receiving-reports.md" },
+    { "Hostile input handling" = "ingest/hostile-input.md" },
+    { "Report parsers" = "ingest/parsers.md" },
+    { "Failure handling" = "ingest/failure-handling.md" },
+    { "Historical backfill" = "operators/historical-backfill.md" },
+]
+
+[[site.nav]]
+"Domain assessment" = [
+    { "How assessment works" = "assessment/how-it-works.md" },
+    { "Scoring methodology" = "assessment/methodology.md" },
+    { "Enforcement readiness" = "assessment/readiness.md" },
+    { "Current DMARC RFC support" = "assessment/current-rfc-support.md" },
+    { "Check catalogue" = "assessment/check-catalogue.md" },
+    { "DNS and enrichment" = "assessment/dns-and-enrichment.md" },
+    { "DKIM key rotation" = "assessment/dkim-key-rotation.md" },
+    { "Reference datasets" = [
+        { Overview = "data-sources/README.md" },
+        { "DKIM selectors" = "data-sources/dkim-selectors.md" },
+        { "IP to ASN" = "data-sources/ip-to-asn.md" },
+        { "Public Suffix List" = "data-sources/public-suffix-list.md" },
+        { "Inbound channel setup" = "data-sources/inbound-channel-setup.md" },
+        { "Provider API inbound evidence" = "data-sources/provider-api-inbound-evidence-decision.md" },
+    ] },
+]
+
+[[site.nav]]
+Alerting = [
+    { "Rules and channels" = "alerting/rules-and-channels.md" },
+    { "Alert rule authority" = "design/alerting-authority.md" },
+]
+
+[[site.nav]]
+"Operator workflows" = [
+    { "Bulk data export" = "operators/bulk-data-export.md" },
+    { "Assessment runs" = "operators/assessment-runs.md" },
+    { "Failure report review" = "operators/failure-report-review.md" },
+    { "Report receipt evidence" = "operators/report-receipt-evidence.md" },
+    { "Domain report triage" = "operators/domain-report-triage.md" },
+    { "Blocklist delisting" = "operators/blocklist-delisting.md" },
+    { "Audit log" = "operators/audit-log.md" },
+    { "Sending sources" = "operators/sources.md" },
+    { "Scheduled exports" = "operators/scheduled-exports.md" },
+    { "Scheduled summary reports" = "operators/scheduled-summary-reports.md" },
+    { "Compliance evidence export" = "operators/compliance-evidence-export.md" },
+    { "MTA-STS enforcement" = "operators/mta-sts-enforcement.md" },
+    { "MCP access" = "operators/mcp.md" },
+]
+
+[[site.nav]]
+API = [
+    { "Application API" = "api/README.md" },
+    { "Data export" = "api/data-export.md" },
+    { "Delegation exit" = "operators/delegation-exit.md" },
+]
+
+[[site.nav]]
+Operations = [
+    { "Quick start" = "operators/quick-start.md" },
+    { "Self-hosting" = "operators/self-hosting.md" },
+    { "Configuration reference" = "operations/configuration.md" },
+    { Deployment = "operations/deployment.md" },
+    { Observability = "operations/observability.md" },
+    { "Published limits" = "operations/limits.md" },
+    { "Email routing" = "operators/email-routing.md" },
+    { "Inbound analysis" = "operators/inbound-analysis.md" },
+    { "Registration monitoring" = "operators/registration-monitoring.md" },
+    { "Secrets store" = "operators/secrets-store.md" },
+    { "Failure reporting" = "operators/failure-reporting.md" },
+    { "Operating costs" = "operators/operating-costs.md" },
+]
+
+[[site.nav]]
+Runbooks = [
+    { "Ingest is not producing reports" = "runbooks/ingest-not-producing-reports.md" },
+    { "The dead-letter queue is filling" = "runbooks/dead-letter-queue.md" },
+    { "Reprocess a stored report" = "runbooks/reprocess-a-report.md" },
+    { "Rotate a deployment credential" = "runbooks/rotate-a-deployment-credential.md" },
+    { "Back up and restore" = "runbooks/backup-and-restore.md" },
+    { "Assessment result health" = "runbooks/assessment-result-health.md" },
+    { "Inbound structure capture" = "runbooks/inbound-structure-capture.md" },
+    { "Production deploy configuration" = "runbooks/production-deploy-config.md" },
+    { "Registration change evidence" = "runbooks/registration-change-evidence.md" },
+]
+
+[[site.nav]]
+Verification = [
+    { "Test strategy" = "testing/test-strategy.md" },
+    { "SPF conformance corpus" = "testing/spf-rfc7208-conformance.md" },
+    { "Synthetic reporter" = "testing/synthetic-reporter.md" },
+    { "Seeded corpus" = "testing/seeded-corpus.md" },
+]
+
+[[site.nav]]
+"Design records" = [
+    { Overview = "design/README.md" },
+    { "Cloudflare for SaaS zone setup" = "design/cloudflare-for-saas/README.md" },
+    { "Custom hostname provisioning" = "design/custom-hostname-provisioning/README.md" },
+    { "Hosted MTA-STS onboarding" = "design/hosted-mta-sts-onboarding/README.md" },
+    { "Per-zone email routing" = "design/per-zone-email-routing/README.md" },
+    { "Provider DNS onboarding" = "design/provider-dns/README.md" },
+    { "Hosted SPF" = "design/hosted-spf.md" },
+    { "Secure relay" = "design/secure-relay.md" },
+    { "Browser reporting ingest" = "design/browser-reporting.md" },
+    { "DKIM2 readiness" = "design/dkim2-readiness.md" },
+    { "Chat operations" = "design/chat-ops.md" },
+    { "Public-domain checker decision" = "design/public-domain-checker-decision.md" },
+    { "Relay provider reconciliation" = "design/relay-provider-reconciliation.md" },
+    { "Trusted email routing activity" = "design/trusted-email-routing-activity.md" },
+]
+
+[[site.nav]]
+"Security and licensing" = [
+    { "XML parser decision" = "security/xml-parser-decision.md" },
+    { "Failure-report privacy" = "security/failure-report-privacy.md" },
+    { "Access roles" = "security/roles.md" },
+    { "Dependency and licence audit" = "legal/dependency-supply-chain-and-licence-audit.md" },
+]

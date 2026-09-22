@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/tokens/tokens.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles/fonts.css">
+<link rel="stylesheet" href="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/styles.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<script src="_ds/m7kni-design-system-v2-a03561c4-ff48-4ee7-8eb6-2f2a21c7ee72/_ds_bundle.js"></script>
+<style>
+  body { margin: 0; background: var(--color-bg-canvas); color: var(--color-fg-default); font-family: var(--font-family-sans); font-size: var(--font-size-md); }
+  a { color: var(--color-bg-accent); text-decoration: none; }
+  a:hover { color: var(--color-accent-hover); text-decoration: underline; text-underline-offset: 3px; }
+  i.ph { line-height: 0; }
+</style>
+</helmet>
+
+<div style="display:flex;flex-direction:column;gap:24px;padding:48px;background:oklch(0.93 0.006 227);font-family:var(--font-family-sans)">
+  <div style="display:flex;align-items:baseline;gap:12px">
+    <span style="font-family:var(--font-family-mono);font-size:11px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">07 - Incident view</span>
+    <span style="font-size:12.5px;color:oklch(0.48 0.02 227)">One active spoof incident: rolled-up severity, evidence facts, state transitions on a timeline, and the operator update form. Review only, nothing is sent.</span>
+  </div>
+
+  <div style="display:flex;gap:32px">
+    <sc-for list="{{ themes }}" as="frame" hint-placeholder-count="2">
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:oklch(0.42 0.02 227)">{{ frame.label }}</span>
+        <div data-theme="{{ frame.theme }}" data-screen-label="Incident {{ frame.label }}" style="width:1440px;height:940px;display:flex;overflow:hidden;background:var(--color-bg-canvas);color:var(--color-fg-default);border:1px solid oklch(0.78 0.012 227);font-size:var(--font-size-md)">
+
+          <aside style="width:200px;flex-shrink:0;display:flex;flex-direction:column;background:var(--color-bg-surface);border-right:1px solid var(--color-border-default)">
+            <div style="display:flex;align-items:center;gap:8px;padding:12px 16px">
+              <span style="color:var(--color-bg-accent);display:inline-flex"><svg width="20" height="20" viewBox="0 0 72 72" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" role="img" aria-label="TrustHeader mark"><rect x="9" y="27" width="38" height="28" rx="3"></rect><path d="M9 30l19 14 19-14"></path><circle cx="56" cy="14" r="7"></circle><circle cx="56" cy="14" r="2" fill="currentColor" stroke="none"></circle></svg></span>
+              <span style="font-size:13.5px;font-weight:600">TrustHeader</span>
+              <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)">2.14.0</span>
+            </div>
+            <nav aria-label="Primary navigation" style="flex:1;min-height:0;overflow-y:auto;padding:8px 0">
+              <sc-for list="{{ nav }}" as="group" hint-placeholder-count="5">
+                <div style="margin-bottom:8px">
+                  <div style="display:flex;align-items:center;gap:6px;padding:0 16px 4px;font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">
+                    <i class="ph ph-caret-down" style="font-size:9px" aria-hidden="true"></i><span>{{ group.label }}</span>
+                  </div>
+                  <sc-for list="{{ group.items }}" as="item" hint-placeholder-count="4">
+                    <a href="#" aria-current="{{ item.current }}" style="{{ item.style }}" style-hover="background:var(--color-bg-hover)">
+                      <i class="ph {{ item.icon }}" style="font-size:15px" aria-hidden="true"></i>
+                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ item.label }}</span>
+                      <span style="margin-left:auto;font-family:var(--font-family-mono);font-size:11px;font-variant-numeric:tabular-nums;color:var(--color-fg-muted)">{{ item.count }}</span>
+                    </a>
+                  </sc-for>
+                </div>
+              </sc-for>
+            </nav>
+            <div style="border-top:1px solid var(--color-border-default);padding:8px 16px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">Last report 14m ago</div>
+          </aside>
+
+          <div style="display:flex;flex-direction:column;flex:1;min-width:0">
+            <header style="display:flex;align-items:center;gap:12px;padding:10px 24px;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <a href="#" style="display:grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-control);color:var(--color-fg-muted)" aria-label="Back to spoof incidents" style-hover="background:var(--color-bg-hover)"><i class="ph ph-arrow-left" style="font-size:15px" aria-hidden="true"></i></a>
+              <h1 style="margin:0;font-family:var(--font-family-mono);font-size:15px;font-weight:600">incident 01K4M2R7</h1>
+              <span style="display:inline-flex;align-items:baseline;gap:8px">
+                <span style="font-family:var(--font-family-mono);font-size:11.5px;font-weight:600;letter-spacing:.04em;color:var(--color-status-fail)">&#9679; FAIL</span>
+                <span style="font-size:11px;color:var(--color-fg-muted)">investigating, 4,812 messages in 6h</span>
+              </span>
+              <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+                <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-size:12.5px;font-weight:500;cursor:pointer" style-hover="background:var(--color-bg-hover)"><i class="ph ph-download-simple" style="font-size:14px" aria-hidden="true"></i>Evidence pack</button>
+                <button type="button" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);background:var(--color-bg-accent);color:var(--color-fg-on-accent);font-size:12.5px;font-weight:500;cursor:pointer"><i class="ph ph-check" style="font-size:14px" aria-hidden="true"></i>Mark mitigated</button>
+                <button type="button" aria-label="More incident actions" style="display:grid;place-items:center;width:28px;height:28px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-soft);cursor:pointer" style-hover="background:var(--color-bg-hover)"><i class="ph ph-dots-three" style="font-size:15px" aria-hidden="true"></i></button>
+              </div>
+            </header>
+
+            <div style="display:flex;background:var(--color-bg-surface);border-bottom:1px solid var(--color-border-default)">
+              <sc-for list="{{ facts }}" as="fact" hint-placeholder-count="6">
+                <div style="{{ fact.style }}">
+                  <div style="font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">{{ fact.label }}</div>
+                  <div style="margin-top:2px;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ fact.value }}</div>
+                  <div style="font-size:11px;color:var(--color-fg-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ fact.note }}</div>
+                </div>
+              </sc-for>
+            </div>
+
+            <div style="flex:1;min-height:0;overflow-y:auto;display:flex">
+              <div style="flex:1;min-width:0;background:var(--color-bg-surface);display:flex;flex-direction:column">
+                <div style="display:flex;align-items:baseline;gap:8px;padding:12px 24px 8px;border-bottom:1px solid var(--color-border-default)">
+                  <h2 style="margin:0;font-size:13.5px;font-weight:600">Timeline</h2>
+                  <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">9 events &middot; newest last &middot; times in UTC</span>
+                </div>
+
+                <div style="padding:16px 24px 20px">
+                  <sc-for list="{{ timeline }}" as="ev" hint-placeholder-count="9">
+                    <div style="display:grid;grid-template-columns:118px 20px 1fr;gap:0 12px;align-items:start">
+                      <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted);font-variant-numeric:tabular-nums;padding-top:1px;text-align:right">{{ ev.at }}</span>
+                      <div style="display:flex;flex-direction:column;align-items:center;height:100%">
+                        <span style="{{ ev.dotStyle }}"></span>
+                        <span style="{{ ev.railStyle }}"></span>
+                      </div>
+                      <div style="{{ ev.bodyStyle }}">
+                        <span style="display:inline-flex;align-items:baseline;gap:8px;flex-wrap:wrap">
+                          <span style="{{ ev.titleStyle }}">{{ ev.title }}</span>
+                          <span style="{{ ev.transitionStyle }}">{{ ev.transition }}</span>
+                        </span>
+                        <span style="display:block;margin-top:2px;font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">{{ ev.detail }}</span>
+                        <span style="{{ ev.actorStyle }}">{{ ev.actor }}</span>
+                      </div>
+                    </div>
+                  </sc-for>
+                </div>
+
+                <section style="border-top:1px solid var(--color-border-default)">
+                  <div style="display:flex;align-items:baseline;gap:8px;padding:12px 24px 8px;border-bottom:1px solid var(--color-border-default)">
+                    <h2 style="margin:0;font-size:13.5px;font-weight:600">Observed sources</h2>
+                    <span style="font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">clustered by address, network and a bounded time window</span>
+                  </div>
+                  <table style="width:100%;border-collapse:collapse;font-size:12.5px">
+                    <thead>
+                      <tr style="border-bottom:1px solid var(--color-border-default)">
+                        <th style="height:28px;padding:0 8px 0 24px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Source</th>
+                        <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Network</th>
+                        <th style="height:28px;padding:0 8px;text-align:right;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Messages</th>
+                        <th style="height:28px;padding:0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">Verdict quality</th>
+                        <th style="height:28px;padding:0 24px 0 8px;text-align:left;font-size:11px;font-weight:500;color:var(--color-fg-muted)">First seen</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <sc-for list="{{ sources }}" as="src" hint-placeholder-count="4">
+                        <tr style="height:36px;border-bottom:1px solid var(--color-border-default)" style-hover="background:var(--color-bg-hover)">
+                          <td style="padding:0 8px 0 24px;font-family:var(--font-family-mono);font-size:12.5px;font-weight:500">{{ src.ip }}</td>
+                          <td style="padding:0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-soft)">{{ src.network }}</td>
+                          <td style="padding:0 8px;text-align:right;font-family:var(--font-family-mono);font-size:12.5px;font-variant-numeric:tabular-nums">{{ src.messages }}</td>
+                          <td style="padding:0 8px;font-size:12.5px;color:var(--color-fg-soft)">{{ src.quality }}</td>
+                          <td style="padding:0 24px 0 8px;font-family:var(--font-family-mono);font-size:11px;color:var(--color-fg-muted)">{{ src.firstSeen }}</td>
+                        </tr>
+                      </sc-for>
+                    </tbody>
+                  </table>
+                  <p style="margin:0;padding:10px 24px 16px;font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">Aggregate reports describe what participating reporters observed. Silence from a reporter is not evidence that this source stopped sending.</p>
+                </section>
+              </div>
+
+              <aside style="width:320px;flex-shrink:0;background:var(--color-bg-surface);border-left:1px solid var(--color-border-default);display:flex;flex-direction:column">
+                <div style="padding:12px 16px 8px;border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Operator update</div>
+                <div style="padding:12px 16px;display:flex;flex-direction:column;gap:12px">
+                  <label style="display:flex;flex-direction:column;gap:4px">
+                    <span style="font-size:12.5px;font-weight:500">Status</span>
+                    <span style="display:flex;align-items:center;justify-content:space-between;height:28px;padding:0 8px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);font-size:12.5px">Investigating<i class="ph ph-caret-down" style="font-size:11px;color:var(--color-fg-muted)" aria-hidden="true"></i></span>
+                    <span style="font-size:11px;color:var(--color-fg-muted)">Open, investigating, mitigated, resolved.</span>
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:4px">
+                    <span style="font-size:12.5px;font-weight:500">Note</span>
+                    <span style="display:block;min-height:56px;padding:6px 8px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);font-size:12.5px;color:var(--color-fg-default)">Abuse contact acknowledged at 11:20. Waiting on the hosting provider.</span>
+                  </label>
+                  <label style="display:flex;flex-direction:column;gap:4px">
+                    <span style="font-size:12.5px;font-weight:500">Resolution</span>
+                    <span style="display:block;min-height:40px;padding:6px 8px;border:1px solid var(--color-border-strong);border-radius:var(--radius-control);font-size:12.5px;color:var(--color-fg-faint)">Not set</span>
+                  </label>
+                  <button type="button" style="align-self:flex-start;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-border-default);border-radius:var(--radius-control);background:transparent;color:var(--color-fg-default);font-size:12.5px;font-weight:500;cursor:pointer" style-hover="background:var(--color-bg-hover)">Save incident update</button>
+                </div>
+
+                <div style="padding:12px 16px 8px;border-top:1px solid var(--color-border-default);border-bottom:1px solid var(--color-border-default);font-family:var(--font-family-mono);font-size:10px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--color-fg-muted)">Artifacts</div>
+                <div style="padding:12px 16px;display:flex;flex-direction:column;gap:12px">
+                  <div style="display:flex;flex-direction:column;gap:4px">
+                    <span style="font-size:12.5px;font-weight:500">Abuse evidence pack</span>
+                    <span style="font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">4,812 messages across 4 observed sources, with report provenance for each observation.</span>
+                    <a href="#" style="font-size:12.5px">Download JSON</a>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:4px">
+                    <span style="font-size:12.5px;font-weight:500">Takedown letter</span>
+                    <span style="font-size:12.5px;color:var(--color-fg-muted);text-wrap:pretty">RDAP abuse contact resolved with the abuse entity role. This platform has not sent or submitted this letter.</span>
+                    <a href="#" style="font-size:12.5px">Download text</a>
+                  </div>
+                  <div role="note" style="display:grid;grid-template-columns:auto 1fr;gap:2px 8px;padding:8px 10px;border:1px dashed var(--color-border-strong);border-radius:var(--radius-control)">
+                    <i class="ph ph-info" style="font-size:14px;grid-row:span 2;transform:translateY(2px);color:var(--color-fg-muted)" aria-hidden="true"></i>
+                    <span style="font-size:12.5px;font-weight:500">Review only</span>
+                    <span style="font-size:11px;color:var(--color-fg-muted);text-wrap:pretty">Downloading an artifact does not notify anyone. Sending is your decision, outside this console.</span>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:3040,&quot;height&quot;:1060}}">
+const NAV = [
+  {
+    label: "Monitoring",
+    items: [
+      ["ph-squares-four", "Overview", null],
+      ["ph-tree-structure", "Domains", "7"],
+      ["ph-file-text", "Reports", null],
+      ["ph-stethoscope", "Assessments", "4"],
+      ["ph-hard-drives", "Sources", "38"],
+      ["ph-lock-key", "TLS delivery", null],
+      ["ph-siren", "Spoof incidents", "2", true],
+      ["ph-identification-card", "Registrations", null],
+      ["ph-tray-arrow-down", "Inbound analysis", null],
+    ],
+  },
+  {
+    label: "Policy",
+    items: [
+      ["ph-paper-plane-tilt", "Rollout \u0026 enforcement", null],
+      ["ph-seal-check", "Compliance evidence", null],
+    ],
+  },
+  {
+    label: "Automation",
+    items: [
+      ["ph-bell", "Alerts \u0026 notifications", null],
+      ["ph-calendar-dot", "Scheduled exports", null],
+      ["ph-download-simple", "Data export", null],
+      ["ph-arrows-left-right", "Relay", null],
+    ],
+  },
+  {
+    label: "Tools",
+    items: [
+      ["ph-shield-check", "Spam check", null],
+      ["ph-pulse", "Diagnostics", null],
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      ["ph-users-three", "Access and roles", null],
+      ["ph-list-magnifying-glass", "Audit log", null],
+      ["ph-database", "Storage and usage", null],
+      ["ph-clock-counter-clockwise", "Retention", null],
+      ["ph-git-pull-request", "Pending changes", "1"],
+    ],
+  },
+];
+
+// at, title, detail, kind, transition, actor
+const TIMELINE = [
+  ["31 Aug 05:14", "Incident opened", "Cluster threshold crossed: 1,204 messages from 203.0.113.44 failing both SPF and DKIM within a 60 minute window.", "state", "open", "system"],
+  ["31 Aug 05:14", "Evidence attached", "Aggregate report 41874 from google.com, covering 30 Aug 00:00 to 31 Aug 00:00.", "evidence", "", "system"],
+  ["31 Aug 06:02", "Volume rose", "3,608 further messages observed across 3 additional addresses in AS64500.", "evidence", "", "system"],
+  ["31 Aug 07:41", "Acknowledged", "Operator opened the incident and started review.", "state", "open \u2192 investigating", "r.knight"],
+  ["31 Aug 08:12", "RDAP lookup complete", "Abuse contact resolved for AS64500 with the abuse entity role.", "evidence", "", "system"],
+  ["31 Aug 09:20", "Takedown letter generated", "Letter prepared for review. Not sent by this platform.", "artifact", "", "r.knight"],
+  ["31 Aug 10:04", "Note added", "Letter sent manually to the hosting provider from the security mailbox.", "note", "", "r.knight"],
+  ["31 Aug 11:20", "Provider acknowledged", "Note recorded against the incident. No change to observed volume yet.", "note", "", "r.knight"],
+  ["31 Aug 12:38", "Volume falling", "Last hour observed 84 messages, down from a peak of 1,204 per hour.", "evidence", "", "system"],
+];
+
+const KIND = {
+  state: { colour: "var(--color-status-fail)", icon: true },
+  evidence: { colour: "var(--color-bg-accent)", icon: false },
+  artifact: { colour: "var(--color-fg-muted)", icon: false },
+  note: { colour: "var(--color-fg-muted)", icon: false },
+};
+
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      themes: [
+        { theme: "", label: "Light" },
+        { theme: "dark", label: "Dark" },
+      ],
+
+      nav: NAV.map((group) => ({
+        label: group.label,
+        items: group.items.map(([icon, label, count, active]) => ({
+          icon,
+          label,
+          count: count ?? "",
+          current: active ? "page" : undefined,
+          style:
+            "display:flex;align-items:center;gap:8px;padding:6px 16px;font-size:12.5px;text-decoration:none;" +
+            (active
+              ? "border-left:2px solid var(--color-bg-accent);background:var(--color-bg-selected);color:var(--color-fg-default);font-weight:500;"
+              : "border-left:2px solid transparent;color:var(--color-fg-soft);"),
+        })),
+      })),
+
+      facts: [
+        ["Status", "investigating", "changed 07:41 by r.knight"],
+        ["Opened", "31 Aug 05:14", "7h 24m ago"],
+        ["Last observed", "31 Aug 12:38", "84 messages in the last hour"],
+        ["Messages", "4,812", "across 4 observed sources"],
+        ["Spoofed domain", "northbeam.co.uk", "p=reject, so most was rejected"],
+        ["Network", "AS64500", "abuse contact resolved"],
+      ].map(([label, value, note], i) => ({
+        label,
+        value,
+        note,
+        style:
+          "flex:1;min-width:0;padding:10px 20px;" +
+          (i > 0 ? "border-left:1px solid var(--color-border-default);" : ""),
+      })),
+
+      timeline: TIMELINE.map(([at, title, detail, kind, transition, actor], i, arr) => {
+        const k = KIND[kind];
+        const isState = kind === "state";
+        return {
+          at,
+          title,
+          detail,
+          transition: transition || "",
+          actor: actor === "system" ? "recorded by the pipeline" : "by " + actor,
+          bodyStyle:
+            "padding-bottom:" + (i === arr.length - 1 ? "0" : "16px") + ";min-width:0",
+          dotStyle:
+            "display:block;flex-shrink:0;border-radius:var(--radius-full);" +
+            (isState
+              ? "width:11px;height:11px;margin-top:3px;background:" +
+                k.colour +
+                ";box-shadow:0 0 0 3px color-mix(in oklab, " +
+                k.colour +
+                " 22%, var(--color-bg-surface));"
+              : "width:7px;height:7px;margin-top:5px;background:" + k.colour + ";"),
+          railStyle:
+            i === arr.length - 1
+              ? "display:none"
+              : "flex:1;width:1px;margin-top:4px;background:var(--color-border-default)",
+          titleStyle:
+            "font-size:12.5px;" + (isState ? "font-weight:600;" : "font-weight:500;"),
+          transitionStyle: transition
+            ? "font-family:var(--font-family-mono);font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:1px 5px;border-radius:var(--radius-control);color:var(--color-status-fail);background:color-mix(in oklab, var(--color-status-fail) 12%, var(--color-bg-surface))"
+            : "display:none",
+          actorStyle:
+            "display:block;margin-top:3px;font-family:var(--font-family-mono);font-size:10px;color:var(--color-fg-faint)",
+        };
+      }),
+
+      sources: [
+        ["203.0.113.44", "AS64500 \u00B7 203.0.113.0/24", "3,204", "High, both mechanisms failing", "31 Aug 05:02"],
+        ["203.0.113.51", "AS64500 \u00B7 203.0.113.0/24", "1,102", "High, both mechanisms failing", "31 Aug 06:01"],
+        ["203.0.113.63", "AS64500 \u00B7 203.0.113.0/24", "418", "Medium, SPF only", "31 Aug 06:44"],
+        ["198.51.100.77", "AS64501 \u00B7 198.51.100.0/24", "88", "Low, likely forwarding", "31 Aug 09:12"],
+      ].map(([ip, network, messages, quality, firstSeen]) => ({
+        ip,
+        network,
+        messages,
+        quality,
+        firstSeen,
+      })),
+    };
+  }
+}
+
+</script>
+</body>
+</html>

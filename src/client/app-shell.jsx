@@ -1,0 +1,744 @@
+import { Toaster } from "@m7kni/ui";
+import {
+  ArrowsLeftRightIcon,
+  BellIcon,
+  CalendarDotIcon,
+  CaretDownIcon,
+  CaretRightIcon,
+  DatabaseIcon,
+  DownloadSimpleIcon,
+  FileTextIcon,
+  HardDrivesIcon,
+  IdentificationCardIcon,
+  ListIcon,
+  ListMagnifyingGlassIcon,
+  LockKeyIcon,
+  MagnifyingGlassIcon,
+  MoonIcon,
+  PaperPlaneTiltIcon,
+  PulseIcon,
+  SealCheckIcon,
+  ShieldCheckIcon,
+  SirenIcon,
+  SquaresFourIcon,
+  StethoscopeIcon,
+  SunIcon,
+  TrayArrowDownIcon,
+  TreeStructureIcon,
+  UsersThreeIcon,
+  XIcon,
+} from "@phosphor-icons/react";
+import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { defaultFetch } from "../shared/fetcher.ts";
+import { DOMAIN_SECTIONS } from "./domain-sections.js";
+import NotFoundPage from "./not-found.jsx";
+import { resolveAppRoute } from "./routes";
+import { Avatar, Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import {
+  applyThemePreference,
+  readThemePreference,
+  resolveThemePreference,
+  writeThemePreference,
+} from "./theme-preference.js";
+
+const OverviewPage = lazy(() => import("./overview.jsx"));
+const DomainManagement = lazy(() => import("./domain-management.jsx"));
+const DelegationExitPage = lazy(() => import("./delegation-exit.jsx"));
+const AlertsPage = lazy(() => import("./alerts.jsx"));
+const ScheduledExportsPage = lazy(() => import("./scheduled-exports.jsx"));
+const BulkExportPage = lazy(() => import("./bulk-export.jsx"));
+const RolloutPage = lazy(() => import("./rollout.jsx"));
+const DiagnosticsPage = lazy(() => import("./diagnostics.jsx"));
+const RolesPage = lazy(() => import("./roles.jsx"));
+const AuditPage = lazy(() => import("./audit.jsx"));
+const UsagePage = lazy(() => import("./usage.jsx"));
+const RetentionPage = lazy(() => import("./retention.jsx"));
+const IncidentsPage = lazy(() => import("./incidents.jsx"));
+const RegistrationPage = lazy(() => import("./registration.jsx"));
+const CompliancePage = lazy(() => import("./compliance.jsx"));
+const PendingChangesPage = lazy(() => import("./pending-changes.jsx"));
+const SpamCheckPage = lazy(() => import("./spam-check.jsx"));
+const SearchPage = lazy(() => import("./search.jsx"));
+const InboundPage = lazy(() => import("./inbound.jsx"));
+const InboundSetupPage = lazy(() => import("./inbound-setup.jsx"));
+const InboundCorrespondentPage = lazy(() => import("./inbound-correspondent.jsx"));
+const InboundSignalsPage = lazy(() => import("./inbound-signals.jsx"));
+const RelayPage = lazy(() => import("./relay.jsx"));
+const domainSectionPages = new Map(
+  DOMAIN_SECTIONS.map((section) => [section.path, lazy(section.load)]),
+);
+const ReportSurfacePage = lazy(() =>
+  import("./product-surfaces.jsx").then((module) => ({
+    default: module.ReportSurfacePage,
+  })),
+);
+const AssessmentSurfacePage = lazy(() =>
+  import("./product-surfaces.jsx").then((module) => ({
+    default: module.AssessmentSurfacePage,
+  })),
+);
+const SourceInventoryPage = lazy(() =>
+  import("./product-surfaces.jsx").then((module) => ({
+    default: module.SourceInventoryPage,
+  })),
+);
+const SourceDrilldownPage = lazy(() =>
+  import("./product-surfaces.jsx").then((module) => ({
+    default: module.SourceDrilldownPage,
+  })),
+);
+const TlsSurfacePage = lazy(() =>
+  import("./product-surfaces.jsx").then((module) => ({
+    default: module.TlsSurfacePage,
+  })),
+);
+
+export const navigation = [
+  {
+    label: "Monitoring",
+    items: [
+      {
+        href: "/",
+        label: "Overview",
+        icon: SquaresFourIcon,
+        match: (route) => route === "/",
+      },
+      {
+        href: "/domains",
+        label: "Domains",
+        icon: TreeStructureIcon,
+        match: (route) => route.startsWith("/domains"),
+      },
+      { href: "/reports", label: "Reports", icon: FileTextIcon },
+      { href: "/assessments", label: "Assessments", icon: StethoscopeIcon },
+      {
+        href: "/sources",
+        label: "Sources",
+        icon: HardDrivesIcon,
+        match: (route) => route.startsWith("/sources"),
+      },
+      { href: "/tls", label: "TLS delivery", icon: LockKeyIcon },
+      { href: "/incidents", label: "Spoof incidents", icon: SirenIcon },
+      { href: "/registration", label: "Registrations", icon: IdentificationCardIcon },
+      {
+        href: "/inbound",
+        label: "Inbound analysis",
+        icon: TrayArrowDownIcon,
+        inboundOnly: true,
+        match: (route) => route.startsWith("/inbound"),
+      },
+    ],
+  },
+  {
+    label: "Policy",
+    items: [
+      { href: "/rollout", label: "Rollout & enforcement", icon: PaperPlaneTiltIcon },
+      { href: "/compliance", label: "Compliance evidence", icon: SealCheckIcon },
+    ],
+  },
+  {
+    label: "Automation",
+    items: [
+      { href: "/alerts", label: "Alerts & notifications", icon: BellIcon },
+      {
+        href: "/scheduled-exports",
+        label: "Scheduled exports",
+        icon: CalendarDotIcon,
+      },
+      { href: "/data-export", label: "Data export", icon: DownloadSimpleIcon },
+      { href: "/relay", label: "Relay", icon: ArrowsLeftRightIcon },
+    ],
+  },
+  {
+    label: "Tools",
+    items: [
+      { href: "/spam-check", label: "Spam check", icon: ShieldCheckIcon },
+      { href: "/diagnostics", label: "Diagnostics", icon: PulseIcon },
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      { href: "/roles", label: "Access and roles", icon: UsersThreeIcon },
+      { href: "/audit", label: "Audit log", icon: ListMagnifyingGlassIcon },
+      { href: "/usage", label: "Storage and usage", icon: DatabaseIcon },
+      { href: "/retention", label: "Retention", icon: CalendarDotIcon },
+      { href: "/pending-changes", label: "Pending changes", icon: FileTextIcon },
+    ],
+  },
+];
+
+const drawerFocusableSelector =
+  'a[href], button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const domainScopeRoutes = new Set(["/reports", "/assessments", "/tls"]);
+
+export const POLICY_DOMAIN_SCOPE_STORAGE_KEY = "trustheader-policy-domain-scope";
+
+export default function AppShell({
+  pathname = "/",
+  search = "",
+  instanceRequest = defaultFetch,
+  inboundNavigationVisible = false,
+}) {
+  const [theme, setTheme] = useState(readThemePreference);
+  const [resolvedTheme, setResolvedTheme] = useState(() => resolveThemePreference(theme));
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState(() =>
+    Object.fromEntries(navigation.map((group) => [group.label, true])),
+  );
+  const [demoMode, setDemoMode] = useState(false);
+  const sidebarRef = useRef(null);
+  const navigationTriggerRef = useRef(null);
+  const sidebarWasOpen = useRef(false);
+  const route = resolveAppRoute(pathname);
+  const domainScope = resolvePolicyDomainScope(pathname, search);
+  const policyDomain = domainScope.policyDomain;
+  const currentLabel = findCurrentLabel(route);
+
+  useEffect(() => writeThemePreference(undefined, theme), [theme]);
+  useEffect(() => {
+    const media = globalThis.window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      applyThemePreference(undefined, theme, media);
+      setResolvedTheme(resolveThemePreference(theme, media));
+    };
+    apply();
+    if (theme !== "system") return undefined;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [theme]);
+  useEffect(() => {
+    if (!hasDemoModeHint()) return undefined;
+    let cancelled = false;
+    void loadInstanceStatus(instanceRequest)
+      .then((status) => {
+        if (!cancelled) setDemoMode(status.demoMode);
+      })
+      .catch(() => {
+        if (!cancelled) setDemoMode(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [instanceRequest]);
+  useEffect(() => {
+    if (!domainScope.restored || globalThis.history?.replaceState === undefined) return;
+    const hash = globalThis.location?.hash ?? "";
+    globalThis.history.replaceState(
+      globalThis.history.state,
+      "",
+      `${pathname}${domainScope.search}${hash}`,
+    );
+  }, [domainScope.restored, domainScope.search, pathname]);
+  useEffect(() => {
+    if (sidebarOpen) {
+      sidebarRef.current?.focus();
+    } else if (sidebarWasOpen.current) {
+      navigationTriggerRef.current?.focus();
+    }
+    sidebarWasOpen.current = sidebarOpen;
+  }, [sidebarOpen]);
+  useEffect(() => {
+    const sidebar = sidebarRef.current;
+    if (!sidebarOpen || sidebar === null) return undefined;
+
+    function handleDrawerKeyDown(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSidebarOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const focusable = Array.from(sidebar.querySelectorAll(drawerFocusableSelector));
+      const target = drawerFocusTarget(
+        globalThis.document.activeElement,
+        sidebar,
+        focusable,
+        event.shiftKey,
+      );
+      if (target === null) return;
+      event.preventDefault();
+      target.focus();
+    }
+
+    globalThis.document.addEventListener("keydown", handleDrawerKeyDown);
+    return () => globalThis.document.removeEventListener("keydown", handleDrawerKeyDown);
+  }, [sidebarOpen]);
+
+  return (
+    <div className="app" data-theme={resolvedTheme}>
+      <Toaster
+        closeButton
+        duration={4000}
+        visibleToasts={2}
+        toastOptions={{
+          classNames: {
+            toast: "cn-toast font-sans",
+            closeButton: "focus-visible:outline-3 focus-visible:outline-ring",
+          },
+          closeButtonAriaLabel: "Dismiss notification",
+        }}
+      />
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
+      <aside
+        ref={sidebarRef}
+        tabIndex="-1"
+        className={`app-sidebar ${sidebarOpen ? "app-sidebar-open" : ""}`}
+        aria-label="Application navigation"
+      >
+        <div className="sidebar-brand">
+          <span className="brand-mark" aria-hidden="true">
+            <ShieldCheckIcon size={18} />
+          </span>
+          <a href="/" aria-label="TrustHeader home">
+            TrustHeader
+          </a>
+          <button
+            className="sidebar-close"
+            type="button"
+            aria-label="Close navigation"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <XIcon size={18} />
+          </button>
+        </div>
+        <nav className="primary-nav" aria-label="Primary navigation">
+          {navigation.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <button
+                type="button"
+                title={group.label}
+                aria-expanded={expandedGroups[group.label]}
+                aria-controls={`navigation-group-${group.label}`}
+                onClick={() =>
+                  setExpandedGroups((current) => ({
+                    ...current,
+                    [group.label]: !current[group.label],
+                  }))
+                }
+              >
+                {group.label}
+                <CaretDownIcon aria-hidden="true" size={14} />
+              </button>
+              {expandedGroups[group.label] ? (
+                <ul id={`navigation-group-${group.label}`}>
+                  {group.items
+                    .filter((item) => !item.inboundOnly || inboundNavigationVisible)
+                    .map((item) => {
+                      const active = item.match?.(route) ?? route === item.href;
+                      const href = domainSurfaceHref(item.href, policyDomain);
+                      const Icon = item.icon;
+                      return (
+                        <li key={item.href}>
+                          <a
+                            aria-current={active ? "page" : undefined}
+                            href={href}
+                            title={item.label}
+                          >
+                            <Icon aria-hidden="true" size={18} />
+                            <span>{item.label}</span>
+                          </a>
+                        </li>
+                      );
+                    })}
+                </ul>
+              ) : null}
+            </div>
+          ))}
+        </nav>
+        <div className="sidebar-footer">
+          <Avatar name="Operator" />
+          <div>
+            <strong>Operator</strong>
+            <span>Signed in via Access</span>
+          </div>
+        </div>
+      </aside>
+
+      {sidebarOpen ? (
+        <button
+          className="sidebar-backdrop"
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setSidebarOpen(false)}
+        />
+      ) : null}
+
+      <div className="app-column" inert={sidebarOpen ? true : undefined}>
+        <DemoModeBanner demoMode={demoMode} />
+        <header className="app-topbar">
+          <div className="topbar-inner">
+            <button
+              ref={navigationTriggerRef}
+              className="navigation-trigger"
+              type="button"
+              aria-label="Open navigation"
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen(true)}
+            >
+              <ListIcon size={18} />
+            </button>
+            <nav className="breadcrumb" aria-label="Breadcrumb">
+              <a href="/">TrustHeader</a>
+              <CaretRightIcon aria-hidden="true" size={14} />
+              <span>{currentLabel}</span>
+            </nav>
+            <div className="header-actions">
+              <a className="search-trigger" href="/search" aria-label="Search">
+                <MagnifyingGlassIcon aria-hidden="true" size={15} />
+                <span>Search</span>
+              </a>
+              <label className="theme-picker" htmlFor="theme-preference">
+                <span className="visually-hidden">Theme</span>
+                {theme === "dark" ? (
+                  <MoonIcon aria-hidden="true" size={15} />
+                ) : (
+                  <SunIcon aria-hidden="true" size={15} />
+                )}
+                <select
+                  id="theme-preference"
+                  value={theme}
+                  onChange={(event) => {
+                    const nextTheme = event.target.value;
+                    writeThemePreference(undefined, nextTheme);
+                    applyThemePreference(undefined, nextTheme);
+                    setTheme(nextTheme);
+                  }}
+                >
+                  <option value="system">System</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        </header>
+
+        <main id="main-content" className="main-content" tabIndex="-1">
+          <RouteErrorBoundary key={`${route}:${domainScope.search}`}>
+            <Suspense fallback={<RouteLoadingState />}>
+              {route === "/" ? <OverviewPage /> : null}
+              {route === "/domains/:domain/exit" ? (
+                <DelegationExitRoute pathname={pathname} />
+              ) : null}
+              {route === "/domains" || route === "/domains/new" || route === "/domains/:domain" ? (
+                <DomainManagement key={pathname} pathname={pathname} />
+              ) : null}
+              {route === "/domains/:domain/:section" ? (
+                <DomainSectionRoute pathname={pathname} />
+              ) : null}
+              {route === "/reports" ? (
+                <ReportSurfacePage
+                  onDomainScope={writeRememberedPolicyDomain}
+                  search={domainScope.search}
+                />
+              ) : null}
+              {route === "/assessments" ? (
+                <AssessmentSurfacePage
+                  onDomainScope={writeRememberedPolicyDomain}
+                  search={domainScope.search}
+                />
+              ) : null}
+              {route === "/sources" ? <SourceInventoryPage /> : null}
+              {route === "/sources/:source" ? <SourceDrilldownPage pathname={pathname} /> : null}
+              {route === "/tls" ? (
+                <TlsSurfacePage
+                  onDomainScope={writeRememberedPolicyDomain}
+                  search={domainScope.search}
+                />
+              ) : null}
+              {route === "/alerts" ? <AlertsPage /> : null}
+              {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
+              {route === "/data-export" ? <BulkExportPage /> : null}
+              {route === "/rollout" ? <RolloutPage /> : null}
+              {route === "/diagnostics" ? <DiagnosticsPage /> : null}
+              {route === "/roles" ? <RolesPage /> : null}
+              {route === "/audit" ? <AuditPage /> : null}
+              {route === "/usage" ? <UsagePage /> : null}
+              {route === "/retention" ? <RetentionPage /> : null}
+              {route === "/incidents" ? <IncidentsPage /> : null}
+              {route === "/registration" ? <RegistrationPage /> : null}
+              {route === "/compliance" ? <CompliancePage /> : null}
+              {route === "/pending-changes" ? <PendingChangesPage /> : null}
+              {route === "/spam-check" ? <SpamCheckPage /> : null}
+              {route === "/search" ? <SearchPage search={domainScope.search} /> : null}
+              {route === "/inbound" ? <InboundPage /> : null}
+              {route === "/inbound/setup" ? <InboundSetupPage /> : null}
+              {route === "/inbound/correspondents/:domain" ? (
+                <InboundCorrespondentRoute pathname={pathname} />
+              ) : null}
+              {route === "/inbound/signals" ? <InboundSignalsPage /> : null}
+              {route === "/relay" ? <RelayPage /> : null}
+              {route === "/not-found" ? <NotFoundPage /> : null}
+            </Suspense>
+          </RouteErrorBoundary>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function InboundCorrespondentRoute({ pathname }) {
+  const match = /^\/inbound\/correspondents\/([^/]+)$/u.exec(pathname);
+  if (match?.[1] === undefined) return <NotFoundPage />;
+  try {
+    const domain = decodeURIComponent(match[1]).trim().toLowerCase();
+    return domain === "" ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
+  } catch {
+    return <NotFoundPage />;
+  }
+}
+
+function DomainSectionRoute({ pathname }) {
+  const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname);
+  if (match === null) return <NotFoundPage />;
+  let domain;
+  try {
+    domain = decodeURIComponent(match[1]).trim().toLowerCase();
+  } catch {
+    return <NotFoundPage />;
+  }
+  const section = DOMAIN_SECTIONS.find(({ path }) => path === match[2]);
+  const Page = section === undefined ? undefined : domainSectionPages.get(section.path);
+  if (domain === "" || Page === undefined) return <NotFoundPage />;
+  return <Page domain={domain} pathname={pathname} />;
+}
+
+export async function loadDelegationExitBundle(domain, request = defaultFetch, signal = undefined) {
+  const normalizedDomain = domain.trim();
+  if (normalizedDomain === "") {
+    throw new Error("A monitored domain is required to load the exit bundle.");
+  }
+  const response = await request(`/api/v1/domains/${encodeURIComponent(normalizedDomain)}/exit`, {
+    headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
+  });
+  const body = await response.json().catch(() => null);
+  if (
+    !response.ok ||
+    body?.status !== "ok" ||
+    body?.data?.bundle === null ||
+    typeof body?.data?.bundle !== "object"
+  ) {
+    throw new Error(
+      body?.error?.message ??
+        (response.ok
+          ? "The exit bundle response was invalid."
+          : `The request failed with ${response.status}.`),
+    );
+  }
+  return body.data.bundle;
+}
+
+function DelegationExitRoute({ pathname }) {
+  const domain = domainFromExitPath(pathname);
+  const [state, setState] = useState({ status: "loading" });
+  const [retryToken, setRetryToken] = useState(0);
+
+  useEffect(() => {
+    if (domain === null) {
+      setState({
+        status: "error",
+        message: "The monitored domain in this exit link is invalid.",
+      });
+      return undefined;
+    }
+
+    const controller = new globalThis.AbortController();
+    let cancelled = false;
+    setState({ status: "loading" });
+    void loadDelegationExitBundle(domain, defaultFetch, controller.signal)
+      .then((bundle) => {
+        if (!cancelled) setState({ status: "ready", bundle });
+      })
+      .catch((error) => {
+        if (cancelled || error?.name === "AbortError") return;
+        setState({
+          status: "error",
+          message: error instanceof Error ? error.message : "The exit bundle could not be loaded.",
+        });
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [domain, retryToken]);
+
+  if (state.status === "loading") {
+    return <RouteLoadingState label="Loading the delegation exit bundle" />;
+  }
+  if (state.status === "error") {
+    return (
+      <ErrorState
+        title="Exit bundle could not load"
+        action={
+          domain === null ? null : (
+            <Button
+              aria-label="Retry loading the delegation exit bundle"
+              onClick={() => setRetryToken((current) => current + 1)}
+            >
+              Retry
+            </Button>
+          )
+        }
+      >
+        <p>{state.message}</p>
+      </ErrorState>
+    );
+  }
+  return <DelegationExitPage bundle={state.bundle} />;
+}
+
+function domainFromExitPath(pathname) {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const match = path.match(/^\/domains\/([^/]+)\/exit$/u);
+  if (match?.[1] === undefined) return null;
+  try {
+    const domain = decodeURIComponent(match[1]);
+    return domain.trim() === "" ? null : domain;
+  } catch {
+    return null;
+  }
+}
+
+export class RouteErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <ErrorState title="Unable to load this view">
+        <p>The view bundle could not be loaded. Reload to try again.</p>
+        <Button intent="primary" onClick={() => globalThis.location?.reload()}>
+          Reload view
+        </Button>
+      </ErrorState>
+    );
+  }
+}
+
+export function drawerFocusTarget(activeElement, container, focusable, shiftKey) {
+  if (focusable.length === 0) return container;
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  if (!container.contains(activeElement)) return shiftKey ? last : first;
+  if (shiftKey && (activeElement === first || activeElement === container)) {
+    return last;
+  }
+  if (!shiftKey && activeElement === last) return first;
+  return null;
+}
+
+export function selectedPolicyDomain(search) {
+  const values = new globalThis.URLSearchParams(search).getAll("policyDomain");
+  if (values.length !== 1) return null;
+  const value = values[0]?.trim();
+  return value ? value : null;
+}
+
+export function readRememberedPolicyDomain(storage = undefined) {
+  if (storage === null) return null;
+  try {
+    const target =
+      storage ?? (typeof globalThis.window === "undefined" ? undefined : globalThis.localStorage);
+    const value = target?.getItem(POLICY_DOMAIN_SCOPE_STORAGE_KEY)?.trim();
+    return value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeRememberedPolicyDomain(domain, storage = undefined) {
+  if (storage === null) return;
+  const normalized = typeof domain === "string" ? domain.trim() : "";
+  if (normalized === "") return;
+  try {
+    const target =
+      storage ?? (typeof globalThis.window === "undefined" ? undefined : globalThis.localStorage);
+    target?.setItem(POLICY_DOMAIN_SCOPE_STORAGE_KEY, normalized);
+  } catch {
+    // A blocked storage API must not make an authenticated surface unusable.
+  }
+}
+
+export function resolvePolicyDomainScope(pathname, search, storage = undefined) {
+  const selected = selectedPolicyDomain(search);
+  const remembered = readRememberedPolicyDomain(storage);
+  const policyDomain = selected ?? remembered;
+  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(pathname)) {
+    return Object.freeze({ policyDomain, search, restored: false });
+  }
+  const parameters = new globalThis.URLSearchParams(search);
+  parameters.set("policyDomain", policyDomain);
+  return Object.freeze({
+    policyDomain,
+    search: `?${parameters.toString()}`,
+    restored: true,
+  });
+}
+
+export function domainSurfaceHref(path, policyDomain) {
+  if (!["/reports", "/assessments", "/tls"].includes(path) || policyDomain === null) return path;
+  return `${path}?policyDomain=${encodeURIComponent(policyDomain)}`;
+}
+
+export async function loadInstanceStatus(request = defaultFetch) {
+  const response = await request("/api/v1/instance", {
+    headers: { accept: "application/json" },
+  });
+  const body = await response.json().catch(() => null);
+  if (
+    !response.ok ||
+    body?.status !== "ok" ||
+    body.data === null ||
+    typeof body.data !== "object" ||
+    typeof body.data.demoMode !== "boolean"
+  ) {
+    throw new Error(body?.error?.message ?? "The instance response was invalid.");
+  }
+  return Object.freeze({ demoMode: body.data.demoMode });
+}
+
+export function hasDemoModeHint(document = globalThis.document) {
+  return (
+    document?.querySelector?.('meta[name="trustheader-demo-mode"]')?.getAttribute("content") ===
+    "true"
+  );
+}
+
+export function DemoModeBanner({ demoMode }) {
+  if (!demoMode) return null;
+  return (
+    <div
+      className="demo-mode-banner rounded-xl border border-warn"
+      role="status"
+      data-demo-mode="true"
+    >
+      <strong>Demo mode</strong>
+      <span>Fictional evaluation data only. Do not use this instance for real reports.</span>
+    </div>
+  );
+}
+
+function findCurrentLabel(route) {
+  if (route === "/domains/:domain/exit") return "Exit and portability";
+  if (route === "/not-found") return "Page not found";
+  for (const group of navigation) {
+    const item = group.items.find(
+      (candidate) => candidate.match?.(route) ?? route === candidate.href,
+    );
+    if (item !== undefined) return item.label;
+  }
+  return "Overview";
+}

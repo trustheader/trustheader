@@ -1,0 +1,35 @@
+From: failure-reporter@example.invalid
+To: report-target@__WAVE31_FIXTURE_DOMAIN__
+Message-ID: <__WAVE31_REPORT_ID__@example.invalid>
+Subject: Controlled DMARC failure proof __WAVE31_REPORT_ID__
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=feedback-report; boundary="wave31-failure-proof"
+
+--wave31-failure-proof
+Content-Type: text/plain; charset=utf-8
+
+Controlled DMARC failure proof. It is operator-included only if an audited override is explicitly
+applied; it is never authentically included.
+--wave31-failure-proof
+Content-Type: message/feedback-report
+
+Feedback-Type: auth-failure
+User-Agent: dmarc-reporties-wave31/1.0
+Version: 1
+Auth-Failure: dmarc
+Identity-Alignment: dkim
+Original-Envelope-Id: __WAVE31_REPORT_ID__
+Original-Mail-From: original-sender@__WAVE31_FIXTURE_DOMAIN__
+Original-Rcpt-To: original-recipient@__WAVE31_FIXTURE_DOMAIN__
+Reported-Domain: __WAVE31_FIXTURE_DOMAIN__
+Source-IP: __WAVE31_SOURCE_IP__
+DKIM-Domain: __WAVE31_FIXTURE_DOMAIN__
+DKIM-Identity: @__WAVE31_FIXTURE_DOMAIN__
+DKIM-Selector: wave31-failure
+--wave31-failure-proof
+Content-Type: text/rfc822-headers
+
+From: original-sender@__WAVE31_FIXTURE_DOMAIN__
+To: original-recipient@__WAVE31_FIXTURE_DOMAIN__
+Subject: Discarded controlled failure source
+--wave31-failure-proof--

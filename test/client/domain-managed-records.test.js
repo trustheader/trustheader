@@ -1,0 +1,92 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import DomainManagedRecordsPage, {
+  ManagedRecordDrift,
+  managedRecordsPath,
+} from "../../src/client/domain-managed-records.jsx";
+
+describe("managed-record rollback domain section", () => {
+  it("renders unmanaged prior and current values side by side with copyable restore content", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ManagedRecordDrift, {
+        domain: "example.invalid",
+        records: [record("unmanaged")],
+        onRestore: () => {},
+        restoringKey: null,
+      }),
+    );
+
+    expect(managedRecordsPath("example.invalid")).toBe(
+      "/api/v1/managed-records?policyDomain=example.invalid",
+    );
+    expect(markup).toContain("Previous verified value");
+    expect(markup).toContain("Current observed value");
+    expect(markup).toContain("v=spf1 -all");
+    expect(markup).toContain("v=spf1 ~all");
+    expect(markup).toContain('data-copy-value="v=spf1 -all"');
+    expect(markup).toContain('aria-label="Copy previous verified value: v=spf1 -all"');
+    expect(markup).not.toContain('aria-label="Copy current observed value: v=spf1 ~all"');
+    expect(markup).not.toContain('data-copy-value="v=spf1 ~all"');
+    expect(markup).toContain('aria-live="polite"');
+    expect(markup).not.toContain("Restore known-good value");
+  });
+
+  it("keeps a focusable restore status region mounted outside the confirmation dialog", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainManagedRecordsPage, { domain: "example.invalid" }),
+    );
+
+    expect(markup).toContain('data-restore-status="idle"');
+    expect(markup).toContain('role="status"');
+    expect(markup).toContain('tabindex="-1"');
+  });
+
+  it("offers restore only for a managed record and names the confirmation boundary", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ManagedRecordDrift, {
+        domain: "example.invalid",
+        records: [record("managed")],
+        onRestore: () => {},
+        restoringKey: null,
+        confirmationRecord: record("managed"),
+        onCancelRestore: () => {},
+        onConfirmRestore: () => {},
+      }),
+    );
+
+    expect(markup).toContain("Restore known-good value");
+    expect(markup).toContain("Confirm that the current observed value is still shown");
+    expect(markup).toContain('role="alertdialog"');
+    expect(markup).toContain("<dialog");
+    expect(markup).toContain('aria-modal="true"');
+    expect(markup).toContain('tabindex="-1"');
+    expect(markup).toContain('aria-labelledby="managed-record-restore-heading"');
+    expect(markup).toContain('aria-describedby="managed-record-restore-consequence"');
+    expect(markup).toContain("Restore the previous verified value?");
+    expect(markup).toContain("Confirm restore");
+    expect(markup).not.toContain("data-wave24-stub");
+  });
+});
+
+function record(management) {
+  return {
+    recordKey: "spf:example.invalid:TXT",
+    recordKind: "spf",
+    recordName: "example.invalid",
+    recordType: "TXT",
+    management,
+    previous: {
+      state: "present",
+      values: ["v=spf1 -all"],
+      observedAt: "2026-08-23T00:00:00.000Z",
+    },
+    current: {
+      state: "present",
+      values: ["v=spf1 ~all"],
+      observedAt: "2026-08-24T00:00:00.000Z",
+    },
+    restore: { available: management === "managed", value: "v=spf1 -all" },
+  };
+}

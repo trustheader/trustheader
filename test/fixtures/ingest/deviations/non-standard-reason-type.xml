@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">
+  <report_metadata>
+    <org_name>Synthetic Mail Desk</org_name>
+    <email>reports@reporter.example.invalid</email>
+    <report_id>synthetic-reason-type-001</report_id>
+    <date_range>
+      <begin>1786924800</begin>
+      <end>1787011200</end>
+    </date_range>
+  </report_metadata>
+  <policy_published>
+    <domain>example.invalid</domain>
+    <adkim>r</adkim>
+    <aspf>r</aspf>
+    <p>none</p>
+    <sp>none</sp>
+  </policy_published>
+  <record>
+    <row>
+      <source_ip>203.0.113.60</source_ip>
+      <count>2</count>
+      <policy_evaluated>
+        <disposition>none</disposition>
+        <dkim>fail</dkim>
+        <spf>pass</spf>
+        <reason>
+          <type>arc</type>
+          <comment>Authentication chain accepted by local policy.</comment>
+        </reason>
+      </policy_evaluated>
+    </row>
+    <identifiers>
+      <header_from>example.invalid</header_from>
+    </identifiers>
+    <auth_results>
+      <dkim>
+        <domain>example.invalid</domain>
+        <selector>synthetic</selector>
+        <result>fail</result>
+      </dkim>
+      <spf>
+        <domain>example.invalid</domain>
+        <scope>mfrom</scope>
+        <result>pass</result>
+      </spf>
+    </auth_results>
+  </record>
+</feedback>

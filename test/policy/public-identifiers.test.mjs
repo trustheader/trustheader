@@ -1,0 +1,631 @@
+/* global process */
+
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  compareHistoricalBaselineVerdicts,
+  createBaseline,
+  identifierFingerprint,
+  migratePublicIdentifierBaseline,
+  scanDecodedContent,
+  scanRepository,
+} from "../../scripts/policy/public-identifiers.mjs";
+
+const repositoryRoot = path.resolve(import.meta.dirname, "../..");
+const identifierCheck = path.join(repositoryRoot, "scripts/policy/public-identifiers.mjs");
+const temporaryRoots = [];
+
+function git(root, args) {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+}
+
+function createRepository() {
+  const root = mkdtempSync(path.join(tmpdir(), "dmarc-reporties-identifiers-"));
+  temporaryRoots.push(root);
+  git(root, ["init", "--initial-branch=main"]);
+  git(root, ["config", "user.email", "policy@example.invalid"]);
+  git(root, ["config", "user.name", "Policy test"]);
+  writeFileSync(
+    path.join(root, "tracked.json"),
+    JSON.stringify({ report: "mailto:history@sweep-synthetic-customer.invalid" }),
+  );
+  writeFileSync(path.join(root, "identifier.json"), JSON.stringify({ account_id: "a".repeat(32) }));
+  git(root, ["add", "tracked.json", "identifier.json"]);
+  git(root, ["commit", "-m", "domain: sweep-synthetic-customer.invalid"]);
+  return root;
+}
+
+function emptyBaseline() {
+  return { schemaVersion: 1, history: [], commits: [], current: [], packageLockHistory: [] };
+}
+
+function writePackageLock(
+  root,
+  { version, dependencyVersion = "1.0.0", identifier = "approved.release-history.invalid" },
+) {
+  writeFileSync(
+    path.join(root, "package-lock.json"),
+    `${JSON.stringify(
+      {
+        name: "policy-test",
+        version,
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          "": { name: "policy-test", version },
+          "node_modules/policy-dependency": {
+            version: dependencyVersion,
+            funding: { url: `https://${identifier}/support` },
+          },
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+function commitAll(root, message) {
+  git(root, ["add", "."]);
+  git(root, ["commit", "-m", message]);
+}
+
+async function packageLockBaseline(root) {
+  writePackageLock(root, { version: "1.0.0" });
+  commitAll(root, "add generated lockfile");
+  return createBaseline(
+    (
+      await scanRepository(root, {
+        baseline: emptyBaseline(),
+        includeFictional: true,
+      })
+    ).proposed,
+  );
+}
+
+afterEach(() => {
+  for (const root of temporaryRoots.splice(0)) rmSync(root, { force: true, recursive: true });
+});
+
+describe("public identifier policy", () => {
+  it("finds identifiers after JSON decoding without returning their value", () => {
+    const findings = scanDecodedContent(
+      Buffer.from('{"report":"mailto:escaped@sweep\\u002dsynthetic\\u002dcustomer.invalid"}'),
+      { includeFictional: true },
+    );
+
+    expect(findings).toContainEqual({
+      identifierClass: "report-address",
+      fingerprint: identifierFingerprint(
+        "report-address",
+        "escaped@sweep-synthetic-customer.invalid",
+      ),
+    });
+    expect(JSON.stringify(findings)).not.toContain("escaped@sweep-synthetic-customer.invalid");
+  });
+
+  it("ignores non-deliverable mailboxes that can never be a report address", () => {
+    const findings = scanDecodedContent(
+      Buffer.from(
+        "Co-Authored-By: Someone <noreply@sweep-synthetic-vendor.invalid>\n" +
+          "Author: Someone <12484127+someone@users.noreply.sweep-synthetic-forge.invalid>\n",
+      ),
+      { includeFictional: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("does not report a source member access as a hostname", () => {
+    const dotted = (...parts) => parts["join"](String.fromCharCode(46));
+    const findings = scanDecodedContent(
+      Buffer.from(
+        [
+          `${dotted("current_version", "domain")} = ${dotted("p", "domain")}`,
+          `domain: ${dotted("uncoveredMx", "join")}(",")`,
+          `domain: ${dotted("normalized", "startsWith")}("prefix")`,
+          `domain: ${dotted("value", "trim")}(),`,
+          ["domain = config", "mail", "host"].join("."),
+        ].join("\n"),
+      ),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("reports a quoted hostname in a source sensitive assignment", () => {
+    const hostname = "quoted.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from(`hostname = "${hostname}"`), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("reports a hostname in a source line comment", () => {
+    const hostname = "comment.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from(`// hostname = ${hostname}`), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("does not report a dotted source member access", () => {
+    const findings = scanDecodedContent(Buffer.from("hostname = config.policy.invalid"), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toEqual([]);
+  });
+
+  it("does not synthesize a hostname from quoted source join fragments", () => {
+    const findings = scanDecodedContent(
+      Buffer.from('hostname = ["mail", "policy-sweep", "invalid"].join(".")'),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("reports a hostname in source template text", () => {
+    const hostname = "template.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from("hostname = `" + hostname + "`"), {
+      includeFictional: true,
+      sourceCode: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("keeps nested template interpolation code excluded and escaped text reportable", () => {
+    const hostname = "escaped.policy-sweep.invalid";
+    const findings = scanDecodedContent(
+      Buffer.from("hostname = `\\${escaped.policy-sweep.invalid} ${`${config.policy.invalid}`}`"),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([
+      {
+        identifierClass: "domain-or-hostname",
+        fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+      },
+    ]);
+  });
+
+  it("reports a hostname inside a regex literal with escapes and a character class", () => {
+    const hostname = "regex.policysweep.invalid";
+    const findings = scanDecodedContent(
+      Buffer.from("hostnamePattern = /regex.policysweep.invalid\\/[a-z/]+/u"),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("keeps member access after postfix division classified as code", () => {
+    const findings = scanDecodedContent(
+      Buffer.from("hostname = count++/config.policy.invalid/total"),
+      { includeFictional: true, sourceCode: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("scans deeply nested templates without recursive stack exhaustion", () => {
+    const nested = "`${".repeat(6_000) + "value" + "}`".repeat(6_000);
+
+    expect(() =>
+      scanDecodedContent(Buffer.from(nested), {
+        includeFictional: true,
+        sourceCode: true,
+      }),
+    ).not.toThrow();
+  });
+
+  it("reports a literal hostname in a sensitive assignment", () => {
+    const hostname = "mail.policy-sweep.invalid";
+    const findings = scanDecodedContent(Buffer.from(`hostname = ${hostname}`), {
+      includeFictional: true,
+    });
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("reports hostname-like bare values at EOF and before a newline", () => {
+    const hostname = "mail.policy-sweep.invalid";
+    const findings = scanDecodedContent(
+      Buffer.from(
+        `hostname = ${hostname}\ndomain = ${hostname}\nhost = ${["production", "host"].join(".")}`,
+      ),
+      { includeFictional: true },
+    );
+
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+    expect(findings).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", ["production", "host"].join(".")),
+    });
+  });
+
+  it("covers reachable history, commit messages, and the current working overlay", async () => {
+    const root = createRepository();
+    writeFileSync(
+      path.join(root, "overlay.json"),
+      JSON.stringify({ hostname: "overlay-sweep-synthetic-customer.invalid" }),
+    );
+
+    const result = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+
+    expect(result.coverage.historyBlobs).toBeGreaterThanOrEqual(1);
+    expect(result.coverage.commitMessages).toBeGreaterThanOrEqual(1);
+    expect(result.coverage.headPaths).toBeGreaterThanOrEqual(1);
+    expect(result.coverage.currentPaths).toBeGreaterThanOrEqual(2);
+    expect(result.findings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ scope: "history", identifierClass: "report-address" }),
+        expect.objectContaining({ scope: "commit", identifierClass: "domain-or-hostname" }),
+        expect.objectContaining({ scope: "current", path: "overlay.json" }),
+      ]),
+    );
+  });
+
+  it("omits tracked paths deleted from the working overlay", async () => {
+    const root = createRepository();
+    git(root, ["rm", "identifier.json"]);
+
+    const result = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+
+    expect(result.coverage.currentPaths).toBe(1);
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "current", path: "identifier.json" }),
+    );
+  });
+
+  it("allows only the exact historical objects and fails an overlay reintroduction", async () => {
+    const root = createRepository();
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = createBaseline(firstPass.proposed);
+    writeFileSync(path.join(root, "baseline.json"), `${JSON.stringify(baseline)}\n`);
+
+    expect((await scanRepository(root, { baseline, includeFictional: true })).findings).toEqual([]);
+    writeFileSync(
+      path.join(root, "reintroduced.txt"),
+      "mailto:history@sweep-synthetic-customer.invalid\n",
+    );
+    const result = await scanRepository(root, { baseline, includeFictional: true });
+    const output = JSON.stringify(result.findings);
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "current", path: "reintroduced.txt" }),
+    );
+    expect(output).not.toContain("history@sweep-synthetic-customer.invalid");
+  });
+
+  it("inherits an approved historical fingerprint across a new blob at the same path", async () => {
+    const root = createRepository();
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = createBaseline(firstPass.proposed);
+
+    git(root, ["rm", "tracked.json"]);
+    commitAll(root, "delete reviewed identifier carrier");
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({
+        report: "mailto:history@sweep-synthetic-customer.invalid",
+        reviewed: true,
+      }),
+    );
+    commitAll(root, "restore reviewed identifier carrier");
+    const result = await scanRepository(root, { baseline, includeFictional: true });
+
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "history", path: "tracked.json" }),
+    );
+  });
+
+  it("does not inherit an approved historical fingerprint at a different path", async () => {
+    const root = createRepository();
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = createBaseline(firstPass.proposed);
+
+    git(root, ["mv", "tracked.json", "historical-copy.json"]);
+    writeFileSync(
+      path.join(root, "historical-copy.json"),
+      JSON.stringify({
+        report: "mailto:history@sweep-synthetic-customer.invalid",
+        copied: true,
+      }),
+    );
+    commitAll(root, "move approved identifier to another historical path");
+    const result = await scanRepository(root, { baseline, includeFictional: true });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "history", path: "historical-copy.json" }),
+    );
+  });
+
+  it("rejects a new historical fingerprint at an approved path", async () => {
+    const root = createRepository();
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = createBaseline(firstPass.proposed);
+    const identifier = "fresh@sweep-synthetic-second.invalid";
+
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({ report: `mailto:${identifier}` }),
+    );
+    commitAll(root, "change reviewed identifier");
+    const result = await scanRepository(root, { baseline, includeFictional: true });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        scope: "history",
+        path: "tracked.json",
+        fingerprint: identifierFingerprint("report-address", identifier),
+      }),
+    );
+  });
+
+  it("migrates object allowances to paths with identical all-ref historical verdicts", () => {
+    const root = createRepository();
+    const object = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
+    const legacy = {
+      ...emptyBaseline(),
+      history: [
+        {
+          object,
+          identifierClass: "report-address",
+          fingerprint: identifierFingerprint(
+            "report-address",
+            "history@sweep-synthetic-customer.invalid",
+          ),
+        },
+      ],
+    };
+
+    const migrated = migratePublicIdentifierBaseline(root, legacy, { includeFictional: true });
+    const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
+      includeFictional: true,
+    });
+
+    expect(migrated).toMatchObject({
+      schemaVersion: 2,
+      history: [expect.objectContaining({ path: "tracked.json" })],
+    });
+    expect(comparison.verdicts).toBeGreaterThan(0);
+    expect(comparison.differences).toEqual([]);
+
+    const broken = { ...migrated, history: [] };
+    expect(
+      compareHistoricalBaselineVerdicts(root, legacy, broken, { includeFictional: true })
+        .differences,
+    ).toContainEqual(
+      expect.objectContaining({
+        object,
+        path: "tracked.json",
+        beforeAccepted: true,
+        afterAccepted: false,
+      }),
+    );
+  });
+
+  it("preserves a legacy rejection that predates path approval", () => {
+    const root = createRepository();
+    const rejectedObject = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({
+        report: "mailto:history@sweep-synthetic-customer.invalid",
+        reviewed: true,
+      }),
+    );
+    commitAll(root, "approve identifier at its existing path");
+    const acceptedObject = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
+    const finding = {
+      identifierClass: "report-address",
+      fingerprint: identifierFingerprint(
+        "report-address",
+        "history@sweep-synthetic-customer.invalid",
+      ),
+    };
+    const legacy = {
+      ...emptyBaseline(),
+      history: [{ object: acceptedObject, ...finding }],
+    };
+
+    const migrated = migratePublicIdentifierBaseline(root, legacy, { includeFictional: true });
+    const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
+      includeFictional: true,
+    });
+
+    expect(migrated.history).toContainEqual({ path: "tracked.json", ...finding });
+    expect(migrated.historyRejects).toContainEqual({ object: rejectedObject, ...finding });
+    expect(comparison.differences).toEqual([]);
+  });
+
+  it("inherits approved package-lock history across only root version changes", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writePackageLock(root, { version: "1.0.1" });
+    commitAll(root, "release 1.0.1");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
+  });
+
+  it("inherits approved package-lock history in a depth-one release checkout", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    git(root, ["checkout", "-b", "release"]);
+    writePackageLock(root, { version: "1.0.1" });
+    commitAll(root, "release 1.0.1");
+
+    const shallowRoot = mkdtempSync(path.join(tmpdir(), "dmarc-reporties-identifiers-shallow-"));
+    temporaryRoots.push(shallowRoot);
+    rmSync(shallowRoot, { recursive: true });
+    execFileSync(
+      "git",
+      ["clone", "--depth", "1", "--branch", "release", `file://${root}`, shallowRoot],
+      { encoding: "utf8" },
+    );
+    const result = await scanRepository(shallowRoot, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
+  });
+
+  it("rejects a new package-lock identifier without returning its value", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+    const identifier = "new.release-history.invalid";
+
+    writePackageLock(root, { version: "1.0.1", identifier });
+    commitAll(root, "release with changed dependency metadata");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+    const output = JSON.stringify(result.findings);
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({
+        scope: "history",
+        path: "package-lock.json",
+        fingerprint: identifierFingerprint("domain-or-hostname", identifier),
+      }),
+    );
+    expect(output).not.toContain(identifier);
+  });
+
+  it("does not inherit package-lock history after a dependency change", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writePackageLock(root, { version: "1.0.1", dependencyVersion: "1.0.1" });
+    commitAll(root, "change dependency content");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
+  });
+
+  it("does not extend package-lock approval to another current path", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writeFileSync(
+      path.join(root, "copied-lock.json"),
+      execFileSync("git", ["show", "HEAD:package-lock.json"], { cwd: root }),
+    );
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "current", path: "copied-lock.json" }),
+    );
+  });
+
+  it("does not canonicalise a lockfile blob reachable at another historical path", async () => {
+    const root = createRepository();
+    const baseline = await packageLockBaseline(root);
+
+    writePackageLock(root, { version: "1.0.1" });
+    writeFileSync(
+      path.join(root, "z-historical-lock-copy.json"),
+      readFileSync(path.join(root, "package-lock.json")),
+    );
+    commitAll(root, "reuse changed lockfile blob at another path");
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ scope: "history", path: "package-lock.json" }),
+    );
+  });
+
+  it("keeps CLI failures shape-only", () => {
+    const root = createRepository();
+    writeFileSync(path.join(root, "baseline.json"), JSON.stringify(emptyBaseline()));
+    let output = "";
+    try {
+      execFileSync(
+        process.execPath,
+        [identifierCheck, "--root", root, "--baseline", "baseline.json"],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+    } catch (error) {
+      output = error.stderr;
+    }
+
+    expect(output).toContain("account-id");
+    expect(output).not.toContain("a".repeat(32));
+  });
+});

@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "excludedScopes": ["e2e", "report-inbox", "test"],
+  "entries": [
+    {
+      "id": "ip-to-asn",
+      "name": "IP-to-ASN combined feed",
+      "status": "active",
+      "sourceUrls": ["https://iptoasn.com/data/ip2asn-combined.tsv.gz"],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "9fffa857bd94d7a4b95224fd551a67012c0d8060e0351ce9134a0668ab224904",
+      "licence": {
+        "spdx": "PDDL-1.0",
+        "evidenceUrl": "https://opendatacommons.org/licenses/pddl/1-0/"
+      },
+      "acquisitionMode": "runtime-fetch",
+      "redistribution": {
+        "verdict": "permitted",
+        "evidence": "The source is dedicated to the public domain under PDDL-1.0; credit is retained in the source note."
+      },
+      "consumers": ["src/enrichment/asn-index.ts"],
+      "reviewedInputs": [
+        {
+          "path": "src/enrichment/asn-index.ts",
+          "sha256": "e071fe57fbc8e71ff351a00503b5f7bcd4645952b6014173f6df2c4f143180b5"
+        }
+      ]
+    },
+    {
+      "id": "public-suffix-list",
+      "name": "Public Suffix List",
+      "status": "active",
+      "sourceUrls": ["https://publicsuffix.org/list/public_suffix_list.dat"],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "c333deae11ea7b97133a6315eef0aa69623622d3871abd02e7edccc72d27ae19",
+      "licence": {
+        "spdx": "MPL-2.0",
+        "evidenceUrl": "https://www.mozilla.org/MPL/2.0/"
+      },
+      "acquisitionMode": "runtime-fetch",
+      "redistribution": {
+        "verdict": "conditional",
+        "evidence": "Redistribution is permitted subject to MPL-2.0; derived payloads retain source and licence metadata."
+      },
+      "consumers": ["src/assessment/checks/dmarc/public-suffix.ts"],
+      "reviewedInputs": [
+        {
+          "path": "src/assessment/checks/dmarc/public-suffix.ts",
+          "sha256": "86cbd31f8fb79e7f171ae83c01ad425bf78818e2f01bf057d36d00d6574f55a8"
+        }
+      ]
+    },
+    {
+      "id": "dkim-selector-catalogue",
+      "name": "DKIM selector catalogue",
+      "status": "active",
+      "sourceUrls": [
+        "https://support.google.com/a/answer/180504?hl=en",
+        "https://learn.microsoft.com/en-us/defender-office-365/email-authentication-dkim-configure",
+        "https://www.fastmail.help/hc/en-us/articles/1500000280261-Manual-DNS-configuration"
+      ],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "a9c71c30f1134978de05a4e3f62b9801cd5c0e8fe8f9973b203065c5ae882ebe",
+      "licence": {
+        "spdx": "AGPL-3.0-only",
+        "evidenceUrl": "https://www.gnu.org/licenses/agpl-3.0.html"
+      },
+      "acquisitionMode": "repository-bundled",
+      "redistribution": {
+        "verdict": "permitted",
+        "evidence": "Project-authored factual catalogue; each static fact retains its public primary source."
+      },
+      "consumers": ["src/assessment/data/dkim/selector-catalogue.json"],
+      "reviewedInputs": [
+        {
+          "path": "src/assessment/data/dkim/selector-catalogue.json",
+          "sha256": "ba3342c70a10be4a480a40e898657bd0b5e4cc3ebfa81f8d169cd924f60fc306"
+        }
+      ]
+    },
+    {
+      "id": "sending-platform-seeds",
+      "name": "Sending-platform seeds",
+      "status": "active",
+      "sourceUrls": [
+        "https://support.google.com/a/answer/106850?hl=en",
+        "https://learn.microsoft.com/en-us/defender-office-365/email-authentication-spf-configure",
+        "https://postmarkapp.com/support/article/1102-why-is-it-not-required-to-include-postmark-in-our-own-custom-spf-record",
+        "https://community.mimecast.com/s/article/Email-Security-Cloud-Gateway-Connect-Process"
+      ],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "26e9997d9b77630caeda3eb2388e6f353d3470eb2e4e53fa8f364e53b06e7a49",
+      "licence": {
+        "spdx": "AGPL-3.0-only",
+        "evidenceUrl": "https://www.gnu.org/licenses/agpl-3.0.html"
+      },
+      "acquisitionMode": "source-embedded",
+      "redistribution": {
+        "verdict": "permitted",
+        "evidence": "Project-authored factual seeds are redistributable with the project and are reverified through DNS during refresh."
+      },
+      "consumers": ["src/enrichment/platform-seeds.ts"],
+      "reviewedInputs": [
+        {
+          "path": "src/enrichment/platform-seeds.ts",
+          "sha256": "3f1495803090c282ec330cd7c1f0dc81fc5d06328258697f4540037322fee7c2"
+        }
+      ]
+    },
+    {
+      "id": "bimi-support-facts",
+      "name": "BIMI mailbox-provider support facts",
+      "status": "active",
+      "sourceUrls": ["https://bimigroup.org/mailbox-providers/"],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "32688a3c19dcf6a02d94886295039a7db0757421f94753dbb971958a2b6b8c2d",
+      "licence": {
+        "spdx": "AGPL-3.0-only",
+        "evidenceUrl": "https://www.gnu.org/licenses/agpl-3.0.html"
+      },
+      "acquisitionMode": "source-embedded",
+      "redistribution": {
+        "verdict": "permitted",
+        "evidence": "Project-authored factual summary is redistributable with the project."
+      },
+      "consumers": ["src/assessment/checks/bimi/record.ts"],
+      "reviewedInputs": [
+        {
+          "path": "src/assessment/checks/bimi/record.ts",
+          "sha256": "ad40872e3c3e3202fd77cda5664f4784b872f2e9fb75cddfb9c6ccee7af24124"
+        }
+      ]
+    },
+    {
+      "id": "bulk-sender-mandate-facts",
+      "name": "Bulk-sender mandate facts",
+      "status": "active",
+      "sourceUrls": [
+        "https://support.google.com/a/answer/81126",
+        "https://senders.yahooinc.com/best-practices/",
+        "https://techcommunity.microsoft.com/blog/microsoftdefenderforoffice365blog/strengthening-email-ecosystem-outlook%E2%80%99s-new-requirements-for-high%E2%80%90volume-senders/4399730"
+      ],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "385013140545aa11ce38438d56216946b1fa6b6bca0d5eb51320f45f5e060a83",
+      "licence": {
+        "spdx": "AGPL-3.0-only",
+        "evidenceUrl": "https://www.gnu.org/licenses/agpl-3.0.html"
+      },
+      "acquisitionMode": "source-embedded",
+      "redistribution": {
+        "verdict": "permitted",
+        "evidence": "Project-authored factual summary is redistributable with the project."
+      },
+      "consumers": ["src/assessment/checks/hygiene/bulk-sender.ts"],
+      "reviewedInputs": [
+        {
+          "path": "src/assessment/checks/hygiene/bulk-sender.ts",
+          "sha256": "5d800e8a056651bef9ccc1ded96d47761c01e0b9c94d556be020b1f2557c6f78"
+        }
+      ]
+    },
+    {
+      "id": "starttls-validation-result-registry",
+      "name": "STARTTLS validation-result registry facts",
+      "status": "active",
+      "sourceUrls": [
+        "https://www.iana.org/assignments/starttls-validation-result-types/starttls-validation-result-types.xml"
+      ],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "90bab5bdb94bc56b92d6da8f9b6724711fd1401fe86e7d6b3734384bb9c9a807",
+      "licence": {
+        "spdx": "CC0-1.0",
+        "evidenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+      },
+      "acquisitionMode": "source-embedded",
+      "redistribution": {
+        "verdict": "permitted",
+        "evidence": "The registry facts are CC0-1.0; provenance is retained although attribution is not required."
+      },
+      "consumers": ["src/ingest/parse/tlsrpt.ts"],
+      "reviewedInputs": [
+        {
+          "path": "src/ingest/parse/tlsrpt.ts",
+          "sha256": "c6070da1fe87b23cd32d56afda42baec8f9dfde8fd443e5673d44cc0c731a435"
+        }
+      ]
+    },
+    {
+      "id": "unlicensed-ip-to-asn-service",
+      "name": "Removed IP-to-ASN service",
+      "status": "denied",
+      "sourceUrls": [],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "5aad4c94faae052e7f2acb25fe2808bab912bf67755b3fd22b2f0dea0cc63b08",
+      "licence": {
+        "spdx": "NOASSERTION",
+        "evidenceUrl": "docs/data-sources/ip-to-asn.md"
+      },
+      "acquisitionMode": "not-acquired",
+      "redistribution": {
+        "verdict": "blocked",
+        "evidence": "No explicit downstream-redistribution licence was established; restoration requires documented permission."
+      },
+      "consumers": [],
+      "reviewedInputs": []
+    },
+    {
+      "id": "geolocation-data",
+      "name": "Geolocation dataset",
+      "status": "denied",
+      "sourceUrls": [],
+      "checkedAt": "2026-08-20",
+      "reviewedMetadataSha256": "b7834c953f1ba21f057947f8f4f94eb32b5c6770e7e1e923cdd88c79bfd14622",
+      "licence": {
+        "spdx": "NOASSERTION",
+        "evidenceUrl": "docs/legal/dependency-supply-chain-and-licence-audit.md"
+      },
+      "acquisitionMode": "not-acquired",
+      "redistribution": {
+        "verdict": "blocked",
+        "evidence": "No source with a confirmed AGPL-compatible redistribution grant has been approved."
+      },
+      "consumers": [],
+      "reviewedInputs": []
+    }
+  ]
+}

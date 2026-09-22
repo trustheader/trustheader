@@ -1,9 +1,0 @@
-backlog/
-codex/
-coverage/
-dist/
-node_modules/
-src/generated/
-worker-configuration.d.ts
-AGENTS.md
-CLAUDE.md

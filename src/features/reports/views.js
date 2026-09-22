@@ -1,0 +1,938 @@
+import { Fragment, createElement as h } from "react";
+import { formatOperatorTimestamp } from "../../client/presentation.jsx";
+
+export function SourceVolumeView({ projection }) {
+  return h(
+    "section",
+    { "aria-labelledby": "source-volume-heading" },
+    h("h2", { id: "source-volume-heading" }, "Top sending sources"),
+    h(
+      "p",
+      null,
+      "Volume is weighted by the number of messages represented by each report row. An aligned DKIM or SPF pass is sufficient for DMARC compliance.",
+    ),
+    inclusionOriginDisclosure(
+      sourceVolumeInclusionOrigins(projection),
+      "source-volume-inclusion-origin",
+    ),
+    projection.rows.length === 0
+      ? h("p", { role: "status" }, "No source volume is available for this reporting period.")
+      : h(
+          "div",
+          {
+            style: { overflowX: "auto" },
+            tabIndex: 0,
+            "aria-label": "Scrollable source volume table",
+          },
+          h(
+            "table",
+            null,
+            h("caption", null, "Count-weighted source volume"),
+            h(
+              "thead",
+              null,
+              h(
+                "tr",
+                null,
+                h("th", { scope: "col" }, "Source"),
+                h("th", { scope: "col" }, "Messages"),
+                h("th", { scope: "col" }, "Aligned pass"),
+                h("th", { scope: "col" }, "Aligned fail"),
+                h("th", { scope: "col" }, "Unknown"),
+                h("th", { scope: "col" }, "Pass rate"),
+                h("th", { scope: "col" }, "Report inclusion origin"),
+              ),
+            ),
+            h(
+              "tbody",
+              null,
+              ...projection.rows.map((row) =>
+                h(
+                  "tr",
+                  { key: row.sourceIp },
+                  h(
+                    "th",
+                    { scope: "row" },
+                    row.sourceHref === null
+                      ? h(
+                          Fragment,
+                          null,
+                          h("span", null, row.sourceIp),
+                          h(
+                            "small",
+                            { style: { display: "block" } },
+                            row.providerName ?? "Source drilldown route unavailable",
+                          ),
+                        )
+                      : h(
+                          "a",
+                          { href: row.sourceHref },
+                          row.sourceIp,
+                          row.providerName === null
+                            ? null
+                            : h("small", { style: { display: "block" } }, row.providerName),
+                        ),
+                  ),
+                  h("td", null, formatNumber(row.totalMessages)),
+                  h("td", null, `${formatNumber(row.passMessages)} aligned pass`),
+                  h("td", null, `${formatNumber(row.failMessages)} aligned fail`),
+                  h("td", null, `${formatNumber(row.unknownMessages)} unknown`),
+                  h("td", null, formatPercentage(row.alignedPassRate)),
+                  h("td", null, inclusionOriginCell(row.authenticityOrigins)),
+                ),
+              ),
+              projection.longTail === null
+                ? null
+                : h(
+                    "tr",
+                    { key: "long-tail" },
+                    h(
+                      "th",
+                      { scope: "row" },
+                      `${formatNumber(projection.longTail.sourceCount)} additional sources`,
+                    ),
+                    h("td", null, formatNumber(projection.longTail.totalMessages)),
+                    h("td", null, `${formatNumber(projection.longTail.passMessages)} aligned pass`),
+                    h("td", null, `${formatNumber(projection.longTail.failMessages)} aligned fail`),
+                    h("td", null, `${formatNumber(projection.longTail.unknownMessages)} unknown`),
+                    h("td", null, "Grouped to keep this view bounded"),
+                    h("td", null, inclusionOriginCell(projection.longTail.authenticityOrigins)),
+                  ),
+            ),
+          ),
+        ),
+  );
+}
+
+export function AlignmentBreakdownView({ projection }) {
+  return h(
+    "section",
+    { "aria-labelledby": "alignment-heading" },
+    h("h2", { id: "alignment-heading" }, "Authentication and alignment"),
+    h(
+      "p",
+      null,
+      projection.totalMessages === 0
+        ? "No authentication observations are available for this reporting period."
+        : `${formatNumber(projection.compliantMessages)} of ${formatNumber(projection.compliantMessages + projection.failedMessages)} messages with known evaluated outcomes passed DMARC (${formatPercentage(projection.alignedPassRate)}). DKIM or SPF may satisfy DMARC; both are not required.${projection.unknownMessages === 0 ? "" : ` ${formatNumber(projection.unknownMessages)} messages had unknown outcomes and were excluded from both pass and fail rates.`}`,
+    ),
+    inclusionOriginDisclosure(projection.authenticityOrigins, "alignment-inclusion-origin"),
+    h(
+      "div",
+      { style: { overflowX: "auto" }, tabIndex: 0 },
+      h(
+        "table",
+        null,
+        h("caption", null, "Count-weighted alignment combinations"),
+        h(
+          "thead",
+          null,
+          h(
+            "tr",
+            null,
+            h("th", { scope: "col" }, "Aligned mechanism"),
+            h("th", { scope: "col" }, "Messages"),
+            h("th", { scope: "col" }, "Share"),
+            h("th", { scope: "col" }, "DMARC result"),
+          ),
+        ),
+        h(
+          "tbody",
+          null,
+          ...projection.buckets.map((bucket) =>
+            h(
+              "tr",
+              { key: bucket.key },
+              h("th", { scope: "row" }, bucket.label),
+              h("td", null, formatNumber(bucket.messageCount)),
+              h("td", null, formatPercentage(bucket.percentage)),
+              h("td", null, alignmentResult(bucket.compliant)),
+            ),
+          ),
+        ),
+      ),
+    ),
+    ...projection.details.map((detail) =>
+      h(
+        "article",
+        {
+          key: detail.id,
+          "aria-labelledby": `alignment-detail-${detail.id}`,
+          style: { marginBlockStart: "1.5rem" },
+        },
+        h(
+          "h3",
+          { id: `alignment-detail-${detail.id}` },
+          `${detail.sourceIp} · ${formatNumber(detail.count)} messages`,
+        ),
+        h("p", null, detail.explanation),
+        h(
+          "div",
+          {
+            style: {
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(16rem, 1fr))",
+              gap: "1rem",
+            },
+          },
+          h(
+            "section",
+            { "aria-label": "Raw authentication results" },
+            h("h4", null, "Raw authentication results"),
+            h("h5", null, "DKIM"),
+            resultList(
+              detail.rawDkim,
+              (result) =>
+                `${result.result} · ${result.domain ?? "domain not reported"} · selector ${result.selector ?? "not reported"}`,
+              "No DKIM authentication result reported",
+            ),
+            h("h5", null, "SPF"),
+            resultList(
+              detail.rawSpf,
+              (result) =>
+                `${result.result} · ${result.domain ?? "domain not reported"} · ${result.scope}`,
+              "No SPF authentication result reported",
+            ),
+          ),
+          h(
+            "section",
+            { "aria-label": "Evaluated alignment" },
+            h("h4", null, "Evaluated alignment"),
+            h(
+              "dl",
+              null,
+              h("div", null, h("dt", null, "Visible From"), h("dd", null, detail.headerFrom)),
+              h("div", null, h("dt", null, "DKIM"), h("dd", null, detail.dkimEvaluated)),
+              h("div", null, h("dt", null, "SPF"), h("dd", null, detail.spfEvaluated)),
+              h(
+                "div",
+                null,
+                h("dt", null, "Report inclusion origin"),
+                h("dd", null, inclusionOriginLabel(detail.inclusionOrigin)),
+              ),
+              h(
+                "div",
+                null,
+                h("dt", null, "DMARC"),
+                h("dd", null, alignmentResult(detail.compliant)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
+  const selectFiles = (event) => {
+    onFiles(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+  };
+  const dropFiles = (event) => {
+    event.preventDefault();
+    if (!busy) onFiles(event.dataTransfer.files);
+  };
+
+  return h(
+    "section",
+    { "aria-labelledby": "report-import-heading" },
+    h("h2", { id: "report-import-heading" }, "Import report files"),
+    h(
+      "p",
+      null,
+      `Files are archived and queued for parsing for ${policyDomain}. Acceptance here does not mean a report has parsed successfully.`,
+    ),
+    h(
+      "label",
+      {
+        onDragOver: (event) => event.preventDefault(),
+        onDrop: dropFiles,
+        style: {
+          display: "block",
+          border: "2px dashed currentColor",
+          padding: "1.5rem",
+        },
+      },
+      h("strong", null, "Drop report files here"),
+      h("span", { style: { display: "block" } }, "or select them below"),
+      h("input", {
+        type: "file",
+        multiple: true,
+        disabled: busy,
+        accept:
+          ".eml,.gz,.gzip,.zip,.xml,.json,message/rfc822,application/gzip,application/zip,application/xml,text/xml,application/json",
+        onChange: selectFiles,
+        "aria-label": "Select report files",
+      }),
+    ),
+    busy ? h("p", { role: "status", "aria-live": "polite" }, "Uploading files…") : null,
+    outcomes.length === 0
+      ? null
+      : h(
+          "ol",
+          { "aria-label": "Report import outcomes" },
+          ...outcomes.map((entry) =>
+            h(
+              "li",
+              { key: entry.id },
+              h("strong", null, entry.fileName),
+              entry.state === "pending"
+                ? h("p", { role: "status" }, "Uploading…")
+                : entry.state === "rejected"
+                  ? h("p", { role: "alert" }, h("strong", null, "Rejected. "), entry.reason)
+                  : importOutcomeView(entry.outcome),
+            ),
+          ),
+        ),
+  );
+}
+
+export function ReportBrowserView({
+  section = "all",
+  filters,
+  reports,
+  triageItems,
+  onReprocess,
+  onReviewEvidence,
+  reviewingEvidenceReportId = null,
+  onAuthenticityOverride,
+  authenticityOverrideResults = {},
+  reprocessingReportId = null,
+  reprocessResults = {},
+}) {
+  return h(
+    Fragment,
+    null,
+    section === "triage"
+      ? null
+      : h(
+          "section",
+          { "aria-labelledby": "report-browser-heading" },
+          h("h2", { id: "report-browser-heading" }, "Report browser"),
+          h(
+            "form",
+            { role: "search", "aria-label": "Filter reports" },
+            h("h3", null, "Filter reports"),
+            filterInput("Policy domain", "policyDomain", filters.policyDomain),
+            filterInput("Reporter", "reporter", filters.reporter),
+            h(
+              "label",
+              null,
+              "Report type ",
+              h(
+                "select",
+                { name: "reportType", defaultValue: filters.reportType ?? "" },
+                h("option", { value: "" }, "All report types"),
+                h("option", { value: "dmarc-aggregate" }, "DMARC aggregate"),
+                h("option", { value: "dmarc-failure" }, "DMARC failure"),
+                h("option", { value: "tlsrpt" }, "SMTP TLS"),
+                h("option", { value: "unknown" }, "Unknown"),
+              ),
+            ),
+            filterInput(
+              "Period starts on or after",
+              "periodStart",
+              filters.periodStart === undefined ? "" : formatEpoch(filters.periodStart),
+            ),
+            filterInput(
+              "Period ends on or before",
+              "periodEnd",
+              filters.periodEnd === undefined ? "" : formatEpoch(filters.periodEnd),
+            ),
+            h("button", { type: "submit" }, "Apply filters"),
+          ),
+          reports.length === 0
+            ? h("p", { role: "status" }, "No reports match these filters.")
+            : reportTable(
+                reports,
+                onReprocess,
+                reprocessingReportId,
+                reprocessResults,
+                onReviewEvidence,
+                reviewingEvidenceReportId,
+                onAuthenticityOverride,
+                authenticityOverrideResults,
+              ),
+        ),
+    section === "reports"
+      ? null
+      : h(
+          "section",
+          { "aria-labelledby": "triage-heading" },
+          h("h2", { id: "triage-heading" }, "Unknown and unparsed payloads"),
+          triageItems.length === 0
+            ? h("p", null, "There are no unresolved payloads waiting for triage.")
+            : h(
+                "ul",
+                { "aria-label": "Payloads needing triage" },
+                ...triageItems.map((item) =>
+                  triageItemView(item, onReprocess, reprocessingReportId, reprocessResults),
+                ),
+              ),
+        ),
+  );
+}
+
+function reportTable(
+  reports,
+  onReprocess,
+  reprocessingReportId,
+  reprocessResults,
+  onReviewEvidence,
+  reviewingEvidenceReportId,
+  onAuthenticityOverride,
+  authenticityOverrideResults,
+) {
+  return h(
+    "div",
+    {
+      style: { overflowX: "auto" },
+      tabIndex: 0,
+      role: "region",
+      "aria-label": "Scrollable report table",
+    },
+    h(
+      "table",
+      null,
+      h("caption", null, "Ingested reports, newest first"),
+      h(
+        "thead",
+        null,
+        h(
+          "tr",
+          null,
+          h("th", { scope: "col" }, "Reporter · type"),
+          h("th", { scope: "col" }, "Period · received"),
+          h("th", { scope: "col" }, "Warnings"),
+          h("th", { scope: "col" }, "Authenticity"),
+          h("th", { scope: "col" }, "Archive"),
+        ),
+      ),
+      h(
+        "tbody",
+        null,
+        ...reports.map((report) =>
+          h(
+            "tr",
+            { key: report.id },
+            h(
+              "th",
+              { scope: "row", id: `report-${report.id}` },
+              report.reporterName ?? "Reporter not supplied",
+              h(
+                "small",
+                { style: { display: "block" } },
+                `${report.policyDomain} · ${report.reportType} · ${formatNumber(report.recordCount)} records`,
+              ),
+            ),
+            h(
+              "td",
+              null,
+              `${formatEpoch(report.periodStart)} to ${formatEpoch(report.periodEnd)}`,
+              h(
+                "small",
+                { style: { display: "block" } },
+                `Received ${formatOperatorTimestamp(report.receivedAt)}`,
+              ),
+            ),
+            h("td", null, warningView(report.warnings)),
+            h(
+              "td",
+              null,
+              authenticityView(
+                report,
+                onAuthenticityOverride,
+                authenticityOverrideResults[report.id],
+              ),
+            ),
+            h(
+              "td",
+              null,
+              report.archive.state === "available" && report.archive.downloadHref !== null
+                ? h(
+                    "a",
+                    {
+                      href: report.archive.downloadHref,
+                      download: true,
+                    },
+                    "Download original archived bytes",
+                  )
+                : h(
+                    "p",
+                    null,
+                    h("strong", null, "Original download unavailable. "),
+                    report.archive.detail,
+                  ),
+              typeof onReprocess === "function" &&
+                typeof report.archive.objectKey === "string" &&
+                report.archive.objectKey.length > 0
+                ? h(
+                    "button",
+                    {
+                      type: "button",
+                      disabled: reprocessingReportId !== null,
+                      onClick: () => onReprocess(report),
+                    },
+                    reprocessingReportId === report.id
+                      ? "Queueing reprocess…"
+                      : "Reprocess archived report",
+                  )
+                : null,
+              typeof onReviewEvidence === "function"
+                ? h(
+                    "button",
+                    {
+                      type: "button",
+                      "aria-controls": "report-evidence-detail",
+                      "aria-expanded": reviewingEvidenceReportId === report.id,
+                      onClick: (event) => onReviewEvidence(report, event.currentTarget),
+                    },
+                    "Review receipt evidence",
+                  )
+                : null,
+              reprocessResultView(reprocessResults[report.id]),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+function authenticityView(report, onAuthenticityOverride, requestResult) {
+  const authenticity = report.authenticity;
+  const reasons = Array.isArray(authenticity.reasons) ? authenticity.reasons : [];
+  return h(
+    Fragment,
+    null,
+    h(
+      "p",
+      null,
+      h("strong", null, `Authenticity confidence: ${authenticity.label}. `),
+      authenticity.detail,
+    ),
+    authenticity.evidenceRecorded === true && authenticity.provenanceAvailable === false
+      ? h(
+          "p",
+          null,
+          h("strong", null, "Trusted receipt provenance unavailable. "),
+          "This confidence assessment could not use a platform-owned authentication observation.",
+        )
+      : null,
+    reasons.length === 0
+      ? null
+      : h(
+          "ol",
+          { "aria-label": "Authenticity assessment reasons" },
+          ...reasons.map((reason, index) =>
+            h(
+              "li",
+              { key: `${reason.code}-${String(index)}` },
+              h("strong", null, `${reason.signal}: `),
+              reason.detail,
+            ),
+          ),
+        ),
+    authenticity.override === null || authenticity.override === undefined
+      ? null
+      : h(
+          "p",
+          null,
+          h("strong", null, `Operator override: ${authenticity.override.decision}. `),
+          authenticity.override.reason,
+          " ",
+          replayStateLabel(authenticity.override.replayState),
+        ),
+    authenticity.effectiveDisposition === null || authenticity.effectiveDisposition === undefined
+      ? null
+      : h("p", null, `Effective analytics disposition: ${authenticity.effectiveDisposition}.`),
+    h(
+      "p",
+      null,
+      "Analytics Engine is append-only: excluding a report prevents future use but cannot subtract rollups that were already written.",
+    ),
+    typeof onAuthenticityOverride !== "function" ||
+      authenticity.evidenceRecorded !== true ||
+      authenticity.excludedFromAnalyticsByDefault === null ||
+      authenticity.excludedFromAnalyticsByDefault === undefined
+      ? null
+      : authenticityOverrideForm(report, onAuthenticityOverride),
+    requestResult === undefined
+      ? null
+      : h(
+          "p",
+          {
+            role: requestResult.state === "failed" ? "alert" : "status",
+            "aria-live": "polite",
+          },
+          requestResult.detail,
+        ),
+  );
+}
+
+function authenticityOverrideForm(report, onAuthenticityOverride) {
+  return h(
+    "form",
+    {
+      "aria-label": `Authenticity override for report ${String(report.id)}`,
+      onSubmit: (event) => {
+        event.preventDefault();
+        const submitter = event.nativeEvent?.submitter;
+        const decision = submitter?.value;
+        if (decision !== "include" && decision !== "exclude") return;
+        const reason = new globalThis.FormData(event.currentTarget).get("reason");
+        if (typeof reason === "string" && reason.trim() !== "") {
+          onAuthenticityOverride(report, decision, reason.trim());
+        }
+      },
+    },
+    h(
+      "label",
+      null,
+      "Operator reason ",
+      h("textarea", { name: "reason", required: true, maxLength: 1000 }),
+    ),
+    h(
+      "button",
+      { type: "submit", name: "decision", value: "include" },
+      "Include in future analytics",
+    ),
+    h(
+      "button",
+      { type: "submit", name: "decision", value: "exclude" },
+      "Exclude from future analytics",
+    ),
+    authenticityHasOverride(report.authenticity)
+      ? h(
+          "button",
+          {
+            type: "button",
+            onClick: () => onAuthenticityOverride(report, "clear", ""),
+          },
+          "Clear override",
+        )
+      : null,
+  );
+}
+
+function authenticityHasOverride(authenticity) {
+  return authenticity.override !== null && authenticity.override !== undefined;
+}
+
+function replayStateLabel(state) {
+  switch (state) {
+    case "pending":
+      return "Replay pending.";
+    case "completed":
+      return "Replay completed.";
+    case "failed":
+      return "Replay failed.";
+    default:
+      return "No replay required.";
+  }
+}
+
+function triageKindLabel(kind) {
+  const labels = {
+    unknown: "Unknown format",
+    malformed: "Malformed payload",
+    "processing-failure": "Processing failure",
+    unmonitored: "Unmonitored domain",
+    unsupported: "Unsupported report",
+    "archive-missing": "Archive missing",
+    "rollup-overflow": "Rollup overflow",
+    "rollup-failed": "Rollup failed",
+    "dead-letter": "Dead letter",
+  };
+  return labels[kind] ?? "Other triage item";
+}
+
+function triageItemView(item, onReprocess, reprocessingReportId, reprocessResults) {
+  const resultKey = `triage-${item.id}`;
+  return h(
+    "li",
+    { key: item.id, "aria-labelledby": `triage-item-${item.id}` },
+    h(
+      "strong",
+      { id: `triage-item-${item.id}` },
+      `${triageKindLabel(item.kind)} · `,
+      h("code", null, item.errorCode),
+      ` · ${formatOperatorTimestamp(item.receivedAt)}`,
+    ),
+    h("p", null, item.errorDetail),
+    h("p", null, `Reprocessing: ${item.reprocessStatus}`),
+    typeof onReprocess === "function" &&
+      typeof item.objectKey === "string" &&
+      item.objectKey.length > 0
+      ? h(
+          "button",
+          {
+            type: "button",
+            disabled: reprocessingReportId !== null,
+            onClick: () =>
+              onReprocess({
+                id: resultKey,
+                archive: { objectKey: item.objectKey },
+              }),
+          },
+          reprocessingReportId === resultKey ? "Queueing reprocess…" : "Reprocess retained payload",
+        )
+      : null,
+    reprocessResultView(reprocessResults[resultKey]),
+  );
+}
+
+function reprocessResultView(result) {
+  if (result === undefined) return null;
+  return result.state === "complete"
+    ? importOutcomeView(result.outcome)
+    : h("p", { role: "alert" }, h("strong", null, "Reprocess request rejected. "), result.reason);
+}
+
+function importOutcomeView(outcome) {
+  return h(
+    Fragment,
+    null,
+    outcome.queued
+      ? h(
+          "p",
+          { role: "status" },
+          h("strong", null, "Queued for parsing. "),
+          "The parser will process the archived bytes asynchronously.",
+        )
+      : h(
+          "p",
+          { role: "alert" },
+          h("strong", null, "Stored, but not queued. "),
+          outcome.rejectedReason,
+        ),
+    h(
+      "dl",
+      null,
+      outcomeField("Source", outcome.source),
+      outcomeField("Archive object", outcome.objectKey),
+      outcomeField("Detected report type", outcome.detectedFormat),
+      outcomeField("Raw size", `${formatNumber(outcome.rawSize)} bytes`),
+      outcomeField("SHA-256", outcome.sha256),
+    ),
+  );
+}
+
+function outcomeField(label, value) {
+  return h("div", null, h("dt", null, label), h("dd", null, value));
+}
+
+export function FailureReportsView({ reports }) {
+  return h(
+    "section",
+    { "aria-labelledby": "failure-reports-heading" },
+    h("h2", { id: "failure-reports-heading" }, "DMARC failure reports"),
+    reports.length === 0
+      ? h(
+          "div",
+          { role: "status" },
+          h("h3", null, "No failure reports received"),
+          h(
+            "p",
+            null,
+            "Most major providers do not send DMARC failure reports, even when the domain publishes a failure-reporting address. An empty list is normal and does not mean aggregate reporting is broken.",
+          ),
+        )
+      : h(
+          "ol",
+          null,
+          ...reports.map((report) =>
+            h(
+              "li",
+              { key: report.id },
+              h(
+                "article",
+                { "aria-labelledby": `failure-report-${report.id}` },
+                h(
+                  "h3",
+                  { id: `failure-report-${report.id}` },
+                  report.authFailure.length === 0
+                    ? report.title
+                    : `${report.title} · ${report.authFailure.join(", ")}`,
+                ),
+                h("p", null, `Received ${formatOperatorTimestamp(report.receivedAt)}`),
+                h(
+                  "dl",
+                  null,
+                  minimizedField("Original mail from", report.originalMailFrom),
+                  minimizedField("Original recipient", report.originalRecipient),
+                  minimizedField("Message body", report.messageBody),
+                  minimizedField("Subject", report.subject),
+                  minimizedField("Unnamed headers", report.unnamedHeaders),
+                ),
+                correlationView(report.aggregateCorrelation),
+              ),
+            ),
+          ),
+        ),
+  );
+}
+
+function warningView(warnings) {
+  if (warnings.state === "unavailable") {
+    return h("p", null, h("strong", null, "Parse warning history unavailable. "), warnings.detail);
+  }
+  if (warnings.state === "none") {
+    return h("p", null, "No parse warnings were recorded for this report.");
+  }
+  return h(
+    Fragment,
+    null,
+    h("h4", null, "Parse warnings"),
+    h(
+      "ul",
+      null,
+      ...warnings.items.map((warning) =>
+        h(
+          "li",
+          { key: `${warning.code}:${warning.path ?? ""}` },
+          h("strong", null, `${warning.code}: `),
+          warning.message,
+          warning.path === null ? null : ` (${warning.path})`,
+        ),
+      ),
+    ),
+  );
+}
+
+function minimizedField(label, field) {
+  let value = "Not present";
+  if (field.state === "retained") value = field.value;
+  if (field.state === "redacted") {
+    value =
+      field.retainedValue === null
+        ? `Redacted — ${field.reason}`
+        : `Redacted — retained domain ${field.retainedValue}. ${field.reason}`;
+  }
+  return h("div", null, h("dt", null, label), h("dd", null, value));
+}
+
+function correlationView(correlation) {
+  if (correlation.state === "matched") {
+    return h(
+      "p",
+      null,
+      `Matched aggregate report ${correlation.reportId} for ${correlation.sourceIp}, representing ${formatNumber(correlation.messageCount)} messages.`,
+    );
+  }
+  return h(
+    "p",
+    null,
+    correlation.state === "not-found"
+      ? `No aggregate correlation found. ${correlation.detail}`
+      : `Aggregate correlation unavailable. ${correlation.detail}`,
+  );
+}
+
+function resultList(results, format, emptyText) {
+  return results.length === 0
+    ? h("p", null, emptyText)
+    : h(
+        "ul",
+        null,
+        ...results.map((result, index) =>
+          h("li", { key: `${index}:${format(result)}` }, format(result)),
+        ),
+      );
+}
+
+function inclusionOriginDisclosure(origins, idPrefix) {
+  if (!isInclusionOriginCounts(origins)) return null;
+  return h(
+    "section",
+    {
+      "aria-labelledby": `${idPrefix}-heading`,
+      "data-report-inclusion-origins": "",
+    },
+    h("h3", { id: `${idPrefix}-heading` }, "Report inclusion origin"),
+    h(
+      "p",
+      null,
+      "Message totals are split by how the report entered analytics. Operator-included reports were admitted after operator review; that does not make the receipt authentic. Unassessed reports have no recorded receipt disposition.",
+    ),
+    h(
+      "dl",
+      { "aria-label": "Report inclusion origin message totals" },
+      inclusionOriginField("Authentically included", origins.authenticallyIncluded),
+      inclusionOriginField("Operator included", origins.operatorIncluded),
+      inclusionOriginField("Unassessed", origins.unassessed),
+    ),
+  );
+}
+
+function sourceVolumeInclusionOrigins(projection) {
+  const populations = [
+    ...projection.rows.map((row) => row.authenticityOrigins),
+    projection.longTail?.authenticityOrigins,
+  ].filter(isInclusionOriginCounts);
+  if (populations.length === 0) return undefined;
+  return populations.reduce(
+    (totals, origins) => ({
+      authenticallyIncluded: totals.authenticallyIncluded + origins.authenticallyIncluded,
+      operatorIncluded: totals.operatorIncluded + origins.operatorIncluded,
+      unassessed: totals.unassessed + origins.unassessed,
+    }),
+    { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 },
+  );
+}
+
+function inclusionOriginField(label, count) {
+  return h(
+    "div",
+    { key: label },
+    h("dt", null, label),
+    h("dd", null, `${formatNumber(count)} messages`),
+  );
+}
+
+function inclusionOriginCell(origins) {
+  if (!isInclusionOriginCounts(origins)) return "Unavailable";
+  return `${inclusionOriginLabel("authentically-included")}: ${formatNumber(origins.authenticallyIncluded)}; ${inclusionOriginLabel("operator-included")}: ${formatNumber(origins.operatorIncluded)}; ${inclusionOriginLabel("unassessed")}: ${formatNumber(origins.unassessed)}`;
+}
+
+function inclusionOriginLabel(value) {
+  if (value === "authentically-included") return "Authentically included";
+  if (value === "operator-included") return "Operator included";
+  if (value === "unassessed") return "Unassessed";
+  return "Unavailable";
+}
+
+function isInclusionOriginCounts(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Number.isSafeInteger(value.authenticallyIncluded) &&
+    value.authenticallyIncluded >= 0 &&
+    Number.isSafeInteger(value.operatorIncluded) &&
+    value.operatorIncluded >= 0 &&
+    Number.isSafeInteger(value.unassessed) &&
+    value.unassessed >= 0
+  );
+}
+
+function filterInput(label, name, value) {
+  return h("label", null, `${label} `, h("input", { name, defaultValue: value ?? "" }));
+}
+
+function formatNumber(value) {
+  return new Intl.NumberFormat("en").format(value);
+}
+
+function alignmentResult(compliant) {
+  if (compliant === null) return "Excluded · unknown";
+  return compliant ? "Pass" : "Fail";
+}
+
+function formatPercentage(value) {
+  return value === null ? "Not available" : `${value.toFixed(1)}%`;
+}
+
+function formatEpoch(value) {
+  return new Date(value * 1_000).toISOString().slice(0, 10);
+}

@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Complete repository gate
+    runs-on: arc-arm64
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: just setup
+      - name: Install RFC schema validator
+        run: sudo apt-get update && sudo apt-get install --yes libxml2-utils
+      - run: just check
+      - name: Validate staging D1 migrations
+        run: just migrate-check
+        env:
+          D1_DATABASE_ID: 00000000-0000-4000-8000-000000000001
+          KV_NAMESPACE_ID: "00000000000000000000000000000001"
+      - name: Preflight all staging Worker bundles
+        run: just deploy-dry-run
+        env:
+          D1_DATABASE_ID: 00000000-0000-4000-8000-000000000001
+          KV_NAMESPACE_ID: "00000000000000000000000000000001"
+      - name: Generate and verify exact-lockfile release evidence
+        run: |
+          just release-evidence "$RUNNER_TEMP/release-dependency-evidence.json"
+          just release-evidence-check "$RUNNER_TEMP/release-dependency-evidence.json"
+      - name: Preserve dated release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dependency-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/release-dependency-evidence.json
+          if-no-files-found: error
+          retention-days: 30
+
+  actionlint:
+    permissions:
+      contents: read
+    uses: rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0
+    with:
+      runs-on: arc-arm64
+      harden: false
+
+  # The organisation-enforced security configuration disables the five other
+  # shared sensors for this private repository: zizmor, dependency-review,
+  # scorecard, codeql, and docker-security. They are intentionally not called.
+  ci-success:
+    name: ci-success
+    runs-on: arc-arm64
+    if: always()
+    needs: [gate, actionlint]
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+      - name: Require every applicable check to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module <<'JS'
+          const results = JSON.parse(process.env.RESULTS);
+          const applicable = ["gate", "actionlint"];
+          const inapplicable = [
+            "zizmor",
+            "dependency-review",
+            "scorecard",
+            "codeql",
+            "docker-security",
+          ];
+
+          for (const name of inapplicable) {
+            console.log(`${name}: inapplicable under the enforced organisation policy; skipped, not passed`);
+          }
+
+          for (const name of applicable) {
+            const job = results[name];
+            if (!job) {
+              console.error(`${name}: absent`);
+              process.exitCode = 1;
+            } else if (job.result !== "success") {
+              console.error(`${name}: ${job.result}`);
+              process.exitCode = 1;
+            }
+          }
+          JS

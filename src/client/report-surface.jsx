@@ -1,0 +1,478 @@
+import { useCallback, useRef, useState } from "react";
+
+import { defaultFetch } from "../shared/fetcher.ts";
+import { DomainScopeSelector, ownedPolicyDomain } from "./assessment-surface.jsx";
+import ReportsPage from "./reports.jsx";
+import { ForwardedMailExplanation, sourceEntityForIp } from "./source-surface.jsx";
+import {
+  isDomainList,
+  parameter,
+  SurfaceError,
+  SurfaceState,
+  useSurface,
+} from "./surface-shared.jsx";
+
+export function ReportSurfaceGuidance() {
+  return (
+    <details className="max-w-2xl text-sm text-ink-soft" id="reports-guidance">
+      <summary
+        id="reports-guidance-summary"
+        aria-controls="reports-guidance-content"
+        className="w-fit cursor-pointer font-semibold text-ink underline decoration-dotted underline-offset-4 hover:text-ink-soft focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+      >
+        How to use report evidence
+      </summary>
+      <div
+        id="reports-guidance-content"
+        data-v2-guidance="reports"
+        className="mt-2 border-l-[3px] border-strong bg-surface px-4 py-3 [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+      >
+        <p>
+          Reports show what receiving systems observed for the selected domain. Use ingested reports
+          to inspect individual evidence, then use alignment and volume to find sending sources that
+          need attention. Import report files only when they belong to the selected domain.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+export function reportFilters(search, policyDomain) {
+  const parameters = new globalThis.URLSearchParams(search);
+  const reporter = singleOptional(parameters, "reporter");
+  const reportType = singleOptional(parameters, "reportType");
+  const periodStart = dateEpoch(singleOptional(parameters, "periodStart"));
+  const periodEndValue = singleOptional(parameters, "periodEnd");
+  const periodEnd = periodEndValue === null ? undefined : dateEpoch(periodEndValue, 86_399);
+  return {
+    policyDomain,
+    ...(reporter === null ? {} : { reporter }),
+    ...(reportType === null ? {} : { reportType }),
+    ...(periodStart === undefined ? {} : { periodStart }),
+    ...(periodEnd === undefined ? {} : { periodEnd }),
+  };
+}
+
+export function reportSurfacePath(filters) {
+  const parameters = new globalThis.URLSearchParams({ policyDomain: filters.policyDomain });
+  for (const key of ["reporter", "reportType", "periodStart", "periodEnd"]) {
+    const value = filters[key];
+    if (value !== undefined && value !== null) parameters.set(key, String(value));
+  }
+  return `/api/v1/report-surface?${parameters.toString()}`;
+}
+
+export function reportCollectionPath(policyDomain) {
+  const parameters = new globalThis.URLSearchParams({ policyDomain, limit: "100" });
+  return `/api/v1/reports?${parameters.toString()}`;
+}
+
+function singleOptional(parameters, name) {
+  const values = parameters.getAll(name);
+  if (values.length !== 1) return null;
+  const value = values[0]?.trim();
+  return value ? value : null;
+}
+
+function dateEpoch(value, offsetSeconds = 0) {
+  if (value === null || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return undefined;
+  const milliseconds = globalThis.Date.parse(`${value}T00:00:00.000Z`);
+  return globalThis.Number.isFinite(milliseconds)
+    ? Math.floor(milliseconds / 1_000) + offsetSeconds
+    : undefined;
+}
+
+export function ReportSurfacePage({ search = "", onDomainScope = undefined }) {
+  const policyDomain = parameter(search, "policyDomain");
+  const domains = useSurface("/api/v1/domains");
+  const scopedPolicyDomain = ownedPolicyDomain(policyDomain, domains);
+  const filters = reportFilters(search, scopedPolicyDomain);
+  const path = scopedPolicyDomain === null ? null : reportSurfacePath(filters);
+  const state = useSurface(path);
+  const reportIndex = useSurface(
+    scopedPolicyDomain === null ? null : reportCollectionPath(scopedPolicyDomain),
+  );
+  const sourceEntities = useSurface(scopedPolicyDomain === null ? null : "/api/v1/source-entities");
+  const [importOutcomes, setImportOutcomes] = useState([]);
+  const [importBusy, setImportBusy] = useState(false);
+  const importBusyRef = useRef(false);
+  const importSequence = useRef(0);
+  const [reprocessingReportId, setReprocessingReportId] = useState(null);
+  const reprocessingReportIdRef = useRef(null);
+  const [reprocessResults, setReprocessResults] = useState({});
+  const importFiles = useCallback(
+    async (selectedFiles) => {
+      if (scopedPolicyDomain === null || importBusyRef.current) return;
+      const files = [...selectedFiles];
+      if (files.length === 0) return;
+      const entries = files.map((file) => ({
+        id: `report-import-${String((importSequence.current += 1))}`,
+        policyDomain: scopedPolicyDomain,
+        fileName: file.name,
+        file,
+        state: "pending",
+      }));
+      setImportOutcomes((current) => [...entries, ...current]);
+      importBusyRef.current = true;
+      setImportBusy(true);
+      try {
+        for (const entry of entries) {
+          const contentType = contentTypeForReportFile(entry.file);
+          if (contentType === null) {
+            replaceImportOutcome(setImportOutcomes, entry.id, {
+              id: entry.id,
+              fileName: entry.fileName,
+              state: "rejected",
+              reason: "Choose a supported report file type.",
+            });
+            continue;
+          }
+          try {
+            const outcome = await importReportFile(
+              scopedPolicyDomain,
+              entry.file,
+              defaultFetch,
+              contentType,
+            );
+            replaceImportOutcome(setImportOutcomes, entry.id, {
+              id: entry.id,
+              fileName: entry.fileName,
+              state: "complete",
+              outcome,
+            });
+          } catch (error) {
+            replaceImportOutcome(setImportOutcomes, entry.id, {
+              id: entry.id,
+              fileName: entry.fileName,
+              state: "rejected",
+              reason:
+                error instanceof Error ? error.message : "The report file could not be submitted.",
+            });
+          }
+        }
+      } finally {
+        importBusyRef.current = false;
+        setImportBusy(false);
+      }
+    },
+    [scopedPolicyDomain],
+  );
+  const reprocessReport = useCallback(async (report) => {
+    if (
+      reprocessingReportIdRef.current !== null ||
+      !Number.isSafeInteger(report.id) ||
+      report.id < 1
+    ) {
+      return;
+    }
+    reprocessingReportIdRef.current = report.id;
+    setReprocessingReportId(report.id);
+    try {
+      const outcome = await reprocessArchivedReport(report.id);
+      setReprocessResults((current) => ({
+        ...current,
+        [report.id]: { state: "complete", outcome },
+      }));
+    } catch (error) {
+      setReprocessResults((current) => ({
+        ...current,
+        [report.id]: {
+          state: "rejected",
+          reason:
+            error instanceof Error
+              ? error.message
+              : "The archived report could not be queued for reprocessing.",
+        },
+      }));
+    } finally {
+      reprocessingReportIdRef.current = null;
+      setReprocessingReportId(null);
+    }
+  }, []);
+  if (domains.status !== "ready" || !isDomainList(domains.data?.domains)) {
+    return (
+      <DomainScopeSelector
+        onDomainScope={onDomainScope}
+        surface="Reports"
+        path="/reports"
+        policyDomain={policyDomain}
+        state={domains}
+      />
+    );
+  }
+  if (scopedPolicyDomain === null) {
+    return (
+      <>
+        <DomainScopeSelector
+          onDomainScope={onDomainScope}
+          surface="Reports"
+          path="/reports"
+          policyDomain={policyDomain}
+          state={domains}
+        />
+        {policyDomain === null ? null : (
+          <SurfaceError detail="The selected policy domain is not available to this authenticated tenant." />
+        )}
+      </>
+    );
+  }
+  if (state.status !== "ready") {
+    return (
+      <>
+        <DomainScopeSelector
+          onDomainScope={onDomainScope}
+          surface="Reports"
+          path="/reports"
+          policyDomain={scopedPolicyDomain}
+          state={domains}
+        />
+        <SurfaceState state={state} />
+      </>
+    );
+  }
+  return (
+    <>
+      <DomainScopeSelector
+        onDomainScope={onDomainScope}
+        surface="Reports"
+        path="/reports"
+        policyDomain={scopedPolicyDomain}
+        state={domains}
+      />
+      <ReportSurfaceGuidance />
+      <ForwardedMailReportTriage
+        alignment={state.data.alignment}
+        entities={sourceEntities.status === "ready" ? sourceEntities.data.entities : []}
+        entityEvidenceAvailable={sourceEntities.status === "ready"}
+      />
+      <ReportsPage
+        policyDomain={scopedPolicyDomain}
+        filters={filters}
+        reports={state.data.reports}
+        failureReports={state.data.failureReports}
+        failureReportPrivacy={state.data.failureReportPrivacy}
+        triageItems={state.data.triageItems}
+        sourceVolume={state.data.sourceVolume}
+        alignment={state.data.alignment}
+        importOutcomes={importOutcomes.filter((entry) => entry.policyDomain === scopedPolicyDomain)}
+        importBusy={importBusy}
+        onImportFiles={importFiles}
+        onReprocess={reprocessReport}
+        reprocessingReportId={reprocessingReportId}
+        reprocessResults={reprocessResults}
+        reportIndex={reportIndex}
+        evidenceAvailability={
+          state.data.alignment?.evidenceAvailability ??
+          state.data.sourceVolume?.evidenceAvailability ??
+          "available"
+        }
+      />
+    </>
+  );
+}
+
+export function ForwardedMailReportTriage({ alignment, entities, entityEvidenceAvailable = true }) {
+  const items = forwardedMailTriageItems(alignment?.details ?? [], entities);
+  if (items.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="forwarded-mail-triage-heading"
+      className="grid min-w-0 gap-5 text-sm text-ink-soft"
+      data-forwarded-mail-triage=""
+    >
+      <div className="grid min-w-0 gap-1">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Authentication failure triage
+        </p>
+        <h2 className="text-md font-semibold text-ink" id="forwarded-mail-triage-heading">
+          Forwarding, broken signatures and spoofing
+        </h2>
+        <p>
+          These source-specific explanations use count-weighted alignment evidence. They do not
+          infer intent from one failed message.
+        </p>
+      </div>
+      <div className="mt-5 grid min-w-0 gap-5">
+        {items.map((item, index) => (
+          <article key={item.sourceIp} data-forwarded-mail-source={item.sourceIp}>
+            <p>
+              Source:{" "}
+              <a
+                className="break-all font-mono font-medium text-ink underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                href={`/sources/${encodeURIComponent(item.sourceIp)}`}
+              >
+                {item.sourceIp}
+              </a>
+            </p>
+            <ForwardedMailExplanation
+              forwarding={item.forwarding}
+              entity={item.entity}
+              entityEvidenceAvailable={entityEvidenceAvailable}
+              idPrefix={`report-forwarded-mail-${String(index)}`}
+            />
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function forwardedMailTriageItems(details, entities) {
+  const bySource = new Map();
+  for (const detail of details) {
+    if (detail.bucket !== "dkim-only" && detail.bucket !== "neither") continue;
+    const count = Number.isSafeInteger(detail.count) && detail.count > 0 ? detail.count : 0;
+    if (count === 0 || typeof detail.sourceIp !== "string" || detail.sourceIp === "") continue;
+    const current = bySource.get(detail.sourceIp) ?? {
+      sourceIp: detail.sourceIp,
+      forwardedMessages: 0,
+      unauthorisedMessages: 0,
+    };
+    if (detail.bucket === "dkim-only") current.forwardedMessages += count;
+    else current.unauthorisedMessages += count;
+    bySource.set(detail.sourceIp, current);
+  }
+  return [...bySource.values()]
+    .map((item) => ({
+      sourceIp: item.sourceIp,
+      forwarding: forwardingFromAlignment(item.forwardedMessages, item.unauthorisedMessages),
+      entity: sourceEntityForIp(entities, item.sourceIp),
+    }))
+    .sort(
+      (left, right) =>
+        right.forwarding.evaluatedFailureMessages - left.forwarding.evaluatedFailureMessages ||
+        left.sourceIp.localeCompare(right.sourceIp),
+    );
+}
+
+function forwardingFromAlignment(forwardedMessages, unauthorisedMessages) {
+  const evaluatedFailureMessages = forwardedMessages + unauthorisedMessages;
+  const forwardedShare =
+    evaluatedFailureMessages === 0 ? 0 : forwardedMessages / evaluatedFailureMessages;
+  const unauthorisedShare =
+    evaluatedFailureMessages === 0 ? 0 : unauthorisedMessages / evaluatedFailureMessages;
+  const label =
+    forwardedShare >= 0.6
+      ? "likely-forwarded"
+      : unauthorisedShare >= 0.6
+        ? "likely-unauthorised"
+        : "inconclusive";
+  return {
+    label,
+    confidence: label === "inconclusive" ? "low" : "medium",
+    signals: [
+      `${Number(evaluatedFailureMessages).toLocaleString("en-GB")} messages with failed alignment were retained for this source in the selected domain view.`,
+      "Aggregate reports do not include message headers, so this classification is evidence-led rather than proof of intent.",
+    ],
+    likelyForwardedMessages: forwardedMessages,
+    likelyUnauthorisedMessages: unauthorisedMessages,
+    evaluatedFailureMessages,
+    periodsObserved: 0,
+  };
+}
+
+const reportMediaTypes = new Set([
+  "message/rfc822",
+  "application/gzip",
+  "application/zip",
+  "application/xml",
+  "text/xml",
+  "application/json",
+]);
+
+const reportExtensionMediaTypes = new Map([
+  ["eml", "message/rfc822"],
+  ["gz", "application/gzip"],
+  ["gzip", "application/gzip"],
+  ["zip", "application/zip"],
+  ["xml", "application/xml"],
+  ["json", "application/json"],
+]);
+
+export function contentTypeForReportFile(file) {
+  const declared = file.type.trim().toLowerCase();
+  if (reportMediaTypes.has(declared)) return declared;
+  const separator = file.name.lastIndexOf(".");
+  if (separator < 0) return null;
+  return reportExtensionMediaTypes.get(file.name.slice(separator + 1).toLowerCase()) ?? null;
+}
+
+export async function importReportFile(
+  policyDomain,
+  file,
+  request = defaultFetch,
+  contentType = contentTypeForReportFile(file),
+) {
+  if (contentType === null) {
+    throw new Error("Choose a supported report file type.");
+  }
+  const parameters = new globalThis.URLSearchParams({ policyDomain });
+  const response = await request(`/api/v1/reports/import?${parameters}`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": contentType,
+    },
+    body: file,
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
+  }
+  const outcome = body.data?.import;
+  if (!isImportOutcome(outcome)) {
+    throw new Error("The import response was invalid.");
+  }
+  return outcome;
+}
+
+export async function reprocessArchivedReport(reportId, request = defaultFetch) {
+  const response = await request("/api/v1/reports/reprocess", {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ reportId }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok") {
+    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
+  }
+  const outcome = body.data?.import;
+  if (!isImportOutcome(outcome) || outcome.source !== "archive-reprocess") {
+    throw new Error("The reprocess response was invalid.");
+  }
+  return outcome;
+}
+
+function replaceImportOutcome(setOutcomes, id, replacement) {
+  setOutcomes((current) =>
+    current.map((entry) =>
+      entry.id === id ? { ...entry, ...replacement, file: undefined } : entry,
+    ),
+  );
+}
+
+function isImportOutcome(value) {
+  if (value === null || typeof value !== "object") return false;
+  const keys = Object.keys(value).sort();
+  if (keys.join(",") !== "detectedFormat,objectKey,queued,rawSize,rejectedReason,sha256,source") {
+    return false;
+  }
+  const reportTypes = new Set(["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]);
+  return (
+    (value.source === "operator-upload" || value.source === "archive-reprocess") &&
+    typeof value.objectKey === "string" &&
+    value.objectKey.length > 0 &&
+    reportTypes.has(value.detectedFormat) &&
+    Number.isSafeInteger(value.rawSize) &&
+    value.rawSize >= 0 &&
+    typeof value.sha256 === "string" &&
+    /^[0-9a-f]{64}$/u.test(value.sha256) &&
+    typeof value.queued === "boolean" &&
+    (value.queued
+      ? value.rejectedReason === null
+      : typeof value.rejectedReason === "string" && value.rejectedReason.length > 0)
+  );
+}

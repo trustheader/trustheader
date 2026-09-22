@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  createNoReportAlert,
+  DLQ_SPIKE_ALERT,
+  DURABLE_INBOX_CAPACITY_SHED_ALERT,
+  DURABLE_INBOX_CAPACITY_SHED_EVENT,
+  GRAFANA_DATASOURCE_REFS,
+  INGEST_ALERT_DEFINITIONS,
+  INGEST_DIAGNOSTICS_DASHBOARD,
+  INGEST_METRICS,
+  LOKI_STREAM_SELECTORS,
+  NO_REPORT_ALERT_TEMPLATE,
+  OBSERVABILITY_STACK,
+  opaqueSubjectKey,
+  PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
+  PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+  REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
+  REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
+  TEMPO_WORKER_QUERIES,
+  TERMINAL_DLQ_FAILURE_ALERT,
+  UNKNOWN_SPIKE_ALERT,
+  WORKER_SCRIPT_NAMES,
+} from "../../src/observability";
+
+const TEST_SUBJECT_KEY_SECRET = "fictional-test-only-subject-key-secret";
+
+describe("m7kni diagnostics dashboard source", () => {
+  it("targets m7kni and references every emitted metric name", () => {
+    expect(INGEST_DIAGNOSTICS_DASHBOARD.stack).toBe(OBSERVABILITY_STACK);
+    expect(INGEST_DIAGNOSTICS_DASHBOARD.stack).toBe("m7kni");
+    expect(INGEST_DIAGNOSTICS_DASHBOARD.folderUid).toBeNull();
+    expect(GRAFANA_DATASOURCE_REFS).toEqual({
+      logs: "grafanacloud-logs",
+      traces: "grafanacloud-traces",
+    });
+    const dashboardText = JSON.stringify(INGEST_DIAGNOSTICS_DASHBOARD);
+    expect(LOKI_STREAM_SELECTORS).toEqual({
+      ingest: '{service_name="dmarc-reporties-ingest"}',
+      processor: '{service_name="dmarc-reporties-processor"}',
+      app: '{service_name="dmarc-reporties-app"}',
+      public: '{service_name="dmarc-reporties-public"}',
+    });
+    expect(TEMPO_WORKER_QUERIES).toEqual({
+      ingest: '{ resource.service.name = "dmarc-reporties-ingest" }',
+      processor: '{ resource.service.name = "dmarc-reporties-processor" }',
+      app: '{ resource.service.name = "dmarc-reporties-app" }',
+      public: '{ resource.service.name = "dmarc-reporties-public" }',
+    });
+    expect(dashboardText).not.toContain('{service_name="dmarc-reporties"}');
+    expect(dashboardText).not.toContain("count_over_time({}");
+    for (const definition of Object.values(INGEST_METRICS)) {
+      expect(dashboardText).toContain(definition.name);
+    }
+    expect(dashboardText).toContain("ingest.correlation_id");
+    const tracePanel = INGEST_DIAGNOSTICS_DASHBOARD.panels.find(
+      (panel) => panel.datasource === "traces",
+    );
+    expect(tracePanel?.query).toContain(
+      `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)}`,
+    );
+    expect(tracePanel?.query).toContain(
+      `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}`,
+    );
+    expect(tracePanel?.description).toBe(
+      "TraceQL lookup for the same opaque correlation ID across email receipt, queue publish and queue-consumer spans.",
+    );
+    expect(dashboardText).toContain("reporter_key");
+    expect(dashboardText).toContain("domain_key");
+  });
+});
+
+describe("m7kni ingest alerts", () => {
+  it("covers no-report, unknown and dead-letter conditions with real metric names", () => {
+    expect(INGEST_ALERT_DEFINITIONS).toEqual([
+      NO_REPORT_ALERT_TEMPLATE,
+      UNKNOWN_SPIKE_ALERT,
+      DLQ_SPIKE_ALERT,
+      TERMINAL_DLQ_FAILURE_ALERT,
+      DURABLE_INBOX_CAPACITY_SHED_ALERT,
+      REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
+      PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
+    ]);
+    const alertText = JSON.stringify(INGEST_ALERT_DEFINITIONS);
+    expect(alertText).toContain(INGEST_METRICS.received.name);
+    expect(alertText).toContain(INGEST_METRICS.unknown.name);
+    expect(alertText).toContain(INGEST_METRICS.failed.name);
+    expect(alertText).toContain("${domain_key}");
+    expect(alertText).toContain("${established_interval}");
+    expect(TERMINAL_DLQ_FAILURE_ALERT.queries[0]?.query).toContain(
+      'event="dead-letter-recording-terminal-failure"',
+    );
+    expect(TERMINAL_DLQ_FAILURE_ALERT.condition).toEqual({
+      refId: "failures",
+      operator: "gt",
+      threshold: 0,
+      unit: "count",
+    });
+    expect(DURABLE_INBOX_CAPACITY_SHED_ALERT.queries[0]?.query).toContain(
+      `event=${JSON.stringify(DURABLE_INBOX_CAPACITY_SHED_EVENT)}`,
+    );
+    expect(DURABLE_INBOX_CAPACITY_SHED_ALERT.condition).toEqual({
+      refId: "shed",
+      operator: "gt",
+      threshold: 0,
+      unit: "count",
+    });
+    for (const [definition, event] of [
+      [REPORT_DETAIL_RETENTION_BACKLOG_ALERT, REPORT_DETAIL_RETENTION_BACKLOG_EVENT],
+      [PRE_RESOLUTION_RETENTION_BACKLOG_ALERT, PRE_RESOLUTION_RETENTION_BACKLOG_EVENT],
+    ] as const) {
+      expect(definition.queries[0]?.query).toContain(`event=${JSON.stringify(event)}`);
+      expect(definition.for).toBe("15m");
+      expect(definition.condition).toEqual({
+        refId: "backlog",
+        operator: "gt",
+        threshold: 0,
+        unit: "count",
+      });
+      expect(definition.annotations.runbook).toContain("oldestEligibleAt");
+    }
+  });
+
+  it("renders a per-domain no-report rule only from an opaque key", async () => {
+    const domainKey = await opaqueSubjectKey(
+      "domain",
+      "domain.example.invalid",
+      TEST_SUBJECT_KEY_SECRET,
+    );
+    const alert = createNoReportAlert({
+      domainKey,
+      intervalSeconds: 3 * 86_400,
+    });
+    expect(alert.uid).toBe(`dmarc-ingest-no-report-${domainKey}`);
+    expect(alert.requiresRuntimeDomainKey).toBe(false);
+    expect(JSON.stringify(alert)).toContain(domainKey);
+    expect(JSON.stringify(alert)).not.toContain("domain.example.invalid");
+    expect(alert.queries[0]?.query).toContain("[3d]");
+    expect(() =>
+      createNoReportAlert({
+        domainKey: "domain.example.invalid",
+        intervalSeconds: 3 * 86_400,
+      }),
+    ).toThrow("opaque domain key");
+  });
+});

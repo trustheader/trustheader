@@ -1,0 +1,197 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { DiagnosticsView, loadDiagnostics } from "../../src/client/diagnostics.jsx";
+
+const diagnostics = {
+  authorizationBootstrapOpen: true,
+  window: {
+    days: 30,
+    from: "2026-07-21T00:00:00.000Z",
+    to: "2026-08-20T00:00:00.000Z",
+  },
+  totals: {
+    tenantAttributedReceivedPayloads: 8,
+    payloadsWithAcceptedReportChildren: 5,
+    payloadAcceptanceRate: 62.5,
+    activeUnresolvedPayloads: { currentWindow: 3, previousWindow: 4 },
+    acceptedReportChildren: 7,
+    resolvedClassificationRecords: 2,
+  },
+  activeUnresolvedByProvenance: {
+    "campaign-operator": 1,
+    "structurally-invalid-non-report": 1,
+    "standards-shaped-parser-routing-gap": 0,
+    unavailable: 1,
+  },
+  lifecycleAnnotations: {
+    deduplicatedPayloads: 1,
+    deadLetteredPayloads: 0,
+    externalDependencyFailurePayloads: 1,
+  },
+  retainedPayloadClasses: {
+    standardsShapedNoStoredChild: 44,
+    acceptedChildLifecycleHistory: 37,
+    explicitHardeningRejections: 3,
+    attachmentFreeOrNonReport: 6,
+    opaqueRetryOrUnavailable: 2,
+  },
+  pipelineAlertHistory: [
+    {
+      eventId: 77,
+      eventType: "unknown-payload-volume-spike",
+      severity: "critical",
+      detail: "Unknown payload volume exceeded its configured threshold.",
+      createdAt: "2026-08-18T12:00:00.000Z",
+      deliveryState: "delivered",
+    },
+  ],
+  throughput: {
+    byReporter: [],
+    byDomain: [
+      {
+        key: "domain-v1:fictional",
+        label: "example.invalid",
+        state: "expected-empty",
+        received: null,
+        parsed: 0,
+        deduped: 0,
+        failed: 0,
+        unknown: 0,
+        detail: "DNS verification is pending, so no reports are expected yet.",
+      },
+    ],
+  },
+  unavailable: {},
+};
+
+describe("diagnostics client surface", () => {
+  it("loads nullable pipeline counters from the diagnostics envelope", async () => {
+    const request = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: "ok", data: { diagnostics } }),
+    });
+
+    await expect(loadDiagnostics(request)).resolves.toEqual(diagnostics);
+  });
+
+  it("rejects incomplete telemetry instead of filling it with sample values", async () => {
+    const request = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: "ok",
+        data: { diagnostics: { ...diagnostics, totals: { received: 4 } } },
+      }),
+    });
+
+    await expect(loadDiagnostics(request)).rejects.toThrow("The diagnostics response was invalid.");
+  });
+
+  it("keeps measured zero, unknown and expected absence distinct", () => {
+    const markup = renderToStaticMarkup(createElement(DiagnosticsView, { diagnostics }));
+
+    expect(markup).toContain("Received items matched to monitored domains (30d)");
+    expect(markup).toContain("Authorization bootstrap warning");
+    expect(markup).toContain("Payloads with accepted report children");
+    expect(markup).toContain(">0<");
+    expect(markup).toContain("Unavailable");
+    expect(markup).toContain("Recent pipeline alert deliveries");
+    expect(markup).toContain("Unknown Payload Volume Spike");
+    expect(markup).toContain("Delivered");
+    expect(markup).toContain("This is delivery history, not an active or resolved alert state.");
+    expect(markup).not.toContain("No pipeline alerts are active");
+    expect(markup).toContain("example.invalid");
+    expect(markup).toContain("Expected absence");
+    expect(markup).toContain("no reports are expected yet");
+    expect(markup).toContain("What the pipeline totals mean");
+    expect(markup).toContain("counted once even when several lifecycle rows exist");
+    expect(markup).toContain("Campaign or operator");
+    expect(markup).toContain("Structurally invalid or non-report");
+    expect(markup).toContain("Standards-shaped parser or routing gap");
+    expect(markup).toContain("Standards-shaped, no stored child");
+    expect(markup).toContain("Accepted-child lifecycle history");
+    expect(markup).toContain("Explicit hardening rejection");
+    expect(markup).toContain("Attachment-free or non-report");
+    expect(markup).toContain("Opaque retry or unavailable");
+    expect(markup).toContain("Origin and authentication provenance are unavailable");
+    expect(markup).toContain("Distinct payload identities are deduplicated by digest");
+    expect(markup).toContain("These annotations can overlap. They do not form a grand total.");
+    expect(markup).toContain("What each throughput state means");
+    expect(markup).toContain("never treated as a healthy result");
+    expect(markup).toContain('data-point-of-use-explanation="pipeline-totals"');
+    expect(markup).toContain('data-point-of-use-explanation="pipeline-throughput-states"');
+    expect(markup).toContain('aria-labelledby="pipeline-throughput-heading"');
+    expect(markup).toContain('data-v2-list="diagnostics"');
+    expect(markup).toContain(
+      'aria-label="Scrollable recent ingest-pipeline alert deliveries table"',
+    );
+    expect(markup).toContain('role="region"');
+    expect(markup).not.toContain("stat-card");
+    expect(markup).not.toContain("98.6%");
+  });
+
+  it("keeps a measured zero active unresolved total as a measured count", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DiagnosticsView, {
+        diagnostics: {
+          ...diagnostics,
+          totals: {
+            ...diagnostics.totals,
+            activeUnresolvedPayloads: { currentWindow: 0, previousWindow: 0 },
+          },
+        },
+      }),
+    );
+
+    expect(markup).toMatch(/Active unresolved payloads[\s\S]{0,200}?>0</u);
+    expect(markup).not.toContain("stat-card-neutral");
+  });
+
+  it("does not fabricate an unresolved trend when either window is unavailable", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DiagnosticsView, {
+        diagnostics: {
+          ...diagnostics,
+          totals: {
+            ...diagnostics.totals,
+            activeUnresolvedPayloads: {
+              currentWindow: null,
+              previousWindow: 4,
+            },
+          },
+        },
+      }),
+    );
+
+    expect(markup).toContain("Comparison with the previous receipt window is unavailable");
+    expect(markup).not.toContain("Down from 4");
+  });
+
+  it("renders the stored severity in recent delivery history", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DiagnosticsView, {
+        diagnostics: {
+          ...diagnostics,
+          pipelineAlertHistory: [
+            {
+              eventId: 78,
+              eventType: "pipeline-quiet",
+              severity: "critical",
+              detail: "No reports were observed in the bounded window.",
+              createdAt: "2026-08-20T00:00:00.000Z",
+              deliveryState: "delivered",
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(markup).toContain('data-v2-status-word="diagnostics"');
+    expect(markup).toContain("● FAIL");
+    expect(markup).toContain("Critical");
+    expect(markup).toContain("Pipeline Quiet");
+  });
+});
