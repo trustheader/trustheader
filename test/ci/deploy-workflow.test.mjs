@@ -57,6 +57,18 @@ describe("production deployment workflow", () => {
     );
   });
 
+  it("bootstraps a renamed staging Worker without mutating its routes or triggers", () => {
+    const bootstrapWrite = workflow.indexOf('"$RUNNER_TEMP/wrangler.staging-bootstrap.json"');
+    const ordinaryUpload = workflow.indexOf("- name: Upload all ordinary Worker versions");
+
+    expect(bootstrapWrite).toBeGreaterThan(-1);
+    expect(bootstrapWrite).toBeLessThan(ordinaryUpload);
+    expect(workflow).toContain("del(.value.routes, .value.triggers)");
+    expect(workflow).toContain(
+      'wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.staging-bootstrap.json" --env "$worker_env"',
+    );
+  });
+
   it("does not retain the completed isolation-proof orchestration", () => {
     expect(workflow).not.toContain("verify-environment-isolation.mjs");
     expect(workflow).not.toContain("ISOLATION_PROOF_MARKER");

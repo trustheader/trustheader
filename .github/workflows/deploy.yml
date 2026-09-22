@@ -55,6 +55,9 @@ jobs:
             '.env |= with_entries(.value.vars = ((.value.vars // {}) + {OTLP_DEPLOYMENT_RUN_ID: $run_id}))' \
             "$RUNNER_TEMP/wrangler.resolved.json" > "$RUNNER_TEMP/wrangler.with-run-id.json"
           mv "$RUNNER_TEMP/wrangler.with-run-id.json" "$RUNNER_TEMP/wrangler.resolved.json"
+          jq '.env |= with_entries(del(.value.routes, .value.triggers))' \
+            "$RUNNER_TEMP/wrangler.resolved.json" > "$RUNNER_TEMP/wrangler.staging-bootstrap.json"
+          chmod 600 "$RUNNER_TEMP/wrangler.staging-bootstrap.json"
           archive_bucket="$(jq -er \
             '[.env.processor.r2_buckets[] | select(.binding == "ARCHIVE")] | if length == 1 then .[0].bucket_name else error("expected one processor ARCHIVE binding") end' \
             "$RUNNER_TEMP/wrangler.resolved.json")"
@@ -133,11 +136,11 @@ jobs:
                     "$upload_output" != *"You cannot upload a new version of a Worker that does not yet exist."* ]]; then
                 exit "$upload_exit"
               fi
-              # Cloudflare requires a one-time non-versioned deployment to
-              # fully apply a new Durable Object class migration. Restrict
-              # this path to the API's exact migration error, then return to
-              # the tagged version flow used by routine releases.
-              npx wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
+              # Cloudflare requires a one-time non-versioned deployment for a
+              # missing Worker or a new Durable Object class migration. Keep
+              # routes and triggers out of this bootstrap; later steps apply
+              # those mutations explicitly under their narrower authority.
+              npx wrangler deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.staging-bootstrap.json" --env "$worker_env"
               upload_output="$(npx wrangler versions upload --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$TESTED_SHA")"
             fi
             printf '%s\n' "$upload_output"

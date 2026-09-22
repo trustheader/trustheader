@@ -24,16 +24,17 @@ describe("production deployment configuration policy", () => {
     ).toEqual([]);
   });
 
-  it.each(["wrangler.migrate.resolved.json", "wrangler.dry-run.resolved.json"])(
-    "accepts an isolated CI scratch configuration %s",
-    (fileName) => {
-      expect(
-        validateProductionDeployCommand(
-          `npx wrangler deploy --dry-run --cwd /tmp --config "$RUNNER_TEMP/${fileName}" --env app`,
-        ),
-      ).toEqual([]);
-    },
-  );
+  it.each([
+    "wrangler.migrate.resolved.json",
+    "wrangler.dry-run.resolved.json",
+    "wrangler.staging-bootstrap.json",
+  ])("accepts an isolated CI scratch configuration %s", (fileName) => {
+    expect(
+      validateProductionDeployCommand(
+        `npx wrangler deploy --dry-run --cwd /tmp --config "$RUNNER_TEMP/${fileName}" --env app`,
+      ),
+    ).toEqual([]);
+  });
 
   it("accepts the CI trigger deployment with its generated absolute configuration", () => {
     expect(
