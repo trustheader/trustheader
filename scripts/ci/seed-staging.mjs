@@ -182,14 +182,29 @@ export async function defaultRun(args, options = {}) {
   });
 }
 
-function rowsFromWrangler(output) {
+function wranglerBatches(output, fileOutput = false) {
   try {
-    const parsed = JSON.parse(output);
-    const batches = Array.isArray(parsed) ? parsed : [parsed];
-    return batches.flatMap((batch) => batch.results ?? batch.result?.results ?? []);
+    if (!fileOutput) {
+      const parsed = JSON.parse(output);
+      return Array.isArray(parsed) ? parsed : [parsed];
+    }
+    for (const match of output.matchAll(/(?:^|\n)([\[{])/gu)) {
+      const start = match.index + match[0].length - 1;
+      try {
+        const parsed = JSON.parse(output.slice(start));
+        return Array.isArray(parsed) ? parsed : [parsed];
+      } catch {
+        // Wrangler may print progress before its JSON payload.
+      }
+    }
+    throw new Error("missing JSON");
   } catch {
     throw new Error("seed D1 count readback is malformed");
   }
+}
+
+function rowsFromWrangler(output) {
+  return wranglerBatches(output).flatMap((batch) => batch.results ?? batch.result?.results ?? []);
 }
 
 async function query(options, run, sql) {
@@ -408,35 +423,70 @@ export async function seedStaging(options, dependencies = {}) {
     throw new Error("seed refused: local access assertion is missing");
   await preflight(options, run);
   const before = await counts(options, run);
-  const directRows = rowsFromWrangler(
+  const fileBatches = wranglerBatches(
     await run(wranglerArgs(options, ["--file", options["--fixture"], "--json"])),
+    true,
   );
+  const directRows = fileBatches.flatMap((batch) => batch.results ?? batch.result?.results ?? []);
   const expectedMarkers = [
     ...fixture.matchAll(/^SELECT '[a-z_]+' AS seed_class, changes\(\) AS direct_changes;$/gmu),
   ].length;
-  if (expectedMarkers !== 42 || directRows.length !== expectedMarkers)
-    throw new Error("seed direct-change readback is incomplete");
-  const directByClass = new Map(classes.map((table) => [table, 0]));
-  for (const row of directRows) {
-    const changeCount = Number(row.direct_changes);
-    if (!directByClass.has(row.seed_class) || !Number.isSafeInteger(changeCount) || changeCount < 0)
-      throw new Error("seed direct-change readback is malformed");
-    directByClass.set(row.seed_class, directByClass.get(row.seed_class) + changeCount);
+  if (expectedMarkers !== 42) throw new Error("seed direct-change readback is incomplete");
+  let directByClass;
+  let totalWritten;
+  if (directRows.length === expectedMarkers) {
+    directByClass = new Map(classes.map((table) => [table, 0]));
+    for (const row of directRows) {
+      const changeCount = Number(row.direct_changes);
+      if (
+        !directByClass.has(row.seed_class) ||
+        !Number.isSafeInteger(changeCount) ||
+        changeCount < 0
+      )
+        throw new Error("seed direct-change readback is malformed");
+      directByClass.set(row.seed_class, directByClass.get(row.seed_class) + changeCount);
+    }
+    totalWritten = [...directByClass.values()].reduce((sum, count) => sum + count, 0);
+  } else {
+    const batch = fileBatches.length === 1 ? fileBatches[0] : undefined;
+    const summary = directRows.length === 1 ? directRows[0] : undefined;
+    totalWritten = Number(summary?.["Rows written"]);
+    if (
+      !Number.isSafeInteger(totalWritten) ||
+      totalWritten < 0 ||
+      totalWritten !== Number(batch?.meta?.rows_written) ||
+      !Number.isSafeInteger(Number(summary?.["Total queries executed"]))
+    )
+      throw new Error("seed D1 file summary is malformed");
   }
   const after = await counts(options, run);
   const result = {};
+  let totalCreated = 0;
   for (const table of classes) {
     const created = after.get(table) - before.get(table);
     if (!Number.isSafeInteger(created) || created < 0)
       throw new Error(`seed ${table} count readback decreased`);
-    const updated = directByClass.get(table) - created;
-    if (!Number.isSafeInteger(updated) || updated < 0)
-      throw new Error(`seed ${table} direct-change readback is inconsistent`);
-    result[table] = { before: before.get(table), after: after.get(table), created, updated };
+    totalCreated += created;
+    if (directByClass) {
+      const updated = directByClass.get(table) - created;
+      if (!Number.isSafeInteger(updated) || updated < 0)
+        throw new Error(`seed ${table} direct-change readback is inconsistent`);
+      result[table] = { before: before.get(table), after: after.get(table), created, updated };
+    } else {
+      result[table] = { before: before.get(table), after: after.get(table), created };
+    }
   }
+  const totalUpdated = totalWritten - totalCreated;
+  if (!Number.isSafeInteger(totalUpdated) || totalUpdated < 0)
+    throw new Error("seed D1 file summary is inconsistent");
   const domainCreated = await ensureDomain(base, environment, fetcher);
   const exportCreated = await ensureExport(base, environment, fetcher);
-  return { classes: result, domainCreated, exportCreated };
+  return {
+    classes: result,
+    totals: { created: totalCreated, updated: totalUpdated },
+    domainCreated,
+    exportCreated,
+  };
 }
 
 async function main() {

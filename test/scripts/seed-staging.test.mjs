@@ -285,6 +285,40 @@ describe("staging corpus seed", () => {
     }
   });
 
+  it("reads Wrangler's remote --file progress and aggregate write summary", async () => {
+    const db = database();
+    try {
+      const runner = sqliteRunner(db);
+      let fileRuns = 0;
+      const run = async (args) => {
+        const output = await runner.run(args);
+        if (!args.includes("--file")) return output;
+        const directRows = JSON.parse(output).flatMap((batch) => batch.results ?? []);
+        const writes = directRows.reduce((sum, row) => sum + (row.direct_changes ?? 0), 0);
+        const summary = {
+          results: [{ "Total queries executed": directRows.length, "Rows written": writes }],
+          meta: { rows_written: writes },
+        };
+        return `├ Checking [upload] progress\n│ Uploading complete.\n${JSON.stringify(
+          fileRuns++ === 0 ? [summary] : summary,
+        )}`;
+      };
+      const deps = {
+        readFile: readFile(staging),
+        run,
+        fetch: productFetch().fetch,
+        environment,
+      };
+      const first = await seedStaging(options, deps);
+      expect(first.classes.report.created).toBeGreaterThan(0);
+      const second = await seedStaging(options, deps);
+      expect(Object.values(second.classes).every((item) => item.created === 0)).toBe(true);
+      expect(second.totals.updated).toBeGreaterThan(0);
+    } finally {
+      db.close();
+    }
+  });
+
   it("adds the corpus beside a legacy domain without changing its tenant or rows", async () => {
     const db = database();
     try {
