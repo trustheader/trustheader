@@ -8,7 +8,7 @@
   },
   "environments": {
     "staging": {
-      "resourcePrefix": "sta-trustheader",
+      "resourcePrefix": "dmarc-reporties",
       "configurationSource": "tracked-legacy",
       "promotion": "main"
     },
