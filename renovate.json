@@ -6,7 +6,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "fileMatch": ["/^justfile$/"],
+      "managerFilePatterns": ["/^justfile$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+(?:[A-Za-z0-9_]+) := \\\"(?<currentValue>[^\\\"]+)\\\""
       ]
@@ -26,6 +26,13 @@
       ],
       "groupName": "non-major dependency updates",
       "groupSlug": "non-major-dependency-updates"
+    },
+    {
+      "description": "Cloudflare toolchain updates never automerge: the wave root merges them serially and holds them during a staging recreate window",
+      "matchPackageNames": ["wrangler", "@cloudflare/**"],
+      "groupName": "cloudflare toolchain",
+      "groupSlug": "cloudflare-toolchain",
+      "automerge": false
     }
   ]
 }
