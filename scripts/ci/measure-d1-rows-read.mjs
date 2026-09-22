@@ -91,6 +91,12 @@ export function privateEmptyScope() {
   return { tenantId, domain: `${tenantId}-empty` };
 }
 
+export function diagnosticsScopeSql({ previousFrom, to }) {
+  return `SELECT tenant_id FROM ingest_receipt_event
+    WHERE received_at >= ${literal(previousFrom)} AND received_at < ${literal(to)}
+    GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1`;
+}
+
 function main() {
   const options = parseArguments(process.argv.slice(2));
   const now = new Date();
@@ -105,10 +111,7 @@ function main() {
   const staging = options.env === "staging";
   const snapshotScopeResult = execute(SNAPSHOT_SCOPE_SQL);
   const selectorPassScopeResult = execute(SELECTOR_PASS_SCOPE_SQL);
-  const diagnosticsScopeResult = execute(`
-    SELECT tenant_id FROM ingest_receipt_event
-    GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
-  `);
+  const diagnosticsScopeResult = execute(diagnosticsScopeSql({ previousFrom, to }));
   const exportScopeResult = execute(`
     SELECT tenant_id FROM assessment_finding
     GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
@@ -150,7 +153,8 @@ function main() {
     diagnosticsScope,
     "diagnostics",
     ({ tenantId }) => `SELECT COUNT(*) AS n FROM ingest_receipt_event
-      WHERE tenant_id=${literal(tenantId)}`,
+      WHERE tenant_id=${literal(tenantId)}
+        AND received_at >= ${literal(previousFrom)} AND received_at < ${literal(to)}`,
   );
   const exported = requireScope(
     exportScope,

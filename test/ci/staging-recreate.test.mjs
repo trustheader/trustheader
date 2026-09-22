@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  diagnosticsScopeSql,
   firstRemoteResult,
   measuredCount,
   measuredScope,
@@ -57,6 +58,17 @@ describe("staging recreate empty-database gates", () => {
 });
 
 describe("staging recreate rows-read gates", () => {
+  it("selects the diagnostics population from the measured window only", () => {
+    expect(
+      diagnosticsScopeSql({
+        previousFrom: "2026-07-24T00:00:00.000Z",
+        to: "2026-09-22T00:00:00.000Z",
+      }),
+    ).toContain(
+      "received_at >= '2026-07-24T00:00:00.000Z' AND received_at < '2026-09-22T00:00:00.000Z'",
+    );
+  });
+
   it("unwraps exactly one Wrangler D1 result before measuring metadata", () => {
     expect(firstRemoteResult([measuredEmpty], "scope query")).toBe(measuredEmpty);
     expect(() => firstRemoteResult([], "scope query")).toThrow("exactly one D1 result");
