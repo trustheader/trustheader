@@ -21,6 +21,45 @@ const d1DatabaseIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const kvNamespaceIdPattern =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+const TRACKED_RESOURCE_PREFIX = "sta-trustheader";
+const TRACKED_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
+  ingestTelemetryServiceName: "dmarc-reporties-ingest",
+  processorTelemetryServiceName: "dmarc-reporties-processor",
+  analyticsDataset: "dmarc-reporties",
+});
+const PRODUCTION_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
+  ingestTelemetryServiceName: "prd-trustheader-ingest",
+  processorTelemetryServiceName: "prd-trustheader-processor",
+  analyticsDataset: "prd-trustheader",
+});
+const STAGING_STORE_OVERLAYS = Object.freeze([
+  Object.freeze({
+    worker: "ingest",
+    binding: "OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE",
+    secretName: "OUT_OF_SCOPE_MAIL_FORWARD_TO",
+    required: Object.freeze(["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]),
+  }),
+  Object.freeze({
+    worker: "app",
+    binding: "ACCESS_ADMIN_IDENTITIES_STORE",
+    secretName: "ACCESS_ADMIN_IDENTITIES",
+    required: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
+  }),
+  Object.freeze({
+    worker: "mcp",
+    binding: "MCP_AUTH_TOKEN_STORE",
+    secretName: "MCP_AUTH_TOKEN",
+    required: Object.freeze(["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]),
+  }),
+]);
+const STAGING_REQUIRED_SECRET_ROLES = Object.freeze({
+  ingest: Object.freeze(["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]),
+  processor: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
+  app: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
+  report_auth_dns: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
+  mcp: Object.freeze(["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]),
+  public: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
+});
 
 function fail(message) {
   throw new Error(message);
@@ -105,6 +144,111 @@ function requiredObject(value, label) {
 function requiredString(value, label) {
   if (typeof value !== "string" || value.trim() === "") fail(`${label} is required`);
   return value.trim();
+}
+
+function requiredWorker(config, workerName) {
+  return requiredObject(
+    requiredObject(config.env, "tracked configuration environments")[workerName],
+    `tracked ${workerName} Worker`,
+  );
+}
+
+function arraysEqual(left, right) {
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    left.every((value, index) => value === right[index])
+  );
+}
+
+function assertTrackedCompatibilityAssignments(config) {
+  const ingest = requiredWorker(config, "ingest");
+  const processor = requiredWorker(config, "processor");
+  const app = requiredWorker(config, "app");
+  const processorDataset = processor.analytics_engine_datasets?.find(
+    (dataset) => dataset?.binding === "ANALYTICS",
+  );
+  const appDataset = app.analytics_engine_datasets?.find(
+    (dataset) => dataset?.binding === "ANALYTICS",
+  );
+  if (
+    ingest.vars?.TELEMETRY_SERVICE_NAME !==
+      TRACKED_COMPATIBILITY_ASSIGNMENTS.ingestTelemetryServiceName ||
+    processor.vars?.TELEMETRY_SERVICE_NAME !==
+      TRACKED_COMPATIBILITY_ASSIGNMENTS.processorTelemetryServiceName ||
+    processorDataset?.dataset !== TRACKED_COMPATIBILITY_ASSIGNMENTS.analyticsDataset ||
+    appDataset?.dataset !== TRACKED_COMPATIBILITY_ASSIGNMENTS.analyticsDataset
+  ) {
+    fail("tracked compatibility assignments changed unexpectedly");
+  }
+}
+
+function applyProductionCompatibilityAssignments(config) {
+  const ingest = requiredWorker(config, "ingest");
+  const processor = requiredWorker(config, "processor");
+  const app = requiredWorker(config, "app");
+  const processorDataset = processor.analytics_engine_datasets?.find(
+    (dataset) => dataset?.binding === "ANALYTICS",
+  );
+  const appDataset = app.analytics_engine_datasets?.find(
+    (dataset) => dataset?.binding === "ANALYTICS",
+  );
+  if (!processorDataset || !appDataset) fail("tracked configuration is missing Analytics bindings");
+  if (!ingest.vars || typeof ingest.vars !== "object") fail("ingest Worker is missing vars");
+  if (!processor.vars || typeof processor.vars !== "object")
+    fail("processor Worker is missing vars");
+  ingest.vars.TELEMETRY_SERVICE_NAME =
+    PRODUCTION_COMPATIBILITY_ASSIGNMENTS.ingestTelemetryServiceName;
+  processor.vars.TELEMETRY_SERVICE_NAME =
+    PRODUCTION_COMPATIBILITY_ASSIGNMENTS.processorTelemetryServiceName;
+  processorDataset.dataset = PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset;
+  appDataset.dataset = PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset;
+}
+
+function applyStagingStoreOverlay(config) {
+  const plans = [];
+  for (const [workerName, required] of Object.entries(STAGING_REQUIRED_SECRET_ROLES)) {
+    const worker = requiredWorker(config, workerName);
+    const secrets = worker.secrets_store_secrets;
+    const workerSecrets = requiredObject(worker.secrets, `staging ${workerName}.secrets`);
+    if (!Array.isArray(secrets)) fail(`staging ${workerName}.secrets_store_secrets is required`);
+    if (!arraysEqual(workerSecrets.required, required)) {
+      fail(`staging ${workerName}.secrets.required does not match the frozen tracked list`);
+    }
+    if (secrets.some((secret) => secret?.binding === undefined)) {
+      fail(`staging ${workerName}.secrets_store_secrets contains an invalid binding`);
+    }
+    const source = secrets.filter(
+      (secret) => secret?.binding === "OTLP_EXPORT_AUTHORIZATION_STORE",
+    );
+    if (
+      source.length !== 1 ||
+      typeof source[0].store_id !== "string" ||
+      source[0].store_id.trim() === ""
+    ) {
+      fail(`staging ${workerName} must have one OTLP_EXPORT_AUTHORIZATION_STORE source`);
+    }
+    plans.push({ workerName, worker, secrets, storeId: source[0].store_id });
+  }
+  for (const overlay of STAGING_STORE_OVERLAYS) {
+    const plan = plans.find(({ workerName }) => workerName === overlay.worker);
+    if (!plan) fail(`staging overlay worker ${overlay.worker} is not in the required roles`);
+    if (plan.secrets.some((secret) => secret?.binding === overlay.binding)) {
+      fail(`staging ${overlay.worker} already declares ${overlay.binding}`);
+    }
+  }
+  for (const plan of plans) {
+    const overlay = STAGING_STORE_OVERLAYS.find(({ worker }) => worker === plan.workerName);
+    if (overlay) {
+      plan.secrets.push({
+        binding: overlay.binding,
+        store_id: plan.storeId,
+        secret_name: overlay.secretName,
+      });
+    }
+    plan.worker.secrets = { ...plan.worker.secrets, required: [] };
+  }
 }
 
 async function loadEnvironmentDefinition(deploymentEnvironment) {
@@ -328,6 +472,7 @@ async function main() {
 
   const deployment = await loadEnvironmentDefinition(options.deployment_environment);
   const config = parseJsonc(inputPath, await readFile(inputPath, "utf8"));
+  assertTrackedCompatibilityAssignments(config);
   const protectedConfig =
     deployment.configurationSource === "protected-environment"
       ? protectedEnvironmentValues()
@@ -338,9 +483,12 @@ async function main() {
     repositoryRoot,
   );
   if (protectedConfig !== undefined) {
-    prefixResourceNames(config, "dmarc-reporties", deployment.resourcePrefix);
+    prefixResourceNames(config, TRACKED_RESOURCE_PREFIX, deployment.resourcePrefix);
+    applyProductionCompatibilityAssignments(config);
     resolveProtectedValues(config, protectedConfig);
   } else {
+    prefixResourceNames(config, TRACKED_RESOURCE_PREFIX, deployment.resourcePrefix);
+    applyStagingStoreOverlay(config);
     validateStagingSecretNames(config);
   }
   await mkdir(path.dirname(outputPath), { recursive: true });

@@ -1,20 +1,13 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "../..");
-const options = parseArguments(process.argv.slice(2));
-const now = new Date();
-const toDay = utcDayAfter(now);
-const fromDay = shiftUtcDays(toDay, -30);
-const previousFromDay = shiftUtcDays(fromDay, -30);
-const to = midnightIso(toDay);
-const from = midnightIso(fromDay);
-const previousFrom = midnightIso(previousFromDay);
 
-const snapshotScope = selectOne(`
+const SNAPSHOT_SCOPE_SQL = `
   SELECT snapshot.tenant_id, snapshot.domain
   FROM domain_dns_snapshot AS snapshot
   WHERE EXISTS (
@@ -28,8 +21,8 @@ const snapshotScope = selectOne(`
   GROUP BY snapshot.tenant_id, snapshot.domain
   ORDER BY COUNT(*) DESC
   LIMIT 1
-`);
-const selectorPassScope = selectOne(`
+`;
+const SELECTOR_PASS_SCOPE_SQL = `
   SELECT report.tenant_id, report.policy_domain
   FROM report
   INNER JOIN dmarc_row AS row
@@ -40,56 +33,221 @@ const selectorPassScope = selectOne(`
   GROUP BY report.tenant_id, report.policy_domain
   ORDER BY COUNT(*) DESC
   LIMIT 1
-`);
-const diagnosticsScope = selectOne(`
-  SELECT tenant_id FROM ingest_receipt_event
-  GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
-`);
-const exportScope = selectOne(`
-  SELECT tenant_id FROM assessment_finding
-  GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
-`);
+`;
 
-const assessmentSource = source("src/features/assessments/repository.ts");
-const diagnosticsSource = source("src/features/diagnostics/repository.ts");
-const diagnosticsTotals = diagnosticsTotalsMeasurement(diagnosticsSource);
-const exportSource = source("src/features/exports/source.ts");
-const exportTenant = requiredText(exportScope.tenant_id, "export tenant");
-const operations = [
-  measure(
-    "app.assessment.selector-pass-rate",
-    "assessment.selector-pass-rate",
-    bind(constantSql(assessmentSource, "selectorPassRateSql"), [
-      requiredText(selectorPassScope.tenant_id, "selector-pass tenant"),
-      requiredText(selectorPassScope.policy_domain, "selector-pass domain"),
-      0,
-      Math.floor(now.valueOf() / 1_000),
-    ]),
-  ),
-  measure(
-    "app.assessment.selector-snapshot-history",
-    "assessment.selector-snapshot-history",
-    bind(constantSql(assessmentSource, "selectorSnapshotHistorySql"), [
-      requiredText(snapshotScope.tenant_id, "snapshot tenant"),
-      requiredText(snapshotScope.domain, "snapshot domain"),
-    ]),
-  ),
-  measure(
-    "app.diagnostics.totals-30d",
-    "diagnostics.totals",
-    bind(diagnosticsTotals.sql, [
-      requiredText(diagnosticsScope.tenant_id, "diagnostics tenant"),
-      ...diagnosticsTotals.values({ previousFrom, from, to, previousFromDay, fromDay, toDay }),
-    ]),
-  ),
-  measure(
-    "scheduled-export.latest-findings",
-    "exports.latest-findings",
-    bind(loadFindingsSql(exportSource), [exportTenant, to, exportTenant, 5_001]),
-  ),
-];
+export function measuredScope(result, label) {
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.results) ||
+    !Number.isSafeInteger(result.meta?.rows_read) ||
+    result.meta.rows_read < 0
+  ) {
+    throw new Error(`${label} did not return measured metadata.`);
+  }
+  if (result.results.length > 1) throw new Error(`${label} returned multiple rows.`);
+  return result.results[0] ?? null;
+}
 
-writeFileSync(options.output, `${JSON.stringify({ schemaVersion: 1, operations })}\n`);
+export function measuredCount(result, label) {
+  measuredScope(result, label);
+  if (result.results.length !== 1 || !Number.isSafeInteger(result.results[0]?.n)) {
+    throw new Error(`${label} did not return one integer count.`);
+  }
+  if (result.results[0].n < 0) throw new Error(`${label} returned a negative count.`);
+  return result.results[0].n;
+}
+
+export function firstRemoteResult(results, label) {
+  if (!Array.isArray(results) || results.length !== 1) {
+    throw new Error(`${label} did not return exactly one D1 result.`);
+  }
+  return results[0];
+}
+
+export function operationMeasurement({ operation, name, result, population }) {
+  if (!["populated", "empty"].includes(population)) {
+    throw new Error(`Invalid D1 rows-read population for ${operation}.`);
+  }
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.results) ||
+    !Number.isSafeInteger(result.meta?.rows_read) ||
+    result.meta.rows_read < 0
+  ) {
+    throw new Error(`D1 rows-read measurement failed for ${operation}.`);
+  }
+  if (population === "empty" && result.results.length !== 0) {
+    throw new Error(`D1 rows-read empty scope returned rows for ${operation}.`);
+  }
+  return {
+    operation,
+    population,
+    queries: [{ name, meta: { rows_read: result.meta.rows_read } }],
+  };
+}
+
+export function privateEmptyScope() {
+  const tenantId = `__staging_empty_scope_${randomUUID()}__`;
+  return { tenantId, domain: `${tenantId}-empty` };
+}
+
+function main() {
+  const options = parseArguments(process.argv.slice(2));
+  const now = new Date();
+  const toDay = utcDayAfter(now);
+  const fromDay = shiftUtcDays(toDay, -30);
+  const previousFromDay = shiftUtcDays(fromDay, -30);
+  const to = midnightIso(toDay);
+  const from = midnightIso(fromDay);
+  const previousFrom = midnightIso(previousFromDay);
+  const execute = (sql) =>
+    firstRemoteResult(executeRemote(sql, options), "D1 rows-read scope query");
+  const staging = options.env === "staging";
+  const snapshotScopeResult = execute(SNAPSHOT_SCOPE_SQL);
+  const selectorPassScopeResult = execute(SELECTOR_PASS_SCOPE_SQL);
+  const diagnosticsScopeResult = execute(`
+    SELECT tenant_id FROM ingest_receipt_event
+    GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
+  `);
+  const exportScopeResult = execute(`
+    SELECT tenant_id FROM assessment_finding
+    GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
+  `);
+  const snapshotScope = measuredScope(snapshotScopeResult, "snapshot scope selection");
+  const selectorPassScope = measuredScope(selectorPassScopeResult, "selector-pass scope selection");
+  const diagnosticsScope = measuredScope(diagnosticsScopeResult, "diagnostics scope selection");
+  const exportScope = measuredScope(exportScopeResult, "export scope selection");
+  const empty = staging ? privateEmptyScope() : null;
+  const requireScope = (scope, label, sourceSql) => {
+    if (scope !== null) return { scope, population: "populated" };
+    if (!staging) throw new Error(`${label} has no populated scope; measurement is unproven.`);
+    const count = measuredCount(execute(sourceSql(empty)), `${label} empty-source check`);
+    if (count !== 0) throw new Error(`${label} empty-source check found a populated scope.`);
+    return { scope: empty, population: "empty" };
+  };
+  const snapshot = requireScope(
+    snapshotScope,
+    "snapshot",
+    ({ tenantId, domain }) => `SELECT COUNT(*) AS n FROM domain_dns_snapshot AS snapshot
+      WHERE snapshot.tenant_id=${literal(tenantId)} AND snapshot.domain=${literal(domain)}
+        AND EXISTS (SELECT 1 FROM domain_dns_snapshot_record AS record
+          WHERE record.tenant_id=snapshot.tenant_id AND record.snapshot_id=snapshot.id
+            AND record.record_kind='dkim' AND record.record_type='TXT'
+            AND trim(record.selector_key)<>'')`,
+  );
+  const selectorPass = requireScope(
+    selectorPassScope,
+    "selector-pass",
+    ({ tenantId, domain }) => `SELECT COUNT(*) AS n FROM report
+      INNER JOIN dmarc_row AS row
+        ON row.tenant_id=report.tenant_id AND row.report_id=report."id"
+      INNER JOIN dmarc_auth_dkim AS auth
+        ON auth.tenant_id=row.tenant_id AND auth.dmarc_row_id=row.id
+      WHERE report.tenant_id=${literal(tenantId)} AND report.policy_domain=${literal(domain)}
+        AND auth.selector IS NOT NULL AND trim(auth.selector)<>''`,
+  );
+  const diagnostics = requireScope(
+    diagnosticsScope,
+    "diagnostics",
+    ({ tenantId }) => `SELECT COUNT(*) AS n FROM ingest_receipt_event
+      WHERE tenant_id=${literal(tenantId)}`,
+  );
+  const exported = requireScope(
+    exportScope,
+    "export",
+    ({ tenantId }) => `SELECT COUNT(*) AS n FROM assessment_finding
+      WHERE tenant_id=${literal(tenantId)}`,
+  );
+
+  const assessmentSource = source("src/features/assessments/repository.ts");
+  const diagnosticsSource = source("src/features/diagnostics/repository.ts");
+  const diagnosticsTotals = diagnosticsTotalsMeasurement(diagnosticsSource);
+  const exportSource = source("src/features/exports/source.ts");
+  const operationScope = (value, key) => {
+    const raw =
+      key === "tenantId"
+        ? (value.scope.tenant_id ?? value.scope.tenantId)
+        : key === "domain"
+          ? (value.scope.domain ?? value.scope.policy_domain)
+          : undefined;
+    return requiredText(raw, `${key} scope`);
+  };
+  const operations = [
+    operationMeasurement({
+      operation: "app.assessment.selector-pass-rate",
+      name: "assessment.selector-pass-rate",
+      population: selectorPass.population,
+      result: firstRemoteResult(
+        executeRemote(
+          bind(constantSql(assessmentSource, "selectorPassRateSql"), [
+            operationScope(selectorPass, "tenantId"),
+            operationScope(selectorPass, "domain"),
+            0,
+            Math.floor(now.valueOf() / 1_000),
+          ]),
+          options,
+        ),
+        "assessment.selector-pass-rate",
+      ),
+    }),
+    operationMeasurement({
+      operation: "app.assessment.selector-snapshot-history",
+      name: "assessment.selector-snapshot-history",
+      population: snapshot.population,
+      result: firstRemoteResult(
+        executeRemote(
+          bind(constantSql(assessmentSource, "selectorSnapshotHistorySql"), [
+            operationScope(snapshot, "tenantId"),
+            operationScope(snapshot, "domain"),
+          ]),
+          options,
+        ),
+        "assessment.selector-snapshot-history",
+      ),
+    }),
+    operationMeasurement({
+      operation: "app.diagnostics.totals-30d",
+      name: "diagnostics.totals",
+      population: diagnostics.population,
+      result: firstRemoteResult(
+        executeRemote(
+          bind(diagnosticsTotals.sql, [
+            operationScope(diagnostics, "tenantId"),
+            ...diagnosticsTotals.values({
+              previousFrom,
+              from,
+              to,
+              previousFromDay,
+              fromDay,
+              toDay,
+            }),
+          ]),
+          options,
+        ),
+        "diagnostics.totals",
+      ),
+    }),
+    operationMeasurement({
+      operation: "scheduled-export.latest-findings",
+      name: "exports.latest-findings",
+      population: exported.population,
+      result: firstRemoteResult(
+        executeRemote(
+          bind(loadFindingsSql(exportSource), [
+            operationScope(exported, "tenantId"),
+            to,
+            operationScope(exported, "tenantId"),
+            5_001,
+          ]),
+          options,
+        ),
+        "exports.latest-findings",
+      ),
+    }),
+  ];
+
+  writeFileSync(options.output, `${JSON.stringify({ schemaVersion: 1, operations })}\n`);
+}
 
 function parseArguments(args) {
   const values = {};
@@ -178,23 +336,7 @@ function literal(value) {
   throw new Error("Rows-read harness received an unsupported SQL value.");
 }
 
-function selectOne(sql) {
-  const result = executeRemote(sql)[0];
-  if (result?.success !== true || result.results?.length !== 1) {
-    throw new Error("D1 rows-read scope selection did not return exactly one row.");
-  }
-  return result.results[0];
-}
-
-function measure(operation, name, sql) {
-  const result = executeRemote(sql)[0];
-  if (result?.success !== true || !Number.isSafeInteger(result.meta?.rows_read)) {
-    throw new Error(`D1 rows-read measurement failed for ${operation}.`);
-  }
-  return { operation, queries: [{ name, meta: { rows_read: result.meta.rows_read } }] };
-}
-
-function executeRemote(command) {
+function executeRemote(command, options) {
   const output = execFileSync(
     path.join(root, "node_modules/.bin/wrangler"),
     [
@@ -220,4 +362,14 @@ function executeRemote(command) {
 function requiredText(value, label) {
   if (typeof value !== "string" || value === "") throw new Error(`${label} is missing.`);
   return value;
+}
+
+if (process.argv[1] !== undefined && import.meta.url === new URL(process.argv[1], "file:").href) {
+  try {
+    main();
+  } catch {
+    // Remote SQL failures can echo the private empty-scope literals. Keep CI output count-only.
+    console.error("D1 rows-read measurement failed; no measurement is claimed.");
+    process.exitCode = 1;
+  }
 }

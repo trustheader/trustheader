@@ -395,6 +395,105 @@ describe("deployment configuration resolver", () => {
     );
   });
 
+  it("applies only the frozen staging Store overlay and preserves compatibility fields", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "staging.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+
+    const result = runResolver(input, output);
+    const tracked = ts.parseConfigFileTextToJson(input, readFileSync(input, "utf8")).config;
+    const resolved = JSON.parse(readFileSync(output, "utf8"));
+
+    expect(result.status).toBe(0);
+    expect(resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME).toBe("dmarc-reporties-ingest");
+    expect(resolved.env.processor.vars.TELEMETRY_SERVICE_NAME).toBe("dmarc-reporties-processor");
+    expect(resolved.env.processor.analytics_engine_datasets).toEqual(
+      tracked.env.processor.analytics_engine_datasets,
+    );
+    expect(resolved.env.app.analytics_engine_datasets).toEqual(
+      tracked.env.app.analytics_engine_datasets,
+    );
+    expect(resolved.env.app.services).toEqual(tracked.env.app.services);
+
+    expect(resolved.env.ingest.secrets_store_secrets.at(-1)).toEqual({
+      binding: "OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE",
+      store_id: "00000000000000000000000000000000",
+      secret_name: "OUT_OF_SCOPE_MAIL_FORWARD_TO",
+    });
+    expect(resolved.env.app.secrets_store_secrets.at(-1)).toEqual({
+      binding: "ACCESS_ADMIN_IDENTITIES_STORE",
+      store_id: "00000000000000000000000000000000",
+      secret_name: "ACCESS_ADMIN_IDENTITIES",
+    });
+    expect(resolved.env.mcp.secrets_store_secrets.at(-1)).toEqual({
+      binding: "MCP_AUTH_TOKEN_STORE",
+      store_id: "00000000000000000000000000000000",
+      secret_name: "MCP_AUTH_TOKEN",
+    });
+    for (const workerName of ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"]) {
+      expect(resolved.env[workerName].secrets.required).toEqual([]);
+    }
+    expect(resolved.env.smtp_probe.secrets).toBeUndefined();
+    expect(resolved.env.relay.secrets_store_secrets).toEqual(
+      tracked.env.relay.secrets_store_secrets,
+    );
+  });
+
+  it("rejects a duplicate staging Store overlay binding", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "staging.json");
+    const tracked = ts.parseConfigFileTextToJson(
+      path.join(repositoryRoot, "wrangler.jsonc"),
+      readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8"),
+    ).config;
+    tracked.env.ingest.secrets_store_secrets.push({
+      binding: "OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE",
+      store_id: "00000000000000000000000000000000",
+      secret_name: "OUT_OF_SCOPE_MAIL_FORWARD_TO",
+    });
+    writeFileSync(input, JSON.stringify(tracked));
+
+    const result = runResolver(input, output);
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("already declares OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE");
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it("rejects staging-only Store bindings in the production resolver", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "production.json");
+    const tracked = ts.parseConfigFileTextToJson(
+      path.join(repositoryRoot, "wrangler.jsonc"),
+      readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8"),
+    ).config;
+    tracked.env.ingest.secrets_store_secrets.push({
+      binding: "OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE",
+      store_id: "00000000000000000000000000000000",
+      secret_name: "OUT_OF_SCOPE_MAIL_FORWARD_TO",
+    });
+    writeFileSync(input, JSON.stringify(tracked));
+
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(productionValues) },
+      "production",
+    );
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain(
+      "protected secretStoreIds.ingest.OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE",
+    );
+    expect(existsSync(output)).toBe(false);
+  });
+
   it("requires protected production values and resolves isolated production names without printing them", () => {
     const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
@@ -416,6 +515,25 @@ describe("deployment configuration resolver", () => {
 
     expect(result).toMatchObject({ error: "", output: "", status: 0 });
     expect(resolved.env.app.name).toBe("prd-trustheader-app");
+    expect(resolved.env.processor.analytics_engine_datasets[0].dataset).toBe("prd-trustheader");
+    expect(resolved.env.app.analytics_engine_datasets[0].dataset).toBe("prd-trustheader");
+    expect(resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-ingest");
+    expect(resolved.env.processor.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-processor");
+    for (const workerName of ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"]) {
+      expect(resolved.env[workerName].secrets.required).toEqual(
+        ts.parseConfigFileTextToJson(input, readFileSync(input, "utf8")).config.env[workerName]
+          .secrets.required,
+      );
+    }
+    expect(resolved.env.ingest.secrets_store_secrets).not.toContainEqual(
+      expect.objectContaining({ binding: "OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE" }),
+    );
+    expect(resolved.env.app.secrets_store_secrets).not.toContainEqual(
+      expect.objectContaining({ binding: "ACCESS_ADMIN_IDENTITIES_STORE" }),
+    );
+    expect(resolved.env.mcp.secrets_store_secrets).not.toContainEqual(
+      expect.objectContaining({ binding: "MCP_AUTH_TOKEN_STORE" }),
+    );
     expect(resolved.env.app.routes[0].pattern).toBe(productionValues.hostnames.routes.app[0]);
     expect(resolved.env.app.d1_databases[0].database_id).toBe(
       productionValues.identifiers.d1DatabaseId,

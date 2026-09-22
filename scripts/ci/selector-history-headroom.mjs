@@ -8,6 +8,113 @@ import { pathToFileURL } from "node:url";
 const root = path.resolve(import.meta.dirname, "../..");
 const budget = 80_000;
 const warningFraction = 0.9;
+const REQUIRED_SELECTOR_TABLES = Object.freeze([
+  "domain_dns_snapshot",
+  "domain_dns_snapshot_record",
+]);
+const SELECTOR_PROJECTION_TABLE = "dkim_selector_snapshot_history";
+const SELECTOR_DRIFT_VIEW = "dkim_selector_snapshot_history_drift";
+
+export function inspectSelectorSchema(rows) {
+  if (!Array.isArray(rows)) throw new Error("Selector schema result is malformed.");
+  const tables = new Set();
+  const views = new Set();
+  for (const row of rows) {
+    if (
+      row === null ||
+      typeof row !== "object" ||
+      Array.isArray(row) ||
+      typeof row.name !== "string" ||
+      row.name.trim() === "" ||
+      typeof row.type !== "string" ||
+      !["table", "view"].includes(row.type)
+    ) {
+      throw new Error("Selector schema result is malformed.");
+    }
+    if (row.name.startsWith("sqlite_") || row.name.startsWith("_cf_")) continue;
+    const collection = row.type === "table" ? tables : views;
+    if (collection.has(row.name)) throw new Error("Selector schema result is duplicated.");
+    collection.add(row.name);
+  }
+  if (tables.size === 0) {
+    return {
+      applicationTableCount: 0,
+      projectionPresent: false,
+      driftDetectorPresent: false,
+      tableNames: [],
+      viewNames: [],
+    };
+  }
+  const missing = REQUIRED_SELECTOR_TABLES.filter((name) => !tables.has(name));
+  if (missing.length > 0) {
+    throw new Error(`Selector schema is partially initialized: missing ${missing.join(", ")}.`);
+  }
+  return {
+    applicationTableCount: tables.size,
+    projectionPresent: tables.has(SELECTOR_PROJECTION_TABLE),
+    driftDetectorPresent: views.has(SELECTOR_DRIFT_VIEW),
+    tableNames: [...tables].sort(),
+    viewNames: [...views].sort(),
+  };
+}
+
+export function initializationUnmeasuredResult(measuredAt, schema) {
+  if (
+    !Number.isSafeInteger(schema?.applicationTableCount) ||
+    schema.applicationTableCount !== 0 ||
+    schema.projectionPresent !== false
+  ) {
+    throw new Error("Initialization result requires an empty application schema.");
+  }
+  return {
+    schemaVersion: 1,
+    measuredAt,
+    state: "initialization-unmeasured",
+    applicationTableCount: 0,
+    projectionPresent: false,
+  };
+}
+
+export function emptyPopulationUnmeasuredResult(measuredAt, schema, counts) {
+  if (
+    !Number.isSafeInteger(schema?.applicationTableCount) ||
+    schema.applicationTableCount < 1 ||
+    !Number.isSafeInteger(counts?.snapshot) ||
+    !Number.isSafeInteger(counts?.report) ||
+    counts.snapshot !== 0 ||
+    counts.report !== 0
+  ) {
+    throw new Error("Empty selector population requires two zero source counts.");
+  }
+  return {
+    schemaVersion: 1,
+    measuredAt,
+    state: "empty-population-unmeasured",
+    projectionPresent: schema.projectionPresent,
+    selectorPopulation: { snapshot: 0, report: 0 },
+  };
+}
+
+export function measuredQuery(result, label) {
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.results) ||
+    !Number.isSafeInteger(result.meta?.rows_read) ||
+    result.meta.rows_read < 0
+  ) {
+    throw new Error(`${label} did not return measured metadata.`);
+  }
+  return result;
+}
+
+export function countResult(result, label) {
+  const measured = measuredQuery(result, label);
+  if (measured.results.length !== 1 || !Number.isSafeInteger(measured.results[0]?.n)) {
+    throw new Error(`${label} did not return one integer count.`);
+  }
+  if (measured.results[0].n < 0) throw new Error(`${label} returned a negative count.`);
+  return measured.results[0].n;
+}
 
 /** A low read count is meaningless when the sidecar has lost authoritative rows. */
 export function requireSelectorHistoryConsistency(rows) {
@@ -140,26 +247,66 @@ function main() {
       ],
       { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
-    const result = JSON.parse(raw)[0];
-    if (result?.success !== true || !Number.isSafeInteger(result.meta?.rows_read)) {
-      throw new Error("Selector preflight query did not return measured metadata.");
-    }
-    return result;
+    return measuredQuery(JSON.parse(raw)[0], "Selector preflight query");
   };
-  const scope = execute(`SELECT s.tenant_id, s.domain FROM domain_dns_snapshot s
+  const writeResult = (result) => {
+    writeFileSync(output, `${JSON.stringify(result)}\n`);
+    console.log(JSON.stringify(result));
+  };
+  const schema = inspectSelectorSchema(
+    execute(
+      "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name",
+    ).results,
+  );
+  const now = new Date().toISOString();
+  if (schema.applicationTableCount === 0) {
+    if (environment !== "staging") {
+      throw new Error("Selector preflight has no application schema outside staging.");
+    }
+    writeResult(initializationUnmeasuredResult(now, schema));
+    return;
+  }
+  const scopeResult = execute(`SELECT s.tenant_id, s.domain FROM domain_dns_snapshot s
     WHERE EXISTS (SELECT 1 FROM domain_dns_snapshot_record r
       WHERE r.tenant_id=s.tenant_id AND r.snapshot_id=s.id AND r.record_kind='dkim'
         AND r.record_type='TXT' AND trim(r.selector_key)<>'')
-    GROUP BY s.tenant_id,s.domain ORDER BY count(*) DESC LIMIT 1`).results[0];
-  if (!scope)
+    GROUP BY s.tenant_id,s.domain ORDER BY count(*) DESC LIMIT 1`);
+  if (scopeResult.results.length > 1) {
+    throw new Error("Selector preflight scope selection returned multiple rows.");
+  }
+  const scope = scopeResult.results[0] ?? null;
+  if (!scope) {
+    const counts = {
+      snapshot: countResult(
+        execute(`SELECT COUNT(*) AS n FROM domain_dns_snapshot AS snapshot
+          WHERE EXISTS (SELECT 1 FROM domain_dns_snapshot_record AS record
+            WHERE record.tenant_id=snapshot.tenant_id AND record.snapshot_id=snapshot.id
+              AND record.record_kind='dkim' AND record.record_type='TXT'
+              AND trim(record.selector_key)<>'')`),
+        "selector snapshot population count",
+      ),
+      report: countResult(
+        execute(`SELECT COUNT(*) AS n FROM report
+          INNER JOIN dmarc_row AS row
+            ON row.tenant_id=report.tenant_id AND row.report_id=report."id"
+          INNER JOIN dmarc_auth_dkim AS auth
+            ON auth.tenant_id=row.tenant_id AND auth.dmarc_row_id=row.id
+          WHERE auth.selector IS NOT NULL AND trim(auth.selector)<>''`),
+        "selector report population count",
+      ),
+    };
+    if (environment === "staging" && counts.snapshot === 0 && counts.report === 0) {
+      writeResult(emptyPopulationUnmeasuredResult(now, schema, counts));
+      return;
+    }
     throw new Error("Selector preflight has no populated scope; measurement is unproven.");
+  }
   const tenant = literal(scope.tenant_id);
   const { domain: selectedDomain } = scope;
   const domain = literal(selectedDomain);
   const history = execute(`SELECT observed_at, count(*) AS n FROM domain_dns_snapshot
     WHERE tenant_id=${tenant} AND domain=${domain}
     GROUP BY observed_at ORDER BY observed_at`).results;
-  const now = new Date().toISOString();
   const snapshots = history.reduce((count, row) => count + row.n, 0);
   const recent = history
     .filter((row) => Date.parse(row.observed_at) >= Date.parse(now) - 30 * 86_400_000)
@@ -169,14 +316,8 @@ function main() {
       ? 0
       : Math.min(30, (Date.parse(now) - Date.parse(history[0].observed_at)) / 86_400_000);
   const snapshotsPerDay = ageDays > 0 ? recent / ageDays : 0;
-  const projectionPresent =
-    execute(
-      "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='dkim_selector_snapshot_history'",
-    ).results[0].n === 1;
-  const driftDetectorPresent =
-    execute(
-      "SELECT count(*) AS n FROM sqlite_master WHERE type='view' AND name='dkim_selector_snapshot_history_drift'",
-    ).results[0].n === 1;
+  const projectionPresent = schema.projectionPresent;
+  const driftDetectorPresent = schema.driftDetectorPresent;
   const drift = driftDetectorPresent
     ? requireSelectorHistoryConsistency(
         execute(
@@ -220,8 +361,7 @@ function main() {
     current: selectorCurrentMeasurement(currentRowsRead, drift !== null),
     drift,
   };
-  writeFileSync(output, `${JSON.stringify(result)}\n`);
-  console.log(JSON.stringify(result));
+  writeResult(result);
   const warningRows = currentRowsRead ?? legacyRows;
   if (warningRows >= budget * warningFraction) {
     console.log(

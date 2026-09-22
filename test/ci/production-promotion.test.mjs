@@ -36,14 +36,22 @@ function productionFixture() {
     }
     if (value === null || typeof value !== "object") return;
     for (const [key, nested] of Object.entries(value)) {
-      if (typeof nested === "string" && nested.startsWith("dmarc-reporties")) {
-        value[key] = `prd-trustheader${nested.slice("dmarc-reporties".length)}`;
+      if (typeof nested === "string" && nested.startsWith("sta-trustheader")) {
+        value[key] = `prd-trustheader${nested.slice("sta-trustheader".length)}`;
       } else {
         replacePrefix(nested);
       }
     }
   };
   replacePrefix(resolved);
+  resolved.env.processor.analytics_engine_datasets.find(
+    (dataset) => dataset.binding === "ANALYTICS",
+  ).dataset = "prd-trustheader";
+  resolved.env.app.analytics_engine_datasets.find(
+    (dataset) => dataset.binding === "ANALYTICS",
+  ).dataset = "prd-trustheader";
+  resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME = "prd-trustheader-ingest";
+  resolved.env.processor.vars.TELEMETRY_SERVICE_NAME = "prd-trustheader-processor";
 
   for (const [workerName, worker] of Object.entries(resolved.env)) {
     const workerNames = {};
@@ -248,8 +256,39 @@ describe("production configuration preparation", () => {
     expect(() => prepareProductionConfigs(extraWorker)).toThrow("frozen keys");
 
     const retiredPrefix = productionFixture();
-    retiredPrefix.resolved.env.app.name = "dmarc-reporties-production-app";
+    retiredPrefix.resolved.env.app.name = "sta-trustheader-production-app";
     expect(() => prepareProductionConfigs(retiredPrefix)).toThrow("production resource prefix");
+  });
+
+  it.each([
+    [
+      "processor Analytics dataset",
+      (resolved) =>
+        (resolved.env.processor.analytics_engine_datasets.find(
+          (dataset) => dataset.binding === "ANALYTICS",
+        ).dataset = "dmarc-reporties"),
+    ],
+    [
+      "app Analytics dataset",
+      (resolved) =>
+        (resolved.env.app.analytics_engine_datasets.find(
+          (dataset) => dataset.binding === "ANALYTICS",
+        ).dataset = "dmarc-reporties"),
+    ],
+    [
+      "ingest telemetry label",
+      (resolved) => (resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME = "dmarc-reporties-ingest"),
+    ],
+    [
+      "processor telemetry label",
+      (resolved) =>
+        (resolved.env.processor.vars.TELEMETRY_SERVICE_NAME = "dmarc-reporties-processor"),
+    ],
+  ])("rejects a wrong %s compatibility value", (_label, mutate) => {
+    const fixture = productionFixture();
+    mutate(fixture.resolved);
+
+    expect(() => prepareProductionConfigs(fixture)).toThrow("compatibility assignment");
   });
 
   it("fails on a new plain secret rather than inventing a credential source", () => {

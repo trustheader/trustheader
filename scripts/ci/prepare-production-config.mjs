@@ -21,8 +21,22 @@ const WORKER_ENVIRONMENTS = [
   "relay_control",
   "relay",
 ];
-const TRACKED_PREFIX = "dmarc-reporties";
+const TRACKED_PREFIX = "sta-trustheader";
 const PRODUCTION_PREFIX = "prd-trustheader";
+const COMPATIBILITY_ASSIGNMENTS = Object.freeze({
+  tracked: Object.freeze({
+    processorAnalyticsDataset: "dmarc-reporties",
+    appAnalyticsDataset: "dmarc-reporties",
+    ingestTelemetryServiceName: "dmarc-reporties-ingest",
+    processorTelemetryServiceName: "dmarc-reporties-processor",
+  }),
+  production: Object.freeze({
+    processorAnalyticsDataset: "prd-trustheader",
+    appAnalyticsDataset: "prd-trustheader",
+    ingestTelemetryServiceName: "prd-trustheader-ingest",
+    processorTelemetryServiceName: "prd-trustheader-processor",
+  }),
+});
 const REMOVED_OPTIONAL_SECRET = "OTLP_EXPORT_AUTHORIZATION";
 const REMOVED_FORWARD_SECRET = "OUT_OF_SCOPE_MAIL_FORWARD_TO";
 const APP_SECRET = "ACCESS_ADMIN_IDENTITIES";
@@ -155,6 +169,50 @@ function validateWorkerShape(tracked, resolved) {
   assertPrefixResolution(tracked, resolved);
 }
 
+function compatibilityValues(config, label) {
+  const workers = object(config.env, `${label} Worker environments`);
+  const ingest = object(workers.ingest, `${label} ingest Worker`);
+  const processor = object(workers.processor, `${label} processor Worker`);
+  const app = object(workers.app, `${label} app Worker`);
+  const processorDatasets = processor.analytics_engine_datasets;
+  const appDatasets = app.analytics_engine_datasets;
+  const processorDataset = Array.isArray(processorDatasets)
+    ? processorDatasets.find((dataset) => dataset?.binding === "ANALYTICS")
+    : undefined;
+  const appDataset = Array.isArray(appDatasets)
+    ? appDatasets.find((dataset) => dataset?.binding === "ANALYTICS")
+    : undefined;
+  if (
+    typeof ingest.vars?.TELEMETRY_SERVICE_NAME !== "string" ||
+    typeof processor.vars?.TELEMETRY_SERVICE_NAME !== "string" ||
+    typeof processorDataset?.dataset !== "string" ||
+    typeof appDataset?.dataset !== "string"
+  ) {
+    fail(`${label} compatibility assignments are incomplete`);
+  }
+  return {
+    processorAnalyticsDataset: processorDataset.dataset,
+    appAnalyticsDataset: appDataset.dataset,
+    ingestTelemetryServiceName: ingest.vars.TELEMETRY_SERVICE_NAME,
+    processorTelemetryServiceName: processor.vars.TELEMETRY_SERVICE_NAME,
+  };
+}
+
+function validateCompatibilityAssignments(tracked, resolved) {
+  const trackedValues = compatibilityValues(tracked, "tracked");
+  const resolvedValues = compatibilityValues(resolved, "resolved");
+  for (const [key, expected] of Object.entries(COMPATIBILITY_ASSIGNMENTS.tracked)) {
+    if (trackedValues[key] !== expected) {
+      fail(`tracked ${key} compatibility assignment changed unexpectedly`);
+    }
+  }
+  for (const [key, expected] of Object.entries(COMPATIBILITY_ASSIGNMENTS.production)) {
+    if (resolvedValues[key] !== expected) {
+      fail(`resolved ${key} compatibility assignment is not production-compatible`);
+    }
+  }
+}
+
 function preparePlainSecrets(production) {
   for (const workerName of WORKER_ENVIRONMENTS) {
     const worker = production.env[workerName];
@@ -250,6 +308,7 @@ function validateExposureBoundary(production) {
 /** Prepare the final and no-exposure Durable Object bootstrap configurations. */
 export function prepareProductionConfigs({ tracked, resolved, protectedConfig }) {
   validateWorkerShape(tracked, resolved);
+  validateCompatibilityAssignments(tracked, resolved);
   const secretSummary = validateSecretMap(tracked, resolved, protectedConfig);
   const production = structuredClone(resolved);
   validateProtectedRoutes(production, protectedConfig, tracked);

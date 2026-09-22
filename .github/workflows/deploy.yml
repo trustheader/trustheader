@@ -129,7 +129,8 @@ jobs:
             set -e
             if [[ $upload_exit -ne 0 ]]; then
               printf '%s\n' "$upload_output"
-              if [[ "$upload_output" != *"[code: 10211]"* ]]; then
+              if [[ "$upload_output" != *"[code: 10211]"* &&
+                    "$upload_output" != *"You cannot upload a new version of a Worker that does not yet exist."* ]]; then
                 exit "$upload_exit"
               fi
               # Cloudflare requires a one-time non-versioned deployment to
