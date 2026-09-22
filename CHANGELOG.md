@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.32.0](https://github.com/m7kni/dmarc-reporties/compare/v0.31.0...v0.32.0) (2026-09-22)
+
+
+### Features
+
+* add retry controls to client reads ([f2041da](https://github.com/m7kni/dmarc-reporties/commit/f2041daf86a2e0f344142cc5949b5219d5da3091))
+* prepare isolated staging recreation ([3656825](https://github.com/m7kni/dmarc-reporties/commit/3656825c6b27945dfa545632c798df0849cad19c))
+
+
+### Bug Fixes
+
+* align diagnostics measurement scope ([624f7e0](https://github.com/m7kni/dmarc-reporties/commit/624f7e056df789aa3366206f1895c5a346f4f4f8))
+* bootstrap renamed staging workers without routes ([9ca28ee](https://github.com/m7kni/dmarc-reporties/commit/9ca28ee98bc5cbb4e25346c88e9d72ed2d4bee40))
+* defer staging resource rename until cutover ([543e510](https://github.com/m7kni/dmarc-reporties/commit/543e5106bd85a420ffd048259f8f48ae80617acc))
+* integrate documentation policy checks ([7401b89](https://github.com/m7kni/dmarc-reporties/commit/7401b89bc086a39af72f4252cb3cc69532a24991))
+* key identifier history by path ([6a6861c](https://github.com/m7kni/dmarc-reporties/commit/6a6861ceda47cb6e8917b876613968dd688f9fa2))
+* migrate identifier baseline to path keys ([91966c0](https://github.com/m7kni/dmarc-reporties/commit/91966c0f2e8b70f1206d57acfb0ff7844a3a5233))
+* **policy:** baseline the moved MSS-0297 tracker blob ([0f8bd34](https://github.com/m7kni/dmarc-reporties/commit/0f8bd34c40957ecb240d47cad84835d07efb1eff))
+
+
+### Documentation
+
+* account for navigation coverage ([12b6285](https://github.com/m7kni/dmarc-reporties/commit/12b628596d012d9993ac08b9e16c0ea79b36e868))
+* add MTA-STS enforcement guide ([ff67d4f](https://github.com/m7kni/dmarc-reporties/commit/ff67d4fa27bf791fa8c062e86ba2040e772f208d))
+* complete configuration reference ([b5020de](https://github.com/m7kni/dmarc-reporties/commit/b5020dee51730a86b389730562c15a99b67903b6))
+* explain summaries and evidence exports ([b31f801](https://github.com/m7kni/dmarc-reporties/commit/b31f80166482f2497657b47a6eae753b73598434))
+* publish inbound admission limits ([b61c7e7](https://github.com/m7kni/dmarc-reporties/commit/b61c7e7d94a53716d1c897cda498f4221fbede38))
+* reconcile shipped capability status ([1462148](https://github.com/m7kni/dmarc-reporties/commit/1462148d919b15edf8da6647b31f51b596e0382a))
+* record wave 77 outcomes ([715cd7a](https://github.com/m7kni/dmarc-reporties/commit/715cd7a28b1376a3dd7c034e77afa9c45db8b7fc))
+* record wave 78 owner decisions and new tasks ([9618ce4](https://github.com/m7kni/dmarc-reporties/commit/9618ce47b22e9dea64c7cba6c1f2b8375e91f651))
+* wire navigation and drift checks ([d31eaa6](https://github.com/m7kni/dmarc-reporties/commit/d31eaa60a1672860f3a9b4f6626fa73c3f951b0e))
+
+
+### Miscellaneous
+
+* reconcile wave 78 tracker ([ab983e5](https://github.com/m7kni/dmarc-reporties/commit/ab983e598c7e1168e259391df5d0741da04b9cd1))
+
 ## [0.31.0](https://github.com/m7kni/dmarc-reporties/compare/v0.30.7...v0.31.0) (2026-09-21)
 
 
