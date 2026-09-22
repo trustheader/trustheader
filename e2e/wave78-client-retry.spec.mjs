@@ -4,7 +4,13 @@ import { readHarnessEnvironment } from "./harness-environment.mjs";
 
 const { accessHeaders } = readHarnessEnvironment();
 
-test.use({ extraHTTPHeaders: accessHeaders });
+test.use({
+  extraHTTPHeaders: {
+    ...accessHeaders,
+    // The deploy gate verifies the new asset version with the same directive.
+    "Cache-Control": "no-cache",
+  },
+});
 
 test("search repeats only its failed read and recovers", async ({ page }) => {
   const query = "retry-proof.invalid";
@@ -36,9 +42,15 @@ test("search repeats only its failed read and recovers", async ({ page }) => {
         status: "ok",
         data: {
           query,
-          groups: ["domains", "sources", "selectors", "reporters", "reports"].map((kind) => ({
+          groups: [
+            ["domains", "Monitored domains"],
+            ["sources", "Source addresses"],
+            ["selectors", "DKIM selectors"],
+            ["reporters", "Reporters"],
+            ["reports", "Report IDs"],
+          ].map(([kind, label]) => ({
             kind,
-            label: kind,
+            label,
             results:
               kind === "domains"
                 ? [
@@ -67,8 +79,8 @@ test("search repeats only its failed read and recovers", async ({ page }) => {
 
   await screen.getByRole("button", { name: "Retry loading this view", exact: true }).click();
   await expect.poll(() => reads).toBe(2);
-  await expect(screen.getByRole("alert")).toHaveCount(0);
   await expect(screen.locator("[data-search-results]")).toBeVisible();
+  await expect(screen.getByRole("alert")).toHaveCount(0);
   expect(reads).toBe(2);
   expect(mutations).toEqual([]);
 });

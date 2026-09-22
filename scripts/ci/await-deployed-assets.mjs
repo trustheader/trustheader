@@ -50,7 +50,7 @@ async function missingAssets() {
     headers: {
       "CF-Access-Client-Id": clientId,
       "CF-Access-Client-Secret": clientSecret,
-      // The point of this gate is to observe what a fresh visitor is served.
+      // Verify this deployment rather than an edge-cached prior entry point.
       "Cache-Control": "no-cache",
     },
     redirect: "manual",
