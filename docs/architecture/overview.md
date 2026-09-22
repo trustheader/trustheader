@@ -113,11 +113,15 @@ Status drawn from `README.md` and cross-checked against source at documentation 
 - Source enrichment (reverse DNS, forward-confirmed reverse DNS, ASN) — <span class="status-implemented">Implemented</span>
 - Hosted MTA-STS policy responses and the anonymous TLS report endpoint — <span class="status-implemented">Implemented</span>
 - Authenticated report API — <span class="status-implemented">Implemented</span>
-- Assessment check modules for DMARC, SPF, DKIM, DNSSEC, MX hygiene, MTA-STS, TLS reporting, DANE and
-  BIMI exist and retain the `pass`/`fail`/`warn`/`info`/`skipped`/`error` finding contract, but
-  coordinator and application integration are in progress — <span class="status-planned">Planned</span>
-- Authenticated dashboard browser UI beyond a shell — <span class="status-planned">Planned</span>
-- Alert and digest delivery (the `EMAIL` binding is reserved for it) — <span class="status-planned">Planned</span>
+- Assessment orchestration runs the registered checks for active domains from the processor's daily
+  schedule and persists the resulting assessment through the tenant coordinator
+  (`src/workers/processor.ts:561`, `src/coordination/handlers.ts:382`) — <span class="status-implemented">Implemented</span>
+- Authenticated console routes mount the assessment, alert and scheduled-export surfaces in the
+  application shell, with their tenant-scoped API routes served by `app`
+  (`src/client/app-shell.jsx:439`, `src/api/routes.ts:154`) — <span class="status-implemented">Implemented</span>
+- Alert and digest delivery uses the processor's mounted channel-delivery adapter and `EMAIL`
+  binding; the authenticated API exposes alert rules, channels, history and digests
+  (`src/workers/processor.ts:220`, `src/api/routes.ts:185`) — <span class="status-implemented">Implemented</span>
 - External SMTP/STARTTLS/DANE probing — architecturally impossible from this runtime; an optional
   authenticated external-prober seam exists for operators who want that evidence, and dependent
   checks are `skipped` without one — <span class="status-disabled">Disabled by default</span>

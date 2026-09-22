@@ -152,9 +152,9 @@ rather than leaving a caller to conflate them by convention.
     grade dishonestly. A domain-security tool that overstates a customer's posture is worse than no
     tool.
 
-## The live SMTP prober seam — planned, not wired
+## The live SMTP prober seam — wired when configured
 
-<span class="status-planned">Planned</span>
+<span class="status-implemented">Implemented</span>
 
 `src/assessment/prober.ts` defines a complete request/response contract for a live SMTP port-25
 prober: `SMTP_PROBE_CONTRACT_VERSION`, a fixed HTTP shape (`SMTP_PROBE_HTTP_CONTRACT`), a strict
@@ -171,14 +171,21 @@ probes per principal and 1 target per request, a 30-second probe ceiling, and op
 arbitrary commands, and mail transactions all forbidden outright — the contract only ever describes a
 STARTTLS/TLS handshake probe, never a message send.
 
-`runSmtpProbeCheck()` is the helper a check would call: if given a `null` client it returns a fixed
+`runSmtpProbeCheck()` is called by the DANE check (`src/assessment/checks/tls/dane.ts:189`). If given a `null` client it returns a fixed
 `skipped` finding (`smtpProbeUnavailableFinding()`, `src/assessment/prober.ts:122`) with detail
 `"Live SMTP probing is not configured; this check was not run."`; if given a client it validates the
 request and result against the frozen shapes and cross-checks the result against its own request
 before handing it to the caller's `evaluate()` function.
 
-No check in the registry, and no other module in this repository, currently calls
-`runSmtpProbeCheck()` or constructs an `SmtpProberClient`. This module has zero importers. The
-contract exists and is fully specified; nothing wires a live client to it. Any check that would
-depend on live SMTP probing therefore has no path to a `pass` or `fail` today and would report
-`skipped` for every domain.
+Scheduled assessment coordination constructs the signed client when both the `SMTP_PROBE` service
+binding and `SMTP_PROBE_SIGNING_IDENTITIES_STORE` are available, then passes it with the D1-backed
+target authorizer into the assessment run (`src/coordination/handlers.ts:371-388`). The processor's
+assessment schedule enqueues active domains through that coordinator (`src/workers/processor.ts:561`).
+The DANE check therefore uses live STARTTLS, certificate and TLSA-match evidence for an authorized
+target when those bindings and signing identity are present.
+
+The path remains deliberately optional. If either binding is unavailable, the coordinator supplies
+no client; if the configured signing-identity ring has no usable identity for the tenant, the client
+reports that unavailability. In both cases the DANE check returns the explicit `skipped` result
+rather than inventing a pass or fail. A skipped result is excluded from both score numerator and
+denominator.
