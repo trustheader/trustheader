@@ -100,6 +100,91 @@ surface; see the [inbound structure-capture runbook](../runbooks/inbound-structu
 
 Secrets Store bindings are listed in the next section.
 
+## Drift-controlled inventory
+
+The following rows close the gap between the deployed declarations and the reference above.
+Defaults shown as `<configured>` are deployment choices: self-hosters supply a value rather than
+copying one from this repository. Every identifier remains a placeholder.
+
+### Additional variables
+
+| Key | Environments | Default | Purpose | Source reader |
+| --- | --- | --- | --- | --- |
+| `ASSESSMENT_SCHEDULE` | processor | `daily` | Selects the scheduled-assessment cadence (`daily` or `twice-daily`). | `src/workers/processor.ts` |
+| `AUDIT_RETENTION_DAYS` | processor | `365` | Retains append-only audit events for the configured number of days. | `src/workers/processor.ts` |
+| `CORRESPONDENT_ASSESSMENT_BUDGET` | processor | `25` | Caps correspondents considered by each scheduled posture run. | `src/workers/processor.ts` |
+| `INBOUND_EVIDENCE_RETENTION_DAYS` | processor, app | `30` | Retains metadata-only inbound evidence for the configured window. | `src/workers/processor.ts` |
+| `INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE` | ingest | `<configured>` | Per-tenant inbound-copy admission rate ceiling. | `src/workers/ingest.ts` |
+| `INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY` | ingest | `<configured>` | Per-tenant inbound-copy daily cardinality ceiling. | `src/workers/ingest.ts` |
+| `DURABLE_INBOX_BYTE_CAPACITY` | ingest | `<configured>` | Maximum bytes retained by the pre-queue durable inbox. | `src/ingest/durable-inbox/object.ts` |
+| `DURABLE_INBOX_OBJECT_CAPACITY` | ingest | `<configured>` | Maximum queued objects retained by the pre-queue durable inbox. | `src/ingest/durable-inbox/object.ts` |
+| `DURABLE_INBOX_ACTIVE_IDENTITY_CAPACITY` | ingest | `<configured>` | Maximum active identities retained by the pre-queue durable inbox. | `src/ingest/durable-inbox/object.ts` |
+| `INBOUND_ANALYSIS_ENABLED` | ingest, app | `false` | Enables inbound-copy analysis only when explicitly set to `true`. | `src/ingest/inbound/edge.ts` |
+| `PUBLIC_HOSTED_ASSET_ORIGIN` | app, public | `<public-host>` HTTPS origin | Origin used when the app renders hosted BIMI asset URLs. | `src/workers/app.ts`, `src/workers/public.ts` |
+| `RELAY_FROM_ADDRESS` | relay | `<relay-sender-address>` | Fixed sender used by the isolated relay Worker; it is never caller-selected. | `src/workers/relay.ts` |
+| `TELEMETRY_SERVICE_NAME` | deployed Workers | `<worker-name>` | Resource service name attached to direct telemetry. | `src/observability/direct-otlp.ts` |
+
+### Optional source-read variables
+
+These controls are intentionally absent from `wrangler.jsonc`; the code applies the stated default.
+
+| Key | Default | Purpose | Source reader |
+| --- | --- | --- | --- |
+| `DEMO_MODE` | `false` | Adds the demo-only response hint when enabled. | `src/workers/app.ts` |
+| `RAW_ARCHIVE_RETENTION_DAYS` | Keep forever | Opts aggregate and TLS raw archives into bounded retention. | `src/workers/processor.ts` |
+
+### Additional bindings
+
+| Binding | Type | Purpose | Source reader |
+| --- | --- | --- | --- |
+| `INBOUND_ADMISSION_STATE` | Durable Object | Tenant-scoped inbound admission reservations. | `src/workers/ingest.ts` |
+| `DURABLE_INBOX` | Durable Object | Bounded pre-queue durable inbox. | `src/workers/ingest.ts` |
+| `INBOUND_EXTRACTION_COUNTER` | Durable Object | Inbound extraction loss counter. | `src/workers/ingest.ts` |
+| `HOSTED_ASSETS` | R2 bucket | Hosted BIMI assets, never report archive or inbound-copy storage. | `src/workers/public.ts` |
+| `PENDING_CHANGES_WORKFLOW` | Workflow | Durable approval-gated pending-change orchestration. | `src/workers/app.ts` |
+| `MTA_STS_PUBLICATION_COORDINATOR` | Durable Object | Serializes MTA-STS publication transitions. | `src/workers/app.ts` |
+| `SMTP_PROBE` | Service binding | Private processor-to-probe RPC. | `src/coordination/handlers.ts` |
+| `SMTP_PROBE_CONTAINER` | Durable Object and Container | Singleton SMTP STARTTLS probe runtime. | `src/workers/smtp-probe.ts` |
+| `SMTP_PROBE_SIGNING_IDENTITIES_STORE` | Secrets Store secret | Processor signing-identity reader for probe requests. | `src/coordination/handlers.ts` |
+| `SMTP_PROBE_VERIFYING_IDENTITIES_STORE` | Secrets Store secret | Probe verification-identity reader. | `src/workers/smtp-probe.ts` |
+| `CHAT_THREAD_STATE` | Durable Object | Callback thread, replay, and rejection state. | `src/workers/public.ts` |
+| `CHAT_PRODUCT` | Service binding | Private callback-to-product RPC. | `src/workers/public.ts` |
+| `RELAY_CONTROL` | Service binding | Route-less relay admission and state RPC. | `src/workers/relay.ts` |
+
+### Source-reader index
+
+This compact index supplies the source-reader evidence for every pre-existing deployment row above;
+the policy check rejects a documented name when neither a deployed declaration nor a source read
+remains. It deliberately records source paths, not deployment identifiers or values.
+
+| Declarations | Source reader |
+| --- | --- |
+| `DB`, `ARCHIVE`, `INGEST_QUEUE`, `INGEST_RATE_LIMITER`, `INBOUND_ADMISSION_STATE`, `DURABLE_INBOX`, `INBOUND_EXTRACTION_COUNTER` | `src/workers/ingest.ts` |
+| `DURABLE_INBOX_BYTE_CAPACITY`, `DURABLE_INBOX_OBJECT_CAPACITY`, `DURABLE_INBOX_ACTIVE_IDENTITY_CAPACITY` | `src/ingest/durable-inbox/object.ts` |
+| `CACHE`, `REFERENCE_DATA`, `ANALYTICS`, `EMAIL`, `INGEST_DLQ`, `TENANT_COORDINATOR`, `TELEMETRY_SUBJECT_KEY_SECRET_STORE` | `src/workers/processor.ts` |
+| `WEBHOOK_SIGNING_SECRET_STORE` | `src/workers/processor.ts` |
+| `ALERT_CHANNEL_APPROVED_HOSTS_STORE` | `src/alerting/channels/approval.ts` |
+| `SMTP_PROBE`, `BLOCKLIST_DQS_KEY_STORE`, `SMTP_PROBE_SIGNING_IDENTITIES_STORE` | `src/coordination/handlers.ts` |
+| `ASSETS`, `AUTHENTICATED_API_RATE_LIMITER`, `MTA_STS_PUBLICATION_COORDINATOR`, `REPORT_AUTH_DNS`, `PENDING_CHANGES_WORKFLOW`, `HOSTED_ASSETS`, `DEMO_MODE` | `src/workers/app.ts` |
+| `ACCESS_TEAM_DOMAIN_STORE`, `ACCESS_POLICY_AUD_STORE` | `src/security/access.ts` |
+| `REPORT_AUTH_DNS_TOKEN_STORE`, `REPORT_AUTH_ZONE_ID_STORE`, `DNS_PROOF_ALLOWLIST`, `HOSTED_SPF_PROOF_PARENT_ALLOWLIST` | `src/workers/report-authorization-dns.ts` |
+| `TLSRPT_RATE_LIMITER`, `CHAT_THREAD_STATE`, `CHAT_PRODUCT` | `src/workers/public.ts` |
+| `SMTP_PROBE_CONTAINER`, `SMTP_PROBE_VERIFYING_IDENTITIES_STORE` | `src/workers/smtp-probe.ts` |
+| `RELAY_CONTROL`, `RELAY_FROM_ADDRESS` | `src/workers/relay.ts` |
+| `REPORTING_DOMAIN`, `DEFAULT_TENANT_ID`, `OUT_OF_SCOPE_MAIL_DISPOSITION`, `INGEST_RECIPIENT_WINDOW_LIMIT` | `src/workers/ingest.ts` |
+| `INBOUND_ANALYSIS_ENABLED` | `src/ingest/inbound/edge.ts` |
+| `NOTIFICATION_FROM_ADDRESS`, `APPLICATION_BASE_URL`, `MAX_RAW_REPORT_BYTES`, `PUBLIC_HOSTED_ASSET_ORIGIN` | `src/workers/app.ts` |
+| `MAX_DECOMPRESSED_BYTES` | `src/workers/processor.ts` |
+| `INBOUND_COPY_TENANT_RATE_MESSAGES_PER_MINUTE`, `INBOUND_COPY_TENANT_CARDINALITY_MESSAGES_PER_DAY` | `src/ingest/inbound/admission.ts` |
+| `DETAIL_RETENTION_DAYS` | `src/workers/processor.ts` |
+| `INBOUND_EVIDENCE_RETENTION_DAYS` | `src/workers/processor.ts` |
+| `ASSESSMENT_SCHEDULE`, `AUDIT_RETENTION_DAYS`, `CORRESPONDENT_ASSESSMENT_BUDGET`, `FAILURE_REPORT_RETENTION_DAYS`, `RAW_ARCHIVE_RETENTION_DAYS` | `src/workers/processor.ts` |
+| `BLOCKLIST_ENABLED` | `src/coordination/handlers.ts` |
+| `LOOKALIKE_ENABLED`, `LOOKALIKE_MAX_DOMAINS`, `LOOKALIKE_CT_QUERY_BUDGET`, `LOOKALIKE_COMMUNITY_ENDPOINT` | `src/coordination/lookalike.ts` |
+| `DNS_RESOLVER_PRIMARY`, `DNS_RESOLVER_SECONDARY` | `src/coordination/handlers.ts` |
+| `OTLP_EXPORT_ENDPOINT`, `OTLP_EXPORT_AUTHORIZATION_STORE` | `src/observability/otlp.ts` |
+| `TELEMETRY_SERVICE_NAME` | `src/workers/processor.ts` |
+
 ## Secrets
 
 Every deployment secret follows a **store-first resolution pattern**: `resolveStoreFirstSecret`
