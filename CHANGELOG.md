@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.1](https://github.com/m7kni/dmarc-reporties/compare/v0.32.0...v0.32.1) (2026-09-22)
+
+
+### Miscellaneous
+
+* configure grouped Renovate updates ([96fd5c5](https://github.com/m7kni/dmarc-reporties/commit/96fd5c57a3445c95309dc989c6d58a1e6e734e93))
+* record wave 79 owner decisions and wave 78 park corrections ([98816b5](https://github.com/m7kni/dmarc-reporties/commit/98816b5a094e6c15b39a084d92fa8df27bc58b9b))
+
 ## [0.32.0](https://github.com/m7kni/dmarc-reporties/compare/v0.31.0...v0.32.0) (2026-09-22)
 
 
