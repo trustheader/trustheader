@@ -10,6 +10,8 @@ export interface CommunitySupplementCache {
 export interface CachedCommunitySupplement {
   readonly observedAt: string;
   readonly issuances: readonly CtIssuance[];
+  /** Only responses with provider observation timestamps may outlive their fetch. */
+  readonly sourceTimestamped?: true;
 }
 
 export interface CommunitySupplementOptions {
@@ -33,6 +35,7 @@ export interface CommunitySupplementResult {
 
 const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_RESPONSE_BYTES = 1_048_576;
+const MAX_RESPONSE_ROWS = 1_000;
 
 /**
  * The community search source is intentionally exposed only as this cron
@@ -77,27 +80,33 @@ export async function refreshCommunitySupplement(
       MAX_RESPONSE_BYTES,
       "Community CT response exceeded its safety ceiling.",
     );
-    const issuances = parseCommunityIssuances(body, now(), maxAgeMs);
-    if (issuances === null) {
+    const fetchedAt = now();
+    const parsed = parseCommunityIssuances(body, fetchedAt, maxAgeMs);
+    if (parsed === null) {
       throw new InvalidSupplementError();
     }
-    const observedAt = new Date(now()).toISOString();
-    const value = Object.freeze({
-      observedAt,
-      issuances: Object.freeze(issuances),
-    });
-    await options.cache.put(key, value);
+    const observedAt = new Date(fetchedAt).toISOString();
+    if (parsed.sourceTimestamped) {
+      await options.cache.put(
+        key,
+        Object.freeze({
+          observedAt,
+          issuances: parsed.issuances,
+          sourceTimestamped: true,
+        }),
+      );
+    }
     return {
       status: "fresh",
-      issuances: value.issuances,
+      issuances: parsed.issuances,
       observedAt,
       reason: null,
     };
   } catch (error: unknown) {
-    if (cached !== null && cached.issuances.length > 0) {
+    if (cached !== null && cached.sourceTimestamped === true && cached.issuances.length > 0) {
       return {
         status: "stale",
-        issuances: cached.issuances,
+        issuances: Object.freeze([]),
         observedAt: cached.observedAt,
         reason: "stale-cache",
       };
@@ -119,15 +128,16 @@ function parseCommunityIssuances(
   body: string,
   nowMs: number,
   maxAgeMs: number,
-): readonly CtIssuance[] | null {
+): { readonly issuances: readonly CtIssuance[]; readonly sourceTimestamped: boolean } | null {
   let value: unknown;
   try {
     value = JSON.parse(body) as unknown;
   } catch {
     return null;
   }
-  if (!Array.isArray(value)) return null;
+  if (!Array.isArray(value) || value.length > MAX_RESPONSE_ROWS) return null;
   const result: CtIssuance[] = [];
+  let sourceTimestamped = true;
   for (const item of value) {
     if (!isRecord(item)) return null;
     const idValue = item.id;
@@ -136,15 +146,18 @@ function parseCommunityIssuances(
     const notAfter = item.not_after;
     const names = item.name_value;
     if (
-      (typeof idValue !== "string" && typeof idValue !== "number") ||
-      typeof entryTimestamp !== "string" ||
+      !(
+        (typeof idValue === "string" && idValue.length > 0) ||
+        (typeof idValue === "number" && Number.isSafeInteger(idValue))
+      ) ||
+      (entryTimestamp !== undefined && typeof entryTimestamp !== "string") ||
       typeof notBefore !== "string" ||
       typeof notAfter !== "string" ||
       typeof names !== "string"
     ) {
       return null;
     }
-    const entryMs = Date.parse(entryTimestamp);
+    const entryMs = typeof entryTimestamp === "string" ? Date.parse(entryTimestamp) : nowMs;
     const beforeMs = Date.parse(notBefore);
     const afterMs = Date.parse(notAfter);
     if (
@@ -163,6 +176,7 @@ function parseCommunityIssuances(
       .map((name) => name.trim().toLowerCase().replace(/^\*\./u, ""))
       .filter((name) => name !== "");
     if (dnsNames.length === 0) continue;
+    if (entryTimestamp === undefined) sourceTimestamped = false;
     result.push({
       id: `community-${String(idValue)}`,
       tbsSha256: null,
@@ -176,7 +190,7 @@ function parseCommunityIssuances(
       observedAt: new Date(entryMs).toISOString(),
     });
   }
-  return Object.freeze(result);
+  return { issuances: Object.freeze(result), sourceTimestamped };
 }
 
 function isFreshCached(
@@ -185,7 +199,21 @@ function isFreshCached(
   maxAgeMs: number,
 ): boolean {
   const observed = Date.parse(cached.observedAt);
-  return Number.isFinite(observed) && observed <= nowMs && nowMs - observed <= maxAgeMs;
+  return (
+    cached.sourceTimestamped === true &&
+    Number.isFinite(observed) &&
+    observed <= nowMs &&
+    nowMs - observed <= maxAgeMs &&
+    cached.issuances.every((issuance) => {
+      const entry = Date.parse(issuance.observedAt);
+      return (
+        Number.isFinite(entry) &&
+        entry <= nowMs &&
+        nowMs - entry <= maxAgeMs &&
+        Date.parse(issuance.notAfter) > nowMs
+      );
+    })
+  );
 }
 
 function parseEndpoint(value: string): URL {

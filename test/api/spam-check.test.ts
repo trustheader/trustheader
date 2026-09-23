@@ -80,7 +80,8 @@ describe("spam-check API module", () => {
     const [endpoint, init] = upstream.mock.calls[0] as unknown as [string, RequestInit];
     expect(endpoint).toBe(POSTMARK_SPAMCHECK_URL);
     expect(init.method).toBe("POST");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(init.headers).toEqual({ "content-type": "application/json" });
     expect(JSON.parse(String(init.body))).toEqual({ email: raw, options: "long" });
   });
@@ -173,6 +174,96 @@ describe("spam-check API module", () => {
         status: "error",
         error: { code: "internal-error" },
       });
+    }
+  });
+
+  it("logs closed reasons for each upstream failure without exposing the message", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sensitive = "From: private@example.invalid\r\n\r\nPrivate message";
+    const cases: Array<[() => Promise<Response>, object]> = [
+      [
+        () => Promise.reject(new TypeError("private body")),
+        { reason: "fetch-rejected", errorName: "TypeError" },
+      ],
+      [
+        () => Promise.reject(new DOMException("private body", "TimeoutError")),
+        { reason: "timeout" },
+      ],
+      [
+        () => Promise.resolve(new Response(null, { status: 503 })),
+        { reason: "upstream-status", status: 503 },
+      ],
+      [() => Promise.resolve(new Response("{invalid")), { reason: "invalid-json" }],
+      [
+        () =>
+          Promise.resolve(new Response(JSON.stringify({ success: true, email: "private body" }))),
+        { reason: "invalid-shape", keys: ["success", "email"] },
+      ],
+      [
+        () => Promise.resolve(new Response(null, { status: 429 })),
+        { reason: "upstream-status", status: 429 },
+      ],
+      [
+        () => Promise.resolve(new Response(JSON.stringify({ "private@example.invalid": true }))),
+        { reason: "invalid-shape", keys: ["[redacted]"] },
+      ],
+    ];
+    try {
+      for (const [fetch, expected] of cases) {
+        log.mockClear();
+        await handle(request(sensitive), dependencies({ spamCheck: { fetch } }));
+        expect(log).toHaveBeenCalledOnce();
+        const entry = String(log.mock.calls[0]?.[0]);
+        expect(JSON.parse(entry)).toEqual({ event: "spam-check-upstream-failure", ...expected });
+        expect(entry).not.toContain("private");
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("aborts a pending upstream fetch at the ten-second deadline", async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+      const controller = new AbortController();
+      setTimeout(
+        () => controller.abort(new DOMException("deadline", "TimeoutError")),
+        milliseconds,
+      );
+      return controller.signal;
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const upstream = vi.fn((...args: Parameters<typeof fetch>) => {
+      const signal = args[1]?.signal;
+      if (!(signal instanceof AbortSignal)) throw new Error("Missing abort signal");
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    try {
+      let settled = false;
+      const pending = handle(
+        request("message"),
+        dependencies({ spamCheck: { fetch: upstream } }),
+      ).then((response) => {
+        settled = true;
+        return response;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      expect(upstream).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await pending)?.status).toBe(502);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
+        event: "spam-check-upstream-failure",
+        reason: "timeout",
+      });
+    } finally {
+      log.mockRestore();
+      timeout.mockRestore();
+      vi.useRealTimers();
     }
   });
 

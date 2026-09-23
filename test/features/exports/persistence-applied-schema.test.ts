@@ -29,6 +29,184 @@ const period = {
 } as const;
 
 describe("scheduled export persistence against the applied schema", () => {
+  it("deletes a completed schedule, its artifacts and run history", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      const archive = memoryArchive();
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive);
+      await repository.createSchedule("default", schedule("default"));
+      const claim = await repository.claimPeriod("default", "schedule-1", period.key, period.end);
+      if (claim.state !== "claimed") throw new Error("deletion fixture claim was not acquired");
+      const artifacts = await Promise.all(
+        (["technical", "stakeholder", "csv", "json"] as const).map((kind) =>
+          repository.put(
+            "default",
+            artifactDescriptor(kind),
+            textStream(`payload-${kind}`),
+            claim.claimToken,
+          ),
+        ),
+      );
+      await repository.completePeriod(
+        "default",
+        "schedule-1",
+        period.key,
+        claim.claimToken,
+        artifacts,
+        period.end,
+      );
+      const expectedArtifactKeys = database
+        .prepare(
+          "SELECT r2_key FROM export_artifact WHERE tenant_id = ? AND schedule_id = ? ORDER BY r2_key",
+        )
+        .all("default", "schedule-1")
+        .map((row) => {
+          if (typeof row.r2_key !== "string") throw new Error("artifact key fixture was invalid");
+          return row.r2_key;
+        });
+
+      await expect(repository.removeSchedule("default", "schedule-1")).resolves.toBe(true);
+
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_schedule").get()).toEqual({
+        count: 0,
+      });
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_run").get()).toEqual({
+        count: 0,
+      });
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_artifact").get()).toEqual({
+        count: 0,
+      });
+      expect([...archive.deletedKeys].sort()).toEqual([...expectedArtifactKeys].sort());
+      expect(expectedArtifactKeys.every((key) => !archive.has(key))).toBe(true);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("keeps schedules with the same ID isolated by tenant", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      insertTenant(database, "tenant-a");
+      insertTenant(database, "tenant-b");
+      const repository = createD1ScheduledExportRepository(
+        sqliteDatabase(database),
+        memoryArchive(),
+      );
+      await repository.createSchedule("tenant-a", schedule("tenant-a"));
+
+      await expect(repository.removeSchedule("tenant-b", "schedule-1")).resolves.toBe(false);
+      await expect(repository.getSchedule("tenant-a", "schedule-1")).resolves.not.toBeNull();
+
+      await repository.createSchedule("tenant-b", schedule("tenant-b"));
+
+      await expect(repository.removeSchedule("tenant-b", "schedule-1")).resolves.toBe(true);
+
+      await expect(repository.getSchedule("tenant-a", "schedule-1")).resolves.not.toBeNull();
+      await expect(repository.getSchedule("tenant-b", "schedule-1")).resolves.toBeNull();
+    } finally {
+      database.close();
+    }
+  });
+
+  it("deletes a schedule with no run history", async () => {
+    const database = new DatabaseSync(":memory:");
+    const archive = memoryArchive();
+    try {
+      applyMigrations(database);
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive);
+      await repository.createSchedule("default", schedule("default"));
+
+      await expect(repository.removeSchedule("default", "schedule-1")).resolves.toBe(true);
+
+      await expect(repository.getSchedule("default", "schedule-1")).resolves.toBeNull();
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_run").get()).toEqual({
+        count: 0,
+      });
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_artifact").get()).toEqual({
+        count: 0,
+      });
+      expect(archive.deleteCalls).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("keeps D1 deletion authoritative when R2 cleanup fails", async () => {
+    const database = new DatabaseSync(":memory:");
+    const archive = memoryArchive({ failDelete: true });
+    try {
+      applyMigrations(database);
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive);
+      await repository.createSchedule("default", schedule("default"));
+      await completeArtifact(repository, "default", "json");
+      const keyRow = database
+        .prepare("SELECT r2_key FROM export_artifact WHERE tenant_id = ? AND schedule_id = ?")
+        .get("default", "schedule-1");
+      if (keyRow === undefined || typeof keyRow.r2_key !== "string") {
+        throw new Error("R2-failure fixture key was not stored");
+      }
+      const artifactKey = keyRow.r2_key;
+
+      await expect(repository.removeSchedule("default", "schedule-1")).resolves.toBe(true);
+
+      expect(archive.deleteCalls).toEqual([[artifactKey]]);
+      expect(archive.has(artifactKey)).toBe(true);
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_schedule").get()).toEqual({
+        count: 0,
+      });
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_run").get()).toEqual({
+        count: 0,
+      });
+      expect(database.prepare("SELECT COUNT(*) AS count FROM export_artifact").get()).toEqual({
+        count: 0,
+      });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("deletes only the artifact keys returned for the requested tenant and schedule", async () => {
+    const database = new DatabaseSync(":memory:");
+    const archive = memoryArchive();
+    try {
+      applyMigrations(database);
+      insertTenant(database, "tenant-a");
+      insertTenant(database, "tenant-b");
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive);
+      await repository.createSchedule("tenant-a", schedule("tenant-a"));
+      await repository.createSchedule("tenant-b", schedule("tenant-b"));
+      await completeArtifact(repository, "tenant-a", "json");
+      await completeArtifact(repository, "tenant-b", "json");
+      const keyFor = (tenantId: string): string => {
+        const row = database
+          .prepare("SELECT r2_key FROM export_artifact WHERE tenant_id = ? AND schedule_id = ?")
+          .get(tenantId, "schedule-1");
+        if (row === undefined || typeof row.r2_key !== "string") {
+          throw new Error(`artifact key fixture was missing for ${tenantId}`);
+        }
+        return row.r2_key;
+      };
+      const tenantAKey = keyFor("tenant-a");
+      const tenantBKey = keyFor("tenant-b");
+
+      await expect(repository.removeSchedule("tenant-a", "schedule-1")).resolves.toBe(true);
+
+      expect(archive.deleteCalls).toEqual([[tenantAKey]]);
+      expect(archive.has(tenantAKey)).toBe(false);
+      expect(archive.has(tenantBKey)).toBe(true);
+      await expect(repository.getSchedule("tenant-b", "schedule-1")).resolves.not.toBeNull();
+      expect(
+        database
+          .prepare("SELECT COUNT(*) AS count FROM export_artifact WHERE tenant_id = ?")
+          .get("tenant-b"),
+      ).toEqual({ count: 1 });
+    } finally {
+      database.close();
+    }
+  });
+
   it("selects a scheduled tenant after 1,000 schedule-less tenants despite completed history", async () => {
     const database = new DatabaseSync(":memory:");
     try {
@@ -1470,6 +1648,30 @@ function artifactDescriptor(kind: ExportArtifactDescriptor["kind"]): ExportArtif
   };
 }
 
+async function completeArtifact(
+  repository: ReturnType<typeof createD1ScheduledExportRepository>,
+  tenantId: string,
+  kind: ExportArtifactDescriptor["kind"],
+) {
+  const claim = await repository.claimPeriod(tenantId, "schedule-1", period.key, period.end);
+  if (claim.state !== "claimed") throw new Error("artifact fixture claim was not acquired");
+  const artifact = await repository.put(
+    tenantId,
+    { ...artifactDescriptor(kind), tenantId },
+    textStream(`payload-${tenantId}-${kind}`),
+    claim.claimToken,
+  );
+  await repository.completePeriod(
+    tenantId,
+    "schedule-1",
+    period.key,
+    claim.claimToken,
+    [artifact],
+    period.end,
+  );
+  return artifact;
+}
+
 function emptySource(): ScheduledExportDataSource {
   return {
     loadSnapshot(_tenantId, scope, exportPeriod) {
@@ -1556,8 +1758,14 @@ function sqliteDatabase(database: DatabaseSync): ExportPersistenceDatabase {
   };
 }
 
-function memoryArchive(): R2Bucket & { has(key: string): boolean } {
+function memoryArchive(options: { readonly failDelete?: boolean } = {}): R2Bucket & {
+  has(key: string): boolean;
+  readonly deletedKeys: readonly string[];
+  readonly deleteCalls: readonly (readonly string[])[];
+} {
   const values = new Map<string, Uint8Array>();
+  const deletedKeys: string[] = [];
+  const deleteCalls: string[][] = [];
   return {
     head: () => Promise.resolve(null),
     async put(key, value) {
@@ -1576,7 +1784,13 @@ function memoryArchive(): R2Bucket & { has(key: string): boolean } {
     resumeMultipartUpload: () => {
       throw new Error("not used");
     },
-    delete: () => Promise.resolve(undefined),
+    async delete(key) {
+      const keys = typeof key === "string" ? [key] : key;
+      deleteCalls.push([...keys]);
+      deletedKeys.push(...keys);
+      if (options.failDelete === true) throw new Error("R2 deletion failed");
+      for (const item of keys) values.delete(item);
+    },
     list: () =>
       Promise.resolve({
         objects: [],
@@ -1584,6 +1798,8 @@ function memoryArchive(): R2Bucket & { has(key: string): boolean } {
         truncated: false,
       }),
     has: (key) => values.has(key),
+    deletedKeys,
+    deleteCalls,
   };
 }
 

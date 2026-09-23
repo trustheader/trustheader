@@ -362,6 +362,168 @@ describe("bounded CT candidate queries", () => {
 });
 
 describe("community CT supplement", () => {
+  const observedRow = {
+    common_name: "examp1e.invalid",
+    id: 7,
+    issuer_ca_id: 12,
+    issuer_name: "Synthetic issuer",
+    name_value: "examp1e.invalid\n*.examp1e.invalid",
+    not_after: "2026-09-20T11:00:00Z",
+    not_before: "2026-08-01T11:00:00Z",
+    result_count: 1,
+    serial_number: "synthetic-serial",
+  };
+
+  function supplementFrom(body: unknown, now = NOW, maxAgeMs = 60 * 60 * 1000) {
+    const cache = {
+      get: vi.fn(() => Promise.resolve(null)),
+      put: vi.fn(() => Promise.resolve()),
+    };
+    const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(new Response(JSON.stringify(body))));
+    return {
+      cache,
+      fetcher,
+      result: refreshCommunitySupplement({
+        trigger: "cron",
+        search: "example.invalid",
+        endpoint: "https://community.invalid/search",
+        cache,
+        fetcher,
+        now: () => now,
+        maxAgeMs,
+      }),
+    };
+  }
+
+  it("accepts the captured row shape for this fetch without deriving observation from validity", async () => {
+    const { cache, result } = supplementFrom([observedRow]);
+
+    await expect(result).resolves.toMatchObject({
+      status: "fresh",
+      observedAt: "2026-08-20T12:00:00.000Z",
+      issuances: [
+        {
+          id: "community-7",
+          dnsNames: ["examp1e.invalid", "examp1e.invalid"],
+          observedAt: "2026-08-20T12:00:00.000Z",
+          notBefore: "2026-08-01T11:00:00.000Z",
+        },
+      ],
+    });
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("preserves support for a nonempty string ID", async () => {
+    const { result } = supplementFrom([{ ...observedRow, id: "issuance-7" }]);
+    await expect(result).resolves.toMatchObject({
+      status: "fresh",
+      issuances: [{ id: "community-issuance-7" }],
+    });
+  });
+
+  it.each(["id", "name_value", "not_before", "not_after"])(
+    "rejects an observed row missing %s",
+    async (field) => {
+      const row: Record<string, unknown> = { ...observedRow };
+      delete row[field];
+      const { cache, result } = supplementFrom([row]);
+      await expect(result).resolves.toMatchObject({
+        status: "unavailable",
+        reason: "invalid-response",
+      });
+      expect(cache.put).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["id", { id: null }],
+    ["name_value", { name_value: ["examp1e.invalid"] }],
+    ["not_before", { not_before: 123 }],
+    ["not_after", { not_after: null }],
+    ["entry_timestamp", { entry_timestamp: 123 }],
+  ])("rejects wrong type for %s", async (_field, change) => {
+    if (typeof change !== "object" || change === null) throw new Error("Invalid test case.");
+    const { result } = supplementFrom([{ ...observedRow, ...change }]);
+    await expect(result).resolves.toMatchObject({
+      status: "unavailable",
+      reason: "invalid-response",
+    });
+  });
+
+  it("accepts an empty search without inventing findings and rejects an oversized array", async () => {
+    const empty = supplementFrom([]);
+    await expect(empty.result).resolves.toMatchObject({ status: "fresh", issuances: [] });
+    const oversized = supplementFrom(Array.from({ length: 1001 }, () => observedRow));
+    await expect(oversized.result).resolves.toMatchObject({
+      status: "unavailable",
+      reason: "invalid-response",
+    });
+    expect(oversized.cache.put).not.toHaveBeenCalled();
+  });
+
+  it("does not reuse an untimestamped row on a later run and rejects stale or future timestamps", async () => {
+    const cacheValue = {
+      observedAt: "2026-08-20T12:00:00.000Z",
+      issuances: [{ ...observedRow, observedAt: "2026-08-20T12:00:00.000Z" }],
+    };
+    const cache = {
+      get: vi.fn(() => Promise.resolve(cacheValue as never)),
+      put: vi.fn(() => Promise.resolve()),
+    };
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(JSON.stringify([observedRow]))),
+    );
+    await refreshCommunitySupplement({
+      trigger: "cron",
+      search: "example.invalid",
+      endpoint: "https://community.invalid/search",
+      cache,
+      fetcher,
+      now: () => NOW + 1000,
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+
+    for (const entry_timestamp of ["2026-08-20T10:59:00Z", "2026-08-20T12:06:00Z"]) {
+      const { result } = supplementFrom([{ ...observedRow, entry_timestamp }]);
+      await expect(result).resolves.toMatchObject({ status: "fresh", issuances: [] });
+    }
+  });
+
+  it("passes the observed supplement through the cron product result with synthetic names", async () => {
+    const primary = {
+      query: vi.fn((candidate: string) =>
+        Promise.resolve({
+          status: "complete" as const,
+          candidate,
+          issuances: [],
+          rejectedIssuances: 0,
+          retryAfterMs: null,
+          reason: null,
+        }),
+      ),
+    };
+    const result = await runLookalikeCron({
+      trigger: "cron",
+      domain: "example.invalid",
+      candidates: ["examp1e.invalid"],
+      primary,
+      community: {
+        endpoint: "https://community.invalid/search",
+        cache: { get: () => Promise.resolve(null), put: () => Promise.resolve() },
+        fetcher: () => Promise.resolve(new Response(JSON.stringify([observedRow]))),
+      },
+      now: () => NOW,
+    });
+
+    expect(result.community).toMatchObject({ status: "fresh", issuances: [{ id: "community-7" }] });
+    expect(result.findings).toMatchObject([
+      {
+        source: "community",
+        candidates: ["examp1e.invalid"],
+        issuance: { observedAt: "2026-08-20T12:00:00.000Z" },
+      },
+    ]);
+  });
   it("is cron-only and caches fresh structured results", async () => {
     const cache = {
       get: vi.fn(() => Promise.resolve(null)),
@@ -410,6 +572,19 @@ describe("community CT supplement", () => {
       }),
     ).rejects.toThrow("cron");
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("caches retained timestamped rows when an untimestamped row is discarded", async () => {
+    const { cache, result } = supplementFrom([
+      { ...observedRow, id: 1, not_after: "2026-08-19T11:00:00Z" },
+      { ...observedRow, id: 2, entry_timestamp: "2026-08-20T11:59:00Z" },
+    ]);
+
+    await expect(result).resolves.toMatchObject({
+      status: "fresh",
+      issuances: [{ id: "community-2" }],
+    });
+    expect(cache.put).toHaveBeenCalledOnce();
   });
 
   it("rejects an oversized chunked supplement before buffering the full body", async () => {

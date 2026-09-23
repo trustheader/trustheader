@@ -6,6 +6,7 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 export const SPAM_CHECK_PATH = "/api/v1/spam-check";
 export const POSTMARK_SPAMCHECK_URL = "https://spamcheck.postmarkapp.com/filter";
 export const MAX_SPAM_CHECK_BYTES = 10 * 1024 * 1024;
+const SPAM_CHECK_TIMEOUT_MS = 10_000;
 
 export interface SpamCheckRule {
   readonly name: string | null;
@@ -77,24 +78,29 @@ export async function handle(
 
   const endpoint = context.spamCheck?.endpoint ?? POSTMARK_SPAMCHECK_URL;
   const requestFetch = context.spamCheck?.fetch ?? defaultFetch;
+  const signal = AbortSignal.timeout(SPAM_CHECK_TIMEOUT_MS);
   let response: Response;
   try {
     response = await requestFetch(endpoint, {
       method: "POST",
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
+      signal,
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email, options: "long" }),
     });
-  } catch {
+  } catch (error) {
+    logFetchFailure(error, signal);
     return upstreamFailure();
   }
 
   if (response.status === 429) {
+    logUpstreamFailure({ reason: "upstream-status", status: response.status });
     await discardResponse(response);
     return rateLimitedResponse(response.headers.get("retry-after"));
   }
   if (!response.ok) {
+    logUpstreamFailure({ reason: "upstream-status", status: response.status });
     await discardResponse(response);
     return upstreamFailure();
   }
@@ -102,13 +108,44 @@ export async function handle(
   let payload: unknown;
   try {
     payload = await response.json();
-  } catch {
+  } catch (error) {
+    if (signal.aborted || errorName(error) === "TimeoutError") {
+      logUpstreamFailure({ reason: "timeout" });
+    } else {
+      logUpstreamFailure({ reason: "invalid-json" });
+    }
     return upstreamFailure();
   }
   const result = parseSpamCheckResult(payload);
-  if (result === null) return upstreamFailure();
+  if (result === null) {
+    logUpstreamFailure({
+      reason: "invalid-shape",
+      keys: isRecord(payload) ? Object.keys(payload).slice(0, 20).map(safeDiagnosticName) : [],
+    });
+    return upstreamFailure();
+  }
 
   return apiSuccess(result);
+}
+
+function logFetchFailure(error: unknown, signal: AbortSignal): void {
+  if (signal.aborted || errorName(error) === "TimeoutError") {
+    logUpstreamFailure({ reason: "timeout" });
+  } else {
+    logUpstreamFailure({ reason: "fetch-rejected", errorName: errorName(error) });
+  }
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? safeDiagnosticName(error.name) : "Unknown";
+}
+
+function safeDiagnosticName(name: string): string {
+  return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(name) ? name : "[redacted]";
+}
+
+function logUpstreamFailure(detail: Record<string, unknown>): void {
+  console.error(JSON.stringify({ event: "spam-check-upstream-failure", ...detail }));
 }
 
 export function parseSpamCheckResult(value: unknown): SpamCheckResult | null {

@@ -20,6 +20,7 @@ const MAX_FAILURE_DETAIL_LENGTH = 2_000;
 const MAX_R2_CUSTOM_METADATA_BYTES = 8_192;
 const R2_MULTIPART_PART_BYTES = 5 * 1024 * 1024;
 const R2_MULTIPART_MAX_PARTS = 10_000;
+const MAX_R2_DELETE_BATCH_KEYS = 1_000;
 const DEFAULT_EXPORT_LIST_LIMIT = 1_000;
 const CHANNEL_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const SAFE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
@@ -835,15 +836,54 @@ export function createD1ScheduledExportRepository(
     async removeSchedule(tenantId, scheduleId) {
       const tenant = requiredTenant(tenantId);
       const schedule = requiredIdentifier(scheduleId, "export schedule ID");
-      const row = await database.first({
-        sql: `
-          DELETE FROM export_schedule
-          WHERE tenant_id = ?1 AND schedule_id = ?2
-          RETURNING tenant_id, schedule_id
-        `,
-        params: [tenant, schedule],
-      });
-      return row !== null;
+      const results = await database.batch([
+        {
+          sql: `
+            DELETE FROM export_artifact
+            WHERE tenant_id = ?1 AND schedule_id = ?2
+              AND EXISTS (
+                SELECT 1 FROM export_schedule
+                WHERE tenant_id = ?1 AND schedule_id = ?2
+              )
+            RETURNING r2_key
+          `,
+          params: [tenant, schedule],
+        },
+        {
+          sql: `
+            DELETE FROM export_run
+            WHERE tenant_id = ?1 AND schedule_id = ?2
+              AND EXISTS (
+                SELECT 1 FROM export_schedule
+                WHERE tenant_id = ?1 AND schedule_id = ?2
+              )
+          `,
+          params: [tenant, schedule],
+        },
+        {
+          sql: `
+            DELETE FROM export_schedule
+            WHERE tenant_id = ?1 AND schedule_id = ?2
+            RETURNING tenant_id, schedule_id
+          `,
+          params: [tenant, schedule],
+        },
+      ]);
+      const removedSchedule = results[2]?.[0];
+      if (removedSchedule === undefined) return false;
+      assertTenantRow(removedSchedule, tenant, "export schedule deletion");
+
+      const artifactKeys = (results[0] ?? []).flatMap((row) =>
+        typeof row.r2_key === "string" && row.r2_key.length > 0 ? [row.r2_key] : [],
+      );
+      for (let offset = 0; offset < artifactKeys.length; offset += MAX_R2_DELETE_BATCH_KEYS) {
+        try {
+          await archive.delete(artifactKeys.slice(offset, offset + MAX_R2_DELETE_BATCH_KEYS));
+        } catch {
+          // D1 is authoritative; failed best-effort cleanup can leave unreachable R2 bytes.
+        }
+      }
+      return true;
     },
 
     async listRuns(tenantId, scheduleId, page) {
