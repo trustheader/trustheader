@@ -194,16 +194,94 @@ function checkDetachedGlobalFetch(relativePath, source, failures) {
       `Design rule 14: ${relativePath} falls back to the bare global fetch. Import defaultFetch from shared/fetcher; a detached fetch throws Illegal invocation at runtime.`,
     );
   }
-  const assigned = /(?:const|let|var|this\.\w+)\s*(?:\w+\s*)?=\s*fetch\s*;/g;
-  if (assigned.test(source)) {
+  const sourceFile = ts.createSourceFile(relativePath, source, ts.ScriptTarget.Latest, true);
+  let stored = false;
+  const bindsFetch = (name) =>
+    ts.isIdentifier(name)
+      ? name.text === "fetch"
+      : name.elements.some((element) => ts.isBindingElement(element) && bindsFetch(element.name));
+  const isGlobalFetch = (node) => {
+    for (let scope = node.parent; scope; scope = scope.parent) {
+      if (
+        ts.isFunctionLike(scope) &&
+        scope.parameters.some((parameter) => bindsFetch(parameter.name))
+      ) {
+        return false;
+      }
+      if (
+        ts.isCatchClause(scope) &&
+        scope.variableDeclaration &&
+        bindsFetch(scope.variableDeclaration.name)
+      ) {
+        return false;
+      }
+      if (ts.isBlock(scope) || ts.isSourceFile(scope)) {
+        for (const statement of scope.statements) {
+          if (
+            ts.isVariableStatement(statement) &&
+            statement.declarationList.declarations.some((declaration) =>
+              bindsFetch(declaration.name),
+            )
+          ) {
+            return false;
+          }
+          if (ts.isFunctionDeclaration(statement) && statement.name?.text === "fetch") {
+            return false;
+          }
+          if (
+            ts.isSourceFile(scope) &&
+            ts.isImportDeclaration(statement) &&
+            statement.importClause &&
+            (statement.importClause.name?.text === "fetch" ||
+              statement.importClause.namedBindings?.elements?.some(
+                (element) => element.name.text === "fetch",
+              ))
+          ) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  };
+  const isBareFetch = (node) => {
+    if (node === undefined) return false;
+    const candidate = unwrapped(node);
+    return ts.isIdentifier(candidate) && candidate.text === "fetch" && isGlobalFetch(candidate);
+  };
+  const visit = (node) => {
+    if (
+      (ts.isParameter(node) && isBareFetch(node.initializer)) ||
+      (ts.isVariableDeclaration(node) && isBareFetch(node.initializer)) ||
+      (ts.isPropertyDeclaration(node) && isBareFetch(node.initializer)) ||
+      (ts.isPropertyAssignment(node) && isBareFetch(node.initializer)) ||
+      (ts.isShorthandPropertyAssignment(node) &&
+        node.name.text === "fetch" &&
+        isGlobalFetch(node.name)) ||
+      (ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        isBareFetch(node.right))
+    ) {
+      stored = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  if (stored) {
     failures.push(
-      `Design rule 14: ${relativePath} assigns the global fetch to a variable. Import defaultFetch from shared/fetcher instead.`,
+      `Design rule 14: ${relativePath} stores the bare global fetch. Import defaultFetch from shared/fetcher instead.`,
     );
   }
 }
 
 function unwrapped(expression) {
-  if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression)) {
+  if (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isTypeAssertionExpression(expression) ||
+    ts.isNonNullExpression(expression)
+  ) {
     return unwrapped(expression.expression);
   }
   return expression;

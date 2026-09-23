@@ -1,10 +1,13 @@
+import { defaultFetch } from "../../shared/fetcher";
 import type { AbuseContactLookup } from "./types";
 
 export const IANA_IPV4_RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/ipv4.json";
 export const IANA_IPV6_RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/ipv6.json";
 const maximumResponseBytes = 512 * 1024;
 
-export function createRdapAbuseContactLookup(fetcher: typeof fetch = fetch): AbuseContactLookup {
+export function createRdapAbuseContactLookup(
+  fetcher: typeof fetch = defaultFetch,
+): AbuseContactLookup {
   return {
     async lookup(sourceIp) {
       const address = parseIp(sourceIp);

@@ -8,4 +8,4 @@
  * plain function has no receiver requirement. The fault only appears in
  * production. Always fall back to this wrapper rather than to `fetch` itself.
  */
-export const defaultFetch: typeof fetch = (input, init) => fetch(input, init);
+export const defaultFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);

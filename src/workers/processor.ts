@@ -3,6 +3,7 @@ import {
   createAlertChannelTargetStore,
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
+import type { AssessmentExecutionContext } from "../assessment/context";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import {
   createD1RegistrationPersistence,
@@ -108,8 +109,9 @@ import {
 } from "../reference-data/sending-platform-catalogue";
 import { resolveStoreFirstSecret } from "../security/access";
 import { ExternalDependencyFailure } from "../shared/errors";
+import { defaultFetch } from "../shared/fetcher";
 import { correlationFromR2Key, createOperationContext } from "../shared/logging";
-import { createResolver } from "../shared/resolver";
+import { createResolver, type Resolver } from "../shared/resolver";
 import {
   createD1DetailRetentionDatabase,
   type DetailRetentionCycleResult,
@@ -436,7 +438,10 @@ function promotedPlatformKey(address: string, dataset: PlatformSpfDataset | null
   if (dataset === null) return null;
   return (
     dataset.entries
-      .map((entry) => ({ entry, match: matchPlatformPrefix(address, entry.expansion.prefixes) }))
+      .map((entry) => ({
+        entry,
+        match: matchPlatformPrefix(address, entry.expansion.prefixes),
+      }))
       .filter(
         (
           candidate,
@@ -540,7 +545,10 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           );
         } catch {
           console.error(
-            JSON.stringify({ event: "pre-resolution-replay-failed", worker: "processor" }),
+            JSON.stringify({
+              event: "pre-resolution-replay-failed",
+              worker: "processor",
+            }),
           );
         }
         if (result.failed > 0) {
@@ -722,8 +730,16 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           now,
           retentionDays,
         });
-        const result = await drainReportDetails({ database, now, retentionDays });
-        const after = await measureReportDetailRetentionBacklog({ database, now, retentionDays });
+        const result = await drainReportDetails({
+          database,
+          now,
+          retentionDays,
+        });
+        const after = await measureReportDetailRetentionBacklog({
+          database,
+          now,
+          retentionDays,
+        });
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -847,7 +863,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           now: new Date(),
           ...((env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS === undefined
             ? {}
-            : { retentionDays: (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS }),
+            : {
+                retentionDays: (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS,
+              }),
         });
         console.log(
           JSON.stringify({
@@ -924,13 +942,19 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       try {
         const now = new Date();
         const database = createD1PreResolutionArchiveDatabase(env.DB);
-        const before = await measurePreResolutionRetentionBacklog({ database, now });
+        const before = await measurePreResolutionRetentionBacklog({
+          database,
+          now,
+        });
         const result = await drainPreResolutionArchives({
           database,
           archive: env.ARCHIVE,
           now,
         });
-        const after = await measurePreResolutionRetentionBacklog({ database, now });
+        const after = await measurePreResolutionRetentionBacklog({
+          database,
+          now,
+        });
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -1014,7 +1038,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       try {
         const result = await refreshPlatformSourceIntelligence({
           bucket: env.REFERENCE_DATA,
-          catalogue: createSendingPlatformCatalogueAccessor({ bucket: env.REFERENCE_DATA }),
+          catalogue: createSendingPlatformCatalogueAccessor({
+            bucket: env.REFERENCE_DATA,
+          }),
           resolver: createResolver({
             primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
             secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
@@ -1047,7 +1073,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       });
       const triage = createD1TriageDatabase(env.DB);
       const receiptEvents = createD1ReceiptEventDatabase(env.DB);
-      const inboundRdap = createRdapClient({ cache: createRdapKvCache(env.CACHE) });
+      const inboundRdap = createRdapClient({
+        cache: createRdapKvCache(env.CACHE),
+      });
       if (batch.queue.endsWith("-dlq")) {
         const reportDeadLetters: Message[] = [];
         for (const message of batch.messages) {
@@ -1360,12 +1388,13 @@ export async function runScheduledCorrespondentPosture(env: Cloudflare.Processor
   });
   const handler = createCorrespondentPostureScheduledHandler({
     repository: createD1CorrespondentPostureRepository(env.DB),
-    checks: createRegistryCorrespondentPostureCheckRunner(assessmentRegistry, (domain) => ({
-      domain,
-      resolver,
-      fetcher: fetch,
-      reportingDomain: env.REPORTING_DOMAIN,
-    })),
+    checks: createRegistryCorrespondentPostureCheckRunner(assessmentRegistry, (domain) =>
+      createScheduledCorrespondentAssessmentContext({
+        domain,
+        resolver,
+        reportingDomain: env.REPORTING_DOMAIN,
+      }),
+    ),
     assessmentBudget: budget,
   });
   const tenants = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
@@ -1396,6 +1425,19 @@ export async function runScheduledCorrespondentPosture(env: Cloudflare.Processor
   };
 }
 
+export function createScheduledCorrespondentAssessmentContext(input: {
+  readonly domain: string;
+  readonly resolver: Resolver;
+  readonly reportingDomain: string;
+}): AssessmentExecutionContext {
+  return {
+    domain: input.domain,
+    resolver: input.resolver,
+    fetcher: defaultFetch,
+    reportingDomain: input.reportingDomain,
+  };
+}
+
 function positiveIntegerAtMost(value: string, maximum: number): number {
   if (!/^[1-9][0-9]*$/u.test(value)) {
     throw new Error("CORRESPONDENT_ASSESSMENT_BUDGET is invalid");
@@ -1423,7 +1465,11 @@ function createRdapKvCache(cache: KVNamespace): RdapCache {
       const ttl = rdapCacheTtl(headers["cache-control"]);
       await cache.put(
         rdapKvKey(request),
-        JSON.stringify({ status: copy.status, headers, body: await copy.text() }),
+        JSON.stringify({
+          status: copy.status,
+          headers,
+          body: await copy.text(),
+        }),
         { expirationTtl: ttl },
       );
     },

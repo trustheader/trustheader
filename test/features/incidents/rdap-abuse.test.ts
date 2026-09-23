@@ -3,11 +3,37 @@ import { describe, expect, it, vi } from "vitest";
 import { createRdapAbuseContactLookup } from "../../../src/features/incidents";
 
 describe("incident RDAP abuse contact lookup", () => {
+  it("keeps the default global fetch receiver without making a live request", async () => {
+    const originalFetch = globalThis.fetch;
+    const fetcher = vi
+      .fn(function (this: typeof globalThis, input: RequestInfo | URL) {
+        expect(this).toBe(globalThis);
+        return Promise.resolve(
+          String(input) === "https://data.iana.org/rdap/ipv4.json"
+            ? Response.json({
+                services: [[["192.0.2.0/24"], ["https://rir.example.invalid/"]]],
+              })
+            : Response.json({ entities: [] }),
+        );
+      })
+      .mockName("receiver-sensitive-global-fetch");
+    globalThis.fetch = fetcher as typeof fetch;
+
+    try {
+      await expect(createRdapAbuseContactLookup().lookup("192.0.2.10")).resolves.toBeNull();
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("uses the IANA IP bootstrap and returns only an abuse-role email", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        Response.json({ services: [[["192.0.2.0/24"], ["https://rir.example.invalid/"]]] }),
+        Response.json({
+          services: [[["192.0.2.0/24"], ["https://rir.example.invalid/"]]],
+        }),
       )
       .mockResolvedValueOnce(
         Response.json({
@@ -40,10 +66,14 @@ describe("incident RDAP abuse contact lookup", () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        Response.json({ services: [[["2001:db8::/32"], ["https://rir.example.invalid/"]]] }),
+        Response.json({
+          services: [[["2001:db8::/32"], ["https://rir.example.invalid/"]]],
+        }),
       )
       .mockResolvedValueOnce(
-        new Response("{}", { headers: { "content-length": String(512 * 1024 + 1) } }),
+        new Response("{}", {
+          headers: { "content-length": String(512 * 1024 + 1) },
+        }),
       );
     await expect(createRdapAbuseContactLookup(fetcher).lookup("2001:db8::1")).rejects.toThrow(
       "exceeds byte limit",
@@ -67,7 +97,9 @@ describe("incident RDAP abuse contact lookup", () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        Response.json({ services: [[["192.0.2.0/24"], ["https://rir.example.invalid/"]]] }),
+        Response.json({
+          services: [[["192.0.2.0/24"], ["https://rir.example.invalid/"]]],
+        }),
       )
       .mockResolvedValueOnce(response);
 
@@ -84,7 +116,9 @@ describe("incident RDAP abuse contact lookup", () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        Response.json({ services: [[["192.0.2.0/24"], ["https://rir.example.invalid/"]]] }),
+        Response.json({
+          services: [[["192.0.2.0/24"], ["https://rir.example.invalid/"]]],
+        }),
       )
       .mockResolvedValueOnce(new Response(nested));
 

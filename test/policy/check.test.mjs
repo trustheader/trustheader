@@ -97,7 +97,10 @@ import "./observability/telemetry";
     status: "active",
     sourceUrls: ["https://example.invalid/data"],
     checkedAt: "2026-08-20",
-    licence: { spdx: "CC0-1.0", evidenceUrl: "https://example.invalid/licence" },
+    licence: {
+      spdx: "CC0-1.0",
+      evidenceUrl: "https://example.invalid/licence",
+    },
     acquisitionMode: "source-embedded",
     redistribution: { verdict: "permitted", evidence: "Fixture grant." },
     consumers: ["src/example.ts"],
@@ -233,7 +236,11 @@ describe("Workers policy check", () => {
     const root = createFixture();
     const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
     config.env.app.ratelimits = [
-      { name: "UNUSED_FIXTURE_LIMITER", namespace_id: "1000", simple: { limit: 1, period: 60 } },
+      {
+        name: "UNUSED_FIXTURE_LIMITER",
+        namespace_id: "1000",
+        simple: { limit: 1, period: 60 },
+      },
     ];
 
     await expect(validateUnusedDeclarations(root, config)).resolves.toContain(
@@ -283,7 +290,11 @@ describe("Workers policy check", () => {
     const root = createFixture();
     const stale = [
       ...PROGRAMMATIC_ONLY_ROUTES,
-      { method: "GET", path: "/api/v1/removed", reason: "No longer a real endpoint." },
+      {
+        method: "GET",
+        path: "/api/v1/removed",
+        reason: "No longer a real endpoint.",
+      },
     ];
 
     await expect(validateApiRouteAccounting(root, stale)).resolves.toMatchObject({
@@ -295,7 +306,11 @@ describe("Workers policy check", () => {
     const root = createFixture();
     await expect(
       validateApiRouteAccounting(root, [
-        { method: "POST", path: "/api/v1/alerts/template-trigger", reason: "   " },
+        {
+          method: "POST",
+          path: "/api/v1/alerts/template-trigger",
+          reason: "   ",
+        },
       ]),
     ).resolves.toMatchObject({
       failures: expect.arrayContaining([
@@ -308,7 +323,11 @@ describe("Workers policy check", () => {
     const root = createFixture();
     await expect(
       validateApiRouteAccounting(root, [
-        { method: "POST", path: "/api/v1/alerts/template-trigger", reason: "harness" },
+        {
+          method: "POST",
+          path: "/api/v1/alerts/template-trigger",
+          reason: "harness",
+        },
       ]),
     ).resolves.toMatchObject({
       failures: expect.arrayContaining([
@@ -380,8 +399,12 @@ describe("Workers policy check", () => {
   });
 
   it("counts a caller reachable through a mounted dynamic import", async () => {
-    const root = createFixture({ entrySource: `void import("./example.jsx");\n` });
-    await expect(validateApiRouteAccounting(root)).resolves.toMatchObject({ failures: [] });
+    const root = createFixture({
+      entrySource: `void import("./example.jsx");\n`,
+    });
+    await expect(validateApiRouteAccounting(root)).resolves.toMatchObject({
+      failures: [],
+    });
   });
 
   it("fails rather than skipping missing observability input", () => {
@@ -417,6 +440,51 @@ describe("Workers policy check", () => {
       "Design rule 3: src/example.ts uses Promise.all() over a mapped collection.",
     );
     expect(output).toContain("fetches a DNS resolver outside src/shared/resolver.ts");
+  });
+
+  it.each([
+    "export function lookup(fetcher = fetch) { return fetcher; }\n",
+    "export const context = { fetcher: fetch };\n",
+    "export const context = { fetcher: (fetch) };\n",
+    "export const context = { fetcher: fetch as typeof fetch };\n",
+    "export const context = { fetcher: <typeof fetch>fetch };\n",
+    "export const context = { fetcher: fetch! };\n",
+  ])("rejects a stored raw global fetch reference", (source) => {
+    expect(runPolicy(createFixture({ source }))).toContain(
+      "Design rule 14: src/example.ts stores the bare global fetch.",
+    );
+  });
+
+  it("allows a shorthand property for a locally bound fetch", () => {
+    for (const source of [
+      "export function lookup(fetch) { return { fetch }; }\n",
+      "export function lookup({ fetch }) { return { fetch }; }\n",
+      "export function lookup() { const fetch = () => null; return { fetch }; }\n",
+      "export function lookup() { const { fetch } = provider; return { fetch }; }\n",
+      "import { fetch } from './fetcher'; export const context = { fetch };\n",
+    ]) {
+      expect(runPolicy(createFixture({ source }))).not.toContain(
+        "Design rule 14: src/example.ts stores the bare global fetch.",
+      );
+    }
+  });
+
+  it("allows stored references to a locally bound fetch", () => {
+    for (const source of [
+      "export function lookup(fetch) { const fetcher = fetch; return fetcher; }\n",
+      "export function lookup({ fetch }) { return { fetcher: fetch }; }\n",
+      "export function lookup() { const { fetch } = provider; return fetch as typeof fetch; }\n",
+    ]) {
+      expect(runPolicy(createFixture({ source }))).not.toContain(
+        "Design rule 14: src/example.ts stores the bare global fetch.",
+      );
+    }
+  });
+
+  it("rejects a shorthand property for global fetch", () => {
+    expect(runPolicy(createFixture({ source: "export const context = { fetch };\n" }))).toContain(
+      "Design rule 14: src/example.ts stores the bare global fetch.",
+    );
   });
 
   it("allows resolver URLs assigned before fetch inside the resolver module", () => {
