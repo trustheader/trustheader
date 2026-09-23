@@ -8,7 +8,7 @@ export const POSTMARK_SPAMCHECK_URL = "https://spamcheck.postmarkapp.com/filter"
 export const MAX_SPAM_CHECK_BYTES = 10 * 1024 * 1024;
 
 export interface SpamCheckRule {
-  readonly name: string;
+  readonly name: string | null;
   readonly score: number;
   readonly description: string;
 }
@@ -68,6 +68,13 @@ export async function handle(
     return invalidRequest();
   }
 
+  let email: string;
+  try {
+    email = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    return invalidRequest();
+  }
+
   const endpoint = context.spamCheck?.endpoint ?? POSTMARK_SPAMCHECK_URL;
   const requestFetch = context.spamCheck?.fetch ?? defaultFetch;
   let response: Response;
@@ -76,7 +83,8 @@ export async function handle(
       method: "POST",
       cache: "no-store",
       redirect: "error",
-      body: postmarkRequestBody(bytes),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, options: "long" }),
     });
   } catch {
     return upstreamFailure();
@@ -105,40 +113,80 @@ export async function handle(
 
 export function parseSpamCheckResult(value: unknown): SpamCheckResult | null {
   if (!isRecord(value) || value.success !== true) return null;
-  if (typeof value.score !== "number" || !Number.isFinite(value.score)) return null;
+  const score = numericScore(value.score);
+  if (score === null) return null;
   if (typeof value.report !== "string") return null;
   if (!Array.isArray(value.rules)) return null;
 
-  const rules: SpamCheckRule[] = [];
+  const parsedRules: Omit<SpamCheckRule, "name">[] = [];
   for (const rule of value.rules) {
-    if (
-      !isRecord(rule) ||
-      typeof rule.name !== "string" ||
-      rule.name.trim() === "" ||
-      typeof rule.score !== "number" ||
-      !Number.isFinite(rule.score) ||
-      typeof rule.description !== "string"
-    ) {
-      return null;
-    }
-    rules.push({
-      name: rule.name,
-      score: rule.score,
-      description: rule.description,
-    });
+    if (!isRecord(rule) || typeof rule.description !== "string") return null;
+    const ruleScore = numericScore(rule.score);
+    if (ruleScore === null) return null;
+    parsedRules.push({ score: ruleScore, description: rule.description });
   }
 
+  const reportRows = parseReportRows(value.report);
+  const matches = parsedRules.map((rule) =>
+    reportRows.flatMap((row, index) => (sameRule(rule, row) ? [index] : [])),
+  );
+  const rules = parsedRules.map((rule, index): SpamCheckRule => {
+    const candidate = matches[index];
+    const reportIndex = candidate?.length === 1 ? candidate[0] : undefined;
+    const uniquelyClaimed =
+      reportIndex !== undefined &&
+      matches.filter((otherMatches) => otherMatches.includes(reportIndex)).length === 1;
+    return {
+      ...rule,
+      name: uniquelyClaimed ? (reportRows[reportIndex]?.name ?? null) : null,
+    };
+  });
+
   return {
-    score: value.score,
+    score,
     rules,
     report: value.report,
   };
 }
 
-function postmarkRequestBody(bytes: Uint8Array): FormData {
-  const form = new FormData();
-  form.append("email", new Blob([bytes], { type: "message/rfc822" }), "message.eml");
-  return form;
+function numericScore(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(normalized)) return null;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+interface ReportRuleRow {
+  readonly name: string;
+  readonly score: number;
+  readonly description: string;
+}
+
+function parseReportRows(report: string): readonly ReportRuleRow[] {
+  const rows: ReportRuleRow[] = [];
+  for (const line of report.split(/\r?\n/u)) {
+    const match = /^\s*(\S+)\s+(\S+)\s+(.+?)\s*$/u.exec(line);
+    if (match === null) continue;
+    const score = numericScore(match[1]);
+    const name = match[2];
+    const description = match[3];
+    if (score === null || name === undefined || description === undefined) continue;
+    rows.push({ name, score, description });
+  }
+  return rows;
+}
+
+function sameRule(rule: Pick<SpamCheckRule, "score" | "description">, row: ReportRuleRow): boolean {
+  return (
+    rule.score === row.score &&
+    normalizeDescription(rule.description) === normalizeDescription(row.description)
+  );
+}
+
+function normalizeDescription(value: string): string {
+  return value.trim().replace(/\s+/gu, " ");
 }
 
 async function readBounded(

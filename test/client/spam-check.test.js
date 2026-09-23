@@ -99,6 +99,23 @@ describe("spam-check client", () => {
 
     await expect(submitSpamCheck(file, request)).rejects.toMatchObject({ status: 502 });
     expect(isSpamCheckResult(result)).toBe(true);
+    expect(isSpamCheckResult({ ...result, rules: [{ ...result.rules[0], name: null }] })).toBe(
+      true,
+    );
     expect(isSpamCheckResult({ score: 1, rules: [], report: 4 })).toBe(false);
+  });
+
+  it("renders a rule whose name could not be derived without inventing one", () => {
+    const unnamedResult = {
+      ...result,
+      rules: [{ name: null, score: 0.8, description: "Unmatched recorded description" }],
+    };
+    const findings = renderToStaticMarkup(
+      createElement(SpamCheckResult, { result: unnamedResult }),
+    );
+
+    expect(findings).toContain("score 0.8");
+    expect(findings).toContain("Unmatched recorded description");
+    expect(findings).not.toContain(">null<");
   });
 });

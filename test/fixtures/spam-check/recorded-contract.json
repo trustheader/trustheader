@@ -1,0 +1,41 @@
+{
+  "multipart_probe": {
+    "body": {
+      "message": "Missing required parameter 'email'",
+      "success": false
+    },
+    "status": 400
+  },
+  "request_message_eml": "From: sender@example.invalid\nTo: recipient@example.invalid\nSubject: Probe message\nDate: Wed, 23 Sep 2026 00:00:00 +0000\nMessage-ID: <probe-1@example.invalid>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n\nHello, this is a fabricated reserved-domain probe message.\n",
+  "responses": {
+    "long": {
+      "body": {
+        "report": " pts rule                   description                                       \n---- ---------------------- --------------------------------------------------\n-0.0 NO_RELAYS              Informational: message was not relayed via SMTP   \n 0.8 DKIM_ADSP_NXDOMAIN     No valid author signature and domain not in DNS   \n-0.0 NO_RECEIVED            Informational: message has no Received headers    ",
+        "rules": [
+          {
+            "description": "Informational: message was not relayed via SMTP",
+            "score": "-0.0"
+          },
+          {
+            "description": "No valid author signature and domain not in DNS",
+            "score": "0.8"
+          },
+          {
+            "description": "Informational: message has no Received headers",
+            "score": "-0.0"
+          }
+        ],
+        "score": "0.8",
+        "success": true
+      },
+      "status": 200
+    },
+    "short": {
+      "body": {
+        "score": "0.8",
+        "success": true
+      },
+      "status": 200
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -20,18 +21,19 @@ const accessEnvironment = {
   },
 };
 
-const upstreamResult = {
-  success: true,
-  score: 3.2,
-  rules: [
-    {
-      name: "BAYES_99",
-      score: 3.2,
-      description: "Message has a high probability of being spam",
-    },
-  ],
-  report: "Content analysis details\n",
-};
+interface RecordedContract {
+  readonly multipart_probe: { readonly body: unknown; readonly status: number };
+  readonly request_message_eml: string;
+  readonly responses: {
+    readonly long: { readonly body: unknown; readonly status: number };
+    readonly short: { readonly body: unknown; readonly status: number };
+  };
+}
+
+const recordedContract = JSON.parse(
+  readFileSync("test/fixtures/spam-check/recorded-contract.json", "utf8"),
+) as RecordedContract;
+const upstreamResult = recordedContract.responses.long.body;
 
 describe("spam-check API module", () => {
   it("forwards one operator-submitted raw message and returns the validated result", async () => {
@@ -44,7 +46,7 @@ describe("spam-check API module", () => {
       ),
     );
     const context = dependencies({ spamCheck: { fetch: upstream } });
-    const raw = "From: sender@example.invalid\r\nTo: recipient@example.invalid\r\n\r\nHello";
+    const raw = recordedContract.request_message_eml;
 
     const response = await handle(request(raw), context);
 
@@ -53,9 +55,25 @@ describe("spam-check API module", () => {
       apiVersion: "v1",
       status: "ok",
       data: {
-        score: 3.2,
-        rules: upstreamResult.rules,
-        report: upstreamResult.report,
+        score: 0.8,
+        rules: [
+          {
+            name: "NO_RELAYS",
+            score: 0,
+            description: "Informational: message was not relayed via SMTP",
+          },
+          {
+            name: "DKIM_ADSP_NXDOMAIN",
+            score: 0.8,
+            description: "No valid author signature and domain not in DNS",
+          },
+          {
+            name: "NO_RECEIVED",
+            score: 0,
+            description: "Informational: message has no Received headers",
+          },
+        ],
+        report: expect.stringContaining("DKIM_ADSP_NXDOMAIN"),
       },
     });
     expect(upstream).toHaveBeenCalledTimes(1);
@@ -63,11 +81,8 @@ describe("spam-check API module", () => {
     expect(endpoint).toBe(POSTMARK_SPAMCHECK_URL);
     expect(init.method).toBe("POST");
     expect(init.redirect).toBe("error");
-    expect(init.headers).toBeUndefined();
-    expect(init.body).toBeInstanceOf(FormData);
-    const submitted = (init.body as FormData).get("email");
-    expect(submitted).toBeInstanceOf(Blob);
-    await expect((submitted as Blob).text()).resolves.toBe(raw);
+    expect(init.headers).toEqual({ "content-type": "application/json" });
+    expect(JSON.parse(String(init.body))).toEqual({ email: raw, options: "long" });
   });
 
   it("survives the combined authentication, authorization, and module dispatcher", async () => {
@@ -88,7 +103,7 @@ describe("spam-check API module", () => {
     expect(upstream).toHaveBeenCalledOnce();
     await expect(response.json()).resolves.toMatchObject({
       status: "ok",
-      data: { score: 3.2, report: upstreamResult.report },
+      data: { score: 0.8, report: expect.stringContaining("NO_RELAYS") },
     });
   });
 
@@ -139,6 +154,13 @@ describe("spam-check API module", () => {
       vi.fn(() => Promise.resolve(new Response("failed", { status: 503 }))),
       vi.fn(() => Promise.reject(new Error("network unavailable"))),
       vi.fn(() => Promise.resolve(new Response(JSON.stringify({ success: true, score: 1 })))),
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify(recordedContract.multipart_probe.body), {
+            status: recordedContract.multipart_probe.status,
+          }),
+        ),
+      ),
     ];
 
     for (const upstream of statuses) {
@@ -164,19 +186,66 @@ describe("spam-check API module", () => {
     expect(response?.status).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
   });
+
+  it("rejects invalid UTF-8 before contacting Postmark", async () => {
+    const upstream = vi.fn(() => Promise.resolve(new Response(JSON.stringify(upstreamResult))));
+    const response = await handle(
+      request(new Uint8Array([0xc3, 0x28])),
+      dependencies({ spamCheck: { fetch: upstream } }),
+    );
+
+    expect(response?.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
 });
 
 describe("parseSpamCheckResult", () => {
-  it("keeps only the score, matched rules, and long-form report fields", () => {
+  it("parses the recorded long response with numeric scores and report-derived names", () => {
+    expect(parseSpamCheckResult(upstreamResult)).toMatchObject({
+      score: 0.8,
+      rules: [
+        { name: "NO_RELAYS", score: -0 },
+        { name: "DKIM_ADSP_NXDOMAIN", score: 0.8 },
+        { name: "NO_RECEIVED", score: -0 },
+      ],
+    });
+  });
+
+  it("returns null names when report matching is absent or ambiguous", () => {
     expect(
       parseSpamCheckResult({
-        ...upstreamResult,
-        unexpected: "not returned",
+        success: true,
+        score: "1.0",
+        rules: [{ score: "1.0", description: "No matching report row" }],
+        report: " 1.0 OTHER_RULE A different description",
+      }),
+    ).toMatchObject({ rules: [{ name: null }] });
+
+    expect(
+      parseSpamCheckResult({
+        success: true,
+        score: "2.0",
+        rules: [
+          { score: "1.0", description: "Duplicated description" },
+          { score: "1.0", description: "Duplicated description" },
+        ],
+        report: " 1.0 FIRST_RULE Duplicated description\n 1.0 SECOND_RULE Duplicated description",
+      }),
+    ).toMatchObject({ rules: [{ name: null }, { name: null }] });
+  });
+
+  it("accepts finite numeric scores as numbers", () => {
+    expect(
+      parseSpamCheckResult({
+        success: true,
+        score: 0,
+        rules: [{ score: 0, description: "Numeric zero" }],
+        report: "-0.0 NUMERIC_ZERO Numeric zero",
       }),
     ).toEqual({
-      score: 3.2,
-      rules: upstreamResult.rules,
-      report: upstreamResult.report,
+      score: 0,
+      rules: [{ name: "NUMERIC_ZERO", score: 0, description: "Numeric zero" }],
+      report: "-0.0 NUMERIC_ZERO Numeric zero",
     });
   });
 
@@ -184,7 +253,23 @@ describe("parseSpamCheckResult", () => {
     expect(parseSpamCheckResult({ success: false, score: 0, rules: [], report: "" })).toBeNull();
     expect(parseSpamCheckResult({ success: true, score: 0, rules: [], report: 42 })).toBeNull();
     expect(
-      parseSpamCheckResult({ success: true, score: 0, rules: [{ name: "RULE" }], report: "" }),
+      parseSpamCheckResult({
+        success: true,
+        score: 0,
+        rules: [{ description: "RULE" }],
+        report: "",
+      }),
+    ).toBeNull();
+    expect(
+      parseSpamCheckResult({ success: true, score: "Infinity", rules: [], report: "" }),
+    ).toBeNull();
+    expect(
+      parseSpamCheckResult({
+        success: true,
+        score: 0,
+        rules: [{ score: "NaN", description: "Invalid score" }],
+        report: "",
+      }),
     ).toBeNull();
   });
 });

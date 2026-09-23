@@ -78,8 +78,7 @@ export function isSpamCheckResult(value) {
         rule !== null &&
         typeof rule === "object" &&
         !Array.isArray(rule) &&
-        typeof rule.name === "string" &&
-        rule.name.trim() !== "" &&
+        (rule.name === null || (typeof rule.name === "string" && rule.name.trim() !== "")) &&
         typeof rule.score === "number" &&
         Number.isFinite(rule.score) &&
         typeof rule.description === "string",
@@ -233,10 +232,15 @@ export function SpamCheckResult({ result }) {
           <p className="px-6 py-4 text-sm text-ink-soft">No matched rules were returned.</p>
         ) : (
           <ul className="divide-y divide-border">
-            {result.rules.map((rule) => (
-              <li className="grid gap-1 px-6 py-4" key={`${rule.name}:${rule.score}`}>
+            {result.rules.map((rule, index) => (
+              <li
+                className="grid gap-1 px-6 py-4"
+                key={`${rule.name ?? "unnamed"}:${rule.score}:${rule.description}:${index}`}
+              >
                 <div className="flex flex-wrap items-baseline gap-x-2">
-                  <strong className="font-mono text-sm font-medium text-ink">{rule.name}</strong>
+                  {rule.name === null ? null : (
+                    <strong className="font-mono text-sm font-medium text-ink">{rule.name}</strong>
+                  )}
                   <span className="font-mono text-xs text-ink-muted">score {rule.score}</span>
                 </div>
                 <p className="text-sm text-ink-soft">{rule.description}</p>
