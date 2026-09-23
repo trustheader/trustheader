@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.33.0](https://github.com/m7kni/dmarc-reporties/compare/v0.32.1...v0.33.0) (2026-09-23)
+
+
+### Features
+
+* seed staging corpus before browser proof ([11e69e8](https://github.com/m7kni/dmarc-reporties/commit/11e69e8c71e0844792d030f9c3c1ae217dd15d7a))
+
+
+### Bug Fixes
+
+* align spam check with recorded upstream contract ([d587388](https://github.com/m7kni/dmarc-reporties/commit/d58738830039cd0c6f32f7e3a9e59064e56a17e5))
+* parse remote D1 seed file summary ([9f096ab](https://github.com/m7kni/dmarc-reporties/commit/9f096ab150722d2e68ef2f0ac1935c84d449953c))
+
+
+### Documentation
+
+* publish canonical agent documents ([1745a96](https://github.com/m7kni/dmarc-reporties/commit/1745a968cb83917a80272e0aee83d698323574e5))
+* publish canonical agent documents ([4ff1a75](https://github.com/m7kni/dmarc-reporties/commit/4ff1a7511a0c96de6a48fca6db8e5b83176c66e3))
+* publish canonical agent documents ([99405d6](https://github.com/m7kni/dmarc-reporties/commit/99405d69dd5e2acccd3f43039fb3b5028b8b87de))
+* publish canonical agent documents ([d2df996](https://github.com/m7kni/dmarc-reporties/commit/d2df996e1b47f35602394d9681e4f9a9a8a86e96))
+* reconcile Wave 83 task outcomes ([8b1f9c7](https://github.com/m7kni/dmarc-reporties/commit/8b1f9c7c5a0e677c86bf0a056de6276d49613572))
+* reconcile wave 84 task outcomes ([6351361](https://github.com/m7kni/dmarc-reporties/commit/635136113af2ee4cf1eab5b423f6715e23e7cc69))
+* record wave 83 proof parks ([a84af61](https://github.com/m7kni/dmarc-reporties/commit/a84af616be07fcd8947b1c706985bcd069265f25))
+
+
+### Miscellaneous
+
+* hold Cloudflare toolchain updates out of Renovate automerge ([7b44cdc](https://github.com/m7kni/dmarc-reporties/commit/7b44cdc44018fc8019fba9ace69d64ca432c65de))
+* open Renovate PRs immediately ([6415523](https://github.com/m7kni/dmarc-reporties/commit/64155236ef14781461beb1c20554181f2e9595a6))
+* reconcile wave 79 tracker ([99bbcf7](https://github.com/m7kni/dmarc-reporties/commit/99bbcf7c196b339cbe4d653c96899bac02ecb3f8))
+* record wave 80 outcomes ([18b69ef](https://github.com/m7kni/dmarc-reporties/commit/18b69ef93d3f21565c7b0ad1515c046bec30d51e))
+* record wave 80 owner decisions and corrections ([dc45c48](https://github.com/m7kni/dmarc-reporties/commit/dc45c48c444931681fe4d74b3e9c858f7f2b8f0c))
+* record wave 81 owner decisions for MSS-0353, MSS-0188 and MSS-0317 ([194dac8](https://github.com/m7kni/dmarc-reporties/commit/194dac80810628c3df0a43d42141618ff7ce3ccc))
+* record wave 81 procedure evidence ([27ed521](https://github.com/m7kni/dmarc-reporties/commit/27ed52167d6593ac80b2ba36f4133e8c22d667a3))
+* record Wave 82 outcomes ([fec33bf](https://github.com/m7kni/dmarc-reporties/commit/fec33bf223b2c8a1c26ee5150871122db36f5510))
+* record wave 82 owner decisions and untrack wave 81 campaign artifacts ([71f335f](https://github.com/m7kni/dmarc-reporties/commit/71f335f276ad7fc7a6a85a47b53ee0bbc3587bba))
+* record wave 83 owner decisions and wave 82 park corrections ([960c523](https://github.com/m7kni/dmarc-reporties/commit/960c5233128e5dc5a25d0397d5ba149ba9d7c8c9))
+* record wave 84 owner decisions and new tasks ([b0b7cb5](https://github.com/m7kni/dmarc-reporties/commit/b0b7cb52a9d8b3c5987a1760bf83c20ff3108645))
+* record wave 85 owner decisions and corrections ([9b98e4d](https://github.com/m7kni/dmarc-reporties/commit/9b98e4d6689cbbc4d64c8fc087b525907f3d85fa))
+
+
+### Reverts
+
+* withdraw failed staging seed ([42d94d7](https://github.com/m7kni/dmarc-reporties/commit/42d94d7f3026b84a7200d77fcd4efd5ced90d427))
+
 ## [0.32.1](https://github.com/m7kni/dmarc-reporties/compare/v0.32.0...v0.32.1) (2026-09-22)
 
 
