@@ -358,7 +358,7 @@ export function createD1MtaStsPolicyRepository(
                WHERE tenant_id = ? AND domain = ? AND published_at IS NOT NULL
              )`
                  : ""
-}
+             }
              AND ? = (
                SELECT MAX(current_version.id)
                FROM mta_sts_policy_version AS current_version
