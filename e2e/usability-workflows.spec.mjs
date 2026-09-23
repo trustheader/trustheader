@@ -34,11 +34,55 @@ const STAGING_ARCHIVE_CONTROL_REQUIRED_ENV = "E2E_REQUIRE_STAGING_ARCHIVE_CONTRO
 const STAGING_ARCHIVE_QUERY_TIMEOUT_MS = 30_000;
 const ANSI_SGR_PATTERN = new RegExp(`${String.fromCodePoint(0x1b)}\\[[0-9;]*m`, "gu");
 
+/** @typedef {import("@playwright/test").Page} Mss0437Page */
+/** @typedef {import("@playwright/test").Request} Mss0437Request */
+/** @typedef {import("@playwright/test").Response} Mss0437Response */
+/** @typedef {import("@playwright/test").Locator} Mss0437Locator */
+/** @typedef {"reports-initial" | "reports-reload" | "rollout" | "domains-390" | "domains-1280" | "domains-1920"} Mss0437Phase */
+/** @typedef {"aborted" | "timeout" | "network" | "other"} Mss0437FailureKind */
+/** @typedef {"pending" | "response" | "finished" | "request-failed"} Mss0437Outcome */
+/** @typedef {"pending" | "json" | "non-json"} Mss0437BodyState */
+/** @typedef {"ok" | "other" | "missing"} Mss0437EnvelopeStatus */
+/** @typedef {"domains" | "reports" | "rollout" | "none"} Mss0437Surface */
+/**
+ * @typedef {object} Mss0437ObservedRequest
+ * @property {number} sequence
+ * @property {"GET"} method
+ * @property {string} pathname
+ * @property {Mss0437Phase} phase
+ * @property {Mss0437Outcome} outcome
+ * @property {number | null} status
+ * @property {number} startedAt
+ * @property {number | null} settledAt
+ * @property {Mss0437FailureKind} [failureKind]
+ * @property {Mss0437BodyState} [bodyState]
+ * @property {Mss0437EnvelopeStatus} [envelopeStatus]
+ * @property {boolean} [arrayValid]
+ * @property {number | null} [arrayLength]
+ * @property {number} [reportsLength]
+ */
+/** @typedef {Omit<Mss0437ObservedRequest, "startedAt" | "settledAt"> & { elapsedMs: number }} Mss0437SerializedRequest */
+/** @typedef {Record<string, number | boolean | null>} Mss0437UiBranches */
+/**
+ * @typedef {object} Mss0437Snapshot
+ * @property {"mss0437-checkpoint"} event
+ * @property {string} checkpoint
+ * @property {number} capturedRequests
+ * @property {number} droppedRequests
+ * @property {Mss0437UiBranches} ui
+ * @property {Mss0437SerializedRequest[]} requests
+ */
+/** @typedef {ReturnType<typeof createMss0437Observer>} Mss0437Observer */
+/** @typedef {import("@playwright/test").PlaywrightTestArgs & import("@playwright/test").PlaywrightTestOptions} Mss0437BaseTestArgs */
+/** @typedef {import("@playwright/test").PlaywrightWorkerArgs & import("@playwright/test").PlaywrightWorkerOptions} Mss0437BaseWorkerArgs */
+
+/** @type {ReadonlySet<string>} */
 const MSS0437_OBSERVED_PATHS = new Set([
   "/api/v1/domains",
   "/api/v1/rollout",
   "/api/v1/report-surface",
 ]);
+/** @type {ReadonlySet<Mss0437Phase>} */
 const MSS0437_OBSERVATION_PHASES = new Set([
   "reports-initial",
   "reports-reload",
@@ -54,6 +98,13 @@ const MSS0437_ROLLOUT_TEST_NAME =
   "an explanation is reachable by keyboard on every view that carries one";
 const MSS0437_DOMAIN_TEST_NAME = "domain health state is calm, bounded, named and actionable";
 
+/**
+ * @template T
+ * @param {Mss0437Page} page
+ * @param {Mss0437Phase | null} initialPhase
+ * @param {(observer: Mss0437Observer) => Promise<T>} run
+ * @returns {Promise<T>}
+ */
 async function withMss0437Observations(page, initialPhase, run) {
   const observer = createMss0437Observer(page, initialPhase);
   try {
@@ -63,20 +114,36 @@ async function withMss0437Observations(page, initialPhase, run) {
   }
 }
 
+/**
+ * @param {Mss0437Page} page
+ * @param {Mss0437Phase | null} initialPhase
+ */
 function createMss0437Observer(page, initialPhase) {
   let phase = initialPhase;
   let nextSequence = 0;
   let droppedRequests = 0;
+  /** @type {Mss0437ObservedRequest[]} */
   const requests = [];
+  /** @type {WeakMap<Mss0437Request, Mss0437ObservedRequest>} */
   const requestRecords = new WeakMap();
+  /** @type {Set<Promise<void>>} */
   const pendingBodies = new Set();
 
+  /**
+   * @param {Mss0437ObservedRequest} record
+   * @param {number} [now]
+   */
   function elapsedMs(record, now = globalThis.performance.now()) {
     const end = record.settledAt ?? now;
     return Math.max(0, Math.round(end - record.startedAt));
   }
 
+  /**
+   * @param {Mss0437ObservedRequest} record
+   * @returns {Mss0437SerializedRequest}
+   */
   function serialize(record) {
+    /** @type {Mss0437SerializedRequest} */
     const safe = {
       sequence: record.sequence,
       method: record.method,
@@ -86,19 +153,17 @@ function createMss0437Observer(page, initialPhase) {
       status: record.status,
       elapsedMs: elapsedMs(record),
     };
-    for (const key of [
-      "failureKind",
-      "bodyState",
-      "envelopeStatus",
-      "arrayValid",
-      "arrayLength",
-      "reportsLength",
-    ]) {
-      if (record[key] !== undefined && record[key] !== null) safe[key] = record[key];
-    }
+    if (record.failureKind !== undefined) safe.failureKind = record.failureKind;
+    if (record.bodyState !== undefined) safe.bodyState = record.bodyState;
+    if (record.envelopeStatus !== undefined) safe.envelopeStatus = record.envelopeStatus;
+    if (record.arrayValid !== undefined) safe.arrayValid = record.arrayValid;
+    if (record.arrayLength !== undefined && record.arrayLength !== null)
+      safe.arrayLength = record.arrayLength;
+    if (record.reportsLength !== undefined) safe.reportsLength = record.reportsLength;
     return safe;
   }
 
+  /** @param {Mss0437Request} request */
   function matchingPath(request) {
     if (request.method() !== "GET") return null;
     try {
@@ -109,6 +174,7 @@ function createMss0437Observer(page, initialPhase) {
     }
   }
 
+  /** @param {Mss0437Request} request */
   function onRequest(request) {
     const pathname = matchingPath(request);
     if (pathname === null || phase === null) return;
@@ -117,11 +183,14 @@ function createMss0437Observer(page, initialPhase) {
       droppedRequests += 1;
       return;
     }
+    const requestPhase = phase;
+    if (requestPhase === null) return;
+    /** @type {Mss0437ObservedRequest} */
     const record = {
       sequence: nextSequence,
       method: "GET",
       pathname,
-      phase,
+      phase: requestPhase,
       outcome: "pending",
       status: null,
       startedAt: globalThis.performance.now(),
@@ -131,6 +200,7 @@ function createMss0437Observer(page, initialPhase) {
     requestRecords.set(request, record);
   }
 
+  /** @param {Mss0437Response} response */
   function onResponse(response) {
     const record = requestRecords.get(response.request());
     if (record === undefined) return;
@@ -167,6 +237,7 @@ function createMss0437Observer(page, initialPhase) {
     );
   }
 
+  /** @param {Mss0437Request} request */
   function onRequestFinished(request) {
     const record = requestRecords.get(request);
     if (record === undefined) return;
@@ -174,6 +245,7 @@ function createMss0437Observer(page, initialPhase) {
     record.settledAt = globalThis.performance.now();
   }
 
+  /** @param {string | undefined} errorText @returns {Mss0437FailureKind} */
   function failureKind(errorText) {
     const normalized = typeof errorText === "string" ? errorText.toLowerCase() : "";
     if (normalized.includes("abort")) return "aborted";
@@ -181,6 +253,7 @@ function createMss0437Observer(page, initialPhase) {
     return normalized.length > 0 ? "network" : "other";
   }
 
+  /** @param {Mss0437Request} request */
   function onRequestFailed(request) {
     const record = requestRecords.get(request);
     if (record === undefined) return;
@@ -200,6 +273,7 @@ function createMss0437Observer(page, initialPhase) {
   page.on("requestfinished", onRequestFinished);
   page.on("requestfailed", onRequestFailed);
 
+  /** @param {Mss0437Locator} scope */
   async function statusBranches(scope) {
     try {
       const statuses = scope.locator('[role="status"]');
@@ -216,6 +290,7 @@ function createMss0437Observer(page, initialPhase) {
     }
   }
 
+  /** @param {Mss0437Surface} surface @returns {Promise<Mss0437UiBranches>} */
   async function uiBranches(surface) {
     try {
       if (surface === "domains") {
@@ -259,10 +334,16 @@ function createMss0437Observer(page, initialPhase) {
     }
   }
 
+  /**
+   * @param {string} checkpoint
+   * @param {Mss0437Surface} surface
+   * @returns {Promise<Mss0437Snapshot>}
+   */
   async function snapshot(checkpoint, surface) {
     try {
       const serializedRequests = requests.map(serialize);
       const ui = await uiBranches(surface);
+      /** @type {Mss0437Snapshot} */
       const result = {
         event: "mss0437-checkpoint",
         checkpoint,
@@ -274,6 +355,7 @@ function createMss0437Observer(page, initialPhase) {
       console.log(JSON.stringify(result));
       return result;
     } catch {
+      /** @type {Mss0437Snapshot} */
       const result = {
         event: "mss0437-checkpoint",
         checkpoint,
@@ -287,6 +369,7 @@ function createMss0437Observer(page, initialPhase) {
     }
   }
 
+  /** @returns {Promise<void>} */
   async function waitForBodies() {
     while (pendingBodies.size > 0) {
       await Promise.allSettled([...pendingBodies]);
@@ -294,12 +377,20 @@ function createMss0437Observer(page, initialPhase) {
   }
 
   return {
+    /** @param {Mss0437Phase | null} nextPhase */
     setPhase(nextPhase) {
       if (nextPhase !== null && !MSS0437_OBSERVATION_PHASES.has(nextPhase)) {
         throw new Error("Unsupported MSS-0437 observation phase.");
       }
       phase = nextPhase;
     },
+    /**
+     * @template T
+     * @param {string} checkpoint
+     * @param {Mss0437Surface} surface
+     * @param {() => Promise<T>} assertion
+     * @returns {Promise<T>}
+     */
     async assertion(checkpoint, surface, assertion) {
       try {
         return await assertion();
@@ -314,15 +405,28 @@ function createMss0437Observer(page, initialPhase) {
     },
     snapshot,
     waitForBodies,
+    /** @returns {Mss0437SerializedRequest[]} */
     records() {
       return requests.map(serialize);
     },
     async complete() {
       try {
+        /** @type {ReturnType<typeof setTimeout> | undefined} */
+        let bodyWaitTimer;
+        try {
+          await Promise.race([
+            waitForBodies(),
+            new Promise((resolve) => {
+              bodyWaitTimer = setTimeout(resolve, 1_000);
+            }),
+          ]);
+        } finally {
+          if (bodyWaitTimer !== undefined) clearTimeout(bodyWaitTimer);
+        }
         const groups = new Map();
         for (const record of requests) {
           let shape = "not-applicable";
-          if (record.status >= 200 && record.status < 300) {
+          if (record.status !== null && record.status >= 200 && record.status < 300) {
             if (record.bodyState === "pending") shape = "body-pending";
             else if (record.bodyState === "non-json") shape = "non-json";
             else if (record.pathname === "/api/v1/report-surface") {
@@ -372,7 +476,15 @@ function createMss0437Observer(page, initialPhase) {
   };
 }
 
-const mss0437Test = test.extend({
+/**
+ * @type {import("@playwright/test").Fixtures<
+ *   { mss0437Observer: Mss0437Observer },
+ *   {},
+ *   Mss0437BaseTestArgs,
+ *   Mss0437BaseWorkerArgs
+ * >}
+ */
+const mss0437Fixtures = {
   mss0437Observer: async ({ page }, use, testInfo) => {
     const observer = createMss0437Observer(page, null);
     try {
@@ -382,7 +494,9 @@ const mss0437Test = test.extend({
       observer.detach();
     }
   },
-});
+};
+
+const mss0437Test = test.extend(mss0437Fixtures);
 
 test("MSS-0437 diagnostics distinguish synthetic browser request outcomes", async ({ browser }) => {
   const context = await browser.newContext();
@@ -445,12 +559,12 @@ test("MSS-0437 diagnostics distinguish synthetic browser request outcomes", asyn
         outcome: "finished",
         status: 503,
       });
-      expect(records[1].arrayLength).toBeUndefined();
+      expect(records[1]?.arrayLength).toBeUndefined();
       expect(records[2]).toMatchObject({
         outcome: "request-failed",
         status: null,
       });
-      expect(["aborted", "timeout", "network", "other"]).toContain(records[2].failureKind);
+      expect(["aborted", "timeout", "network", "other"]).toContain(records[2]?.failureKind);
       expect(records[3]).toMatchObject({
         outcome: "finished",
         status: 200,
@@ -2272,7 +2386,7 @@ mss0437Test(MSS0437_DOMAIN_TEST_NAME, async ({ page, mss0437Observer }) => {
       has: page.getByRole("link", { name: wave19Domain, exact: true }),
     });
   for (const width of [390, 1280, 1920]) {
-    mss0437Observer.setPhase("domains-" + String(width));
+    mss0437Observer.setPhase(/** @type {Mss0437Phase} */ ("domains-" + String(width)));
     await page.setViewportSize({ width, height: 1000 });
     await page.goto("/domains");
     const route = page.locator('[data-v2-list="domains"]');
