@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
-import ts from "typescript";
+import ts from "typescript-compiler-api";
 
 import { applyProtectedRoutes } from "./protected-routes.mjs";
 

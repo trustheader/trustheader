@@ -9,7 +9,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
+import ts from "typescript-compiler-api";
 
 const WORKER_DEPLOY_ORDER = [
   "smtp_probe",

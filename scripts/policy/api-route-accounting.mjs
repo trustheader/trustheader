@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
-import ts from "typescript";
+import ts from "typescript-compiler-api";
 
 export const PROGRAMMATIC_ONLY_ROUTES = [
   {

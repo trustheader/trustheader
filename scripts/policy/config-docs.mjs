@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import ts from "typescript";
+import ts from "typescript-compiler-api";
 
 // Every deployed declaration is operator-facing. The empty list is deliberate: there
 // are currently no generated, internal-only bindings that can be safely undocumented.

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import ts from "typescript";
+import ts from "typescript-compiler-api";
 
 // Grafana's ProvisionedAlertRule schema caps uid at maxLength 40 and applies
 // pattern ^[a-zA-Z0-9-_]+$. Keep both constraints here so source-only alert
