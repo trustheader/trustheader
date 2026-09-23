@@ -42,6 +42,13 @@ interface CloudflareListResponse {
   };
 }
 
+interface CloudflareDeleteResponse {
+  readonly success?: unknown;
+  readonly result?: unknown;
+  readonly errors?: unknown;
+  readonly messages?: unknown;
+}
+
 const DEFAULT_API_BASE = "https://api.cloudflare.com/client/v4";
 /** A hung provider call must not hold the add-domain request open. */
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -180,8 +187,21 @@ export function createAuthorizationPublisher(
           if (!deleteResponse.ok) {
             return removeFailed(`DNS record deletion returned ${String(deleteResponse.status)}`);
           }
-          const deleteBody: { success?: unknown } = await deleteResponse.json();
-          if (deleteBody.success !== true) {
+          const deleteBody: CloudflareDeleteResponse = await deleteResponse.json();
+          const resultId =
+            typeof deleteBody.result === "object" &&
+            deleteBody.result !== null &&
+            "id" in deleteBody.result
+              ? deleteBody.result.id
+              : undefined;
+          if (
+            deleteBody.success !== true ||
+            resultId !== id ||
+            !Array.isArray(deleteBody.errors) ||
+            deleteBody.errors.length !== 0 ||
+            !Array.isArray(deleteBody.messages) ||
+            deleteBody.messages.length !== 0
+          ) {
             return removeFailed("DNS record deletion was rejected");
           }
         }

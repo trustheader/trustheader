@@ -17,6 +17,15 @@ function listResponse(records: unknown[], page = 1, totalPages = 1): Response {
   });
 }
 
+function deleteResponse(id: string): Response {
+  return jsonResponse({
+    result: { id },
+    success: true,
+    errors: [],
+    messages: [],
+  });
+}
+
 function nth<T>(items: readonly T[], index: number): T {
   const item = items[index];
   if (item === undefined) throw new Error(`no call at index ${String(index)}`);
@@ -189,7 +198,7 @@ describe("external authorization publisher", () => {
     expect(doFetch).toHaveBeenCalledTimes(4);
   });
 
-  it("deletes every exact content match and treats an absent record as idempotent", async () => {
+  it("deletes every exact content match with the observed envelope and treats absence as idempotent", async () => {
     const doFetch = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -199,8 +208,8 @@ describe("external authorization publisher", () => {
           { id: "other", content: "v=DMARC1; p=none" },
         ]),
       )
-      .mockResolvedValueOnce(jsonResponse({ success: true }))
-      .mockResolvedValueOnce(jsonResponse({ success: true }));
+      .mockResolvedValueOnce(deleteResponse("first"))
+      .mockResolvedValueOnce(deleteResponse("second"));
     const publisher = createAuthorizationPublisher({
       apiToken: "token",
       zoneId: "zone",
@@ -229,8 +238,8 @@ describe("external authorization publisher", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(listResponse([{ id: "first", content: VALUE }], 1, 2))
       .mockResolvedValueOnce(listResponse([{ id: "second", content: VALUE }], 2, 2))
-      .mockResolvedValueOnce(jsonResponse({ success: true }))
-      .mockResolvedValueOnce(jsonResponse({ success: true }));
+      .mockResolvedValueOnce(deleteResponse("first"))
+      .mockResolvedValueOnce(deleteResponse("second"));
     const publisher = createAuthorizationPublisher({
       apiToken: "token",
       zoneId: "zone",
@@ -241,6 +250,66 @@ describe("external authorization publisher", () => {
     expect(urlOf(nth(doFetch.mock.calls, 1)[0])).toContain("page=2&per_page=100");
     expect(nth(doFetch.mock.calls, 2)[1]?.method).toBe("DELETE");
     expect(urlOf(nth(doFetch.mock.calls, 3)[0])).toContain("/dns_records/second");
+  });
+
+  it("rejects an explicit provider deletion failure", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([{ id: "first", content: VALUE }]))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          result: { id: "first" },
+          success: false,
+          errors: [{ code: 10000, message: "synthetic failure" }],
+          messages: [],
+        }),
+      );
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
+      status: "failed",
+      detail: "DNS record deletion was rejected",
+    });
+    expect(doFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a deletion envelope without the observed success flag", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([{ id: "first", content: VALUE }]))
+      .mockResolvedValueOnce(jsonResponse({ result: { id: "first" }, errors: [], messages: [] }));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
+      status: "failed",
+      detail: "DNS record deletion was rejected",
+    });
+    expect(doFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a deletion response for a different record", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([{ id: "first", content: VALUE }]))
+      .mockResolvedValueOnce(deleteResponse("other"));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
+      status: "failed",
+      detail: "DNS record deletion was rejected",
+    });
   });
 
   it("does not delete or report absence when a later page fails", async () => {

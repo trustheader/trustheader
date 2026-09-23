@@ -34,6 +34,443 @@ const STAGING_ARCHIVE_CONTROL_REQUIRED_ENV = "E2E_REQUIRE_STAGING_ARCHIVE_CONTRO
 const STAGING_ARCHIVE_QUERY_TIMEOUT_MS = 30_000;
 const ANSI_SGR_PATTERN = new RegExp(`${String.fromCodePoint(0x1b)}\\[[0-9;]*m`, "gu");
 
+const MSS0437_OBSERVED_PATHS = new Set([
+  "/api/v1/domains",
+  "/api/v1/rollout",
+  "/api/v1/report-surface",
+]);
+const MSS0437_OBSERVATION_PHASES = new Set([
+  "reports-initial",
+  "reports-reload",
+  "rollout",
+  "domains-390",
+  "domains-1280",
+  "domains-1920",
+]);
+const MSS0437_MAX_REQUESTS = 32;
+const MSS0437_REPORT_TEST_NAME =
+  "an operator reaches real report results by choosing a monitored domain";
+const MSS0437_ROLLOUT_TEST_NAME =
+  "an explanation is reachable by keyboard on every view that carries one";
+const MSS0437_DOMAIN_TEST_NAME = "domain health state is calm, bounded, named and actionable";
+
+async function withMss0437Observations(page, initialPhase, run) {
+  const observer = createMss0437Observer(page, initialPhase);
+  try {
+    return await run(observer);
+  } finally {
+    observer.detach();
+  }
+}
+
+function createMss0437Observer(page, initialPhase) {
+  let phase = initialPhase;
+  let nextSequence = 0;
+  let droppedRequests = 0;
+  const requests = [];
+  const requestRecords = new WeakMap();
+  const pendingBodies = new Set();
+
+  function elapsedMs(record, now = globalThis.performance.now()) {
+    const end = record.settledAt ?? now;
+    return Math.max(0, Math.round(end - record.startedAt));
+  }
+
+  function serialize(record) {
+    const safe = {
+      sequence: record.sequence,
+      method: record.method,
+      pathname: record.pathname,
+      phase: record.phase,
+      outcome: record.outcome,
+      status: record.status,
+      elapsedMs: elapsedMs(record),
+    };
+    for (const key of [
+      "failureKind",
+      "bodyState",
+      "envelopeStatus",
+      "arrayValid",
+      "arrayLength",
+      "reportsLength",
+    ]) {
+      if (record[key] !== undefined && record[key] !== null) safe[key] = record[key];
+    }
+    return safe;
+  }
+
+  function matchingPath(request) {
+    if (request.method() !== "GET") return null;
+    try {
+      const pathname = new URL(request.url()).pathname;
+      return MSS0437_OBSERVED_PATHS.has(pathname) ? pathname : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function onRequest(request) {
+    const pathname = matchingPath(request);
+    if (pathname === null || phase === null) return;
+    nextSequence += 1;
+    if (requests.length >= MSS0437_MAX_REQUESTS) {
+      droppedRequests += 1;
+      return;
+    }
+    const record = {
+      sequence: nextSequence,
+      method: "GET",
+      pathname,
+      phase,
+      outcome: "pending",
+      status: null,
+      startedAt: globalThis.performance.now(),
+      settledAt: null,
+    };
+    requests.push(record);
+    requestRecords.set(request, record);
+  }
+
+  function onResponse(response) {
+    const record = requestRecords.get(response.request());
+    if (record === undefined) return;
+    record.outcome = "response";
+    record.status = response.status();
+    if (record.status < 200 || record.status >= 300) return;
+
+    if (record.pathname !== "/api/v1/report-surface") record.bodyState = "pending";
+    const task = (async () => {
+      try {
+        const body = await response.json();
+        if (record.pathname === "/api/v1/report-surface") {
+          if (Array.isArray(body?.data?.reports)) {
+            record.reportsLength = body.data.reports.length;
+          }
+          return;
+        }
+
+        record.bodyState = "json";
+        record.envelopeStatus =
+          body?.status === "ok" ? "ok" : typeof body?.status === "string" ? "other" : "missing";
+        const collection =
+          record.pathname === "/api/v1/domains" ? body?.data?.domains : body?.data?.assessments;
+        record.arrayValid = Array.isArray(collection);
+        record.arrayLength = Array.isArray(collection) ? collection.length : null;
+      } catch {
+        if (record.pathname !== "/api/v1/report-surface") record.bodyState = "non-json";
+      }
+    })();
+    pendingBodies.add(task);
+    task.then(
+      () => pendingBodies.delete(task),
+      () => pendingBodies.delete(task),
+    );
+  }
+
+  function onRequestFinished(request) {
+    const record = requestRecords.get(request);
+    if (record === undefined) return;
+    record.outcome = "finished";
+    record.settledAt = globalThis.performance.now();
+  }
+
+  function failureKind(errorText) {
+    const normalized = typeof errorText === "string" ? errorText.toLowerCase() : "";
+    if (normalized.includes("abort")) return "aborted";
+    if (normalized.includes("timeout") || normalized.includes("timed out")) return "timeout";
+    return normalized.length > 0 ? "network" : "other";
+  }
+
+  function onRequestFailed(request) {
+    const record = requestRecords.get(request);
+    if (record === undefined) return;
+    let errorText;
+    try {
+      errorText = request.failure()?.errorText;
+    } catch {
+      errorText = undefined;
+    }
+    record.outcome = "request-failed";
+    record.failureKind = failureKind(errorText);
+    record.settledAt = globalThis.performance.now();
+  }
+
+  page.on("request", onRequest);
+  page.on("response", onResponse);
+  page.on("requestfinished", onRequestFinished);
+  page.on("requestfailed", onRequestFailed);
+
+  async function statusBranches(scope) {
+    try {
+      const statuses = scope.locator('[role="status"]');
+      const count = await statuses.count();
+      let loading = 0;
+      let empty = 0;
+      for (let index = 0; index < count; index += 1) {
+        if ((await statuses.nth(index).getByRole("heading").count()) > 0) empty += 1;
+        else loading += 1;
+      }
+      return { loading, empty };
+    } catch {
+      return { loading: null, empty: null };
+    }
+  }
+
+  async function uiBranches(surface) {
+    try {
+      if (surface === "domains") {
+        const list = page.locator('[data-screen="domains"] [data-v2-list="domains"]');
+        const [loading, error, empty, table] = await Promise.all([
+          list.locator('[role="status"]').count(),
+          list.locator('[role="alert"]').count(),
+          list.locator('[aria-label="No monitored domains yet"]').count(),
+          list.locator('[aria-label="Monitored domains table"]').count(),
+        ]);
+        return { loading, error, empty, table };
+      }
+      if (surface === "reports") {
+        const main = page.locator("#main-content");
+        const status = await statusBranches(main);
+        const [error, selector] = await Promise.all([
+          main.locator('[role="alert"]').count(),
+          main.locator('[aria-label="Reports domain scope"] select[name="policyDomain"]').count(),
+        ]);
+        return { ...status, error, selector };
+      }
+      if (surface === "rollout") {
+        const screen = page.locator('[data-screen="rollout"]');
+        const status = await statusBranches(screen);
+        const [error, details] = await Promise.all([
+          screen.locator('[role="alert"]').count(),
+          screen.locator("details").count(),
+        ]);
+        return {
+          ...status,
+          error,
+          readyWithDetails:
+            status.empty === null || error === null || details === null
+              ? null
+              : details > 0 && status.empty === 0 && error === 0,
+        };
+      }
+      return {};
+    } catch {
+      return { unavailable: true };
+    }
+  }
+
+  async function snapshot(checkpoint, surface) {
+    try {
+      const serializedRequests = requests.map(serialize);
+      const ui = await uiBranches(surface);
+      const result = {
+        event: "mss0437-checkpoint",
+        checkpoint,
+        capturedRequests: serializedRequests.length,
+        droppedRequests,
+        ui,
+        requests: serializedRequests,
+      };
+      console.log(JSON.stringify(result));
+      return result;
+    } catch {
+      const result = {
+        event: "mss0437-checkpoint",
+        checkpoint,
+        capturedRequests: 0,
+        droppedRequests,
+        ui: { unavailable: true },
+        requests: [],
+      };
+      console.log(JSON.stringify(result));
+      return result;
+    }
+  }
+
+  async function waitForBodies() {
+    while (pendingBodies.size > 0) {
+      await Promise.allSettled([...pendingBodies]);
+    }
+  }
+
+  return {
+    setPhase(nextPhase) {
+      if (nextPhase !== null && !MSS0437_OBSERVATION_PHASES.has(nextPhase)) {
+        throw new Error("Unsupported MSS-0437 observation phase.");
+      }
+      phase = nextPhase;
+    },
+    async assertion(checkpoint, surface, assertion) {
+      try {
+        return await assertion();
+      } catch (error) {
+        try {
+          await snapshot(checkpoint, surface);
+        } catch {
+          // Diagnostics never replace the original assertion failure.
+        }
+        throw error;
+      }
+    },
+    snapshot,
+    waitForBodies,
+    records() {
+      return requests.map(serialize);
+    },
+    async complete() {
+      try {
+        const groups = new Map();
+        for (const record of requests) {
+          let shape = "not-applicable";
+          if (record.status >= 200 && record.status < 300) {
+            if (record.bodyState === "pending") shape = "body-pending";
+            else if (record.bodyState === "non-json") shape = "non-json";
+            else if (record.pathname === "/api/v1/report-surface") {
+              shape =
+                record.reportsLength === undefined
+                  ? "reports-unobserved"
+                  : record.reportsLength === 0
+                    ? "reports-empty"
+                    : "reports-nonempty";
+            } else if (record.arrayValid !== true) shape = "array-invalid";
+            else {
+              shape = `${record.envelopeStatus}-array-${record.arrayLength === 0 ? "empty" : "nonempty"}`;
+            }
+          }
+          const key = JSON.stringify([
+            record.phase,
+            record.pathname,
+            record.outcome,
+            record.status,
+            record.failureKind ?? null,
+            shape,
+          ]);
+          groups.set(key, (groups.get(key) ?? 0) + 1);
+        }
+        const groupedRequests = Array.from(groups, ([key, count]) => {
+          const [phase, pathname, outcome, status, failureKind, shape] = JSON.parse(key);
+          return { phase, pathname, outcome, status, failureKind, shape, count };
+        });
+        console.log(
+          JSON.stringify({
+            event: "mss0437-complete",
+            capturedRequests: requests.length,
+            droppedRequests,
+            groups: groupedRequests,
+          }),
+        );
+      } catch {
+        // Diagnostics never change a passing test result.
+      }
+    },
+    detach() {
+      page.off("request", onRequest);
+      page.off("response", onResponse);
+      page.off("requestfinished", onRequestFinished);
+      page.off("requestfailed", onRequestFailed);
+    },
+  };
+}
+
+const mss0437Test = test.extend({
+  mss0437Observer: async ({ page }, use, testInfo) => {
+    const observer = createMss0437Observer(page, null);
+    try {
+      await use(observer);
+      if (testInfo.status === testInfo.expectedStatus) await observer.complete();
+    } finally {
+      observer.detach();
+    }
+  },
+});
+
+test("MSS-0437 diagnostics distinguish synthetic browser request outcomes", async ({ browser }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const origin = "http://127.0.0.1:49173";
+  const redactionMarker = "redaction-sentinel.invalid";
+  try {
+    await page.route("**/*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === "/") {
+        return route.fulfill({
+          contentType: "text/html",
+          body: "<!doctype html><title>local</title>",
+        });
+      }
+      if (url.pathname !== "/api/v1/domains") return route.abort();
+
+      const scenario = url.searchParams.get("case");
+      if (scenario === "failed") return route.abort();
+      const nonempty = scenario === "nonempty";
+      const non200 = scenario === "non200";
+      const body = {
+        status: non200 ? "error" : "ok",
+        data: {
+          domains: nonempty || non200 ? [{ domain: redactionMarker }] : [],
+        },
+      };
+      return route.fulfill({
+        status: non200 ? 503 : 200,
+        contentType: "application/json",
+        body: JSON.stringify(body),
+      });
+    });
+
+    await withMss0437Observations(page, "reports-initial", async (observer) => {
+      await page.goto(origin);
+      await page.evaluate(async () => {
+        for (const scenario of ["nonempty", "non200", "failed", "empty"]) {
+          try {
+            const response = await fetch("/api/v1/domains?case=" + scenario);
+            await response.text();
+          } catch {
+            // The failed-request case is expected and entirely local.
+          }
+        }
+      });
+      await observer.waitForBodies();
+      const records = observer.records();
+      expect(records).toHaveLength(4);
+      expect(records[0]).toMatchObject({
+        pathname: "/api/v1/domains",
+        outcome: "finished",
+        status: 200,
+        envelopeStatus: "ok",
+        arrayValid: true,
+        arrayLength: 1,
+      });
+      expect(records[1]).toMatchObject({
+        outcome: "finished",
+        status: 503,
+      });
+      expect(records[1].arrayLength).toBeUndefined();
+      expect(records[2]).toMatchObject({
+        outcome: "request-failed",
+        status: null,
+      });
+      expect(["aborted", "timeout", "network", "other"]).toContain(records[2].failureKind);
+      expect(records[3]).toMatchObject({
+        outcome: "finished",
+        status: 200,
+        envelopeStatus: "ok",
+        arrayValid: true,
+        arrayLength: 0,
+      });
+
+      const snapshot = await observer.snapshot("synthetic-outcomes", "none");
+      const serialized = JSON.stringify(snapshot);
+      expect(serialized).not.toContain(origin);
+      expect(serialized).not.toContain(redactionMarker);
+      expect(serialized).not.toContain("?case=");
+      expect(serialized).not.toContain("headers");
+    });
+  } finally {
+    await context.close();
+  }
+});
+
 test("mobile navigation closes when its visible backdrop is clicked", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -123,7 +560,8 @@ async function globalUnresolvedPayloadCount(page) {
  * they cover passed the unit suite while the product was unusable.
  */
 
-test("an operator reaches real report results by choosing a monitored domain", async ({ page }) => {
+mss0437Test(MSS0437_REPORT_TEST_NAME, async ({ page, mss0437Observer }) => {
+  mss0437Observer.setPhase("reports-initial");
   // Start where a person starts, so a dead end anywhere on the route fails here.
   await page.goto("/");
   await page.getByRole("link", { name: "Reports", exact: true }).click();
@@ -146,8 +584,11 @@ test("an operator reaches real report results by choosing a monitored domain", a
     timeout: 30_000,
   });
 
+  mss0437Observer.setPhase("reports-reload");
   await page.reload();
-  await expect(picker.getByLabel("Domain scope")).toHaveValue(policyDomain);
+  await mss0437Observer.assertion("reports-picker-after-reload", "reports", async () => {
+    await expect(picker.getByLabel("Domain scope")).toHaveValue(policyDomain);
+  });
 });
 
 test("an operator reaches real assessment results by choosing a monitored domain", async ({
@@ -1021,7 +1462,7 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
   }
 });
 
-test("an explanation is reachable by keyboard on every view that carries one", async ({ page }) => {
+mss0437Test(MSS0437_ROLLOUT_TEST_NAME, async ({ page, mss0437Observer }) => {
   test.setTimeout(420_000);
   // The destructive report workflow immediately before this one exercises many authenticated
   // requests. Start the all-routes explanation sweep in a fresh production admission window.
@@ -1044,6 +1485,7 @@ test("an explanation is reachable by keyboard on every view that carries one", a
       await page.goto("about:blank");
       await page.waitForTimeout(62_000);
     }
+    if (surface.path === "/rollout") mss0437Observer.setPhase("rollout");
     await page.goto(surface.path);
 
     // Wait for this route's named screen before selecting its explanation. The
@@ -1054,7 +1496,13 @@ test("an explanation is reachable by keyboard on every view that carries one", a
       timeout: 30_000,
     });
     const details = screen.locator("details").first();
-    await expect(details).toBeVisible({ timeout: 30_000 });
+    if (surface.path === "/rollout") {
+      await mss0437Observer.assertion("rollout-guidance-details", "rollout", async () => {
+        await expect(details).toBeVisible({ timeout: 30_000 });
+      });
+    } else {
+      await expect(details).toBeVisible({ timeout: 30_000 });
+    }
     const summary = details.locator("> summary");
     await expect(details).not.toHaveAttribute("open", /.*/);
 
@@ -1068,6 +1516,7 @@ test("an explanation is reachable by keyboard on every view that carries one", a
     const revealed = (await details.locator(":scope > :not(summary)").allTextContents()).join("");
     expect(revealed.trim().length).toBeGreaterThan(0);
     proven += 1;
+    if (surface.path === "/rollout") mss0437Observer.setPhase(null);
   }
 
   expect(proven).toBeGreaterThan(0);
@@ -1802,7 +2251,7 @@ const wave19StateNames = {
   unchecked: "Not yet checked",
 };
 
-test("domain health state is calm, bounded, named and actionable", async ({ page }) => {
+mss0437Test(MSS0437_DOMAIN_TEST_NAME, async ({ page, mss0437Observer }) => {
   test.setTimeout(90_000);
   expect(
     wave19Domain,
@@ -1823,12 +2272,15 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
       has: page.getByRole("link", { name: wave19Domain, exact: true }),
     });
   for (const width of [390, 1280, 1920]) {
+    mss0437Observer.setPhase("domains-" + String(width));
     await page.setViewportSize({ width, height: 1000 });
     await page.goto("/domains");
     const route = page.locator('[data-v2-list="domains"]');
     await expect(route).toBeVisible({ timeout: 30_000 });
     const tableRegion = route.locator('[aria-label="Monitored domains table"]');
-    await expect(tableRegion).toBeVisible();
+    await mss0437Observer.assertion("domains-table-region", "domains", async () => {
+      await expect(tableRegion).toBeVisible();
+    });
     const rows = tableRegion.locator("tbody tr");
     await expect(rows.first()).toBeVisible({ timeout: 30_000 });
     expect(await rows.count(), "domain population must be non-empty").toBeGreaterThan(0);
@@ -1896,6 +2348,7 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     await expect(verify).toHaveCount(wave19State === "healthy" ? 0 : 1);
   }
 
+  mss0437Observer.setPhase("domains-1920");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => localStorage.setItem("trustheader-theme", value), theme);
     await page.goto("/domains");
@@ -1923,6 +2376,7 @@ test("domain health state is calm, bounded, named and actionable", async ({ page
     }
   }
 
+  mss0437Observer.setPhase(null);
   await page.getByRole("link", { name: wave19Domain, exact: true }).first().click();
   const forceCheck = page.getByRole("button", {
     name: `Force DNS check for ${wave19Domain}`,
