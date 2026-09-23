@@ -1,7 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
-import ts from "typescript";
+import ts from "typescript-compiler-api";
 
 export const UNUSED_BINDING_EXCEPTIONS = [];
 export const UNIMPORTED_MODULE_EXCEPTIONS = [
