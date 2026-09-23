@@ -1,5 +1,9 @@
 import { defaultFetch } from "../shared/fetcher";
 
+// Keep list reads below the Free plan's 50-subrequest ceiling, even though this project uses Paid.
+const MAX_LIST_PAGES = 20;
+const LIST_PAGE_SIZE = 100;
+
 export interface ExactValueDnsPublisher {
   read(name: string, type: string): Promise<readonly string[]>;
   replace(
@@ -28,17 +32,31 @@ export function createExactValueDnsPublisher(options: {
     type: string,
     signal?: AbortSignal,
   ): Promise<Array<{ id: string; content: string }>> => {
-    const response = await fetcher(
-      `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`,
-      { headers, signal: signal ?? AbortSignal.timeout(5_000) },
-    );
-    const body: unknown = response.ok ? await response.json() : null;
-    if (!response.ok || !validList(body)) throw new Error("DNS provider lookup failed");
-    return body.result.flatMap((item) =>
-      typeof item.id === "string" && typeof item.content === "string"
-        ? [{ id: item.id, content: normalizeContent(item.content) }]
-        : [],
-    );
+    const found: Array<{ id: string; content: string }> = [];
+    const deadline = signal ?? AbortSignal.timeout(5_000);
+    let totalPages: number | undefined;
+    for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+      const response = await fetcher(
+        `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}&page=${page}&per_page=${LIST_PAGE_SIZE}`,
+        { headers, signal: deadline },
+      );
+      const body: unknown = response.ok ? await response.json() : null;
+      if (!response.ok || !validList(body, page)) throw new Error("DNS provider lookup failed");
+      if (totalPages !== undefined && body.result_info.total_pages !== totalPages) {
+        throw new Error("DNS provider lookup incomplete");
+      }
+      totalPages = body.result_info.total_pages;
+      if (page === 1 && totalPages === 0) return [];
+      found.push(
+        ...body.result.flatMap((item) =>
+          typeof item.id === "string" && typeof item.content === "string"
+            ? [{ id: item.id, content: normalizeContent(item.content) }]
+            : [],
+        ),
+      );
+      if (page === totalPages) return found;
+    }
+    throw new Error("DNS provider lookup incomplete");
   };
   return {
     async read(name, type) {
@@ -75,12 +93,26 @@ export function createExactValueDnsPublisher(options: {
 
 function validList(
   value: unknown,
-): value is { readonly success: true; readonly result: readonly Record<string, unknown>[] } {
+  page: number,
+): value is {
+  readonly success: true;
+  readonly result: readonly Record<string, unknown>[];
+  readonly result_info: { readonly page: number; readonly total_pages: number };
+} {
+  const info = (value as { result_info?: unknown } | null)?.result_info;
   return (
     typeof value === "object" &&
     value !== null &&
     (value as { success?: unknown }).success === true &&
-    Array.isArray((value as { result?: unknown }).result)
+    Array.isArray((value as { result?: unknown }).result) &&
+    typeof info === "object" &&
+    info !== null &&
+    (info as { page?: unknown }).page === page &&
+    Number.isSafeInteger((info as { total_pages?: unknown }).total_pages) &&
+    ((info as { total_pages: number }).total_pages >= page ||
+      (page === 1 &&
+        (info as { total_pages: number }).total_pages === 0 &&
+        (value as { result: unknown[] }).result.length === 0))
   );
 }
 function validSuccess(value: unknown): boolean {

@@ -36,11 +36,19 @@ interface CloudflareDnsRecord {
 interface CloudflareListResponse {
   readonly success?: unknown;
   readonly result?: unknown;
+  readonly result_info?: {
+    readonly page?: unknown;
+    readonly total_pages?: unknown;
+  };
 }
 
 const DEFAULT_API_BASE = "https://api.cloudflare.com/client/v4";
 /** A hung provider call must not hold the add-domain request open. */
 const REQUEST_TIMEOUT_MS = 5_000;
+// Eight list calls plus at most 32 deletes stay below the 50-subrequest Free limit.
+const MAX_LIST_PAGES = 8;
+const MAX_DELETE_RECORDS = 32;
+const RECORDS_PER_PAGE = 100;
 
 export function createAuthorizationPublisher(
   config: AuthorizationPublisherConfig,
@@ -57,22 +65,52 @@ export function createAuthorizationPublisher(
     "content-type": "application/json",
   } as const;
 
+  async function listRecords(
+    name: string,
+    phase: string,
+  ): Promise<
+    | { readonly complete: true; readonly records: CloudflareDnsRecord[] }
+    | { readonly complete: false; readonly detail: string }
+  > {
+    const records: CloudflareDnsRecord[] = [];
+    for (let page = 1; page <= MAX_LIST_PAGES; page += 1) {
+      const url = `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records?type=TXT&name=${encodeURIComponent(name)}&page=${String(page)}&per_page=${String(RECORDS_PER_PAGE)}`;
+      const response = await doFetch(url, {
+        headers,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        return {
+          complete: false,
+          detail: `DNS record ${phase} returned ${String(response.status)}`,
+        };
+      }
+      const body: CloudflareListResponse = await response.json();
+      const reportedPage = body.result_info?.page;
+      const totalPages = body.result_info?.total_pages;
+      if (
+        body.success !== true ||
+        !Array.isArray(body.result) ||
+        reportedPage !== page ||
+        typeof totalPages !== "number" ||
+        !Number.isSafeInteger(totalPages) ||
+        (totalPages < page && !(page === 1 && totalPages === 0 && body.result.length === 0))
+      ) {
+        return { complete: false, detail: `DNS record ${phase} was rejected or incomplete` };
+      }
+      if (totalPages === 0) return { complete: true, records };
+      records.push(...(body.result as CloudflareDnsRecord[]));
+      if (page === totalPages) return { complete: true, records };
+    }
+    return { complete: false, detail: `DNS record ${phase} exceeded the page limit` };
+  }
+
   return {
     async publish(name, value) {
       try {
-        const listUrl = `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records?type=TXT&name=${encodeURIComponent(name)}`;
-        const listResponse = await doFetch(listUrl, {
-          headers,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        });
-        if (!listResponse.ok) {
-          return failed(`DNS record lookup returned ${String(listResponse.status)}`);
-        }
-        const listBody: CloudflareListResponse = await listResponse.json();
-        if (listBody.success !== true || !Array.isArray(listBody.result)) {
-          return failed("DNS record lookup was rejected");
-        }
-        const existing = (listBody.result as CloudflareDnsRecord[]).some(
+        const lookup = await listRecords(name, "lookup");
+        if (!lookup.complete) return failed(lookup.detail);
+        const existing = lookup.records.some(
           (record) =>
             typeof record.content === "string" && unquote(record.content) === unquote(value),
         );
@@ -101,18 +139,9 @@ export function createAuthorizationPublisher(
           return failed("DNS record creation was rejected");
         }
 
-        const readBackResponse = await doFetch(listUrl, {
-          headers,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        });
-        if (!readBackResponse.ok) {
-          return failed(`DNS record read-back returned ${String(readBackResponse.status)}`);
-        }
-        const readBackBody: CloudflareListResponse = await readBackResponse.json();
-        if (readBackBody.success !== true || !Array.isArray(readBackBody.result)) {
-          return failed("DNS record read-back was rejected");
-        }
-        const verified = (readBackBody.result as CloudflareDnsRecord[]).some(
+        const readBack = await listRecords(name, "read-back");
+        if (!readBack.complete) return failed(readBack.detail);
+        const verified = readBack.records.some(
           (record) =>
             typeof record.content === "string" && unquote(record.content) === unquote(value),
         );
@@ -125,26 +154,19 @@ export function createAuthorizationPublisher(
     },
     async remove(name, value) {
       try {
-        const listUrl = `${apiBase}/zones/${encodeURIComponent(zoneId)}/dns_records?type=TXT&name=${encodeURIComponent(name)}`;
-        const listResponse = await doFetch(listUrl, {
-          headers,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        });
-        if (!listResponse.ok) {
-          return removeFailed(`DNS record lookup returned ${String(listResponse.status)}`);
-        }
-        const listBody: CloudflareListResponse = await listResponse.json();
-        if (listBody.success !== true || !Array.isArray(listBody.result)) {
-          return removeFailed("DNS record lookup was rejected");
-        }
-        const matches = (listBody.result as CloudflareDnsRecord[]).filter(
+        const lookup = await listRecords(name, "lookup");
+        if (!lookup.complete) return removeFailed(lookup.detail);
+        const matches = lookup.records.filter(
           (record) =>
             typeof record.content === "string" && unquote(record.content) === unquote(value),
         );
         if (matches.some((record) => typeof record.id !== "string" || record.id.trim() === "")) {
           return removeFailed("DNS record deletion could not identify a matching record");
         }
-        const matchingIds = matches.map((record) => record.id as string);
+        const matchingIds = [...new Set(matches.map((record) => record.id as string))];
+        if (matchingIds.length > MAX_DELETE_RECORDS) {
+          return removeFailed("DNS record deletion exceeded the record limit");
+        }
         if (matchingIds.length === 0) return { status: "already-absent" };
         for (const id of matchingIds) {
           const deleteResponse = await doFetch(

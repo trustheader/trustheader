@@ -9,13 +9,15 @@ const DEFAULT_MIN_INTERVAL_MS = 800;
 const MAX_RETRIES = 2;
 const MAX_RESPONSE_BYTES = 1_048_576;
 const MAX_BACKOFF_MS = 60_000;
+const DEFAULT_MAX_PAGES = 3;
 
 export type CtUnavailableReason =
   | "invalid-candidate"
   | "provider-error"
   | "rate-limited"
   | "invalid-response"
-  | "timeout";
+  | "timeout"
+  | "page-limit";
 
 export interface CtIssuance {
   readonly id: string;
@@ -47,6 +49,7 @@ export interface PrimaryCtClientOptions {
   readonly timeoutMs?: number;
   readonly minIntervalMs?: number;
   readonly maxRetries?: number;
+  readonly maxPages?: number;
 }
 
 export function createPrimaryCtClient(options: PrimaryCtClientOptions = {}): PrimaryCtClient {
@@ -56,6 +59,7 @@ export function createPrimaryCtClient(options: PrimaryCtClientOptions = {}): Pri
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const minIntervalMs = options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS;
   const maxRetries = boundedRetries(options.maxRetries);
+  const maxPages = boundedPages(options.maxPages);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
     throw new Error("Certificate Transparency timeout is invalid.");
   }
@@ -69,70 +73,86 @@ export function createPrimaryCtClient(options: PrimaryCtClientOptions = {}): Pri
       if (!isCandidateDomain(candidate)) {
         return unavailable(candidate, "invalid-candidate", null);
       }
-      let attempt = 0;
-      for (;;) {
-        await waitForRatePermit(
-          now,
-          sleep,
-          minIntervalMs,
-          () => nextRequestAt,
-          (value) => {
-            nextRequestAt = value;
-          },
-        );
-        const url = new URL(CERT_SPOTTER_ISSUANCES_URL);
-        url.searchParams.set("domain", candidate);
-        url.searchParams.set("include_subdomains", "false");
-        url.searchParams.set("match_wildcards", "false");
-        url.searchParams.append("expand", "dns_names");
-        try {
-          const response = await fetcher(url, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-          const retryable = response.status === 429 || response.status >= 500;
-          if (!response.ok) {
-            if (retryable && attempt < maxRetries) {
-              await sleep(
-                retryAfterMs(response.headers.get("retry-after"), now()) ??
-                  exponentialBackoff(attempt),
+      const issuances: CtIssuance[] = [];
+      let rejectedIssuances = 0;
+      let after: string | null = null;
+      for (let page = 0; page < maxPages; page += 1) {
+        let attempt = 0;
+        for (;;) {
+          await waitForRatePermit(
+            now,
+            sleep,
+            minIntervalMs,
+            () => nextRequestAt,
+            (value) => {
+              nextRequestAt = value;
+            },
+          );
+          const url = new URL(CERT_SPOTTER_ISSUANCES_URL);
+          url.searchParams.set("domain", candidate);
+          url.searchParams.set("include_subdomains", "false");
+          url.searchParams.set("match_wildcards", "false");
+          url.searchParams.append("expand", "dns_names");
+          if (after !== null) url.searchParams.set("after", after);
+          try {
+            const response = await fetcher(url, {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(timeoutMs),
+            });
+            const retryable = response.status === 429 || response.status >= 500;
+            if (!response.ok) {
+              if (retryable && attempt < maxRetries) {
+                await sleep(
+                  retryAfterMs(response.headers.get("retry-after"), now()) ??
+                    exponentialBackoff(attempt),
+                );
+                attempt += 1;
+                continue;
+              }
+              return unavailable(
+                candidate,
+                response.status === 429 ? "rate-limited" : "provider-error",
+                retryAfterMs(response.headers.get("retry-after"), now()),
               );
+            }
+            const body = await readBoundedResponseText(
+              response,
+              MAX_RESPONSE_BYTES,
+              "Certificate Transparency response exceeded its safety ceiling.",
+            );
+            const parsed = parseIssuanceArray(body, candidate, now());
+            if (parsed === null) {
+              return unavailable(candidate, "invalid-response", null);
+            }
+            // An empty page is the only evidence that the provider has no more
+            // issuances. A short nonempty page may still have a successor.
+            if (parsed.lastId === null) {
+              return {
+                status: "complete",
+                candidate,
+                issuances: Object.freeze(issuances),
+                rejectedIssuances,
+                retryAfterMs: retryAfterMs(response.headers.get("retry-after"), now()),
+                reason: null,
+              };
+            }
+            if (parsed.lastId === after) return unavailable(candidate, "invalid-response", null);
+            issuances.push(...parsed.issuances);
+            rejectedIssuances += parsed.rejected;
+            after = parsed.lastId;
+            break;
+          } catch (error: unknown) {
+            if (attempt < maxRetries && isRetryableError(error)) {
+              await sleep(exponentialBackoff(attempt));
               attempt += 1;
               continue;
             }
-            return unavailable(
-              candidate,
-              response.status === 429 ? "rate-limited" : "provider-error",
-              retryAfterMs(response.headers.get("retry-after"), now()),
-            );
+            return unavailable(candidate, isAbortError(error) ? "timeout" : "provider-error", null);
           }
-          const body = await readBoundedResponseText(
-            response,
-            MAX_RESPONSE_BYTES,
-            "Certificate Transparency response exceeded its safety ceiling.",
-          );
-          const parsed = parseIssuanceArray(body, candidate, now());
-          if (parsed === null) {
-            return unavailable(candidate, "invalid-response", null);
-          }
-          return {
-            status: "complete",
-            candidate,
-            issuances: parsed.issuances,
-            rejectedIssuances: parsed.rejected,
-            retryAfterMs: retryAfterMs(response.headers.get("retry-after"), now()),
-            reason: null,
-          };
-        } catch (error: unknown) {
-          if (attempt < maxRetries && isRetryableError(error)) {
-            await sleep(exponentialBackoff(attempt));
-            attempt += 1;
-            continue;
-          }
-          return unavailable(candidate, isAbortError(error) ? "timeout" : "provider-error", null);
         }
       }
+      return unavailable(candidate, "page-limit", null);
     },
   };
 }
@@ -189,6 +209,7 @@ function parseIssuanceArray(
 ): {
   readonly issuances: readonly CtIssuance[];
   readonly rejected: number;
+  readonly lastId: string | null;
 } | null {
   let value: unknown;
   try {
@@ -199,7 +220,14 @@ function parseIssuanceArray(
   if (!Array.isArray(value)) return null;
   const issuances: CtIssuance[] = [];
   let rejected = 0;
+  let lastId: string | null = null;
   for (const item of value) {
+    // The cursor must come from the raw final item, including an issuance
+    // rejected by the local expiry policy.
+    if (!isRecord(item) || typeof item.id !== "string" || item.id.length === 0) {
+      return null;
+    }
+    lastId = item.id;
     const issuance = parseIssuance(item, candidate, nowMs);
     if (issuance === null) {
       rejected += 1;
@@ -207,7 +235,7 @@ function parseIssuanceArray(
       issuances.push(issuance);
     }
   }
-  return { issuances: Object.freeze(issuances), rejected };
+  return { issuances: Object.freeze(issuances), rejected, lastId };
 }
 
 function parseIssuance(value: unknown, candidate: string, nowMs: number): CtIssuance | null {
@@ -304,6 +332,14 @@ function boundedRetries(value: number | undefined): number {
     throw new Error("Certificate Transparency retry count is invalid.");
   }
   return Math.min(value, MAX_RETRIES);
+}
+
+function boundedPages(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_MAX_PAGES;
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error("Certificate Transparency page budget is invalid.");
+  }
+  return Math.min(value, DEFAULT_MAX_PAGES);
 }
 
 function boundedStart(value: number | undefined, length: number): number {

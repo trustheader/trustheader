@@ -82,20 +82,24 @@ describe("lookalike permutation generation", () => {
 });
 
 describe("keyless primary CT client", () => {
-  it("uses one single-hostname CT query and never contacts a candidate domain", async () => {
-    const fetcher = vi.fn<typeof fetch>(() =>
+  it("queries only the provider hostname and completes after the terminal page", async () => {
+    const fetcher = vi.fn<typeof fetch>((input) =>
       Promise.resolve(
         new Response(
-          JSON.stringify([
-            {
-              id: "issuance-1",
-              tbs_sha256: "tbs-1",
-              cert_sha256: "cert-1",
-              dns_names: ["examp1e.invalid"],
-              not_before: "2026-08-20T11:00:00Z",
-              not_after: "2026-09-20T11:00:00Z",
-            },
-          ]),
+          JSON.stringify(
+            urlFromFetchInput(input).searchParams.has("after")
+              ? []
+              : [
+                  {
+                    id: "issuance-1",
+                    tbs_sha256: "tbs-1",
+                    cert_sha256: "cert-1",
+                    dns_names: ["examp1e.invalid"],
+                    not_before: "2026-08-20T11:00:00Z",
+                    not_after: "2026-09-20T11:00:00Z",
+                  },
+                ],
+          ),
           { headers: { "content-type": "application/json" } },
         ),
       ),
@@ -120,6 +124,97 @@ describe("keyless primary CT client", () => {
     expect(url.hostname).not.toBe("examp1e.invalid");
     expect(result.status).toBe("complete");
     expect(result.issuances[0]?.id).toBe("issuance-1");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(urlFromFetchInput(fetcher.mock.calls[1]![0]).searchParams.get("after")).toBe(
+      "issuance-1",
+    );
+  });
+
+  it("finds an issuance on a later page", async () => {
+    const afterValues: Array<string | null> = [];
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const after = urlFromFetchInput(input).searchParams.get("after");
+      afterValues.push(after);
+      const items =
+        after === null
+          ? [
+              {
+                id: "older",
+                not_before: "2025-01-01T00:00:00Z",
+                not_after: "2026-01-01T00:00:00Z",
+              },
+            ]
+          : after === "older"
+            ? [
+                {
+                  id: "later",
+                  dns_names: ["examp1e.invalid"],
+                  not_before: "2026-08-20T11:00:00Z",
+                  not_after: "2026-09-20T11:00:00Z",
+                },
+              ]
+            : [];
+      return Promise.resolve(new Response(JSON.stringify(items)));
+    });
+    const client = createPrimaryCtClient({
+      fetcher,
+      now: () => NOW,
+      minIntervalMs: 0,
+    });
+
+    const result = await client.query("examp1e.invalid");
+
+    expect(afterValues).toEqual([null, "older", "later"]);
+    expect(result.status).toBe("complete");
+    expect(result.issuances.map(({ id }) => id)).toEqual(["later"]);
+    expect(result.rejectedIssuances).toBe(1);
+  });
+
+  it("marks a page-bound or later-page failure unavailable without partial issuances", async () => {
+    const issuance = {
+      id: "still-more",
+      dns_names: ["examp1e.invalid"],
+      not_before: "2026-08-20T11:00:00Z",
+      not_after: "2026-09-20T11:00:00Z",
+    };
+    const bounded = createPrimaryCtClient({
+      fetcher: (input) =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                ...issuance,
+                id: urlFromFetchInput(input).searchParams.has("after") ? "next" : "still-more",
+              },
+            ]),
+          ),
+        ),
+      now: () => NOW,
+      minIntervalMs: 0,
+      maxPages: 2,
+    });
+    const failed = createPrimaryCtClient({
+      fetcher: (input) =>
+        Promise.resolve(
+          urlFromFetchInput(input).searchParams.has("after")
+            ? new Response("upstream error", { status: 503 })
+            : new Response(JSON.stringify([issuance])),
+        ),
+      now: () => NOW,
+      minIntervalMs: 0,
+      maxRetries: 0,
+    });
+
+    await expect(bounded.query("examp1e.invalid")).resolves.toMatchObject({
+      status: "unavailable",
+      reason: "page-limit",
+      issuances: [],
+    });
+    await expect(failed.query("examp1e.invalid")).resolves.toMatchObject({
+      status: "unavailable",
+      reason: "provider-error",
+      issuances: [],
+    });
   });
 
   it("honours Retry-After and retries transient provider responses at most twice", async () => {
@@ -177,23 +272,27 @@ describe("keyless primary CT client", () => {
   });
 
   it("rejects stale or malformed issuance timestamps instead of presenting them as fresh evidence", async () => {
-    const fetcher = vi.fn<typeof fetch>(() =>
+    const fetcher = vi.fn<typeof fetch>((input) =>
       Promise.resolve(
         new Response(
-          JSON.stringify([
-            {
-              id: "expired",
-              not_before: "2025-01-01T00:00:00Z",
-              not_after: "2026-01-01T00:00:00Z",
-              dns_names: ["old.invalid"],
-            },
-            {
-              id: "malformed",
-              not_before: "not-a-date",
-              not_after: "2026-09-01T00:00:00Z",
-              dns_names: ["bad.invalid"],
-            },
-          ]),
+          JSON.stringify(
+            urlFromFetchInput(input).searchParams.has("after")
+              ? []
+              : [
+                  {
+                    id: "expired",
+                    not_before: "2025-01-01T00:00:00Z",
+                    not_after: "2026-01-01T00:00:00Z",
+                    dns_names: ["old.invalid"],
+                  },
+                  {
+                    id: "malformed",
+                    not_before: "not-a-date",
+                    not_after: "2026-09-01T00:00:00Z",
+                    dns_names: ["bad.invalid"],
+                  },
+                ],
+          ),
         ),
       ),
     );
@@ -443,15 +542,19 @@ describe("dedupe, dismissal, and cron-only orchestration", () => {
       expect(url.hostname).toBe("api.certspotter.com");
       return Promise.resolve(
         new Response(
-          JSON.stringify([
-            {
-              id: "issuance-1",
-              tbs_sha256: "tbs-1",
-              dns_names: [url.searchParams.get("domain") ?? ""],
-              not_before: "2026-08-20T11:00:00Z",
-              not_after: "2026-09-20T11:00:00Z",
-            },
-          ]),
+          JSON.stringify(
+            url.searchParams.has("after")
+              ? []
+              : [
+                  {
+                    id: "issuance-1",
+                    tbs_sha256: "tbs-1",
+                    dns_names: [url.searchParams.get("domain") ?? ""],
+                    not_before: "2026-08-20T11:00:00Z",
+                    not_after: "2026-09-20T11:00:00Z",
+                  },
+                ],
+          ),
         ),
       );
     });

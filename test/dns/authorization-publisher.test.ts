@@ -9,6 +9,14 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
 }
 
+function listResponse(records: unknown[], page = 1, totalPages = 1): Response {
+  return jsonResponse({
+    success: true,
+    result: records,
+    result_info: { page, total_pages: totalPages },
+  });
+}
+
 function nth<T>(items: readonly T[], index: number): T {
   const item = items[index];
   if (item === undefined) throw new Error(`no call at index ${String(index)}`);
@@ -36,9 +44,9 @@ describe("external authorization publisher", () => {
   it("creates and reads the record back when it is absent", async () => {
     const doFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ success: true, result: [] }))
+      .mockResolvedValueOnce(listResponse([]))
       .mockResolvedValueOnce(jsonResponse({ success: true, result: {} }))
-      .mockResolvedValueOnce(jsonResponse({ success: true, result: [{ content: VALUE }] }));
+      .mockResolvedValueOnce(listResponse([{ content: VALUE }]));
     const publisher = createAuthorizationPublisher({
       apiToken: "token",
       zoneId: "zone",
@@ -62,10 +70,65 @@ describe("external authorization publisher", () => {
     );
   });
 
-  it("is idempotent when the record already exists", async () => {
+  it("accepts an empty zero-page lookup before creating a record", async () => {
     const doFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ success: true, result: [{ content: VALUE }] }));
+      .mockResolvedValueOnce(listResponse([], 1, 0))
+      .mockResolvedValueOnce(jsonResponse({ success: true, result: {} }))
+      .mockResolvedValueOnce(listResponse([{ content: VALUE }]));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.publish(NAME, VALUE)).resolves.toEqual({ status: "created" });
+    expect(doFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("accepts an empty zero-page lookup as already absent", async () => {
+    const doFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(listResponse([], 1, 0));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({ status: "already-absent" });
+    expect(doFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a zero-page response containing records", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([{ content: VALUE }], 1, 0));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.publish(NAME, VALUE)).resolves.toMatchObject({ status: "failed" });
+    expect(doFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a zero-page response after the first page", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([], 1, 2))
+      .mockResolvedValueOnce(listResponse([], 2, 0));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.publish(NAME, VALUE)).resolves.toMatchObject({ status: "failed" });
+    expect(doFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("is idempotent when the record already exists", async () => {
+    const doFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(listResponse([{ content: VALUE }]));
     const publisher = createAuthorizationPublisher({
       apiToken: "token",
       zoneId: "zone",
@@ -81,7 +144,7 @@ describe("external authorization publisher", () => {
   it("treats a quoted stored value as the same record", async () => {
     const doFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ success: true, result: [{ content: `"${VALUE}"` }] }));
+      .mockResolvedValueOnce(listResponse([{ content: `"${VALUE}"` }]));
     const publisher = createAuthorizationPublisher({
       apiToken: "token",
       zoneId: "zone",
@@ -93,18 +156,48 @@ describe("external authorization publisher", () => {
     });
   });
 
+  it("finds a matching record on a later lookup page without creating another", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([], 1, 2))
+      .mockResolvedValueOnce(listResponse([{ content: VALUE }], 2, 2));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.publish(NAME, VALUE)).resolves.toEqual({ status: "already-present" });
+    expect(doFetch).toHaveBeenCalledTimes(2);
+    expect(urlOf(nth(doFetch.mock.calls, 1)[0])).toContain("page=2&per_page=100");
+  });
+
+  it("verifies a created record on a later read-back page", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ success: true, result: {} }))
+      .mockResolvedValueOnce(listResponse([], 1, 2))
+      .mockResolvedValueOnce(listResponse([{ content: VALUE }], 2, 2));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.publish(NAME, VALUE)).resolves.toEqual({ status: "created" });
+    expect(doFetch).toHaveBeenCalledTimes(4);
+  });
+
   it("deletes every exact content match and treats an absent record as idempotent", async () => {
     const doFetch = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        jsonResponse({
-          success: true,
-          result: [
-            { id: "first", content: `"${VALUE}"` },
-            { id: "second", content: VALUE },
-            { id: "other", content: "v=DMARC1; p=none" },
-          ],
-        }),
+        listResponse([
+          { id: "first", content: `"${VALUE}"` },
+          { id: "second", content: VALUE },
+          { id: "other", content: "v=DMARC1; p=none" },
+        ]),
       )
       .mockResolvedValueOnce(jsonResponse({ success: true }))
       .mockResolvedValueOnce(jsonResponse({ success: true }));
@@ -124,23 +217,77 @@ describe("external authorization publisher", () => {
     const absent = createAuthorizationPublisher({
       apiToken: "token",
       zoneId: "zone",
-      fetch: vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ success: true, result: [] })),
+      fetch: vi.fn<typeof fetch>().mockResolvedValue(listResponse([])),
     });
     await expect(absent.remove(NAME, VALUE)).resolves.toEqual({
       status: "already-absent",
     });
   });
 
+  it("deletes matching records on later pages after finishing the scan", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([{ id: "first", content: VALUE }], 1, 2))
+      .mockResolvedValueOnce(listResponse([{ id: "second", content: VALUE }], 2, 2))
+      .mockResolvedValueOnce(jsonResponse({ success: true }))
+      .mockResolvedValueOnce(jsonResponse({ success: true }));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({ status: "deleted" });
+    expect(urlOf(nth(doFetch.mock.calls, 1)[0])).toContain("page=2&per_page=100");
+    expect(nth(doFetch.mock.calls, 2)[1]?.method).toBe("DELETE");
+    expect(urlOf(nth(doFetch.mock.calls, 3)[0])).toContain("/dns_records/second");
+  });
+
+  it("does not delete or report absence when a later page fails", async () => {
+    const doFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(listResponse([{ id: "first", content: VALUE }], 1, 2))
+      .mockResolvedValueOnce(jsonResponse({ success: false }, 503));
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
+      status: "failed",
+      detail: "DNS record lookup returned 503",
+    });
+    expect(doFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed at the page limit before deleting or creating", async () => {
+    const doFetch = vi.fn<typeof fetch>();
+    for (let page = 1; page <= 8; page += 1) {
+      doFetch.mockResolvedValueOnce(
+        listResponse([{ id: `id-${String(page)}`, content: VALUE }], page, 9),
+      );
+    }
+    const publisher = createAuthorizationPublisher({
+      apiToken: "token",
+      zoneId: "zone",
+      fetch: doFetch,
+    });
+
+    await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
+      status: "failed",
+      detail: "DNS record lookup exceeded the page limit",
+    });
+    expect(doFetch).toHaveBeenCalledTimes(8);
+  });
+
   it("fails safely when an exact matching provider record has no usable identity", async () => {
     const publisher = createAuthorizationPublisher({
       apiToken: "token",
       zoneId: "zone",
-      fetch: vi.fn<typeof fetch>().mockResolvedValue(
-        jsonResponse({
-          success: true,
-          result: [{ id: "", content: `"${VALUE}"` }],
-        }),
-      ),
+      fetch: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(listResponse([{ id: "", content: `"${VALUE}"` }])),
     });
 
     await expect(publisher.remove(NAME, VALUE)).resolves.toEqual({
@@ -152,7 +299,7 @@ describe("external authorization publisher", () => {
   it("reports failure without leaking provider detail when creation is refused", async () => {
     const doFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ success: true, result: [] }))
+      .mockResolvedValueOnce(listResponse([]))
       .mockResolvedValueOnce(jsonResponse({ success: false }, 403));
     const publisher = createAuthorizationPublisher({
       apiToken: "token",
@@ -181,7 +328,7 @@ describe("external authorization publisher", () => {
   it("sends the token as a bearer credential and never in the URL", async () => {
     const doFetch = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ success: true, result: [] }))
+      .mockResolvedValueOnce(listResponse([]))
       .mockResolvedValueOnce(jsonResponse({ success: true, result: {} }));
     const publisher = createAuthorizationPublisher({
       apiToken: "secret-token",
