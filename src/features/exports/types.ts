@@ -26,6 +26,8 @@ export type ExportCadence = SharedExportCadence;
 export type ExportSchedule = SharedExportSchedule;
 export type ExportPeriod = SharedExportPeriod;
 
+export type DueExportSchedule = ExportSchedule & Readonly<{ dueAt: string }>;
+
 export function scheduledExportNotificationId(scheduleId: string, periodKey: string): string {
   return `scheduled-export:${scheduleId}:${periodKey}`;
 }
@@ -176,6 +178,7 @@ export interface ExportArtifactStore {
     tenantId: string,
     descriptor: ExportArtifactDescriptor,
     body: ReadableStream<Uint8Array>,
+    claimToken: string,
   ): Promise<StoredExportArtifact>;
   get(tenantId: string, artifactId: string): Promise<DownloadableExportArtifact | null>;
   list?(
@@ -186,11 +189,9 @@ export interface ExportArtifactStore {
   ): Promise<readonly StoredExportArtifact[]>;
 }
 
-export type ExportPeriodClaimState = "claimed" | "already-running" | "already-completed";
-
-export interface ExportPeriodClaim {
-  readonly state: ExportPeriodClaimState;
-}
+export type ExportPeriodClaim =
+  | Readonly<{ state: "claimed"; claimToken: string }>
+  | Readonly<{ state: "already-running" | "already-completed" }>;
 
 export interface ExportRun {
   readonly tenantId: string;
@@ -215,6 +216,11 @@ export interface ExportScheduleStore {
     tenantId: string,
     page?: ExportPageRequest<string>,
   ): Promise<readonly ExportSchedule[]>;
+  listSchedulesForProcessing?(
+    tenantId: string,
+    now: string,
+    claimStaleBefore: string,
+  ): Promise<readonly ExportSchedule[]>;
   claimPeriod(
     tenantId: string,
     scheduleId: string,
@@ -225,6 +231,7 @@ export interface ExportScheduleStore {
     tenantId: string,
     scheduleId: string,
     periodKey: string,
+    claimToken: string,
     artifacts: readonly StoredExportArtifact[],
     completedAt: string,
   ): Promise<void>;
@@ -232,6 +239,7 @@ export interface ExportScheduleStore {
     tenantId: string,
     scheduleId: string,
     periodKey: string,
+    claimToken: string,
     failedAt: string,
     detail: string,
   ): Promise<void>;
@@ -281,6 +289,7 @@ export interface GeneratedExportPlan {
 export interface RunDueExportsOptions {
   readonly tenantId: string;
   readonly now?: Date;
+  readonly maxClaims?: number;
   readonly schedules: ExportScheduleStore;
   readonly artifacts: ExportArtifactStore;
   readonly source: ScheduledExportDataSource;

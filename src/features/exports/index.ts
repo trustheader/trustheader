@@ -21,12 +21,15 @@ export {
   type ScheduledExportRepository,
 } from "./persistence";
 export {
-  createD1ExportTenantLister,
   createScheduledExportProcessor,
   runScheduledExports,
 } from "./processor";
 export { createD1ScheduledExportDataSource } from "./source";
-export { createGeneratedExportPlan, runDueExportSchedules } from "./runner";
+export {
+  createGeneratedExportPlan,
+  runDueExportOccurrence,
+  runDueExportSchedules,
+} from "./runner";
 export {
   EXPORT_CSV_HEADERS,
   JSON_EXPORT_SECTIONS,

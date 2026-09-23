@@ -26,6 +26,7 @@ describe("scheduled export R2 persistence", () => {
         "tenant-stream-test",
         descriptor(),
         generatedStream(chunks),
+        "00000000-0000-4000-8000-000000000001",
       );
 
       expect(stored.byteLength).toBe(expectedBytes);

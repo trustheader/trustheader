@@ -2,6 +2,7 @@ import type { ExportArtifactRow, ExportRunState } from "../../shared/types";
 import { canonicalExportPeriod, validateExportSchedule } from "./cadence";
 import type {
   DownloadableExportArtifact,
+  DueExportSchedule,
   ExportArtifactStore,
   ExportPageRequest,
   ExportPeriod,
@@ -14,7 +15,7 @@ import type {
 } from "./types";
 import { scheduledExportNotificationId } from "./types";
 
-const DEFAULT_CLAIM_TIMEOUT_MS = 15 * 60 * 1_000;
+export const DEFAULT_EXPORT_CLAIM_TIMEOUT_MS = 15 * 60 * 1_000;
 const MAX_FAILURE_DETAIL_LENGTH = 2_000;
 const MAX_R2_CUSTOM_METADATA_BYTES = 8_192;
 const R2_MULTIPART_PART_BYTES = 5 * 1024 * 1024;
@@ -61,6 +62,11 @@ export function createD1ExportPersistenceDatabase(database: D1Database): ExportP
 }
 
 export interface ScheduledExportRepository extends ExportScheduleStore, ExportArtifactStore {
+  listDueSchedules(
+    now: string,
+    claimStaleBefore: string,
+    limit: number,
+  ): Promise<DueExportScheduleListing>;
   getSchedule(tenantId: string, scheduleId: string): Promise<ExportSchedule | null>;
   createSchedule(
     tenantId: string,
@@ -80,6 +86,11 @@ export interface ScheduledExportRepository extends ExportScheduleStore, ExportAr
   ): Promise<readonly ExportRun[]>;
 }
 
+export interface DueExportScheduleListing {
+  readonly schedules: readonly DueExportSchedule[];
+  readonly skippedInvalid: number;
+}
+
 export function createD1ScheduledExportRepository(
   database: ExportPersistenceDatabase,
   archive: R2Bucket,
@@ -88,7 +99,7 @@ export function createD1ScheduledExportRepository(
     readonly now?: () => Date;
   } = {},
 ): ScheduledExportRepository {
-  const claimTimeoutMs = options.claimTimeoutMs ?? DEFAULT_CLAIM_TIMEOUT_MS;
+  const claimTimeoutMs = options.claimTimeoutMs ?? DEFAULT_EXPORT_CLAIM_TIMEOUT_MS;
   if (
     !Number.isSafeInteger(claimTimeoutMs) ||
     claimTimeoutMs < 1_000 ||
@@ -98,7 +109,7 @@ export function createD1ScheduledExportRepository(
   }
   const now = options.now ?? (() => new Date());
 
-  const schedules: ExportScheduleStore = {
+  const schedules: ExportScheduleStore & Pick<ScheduledExportRepository, "listDueSchedules"> = {
     async listSchedules(tenantId, page) {
       const tenant = requiredTenant(tenantId);
       const limit = exportListLimit(page?.limit);
@@ -136,12 +147,196 @@ export function createD1ScheduledExportRepository(
       return rows.map((row) => scheduleFromRow(row, tenant));
     },
 
+    async listSchedulesForProcessing(tenantId, now, claimStaleBefore) {
+      const tenant = requiredTenant(tenantId);
+      const nowAt = validTimestamp(now, "export processor now");
+      const staleBefore = validTimestamp(claimStaleBefore, "export claim stale boundary");
+      const rows = await database.all({
+        sql: `
+          WITH enabled AS (
+            SELECT s.*, COALESCE(s.last_completed_period_end, s.anchor_at) AS period_start,
+              CASE s.cadence_unit
+                WHEN 'day' THEN strftime(
+                  '%Y-%m-%dT%H:%M:%fZ',
+                  COALESCE(s.last_completed_period_end, s.anchor_at),
+                  '+' || s.cadence_interval || ' days'
+                )
+                WHEN 'week' THEN strftime(
+                  '%Y-%m-%dT%H:%M:%fZ',
+                  COALESCE(s.last_completed_period_end, s.anchor_at),
+                  '+' || (s.cadence_interval * 7) || ' days'
+                )
+                WHEN 'month' THEN strftime(
+                  '%Y-%m-%dT%H:%M:%fZ',
+                  COALESCE(s.last_completed_period_end, s.anchor_at),
+                  '+' || s.cadence_interval || ' months'
+                )
+              END AS due_at
+            FROM export_schedule AS s
+            WHERE s.tenant_id = ?1 AND s.enabled = 1
+          ), due AS (
+            SELECT e.*, r.state AS run_state, r.claimed_at AS run_claimed_at
+            FROM enabled AS e
+            LEFT JOIN export_run AS r
+              ON r.tenant_id = e.tenant_id AND r.schedule_id = e.schedule_id
+             AND r.period_key = e.period_start || '/' || e.due_at
+            WHERE e.due_at <= ?2
+              AND (r.state IS NULL OR r.state = 'failed'
+                   OR (r.state = 'running' AND r.claimed_at <= ?3))
+          )
+          SELECT tenant_id, schedule_id, scope_kind, policy_domain,
+                 cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
+                 anchor_at, enabled, last_completed_period_end, email_channel_id,
+                 created_at, updated_at
+          FROM due
+          ORDER BY COALESCE(run_claimed_at, ''), schedule_id
+          LIMIT ?4
+        `,
+        params: [tenant, nowAt, staleBefore, DEFAULT_EXPORT_LIST_LIMIT],
+      });
+      return rows.map((row) => scheduleFromRow(row, tenant));
+    },
+
+    async listDueSchedules(now, claimStaleBefore, requestedLimit) {
+      const nowAt = validTimestamp(now, "export processor now");
+      const staleBefore = validTimestamp(claimStaleBefore, "export claim stale boundary");
+      const limit = dueExportListLimit(requestedLimit);
+      const rows = await database.all({
+        sql: `
+          WITH canon AS (
+            SELECT s.*,
+              strftime('%Y-%m-%dT%H:%M:%fZ', s.anchor_at) AS anchor_c,
+              strftime('%Y-%m-%dT%H:%M:%fZ', s.last_completed_period_end) AS last_c
+            FROM export_schedule AS s
+            WHERE s.enabled = 1
+          ), valid AS (
+            SELECT c.*,
+              CASE
+                WHEN c.last_c IS NOT NULL
+                 AND substr(c.last_c, 12, 5) <> c.at_utc
+                 AND substr(c.last_c, 1, 10) > substr(c.anchor_c, 1, 10)
+                THEN substr(c.last_c, 1, 11) || c.at_utc || ':00.000Z'
+                ELSE c.last_c
+              END AS effective_last
+            FROM canon AS c
+            WHERE c.anchor_c IS NOT NULL
+              AND substr(c.anchor_c, 18) = '00.000Z'
+              AND c.at_utc GLOB '[0-2][0-9]:[0-5][0-9]' AND c.at_utc <= '23:59'
+              AND substr(c.anchor_c, 12, 5) = c.at_utc
+              AND (c.last_completed_period_end IS NULL OR c.last_c IS NOT NULL)
+              AND (c.cadence_unit = 'day'
+                OR (c.cadence_unit = 'week' AND c.weekday = CAST(strftime('%w', c.anchor_c) AS INTEGER))
+                OR (c.cadence_unit = 'month' AND c.day_of_month = CAST(strftime('%d', c.anchor_c) AS INTEGER)))
+          ), aligned AS (
+            SELECT v.*
+            FROM valid AS v
+            WHERE v.effective_last IS NULL OR (
+              v.effective_last > v.anchor_c
+              AND substr(v.effective_last, 12, 5) = v.at_utc
+              AND CASE v.cadence_unit
+                WHEN 'day' THEN
+                  CAST(
+                    julianday(substr(v.effective_last, 1, 10))
+                    - julianday(substr(v.anchor_c, 1, 10)) AS INTEGER
+                  ) % v.cadence_interval = 0
+                WHEN 'week' THEN
+                  CAST(
+                    julianday(substr(v.effective_last, 1, 10))
+                    - julianday(substr(v.anchor_c, 1, 10)) AS INTEGER
+                  ) >= 0
+                  AND CAST(
+                    julianday(substr(v.effective_last, 1, 10))
+                    - julianday(substr(v.anchor_c, 1, 10)) AS INTEGER
+                  ) % (v.cadence_interval * 7) = 0
+                WHEN 'month' THEN
+                  CAST(substr(v.effective_last, 9, 2) AS INTEGER) = v.day_of_month
+                  AND (
+                    CAST(substr(v.effective_last, 1, 4) AS INTEGER) * 12
+                    + CAST(substr(v.effective_last, 6, 2) AS INTEGER)
+                    - CAST(substr(v.anchor_c, 1, 4) AS INTEGER) * 12
+                    - CAST(substr(v.anchor_c, 6, 2) AS INTEGER)
+                  ) >= 0
+                  AND (
+                    CAST(substr(v.effective_last, 1, 4) AS INTEGER) * 12
+                    + CAST(substr(v.effective_last, 6, 2) AS INTEGER)
+                    - CAST(substr(v.anchor_c, 1, 4) AS INTEGER) * 12
+                    - CAST(substr(v.anchor_c, 6, 2) AS INTEGER)
+                  ) % v.cadence_interval = 0
+                ELSE 0
+              END
+            )
+          ), enabled AS (
+            SELECT v.*, COALESCE(v.effective_last, v.anchor_c) AS period_start,
+              CASE v.cadence_unit
+                WHEN 'day' THEN strftime(
+                  '%Y-%m-%dT%H:%M:%fZ',
+                  COALESCE(v.effective_last, v.anchor_c),
+                  '+' || v.cadence_interval || ' days'
+                )
+                WHEN 'week' THEN strftime(
+                  '%Y-%m-%dT%H:%M:%fZ',
+                  COALESCE(v.effective_last, v.anchor_c),
+                  '+' || (v.cadence_interval * 7) || ' days'
+                )
+                WHEN 'month' THEN strftime(
+                  '%Y-%m-%dT%H:%M',
+                  COALESCE(v.effective_last, v.anchor_c),
+                  '+' || v.cadence_interval || ' months'
+                ) || ':00.000Z'
+              END AS due_at
+            FROM aligned AS v
+          ), joined AS (
+            SELECT e.*, r.state AS run_state, r.claimed_at AS run_claimed_at,
+                   MAX(e.updated_at, COALESCE(r.claimed_at, '')) AS touched_at
+            FROM enabled AS e
+            LEFT JOIN export_run AS r
+              ON r.tenant_id = e.tenant_id AND r.schedule_id = e.schedule_id
+             AND r.period_key = e.period_start || '/' || e.due_at
+          ), scored AS (
+            SELECT j.*, MAX(j.due_at, j.touched_at) AS priority_at,
+                   MAX(j.touched_at) OVER (PARTITION BY j.tenant_id) AS tenant_served_at
+            FROM joined AS j
+          ), candidate AS (
+            SELECT c.*, ROW_NUMBER() OVER (
+              PARTITION BY c.tenant_id ORDER BY c.priority_at, c.schedule_id
+            ) AS tenant_rank
+            FROM scored AS c
+            WHERE c.due_at <= ?1
+              AND (c.run_state IS NULL OR c.run_state = 'failed'
+                   OR (c.run_state = 'running' AND c.run_claimed_at <= ?2))
+          )
+          SELECT tenant_id, schedule_id, scope_kind, policy_domain,
+                 cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
+                 anchor_at, enabled, last_completed_period_end, email_channel_id,
+                 created_at, updated_at, due_at
+          FROM candidate
+          ORDER BY tenant_rank, tenant_served_at, priority_at, tenant_id, schedule_id
+          LIMIT ?3
+        `,
+        params: [nowAt, staleBefore, limit],
+      });
+      const schedules: DueExportSchedule[] = [];
+      let skippedInvalid = 0;
+      for (const row of rows) {
+        try {
+          const tenant = requiredTenant(stringValue(row.tenant_id, "export schedule tenant ID"));
+          const schedule = scheduleFromRow(row, tenant);
+          const dueAt = validTimestamp(stringValue(row.due_at, "export dueAt"), "export dueAt");
+          schedules.push({ ...schedule, dueAt });
+        } catch {
+          skippedInvalid += 1;
+        }
+      }
+      return { schedules, skippedInvalid };
+    },
+
     async claimPeriod(tenantId, scheduleId, periodKey, claimedAt) {
       const tenant = requiredTenant(tenantId);
       const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const period = periodFromKey(periodKey);
       const claimedDate = validTimestamp(claimedAt, "export claimedAt");
       const staleBefore = new Date(Date.parse(claimedDate) - claimTimeoutMs).toISOString();
+      const claimToken = crypto.randomUUID();
 
       const scheduleRow = await database.first({
         sql: `
@@ -154,32 +349,71 @@ export function createD1ScheduledExportRepository(
       if (scheduleRow === null) throw new Error("export schedule not found");
       assertTenantRow(scheduleRow, tenant, "export schedule claim");
 
-      const claimed = await database.first({
-        sql: `
-          INSERT INTO export_run (
-            tenant_id, schedule_id, period_key, period_start, period_end,
-            state, claimed_at, completed_at, failed_at, failure_detail
-          ) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, NULL, NULL, NULL)
-          ON CONFLICT (tenant_id, schedule_id, period_key) DO UPDATE SET
-            state = 'running',
-            period_start = excluded.period_start,
-            period_end = excluded.period_end,
-            claimed_at = excluded.claimed_at,
-            completed_at = NULL,
-            failed_at = NULL,
-            failure_detail = NULL
-          WHERE export_run.state = 'failed'
-             OR (
-               export_run.state = 'running'
-               AND export_run.claimed_at <= ?7
-             )
-          RETURNING tenant_id, schedule_id, period_key, state
-        `,
-        params: [tenant, schedule, period.key, period.start, period.end, claimedDate, staleBefore],
-      });
+      const claimResults = await database.batch([
+        {
+          sql: `
+            INSERT INTO export_run (
+              tenant_id, schedule_id, period_key, period_start, period_end,
+              state, claimed_at, completed_at, failed_at, failure_detail, claim_token
+            ) VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, NULL, NULL, NULL, ?7)
+            ON CONFLICT (tenant_id, schedule_id, period_key) DO UPDATE SET
+              state = 'running',
+              period_start = excluded.period_start,
+              period_end = excluded.period_end,
+              claimed_at = excluded.claimed_at,
+              completed_at = NULL,
+              failed_at = NULL,
+              failure_detail = NULL,
+              claim_token = excluded.claim_token
+            WHERE export_run.state = 'failed'
+               OR (
+                 export_run.state = 'running'
+                 AND export_run.claimed_at <= ?8
+               )
+            RETURNING tenant_id, schedule_id, period_key, state, claim_token
+          `,
+          params: [
+            tenant,
+            schedule,
+            period.key,
+            period.start,
+            period.end,
+            claimedDate,
+            claimToken,
+            staleBefore,
+          ],
+        },
+        {
+          sql: `
+            DELETE FROM export_artifact
+            WHERE tenant_id = ?1 AND schedule_id = ?2 AND period_key = ?3
+              AND claim_token <> ?4
+              AND EXISTS (
+                SELECT 1 FROM export_run
+                WHERE tenant_id = ?1 AND schedule_id = ?2 AND period_key = ?3
+                  AND state = 'running' AND claim_token = ?4
+              )
+            RETURNING r2_key
+          `,
+          params: [tenant, schedule, period.key, claimToken],
+        },
+      ]);
+      const claimed = claimResults[0]?.[0] ?? null;
       if (claimed !== null) {
         assertTenantRow(claimed, tenant, "export run claim");
-        return { state: "claimed" as const };
+        if (claimed.claim_token !== claimToken) {
+          throw new Error("export period claim token was not persisted");
+        }
+        for (const removed of claimResults[1] ?? []) {
+          if (typeof removed.r2_key !== "string") continue;
+          try {
+            await archive.delete(removed.r2_key);
+          } catch {
+            // The removed D1 metadata is authoritative. A token-scoped key
+            // prevents an abandoned object from becoming published again.
+          }
+        }
+        return { state: "claimed" as const, claimToken };
       }
 
       const existing = await database.first({
@@ -203,10 +437,11 @@ export function createD1ScheduledExportRepository(
       throw new Error("export run returned an invalid claim state");
     },
 
-    async completePeriod(tenantId, scheduleId, periodKey, artifacts, completedAt) {
+    async completePeriod(tenantId, scheduleId, periodKey, claimToken, artifacts, completedAt) {
       const tenant = requiredTenant(tenantId);
       const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const period = periodFromKey(periodKey);
+      const token = requiredIdentifier(claimToken, "export claim token");
       const completed = validTimestamp(completedAt, "export completedAt");
       for (const artifact of artifacts) {
         if (
@@ -224,10 +459,10 @@ export function createD1ScheduledExportRepository(
             SET state = 'completed', completed_at = ?4, failed_at = NULL,
                 failure_detail = NULL
             WHERE tenant_id = ?1 AND schedule_id = ?2 AND period_key = ?3
-              AND state = 'running'
+              AND state = 'running' AND claim_token = ?5
             RETURNING tenant_id, state
           `,
-          params: [tenant, schedule, period.key, completed],
+          params: [tenant, schedule, period.key, completed, token],
         },
         {
           sql: `
@@ -238,11 +473,11 @@ export function createD1ScheduledExportRepository(
                 SELECT 1
                 FROM export_run
                 WHERE tenant_id = ?1 AND schedule_id = ?4
-                  AND period_key = ?5 AND state = 'completed'
+                  AND period_key = ?5 AND state = 'completed' AND claim_token = ?6
               )
             RETURNING tenant_id, schedule_id
           `,
-          params: [tenant, period.end, completed, schedule, period.key],
+          params: [tenant, period.end, completed, schedule, period.key, token],
         },
       ]);
       const transitioned = results[0]?.[0];
@@ -257,10 +492,11 @@ export function createD1ScheduledExportRepository(
       assertTenantRow(updatedSchedule, tenant, "export completion schedule");
     },
 
-    async failPeriod(tenantId, scheduleId, periodKey, failedAt, detail) {
+    async failPeriod(tenantId, scheduleId, periodKey, claimToken, failedAt, detail) {
       const tenant = requiredTenant(tenantId);
       const schedule = requiredIdentifier(scheduleId, "export schedule ID");
       const period = periodFromKey(periodKey);
+      const token = requiredIdentifier(claimToken, "export claim token");
       const failed = validTimestamp(failedAt, "export failedAt");
       const transitioned = await database.first({
         sql: `
@@ -268,10 +504,10 @@ export function createD1ScheduledExportRepository(
           SET state = 'failed', completed_at = NULL, failed_at = ?4,
               failure_detail = ?5
           WHERE tenant_id = ?1 AND schedule_id = ?2 AND period_key = ?3
-            AND state = 'running'
+            AND state = 'running' AND claim_token = ?6
           RETURNING tenant_id, state
         `,
-        params: [tenant, schedule, period.key, failed, boundedDetail(detail)],
+        params: [tenant, schedule, period.key, failed, boundedDetail(detail), token],
       });
       if (transitioned === null) {
         throw new Error("export failure did not transition a running period");
@@ -363,7 +599,7 @@ export function createD1ScheduledExportRepository(
   };
 
   const artifacts: ExportArtifactStore = {
-    async put(tenantId, descriptor, body) {
+    async put(tenantId, descriptor, body, claimToken) {
       const tenant = requiredTenant(tenantId);
       if (descriptor.tenantId !== tenant) {
         throw new Error("export artifact descriptor crossed its tenant boundary");
@@ -371,6 +607,7 @@ export function createD1ScheduledExportRepository(
       const scheduleId = requiredIdentifier(descriptor.scheduleId, "export schedule ID");
       const createdAt = validTimestamp(descriptor.createdAt, "export artifact createdAt");
       const period = periodFromKey(descriptor.periodKey);
+      const token = requiredIdentifier(claimToken, "export claim token");
       const normalizedDescriptor = {
         ...descriptor,
         tenantId: tenant,
@@ -379,12 +616,13 @@ export function createD1ScheduledExportRepository(
         createdAt,
       };
       const artifactId = await stableArtifactId(normalizedDescriptor);
-      const r2Key = artifactKey(normalizedDescriptor, artifactId);
+      const r2Key = artifactKey(normalizedDescriptor, artifactId, token);
       const customMetadata = {
         tenantId: tenant,
         scheduleId,
         periodKey: period.key,
         kind: descriptor.kind,
+        claimToken: token,
       };
       assertR2CustomMetadataSize(customMetadata);
       const uploadOptions = {
@@ -399,15 +637,27 @@ export function createD1ScheduledExportRepository(
           sql: `
           INSERT INTO export_artifact (
             tenant_id, artifact_id, schedule_id, period_key, kind, r2_key,
-            filename, content_type, byte_length, created_at
-          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            filename, content_type, byte_length, created_at, claim_token
+          )
+          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+          WHERE EXISTS (
+            SELECT 1 FROM export_run
+            WHERE tenant_id = ?1 AND schedule_id = ?3 AND period_key = ?4
+              AND state = 'running' AND claim_token = ?11
+          )
           ON CONFLICT (tenant_id, schedule_id, period_key, kind) DO UPDATE SET
             artifact_id = excluded.artifact_id,
             r2_key = excluded.r2_key,
             filename = excluded.filename,
             content_type = excluded.content_type,
             byte_length = excluded.byte_length,
-            created_at = excluded.created_at
+            created_at = excluded.created_at,
+            claim_token = excluded.claim_token
+          WHERE EXISTS (
+            SELECT 1 FROM export_run
+            WHERE tenant_id = ?1 AND schedule_id = ?3 AND period_key = ?4
+              AND state = 'running' AND claim_token = ?11
+          )
           RETURNING tenant_id, artifact_id, schedule_id, period_key, kind,
                     r2_key, filename, content_type, byte_length, created_at
         `,
@@ -422,10 +672,11 @@ export function createD1ScheduledExportRepository(
             descriptor.contentType,
             byteLength,
             createdAt,
+            token,
           ],
         });
         if (row === null) {
-          throw new Error("export artifact metadata was not stored");
+          throw new Error("export artifact claim is no longer active");
         }
       } catch (error) {
         try {
@@ -941,6 +1192,11 @@ function requiredTenant(value: string): string {
   return requiredIdentifier(value, "tenant ID");
 }
 
+function stringValue(value: unknown, label: string): string {
+  if (typeof value !== "string") throw new Error(`${label} is invalid`);
+  return value;
+}
+
 function requiredIdentifier(value: string, label: string): string {
   const normalized = value.trim();
   if (!SAFE_IDENTIFIER.test(normalized)) {
@@ -955,6 +1211,13 @@ function exportListLimit(value: number | undefined): number {
     throw new Error("export list limit is invalid");
   }
   return limit;
+}
+
+function dueExportListLimit(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > 16) {
+    throw new Error("export due list limit is invalid");
+  }
+  return value;
 }
 
 function assertR2CustomMetadataSize(metadata: Record<string, string>): void {
@@ -1050,12 +1313,14 @@ function artifactKey(
     kind: string;
   }>,
   artifactId: string,
+  claimToken: string,
 ): string {
   return [
     "exports",
     encodeURIComponent(descriptor.tenantId),
     encodeURIComponent(descriptor.scheduleId),
     encodeURIComponent(descriptor.periodKey),
+    encodeURIComponent(claimToken),
     `${descriptor.kind}-${artifactId}`,
   ].join("/");
 }

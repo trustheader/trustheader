@@ -6,6 +6,8 @@ import {
 } from "../../../src/features/exports/persistence";
 import type { ExportArtifactDescriptor } from "../../../src/features/exports/types";
 
+const claimToken = "00000000-0000-4000-8000-000000000001";
+
 describe("scheduled export artifact persistence", () => {
   it("rejects a completion when no running period was transitioned", async () => {
     const repository = createD1ScheduledExportRepository(database(), archiveBucket());
@@ -15,6 +17,7 @@ describe("scheduled export artifact persistence", () => {
         "tenant-a",
         "schedule-1",
         descriptor().periodKey,
+        claimToken,
         [],
         descriptor().createdAt,
       ),
@@ -29,6 +32,7 @@ describe("scheduled export artifact persistence", () => {
         "tenant-a",
         "schedule-1",
         descriptor().periodKey,
+        claimToken,
         descriptor().createdAt,
         "generation failed",
       ),
@@ -57,7 +61,12 @@ describe("scheduled export artifact persistence", () => {
     const repository = createD1ScheduledExportRepository(database(), archive);
 
     await expect(
-      repository.put("tenant-a", { ...descriptor(), scheduleId: "   " }, textStream("{}")),
+      repository.put(
+        "tenant-a",
+        { ...descriptor(), scheduleId: "   " },
+        textStream("{}"),
+        claimToken,
+      ),
     ).rejects.toThrow("export schedule ID is invalid");
     expect(archive.put.mock.calls).toHaveLength(0);
   });
@@ -71,6 +80,7 @@ describe("scheduled export artifact persistence", () => {
         "tenant-a",
         { ...descriptor(), scheduleId: "schedule with spaces" },
         textStream("{}"),
+        claimToken,
       ),
     ).rejects.toThrow("export schedule ID is invalid");
     expect(archive.put.mock.calls).toHaveLength(0);
@@ -85,6 +95,7 @@ describe("scheduled export artifact persistence", () => {
         "tenant-a",
         { ...descriptor(), createdAt: "not-an-instant" },
         textStream("{}"),
+        claimToken,
       ),
     ).rejects.toThrow("export artifact createdAt is invalid");
     expect(archive.put.mock.calls).toHaveLength(0);
@@ -96,9 +107,9 @@ describe("scheduled export artifact persistence", () => {
     failedDatabase.first = () => Promise.reject(new Error("metadata write unavailable"));
     const repository = createD1ScheduledExportRepository(failedDatabase, archive);
 
-    await expect(repository.put("tenant-a", descriptor(), textStream("{}"))).rejects.toThrow(
-      "metadata write unavailable",
-    );
+    await expect(
+      repository.put("tenant-a", descriptor(), textStream("{}"), claimToken),
+    ).rejects.toThrow("metadata write unavailable");
     expect(archive.delete.mock.calls).toHaveLength(1);
     expect(archive.delete.mock.calls[0]?.[0]).toMatch(/^exports\/tenant-a\/schedule-1\//u);
   });
@@ -112,6 +123,7 @@ describe("scheduled export artifact persistence", () => {
       "tenant-a",
       descriptor(),
       streamFromChunks([new Uint8Array(partSize - 1), new Uint8Array([1, 2])]),
+      claimToken,
     );
 
     expect(stored.byteLength).toBe(partSize + 1);
@@ -129,6 +141,7 @@ describe("scheduled export artifact persistence", () => {
       "tenant-a",
       descriptor(),
       streamFromChunks([new Uint8Array(partSize)]),
+      claimToken,
     );
 
     expect(stored.byteLength).toBe(partSize);

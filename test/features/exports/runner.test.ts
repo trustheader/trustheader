@@ -103,13 +103,13 @@ function stores(calls: string[]): {
     },
     claimPeriod(tenantId, scheduleId, periodKey) {
       calls.push(`claim:${tenantId}:${scheduleId}:${periodKey}`);
-      return Promise.resolve({ state: "claimed" as const });
+      return Promise.resolve({ state: "claimed" as const, claimToken: "claim-token" });
     },
-    completePeriod(_tenantId, _scheduleId, periodKey, artifacts) {
+    completePeriod(_tenantId, _scheduleId, periodKey, _claimToken, artifacts) {
       calls.push(`complete:${periodKey}:${String(artifacts.length)}`);
       return Promise.resolve();
     },
-    failPeriod(_tenantId, _scheduleId, periodKey, detail) {
+    failPeriod(_tenantId, _scheduleId, periodKey, _claimToken, _failedAt, detail) {
       calls.push(`fail:${periodKey}:${detail}`);
       return Promise.resolve();
     },
@@ -156,6 +156,63 @@ describe("scheduled export runner", () => {
     expect(calls).toContain("rows:sources:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");
     expect(calls).toContain("rows:findings:all:2026-08-01T09:00:00.000Z:2026-08-02T08:59:59.999Z");
     expect(calls.some((call) => call.startsWith("complete:"))).toBe(true);
+  });
+
+  it("races two invocations over one occurrence and generates one artifact set", async () => {
+    const calls: string[] = [];
+    const { schedules, artifacts, stored } = stores(calls);
+    let claimed = false;
+    schedules.claimPeriod = () => {
+      if (claimed) return Promise.resolve({ state: "already-running" as const });
+      claimed = true;
+      return Promise.resolve({ state: "claimed" as const, claimToken: "claim-token" });
+    };
+
+    const results = await Promise.all([
+      runDueExportSchedules({
+        tenantId: "tenant-a",
+        now: new Date("2026-08-02T12:00:00Z"),
+        schedules,
+        artifacts,
+        source: source(calls),
+      }),
+      runDueExportSchedules({
+        tenantId: "tenant-a",
+        now: new Date("2026-08-02T12:00:00Z"),
+        schedules,
+        artifacts,
+        source: source(calls),
+      }),
+    ]);
+
+    expect(results.reduce((total, result) => total + result.claimed, 0)).toBe(1);
+    expect(results.reduce((total, result) => total + result.generated, 0)).toBe(1);
+    expect(stored).toHaveLength(4);
+    expect(calls.filter((call) => call.startsWith("complete:"))).toHaveLength(1);
+  });
+
+  it("stops claiming due occurrences at the configured invocation limit", async () => {
+    const calls: string[] = [];
+    const { schedules, artifacts, stored } = stores(calls);
+    schedules.listSchedules = () =>
+      Promise.resolve(
+        Array.from({ length: 5 }, (_, index) => ({
+          ...schedule,
+          scheduleId: `schedule-${String(index + 1)}`,
+        })),
+      );
+
+    const result = await runDueExportSchedules({
+      tenantId: "tenant-a",
+      now: new Date("2026-08-02T12:00:00Z"),
+      maxClaims: 2,
+      schedules,
+      artifacts,
+      source: source(calls),
+    });
+
+    expect(result).toMatchObject({ inspected: 2, claimed: 2, generated: 2 });
+    expect(stored).toHaveLength(8);
   });
 
   it("does not invoke the source when the cadence is not due", async () => {

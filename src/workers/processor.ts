@@ -45,7 +45,6 @@ import {
   createD1ScheduledExportRepository,
 } from "../features/exports/persistence";
 import {
-  createD1ExportTenantLister,
   runScheduledExports,
   type ScheduledExportProcessorResult,
 } from "../features/exports/processor";
@@ -180,6 +179,9 @@ export {
 
 export interface ProcessorHandlerOptions {
   readonly deadLetterSink?: (env: Cloudflare.ProcessorEnv) => DeadLetterSink;
+  readonly scheduledExportWork?: (
+    env: Cloudflare.ProcessorEnv,
+  ) => Promise<ScheduledExportProcessorResult>;
 }
 
 interface ProcessorSecretEnvironment {
@@ -194,6 +196,8 @@ interface ProcessorSecretEnvironment {
   readonly INBOUND_EVIDENCE_RETENTION_DAYS?: string;
   readonly ASSESSMENT_SCHEDULE?: string;
 }
+
+export const MAX_DUE_EXPORTS_PER_PROCESSOR_INVOCATION = 1;
 
 async function telemetrySubjectKeySecret(
   env: ProcessorSecretEnvironment,
@@ -230,7 +234,6 @@ export async function runScheduledExportWork(
     approvedExternalHosts,
   });
   return runScheduledExports({
-    listTenantIds: createD1ExportTenantLister(database),
     schedules: repository,
     artifacts: repository,
     source: createD1ScheduledExportDataSource(env.DB),
@@ -238,7 +241,49 @@ export async function runScheduledExportWork(
       channel,
       downloadBasePath: scheduledExportDownloadBase(env.APPLICATION_BASE_URL),
     }),
+    maxClaims: MAX_DUE_EXPORTS_PER_PROCESSOR_INVOCATION,
   });
+}
+
+async function runAndLogScheduledExportWork(
+  env: Cloudflare.ProcessorEnv,
+  cron: string,
+  run: (env: Cloudflare.ProcessorEnv) => Promise<ScheduledExportProcessorResult>,
+): Promise<unknown | undefined> {
+  try {
+    const result = await run(env);
+    const failedRuns = Object.values(result.results).reduce(
+      (count, tenant) => count + tenant.failures.length,
+      result.failures.length,
+    );
+    console.log(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: failedRuns === 0 ? "info" : "error",
+        event: "scheduled-exports-completed",
+        worker: "processor",
+        cron,
+        tenants: result.tenants,
+        skippedInvalid: result.skippedInvalid,
+        skippedNotDue: result.skippedNotDue,
+        failedRuns,
+      }),
+    );
+    return failedRuns === 0
+      ? undefined
+      : new Error(`Scheduled export work failed for ${String(failedRuns)} run(s).`);
+  } catch (error: unknown) {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "error",
+        event: "scheduled-exports-failed",
+        worker: "processor",
+        cron,
+      }),
+    );
+    return error;
+  }
 }
 
 export const MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT = 32;
@@ -462,7 +507,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
     async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
       if (controller.cron === RETAINED_RECONCILIATION_CRON) {
-        let captureFailure: Error | undefined;
+        let firstFailure: unknown;
         try {
           const deleted = await expireInboundCaptureRecords(env.DB);
           if (deleted > 0) {
@@ -477,7 +522,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             );
           }
         } catch {
-          captureFailure = new Error("inbound capture expiry failed");
+          firstFailure = new Error("inbound capture expiry failed");
           console.error(
             JSON.stringify({
               timestamp: new Date().toISOString(),
@@ -487,7 +532,6 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             }),
           );
         }
-        let retentionFailure: Error | undefined;
         try {
           const retention = await runInboundEvidenceRetention({
             database: createD1InboundEvidenceRetentionDatabase(env.DB),
@@ -509,7 +553,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             }),
           );
         } catch {
-          retentionFailure = new Error("inbound evidence retention failed");
+          firstFailure ??= new Error("inbound evidence retention failed");
           console.error(
             JSON.stringify({
               timestamp: new Date().toISOString(),
@@ -519,16 +563,33 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             }),
           );
         }
-        const result = await runRetainedReconciliation(env);
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: result.failed === 0 ? "info" : "error",
-            event: "retained-reconciliation-completed",
-            worker: "processor",
-            ...result,
-          }),
-        );
+        try {
+          const result = await runRetainedReconciliation(env);
+          console.log(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: result.failed === 0 ? "info" : "error",
+              event: "retained-reconciliation-completed",
+              worker: "processor",
+              ...result,
+            }),
+          );
+          if (result.failed > 0) {
+            firstFailure ??= new Error(
+              `retained reconciliation failed for ${String(result.failed)} payloads`,
+            );
+          }
+        } catch (error: unknown) {
+          firstFailure ??= error;
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              event: "retained-reconciliation-failed",
+              worker: "processor",
+            }),
+          );
+        }
         try {
           const replay = await replayPreResolutionArchives({
             database: createD1PreResolutionArchiveDatabase(env.DB),
@@ -551,11 +612,17 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             }),
           );
         }
-        if (result.failed > 0) {
-          throw new Error(`retained reconciliation failed for ${String(result.failed)} payloads`);
+        const exportFailure = await runAndLogScheduledExportWork(
+          env,
+          controller.cron,
+          options.scheduledExportWork ?? runScheduledExportWork,
+        );
+        firstFailure ??= exportFailure;
+        if (firstFailure !== undefined) {
+          throw firstFailure instanceof Error
+            ? firstFailure
+            : new Error("Five-minute processor work failed.");
         }
-        if (retentionFailure !== undefined) throw retentionFailure;
-        if (captureFailure !== undefined) throw captureFailure;
         return;
       }
       let firstFailure: unknown;
@@ -633,40 +700,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           }),
         );
       }
-      try {
-        const result = await runScheduledExportWork(env);
-        const failedRuns = Object.values(result.results).reduce(
-          (count, tenant) => count + tenant.failures.length,
-          result.failures.length,
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: failedRuns === 0 ? "info" : "error",
-            event: "scheduled-exports-completed",
-            worker: "processor",
-            cron: controller.cron,
-            tenants: result.tenants,
-            failedRuns,
-          }),
-        );
-        if (failedRuns > 0) {
-          firstFailure ??= new Error(
-            `Scheduled export work failed for ${String(failedRuns)} run(s).`,
-          );
-        }
-      } catch (error: unknown) {
-        firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "scheduled-exports-failed",
-            worker: "processor",
-            cron: controller.cron,
-          }),
-        );
-      }
+      const exportFailure = await runAndLogScheduledExportWork(
+        env,
+        controller.cron,
+        options.scheduledExportWork ?? runScheduledExportWork,
+      );
+      firstFailure ??= exportFailure;
       try {
         const result = await runScheduledLookalikeMonitoring(env);
         if (result.enabled) {

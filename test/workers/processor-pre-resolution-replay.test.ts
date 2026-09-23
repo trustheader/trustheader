@@ -35,10 +35,15 @@ it("runs replay after retained reconciliation without letting its failure fail t
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     await expect(
-      createProcessorHandler().scheduled(
-        { cron: "*/5 * * * *" } as ScheduledController,
-        {} as Cloudflare.ProcessorEnv,
-      ),
+      createProcessorHandler({
+        scheduledExportWork: async () => ({
+          tenants: 0,
+          results: {},
+          skippedInvalid: 0,
+          skippedNotDue: 0,
+          failures: [],
+        }),
+      }).scheduled({ cron: "*/5 * * * *" } as ScheduledController, {} as Cloudflare.ProcessorEnv),
     ).resolves.toBeUndefined();
     expect(calls).toEqual(["capture", "retention", "reconcile", "replay"]);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("pre-resolution-replay-failed"));

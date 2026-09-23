@@ -13,6 +13,7 @@ import {
 } from "./cadence";
 import { renderStakeholderSummary, renderTechnicalReport } from "./formats";
 import { createCsvBundleStream, createJsonBundleStream } from "./streaming";
+import { DEFAULT_EXPORT_CLAIM_TIMEOUT_MS } from "./persistence";
 import type {
   ExportArtifactDescriptor,
   ExportDataStreams,
@@ -40,8 +41,18 @@ export async function runDueExportSchedules(
   const tenantId = requiredTenant(options.tenantId);
   const now = options.now ?? new Date();
   if (!Number.isFinite(now.getTime())) throw new Error("export clock time is invalid");
+  const maxClaims = options.maxClaims ?? Number.MAX_SAFE_INTEGER;
+  if (!Number.isSafeInteger(maxClaims) || maxClaims < 1) {
+    throw new Error("export claim limit is invalid");
+  }
 
-  const schedules = await options.schedules.listSchedules(tenantId);
+  const claimStaleBefore = new Date(now.getTime() - DEFAULT_EXPORT_CLAIM_TIMEOUT_MS).toISOString();
+  const schedules = await (options.schedules.listSchedulesForProcessing?.(
+    tenantId,
+    now.toISOString(),
+    claimStaleBefore,
+  ) ?? options.schedules.listSchedules(tenantId));
+  let inspected = 0;
   let claimed = 0;
   let generated = 0;
   let skipped = 0;
@@ -52,124 +63,157 @@ export async function runDueExportSchedules(
   }[] = [];
 
   for (const candidate of schedules) {
-    let schedule: ExportSchedule;
-    try {
-      schedule = validateExportSchedule(candidate);
-      if (schedule.tenantId !== tenantId) {
-        throw new Error("export schedule crossed its tenant boundary");
-      }
-    } catch (error) {
-      failures.push({
-        scheduleId: candidate.scheduleId,
-        periodKey: "invalid",
-        detail: errorMessage(error),
-      });
-      continue;
-    }
-    const due = calculateDueExportPeriod(schedule, now);
-    if (due === null) {
-      skipped += 1;
-      continue;
-    }
-
-    let claim;
-    try {
-      claim = await options.schedules.claimPeriod(
-        tenantId,
-        schedule.scheduleId,
-        due.period.key,
-        now.toISOString(),
-      );
-    } catch (error) {
-      failures.push({
-        scheduleId: schedule.scheduleId,
-        periodKey: due.period.key,
-        detail: errorMessage(error),
-      });
-      continue;
-    }
-    if (claim.state !== "claimed") {
-      skipped += 1;
-      continue;
-    }
-    claimed += 1;
-
-    let stored: StoredExportArtifact[];
-    let snapshot: ExportSnapshot;
-    try {
-      const plan = await createGeneratedExportPlan({
-        schedule,
-        period: due.period,
-        source: options.source,
-        createdAt: now.toISOString(),
-      });
-      snapshot = plan.snapshot;
-      stored = [];
-      for (const artifact of plan.artifacts) {
-        stored.push(
-          await options.artifacts.put(tenantId, artifact.descriptor, await artifact.open()),
-        );
-      }
-      await options.schedules.completePeriod(
-        tenantId,
-        schedule.scheduleId,
-        due.period.key,
-        stored,
-        now.toISOString(),
-      );
-      generated += 1;
-    } catch (error) {
-      const detail = errorMessage(error);
-      failures.push({
-        scheduleId: schedule.scheduleId,
-        periodKey: due.period.key,
-        detail,
-      });
-      try {
-        await options.schedules.failPeriod(
-          tenantId,
-          schedule.scheduleId,
-          due.period.key,
-          now.toISOString(),
-          detail,
-        );
-      } catch (failureError) {
-        failures.push({
-          scheduleId: schedule.scheduleId,
-          periodKey: due.period.key,
-          detail: `failed to record export failure: ${errorMessage(failureError)}`,
-        });
-      }
-      continue;
-    }
-
-    if (schedule.emailChannelId !== null) {
-      const deliveryFailure = await deliverCompletedExport(
-        options,
-        tenantId,
-        schedule,
-        due.period,
-        stored,
-        snapshot,
-        now.toISOString(),
-      );
-      if (deliveryFailure !== null) {
-        failures.push({
-          scheduleId: schedule.scheduleId,
-          periodKey: due.period.key,
-          detail: `email: ${deliveryFailure}`,
-        });
-      }
-    }
+    if (claimed >= maxClaims) break;
+    const result = await runDueExportOccurrence(candidate, options);
+    inspected += result.inspected;
+    claimed += result.claimed;
+    generated += result.generated;
+    skipped += result.skipped;
+    failures.push(...result.failures);
   }
 
   return {
-    inspected: schedules.length,
+    inspected,
     claimed,
     generated,
     skipped,
     failures,
   };
+}
+
+export async function runDueExportOccurrence(
+  candidate: ExportSchedule,
+  options: RunDueExportsOptions,
+): Promise<RunDueExportsResult> {
+  const tenantId = requiredTenant(options.tenantId);
+  const now = options.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) throw new Error("export clock time is invalid");
+  let schedule: ExportSchedule;
+  try {
+    schedule = validateExportSchedule(candidate);
+    if (schedule.tenantId !== tenantId) {
+      throw new Error("export schedule crossed its tenant boundary");
+    }
+  } catch (error) {
+    return {
+      inspected: 1,
+      claimed: 0,
+      generated: 0,
+      skipped: 0,
+      failures: [
+        {
+          scheduleId: candidate.scheduleId,
+          periodKey: "invalid",
+          detail: errorMessage(error),
+        },
+      ],
+    };
+  }
+  const due = calculateDueExportPeriod(schedule, now);
+  if (due === null) {
+    return { inspected: 1, claimed: 0, generated: 0, skipped: 1, failures: [] };
+  }
+
+  let claim;
+  try {
+    claim = await options.schedules.claimPeriod(
+      tenantId,
+      schedule.scheduleId,
+      due.period.key,
+      now.toISOString(),
+    );
+  } catch (error) {
+    return {
+      inspected: 1,
+      claimed: 0,
+      generated: 0,
+      skipped: 0,
+      failures: [
+        {
+          scheduleId: schedule.scheduleId,
+          periodKey: due.period.key,
+          detail: errorMessage(error),
+        },
+      ],
+    };
+  }
+  if (claim.state !== "claimed") {
+    return { inspected: 1, claimed: 0, generated: 0, skipped: 1, failures: [] };
+  }
+
+  let stored: StoredExportArtifact[];
+  let snapshot: ExportSnapshot;
+  try {
+    const plan = await createGeneratedExportPlan({
+      schedule,
+      period: due.period,
+      source: options.source,
+      createdAt: now.toISOString(),
+    });
+    snapshot = plan.snapshot;
+    stored = [];
+    for (const artifact of plan.artifacts) {
+      stored.push(
+        await options.artifacts.put(
+          tenantId,
+          artifact.descriptor,
+          await artifact.open(),
+          claim.claimToken,
+        ),
+      );
+    }
+    await options.schedules.completePeriod(
+      tenantId,
+      schedule.scheduleId,
+      due.period.key,
+      claim.claimToken,
+      stored,
+      now.toISOString(),
+    );
+  } catch (error) {
+    const detail = errorMessage(error);
+    const failures: RunDueExportsResult["failures"][number][] = [
+      { scheduleId: schedule.scheduleId, periodKey: due.period.key, detail },
+    ];
+    try {
+      await options.schedules.failPeriod(
+        tenantId,
+        schedule.scheduleId,
+        due.period.key,
+        claim.claimToken,
+        now.toISOString(),
+        detail,
+      );
+    } catch (failureError) {
+      failures.push({
+        scheduleId: schedule.scheduleId,
+        periodKey: due.period.key,
+        detail: `failed to record export failure: ${errorMessage(failureError)}`,
+      });
+    }
+    return { inspected: 1, claimed: 1, generated: 0, skipped: 0, failures };
+  }
+
+  const failures: RunDueExportsResult["failures"][number][] = [];
+  if (schedule.emailChannelId !== null) {
+    const deliveryFailure = await deliverCompletedExport(
+      options,
+      tenantId,
+      schedule,
+      due.period,
+      stored,
+      snapshot,
+      now.toISOString(),
+    );
+    if (deliveryFailure !== null) {
+      failures.push({
+        scheduleId: schedule.scheduleId,
+        periodKey: due.period.key,
+        detail: `email: ${deliveryFailure}`,
+      });
+    }
+  }
+  return { inspected: 1, claimed: 1, generated: 1, skipped: 0, failures };
 }
 
 async function deliverCompletedExport(

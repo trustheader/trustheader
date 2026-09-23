@@ -1,5 +1,6 @@
-import type { ExportPersistenceDatabase, ScheduledExportRepository } from "./persistence";
-import { runDueExportSchedules } from "./runner";
+import { DEFAULT_EXPORT_CLAIM_TIMEOUT_MS, type ScheduledExportRepository } from "./persistence";
+import { calculateDueExportPeriod } from "./cadence";
+import { runDueExportOccurrence } from "./runner";
 import type {
   RunDueExportsOptions,
   RunDueExportsResult,
@@ -9,47 +10,93 @@ import type {
 
 export interface ScheduledExportProcessorOptions
   extends Pick<RunDueExportsOptions, "source" | "delivery"> {
-  readonly listTenantIds: () => Promise<readonly string[]>;
-  readonly schedules: RunDueExportsOptions["schedules"];
+  readonly schedules: RunDueExportsOptions["schedules"] &
+    Pick<ScheduledExportRepository, "listDueSchedules">;
   readonly artifacts: RunDueExportsOptions["artifacts"];
   readonly now?: Date;
+  readonly maxClaims?: number;
 }
 
 export interface ScheduledExportProcessorResult {
   readonly tenants: number;
   readonly results: Readonly<Record<string, RunDueExportsResult>>;
+  readonly skippedInvalid: number;
+  readonly skippedNotDue: number;
   readonly failures: readonly {
     readonly tenantId: string;
     readonly detail: string;
   }[];
 }
 
+export const MAX_SCHEDULED_EXPORT_CANDIDATES = 16;
+export const MAX_SCHEDULED_EXPORT_CLAIMS = 1;
+export const MAX_SCHEDULED_EXPORT_ELAPSED_MS = 15_000;
+
 /**
- * Mount this function from the existing processor cron. It deliberately does
- * not create another timer: the processor owns cadence, while D1 owns each
- * schedule's durable claim and period history.
+ * Select due occurrences directly from the bounded cross-tenant queue. The
+ * runner keeps its per-tenant wrapper for API and test use; this scheduler
+ * advances one selected occurrence at a time so tenant rank stays effective.
  */
 export async function runScheduledExports(
   options: ScheduledExportProcessorOptions,
 ): Promise<ScheduledExportProcessorResult> {
-  const tenantIds = await options.listTenantIds();
+  const now = options.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) throw new Error("export clock time is invalid");
+  const maxClaims = options.maxClaims ?? MAX_SCHEDULED_EXPORT_CLAIMS;
+  if (
+    !Number.isSafeInteger(maxClaims) ||
+    maxClaims < 1 ||
+    maxClaims > MAX_SCHEDULED_EXPORT_CLAIMS
+  ) {
+    throw new Error("scheduled export claim limit is invalid");
+  }
+
+  const startedAt = performance.now();
+  const nowAt = now.toISOString();
+  const claimStaleBefore = new Date(now.getTime() - DEFAULT_EXPORT_CLAIM_TIMEOUT_MS).toISOString();
+  const listing = await options.schedules.listDueSchedules(
+    nowAt,
+    claimStaleBefore,
+    MAX_SCHEDULED_EXPORT_CANDIDATES,
+  );
   const results: Record<string, RunDueExportsResult> = {};
   const failures: { tenantId: string; detail: string }[] = [];
   const seen = new Set<string>();
+  let skippedInvalid = listing.skippedInvalid;
+  let skippedNotDue = 0;
+  let remainingClaims = maxClaims;
 
-  for (const rawTenantId of tenantIds) {
-    const tenantId = rawTenantId.trim();
-    if (tenantId === "" || seen.has(tenantId)) continue;
+  for (const candidate of listing.schedules) {
+    if (remainingClaims === 0 || performance.now() - startedAt > MAX_SCHEDULED_EXPORT_ELAPSED_MS) {
+      break;
+    }
+    try {
+      if (calculateDueExportPeriod(candidate, now) === null) {
+        skippedNotDue += 1;
+        continue;
+      }
+    } catch {
+      skippedInvalid += 1;
+      continue;
+    }
+    const tenantId = candidate.tenantId.trim();
+    if (tenantId === "") {
+      skippedInvalid += 1;
+      continue;
+    }
     seen.add(tenantId);
     try {
-      results[tenantId] = await runDueExportSchedules({
+      const result = await runDueExportOccurrence(candidate, {
         tenantId,
         schedules: options.schedules,
         artifacts: options.artifacts,
         source: options.source,
-        ...(options.now === undefined ? {} : { now: options.now }),
+        now,
         ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
       });
+      const previous = results[tenantId];
+      results[tenantId] = previous === undefined ? result : combineResults(previous, result);
+      remainingClaims -= result.claimed;
     } catch (error) {
       failures.push({
         tenantId,
@@ -58,11 +105,10 @@ export async function runScheduledExports(
     }
   }
 
-  return { tenants: seen.size, results, failures };
+  return { tenants: seen.size, results, skippedInvalid, skippedNotDue, failures };
 }
 
 export function createScheduledExportProcessor(options: {
-  readonly listTenantIds: () => Promise<readonly string[]>;
   readonly schedules: ScheduledExportRepository;
   readonly source: ScheduledExportDataSource;
   readonly delivery?: ScheduledExportDelivery;
@@ -72,7 +118,6 @@ export function createScheduledExportProcessor(options: {
   return {
     run(now) {
       return runScheduledExports({
-        listTenantIds: options.listTenantIds,
         schedules: options.schedules,
         artifacts: options.schedules,
         source: options.source,
@@ -83,16 +128,15 @@ export function createScheduledExportProcessor(options: {
   };
 }
 
-export function createD1ExportTenantLister(
-  database: ExportPersistenceDatabase,
-): () => Promise<readonly string[]> {
-  return async () => {
-    const rows = await database.all({
-      sql: "SELECT tenant_id FROM tenant ORDER BY tenant_id LIMIT ?1",
-      params: [1_000],
-    });
-    return rows.flatMap((row) =>
-      typeof row.tenant_id === "string" && row.tenant_id.trim() !== "" ? [row.tenant_id] : [],
-    );
+function combineResults(
+  previous: RunDueExportsResult,
+  next: RunDueExportsResult,
+): RunDueExportsResult {
+  return {
+    inspected: previous.inspected + next.inspected,
+    claimed: previous.claimed + next.claimed,
+    generated: previous.generated + next.generated,
+    skipped: previous.skipped + next.skipped,
+    failures: [...previous.failures, ...next.failures],
   };
 }
