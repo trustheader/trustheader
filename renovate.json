@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>m7kni/renovate-config"],
+  "enabled": false,
   "prCreation": "immediate",
   "prConcurrentLimit": 2,
   "separateMajorMinor": true,
