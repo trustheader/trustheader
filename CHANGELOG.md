@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.34.0](https://github.com/m7kni/dmarc-reporties/compare/v0.33.0...v0.34.0) (2026-09-23)
+
+
+### Features
+
+* bound and align scheduled export claims ([c48ea15](https://github.com/m7kni/dmarc-reporties/commit/c48ea154968908ab52fdc190271ffea669a972c3))
+
+
+### Bug Fixes
+
+* accept observed DNS delete result and observe staging browser failures ([d956bcc](https://github.com/m7kni/dmarc-reporties/commit/d956bccc329fc2d906d75b9a6923cecfd956a6e6))
+* **deps:** update non-major dependency updates ([#69](https://github.com/m7kni/dmarc-reporties/issues/69)) ([3958bd5](https://github.com/m7kni/dmarc-reporties/commit/3958bd5dca52536a57dfaf1ef64e3fbc8ef38b76))
+* paginate DNS and CT lookups without partial success ([7b00ecc](https://github.com/m7kni/dmarc-reporties/commit/7b00ecc8493e3499336386dc2392d1baffe43899))
+
+
+### Documentation
+
+* close Renovate first-PR proof ([c2a6248](https://github.com/m7kni/dmarc-reporties/commit/c2a6248eca3f9571925f45aeaa2d6f8ec63c54be))
+* publish canonical agent documents ([6f75b5f](https://github.com/m7kni/dmarc-reporties/commit/6f75b5f787eea0619be94dc944057217110f3cc9))
+* record Wave 85 export review park ([daa812e](https://github.com/m7kni/dmarc-reporties/commit/daa812ebbb9d3263ef3881d46c6a380c7e24b9c1))
+* record Wave 85 retention and integration findings ([5a0d96b](https://github.com/m7kni/dmarc-reporties/commit/5a0d96bf27a1d45c8babcca7a118b4c6df6b2d80))
+* record Wave 85 rig preflight park ([acc162d](https://github.com/m7kni/dmarc-reporties/commit/acc162d5578171364fa4fc44d24cadfd16b59b0e))
+* record Wave 85 spam-check browser park ([9326483](https://github.com/m7kni/dmarc-reporties/commit/9326483ef1fa9b1d081be165b99b4c459c40ba07))
+
+
+### Miscellaneous
+
+* clarify MSS-0435 capture credential ([a423599](https://github.com/m7kni/dmarc-reporties/commit/a423599e58c1a7f90e71cedd39c45d951ecc3a29))
+* **deps:** update actions/checkout action to v7 ([#70](https://github.com/m7kni/dmarc-reporties/issues/70)) ([c64447e](https://github.com/m7kni/dmarc-reporties/commit/c64447efa727b5301926fac29188af91f5a81d83))
+* **deps:** update actions/setup-node action to v7 ([24a1958](https://github.com/m7kni/dmarc-reporties/commit/24a1958b706f173438e68f413330b071c5171396))
+* **deps:** update actions/setup-node action to v7 ([1986358](https://github.com/m7kni/dmarc-reporties/commit/1986358ba6df6f83564e0268be7520ef4faba3b1))
+* **deps:** update actions/upload-artifact action to v7 ([e1a5535](https://github.com/m7kni/dmarc-reporties/commit/e1a55353efe8caea170fdd82ea6f3a4deba097fa))
+* **deps:** update actions/upload-artifact action to v7 ([fd2e08d](https://github.com/m7kni/dmarc-reporties/commit/fd2e08ddd34a6be6007cae6cebef9f2dd70b1333))
+* **deps:** update cloudflare toolchain ([#72](https://github.com/m7kni/dmarc-reporties/issues/72)) ([e91658d](https://github.com/m7kni/dmarc-reporties/commit/e91658d34c38a481824ae5538130a3ee4dc33f98))
+* **deps:** update rknightion/.github action to v1.23.0 ([#73](https://github.com/m7kni/dmarc-reporties/issues/73)) ([1b1f059](https://github.com/m7kni/dmarc-reporties/commit/1b1f059e8478bed2cf8fb9b825b45e2967c99788))
+* pause Renovate for Wave 86 C4b window ([f1287c8](https://github.com/m7kni/dmarc-reporties/commit/f1287c8c69fc7aa1c74635070ec2ac60fcbecc81))
+* record wave 86 owner decisions and corrections ([f1e805c](https://github.com/m7kni/dmarc-reporties/commit/f1e805c398f447bc53d922b6293b56de8ddc36be))
+
 ## [0.33.0](https://github.com/m7kni/dmarc-reporties/compare/v0.32.1...v0.33.0) (2026-09-23)
 
 
