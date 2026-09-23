@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.34.1](https://github.com/m7kni/dmarc-reporties/compare/v0.34.0...v0.34.1) (2026-09-23)
+
+
+### Bug Fixes
+
+* repair export deletion, spam check request, and CT supplement ([0d57a67](https://github.com/m7kni/dmarc-reporties/commit/0d57a671f73432b14e5256d85a8a02ea87178629))
+
+
+### Documentation
+
+* reconcile Wave 86 task evidence ([c9db66a](https://github.com/m7kni/dmarc-reporties/commit/c9db66a1f0fbd39853d26149f72f28263902355c))
+* record Wave 87 preparation findings and owner decisions ([0403f70](https://github.com/m7kni/dmarc-reporties/commit/0403f708cfb0173104aef9c7f0d99d099f1a30e3))
+
+
+### Miscellaneous
+
+* constrain compiler API alias and record Wave 87 preflight ([2e27ac4](https://github.com/m7kni/dmarc-reporties/commit/2e27ac462c8b229f84c0da6d3c862dfe77e90f8c))
+* **deps:** update cloudflare toolchain ([e78eaf1](https://github.com/m7kni/dmarc-reporties/commit/e78eaf17bbed88e415560d78421f39eff50dec91))
+* **deps:** update dependency typescript to v7 ([353c1f8](https://github.com/m7kni/dmarc-reporties/commit/353c1f8d272cbd659bed5109eb4ec03be4f98322))
+* retain approved Cloudflare toolchain lockfile identifiers ([834b915](https://github.com/m7kni/dmarc-reporties/commit/834b915fbc20aeee1086d420bc5a26cd347d3d56))
+* retain approved combined lockfile history ([e46b5ee](https://github.com/m7kni/dmarc-reporties/commit/e46b5ee381dad1ad720e4f19c5301aa04c54711f))
+* retain approved TypeScript lockfile history ([3020b18](https://github.com/m7kni/dmarc-reporties/commit/3020b18425139fed8ba247cce0ac8b3b0ccac220))
+
 ## [0.34.0](https://github.com/m7kni/dmarc-reporties/compare/v0.33.0...v0.34.0) (2026-09-23)
 
 
