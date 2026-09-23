@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.2](https://github.com/m7kni/dmarc-reporties/compare/v0.34.1...v0.34.2) (2026-09-23)
+
+
+### Documentation
+
+* record Wave 87 delivery and precise parks ([3ec4481](https://github.com/m7kni/dmarc-reporties/commit/3ec4481ff8e1f92748f86872fac25a5ffcc64bb0))
+
 ## [0.34.1](https://github.com/m7kni/dmarc-reporties/compare/v0.34.0...v0.34.1) (2026-09-23)
 
 
