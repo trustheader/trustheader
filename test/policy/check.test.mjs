@@ -77,6 +77,11 @@ function createFixture(options = {}) {
     mkdirSync(path.dirname(exceptionPath), { recursive: true });
     writeFileSync(exceptionPath, "export {};\n");
   }
+  const additionalImports = (options.additionalSources ?? []).map((source, index) => {
+    const name = `policy-case-${index}.ts`;
+    writeFileSync(path.join(root, "src", name), source);
+    return `import "./${name}";`;
+  });
   writeFileSync(
     path.join(root, "src/fixture-entry.ts"),
     `import "./example";
@@ -85,6 +90,7 @@ import "./api/routes";
 import "./client/example.jsx";
 import "./observability/alerts";
 import "./observability/telemetry";
+${additionalImports.join("\n")}
 `,
   );
   writeFileSync(
@@ -456,29 +462,31 @@ describe("Workers policy check", () => {
   });
 
   it("allows a shorthand property for a locally bound fetch", () => {
-    for (const source of [
-      "export function lookup(fetch) { return { fetch }; }\n",
-      "export function lookup({ fetch }) { return { fetch }; }\n",
-      "export function lookup() { const fetch = () => null; return { fetch }; }\n",
-      "export function lookup() { const { fetch } = provider; return { fetch }; }\n",
-      "import { fetch } from './fetcher'; export const context = { fetch };\n",
-    ]) {
-      expect(runPolicy(createFixture({ source }))).not.toContain(
-        "Design rule 14: src/example.ts stores the bare global fetch.",
-      );
-    }
+    const output = runPolicy(
+      createFixture({
+        additionalSources: [
+          "export function lookup(fetch) { return { fetch }; }\n",
+          "export function lookup({ fetch }) { return { fetch }; }\n",
+          "export function lookup() { const fetch = () => null; return { fetch }; }\n",
+          "export function lookup() { const { fetch } = provider; return { fetch }; }\n",
+          "import { fetch } from './fetcher'; export const context = { fetch };\n",
+        ],
+      }),
+    );
+    expect(output).not.toContain("stores the bare global fetch.");
   });
 
   it("allows stored references to a locally bound fetch", () => {
-    for (const source of [
-      "export function lookup(fetch) { const fetcher = fetch; return fetcher; }\n",
-      "export function lookup({ fetch }) { return { fetcher: fetch }; }\n",
-      "export function lookup() { const { fetch } = provider; return fetch as typeof fetch; }\n",
-    ]) {
-      expect(runPolicy(createFixture({ source }))).not.toContain(
-        "Design rule 14: src/example.ts stores the bare global fetch.",
-      );
-    }
+    const output = runPolicy(
+      createFixture({
+        additionalSources: [
+          "export function lookup(fetch) { const fetcher = fetch; return fetcher; }\n",
+          "export function lookup({ fetch }) { return { fetcher: fetch }; }\n",
+          "export function lookup() { const { fetch } = provider; return fetch as typeof fetch; }\n",
+        ],
+      }),
+    );
+    expect(output).not.toContain("stores the bare global fetch.");
   });
 
   it("rejects a shorthand property for global fetch", () => {
