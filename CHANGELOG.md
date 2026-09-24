@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.34.5](https://github.com/m7kni/dmarc-reporties/compare/v0.34.4...v0.34.5) (2026-09-24)
+
+
+### Bug Fixes
+
+* guard staging fixture teardown on setup attempt ([493eb28](https://github.com/m7kni/dmarc-reporties/commit/493eb28215630c856bbf9b4ef5c68a493a7a6310))
+
+
+### Documentation
+
+* reconcile Loop 88 task outcomes ([098d019](https://github.com/m7kni/dmarc-reporties/commit/098d0199bffac58fcbccfe42de5693dbba9672c1))
+* record Loop 89 task evidence and noon control criteria ([d32389d](https://github.com/m7kni/dmarc-reporties/commit/d32389dc1b6d4ca5876dfe5e342d52ca00210982))
+
+
+### Miscellaneous
+
+* pause Renovate for Loop 89 staging recreate ([5dd59cf](https://github.com/m7kni/dmarc-reporties/commit/5dd59cf20c46929573411de82f15764440c65e3c))
+
 ## [0.34.4](https://github.com/m7kni/dmarc-reporties/compare/v0.34.3...v0.34.4) (2026-09-24)
 
 
