@@ -287,7 +287,7 @@ describe("BIMI record and logo check", () => {
     );
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledWith("https://assets.example/logo.svg", {
-      redirect: "error",
+      redirect: "manual",
       signal: timeoutSignal,
     });
     expect(timeout).toHaveBeenCalledWith(10_000);
