@@ -57,13 +57,16 @@ const plugin = defineCheck(
       let certificateResponse: Response;
       try {
         certificateResponse = await (context.fetcher ?? defaultFetch)(assertion.evidence.href, {
-          redirect: "error",
+          redirect: "manual",
           signal: AbortSignal.timeout(10_000),
         });
       } catch {
         return certificateFailure("Certificate retrieval failed.");
       }
-      if (!certificateResponse.ok) {
+      if (
+        (certificateResponse.status >= 300 && certificateResponse.status < 400) ||
+        !certificateResponse.ok
+      ) {
         return certificateFailure("Certificate retrieval returned a non-success status.");
       }
 

@@ -73,6 +73,51 @@ function resolverFor(record: string): Resolver {
 }
 
 describe("BIMI mark certificate check", () => {
+  it.each([
+    [
+      "302",
+      () =>
+        Promise.resolve(
+          new Response(null, {
+            status: 302,
+            headers: { location: "https://other.example.invalid/mark.pem" },
+          }),
+        ),
+      "Certificate retrieval returned a non-success status.",
+    ],
+    [
+      "TypeError",
+      () => Promise.reject(new TypeError("request rejected")),
+      "Certificate retrieval failed.",
+    ],
+    [
+      "timeout",
+      () => Promise.reject(new DOMException("Timed out", "TimeoutError")),
+      "Certificate retrieval failed.",
+    ],
+    [
+      "200",
+      () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      "subject=CN=brand.example",
+    ],
+  ] as const)("handles certificate %s in one bounded fetch", async (_case, respond, observed) => {
+    const fetcher = vi.fn<typeof fetch>(respond);
+    const result = await certificatePlugin.check.run({
+      domain: "example.test",
+      resolver: resolverFor(
+        "v=BIMI1; l=https://assets.example.invalid/logo.svg; a=https://assets.example.invalid/mark.pem",
+      ),
+      fetcher,
+      now: Date.parse("2026-08-18T12:00:00Z"),
+    });
+    expect(result.status).toBe(_case === "200" ? "pass" : "fail");
+    expect(result.observed).toContain(observed);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith("https://assets.example.invalid/mark.pem", {
+      redirect: "manual",
+      signal: expect.any(AbortSignal),
+    });
+  });
   it("flags a missing certificate where receiver display requires one", async () => {
     await expect(
       certificatePlugin.check.run({
@@ -127,7 +172,7 @@ describe("BIMI mark certificate check", () => {
     );
     expect(finding.detail).toContain("VMC has the broadest certificate-profile support");
     expect(fetcher).toHaveBeenCalledWith("https://assets.example/mark.pem", {
-      redirect: "error",
+      redirect: "manual",
       signal: timeoutSignal,
     });
     expect(timeout).toHaveBeenCalledWith(10_000);

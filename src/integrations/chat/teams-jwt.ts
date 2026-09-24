@@ -110,8 +110,9 @@ export function createBotConnectorTokenVerifier(
   };
   const refreshKeys = async (now: Date): Promise<readonly BotJwk[]> => {
     const signal = AbortSignal.timeout(KEY_FETCH_TIMEOUT_MS);
-    const metadataResponse = await fetcher(BOT_CONNECTOR_OPENID, { redirect: "error", signal });
-    if (!metadataResponse.ok) throw new Error("Teams OpenID metadata is unavailable");
+    const metadataResponse = await fetcher(BOT_CONNECTOR_OPENID, { redirect: "manual", signal });
+    if ((metadataResponse.status >= 300 && metadataResponse.status < 400) || !metadataResponse.ok)
+      throw new Error("Teams OpenID metadata is unavailable");
     const metadata = record(await readAuthDocument(metadataResponse, "Teams OpenID metadata"));
     const issuer = boundedString(metadata?.issuer, 256);
     const jwksUri = boundedHttpsUrl(metadata?.jwks_uri, "login.botframework.com");
@@ -124,8 +125,9 @@ export function createBotConnectorTokenVerifier(
     ) {
       throw new Error("Teams OpenID metadata is invalid");
     }
-    const keysResponse = await fetcher(jwksUri, { redirect: "error", signal });
-    if (!keysResponse.ok) throw new Error("Teams signing keys are unavailable");
+    const keysResponse = await fetcher(jwksUri, { redirect: "manual", signal });
+    if ((keysResponse.status >= 300 && keysResponse.status < 400) || !keysResponse.ok)
+      throw new Error("Teams signing keys are unavailable");
     const payload = record(await readAuthDocument(keysResponse, "Teams signing keys"));
     if (!Array.isArray(payload?.keys) || payload.keys.length > 32) {
       throw new Error("Teams signing keys are invalid");

@@ -1,5 +1,5 @@
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createBotConnectorTokenVerifier,
@@ -7,6 +7,77 @@ import {
 } from "../../../src/integrations/chat/teams-jwt";
 
 describe("Teams Bot Connector JWT verification", () => {
+  it.each(["metadata", "keys"] as const)(
+    "rejects %s 302, TypeError, and timeout without a follow-up",
+    async (site) => {
+      const { privateKey } = await generateKeyPair("RS256");
+      const token = await botToken(privateKey);
+      const metadata = Response.json({
+        issuer: "https://api.botframework.com",
+        jwks_uri: "https://login.botframework.com/v1/.well-known/keys",
+        id_token_signing_alg_values_supported: ["RS256"],
+      });
+      for (const [kind, failure] of [
+        [
+          "302",
+          () =>
+            Promise.resolve(
+              new Response(null, {
+                status: 302,
+                headers: { location: "https://other.example.invalid/keys" },
+              }),
+            ),
+        ],
+        ["TypeError", () => Promise.reject(new TypeError("request rejected"))],
+        ["timeout", () => Promise.reject(new DOMException("Timed out", "TimeoutError"))],
+      ] as const) {
+        const fetcher = vi.fn<typeof fetch>((input, init) => {
+          expect(init).toMatchObject({ redirect: "manual", signal: expect.any(AbortSignal) });
+          if (site === "keys" && String(input).endsWith("openidconfiguration"))
+            return Promise.resolve(metadata.clone());
+          return failure();
+        });
+        const verifier = createBotConnectorTokenVerifier(fetcher);
+        const request = { token, audience: "app-test", now: new Date("2026-08-25T20:00:00.000Z") };
+        const expected =
+          kind === "302"
+            ? site === "metadata"
+              ? "Teams OpenID metadata is unavailable"
+              : "Teams signing keys are unavailable"
+            : kind === "TypeError"
+              ? "request rejected"
+              : "Timed out";
+        await expect(verifier(request)).rejects.toThrow(expected);
+        expect(fetcher).toHaveBeenCalledTimes(site === "metadata" ? 1 : 2);
+      }
+    },
+  );
+
+  it("fetches both 200 documents with bounded manual requests", async () => {
+    const { privateKey, publicKey } = await generateKeyPair("RS256");
+    const token = await botToken(privateKey);
+    const publicJwk = await exportJWK(publicKey);
+    const fetcher = vi.fn<typeof fetch>((input, init) => {
+      expect(init).toMatchObject({ redirect: "manual", signal: expect.any(AbortSignal) });
+      return Promise.resolve(
+        String(input).endsWith("openidconfiguration")
+          ? Response.json({
+              issuer: "https://api.botframework.com",
+              jwks_uri: "https://login.botframework.com/v1/.well-known/keys",
+              id_token_signing_alg_values_supported: ["RS256"],
+            })
+          : Response.json({ keys: [{ ...publicJwk, kid: "test-key", endorsements: ["msteams"] }] }),
+      );
+    });
+    await expect(
+      createBotConnectorTokenVerifier(fetcher)({
+        token,
+        audience: "app-test",
+        now: new Date("2026-08-25T20:00:00.000Z"),
+      }),
+    ).resolves.toMatchObject({ serviceUrl: "https://smba.example.invalid/" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it("accepts a correctly signed token and returns only the authenticated service URL", async () => {
     const { privateKey, publicKey } = await generateKeyPair("RS256");
     const token = await botToken(privateKey);

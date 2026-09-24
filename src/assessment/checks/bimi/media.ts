@@ -37,13 +37,13 @@ export async function fetchAndValidateLogo(
   let response: Response;
   try {
     response = await fetcher(url.href, {
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
     return invalidLogo("Logo retrieval failed.", 0);
   }
-  if (!response.ok) {
+  if ((response.status >= 300 && response.status < 400) || !response.ok) {
     return invalidLogo("Logo retrieval returned a non-success status.", 0);
   }
 
