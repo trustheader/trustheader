@@ -21,7 +21,7 @@ const WORKER_ENVIRONMENTS = [
   "relay_control",
   "relay",
 ];
-const TRACKED_PREFIX = "sta-trustheader";
+const TRACKED_PREFIX = "dmarc-reporties";
 const PRODUCTION_PREFIX = "prd-trustheader";
 const COMPATIBILITY_ASSIGNMENTS = Object.freeze({
   tracked: Object.freeze({

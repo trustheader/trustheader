@@ -3,7 +3,7 @@
   "compatibility_date": "2026-08-17",
   "env": {
     "ingest": {
-      "name": "sta-trustheader-ingest",
+      "name": "dmarc-reporties-ingest",
       "main": "src/workers/ingest.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -24,13 +24,13 @@
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "dmarc-reporties-archive"
         }
       ],
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -69,7 +69,7 @@
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "dmarc-reporties-ingest"
           }
         ]
       },
@@ -124,7 +124,7 @@
       }
     },
     "processor": {
-      "name": "sta-trustheader-processor",
+      "name": "dmarc-reporties-processor",
       "main": "src/workers/processor.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -145,7 +145,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -167,11 +167,11 @@
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "dmarc-reporties-archive"
         },
         {
           "binding": "REFERENCE_DATA",
-          "bucket_name": "sta-trustheader-reference-data"
+          "bucket_name": "dmarc-reporties-reference-data"
         }
       ],
       "triggers": {
@@ -187,22 +187,22 @@
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "dmarc-reporties-ingest"
           },
           {
             "binding": "INGEST_DLQ",
-            "queue": "sta-trustheader-ingest-dlq"
+            "queue": "dmarc-reporties-ingest-dlq"
           }
         ],
         "consumers": [
           {
-            "queue": "sta-trustheader-ingest",
+            "queue": "dmarc-reporties-ingest",
             "max_retries": 5,
             "retry_delay": 30,
-            "dead_letter_queue": "sta-trustheader-ingest-dlq"
+            "dead_letter_queue": "dmarc-reporties-ingest-dlq"
           },
           {
-            "queue": "sta-trustheader-ingest-dlq",
+            "queue": "dmarc-reporties-ingest-dlq",
             "max_retries": 5,
             "retry_delay": 30
             // No recursive third sink: terminal D1 failure is made loud by the
@@ -228,7 +228,7 @@
       "services": [
         {
           "binding": "SMTP_PROBE",
-          "service": "sta-trustheader-smtp-probe"
+          "service": "dmarc-reporties-smtp-probe"
         }
       ],
       "secrets_store_secrets": [
@@ -298,7 +298,7 @@
       }
     },
     "app": {
-      "name": "sta-trustheader-app",
+      "name": "dmarc-reporties-app",
       "main": "src/workers/app.ts",
       "assets": {
         "directory": "./dist/client",
@@ -331,7 +331,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -339,29 +339,29 @@
       "workflows": [
         {
           "binding": "PENDING_CHANGES_WORKFLOW",
-          "name": "sta-trustheader-pending-changes",
+          "name": "dmarc-reporties-pending-changes",
           "class_name": "PendingChangeWorkflow"
         }
       ],
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "dmarc-reporties-archive"
         },
         {
           "binding": "HOSTED_ASSETS",
-          "bucket_name": "sta-trustheader-hosted-assets"
+          "bucket_name": "dmarc-reporties-hosted-assets"
         },
         {
           "binding": "REFERENCE_DATA",
-          "bucket_name": "sta-trustheader-reference-data"
+          "bucket_name": "dmarc-reporties-reference-data"
         }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "dmarc-reporties-ingest"
           }
         ]
       },
@@ -370,7 +370,7 @@
           {
             "name": "TENANT_COORDINATOR",
             "class_name": "TenantCoordinator",
-            "script_name": "sta-trustheader-processor"
+            "script_name": "dmarc-reporties-processor"
           },
           {
             "name": "AUTHENTICATED_API_RATE_LIMITER",
@@ -385,7 +385,7 @@
       "services": [
         {
           "binding": "REPORT_AUTH_DNS",
-          "service": "sta-trustheader-report-authorization-dns",
+          "service": "dmarc-reporties-report-authorization-dns",
           "props": {
             "tenantId": "default"
           }
@@ -477,7 +477,7 @@
       }
     },
     "report_auth_dns": {
-      "name": "sta-trustheader-report-authorization-dns",
+      "name": "dmarc-reporties-report-authorization-dns",
       "main": "src/workers/report-authorization-dns.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -498,7 +498,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -539,7 +539,7 @@
       }
     },
     "mcp": {
-      "name": "sta-trustheader-mcp",
+      "name": "dmarc-reporties-mcp",
       "main": "src/workers/mcp.ts",
       "workers_dev": true,
       "preview_urls": false,
@@ -560,7 +560,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -581,7 +581,7 @@
       }
     },
     "smtp_probe": {
-      "name": "sta-trustheader-smtp-probe",
+      "name": "dmarc-reporties-smtp-probe",
       "main": "src/workers/smtp-probe.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -602,7 +602,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -648,7 +648,7 @@
       }
     },
     "public": {
-      "name": "sta-trustheader-public",
+      "name": "dmarc-reporties-public",
       "main": "src/workers/public.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -661,7 +661,7 @@
       "services": [
         {
           "binding": "CHAT_PRODUCT",
-          "service": "sta-trustheader-app",
+          "service": "dmarc-reporties-app",
           "entrypoint": "ChatProductEntrypoint",
           "props": {
             "tenantId": "default"
@@ -685,7 +685,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -693,18 +693,18 @@
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "dmarc-reporties-archive"
         },
         {
           "binding": "HOSTED_ASSETS",
-          "bucket_name": "sta-trustheader-hosted-assets"
+          "bucket_name": "dmarc-reporties-hosted-assets"
         }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "dmarc-reporties-ingest"
           }
         ]
       },
@@ -753,7 +753,7 @@
       }
     },
     "relay_control": {
-      "name": "sta-trustheader-relay-control",
+      "name": "dmarc-reporties-relay-control",
       "main": "src/workers/relay-control.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -774,14 +774,14 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "dmarc-reporties",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
       ]
     },
     "relay": {
-      "name": "sta-trustheader-relay",
+      "name": "dmarc-reporties-relay",
       "main": "src/workers/relay.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -813,7 +813,7 @@
       "services": [
         {
           "binding": "RELAY_CONTROL",
-          "service": "sta-trustheader-relay-control"
+          "service": "dmarc-reporties-relay-control"
         }
       ],
       "vars": {
