@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.34.4](https://github.com/m7kni/dmarc-reporties/compare/v0.34.3...v0.34.4) (2026-09-24)
+
+
+### Bug Fixes
+
+* restore Renovate and empty staging selector preflight ([d0a52c2](https://github.com/m7kni/dmarc-reporties/commit/d0a52c2db61fb02123634d89bc630b256a10e406))
+
+
+### Miscellaneous
+
+* pause Renovate for C4b staging recreate window ([e565c1c](https://github.com/m7kni/dmarc-reporties/commit/e565c1c44f99652e217532fdc4138c31ae2ac5c1))
+* recreate staging Workers under product resource names ([eab3ca1](https://github.com/m7kni/dmarc-reporties/commit/eab3ca1eaecc3694253349e116d1caa7fdffbdd5))
+
 ## [0.34.3](https://github.com/m7kni/dmarc-reporties/compare/v0.34.2...v0.34.3) (2026-09-24)
 
 
