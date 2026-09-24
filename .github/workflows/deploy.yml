@@ -196,6 +196,7 @@ jobs:
           SEED_MONITORED_DOMAIN: ${{ secrets.E2E_MONITORED_DOMAIN }}
         run: node scripts/ci/seed-staging.mjs --deployment-environment "$DEPLOYMENT_ENVIRONMENT" --config "$RUNNER_TEMP/wrangler.resolved.json" --cwd "$RUNNER_TEMP" --fixture "$GITHUB_WORKSPACE/test/fixtures/dx/seed.sql"
       - name: Prepare managed-record browser proof fixture
+        id: managed_record_fixture_setup
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -223,7 +224,7 @@ jobs:
           WAVE19_DOMAIN_STATE: action-needed
         run: npm run test:e2e:deployed
       - name: Remove managed-record browser proof fixture
-        if: always()
+        if: ${{ always() && steps.managed_record_fixture_setup.outcome != 'skipped' }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

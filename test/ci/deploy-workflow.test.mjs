@@ -89,7 +89,10 @@ describe("production deployment workflow", () => {
     expect(setup).toBeGreaterThan(-1);
     expect(exercise).toBeGreaterThan(setup);
     expect(teardown).toBeGreaterThan(exercise);
-    expect(workflow.slice(teardown, teardown + 500)).toContain("if: always()");
+    expect(workflow.slice(setup, exercise)).toMatch(/id: managed_record_fixture_setup\n/u);
+    expect(workflow.slice(teardown, teardown + 500)).toContain(
+      "if: ${{ always() && steps.managed_record_fixture_setup.outcome != 'skipped' }}",
+    );
     expect(workflow).toContain("wave77-managed-records-setup.sql");
     expect(workflow).toContain("wave77-managed-records-teardown.sql");
   });

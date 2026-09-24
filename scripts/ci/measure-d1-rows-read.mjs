@@ -7,7 +7,7 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
-const SNAPSHOT_SCOPE_SQL = `
+export const SNAPSHOT_SCOPE_SQL = `
   SELECT snapshot.tenant_id, snapshot.domain
   FROM domain_dns_snapshot AS snapshot
   WHERE EXISTS (
@@ -22,7 +22,7 @@ const SNAPSHOT_SCOPE_SQL = `
   ORDER BY COUNT(*) DESC
   LIMIT 1
 `;
-const SELECTOR_PASS_SCOPE_SQL = `
+export const SELECTOR_PASS_SCOPE_SQL = `
   SELECT report.tenant_id, report.policy_domain
   FROM report
   INNER JOIN dmarc_row AS row
@@ -33,6 +33,10 @@ const SELECTOR_PASS_SCOPE_SQL = `
   GROUP BY report.tenant_id, report.policy_domain
   ORDER BY COUNT(*) DESC
   LIMIT 1
+`;
+export const EXPORT_SCOPE_SQL = `
+  SELECT tenant_id FROM assessment_finding
+  GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
 `;
 
 export function measuredScope(result, label) {
@@ -97,6 +101,10 @@ export function diagnosticsScopeSql({ previousFrom, to }) {
     GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1`;
 }
 
+export function allowEmptyRowsReadScope(_workerEnvironment, deploymentEnvironment) {
+  return deploymentEnvironment === "staging";
+}
+
 function main() {
   const options = parseArguments(process.argv.slice(2));
   const now = new Date();
@@ -108,14 +116,11 @@ function main() {
   const previousFrom = midnightIso(previousFromDay);
   const execute = (sql) =>
     firstRemoteResult(executeRemote(sql, options), "D1 rows-read scope query");
-  const staging = options.env === "staging";
+  const staging = allowEmptyRowsReadScope(options.env, process.env.DEPLOYMENT_ENVIRONMENT);
   const snapshotScopeResult = execute(SNAPSHOT_SCOPE_SQL);
   const selectorPassScopeResult = execute(SELECTOR_PASS_SCOPE_SQL);
   const diagnosticsScopeResult = execute(diagnosticsScopeSql({ previousFrom, to }));
-  const exportScopeResult = execute(`
-    SELECT tenant_id FROM assessment_finding
-    GROUP BY tenant_id ORDER BY COUNT(*) DESC LIMIT 1
-  `);
+  const exportScopeResult = execute(EXPORT_SCOPE_SQL);
   const snapshotScope = measuredScope(snapshotScopeResult, "snapshot scope selection");
   const selectorPassScope = measuredScope(selectorPassScopeResult, "selector-pass scope selection");
   const diagnosticsScope = measuredScope(diagnosticsScopeResult, "diagnostics scope selection");
