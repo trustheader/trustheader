@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.3](https://github.com/m7kni/dmarc-reporties/compare/v0.34.2...v0.34.3) (2026-09-24)
+
+
+### Documentation
+
+* publish canonical agent documents ([2964e21](https://github.com/m7kni/dmarc-reporties/commit/2964e214b5490f32101be976f0b12a28f34700f5))
+
 ## [0.34.2](https://github.com/m7kni/dmarc-reporties/compare/v0.34.1...v0.34.2) (2026-09-23)
 
 
