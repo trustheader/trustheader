@@ -21,7 +21,7 @@ const d1DatabaseIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const kvNamespaceIdPattern =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
-const TRACKED_RESOURCE_PREFIX = "sta-trustheader";
+const TRACKED_RESOURCE_PREFIX = "dmarc-reporties";
 const TRACKED_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
   ingestTelemetryServiceName: "dmarc-reporties-ingest",
   processorTelemetryServiceName: "dmarc-reporties-processor",
@@ -48,7 +48,7 @@ const STAGING_STORE_OVERLAYS = Object.freeze([
   Object.freeze({
     worker: "mcp",
     binding: "MCP_AUTH_TOKEN_STORE",
-    secretName: "MCP_AUTH_TOKEN_STAGING_LOOP88",
+    secretName: "MCP_AUTH_TOKEN",
     required: Object.freeze(["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]),
   }),
 ]);
