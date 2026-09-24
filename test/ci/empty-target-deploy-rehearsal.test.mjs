@@ -30,6 +30,9 @@ const remoteResult = (results = []) => ({
 const root = path.resolve(import.meta.dirname, "../..");
 
 function runLocalD1(context, label, command, { json = false } = {}) {
+  const env = { ...process.env };
+  for (const name of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"])
+    delete env[name];
   const result = spawnSync(
     "npx",
     [
@@ -52,8 +55,9 @@ function runLocalD1(context, label, command, { json = false } = {}) {
       encoding: "utf8",
       timeout: 90_000,
       maxBuffer: 4 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
       env: {
-        ...process.env,
+        ...env,
         CI: "1",
         WRANGLER_SEND_METRICS: "false",
         WRANGLER_WRITE_LOGS: "false",
