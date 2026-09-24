@@ -129,10 +129,6 @@ describe("empty staging D1 deploy decisions", () => {
     ]);
 
     runLocalD1(context, "migrations from zero", ["migrations", "apply"]);
-    const migrated = query(context, "migration ledger", "SELECT COUNT(*) AS n FROM d1_migrations");
-    expect(migrated.results[0].n).toBeGreaterThan(0);
-    observations.push(["migrations", "applied from zero", `${migrated.results[0].n} applied`]);
-
     const scopes = [
       SNAPSHOT_SCOPE_SQL,
       SELECTOR_PASS_SCOPE_SQL,
@@ -142,8 +138,17 @@ describe("empty staging D1 deploy decisions", () => {
       }),
       EXPORT_SCOPE_SQL,
     ];
-    for (const [index, sql] of scopes.entries()) {
-      const result = query(context, `rows-read scope ${index + 1}`, sql);
+    const migratedAndScopes = execute(
+      context,
+      "migration ledger and rows-read scopes",
+      "command",
+      ["SELECT COUNT(*) AS n FROM d1_migrations", ...scopes].join(";\n"),
+    );
+    expect(migratedAndScopes).toHaveLength(5);
+    const migratedCount = migratedAndScopes[0].results[0].n;
+    expect(migratedCount).toBeGreaterThan(0);
+    observations.push(["migrations", "applied from zero", `${migratedCount} applied`]);
+    for (const [index, result] of migratedAndScopes.slice(1).entries()) {
       expect(result.results, `rows-read scope ${index + 1}`).toEqual([]);
       expect(result.meta.rows_read).toBeUndefined();
     }
@@ -155,18 +160,6 @@ describe("empty staging D1 deploy decisions", () => {
 
     assertStaging({ "--deployment-environment": "staging" }, config);
     execute(context, "guarded seed SQL", "file", path.join(root, "test/fixtures/dx/seed.sql"));
-    const seedCounts = query(
-      context,
-      "seed population",
-      "SELECT (SELECT COUNT(*) FROM tenant) AS tenants, (SELECT COUNT(*) FROM monitored_domain) AS domains, (SELECT COUNT(*) FROM report) AS reports",
-    ).results[0];
-    expect(seedCounts).toEqual({ tenants: 1, domains: 6, reports: 7 });
-    observations.push([
-      "guarded seed SQL",
-      "synthetic population",
-      "1 tenant, 6 domains, 7 reports",
-    ]);
-
     execute(
       context,
       "managed-record setup",
@@ -176,7 +169,23 @@ describe("empty staging D1 deploy decisions", () => {
     const fixtureCountSql = `SELECT
       (SELECT COUNT(*) FROM domain_dns_snapshot WHERE id IN ('wave77-managed-proof-previous','wave77-managed-proof-current')) AS snapshots,
       (SELECT COUNT(*) FROM domain_dns_snapshot_record WHERE snapshot_id IN ('wave77-managed-proof-previous','wave77-managed-proof-current')) AS records`;
-    expect(query(context, "managed-record setup count", fixtureCountSql).results[0]).toEqual({
+    const seededAndSetup = execute(
+      context,
+      "seed population and managed-record setup count",
+      "command",
+      [
+        "SELECT (SELECT COUNT(*) FROM tenant) AS tenants, (SELECT COUNT(*) FROM monitored_domain) AS domains, (SELECT COUNT(*) FROM report) AS reports",
+        fixtureCountSql,
+      ].join(";\n"),
+    );
+    expect(seededAndSetup).toHaveLength(2);
+    expect(seededAndSetup[0].results[0]).toEqual({ tenants: 1, domains: 6, reports: 7 });
+    observations.push([
+      "guarded seed SQL",
+      "synthetic population",
+      "1 tenant, 6 domains, 7 reports",
+    ]);
+    expect(seededAndSetup[1].results[0]).toEqual({
       snapshots: 2,
       records: 6,
     });
