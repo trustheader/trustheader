@@ -389,8 +389,8 @@ describe("deployment configuration resolver", () => {
     const resolved = JSON.parse(readFileSync(output, "utf8"));
 
     expect(result.status).toBe(0);
-    expect(tracked.env.app.name).toBe("dmarc-reporties-app");
-    expect(tracked.env.public.name).toBe("dmarc-reporties-public");
+    expect(tracked.env.app.name).toBe("sta-trustheader-app");
+    expect(tracked.env.public.name).toBe("sta-trustheader-public");
     expect(namedResourceAndHostFields(resolved)).toEqual(namedResourceAndHostFields(tracked));
     expect(resolved.env.ingest.secrets_store_secrets[0].secret_name).toBe(
       "TELEMETRY_SUBJECT_KEY_SECRET",
@@ -432,7 +432,7 @@ describe("deployment configuration resolver", () => {
     expect(resolved.env.mcp.secrets_store_secrets.at(-1)).toEqual({
       binding: "MCP_AUTH_TOKEN_STORE",
       store_id: "00000000000000000000000000000000",
-      secret_name: "MCP_AUTH_TOKEN",
+      secret_name: "MCP_AUTH_TOKEN_STAGING_LOOP88",
     });
     for (const workerName of ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"]) {
       expect(resolved.env[workerName].secrets.required).toEqual([]);
