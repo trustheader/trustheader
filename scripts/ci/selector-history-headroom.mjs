@@ -75,6 +75,10 @@ export function initializationUnmeasuredResult(measuredAt, schema) {
   };
 }
 
+export function allowEmptyStagingSchema(_workerEnvironment, deploymentEnvironment) {
+  return deploymentEnvironment === "staging";
+}
+
 export function emptyPopulationUnmeasuredResult(measuredAt, schema, counts) {
   if (
     !Number.isSafeInteger(schema?.applicationTableCount) ||
@@ -260,7 +264,7 @@ function main() {
   );
   const now = new Date().toISOString();
   if (schema.applicationTableCount === 0) {
-    if (environment !== "staging") {
+    if (!allowEmptyStagingSchema(environment, process.env.DEPLOYMENT_ENVIRONMENT)) {
       throw new Error("Selector preflight has no application schema outside staging.");
     }
     writeResult(initializationUnmeasuredResult(now, schema));
@@ -295,7 +299,11 @@ function main() {
         "selector report population count",
       ),
     };
-    if (environment === "staging" && counts.snapshot === 0 && counts.report === 0) {
+    if (
+      allowEmptyStagingSchema(environment, process.env.DEPLOYMENT_ENVIRONMENT) &&
+      counts.snapshot === 0 &&
+      counts.report === 0
+    ) {
       writeResult(emptyPopulationUnmeasuredResult(now, schema, counts));
       return;
     }

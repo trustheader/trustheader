@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowEmptyStagingSchema,
   bindSelectorHistoryScope,
   projectSelectorHeadroom,
   requireSelectorHistoryConsistency,
@@ -53,6 +54,10 @@ describe("selector history advance warning", () => {
 });
 
 describe("selector measurement provenance and scope", () => {
+  it("allows an empty schema for a staging deployment with a processor Worker environment", () => {
+    expect(allowEmptyStagingSchema("processor", "staging")).toBe(true);
+    expect(allowEmptyStagingSchema("processor", "production")).toBe(false);
+  });
   it("refuses headroom claims when the authoritative projection has drift", () => {
     expect(requireSelectorHistoryConsistency([])).toEqual({ missing: 0, unexpected: 0 });
     expect(() => requireSelectorHistoryConsistency([{ drift_kind: "missing", n: 1 }])).toThrow();
