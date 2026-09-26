@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
+import type { ApiAssessmentRunSummary } from "../../src/api/repository";
+import { projectAssessmentHistory } from "../../src/features/assessments/projection";
 import { createD1SubdomainObservationRepository } from "../../src/features/subdomains/repository";
 import { createD1MtaStsPolicyRepository } from "../../src/mta-sts/repository";
 import { loadSourceEntities } from "../../src/features/sources/entities";
@@ -154,6 +156,63 @@ describe("seed fixture product-read drift", () => {
       sqlite.close();
     }
   });
+
+  it("gives assessment history identical consecutive finished runs", async () => {
+    // Deployed assessment-history proof needs two adjacent identical runs; a freshly built
+    // environment has no scheduled runs yet, so the corpus must carry them.
+    const sqlite = migratedDatabase();
+    try {
+      sqlite.exec(fixture);
+      const response = await api(
+        d1Database(sqlite),
+        "/api/v1/assessments?policyDomain=example.invalid&limit=100",
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        data?: { assessments?: ApiAssessmentRunSummary[] };
+      };
+      const runs = body.data?.assessments ?? [];
+      expect(projectAssessmentHistory(runs).some((item) => item.repeatCount >= 2)).toBe(true);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("gives every corpus report receipt evidence the product reads as recorded", async () => {
+    // A freshly built environment has only the corpus, and the deployed person
+    // journey opens the newest report of the first domain with reports.
+    const sqlite = migratedDatabase();
+    try {
+      sqlite.exec(fixture);
+      const database = d1Database(sqlite);
+      const reportIds = sqlite
+        .prepare("SELECT id FROM report WHERE tenant_id = 'default' ORDER BY id")
+        .all()
+        .map((row) => Number(row.id));
+      expect(reportIds.length).toBeGreaterThan(0);
+      for (const reportId of reportIds) {
+        const response = await api(database, `/api/v1/reports/${String(reportId)}/evidence`, {
+          // The route requires an archive binding; evidence is read from D1 alone.
+          ARCHIVE: new Proxy(
+            {},
+            {
+              get() {
+                throw new Error("receipt evidence must not read the archive");
+              },
+            },
+          ),
+        });
+        expect(response.status, String(reportId)).toBe(200);
+        const body = (await response.json()) as {
+          data?: { evidence?: { evidenceRecorded?: unknown; sha256?: unknown } };
+        };
+        expect(body.data?.evidence?.evidenceRecorded, String(reportId)).toBe(true);
+        expect(body.data?.evidence?.sha256, String(reportId)).toMatch(/^[0-9a-f]{64}$/u);
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
 });
 
 function migratedDatabase(): DatabaseSync {
@@ -218,7 +277,11 @@ function result<T>(results: T[], changes = 0) {
   };
 }
 
-function api(database: D1Database, path: string): Promise<Response> {
+function api(
+  database: D1Database,
+  path: string,
+  bindings: Record<string, unknown> = {},
+): Promise<Response> {
   const accessTeamDomain = `https://team.${["cloudflareaccess", "com"].join(".")}`;
   return handleAppRequest(
     new Request(`https://dashboard.example.invalid${path}`, {
@@ -239,6 +302,7 @@ function api(database: D1Database, path: string): Promise<Response> {
       REPORTING_DOMAIN: "reports.example.invalid",
       WEBHOOK_SIGNING_SECRET: "synthetic-signing-secret",
       DB: database,
+      ...bindings,
     },
     {
       verifyToken: () =>

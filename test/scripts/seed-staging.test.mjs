@@ -9,6 +9,8 @@ import {
   defaultRun,
   ensureDomain,
   ensureExport,
+  ensureInboundSetup,
+  pauseCorpusExports,
   seedStaging,
 } from "../../scripts/ci/seed-staging.mjs";
 
@@ -80,19 +82,45 @@ function sqliteRunner(db) {
   };
 }
 
+const corpusScope = { kind: "policy-domain", policyDomain: "example.invalid" };
+const corpusCadence = { unit: "day", interval: 1, atUtc: "00:07" };
+
+/** A stateful product double: schedule pause and inbound enablement persist across runs. */
 function productFetch() {
   const calls = [];
+  const schedule = {
+    scheduleId: "synthetic-schedule",
+    scope: corpusScope,
+    cadence: corpusCadence,
+    enabled: true,
+  };
+  const inbound = { enabled: false, channels: [] };
   return {
     calls,
+    schedule,
+    inbound,
     fetch: async (url, request) => {
       calls.push([new URL(url).pathname, request.method]);
       const path = new URL(url).pathname;
-      const data =
-        path === "/api/v1/domains"
-          ? { domains: [{ domain: environment.SEED_MONITORED_DOMAIN, isActive: true }] }
-          : path === "/api/v1/scheduled-exports"
-            ? { schedules: [{ scheduleId: "synthetic-schedule" }] }
-            : { artifacts: [{ artifactId: "synthetic-artifact" }] };
+      const body = request.body === undefined ? undefined : JSON.parse(request.body);
+      let data;
+      if (path === "/api/v1/domains") {
+        data = { domains: [{ domain: environment.SEED_MONITORED_DOMAIN, isActive: true }] };
+      } else if (path === "/api/v1/scheduled-exports") {
+        data = { schedules: [{ ...schedule }] };
+      } else if (path === "/api/v1/inbound/setup") {
+        if (request.method === "POST") {
+          inbound.enabled = true;
+          inbound.channels = [{ channelId: "synthetic-channel", providerPath: body.providerPath }];
+        }
+        data = { enabled: inbound.enabled, channels: [...inbound.channels] };
+      } else {
+        if (request.method === "PATCH") Object.assign(schedule, body);
+        data = {
+          schedule: { ...schedule },
+          artifacts: [{ artifactId: "synthetic-artifact" }],
+        };
+      }
       return { ok: true, json: async () => ({ data }) };
     },
   };
@@ -248,7 +276,10 @@ describe("staging corpus seed", () => {
         path === "/api/v1/scheduled-exports"
           ? { schedules: [], nextCursor: "page-two" }
           : path.includes("?cursor=")
-            ? { schedules: [{ scheduleId: "existing" }], nextCursor: null }
+            ? {
+                schedules: [{ scheduleId: "existing", scope: corpusScope, cadence: corpusCadence }],
+                nextCursor: null,
+              }
             : { artifacts: [{ artifactId: "existing-artifact" }] };
       return { ok: true, json: async () => ({ data }) };
     };
@@ -258,6 +289,185 @@ describe("staging corpus seed", () => {
       "/api/v1/scheduled-exports?cursor=page-two",
       "/api/v1/scheduled-exports/existing",
     ]);
+  });
+
+  it("does not count an unrelated schedule's artifact as the corpus export", async () => {
+    const requests = [];
+    const fetcher = async (url, request) => {
+      const path = new URL(url).pathname;
+      requests.push([path, request.method]);
+      const data =
+        path === "/api/v1/scheduled-exports" && request.method === "GET"
+          ? {
+              schedules: [
+                {
+                  scheduleId: "operator-owned",
+                  scope: { kind: "all-domains" },
+                  cadence: corpusCadence,
+                },
+              ],
+            }
+          : request.method === "POST"
+            ? { schedule: { scheduleId: "synthetic-schedule" } }
+            : { artifacts: [{ artifactId: "synthetic-artifact" }] };
+      return { ok: true, json: async () => ({ data }) };
+    };
+    expect(
+      await ensureExport(
+        new URL(environment.E2E_BASE_URL),
+        environment,
+        fetcher,
+        new Date("2026-09-22T10:05:00Z"),
+        async () => {},
+      ),
+    ).toBe(1);
+    expect(requests).toEqual([
+      ["/api/v1/scheduled-exports", "GET"],
+      ["/api/v1/scheduled-exports", "POST"],
+      ["/api/v1/scheduled-exports/synthetic-schedule", "GET"],
+    ]);
+  });
+
+  it("pauses only a corpus schedule that already holds an artifact", async () => {
+    const schedules = [
+      { scheduleId: "corpus-done", scope: corpusScope, cadence: corpusCadence, enabled: true },
+      { scheduleId: "corpus-pending", scope: corpusScope, cadence: corpusCadence, enabled: true },
+      {
+        scheduleId: "operator-owned",
+        scope: { kind: "all-domains" },
+        cadence: corpusCadence,
+        enabled: true,
+      },
+    ];
+    const writes = [];
+    const fetcher = async (url, request) => {
+      const path = new URL(url).pathname;
+      if (request.method === "PATCH") {
+        writes.push([path, JSON.parse(request.body)]);
+        return {
+          ok: true,
+          json: async () => ({ data: { schedule: { enabled: JSON.parse(request.body).enabled } } }),
+        };
+      }
+      const data =
+        path === "/api/v1/scheduled-exports"
+          ? { schedules }
+          : { artifacts: path.endsWith("/corpus-pending") ? [] : [{ artifactId: "done" }] };
+      return { ok: true, json: async () => ({ data }) };
+    };
+    expect(
+      await pauseCorpusExports(new URL(environment.E2E_BASE_URL), environment, fetcher),
+    ).toEqual({ paused: 1, pausedWithArtifacts: 1 });
+    expect(writes).toEqual([["/api/v1/scheduled-exports/corpus-done", { enabled: false }]]);
+  });
+
+  it("refuses a pause whose readback is still enabled", async () => {
+    const fetcher = async (url, request) => {
+      const path = new URL(url).pathname;
+      const data =
+        request.method === "PATCH"
+          ? { schedule: { enabled: true } }
+          : path === "/api/v1/scheduled-exports"
+            ? {
+                schedules: [
+                  { scheduleId: "c", scope: corpusScope, cadence: corpusCadence, enabled: true },
+                ],
+              }
+            : { artifacts: [{ artifactId: "done" }] };
+      return { ok: true, json: async () => ({ data }) };
+    };
+    await expect(
+      pauseCorpusExports(new URL(environment.E2E_BASE_URL), environment, fetcher),
+    ).rejects.toThrow("seed schedule pause readback is malformed");
+  });
+
+  it("resumes a paused corpus schedule that has no artifact before waiting", async () => {
+    const requests = [];
+    let detailReads = 0;
+    const fetcher = async (url, request) => {
+      const path = new URL(url).pathname;
+      requests.push([path, request.method, request.body]);
+      const data =
+        request.method === "PATCH"
+          ? { schedule: { enabled: JSON.parse(request.body).enabled } }
+          : path === "/api/v1/scheduled-exports"
+            ? {
+                schedules: [
+                  {
+                    scheduleId: "synthetic-schedule",
+                    scope: corpusScope,
+                    cadence: corpusCadence,
+                    enabled: false,
+                  },
+                ],
+              }
+            : { artifacts: detailReads++ < 2 ? [] : [{ artifactId: "synthetic-artifact" }] };
+      return { ok: true, json: async () => ({ data }) };
+    };
+    expect(
+      await ensureExport(
+        new URL(environment.E2E_BASE_URL),
+        environment,
+        fetcher,
+        new Date("2026-09-22T10:05:00Z"),
+        async () => {},
+      ),
+    ).toBe(0);
+    expect(requests.filter(([, method]) => method !== "GET")).toEqual([
+      ["/api/v1/scheduled-exports/synthetic-schedule", "PATCH", JSON.stringify({ enabled: true })],
+    ]);
+    expect(requests.at(-1)).toEqual([
+      "/api/v1/scheduled-exports/synthetic-schedule",
+      "GET",
+      undefined,
+    ]);
+  });
+
+  it("enables inbound analysis once and never adds a second channel", async () => {
+    const product = productFetch();
+    const base = new URL(environment.E2E_BASE_URL);
+    expect(await ensureInboundSetup(base, environment, product.fetch)).toBe(1);
+    expect(await ensureInboundSetup(base, environment, product.fetch)).toBe(0);
+    expect(product.calls).toEqual([
+      ["/api/v1/inbound/setup", "GET"],
+      ["/api/v1/inbound/setup", "POST"],
+      ["/api/v1/inbound/setup", "GET"],
+    ]);
+    expect(product.inbound.channels).toEqual([
+      { channelId: "synthetic-channel", providerPath: "microsoft-365" },
+    ]);
+  });
+
+  it("re-enables an existing disabled inbound channel on its own provider path", async () => {
+    const bodies = [];
+    const fetcher = async (_url, request) => {
+      if (request.method === "POST") bodies.push(JSON.parse(request.body));
+      const data =
+        request.method === "POST"
+          ? {
+              enabled: true,
+              channels: [{ channelId: "existing", providerPath: "google-workspace" }],
+            }
+          : {
+              enabled: false,
+              channels: [{ channelId: "existing", providerPath: "google-workspace" }],
+            };
+      return { ok: true, json: async () => ({ data }) };
+    };
+    expect(await ensureInboundSetup(new URL(environment.E2E_BASE_URL), environment, fetcher)).toBe(
+      1,
+    );
+    expect(bodies).toEqual([{ providerPath: "google-workspace", channelId: "existing" }]);
+  });
+
+  it("refuses an inbound enablement whose readback is not enabled", async () => {
+    const fetcher = async () => ({
+      ok: true,
+      json: async () => ({ data: { enabled: false, channels: [] } }),
+    });
+    await expect(
+      ensureInboundSetup(new URL(environment.E2E_BASE_URL), environment, fetcher),
+    ).rejects.toThrow("seed inbound setup is not enabled after readback");
   });
 
   it("applies to an empty migrated database and creates zero rows on the second run", async () => {
@@ -275,10 +485,26 @@ describe("staging corpus seed", () => {
       expect(first.classes.report.created).toBeGreaterThan(0);
       expect(first.classes.assessment_run.created).toBeGreaterThan(0);
       expect(first.domainCreated).toBe(0);
+      expect(first).toMatchObject({
+        exportPaused: 1,
+        exportPausedWithArtifacts: 1,
+        inboundEnabled: 1,
+      });
       const second = await seedStaging(options, deps);
       expect(Object.values(second.classes).every((item) => item.created === 0)).toBe(true);
       expect(second.classes.alert_rule.updated).toBe(1);
       expect(second.exportCreated).toBe(0);
+      expect(second).toMatchObject({
+        exportPaused: 0,
+        exportPausedWithArtifacts: 1,
+        inboundEnabled: 0,
+      });
+      expect(product.calls.filter(([, method]) => method === "PATCH" || method === "POST")).toEqual(
+        [
+          ["/api/v1/scheduled-exports/synthetic-schedule", "PATCH"],
+          ["/api/v1/inbound/setup", "POST"],
+        ],
+      );
       expect(runner.calls.filter((args) => args.includes("--file"))).toHaveLength(2);
     } finally {
       db.close();

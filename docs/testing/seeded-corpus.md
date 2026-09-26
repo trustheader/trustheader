@@ -7,6 +7,12 @@ report addresses are synthetic. The staging seed checks the resolved resource na
 existing numeric IDs before applying the fixture, and its tenant insert preserves an existing
 tenant name.
 
+The staging seed also creates, through the product API, the state the deployed browser suite
+needs on a freshly built environment: it waits for the corpus scheduled export to produce an
+artifact and then pauses that schedule, and it enables one inbound channel when none is enabled.
+Corpus reports carry fictional receipt evidence (size, digest, envelope sender) with no archived
+bytes behind their keys, and assessment history holds two identical consecutive runs.
+
 Set an isolated `DX_STATE_DIRECTORY`, run `just seed`, then `just run`. The local app wrapper
 intercepts only its fixed JSON DoH answers
 at `localhost:8791`; it never forwards DNS traffic. This lets SPF activity and DNS-policy coverage

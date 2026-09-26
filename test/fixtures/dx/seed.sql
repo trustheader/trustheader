@@ -42,17 +42,24 @@ ON CONFLICT (tenant_id, identity_key) DO UPDATE SET
   updated_by = excluded.updated_by;
 SELECT 'identity_role' AS seed_class, changes() AS direct_changes;
 
+-- Receipt evidence (raw_size, sha256, authenticity_envelope_from) is
+-- populated on every corpus report so the receipt-evidence surface shows
+-- recorded evidence on a freshly built environment. The sizes and digests are
+-- fictional: no archived bytes exist behind these keys.
 INSERT INTO report (
   id, tenant_id, report_type, reporter_org, reporter_email,
   external_report_id, policy_domain, period_start, period_end, r2_key,
-  schema_generation, received_at, record_count
+  schema_generation, received_at, record_count, raw_size, sha256,
+  authenticity_envelope_from
 )
 VALUES (
   9001, 'default', 'dmarc-aggregate', 'Synthetic reporter',
   'reports@reporter.example.invalid', 'synthetic-report-001',
   'example.invalid', 1786982400, 1787068800,
   'raw/dmarc-aggregate/2026-08-17/01J5SYNTHETICREPORT000000000.xml',
-  'rfc9990', '2026-08-17T18:00:00.000Z', 1
+  'rfc9990', '2026-08-17T18:00:00.000Z', 1, 1024,
+  '5eed000000000000000000000000000000000000000000000000000000009001',
+  'reports@reporter.example.invalid'
 )
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = excluded.tenant_id,
@@ -66,7 +73,10 @@ ON CONFLICT (id) DO UPDATE SET
   r2_key = excluded.r2_key,
   schema_generation = excluded.schema_generation,
   received_at = excluded.received_at,
-  record_count = excluded.record_count;
+  record_count = excluded.record_count,
+  raw_size = excluded.raw_size,
+  sha256 = excluded.sha256,
+  authenticity_envelope_from = excluded.authenticity_envelope_from;
 SELECT 'report' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO dmarc_row (
@@ -136,13 +146,16 @@ WHERE NOT EXISTS (
 );
 SELECT 'source_label' AS seed_class, changes() AS direct_changes;
 
+-- 9202 is an earlier run identical in summary to 9201, so assessment history
+-- shows identical consecutive runs on a freshly built environment.
 INSERT INTO assessment_run (
   id, tenant_id, domain, started_at, finished_at, score, grade, outcome
 )
-VALUES (
-  9201, 'default', 'example.invalid', '2026-08-17T18:01:00Z',
-  '2026-08-17T18:01:01Z', 0.92, 'A', 'complete'
-)
+VALUES
+  (9201, 'default', 'example.invalid', '2026-08-17T18:01:00Z',
+   '2026-08-17T18:01:01Z', 0.92, 'A', 'complete'),
+  (9202, 'default', 'example.invalid', '2026-08-16T18:01:00Z',
+   '2026-08-16T18:01:01Z', 0.92, 'A', 'complete')
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = excluded.tenant_id,
   domain = excluded.domain,
@@ -291,33 +304,46 @@ SELECT 'ingest_address' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO report (
   id, tenant_id, report_type, reporter_org, reporter_email, external_report_id,
-  policy_domain, period_start, period_end, r2_key, schema_generation, received_at, record_count
+  policy_domain, period_start, period_end, r2_key, schema_generation, received_at, record_count,
+  raw_size, sha256, authenticity_envelope_from
 )
 VALUES
   (10001, 'default', 'dmarc-aggregate', 'Current Fictional Receiver',
    'current@receiver.example.invalid', 'seed-current-01', 'example.invalid',
    unixepoch('now', '-3 days'), unixepoch('now', '-2 days'),
-   'seed/raw/current-01.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days'), 3),
+   'seed/raw/current-01.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days'), 3,
+   2048, '5eed000000000000000000000000000000000000000000000000000000010001',
+   'current@receiver.example.invalid'),
   (10002, 'default', 'dmarc-aggregate', 'Current Fictional Receiver',
    'current@receiver.example.invalid', 'seed-current-02', 'example.invalid',
    unixepoch('now', '-2 days'), unixepoch('now', '-1 day'),
-   'seed/raw/current-02.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'), 3),
+   'seed/raw/current-02.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'), 3,
+   2048, '5eed000000000000000000000000000000000000000000000000000000010002',
+   'current@receiver.example.invalid'),
   (10003, 'default', 'dmarc-aggregate', 'Stopped Fictional Receiver',
    'stopped@receiver.example.invalid', 'seed-stopped-01', 'example.invalid',
    unixepoch('now', '-11 days'), unixepoch('now', '-10 days'),
-   'seed/raw/stopped-01.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days'), 1),
+   'seed/raw/stopped-01.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days'), 1,
+   2048, '5eed000000000000000000000000000000000000000000000000000000010003',
+   'stopped@receiver.example.invalid'),
   (10004, 'default', 'dmarc-aggregate', 'Stopped Fictional Receiver',
    'stopped@receiver.example.invalid', 'seed-stopped-02', 'example.invalid',
    unixepoch('now', '-10 days'), unixepoch('now', '-9 days'),
-   'seed/raw/stopped-02.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-9 days'), 1),
+   'seed/raw/stopped-02.xml', 'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-9 days'), 1,
+   2048, '5eed000000000000000000000000000000000000000000000000000000010004',
+   'stopped@receiver.example.invalid'),
   (10005, 'default', 'tlsrpt', 'Current Fictional Receiver',
    'current@receiver.example.invalid', 'seed-tls-current', 'example.invalid',
    unixepoch('now', '-1 day'), unixepoch('now'),
-   'seed/raw/tls-current.json', 'rfc8460', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'), 1),
+   'seed/raw/tls-current.json', 'rfc8460', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'), 1,
+   2048, '5eed000000000000000000000000000000000000000000000000000000010005',
+   'current@receiver.example.invalid'),
   (10006, 'default', 'tlsrpt', 'Stopped Fictional Receiver',
    'stopped@receiver.example.invalid', 'seed-tls-stopped', 'example.invalid',
    unixepoch('now', '-12 days'), unixepoch('now', '-11 days'),
-   'seed/raw/tls-stopped.json', 'rfc8460', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-11 days'), 0)
+   'seed/raw/tls-stopped.json', 'rfc8460', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-11 days'), 0,
+   2048, '5eed000000000000000000000000000000000000000000000000000000010006',
+   'stopped@receiver.example.invalid')
 ON CONFLICT (id) DO UPDATE SET
   reporter_org = excluded.reporter_org,
   reporter_email = excluded.reporter_email,
@@ -325,7 +351,10 @@ ON CONFLICT (id) DO UPDATE SET
   period_start = excluded.period_start,
   period_end = excluded.period_end,
   received_at = excluded.received_at,
-  record_count = excluded.record_count;
+  record_count = excluded.record_count,
+  raw_size = excluded.raw_size,
+  sha256 = excluded.sha256,
+  authenticity_envelope_from = excluded.authenticity_envelope_from;
 SELECT 'report' AS seed_class, changes() AS direct_changes;
 
 INSERT INTO source (

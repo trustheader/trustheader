@@ -54,8 +54,8 @@ const collisionChecks = [
   ],
   [
     "assessment_run",
-    "id = 9201",
-    "tenant_id = 'default' AND domain = 'example.invalid' AND started_at = '2026-08-17T18:01:00Z'",
+    "id IN (9201,9202)",
+    "tenant_id = 'default' AND domain = 'example.invalid' AND started_at IN ('2026-08-17T18:01:00Z','2026-08-16T18:01:00Z')",
   ],
   [
     "tlsrpt_policy",
@@ -304,8 +304,18 @@ export async function ensureDomain(base, environment, fetcher) {
   return created;
 }
 
-async function completedSchedule(base, environment, fetcher) {
-  let pendingSeedScheduleId = null;
+function isCorpusSchedule(schedule) {
+  return (
+    schedule?.scope?.kind === "policy-domain" &&
+    schedule.scope.policyDomain === "example.invalid" &&
+    schedule.cadence?.unit === "day" &&
+    schedule.cadence.interval === 1 &&
+    schedule.cadence.atUtc === "00:07"
+  );
+}
+
+/** Yields each corpus schedule with whether it holds an artifact; other schedules are skipped. */
+async function* corpusScheduleEntries(base, environment, fetcher) {
   let cursor = null;
   const seen = new Set();
   do {
@@ -318,22 +328,14 @@ async function completedSchedule(base, environment, fetcher) {
     const schedules = list?.data?.schedules;
     if (!Array.isArray(schedules)) throw new Error("seed schedule readback is malformed");
     for (const schedule of schedules) {
+      if (!isCorpusSchedule(schedule)) continue;
       const detail = await api(
         base,
         environment,
         fetcher,
         `/api/v1/scheduled-exports/${encodeURIComponent(schedule.scheduleId)}`,
       );
-      if (detail?.data?.artifacts?.length > 0)
-        return { completed: true, scheduleId: schedule.scheduleId };
-      if (
-        schedule.scope?.kind === "policy-domain" &&
-        schedule.scope.policyDomain === "example.invalid" &&
-        schedule.cadence?.unit === "day" &&
-        schedule.cadence.interval === 1 &&
-        schedule.cadence.atUtc === "00:07"
-      )
-        pendingSeedScheduleId = schedule.scheduleId;
+      yield { schedule, hasArtifacts: detail?.data?.artifacts?.length > 0 };
     }
     const next = list?.data?.nextCursor;
     if (next !== null && next !== undefined && (typeof next !== "string" || seen.has(next)))
@@ -341,7 +343,34 @@ async function completedSchedule(base, environment, fetcher) {
     cursor = next ?? null;
     if (cursor !== null) seen.add(cursor);
   } while (cursor !== null);
-  return { completed: false, pendingSeedScheduleId };
+}
+
+async function completedSchedule(base, environment, fetcher) {
+  // Only a corpus schedule counts: an unrelated schedule with artifacts cannot be
+  // paused by the seed, so it cannot provide the paused-with-downloads state.
+  let pendingSeedSchedule = null;
+  for await (const { schedule, hasArtifacts } of corpusScheduleEntries(
+    base,
+    environment,
+    fetcher,
+  )) {
+    if (hasArtifacts) return { completed: true, scheduleId: schedule.scheduleId };
+    pendingSeedSchedule = schedule;
+  }
+  return { completed: false, pendingSeedSchedule };
+}
+
+async function setScheduleEnabled(base, environment, fetcher, scheduleId, enabled) {
+  const updated = await api(
+    base,
+    environment,
+    fetcher,
+    `/api/v1/scheduled-exports/${encodeURIComponent(scheduleId)}`,
+    "PATCH",
+    { enabled },
+  );
+  if (updated?.data?.schedule?.enabled !== enabled)
+    throw new Error(`seed schedule ${enabled ? "resume" : "pause"} readback is malformed`);
 }
 
 export async function ensureExport(
@@ -353,7 +382,7 @@ export async function ensureExport(
 ) {
   const existing = await completedSchedule(base, environment, fetcher);
   if (existing.completed) return 0;
-  let scheduleId = existing.pendingSeedScheduleId;
+  let scheduleId = existing.pendingSeedSchedule?.scheduleId ?? null;
   let scheduleCreated = 0;
   if (scheduleId === null) {
     const anchor = new Date(now);
@@ -367,6 +396,10 @@ export async function ensureExport(
     });
     scheduleId = created?.data?.schedule?.scheduleId;
     scheduleCreated = 1;
+  } else if (existing.pendingSeedSchedule.enabled === false) {
+    // A paused corpus schedule never produces its artifact; resume it so the
+    // wait below can complete, and pauseCorpusExports pauses it again after.
+    await setScheduleEnabled(base, environment, fetcher, scheduleId, true);
   }
   if (typeof scheduleId !== "string")
     throw new Error("seed schedule creation readback is malformed");
@@ -382,6 +415,60 @@ export async function ensureExport(
     await sleep(15_000);
   }
   throw new Error("seed export artifact did not complete within 15 minutes");
+}
+
+/**
+ * The deployed schedule journey needs a selected schedule that offers Resume
+ * and still lists completed downloads. Pause each corpus schedule that already
+ * holds an artifact; leave every other schedule untouched.
+ */
+export async function pauseCorpusExports(base, environment, fetcher) {
+  const toPause = [];
+  let pausedWithArtifacts = 0;
+  for await (const { schedule, hasArtifacts } of corpusScheduleEntries(
+    base,
+    environment,
+    fetcher,
+  )) {
+    if (!hasArtifacts) continue;
+    if (schedule.enabled === true) toPause.push(schedule.scheduleId);
+    else if (schedule.enabled === false) pausedWithArtifacts += 1;
+    else throw new Error("seed schedule readback is malformed");
+  }
+  for (const scheduleId of toPause) {
+    await setScheduleEnabled(base, environment, fetcher, scheduleId, false);
+  }
+  return { paused: toPause.length, pausedWithArtifacts: pausedWithArtifacts + toPause.length };
+}
+
+/**
+ * The inbound setup page renders its capture panel only for an enabled inbound
+ * channel. Enable one when none is enabled; never add a second channel.
+ */
+export async function ensureInboundSetup(base, environment, fetcher) {
+  const setup = await api(base, environment, fetcher, "/api/v1/inbound/setup");
+  const data = setup?.data;
+  if (typeof data?.enabled !== "boolean" || !Array.isArray(data.channels))
+    throw new Error("seed inbound setup readback is malformed");
+  if (data.enabled) return 0;
+  const existing = data.channels[0];
+  const updated = await api(
+    base,
+    environment,
+    fetcher,
+    "/api/v1/inbound/setup",
+    "POST",
+    existing === undefined
+      ? { providerPath: "microsoft-365" }
+      : { providerPath: existing.providerPath, channelId: existing.channelId },
+  );
+  if (
+    updated?.data?.enabled !== true ||
+    !Array.isArray(updated.data.channels) ||
+    updated.data.channels.length === 0
+  )
+    throw new Error("seed inbound setup is not enabled after readback");
+  return 1;
 }
 
 export async function seedStaging(options, dependencies = {}) {
@@ -481,11 +568,16 @@ export async function seedStaging(options, dependencies = {}) {
     throw new Error("seed D1 file summary is inconsistent");
   const domainCreated = await ensureDomain(base, environment, fetcher);
   const exportCreated = await ensureExport(base, environment, fetcher);
+  const exportPause = await pauseCorpusExports(base, environment, fetcher);
+  const inboundEnabled = await ensureInboundSetup(base, environment, fetcher);
   return {
     classes: result,
     totals: { created: totalCreated, updated: totalUpdated },
     domainCreated,
     exportCreated,
+    exportPaused: exportPause.paused,
+    exportPausedWithArtifacts: exportPause.pausedWithArtifacts,
+    inboundEnabled,
   };
 }
 
