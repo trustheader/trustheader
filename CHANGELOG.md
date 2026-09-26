@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.34.6](https://github.com/m7kni/dmarc-reporties/compare/v0.34.5...v0.34.6) (2026-09-26)
+
+
+### Bug Fixes
+
+* sweep unreachable export payloads after pending writes ([789a669](https://github.com/m7kni/dmarc-reporties/commit/789a6699697719286191e57cbc78b33afa61a779))
+
+
+### Documentation
+
+* publish canonical agent documents ([2aa46dc](https://github.com/m7kni/dmarc-reporties/commit/2aa46dcfd2364b8115c4d72dfbc301ba985b4b56))
+* publish canonical agent documents ([0e54586](https://github.com/m7kni/dmarc-reporties/commit/0e545867354f2d12d695fcf0199191c4f86ae658))
+* publish canonical agent documents ([407eb73](https://github.com/m7kni/dmarc-reporties/commit/407eb73a2a0c45db640b6e3780e703ca5b7839f0))
+* publish canonical agent documents ([bc3b17e](https://github.com/m7kni/dmarc-reporties/commit/bc3b17e8aecf96fcb3762084ba29e224358803d1))
+* publish canonical agent documents ([5168032](https://github.com/m7kni/dmarc-reporties/commit/5168032ad90c32381106f59f8e8ba54c3720cf5d))
+* publish canonical agent documents ([21fc752](https://github.com/m7kni/dmarc-reporties/commit/21fc752b3b466944803d9a53110bb7669f66b0c4))
+* record Loop 91 noon checkpoint ([6990a8c](https://github.com/m7kni/dmarc-reporties/commit/6990a8c7f5f70b7a483bcf719e7380c7df86c0a1))
+
+
+### Miscellaneous
+
+* record loop 90 closeout parks ([babed7d](https://github.com/m7kni/dmarc-reporties/commit/babed7d273e9016e1d88ea8a256054a589991816))
+* record loop 90 preflight parks ([dca32e2](https://github.com/m7kni/dmarc-reporties/commit/dca32e22ff5d2d927a7504d7ef081652d94ac8a5))
+* retain approved Cloudflare toolchain lockfile identifiers ([ab91ac2](https://github.com/m7kni/dmarc-reporties/commit/ab91ac24f73d2ca72a52ed76f2f6a2651ca50445))
+
 ## [0.34.5](https://github.com/m7kni/dmarc-reporties/compare/v0.34.4...v0.34.5) (2026-09-24)
 
 
