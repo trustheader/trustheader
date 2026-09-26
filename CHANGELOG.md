@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.34.8](https://github.com/m7kni/dmarc-reporties/compare/v0.34.7...v0.34.8) (2026-09-26)
+
+
+### Documentation
+
+* record loop92 docs Worker rename and shell removal ([117bd8c](https://github.com/m7kni/dmarc-reporties/commit/117bd8c00ed46d23e3cd42eef8090ce96eb62d19))
+* record loop92 staging rebuild, rig and toolchain evidence ([c39181d](https://github.com/m7kni/dmarc-reporties/commit/c39181dc77ae5fb51a9ec8c01269098c97b40d42))
+* record loop92 traps, amend MSS-0353 AC7, add MSS-0444 ([5fc9de4](https://github.com/m7kni/dmarc-reporties/commit/5fc9de4ee5a66264ad4026c792a0515201f37b92))
+
 ## [0.34.7](https://github.com/m7kni/dmarc-reporties/compare/v0.34.6...v0.34.7) (2026-09-26)
 
 
