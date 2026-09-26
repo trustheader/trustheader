@@ -36,8 +36,8 @@ function productionFixture() {
     }
     if (value === null || typeof value !== "object") return;
     for (const [key, nested] of Object.entries(value)) {
-      if (typeof nested === "string" && nested.startsWith("dmarc-reporties")) {
-        value[key] = `prd-trustheader${nested.slice("dmarc-reporties".length)}`;
+      if (typeof nested === "string" && nested.startsWith("sta-trustheader")) {
+        value[key] = `prd-trustheader${nested.slice("sta-trustheader".length)}`;
       } else {
         replacePrefix(nested);
       }
@@ -266,30 +266,29 @@ describe("production configuration preparation", () => {
       (resolved) =>
         (resolved.env.processor.analytics_engine_datasets.find(
           (dataset) => dataset.binding === "ANALYTICS",
-        ).dataset = "prd-trustheader-wrong"),
+        ).dataset = "dmarc-reporties"),
     ],
     [
       "app Analytics dataset",
       (resolved) =>
         (resolved.env.app.analytics_engine_datasets.find(
           (dataset) => dataset.binding === "ANALYTICS",
-        ).dataset = "prd-trustheader-wrong"),
+        ).dataset = "dmarc-reporties"),
     ],
     [
       "ingest telemetry label",
-      (resolved) =>
-        (resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME = "prd-trustheader-ingest-wrong"),
+      (resolved) => (resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME = "dmarc-reporties-ingest"),
     ],
     [
       "processor telemetry label",
       (resolved) =>
-        (resolved.env.processor.vars.TELEMETRY_SERVICE_NAME = "prd-trustheader-processor-wrong"),
+        (resolved.env.processor.vars.TELEMETRY_SERVICE_NAME = "dmarc-reporties-processor"),
     ],
-  ])("rejects a wrong %s through the frozen production map", (_label, mutate) => {
+  ])("rejects a wrong %s compatibility value", (_label, mutate) => {
     const fixture = productionFixture();
     mutate(fixture.resolved);
 
-    expect(() => prepareProductionConfigs(fixture)).toThrow("production resource prefix");
+    expect(() => prepareProductionConfigs(fixture)).toThrow("compatibility assignment");
   });
 
   it("fails on a new plain secret rather than inventing a credential source", () => {

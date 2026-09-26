@@ -389,8 +389,8 @@ describe("deployment configuration resolver", () => {
     const resolved = JSON.parse(readFileSync(output, "utf8"));
 
     expect(result.status).toBe(0);
-    expect(tracked.env.app.name).toBe("dmarc-reporties-app");
-    expect(tracked.env.public.name).toBe("dmarc-reporties-public");
+    expect(tracked.env.app.name).toBe("sta-trustheader-app");
+    expect(tracked.env.public.name).toBe("sta-trustheader-public");
     expect(namedResourceAndHostFields(resolved)).toEqual(namedResourceAndHostFields(tracked));
     expect(resolved.env.ingest.secrets_store_secrets[0].secret_name).toBe(
       "TELEMETRY_SUBJECT_KEY_SECRET",
