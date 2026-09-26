@@ -101,7 +101,7 @@ describe("scheduled export artifact persistence", () => {
     expect(archive.put.mock.calls).toHaveLength(0);
   });
 
-  it("removes an uploaded object when its metadata write fails", async () => {
+  it("never uploads an object when its pending row cannot commit", async () => {
     const archive = archiveBucket();
     const failedDatabase = database();
     failedDatabase.first = () => Promise.reject(new Error("metadata write unavailable"));
@@ -110,8 +110,33 @@ describe("scheduled export artifact persistence", () => {
     await expect(
       repository.put("tenant-a", descriptor(), textStream("{}"), claimToken),
     ).rejects.toThrow("metadata write unavailable");
-    expect(archive.delete.mock.calls).toHaveLength(1);
-    expect(archive.delete.mock.calls[0]?.[0]).toMatch(/^exports\/tenant-a\/schedule-1\//u);
+    expect(archive.put.mock.calls).toHaveLength(0);
+    expect(archive.delete.mock.calls).toHaveLength(0);
+  });
+
+  it("commits a pending key before upload and hides it from listing and download", async () => {
+    const calls: string[] = [];
+    const store = storingDatabase();
+    const originalFirst = store.first;
+    store.first = async (query) => {
+      calls.push(query.sql);
+      return originalFirst(query);
+    };
+    const archive = archiveBucket();
+    archive.put.mockImplementationOnce(async () => {
+      expect(calls[0]).toContain("'pending'");
+      throw new Error("process interrupted after pending commit");
+    });
+    const repository = createD1ScheduledExportRepository(store, archive);
+    await expect(
+      repository.put("tenant-a", descriptor(), textStream("{}"), claimToken),
+    ).rejects.toThrow("process interrupted");
+    expect(calls).toHaveLength(1);
+    await repository.get("tenant-a", "artifact-1");
+    if (repository.list === undefined) throw new Error("artifact list repository is not mounted");
+    await repository.list("tenant-a", "schedule-1");
+    expect(calls[1]).toContain("upload_state = 'complete'");
+    expect(store.all).toBeDefined();
   });
 
   it("uses bounded multipart upload when a generated artifact exceeds one R2 part", async () => {
@@ -226,18 +251,13 @@ function storingDatabase(): ExportPersistenceDatabase {
   return {
     ...database(),
     first(query) {
-      const [
-        tenantId,
-        artifactId,
-        scheduleId,
-        periodKey,
-        kind,
-        r2Key,
-        filename,
-        contentType,
-        byteLength,
-        createdAt,
-      ] = query.params;
+      if (query.sql.includes("SELECT tenant_id") && query.sql.includes("FROM export_artifact")) {
+        return Promise.resolve(null);
+      }
+      if (query.sql.includes("RETURNING r2_key")) {
+        return Promise.resolve({ r2_key: query.params[5] });
+      }
+      const [tenantId, artifactId, scheduleId, periodKey, kind, byteLength, r2Key] = query.params;
       return Promise.resolve({
         tenant_id: tenantId,
         artifact_id: artifactId,
@@ -245,10 +265,10 @@ function storingDatabase(): ExportPersistenceDatabase {
         period_key: periodKey,
         kind,
         r2_key: r2Key,
-        filename,
-        content_type: contentType,
+        filename: descriptor().filename,
+        content_type: descriptor().contentType,
         byte_length: byteLength,
-        created_at: createdAt,
+        created_at: descriptor().createdAt,
       });
     },
   };

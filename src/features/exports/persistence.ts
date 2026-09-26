@@ -630,64 +630,82 @@ export function createD1ScheduledExportRepository(
         httpMetadata: { contentType: descriptor.contentType },
         customMetadata,
       } satisfies R2PutOptions & R2MultipartOptions;
-      const object = await putGeneratedArtifact(archive, r2Key, body, uploadOptions);
-      const byteLength = object.size;
-      let row: Record<string, unknown> | null;
-      try {
-        row = await database.first({
-          sql: `
+      // Commit a pending reference before any R2 bytes are uploaded. A crash
+      // after the upload cannot leave a newly created object without a row.
+      const pending = await database.first({
+        sql: `
           INSERT INTO export_artifact (
             tenant_id, artifact_id, schedule_id, period_key, kind, r2_key,
-            filename, content_type, byte_length, created_at, claim_token
+            filename, content_type, byte_length, created_at, claim_token, upload_state
           )
-          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11
+          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, ?9, ?10, 'pending'
           WHERE EXISTS (
             SELECT 1 FROM export_run
             WHERE tenant_id = ?1 AND schedule_id = ?3 AND period_key = ?4
-              AND state = 'running' AND claim_token = ?11
+              AND state = 'running' AND claim_token = ?10
           )
           ON CONFLICT (tenant_id, schedule_id, period_key, kind) DO UPDATE SET
             artifact_id = excluded.artifact_id,
             r2_key = excluded.r2_key,
             filename = excluded.filename,
             content_type = excluded.content_type,
-            byte_length = excluded.byte_length,
+            byte_length = NULL,
             created_at = excluded.created_at,
-            claim_token = excluded.claim_token
+            claim_token = excluded.claim_token,
+            upload_state = 'pending'
           WHERE EXISTS (
             SELECT 1 FROM export_run
             WHERE tenant_id = ?1 AND schedule_id = ?3 AND period_key = ?4
-              AND state = 'running' AND claim_token = ?11
+              AND state = 'running' AND claim_token = ?10
           )
-          RETURNING tenant_id, artifact_id, schedule_id, period_key, kind,
-                    r2_key, filename, content_type, byte_length, created_at
+          RETURNING r2_key
         `,
-          params: [
-            tenant,
-            artifactId,
-            scheduleId,
-            period.key,
-            descriptor.kind,
-            r2Key,
-            descriptor.filename,
-            descriptor.contentType,
-            byteLength,
-            createdAt,
-            token,
-          ],
-        });
-        if (row === null) {
-          throw new Error("export artifact claim is no longer active");
-        }
-      } catch (error) {
-        try {
-          await archive.delete(r2Key);
-        } catch {
-          // Preserve the authoritative D1 failure. A stable key makes a later
-          // retry overwrite an object whose best-effort cleanup also failed.
-        }
-        throw error;
-      }
+        params: [
+          tenant,
+          artifactId,
+          scheduleId,
+          period.key,
+          descriptor.kind,
+          r2Key,
+          descriptor.filename,
+          descriptor.contentType,
+          createdAt,
+          token,
+        ],
+      });
+      if (pending === null) throw new Error("export artifact claim is no longer active");
+      // Replacing a prior key makes it unreachable. The bounded sweep reclaims
+      // it after the grace period, including when best-effort deletion failed.
+      const object = await putGeneratedArtifact(archive, r2Key, body, uploadOptions);
+      const row = await database.first({
+        sql: `
+            UPDATE export_artifact
+            SET byte_length = ?6, upload_state = 'complete'
+            WHERE tenant_id = ?1 AND artifact_id = ?2
+              AND schedule_id = ?3 AND period_key = ?4 AND kind = ?5
+              AND r2_key = ?7 AND claim_token = ?8 AND upload_state = 'pending'
+              AND EXISTS (
+                SELECT 1 FROM export_run
+                WHERE tenant_id = ?1 AND schedule_id = ?3 AND period_key = ?4
+                  AND state = 'running' AND claim_token = ?8
+              )
+            RETURNING tenant_id, artifact_id, schedule_id, period_key, kind,
+                      r2_key, filename, content_type, byte_length, created_at
+          `,
+        params: [
+          tenant,
+          artifactId,
+          scheduleId,
+          period.key,
+          descriptor.kind,
+          object.size,
+          r2Key,
+          token,
+        ],
+      });
+      // A D1 response may fail after commit. Keep R2 bytes while the pending
+      // or complete row can reference them; only the sweep may reclaim them.
+      if (row === null) throw new Error("export artifact claim is no longer active");
       return artifactFromRow(row, tenant);
     },
 
@@ -699,7 +717,7 @@ export function createD1ScheduledExportRepository(
           SELECT tenant_id, artifact_id, schedule_id, period_key, kind, r2_key,
                  filename, content_type, byte_length, created_at
           FROM export_artifact
-          WHERE tenant_id = ?1 AND artifact_id = ?2
+          WHERE tenant_id = ?1 AND artifact_id = ?2 AND upload_state = 'complete'
         `,
         params: [tenant, id],
       });
@@ -730,7 +748,7 @@ export function createD1ScheduledExportRepository(
               createdAt: validTimestamp(page.after.createdAt, "export artifact cursor createdAt"),
               artifactId: requiredIdentifier(page.after.artifactId, "export artifact cursor ID"),
             };
-      const predicates = ["tenant_id = ?1", "schedule_id = ?2"];
+      const predicates = ["tenant_id = ?1", "schedule_id = ?2", "upload_state = 'complete'"];
       const params: unknown[] = [tenant, schedule];
       if (period !== undefined) {
         params.push(period.key);

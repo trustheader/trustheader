@@ -40,6 +40,7 @@ import {
 } from "../enrichment/platform-refresh";
 import { matchPlatformPrefix } from "../enrichment/sending-platforms";
 import { createScheduledExportDelivery } from "../features/exports/delivery";
+import { sweepUnreachableExportPayloads } from "../features/exports/payload-sweep";
 import {
   createD1ExportPersistenceDatabase,
   createD1ScheduledExportRepository,
@@ -626,6 +627,31 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         return;
       }
       let firstFailure: unknown;
+      try {
+        const result = await sweepUnreachableExportPayloads({
+          archive: env.ARCHIVE,
+          database: env.DB,
+          cache: env.CACHE,
+          now: new Date(),
+        });
+        console.log(
+          JSON.stringify({
+            event: "export-payload-sweep-completed",
+            worker: "processor",
+            level: result.failed === 0 ? "info" : "error",
+            ...result,
+          }),
+        );
+      } catch {
+        // Export payload cleanup cannot prevent the rest of daily maintenance.
+        console.error(
+          JSON.stringify({
+            event: "export-payload-sweep-failed",
+            worker: "processor",
+            level: "error",
+          }),
+        );
+      }
       if (
         assessmentScheduleDue(
           (env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE,

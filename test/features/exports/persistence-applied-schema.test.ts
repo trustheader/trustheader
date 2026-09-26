@@ -8,6 +8,7 @@ import {
   createD1ScheduledExportRepository,
   type ExportPersistenceDatabase,
 } from "../../../src/features/exports/persistence";
+import { sweepUnreachableExportPayloads } from "../../../src/features/exports/payload-sweep";
 import { calculateDueExportPeriod, nextExportDueAt } from "../../../src/features/exports/cadence";
 import {
   MAX_SCHEDULED_EXPORT_CLAIMS,
@@ -29,6 +30,121 @@ const period = {
 } as const;
 
 describe("scheduled export persistence against the applied schema", () => {
+  it("protects an uploaded key after an interrupted write without exposing a pending artifact", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      const archive = memoryArchive();
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), {
+        ...archive,
+        async put(key, value, options) {
+          await archive.put(key, value, options);
+          throw new Error("interrupted after R2 write");
+        },
+      } as R2Bucket);
+      await repository.createSchedule("default", schedule("default"));
+      const claim = await repository.claimPeriod("default", "schedule-1", period.key, period.end);
+      if (claim.state !== "claimed") throw new Error("fixture claim was not acquired");
+      await expect(
+        repository.put(
+          "default",
+          artifactDescriptor("json"),
+          textStream("payload"),
+          claim.claimToken,
+        ),
+      ).rejects.toThrow("interrupted after R2 write");
+      const row = database
+        .prepare("SELECT artifact_id, r2_key, upload_state FROM export_artifact")
+        .get();
+      expect(row?.upload_state).toBe("pending");
+      expect(archive.has(String(row?.r2_key))).toBe(true);
+      if (repository.list === undefined) throw new Error("artifact list repository is not mounted");
+      expect(await repository.list("default", "schedule-1")).toEqual([]);
+      expect(await repository.get("default", String(row?.artifact_id))).toBeNull();
+      const sweep = await sweepSqliteKey(database, archive, String(row?.r2_key));
+      expect(sweep).toMatchObject({ listed: 1, referenced: 1, deleted: 0, failed: 0 });
+      expect(archive.has(String(row?.r2_key))).toBe(true);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("keeps a pending row belonging to another tenant when its key names this tenant", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      insertTenant(database, "tenant-b");
+      const archive = memoryArchive();
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive);
+      await repository.createSchedule("tenant-b", schedule("tenant-b"));
+      const claim = await repository.claimPeriod("tenant-b", "schedule-1", period.key, period.end);
+      if (claim.state !== "claimed") throw new Error("fixture claim was not acquired");
+      await repository.put(
+        "tenant-b",
+        { ...artifactDescriptor("json"), tenantId: "tenant-b" },
+        textStream("payload"),
+        claim.claimToken,
+      );
+      const oldRow = database
+        .prepare("SELECT r2_key FROM export_artifact WHERE tenant_id = 'tenant-b'")
+        .get();
+      if (typeof oldRow?.r2_key !== "string") throw new Error("fixture key was not stored");
+      const crossTenantKey = oldRow.r2_key.replace("exports/tenant-b/", "exports/tenant-a/");
+      await archive.put(crossTenantKey, new Uint8Array([1]));
+      database
+        .prepare(
+          "UPDATE export_artifact SET r2_key = ?, upload_state = 'pending' WHERE tenant_id = 'tenant-b'",
+        )
+        .run(crossTenantKey);
+      const sweep = await sweepSqliteKey(database, archive, crossTenantKey);
+      expect(sweep).toMatchObject({ listed: 1, referenced: 1, deleted: 0, failed: 0 });
+      expect(archive.has(crossTenantKey)).toBe(true);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("reclaims the old key after the artifact upsert replaces it", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      const archive = memoryArchive();
+      const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive);
+      await repository.createSchedule("default", schedule("default"));
+      const claim = await repository.claimPeriod("default", "schedule-1", period.key, period.end);
+      if (claim.state !== "claimed") throw new Error("fixture claim was not acquired");
+      await repository.put(
+        "default",
+        artifactDescriptor("json"),
+        textStream("old"),
+        claim.claimToken,
+      );
+      const oldRow = database.prepare("SELECT r2_key FROM export_artifact").get();
+      if (typeof oldRow?.r2_key !== "string") throw new Error("old key was not stored");
+      database
+        .prepare("UPDATE export_run SET claim_token = ? WHERE tenant_id = 'default'")
+        .run("replacement-claim");
+      const newArtifact = await repository.put(
+        "default",
+        artifactDescriptor("json"),
+        textStream("new"),
+        "replacement-claim",
+      );
+      const newRow = database.prepare("SELECT r2_key, upload_state FROM export_artifact").get();
+      expect(newRow?.r2_key).not.toBe(oldRow.r2_key);
+      expect(newRow?.upload_state).toBe("complete");
+      expect(archive.has(oldRow.r2_key)).toBe(true);
+      const sweep = await sweepSqliteKey(database, archive, oldRow.r2_key);
+      expect(sweep).toMatchObject({ listed: 1, referenced: 0, deleted: 1, failed: 0 });
+      expect(archive.has(oldRow.r2_key)).toBe(false);
+      const downloaded = await repository.get("default", newArtifact.artifactId);
+      if (downloaded === null) throw new Error("replacement artifact was not published");
+      await expect(new Response(downloaded.body).text()).resolves.toBe("new");
+    } finally {
+      database.close();
+    }
+  });
+
   it("deletes a completed schedule, its artifacts and run history", async () => {
     const database = new DatabaseSync(":memory:");
     try {
@@ -843,7 +959,7 @@ describe("scheduled export persistence against the applied schema", () => {
 
   it("fences a stale claimant from state and artifact mutation after takeover", async () => {
     const database = new DatabaseSync(":memory:");
-    const archive = memoryArchive();
+    const archive = memoryArchive({ failDelete: true });
     try {
       applyMigrations(database);
       const repository = createD1ScheduledExportRepository(sqliteDatabase(database), archive, {
@@ -856,6 +972,16 @@ describe("scheduled export persistence against the applied schema", () => {
         period.key,
         "2026-08-02T00:00:00.000Z",
       );
+      if (oldClaim.state !== "claimed") throw new Error("old claim fixture was not acquired");
+      await repository.put(
+        "default",
+        artifactDescriptor("technical"),
+        textStream("old"),
+        oldClaim.claimToken,
+      );
+      const previousRow = database.prepare("SELECT r2_key FROM export_artifact").get();
+      if (typeof previousRow?.r2_key !== "string") throw new Error("previous key was not stored");
+      const previousKey = previousRow.r2_key;
       const newClaim = await repository.claimPeriod(
         "default",
         "schedule-1",
@@ -890,6 +1016,12 @@ describe("scheduled export persistence against the applied schema", () => {
         textStream("current"),
         newClaim.claimToken,
       );
+      expect(archive.has(previousKey)).toBe(true);
+      expect(
+        database
+          .prepare("SELECT COUNT(*) AS count FROM export_artifact WHERE r2_key = ?")
+          .get(previousKey),
+      ).toEqual({ count: 0 });
       await repository.completePeriod(
         "default",
         "schedule-1",
@@ -1756,6 +1888,44 @@ function sqliteDatabase(database: DatabaseSync): ExportPersistenceDatabase {
       }
     },
   };
+}
+
+async function sweepSqliteKey(
+  database: DatabaseSync,
+  archive: ReturnType<typeof memoryArchive>,
+  key: string,
+) {
+  const listedArchive = {
+    ...archive,
+    list: () =>
+      Promise.resolve({
+        objects: [{ key, uploaded: new Date("2026-08-01T00:00:00.000Z") }],
+        delimitedPrefixes: [],
+        truncated: false,
+      }),
+  } as unknown as R2Bucket;
+  const d1 = {
+    prepare(sql: string) {
+      return {
+        bind(...params: SQLInputValue[]) {
+          return {
+            first: () => Promise.resolve(database.prepare(sql).get(...params) ?? null),
+          };
+        },
+      };
+    },
+  } as unknown as D1Database;
+  const cache = {
+    get: () => Promise.resolve(null),
+    put: () => Promise.resolve(),
+    delete: () => Promise.resolve(),
+  } as unknown as KVNamespace;
+  return sweepUnreachableExportPayloads({
+    archive: listedArchive,
+    database: d1,
+    cache,
+    now: new Date("2026-09-25T00:00:00.000Z"),
+  });
 }
 
 function memoryArchive(options: { readonly failDelete?: boolean } = {}): R2Bucket & {

@@ -71,33 +71,51 @@ function generatedStream(chunks: readonly string[]): ReadableStream<Uint8Array> 
 }
 
 function database(): ExportPersistenceDatabase {
+  let pending: Record<string, unknown> | null = null;
   return {
     all: () => Promise.resolve([]),
     first(query) {
-      const [
-        tenantId,
-        artifactId,
-        scheduleId,
-        periodKey,
-        kind,
-        r2Key,
-        filename,
-        contentType,
-        byteLength,
-        createdAt,
-      ] = query.params;
-      return Promise.resolve({
-        tenant_id: tenantId,
-        artifact_id: artifactId,
-        schedule_id: scheduleId,
-        period_key: periodKey,
-        kind,
-        r2_key: r2Key,
-        filename,
-        content_type: contentType,
-        byte_length: byteLength,
-        created_at: createdAt,
-      });
+      if (query.sql.includes("INSERT INTO export_artifact")) {
+        const [
+          tenantId,
+          artifactId,
+          scheduleId,
+          periodKey,
+          kind,
+          r2Key,
+          filename,
+          contentType,
+          createdAt,
+        ] = query.params;
+        pending = {
+          tenant_id: tenantId,
+          artifact_id: artifactId,
+          schedule_id: scheduleId,
+          period_key: periodKey,
+          kind,
+          r2_key: r2Key,
+          filename,
+          content_type: contentType,
+          byte_length: null,
+          created_at: createdAt,
+        };
+        return Promise.resolve({ r2_key: r2Key });
+      }
+      if (query.sql.includes("UPDATE export_artifact") && pending !== null) {
+        const [tenantId, artifactId, scheduleId, periodKey, kind, byteLength, r2Key] = query.params;
+        if (
+          pending.tenant_id !== tenantId ||
+          pending.artifact_id !== artifactId ||
+          pending.schedule_id !== scheduleId ||
+          pending.period_key !== periodKey ||
+          pending.kind !== kind ||
+          pending.r2_key !== r2Key
+        ) {
+          return Promise.resolve(null);
+        }
+        return Promise.resolve({ ...pending, byte_length: byteLength });
+      }
+      throw new Error("unexpected export artifact query");
     },
     batch: () => Promise.resolve([]),
   };
