@@ -160,6 +160,11 @@ jobs:
             version_id="$(<"$RUNNER_TEMP/$worker_env-version-id")"
             npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
           done
+      - name: Attach declared custom domains
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/ci/attach-custom-domains.mjs --config "$RUNNER_TEMP/wrangler.resolved.json" --deployment-environment "$DEPLOYMENT_ENVIRONMENT"
       - name: Apply cron triggers and verify all deployed trigger sets
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
