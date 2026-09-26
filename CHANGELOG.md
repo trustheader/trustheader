@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.34.7](https://github.com/m7kni/dmarc-reporties/compare/v0.34.6...v0.34.7) (2026-09-26)
+
+
+### Documentation
+
+* publish canonical agent documents ([efe7cba](https://github.com/m7kni/dmarc-reporties/commit/efe7cbac84bffe7dcdbaff8b0967bd4fdb4a4e19))
+* publish canonical agent documents ([5c7a57b](https://github.com/m7kni/dmarc-reporties/commit/5c7a57bcd2b17f02539d5c977e0401c635240a1f))
+* record loop91 noon and release evidence ([7c33765](https://github.com/m7kni/dmarc-reporties/commit/7c33765d6e2ec9a48dc7d2f312097bf0383055fc))
+
+
+### Miscellaneous
+
+* **deps:** update cloudflare toolchain with regenerated Worker types ([6cb4159](https://github.com/m7kni/dmarc-reporties/commit/6cb415989924d1cd2362cef5bab9b859e1c99484))
+* stop tracking machine-local codex/ artefacts ([979a003](https://github.com/m7kni/dmarc-reporties/commit/979a003466e1ab95258dff687119ceff923772e1))
+
 ## [0.34.6](https://github.com/m7kni/dmarc-reporties/compare/v0.34.5...v0.34.6) (2026-09-26)
 
 
