@@ -11,7 +11,7 @@ import {
   type InboundAdmissionPolicy,
   inboundAdmissionCorrespondentKey,
 } from "./admission";
-import { buildInboundCaptureRequest } from "./capture";
+import { buildInboundCaptureRequestDecision } from "./capture";
 import { classifyInboundCopy } from "./classify";
 import { type InboundDiscardMetricReason, recordInboundDiscardFailOpen } from "./discard-counter";
 import {
@@ -201,11 +201,12 @@ export async function handleInboundCopyAtEdge(input: {
     });
     return true;
   }
-  const capture = buildInboundCaptureRequest(
+  const captureDecision = buildInboundCaptureRequestDecision(
     captureMode,
     extracted.structure,
     classified.classification,
   );
+  const capture = captureDecision.request;
   if (captureMode !== null) {
     console.log(
       JSON.stringify({
@@ -214,8 +215,8 @@ export async function handleInboundCopyAtEdge(input: {
           capture === undefined
             ? captureOutcome === "header-name-cardinality-exceeded"
               ? captureOutcome
-              : "capture-request-rejected"
-            : "capture-present",
+              : captureDecision.outcome
+            : captureDecision.outcome,
         classification: classified.classification,
       }),
     );

@@ -7,14 +7,18 @@ import {
 
 describe("wave 48 inbound capture structural outcomes", () => {
   it("identifies the bounded structural-name guard instead of representing it as header absence", async () => {
-    const headers = [
-      "From: sender@source.invalid",
-      "To: recipient@tenant.invalid",
-      "Authentication-Results: receiver.invalid; spf=pass",
-      ...Array.from({ length: 94 }, () => "X-Shape: bounded"),
-      "",
-      "synthetic body",
-    ].join("\r\n");
+    const approvedNames = [
+      "Authentication-Results",
+      "Received-SPF",
+      "ARC-Authentication-Results",
+      "ARC-Seal",
+      "List-Id",
+    ];
+    const alternatingNames = Array.from({ length: 50 }, (_, index) => [
+      `${approvedNames[index % approvedNames.length]}: bounded`,
+      `X-Shape-${index}: bounded`,
+    ]).flat();
+    const headers = [...alternatingNames, "", "synthetic body"].join("\r\n");
 
     const extracted = await extractInboundHeaders(stream(headers), undefined, {
       captureStructure: true,

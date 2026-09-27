@@ -29,8 +29,8 @@ route. Leave `INBOUND_ANALYSIS_ENABLED=true`; do not issue, revoke, or reconfigu
    alone cannot authorize that hop; preflight a surviving mechanism such as DKIM before opening the
    window. A copy rejected before the Worker is loss evidence, not a direct-shape capture.
 4. Read back only `captured_at`, `expires_at`, wrapper, selected boundary, outer/embedded header
-   names, and approved-header order. Non-approved names are stored only as the fixed `other-header`
-   sentinel. Use count-only telemetry for cleanup. Never query, print, or
+   names, and approved-header order. A run of consecutive non-approved names is stored as one fixed
+   `other-header` sentinel. Use count-only telemetry for cleanup. Never query, print, or
    export any raw message, header value, subject, correspondent, address local part, body, or
    identifier.
 
@@ -44,9 +44,12 @@ fixture, source, test, tracker, documentation, commit text, or report.
 
 The fixture proves header survival and shape only. It does not prove verdict quality, correspondent
 mix, impersonation signals, authentication trust, or a provider's forwarding semantics.
-If either the structural-header or approved-header cardinality ceiling is exceeded, the Worker omits
-the capture instead of persisting a truncated sequence. Treat that outcome as non-assessable; it is
-not evidence that a header was absent.
+The 96-name structural ceiling counts the collapsed sequence, with one `other-header` sentinel for
+each run of consecutive non-approved names. If that ceiling, the 32-entry approved-header ceiling,
+or the 4 KiB structure-byte ceiling is exceeded, the Worker omits the capture rather than truncating
+it. The corresponding outcomes are `header-name-cardinality-exceeded`,
+`approved-header-cardinality-exceeded`, and `capture-structure-bytes-exceeded`. Treat each as
+non-assessable; it is not evidence that a header was absent.
 
 ## Expiry and prove cleanup
 

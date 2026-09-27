@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertInboundCaptureRequest,
   buildInboundCaptureRequest,
+  buildInboundCaptureRequestDecision,
   createD1InboundCaptureStore,
   MAX_CAPTURE_APPROVED_HEADERS,
+  MAX_CAPTURE_HEADER_NAMES,
   MAX_CAPTURE_WINDOW_MS,
 } from "../../../src/ingest/inbound/capture";
 
@@ -63,6 +65,24 @@ describe("inbound structure capture", () => {
     });
   });
 
+  it("continues to accept uncollapsed non-approved sequences within the stored name ceiling", () => {
+    const uncollapsed = {
+      ...structure,
+      outerHeaderNames: ["other-header", "other-header", "authentication-results"],
+    };
+
+    expect(
+      buildInboundCaptureRequestDecision(
+        { expiresAt: "2026-08-24T12:30:00.000Z" },
+        uncollapsed,
+        "dual-delivery",
+      ),
+    ).toMatchObject({
+      outcome: "capture-present",
+      request: { structure: { outerHeaderNames: uncollapsed.outerHeaderNames } },
+    });
+  });
+
   it("does not persist a partial approved-header order when its ceiling is exceeded", () => {
     const saturatedStructure = {
       outerHeaderNames: Array.from(
@@ -80,6 +100,29 @@ describe("inbound structure capture", () => {
         "dual-delivery",
       ),
     ).toBeUndefined();
+  });
+
+  it("reports the structure-byte omission independently while both name limits remain valid", () => {
+    const oversizedStructure = {
+      outerHeaderNames: Array.from(
+        { length: MAX_CAPTURE_HEADER_NAMES },
+        () => "arc-authentication-results",
+      ),
+      embeddedHeaderNames: Array.from({ length: MAX_CAPTURE_APPROVED_HEADERS }, (_, index) =>
+        index % 2 === 0 ? "arc-authentication-results" : "authentication-results",
+      ),
+      wrapper: "multipart-message-rfc822" as const,
+    };
+
+    expect(oversizedStructure.outerHeaderNames).toHaveLength(MAX_CAPTURE_HEADER_NAMES);
+    expect(oversizedStructure.embeddedHeaderNames).toHaveLength(MAX_CAPTURE_APPROVED_HEADERS);
+    expect(
+      buildInboundCaptureRequestDecision(
+        { expiresAt: "2026-08-24T12:30:00.000Z" },
+        oversizedStructure,
+        "journal-wrapper",
+      ),
+    ).toEqual({ outcome: "capture-structure-bytes-exceeded", request: undefined });
   });
 
   it("rejects invalid capture shape, boundary, approved names, and cardinality", () => {

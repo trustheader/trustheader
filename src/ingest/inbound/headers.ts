@@ -318,6 +318,7 @@ export async function extractInboundHeaders(
     const safeName = captureHeaderNames.has(name) ? name : INBOUND_CAPTURE_OTHER_HEADER;
     const target = state === "embedded" ? embeddedHeaderNames : outerHeaderNames;
     if (target === null) return;
+    if (safeName === INBOUND_CAPTURE_OTHER_HEADER && target.at(-1) === safeName) return;
     if (target.length >= MAX_CAPTURE_HEADER_NAMES) {
       captureStructureComplete = false;
       return;

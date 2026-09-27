@@ -30,29 +30,50 @@ export interface InboundCaptureMode {
   readonly expiresAt: string;
 }
 
+export type InboundCaptureRequestDecision =
+  | { readonly outcome: "capture-present"; readonly request: InboundCaptureRequest }
+  | {
+      readonly outcome:
+        | "capture-request-rejected"
+        | "approved-header-cardinality-exceeded"
+        | "capture-structure-bytes-exceeded";
+      readonly request: undefined;
+    };
+
 export function buildInboundCaptureRequest(
   mode: InboundCaptureMode | null,
   structure: InboundHeaderStructure | undefined,
   classification: InboundCopyClassification,
 ): InboundCaptureRequest | undefined {
+  return buildInboundCaptureRequestDecision(mode, structure, classification).request;
+}
+
+export function buildInboundCaptureRequestDecision(
+  mode: InboundCaptureMode | null,
+  structure: InboundHeaderStructure | undefined,
+  classification: InboundCopyClassification,
+): InboundCaptureRequestDecision {
   if (
     mode === null ||
     structure === undefined ||
     (classification !== "journal-wrapper" && classification !== "dual-delivery")
   ) {
-    return undefined;
+    return { outcome: "capture-request-rejected", request: undefined };
   }
   const selectedHeaderBoundary = classification === "journal-wrapper" ? "embedded" : "outer";
   const selectedHeaderNames =
     selectedHeaderBoundary === "embedded"
       ? structure.embeddedHeaderNames
       : structure.outerHeaderNames;
-  if (selectedHeaderNames === null) return undefined;
+  if (selectedHeaderNames === null)
+    return { outcome: "capture-request-rejected", request: undefined };
   const approvedHeaderOrder = selectedHeaderNames.filter(
     (name): name is InboundApprovedCaptureHeader =>
       approvedHeaders.has(name as InboundApprovedCaptureHeader),
   );
-  if (approvedHeaderOrder.length > MAX_CAPTURE_APPROVED_HEADERS) return undefined;
+  if (approvedHeaderOrder.length > MAX_CAPTURE_APPROVED_HEADERS) {
+    return { outcome: "approved-header-cardinality-exceeded", request: undefined };
+  }
   const capture: InboundCaptureRequest = {
     expiresAt: mode.expiresAt,
     structure: {
@@ -61,9 +82,11 @@ export function buildInboundCaptureRequest(
       approvedHeaderOrder,
     },
   };
-  if (captureStructureByteLength(capture.structure) > MAX_CAPTURE_STRUCTURE_BYTES) return undefined;
+  if (captureStructureByteLength(capture.structure) > MAX_CAPTURE_STRUCTURE_BYTES) {
+    return { outcome: "capture-structure-bytes-exceeded", request: undefined };
+  }
   assertInboundCaptureRequest(capture);
-  return capture;
+  return { outcome: "capture-present", request: capture };
 }
 
 export interface InboundCaptureDatabase {

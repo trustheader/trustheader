@@ -26,6 +26,206 @@ const fakeDailyBudget = {
 };
 
 describe("inbound edge integration", () => {
+  it("captures a journal wrapper after collapsing consecutive non-approved outer names", async () => {
+    const outerFlood = Array.from(
+      { length: 110 },
+      (_, index) => `X-Provider-${index}: bounded metadata`,
+    );
+    const raw = [
+      "Content-Type: multipart/mixed; boundary=journal",
+      "From: wrapper@relay.invalid",
+      "X-Outer-Start: bounded",
+      "Authentication-Results: receiver.invalid; spf=pass",
+      ...outerFlood,
+      "ARC-Seal: i=1; a=rsa-sha256; cv=none; d=relay.invalid; s=arc; b=synthetic",
+      "X-Outer-Between: bounded",
+      "ARC-Authentication-Results: i=1; receiver.invalid; dkim=pass header.d=source.invalid",
+      "To: recipient@tenant.invalid",
+      "",
+      "--journal",
+      "Content-Type: message/rfc822",
+      "",
+      "From: sender@source.invalid",
+      "To: recipient@tenant.invalid",
+      "Authentication-Results: receiver.invalid; dkim=pass",
+      "ARC-Authentication-Results: i=1; receiver.invalid; dkim=pass header.d=source.invalid",
+      "X-Embedded-Tail: bounded",
+      "",
+      "Synthetic body ignored",
+    ].join("\r\n");
+    const queued: InboundQueueMessage[] = [];
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    try {
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(raw).raw,
+          rawSize: new TextEncoder().encode(raw).byteLength,
+          setReject: vi.fn(),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"], true),
+          INGEST_QUEUE: { send: async (message: InboundQueueMessage) => void queued.push(message) },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+        receiptId: () => "receipt-collapsed-journal",
+      });
+
+      expect(queued).toHaveLength(1);
+      expect(queued[0]).toMatchObject({
+        classification: "journal-wrapper",
+        capture: {
+          structure: {
+            outerHeaderNames: [
+              "other-header",
+              "authentication-results",
+              "other-header",
+              "arc-seal",
+              "other-header",
+              "arc-authentication-results",
+              "other-header",
+            ],
+            embeddedHeaderNames: [
+              "other-header",
+              "authentication-results",
+              "arc-authentication-results",
+              "other-header",
+            ],
+            wrapper: "multipart-message-rfc822",
+            selectedHeaderBoundary: "embedded",
+            approvedHeaderOrder: ["authentication-results", "arc-authentication-results"],
+          },
+        },
+      });
+      const captureLog = logs.mock.calls
+        .map(([message]) => JSON.parse(String(message)) as Record<string, unknown>)
+        .find((entry) => entry.event === "inbound-capture-edge-outcome");
+      expect(captureLog).toEqual({
+        event: "inbound-capture-edge-outcome",
+        outcome: "capture-present",
+        classification: "journal-wrapper",
+      });
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
+  it("keeps alternating header names over the limit omitted with a bounded outcome", async () => {
+    const approvedNames = [
+      "Authentication-Results",
+      "Received-SPF",
+      "ARC-Authentication-Results",
+      "ARC-Seal",
+      "List-Id",
+    ];
+    const alternatingNames = Array.from({ length: 50 }, (_, index) => [
+      `${approvedNames[index % approvedNames.length]}: bounded`,
+      `X-Shape-${index}: bounded`,
+    ]).flat();
+    const raw = [
+      "From: sender@source.invalid",
+      "To: recipient@tenant.invalid",
+      ...alternatingNames,
+      "",
+      "Synthetic body ignored",
+    ].join("\r\n");
+    const queued: InboundQueueMessage[] = [];
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    try {
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(raw).raw,
+          rawSize: new TextEncoder().encode(raw).byteLength,
+          setReject: vi.fn(),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"], true),
+          INGEST_QUEUE: { send: async (message: InboundQueueMessage) => void queued.push(message) },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+        receiptId: () => "receipt-alternating-headers",
+      });
+
+      expect(queued).toHaveLength(1);
+      expect(queued[0]).not.toHaveProperty("capture");
+      const captureLog = logs.mock.calls
+        .map(([message]) => JSON.parse(String(message)) as Record<string, unknown>)
+        .find((entry) => entry.event === "inbound-capture-edge-outcome");
+      expect(captureLog).toEqual({
+        event: "inbound-capture-edge-outcome",
+        outcome: "header-name-cardinality-exceeded",
+        classification: "dual-delivery",
+      });
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
+  it("reports approved-header cardinality separately from the generic rejection", async () => {
+    const overLimitApproved = [
+      ...Array.from({ length: 11 }, () => "Authentication-Results: receiver.invalid; spf=pass"),
+      ...Array.from(
+        { length: 11 },
+        () => "ARC-Authentication-Results: i=1; receiver.invalid; dkim=pass",
+      ),
+      ...Array.from({ length: 11 }, () => "ARC-Seal: i=1; a=rsa-sha256; cv=pass; d=relay.invalid"),
+    ];
+    const raw = [
+      "From: sender@source.invalid",
+      "To: recipient@tenant.invalid",
+      ...overLimitApproved,
+      "",
+      "Synthetic body ignored",
+    ].join("\r\n");
+    const queued: InboundQueueMessage[] = [];
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    try {
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(raw).raw,
+          rawSize: new TextEncoder().encode(raw).byteLength,
+          setReject: vi.fn(),
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"], true),
+          INGEST_QUEUE: { send: async (message: InboundQueueMessage) => void queued.push(message) },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+        receiptId: () => "receipt-approved-header-limit",
+      });
+
+      expect(queued).toHaveLength(1);
+      expect(queued[0]).not.toHaveProperty("capture");
+      const captureLog = logs.mock.calls
+        .map(([message]) => JSON.parse(String(message)) as Record<string, unknown>)
+        .find((entry) => entry.event === "inbound-capture-edge-outcome");
+      expect(captureLog).toEqual({
+        event: "inbound-capture-edge-outcome",
+        outcome: "approved-header-cardinality-exceeded",
+        classification: "dual-delivery",
+      });
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
   it("records recovered extraction without changing the queued payload when metrics fail", async () => {
     const reserve = vi.fn(async () => {
       throw new Error("metric unavailable");

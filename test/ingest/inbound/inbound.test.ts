@@ -19,6 +19,7 @@ import {
   MAX_HEADER_VALUE_BYTES,
   MAX_LINE_BYTES,
   MAX_NON_MESSAGE_PART_BYTES,
+  takeInboundCaptureStructureOutcome,
 } from "../../../src/ingest/inbound/headers";
 import {
   type BoundedInboundHeaders,
@@ -333,7 +334,7 @@ describe("header-only extraction", () => {
     );
 
     expect(result.structure).toEqual({
-      outerHeaderNames: ["other-header", "other-header", "authentication-results", "list-id"],
+      outerHeaderNames: ["other-header", "authentication-results", "list-id"],
       embeddedHeaderNames: null,
       wrapper: "direct",
     });
@@ -344,12 +345,23 @@ describe("header-only extraction", () => {
     expect(serialized).not.toContain("invalid-header-name");
   });
 
-  it("makes a structurally truncated capture non-assessable without changing normal header limits", async () => {
-    const fields = Array.from({ length: MAX_CAPTURE_HEADER_NAMES + 8 }, (_, index) => {
-      return `X-Shape-${String(index)}: retained nowhere`;
-    }).join("\r\n");
+  it("keeps alternating approved and non-approved names over the structural limit non-assessable", async () => {
+    const approvedNames = [
+      "Authentication-Results",
+      "Received-SPF",
+      "ARC-Authentication-Results",
+      "ARC-Seal",
+      "List-Id",
+    ];
+    const alternatingNames = Array.from(
+      { length: MAX_CAPTURE_HEADER_NAMES / 2 + 2 },
+      (_, index) => [
+        `${approvedNames[index % approvedNames.length]}: bounded`,
+        `X-Shape-${String(index)}: bounded`,
+      ],
+    ).flat();
     const result = await extractInboundHeaders(
-      chunkedStream([`${fields}\r\n\r\n`]).stream,
+      chunkedStream([`${alternatingNames.join("\r\n")}\r\n\r\n`]).stream,
       undefined,
       {
         captureStructure: true,
@@ -357,7 +369,28 @@ describe("header-only extraction", () => {
     );
 
     expect(result.structure).toBeUndefined();
+    expect(result.outer.authenticationResults).toHaveLength(10);
+    expect(result.outer.arcAuthenticationResults).toHaveLength(10);
+    expect(takeInboundCaptureStructureOutcome(result)).toBe("header-name-cardinality-exceeded");
+  });
+
+  it("captures a long consecutive run of non-approved names as one sentinel", async () => {
+    const fields = Array.from({ length: MAX_CAPTURE_HEADER_NAMES + 8 }, (_, index) => {
+      return `X-Shape-${String(index)}: retained nowhere`;
+    }).join("\r\n");
+    const result = await extractInboundHeaders(
+      chunkedStream([`${fields}\r\n\r\n`]).stream,
+      undefined,
+      { captureStructure: true },
+    );
+
+    expect(result.structure).toEqual({
+      outerHeaderNames: ["other-header"],
+      embeddedHeaderNames: null,
+      wrapper: "direct",
+    });
     expect(result.outer).toEqual(emptyHeaders);
+    expect(takeInboundCaptureStructureOutcome(result)).toBe("available");
     expect(JSON.stringify(result)).not.toContain("retained nowhere");
   });
 
@@ -383,8 +416,8 @@ describe("header-only extraction", () => {
     expect(result.embedded?.senderDomain).toBe("tenant.invalid");
     expect(result.embedded?.authenticationResults).toEqual(["forged.invalid; dkim=pass"]);
     expect(result.structure).toEqual({
-      outerHeaderNames: ["other-header", "other-header"],
-      embeddedHeaderNames: ["other-header", "other-header", "authentication-results"],
+      outerHeaderNames: ["other-header"],
+      embeddedHeaderNames: ["other-header", "authentication-results"],
       wrapper: "multipart-message-rfc822",
     });
     expect(input.cancel).toHaveBeenCalledOnce();

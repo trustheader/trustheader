@@ -43,6 +43,15 @@ function syntheticMessage(): string {
   return `${lines.join("\r\n")}\r\n\r\nSynthetic body ignored`;
 }
 
+function collapseOtherHeaderRuns(names: readonly string[]): string[] {
+  const collapsed: string[] = [];
+  for (const name of names) {
+    if (name === "other-header" && collapsed.at(-1) === name) continue;
+    collapsed.push(name);
+  }
+  return collapsed;
+}
+
 function message(headers: InboundCopyMessage["headers"]): InboundCopyMessage {
   return {
     kind: INBOUND_COPY_KIND,
@@ -82,7 +91,8 @@ describe("production-captured Google dual-delivery shape", () => {
       { captureStructure: true },
     );
     expect(extracted.structure).toEqual({
-      outerHeaderNames: fixture.structure.outerHeaderNames,
+      // The fixture keeps the raw uncollapsed production shape; extraction now collapses each run.
+      outerHeaderNames: collapseOtherHeaderRuns(fixture.structure.outerHeaderNames),
       embeddedHeaderNames: null,
       wrapper: "direct",
     });
