@@ -343,11 +343,22 @@ function journalWrapper(): string {
 }
 
 function overlongDirectCopy(): string {
+  const approvedNames = [
+    "Authentication-Results",
+    "Received-SPF",
+    "ARC-Authentication-Results",
+    "ARC-Seal",
+    "List-Id",
+  ];
+  const alternatingHeaders = Array.from({ length: 50 }, (_, index) => [
+    `${approvedNames[index % approvedNames.length]}: bounded`,
+    `X-Shape-${String(index)}: bounded`,
+  ]).flat();
   return [
     "From: sender@source.invalid",
     "To: recipient@tenant.invalid",
     "Authentication-Results: receiver.invalid; spf=pass",
-    ...Array.from({ length: 94 }, () => "X-Shape: bounded"),
+    ...alternatingHeaders,
     "",
     "synthetic body",
   ].join("\r\n");
