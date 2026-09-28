@@ -37,6 +37,22 @@ export default function InboundSetupPage({ request = defaultFetch }) {
   const [providerPath, setProviderPath] = useState("microsoft-365");
   const [busy, setBusy] = useState(false);
   const [enableError, setEnableError] = useState(null);
+  const [quality, setQuality] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    void request("/api/v1/inbound/signals", { headers: { accept: "application/json" } })
+      .then((response) => response.json())
+      .then((body) => {
+        if (active && body?.status === "ok") setQuality(body.data?.quality ?? null);
+      })
+      .catch(() => {
+        if (active) setQuality(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [request, retryToken]);
 
   useEffect(() => {
     let active = true;
@@ -129,7 +145,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       ) : null}
       {state.status === "ready" && state.setup.enabled ? (
         <>
-          <SetupGuide setup={state.setup} />
+          <SetupGuide quality={quality} setup={state.setup} />
           <EnableForm
             additional
             busy={busy}
@@ -206,7 +222,7 @@ function EnableForm({ providerPath, onChange, onSubmit, busy, error, additional 
   );
 }
 
-export function SetupGuide({ setup }) {
+export function SetupGuide({ setup, quality }) {
   const [selectedChannelId, setSelectedChannelId] = useState(setup.channels[0]?.channelId ?? "");
   const channel =
     setup.channels.find((candidate) => candidate.channelId === selectedChannelId) ?? null;
@@ -244,6 +260,16 @@ export function SetupGuide({ setup }) {
         </p>
         <p className="mt-1 text-sm text-ink-soft">
           Keep this routing capability private. It is not sender authentication.
+        </p>
+        <p className="mt-1 text-sm text-ink-soft" data-route-quality={channel.channelId}>
+          Channel quality:{" "}
+          {quality?.channels?.find((item) => item.channelId === channel.channelId)?.status ??
+            "unavailable"}
+          .
+          {setup.receivingRoutes.find((route) => route.channelId === channel.channelId)
+            ?.receivingDomain
+            ? ` Receiving route: ${setup.receivingRoutes.find((route) => route.channelId === channel.channelId).receivingDomain}.`
+            : " No current receiving route."}
         </p>
       </section>
       <section

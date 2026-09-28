@@ -43,6 +43,59 @@ const assessability: InboundAssessabilityState = {
 };
 
 describe("inbound signals API", () => {
+  it("exposes frozen mixed-channel quality and event provenance without relabelling historical signals", async () => {
+    const channelA = "a".repeat(32);
+    const channelB = "b".repeat(32);
+    const response = await handle(
+      request("/api/v1/inbound/signals"),
+      dependencies({
+        listSignals: async () => [
+          signal,
+          { ...signal, id: "receipt-b", receivingChannelId: channelB, qualityState: "unavailable" },
+        ],
+        loadQuality: async () => ({
+          status: "partial",
+          channels: [
+            {
+              channelId: channelA,
+              status: "assessable",
+              assessedAt: signal.observedAt,
+              reason: null,
+              remediation: null,
+              exclusion: { fromScores: false, fromRates: false, visible: true },
+            },
+            {
+              channelId: channelB,
+              status: "unavailable",
+              assessedAt: null,
+              reason: "receiving-route-unavailable",
+              remediation: null,
+              exclusion: { fromScores: true, fromRates: true, visible: true },
+            },
+          ],
+          eligiblePass: 1,
+          eligibleFail: 1,
+          excludedCount: 3,
+          eligibleObservationRate: 0.5,
+          tenantScore: null,
+        }),
+      }),
+    );
+    expect(response?.status).toBe(200);
+    const body = (await response?.json()) as { data: { quality: unknown; signals: unknown } };
+    expect(body.data.quality).toMatchObject({
+      status: "partial",
+      eligiblePass: 1,
+      eligibleFail: 1,
+      excludedCount: 3,
+      eligibleObservationRate: 0.5,
+      tenantScore: null,
+    });
+    expect(body.data.signals).toMatchObject([
+      { receivingChannelId: null, qualityState: "unavailable" },
+      { receivingChannelId: channelB, qualityState: "unavailable" },
+    ]);
+  });
   it("returns extraction loss beside verdict-derived signals", async () => {
     const response = await handle(request("/api/v1/inbound/signals"), {
       ...dependencies({
@@ -200,7 +253,9 @@ describe("inbound signals API", () => {
       },
     };
     const repository = createD1InboundSignalsRepository(database as never);
-    await expect(repository.listSignals?.("tenant-a", 100)).resolves.toEqual([signal]);
+    await expect(repository.listSignals?.("tenant-a", 100)).resolves.toEqual([
+      { ...signal, receivingChannelId: null, qualityState: "unavailable" },
+    ]);
     await repository.saveSignal?.("tenant-a", signal);
     expect(
       statements.every(({ sql }) => /tenant_id\s*=\s*\?/iu.test(sql) || /tenant_id/iu.test(sql)),

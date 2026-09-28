@@ -244,13 +244,23 @@ function isInboundQuality(value) {
   return (
     value !== null &&
     typeof value === "object" &&
-    ["assessable", "not-assessable", "unavailable"].includes(value.status) &&
-    value.qualityState === value.status &&
-    value.exclusion !== null &&
-    typeof value.exclusion === "object" &&
-    typeof value.exclusion.fromScores === "boolean" &&
-    typeof value.exclusion.fromRates === "boolean" &&
-    value.exclusion.visible === true
+    ["assessable", "partial", "unavailable", "not-assessable"].includes(value.status) &&
+    (Array.isArray(value.channels) || value.qualityState === value.status) &&
+    (Array.isArray(value.channels)
+      ? value.channels.every(
+          (channel) =>
+            typeof channel.channelId === "string" &&
+            ["assessable", "not-assessable", "unavailable"].includes(channel.status),
+        ) &&
+        Number.isSafeInteger(value.eligiblePass) &&
+        Number.isSafeInteger(value.eligibleFail) &&
+        Number.isSafeInteger(value.excludedCount) &&
+        (value.tenantScore === null || typeof value.tenantScore === "number")
+      : value.exclusion !== null &&
+        typeof value.exclusion === "object" &&
+        typeof value.exclusion.fromScores === "boolean" &&
+        typeof value.exclusion.fromRates === "boolean" &&
+        value.exclusion.visible === true)
   );
 }
 

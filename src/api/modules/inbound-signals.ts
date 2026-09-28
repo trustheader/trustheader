@@ -4,6 +4,7 @@ import {
   readInboundExtractionLoss,
 } from "../../features/inbound/extraction-loss";
 import { INBOUND_EVIDENCE_COVERAGE, type InboundSignal } from "../../features/inbound/read-model";
+import { loadInboundQuality, type InboundQuality } from "../../features/inbound/read-model-quality";
 import {
   createD1InboundAssessabilityStore,
   type InboundAssessabilityState,
@@ -25,6 +26,7 @@ export interface InboundSignalsRepository {
   readonly list?: (tenantId: string, limit: number) => Promise<readonly InboundSignal[]>;
   readonly loadAssessability?: (tenantId: string) => Promise<InboundAssessabilityState | null>;
   readonly getAssessability?: (tenantId: string) => Promise<InboundAssessabilityState | null>;
+  readonly loadQuality?: (tenantId: string) => Promise<InboundQuality>;
   /** Optional writer used by the processor wiring; this route never writes. */
   readonly saveSignal?: (
     tenantId: string,
@@ -60,15 +62,22 @@ export async function handle(
   const repository = context.inboundSignals;
   const listSignals = repository?.listSignals ?? repository?.list;
   const loadAssessability = repository?.loadAssessability ?? repository?.getAssessability;
-  if (repository === undefined || listSignals === undefined || loadAssessability === undefined) {
+  if (
+    repository === undefined ||
+    listSignals === undefined ||
+    (repository.loadQuality === undefined && loadAssessability === undefined)
+  ) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
 
   try {
     const signals = await listSignals(context.tenantId, MAX_SIGNAL_ROWS);
-    const state = await loadAssessability(context.tenantId);
+    const quality =
+      repository.loadQuality !== undefined
+        ? await repository.loadQuality(context.tenantId)
+        : inboundQualityResponse((await loadAssessability?.(context.tenantId)) ?? null);
     return apiSuccess({
-      quality: inboundQualityResponse(state),
+      quality,
       signals: signals.slice(0, MAX_SIGNAL_ROWS).map(signalResponse),
       coverage: INBOUND_EVIDENCE_COVERAGE,
       extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
@@ -89,7 +98,7 @@ export function createD1InboundSignalsRepository(
         database,
         tenantId,
         `SELECT tenant_id, signal_id, kind, subject_correspondent_domain,
-                evidence_json, observed_at
+                evidence_json, observed_at, receiving_channel_id, quality_status
            FROM inbound_signal
           WHERE tenant_id = ?
           ORDER BY observed_at DESC, signal_id DESC
@@ -100,6 +109,9 @@ export function createD1InboundSignalsRepository(
     },
     async loadAssessability(tenantId) {
       return assessability.load(tenantId);
+    },
+    async loadQuality(tenantId) {
+      return loadInboundQuality(database, tenantId);
     },
     async saveSignal(tenantId, signal, dedupeKey = signal.id) {
       const normalized = signalFromRow(
@@ -167,6 +179,11 @@ function signalResponse(signal: InboundSignal): InboundSignal {
     subjectCorrespondentDomain: requiredDomain(signal.subjectCorrespondentDomain),
     evidence: boundedEvidence(signal.evidence),
     observedAt: requiredTimestamp(signal.observedAt),
+    receivingChannelId: channelId(signal.receivingChannelId),
+    qualityState:
+      channelId(signal.receivingChannelId) === null
+        ? "unavailable"
+        : qualityState(signal.qualityState),
   });
 }
 
@@ -194,7 +211,23 @@ function signalFromRow(row: unknown, tenantId: string): InboundSignal {
     subjectCorrespondentDomain: requiredDomain(record.subject_correspondent_domain),
     evidence,
     observedAt: requiredTimestamp(record.observed_at),
+    receivingChannelId: channelId(record.receiving_channel_id),
+    qualityState:
+      channelId(record.receiving_channel_id) === null
+        ? "unavailable"
+        : qualityState(record.quality_status),
   });
+}
+
+function channelId(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string" || !/^[0-9a-f]{32}$/u.test(value))
+    throw new Error("inbound signal channel invalid");
+  return value;
+}
+
+function qualityState(value: unknown): "assessable" | "not-assessable" | "unavailable" {
+  return value === "assessable" || value === "not-assessable" ? value : "unavailable";
 }
 
 function parseEvidence(value: unknown): Readonly<Record<string, unknown>> {

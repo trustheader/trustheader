@@ -34,8 +34,13 @@ export function InboundCoverageDisclosure() {
 }
 
 export function InboundVerdictQualityBanner({ quality }) {
-  const status = validQualityStatus(quality?.qualityState) ? quality.qualityState : "unavailable";
-  const excluded = quality?.exclusion?.fromScores === true || status !== "assessable";
+  const status =
+    quality?.status === "partial"
+      ? "partial"
+      : validQualityStatus(quality?.status)
+        ? quality.status
+        : "unavailable";
+  const excluded = status !== "assessable";
   const remediation = typeof quality?.remediation === "string" ? quality.remediation : null;
   return (
     <section
@@ -46,11 +51,38 @@ export function InboundVerdictQualityBanner({ quality }) {
       <h2 className="text-sm font-semibold text-ink">Verdict quality</h2>
       <p className="mt-1 text-sm text-ink-soft">
         {status === "assessable"
-          ? "This receiving path is assessable. Only pass and fail verdicts are eligible for inbound scores and rates."
-          : status === "not-assessable"
-            ? "This receiving path is not assessable. Its observed verdict counts are excluded from scores and rates."
-            : "Inbound evidence quality is unavailable. Its observed verdict counts are excluded from scores and rates."}
+          ? "All enabled receiving channels are assessable. Only eligible pass and fail observations enter the inbound rate."
+          : status === "partial"
+            ? "Partial channel coverage: the tenant score is unavailable. The eligible-observation rate below is not a whole-tenant pass rate."
+            : "Inbound evidence quality is unavailable. Its observed verdict counts are excluded from scores and rates. No skipped or unavailable observation counts as a pass."}
       </p>
+      {typeof quality?.excludedCount === "number" ? (
+        <p className="mt-1 text-sm text-ink-soft">
+          {quality.eligiblePass} eligible pass, {quality.eligibleFail} eligible fail;{" "}
+          {quality.excludedCount} excluded observations. Eligible-observation rate:{" "}
+          {quality.eligibleObservationRate === null
+            ? "unavailable"
+            : `${Math.round(quality.eligibleObservationRate * 100)}%`}
+          . Tenant score:{" "}
+          {quality.tenantScore === null
+            ? "unavailable"
+            : `${Math.round(quality.tenantScore * 100)}%`}
+          .
+        </p>
+      ) : null}
+      {Array.isArray(quality?.channels) ? (
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-soft">
+          {quality.channels.map((channel) => (
+            <li key={channel.channelId} data-channel-quality={channel.channelId}>
+              Channel <code>{channel.channelId}</code>: {channel.status};{" "}
+              {channel.exclusion?.fromScores
+                ? "excluded from scores and rates"
+                : "eligible observations only"}
+              .{channel.reason ? ` ${channel.reason}.` : ""} {channel.remediation ?? ""}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {remediation === null ? null : <p className="mt-1 text-sm text-ink-soft">{remediation}</p>}
     </section>
   );

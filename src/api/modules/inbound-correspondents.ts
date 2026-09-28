@@ -19,7 +19,7 @@ const collectionPath = "/api/v1/inbound/correspondents";
 interface InboundCorrespondentQualityDependencies {
   readonly inboundSignals?: Pick<
     InboundSignalsRepository,
-    "loadAssessability" | "getAssessability"
+    "loadAssessability" | "getAssessability" | "loadQuality"
   >;
 }
 
@@ -78,9 +78,11 @@ async function loadInboundQuality(
 ) {
   const repository = context.inboundSignals;
   const load = repository?.loadAssessability ?? repository?.getAssessability;
-  if (load === undefined) return inboundQualityResponse(null);
+  if (repository?.loadQuality === undefined && load === undefined)
+    return inboundQualityResponse(null);
   try {
-    return inboundQualityResponse(await load(tenantId));
+    if (repository?.loadQuality !== undefined) return await repository.loadQuality(tenantId);
+    return inboundQualityResponse((await load?.(tenantId)) ?? null);
   } catch {
     return inboundQualityResponse(null);
   }

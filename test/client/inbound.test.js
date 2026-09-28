@@ -169,6 +169,50 @@ describe("inbound read surfaces", () => {
     },
   );
 
+  it("labels partial coverage, excluded observations and event-time channel identity", () => {
+    const qualityView = {
+      status: "partial",
+      eligiblePass: 1,
+      eligibleFail: 1,
+      excludedCount: 6,
+      eligibleObservationRate: 0.5,
+      tenantScore: null,
+      channels: [
+        { channelId: "a".repeat(32), status: "assessable", exclusion: { fromScores: false } },
+        { channelId: "b".repeat(32), status: "unavailable", exclusion: { fromScores: true } },
+      ],
+    };
+    const banner = renderToStaticMarkup(
+      createElement(InboundVerdictQualityBanner, { quality: qualityView }),
+    );
+    expect(banner).toContain('data-inbound-verdict-quality="partial"');
+    expect(banner).toContain("not a whole-tenant pass rate");
+    expect(banner).toContain("6 excluded observations");
+    expect(banner).toContain("Tenant score: unavailable");
+    const signals = renderToStaticMarkup(
+      createElement(SignalList, {
+        signals: [
+          {
+            id: "legacy",
+            kind: "self-spoof",
+            subjectCorrespondentDomain: "sender.invalid",
+            receivingChannelId: null,
+            qualityState: "unavailable",
+          },
+          {
+            id: "current",
+            kind: "self-spoof",
+            subjectCorrespondentDomain: "sender.invalid",
+            receivingChannelId: "b".repeat(32),
+            qualityState: "not-assessable",
+          },
+        ],
+      }),
+    );
+    expect(signals).toContain("Receiving channel: unattributed");
+    expect(signals).toContain("Event-time quality: not-assessable");
+  });
+
   it("renders a tenant quality banner wherever a verdict count is shown", () => {
     const markup = renderToStaticMarkup(
       createElement(InboundVerdictQualityBanner, { quality: quality("not-assessable") }),

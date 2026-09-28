@@ -61,4 +61,7 @@ export interface InboundSignal {
   readonly subjectCorrespondentDomain: string;
   readonly evidence: Readonly<Record<string, unknown>>;
   readonly observedAt: string;
+  /** Missing on pre-migration producer objects; the API always emits null instead. */
+  readonly receivingChannelId?: string | null;
+  readonly qualityState?: "assessable" | "not-assessable" | "unavailable";
 }

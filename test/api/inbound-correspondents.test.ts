@@ -10,6 +10,35 @@ const accessEnvironment = {
 };
 
 describe("inbound correspondents API module", () => {
+  it("keeps correspondent volume global while returning partial tenant score", async () => {
+    const response = await handle(
+      request("/api/v1/inbound/correspondents"),
+      dependencies({
+        sourceSurfaces: { all: async () => rows() } as never,
+        inboundSignals: {
+          loadQuality: async () => ({
+            status: "partial",
+            channels: [],
+            eligiblePass: 1,
+            eligibleFail: 1,
+            excludedCount: 3,
+            eligibleObservationRate: 0.5,
+            tenantScore: null,
+          }),
+        },
+      } as never),
+    );
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      data: {
+        quality: { status: "partial", tenantScore: null, eligiblePass: 1, excludedCount: 3 },
+        correspondents: [
+          { domain: "second.invalid", volume: 1 },
+          { domain: "first.invalid", volume: 1 },
+        ],
+      },
+    });
+  });
   it("discloses recorded extraction loss without inventing a rejection share", async () => {
     const response = await handle(
       request("/api/v1/inbound/correspondents"),

@@ -169,6 +169,9 @@ export function SignalList({ signals }) {
                   : "Observation time unavailable."}
               </td>
               <td className="px-6 py-3">
+                {" "}
+                Receiving channel: {signal.receivingChannelId ?? "unattributed"}. Event-time
+                quality: {signal.qualityState ?? "unavailable"}.
                 {signal.kind === "not-assessable"
                   ? "This evidence is excluded from inbound scores and rates."
                   : signal.kind === "newly-registered"
