@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.34.9](https://github.com/m7kni/dmarc-reporties/compare/v0.34.8...v0.34.9) (2026-09-28)
+
+
+### Bug Fixes
+
+* **inbound:** collapse non-approved header runs in capture structure ([4ed33e2](https://github.com/m7kni/dmarc-reporties/commit/4ed33e2fe7d2ccb325c773625b4d19c99722d84a))
+
+
+### Documentation
+
+* amend MSS-0188 relay AC to the route-accurate clause, drop MSS-0314 from loop94 ([0496e1c](https://github.com/m7kni/dmarc-reporties/commit/0496e1c7cddb2d6e3e40eb7f027a29505858d057))
+* keep API route guidance clear of identifier false positive ([2f5e857](https://github.com/m7kni/dmarc-reporties/commit/2f5e857f1e45db4b7a0c51b29f9c2122b8e2d2cf))
+* **loop:** record the production D1 name and wrangler refresh traps ([5fb050c](https://github.com/m7kni/dmarc-reporties/commit/5fb050c147fff7a8427f0961dec11bfd4672ebc5))
+* publish canonical agent documents ([aabc32b](https://github.com/m7kni/dmarc-reporties/commit/aabc32b414ebc755a7c671169034a72240f30e6e))
+* publish canonical agent documents ([74a3eb4](https://github.com/m7kni/dmarc-reporties/commit/74a3eb461a7ff6d8281eecee7d8f21aa04f49b89))
+* publish canonical agent documents ([02a59a9](https://github.com/m7kni/dmarc-reporties/commit/02a59a9f361beddf5200234b072756a4f671b60e))
+* publish canonical agent documents ([ecf29f9](https://github.com/m7kni/dmarc-reporties/commit/ecf29f9ab1f3cddc4eeddef96c3c9dbd777b8d69))
+* publish canonical agent documents ([9bdf5cc](https://github.com/m7kni/dmarc-reporties/commit/9bdf5cc7261e26de51dfbc66bc60959e8ddcc441))
+* publish canonical agent documents ([6e95cea](https://github.com/m7kni/dmarc-reporties/commit/6e95cea4ee66a914cf877f0d558eab2b7dcf2423))
+* publish canonical agent documents ([33b9582](https://github.com/m7kni/dmarc-reporties/commit/33b958270a61744719a0d13c460d78ed673863a3))
+* publish canonical agent documents ([53e1705](https://github.com/m7kni/dmarc-reporties/commit/53e1705e6de859f48b677fe7351055c7e805cac9))
+* publish canonical agent documents ([ea623a9](https://github.com/m7kni/dmarc-reporties/commit/ea623a9020e703dadd37cbd390455baf7c604269))
+* record loop100 browser, API-route and worktree traps in LOOP.md ([7d00e5d](https://github.com/m7kni/dmarc-reporties/commit/7d00e5d7c8f4b03ea8a9545e3454168c6ad916bb))
+* record loop93 traps and loop94 owner decisions ([185ff71](https://github.com/m7kni/dmarc-reporties/commit/185ff71d365e1c9d93db815396649df1e39f15a1))
+* record loop93 website and domain attach acceptance ([2854151](https://github.com/m7kni/dmarc-reporties/commit/2854151f626ef5abb8d28cacc34296a39c0fca53))
+* record loop99 capture, gate and browser traps in LOOP.md ([6c1b946](https://github.com/m7kni/dmarc-reporties/commit/6c1b9469b3e8230313221f250d1528ca745e83aa))
+* record loop99 Google header survival evidence ([efe0792](https://github.com/m7kni/dmarc-reporties/commit/efe0792abc2c169beec8647bdb982961136ab7af))
+* retain loop93 rig security review park ([45e291f](https://github.com/m7kni/dmarc-reporties/commit/45e291fd8776af45089d237ea0f9f315bea1517e))
+
+
+### Miscellaneous
+
+* gitignore .pi/ for loop-pi runs [skip ci] ([d9a51e5](https://github.com/m7kni/dmarc-reporties/commit/d9a51e5737b71d8e2c785e3842c914964daa8d42))
+
 ## [0.34.8](https://github.com/m7kni/dmarc-reporties/compare/v0.34.7...v0.34.8) (2026-09-26)
 
 
