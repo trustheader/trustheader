@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.35.0](https://github.com/m7kni/dmarc-reporties/compare/v0.34.9...v0.35.0) (2026-09-28)
+
+
+### Features
+
+* **inbound:** per-channel assessability API, score and console (MSS-0445) ([9ec1893](https://github.com/m7kni/dmarc-reporties/commit/9ec1893114226dae2fcf2c2f1a41ffd2e10a578a))
+* **inbound:** per-channel assessability storage and processor writes (MSS-0445) ([ce5aa9b](https://github.com/m7kni/dmarc-reporties/commit/ce5aa9bd069c0003c866742565ea7e87a0c0adc5))
+
+
+### Bug Fixes
+
+* **inbound:** clear stale route quality on failed reads (MSS-0445) ([9348927](https://github.com/m7kni/dmarc-reporties/commit/93489277c786b6adcac65013161c2eab21dd6efe))
+* **inbound:** fail closed on correspondent quality fallback (MSS-0445) ([32223a1](https://github.com/m7kni/dmarc-reporties/commit/32223a1985922e24749b139b5e6a87d5fc7e5787))
+* **inbound:** fail closed on correspondent quality fallback (MSS-0445) ([64280ea](https://github.com/m7kni/dmarc-reporties/commit/64280ea17be4201e58c9bf6d73c4c00a7927db9b))
+* **inbound:** make singleton quality replay deterministic (MSS-0445) ([695a3a0](https://github.com/m7kni/dmarc-reporties/commit/695a3a0ec1f64d30d1b56f3afd9467d3384ee09e))
+* **inbound:** return complete quality shape for legacy signal repositories (MSS-0445) ([304f7b1](https://github.com/m7kni/dmarc-reporties/commit/304f7b15df881f179fff0172c1ee84faee487fa7))
+* **inbound:** validate partial-channel eligibility conservatively (MSS-0445) ([637a929](https://github.com/m7kni/dmarc-reporties/commit/637a929967009331d2f8c56f09621242b0b89d89))
+
 ## [0.34.9](https://github.com/m7kni/dmarc-reporties/compare/v0.34.8...v0.34.9) (2026-09-28)
 
 
