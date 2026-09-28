@@ -51,3 +51,6 @@ tmp/
 # Operator-supplied reports, dropped locally for import. Real reporter
 # addresses and monitored domains live here; this repository goes public.
 report-inbox/
+
+# loop-pi (pi-subagents writes .pi/subagents/)
+.pi/
