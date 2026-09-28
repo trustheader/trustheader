@@ -82,7 +82,7 @@ function insert(
   channel: string | null,
   quality: string | null,
   result: string,
-  dimensions = "{}",
+  dimensions = JSON.stringify({ arcAuthenticationResults: [], arcSeals: [], listIdDomains: [] }),
 ) {
   db.prepare(`INSERT INTO inbound_evidence (tenant_id,evidence_id,correspondent_sender_domain,received_at,classification,dimensions_json,verdicts_json,verdict_provenance,receiving_channel_id,quality_status)
     VALUES (?,?,'sender.example.invalid',?,'dual-delivery',?,?,'unverified-channel',?,?)`).run(
@@ -105,6 +105,7 @@ describe("per-channel inbound read model", () => {
       insert(db, "tenant-a", "legacy", null, null, "pass");
       insert(db, "tenant-a", "legacy-channel", A, null, "pass");
       insert(db, "tenant-a", "bad-dimensions", A, "assessable", "pass", "[]");
+      insert(db, "tenant-a", "missing-dimensions", A, "assessable", "pass", "{}");
       insert(db, "tenant-a", "none", A, "assessable", "none");
       insert(
         db,
@@ -130,7 +131,7 @@ describe("per-channel inbound read model", () => {
         status: "partial",
         eligiblePass: 1,
         eligibleFail: 1,
-        excludedCount: 8,
+        excludedCount: 9,
         eligibleObservationRate: 0.5,
         tenantScore: null,
       });
@@ -147,7 +148,7 @@ describe("per-channel inbound read model", () => {
         status: "unavailable",
         eligiblePass: 0,
         eligibleFail: 0,
-        excludedCount: 10,
+        excludedCount: 11,
         eligibleObservationRate: null,
         tenantScore: null,
       });

@@ -252,6 +252,14 @@ function isInboundQuality(value) {
             typeof channel.channelId === "string" &&
             ["assessable", "not-assessable", "unavailable"].includes(channel.status),
         ) &&
+        (value.status === "assessable"
+          ? value.channels.length > 0 &&
+            value.channels.every((channel) => channel.status === "assessable")
+          : value.status === "partial"
+            ? value.channels.some((channel) => channel.status === "assessable") &&
+              value.channels.some((channel) => channel.status !== "assessable")
+            : value.status === "unavailable" &&
+              value.channels.every((channel) => channel.status !== "assessable")) &&
         Number.isSafeInteger(value.eligiblePass) &&
         Number.isSafeInteger(value.eligibleFail) &&
         Number.isSafeInteger(value.excludedCount) &&

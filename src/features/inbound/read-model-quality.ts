@@ -98,7 +98,7 @@ export async function loadInboundQuality(
       !dimensionsValid ||
       ["arcAuthenticationResults", "arcSeals", "listIdDomains"].some((key) => {
         const value = (dimensions as Record<string, unknown>)[key];
-        return value !== undefined && (!Array.isArray(value) || value.length > 0);
+        return !Array.isArray(value) || value.length > 0;
       });
     const outcome = dmarcOutcome(row.verdicts_json);
     if (

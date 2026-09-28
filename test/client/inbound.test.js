@@ -90,6 +90,22 @@ describe("inbound read surfaces", () => {
     };
 
     expect(inboundCorrespondentsResponse(response)).toEqual(response.data);
+    const frozen = {
+      ...response,
+      data: {
+        ...response.data,
+        quality: {
+          status: "assessable",
+          channels: [],
+          eligiblePass: 0,
+          eligibleFail: 0,
+          excludedCount: 0,
+          eligibleObservationRate: null,
+          tenantScore: null,
+        },
+      },
+    };
+    expect(inboundCorrespondentsResponse(frozen)).toBeNull();
     expect(
       inboundCorrespondentsResponse({
         ...response,
