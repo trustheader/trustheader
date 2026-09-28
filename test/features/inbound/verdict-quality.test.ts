@@ -481,6 +481,63 @@ describe("inbound verdict quality", () => {
     sqlite.close();
   });
 
+  it("converges the compatibility singleton for reversed equal-time replays", async () => {
+    const assessedAt = "2026-08-26T01:00:00.000Z";
+    const channelId = "a".repeat(32);
+    const assessable = assessInboundEvidence({ mxObservation: directMx, headers: directHeaders });
+    const unavailable = assessInboundEvidence({ mxObservation: null, headers: directHeaders });
+    const sameStatusReasons = [
+      assessInboundEvidence({ mxObservation: directMx, headers: {} }),
+      assessInboundEvidence({ mxObservation: directMx, headers: {}, wrapperOnly: true }),
+    ];
+    expect(assessable.status).toBe("assessable");
+    expect(unavailable.status).toBe("unavailable");
+    expect(sameStatusReasons.map(({ status, reason }) => [status, reason])).toEqual([
+      ["not-assessable", "missing-expected-headers"],
+      ["not-assessable", "wrapper-only-evidence"],
+    ]);
+
+    for (const pair of [
+      [assessable, unavailable],
+      [unavailable, assessable],
+      sameStatusReasons,
+      [...sameStatusReasons].reverse(),
+    ]) {
+      const sqlite = new DatabaseSync(":memory:");
+      sqlite.exec(`
+        CREATE TABLE tenant (tenant_id TEXT PRIMARY KEY);
+        CREATE TABLE inbound_assessability (
+          tenant_id TEXT PRIMARY KEY, status TEXT NOT NULL, assessed_at TEXT NOT NULL, reason TEXT,
+          receiving_channel_id TEXT
+        );
+        CREATE TABLE inbound_channel_assessability (
+          tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, status TEXT NOT NULL,
+          assessed_at TEXT NOT NULL, reason TEXT, PRIMARY KEY (tenant_id, channel_id)
+        );
+        INSERT INTO tenant (tenant_id) VALUES ('tenant-a');
+      `);
+      const store = createD1InboundAssessabilityStore(sqliteTenantDatabase(sqlite));
+      for (const assessment of pair)
+        await store.save("tenant-a", assessment, assessedAt, channelId);
+      const singleton = sqlite
+        .prepare("SELECT status, assessed_at, reason FROM inbound_assessability")
+        .get();
+      const keyed = sqlite
+        .prepare("SELECT status, assessed_at, reason FROM inbound_channel_assessability")
+        .get();
+      expect(singleton).toEqual(keyed);
+      expect(singleton).toMatchObject({
+        status: pair[0]?.status === "not-assessable" ? "not-assessable" : "unavailable",
+        assessed_at: assessedAt,
+        reason:
+          pair[0]?.status === "not-assessable"
+            ? "wrapper-only-evidence"
+            : "mx-observation-unavailable",
+      });
+      sqlite.close();
+    }
+  });
+
   it("makes a stale tenant-wide assessment unavailable as soon as a second route is enabled", async () => {
     const sqlite = new DatabaseSync(":memory:");
     sqlite.exec(`

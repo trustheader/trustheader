@@ -686,7 +686,12 @@ export function createD1InboundAssessabilityStore(
            assessed_at = excluded.assessed_at,
            reason = excluded.reason,
            receiving_channel_id = excluded.receiving_channel_id
-         WHERE julianday(excluded.assessed_at) >= julianday(inbound_assessability.assessed_at)`,
+         WHERE julianday(excluded.assessed_at) > julianday(inbound_assessability.assessed_at)
+            OR (julianday(excluded.assessed_at) = julianday(inbound_assessability.assessed_at)
+                AND (CASE excluded.status WHEN 'unavailable' THEN 3 WHEN 'not-assessable' THEN 2 ELSE 1 END >
+                     CASE inbound_assessability.status WHEN 'unavailable' THEN 3 WHEN 'not-assessable' THEN 2 ELSE 1 END
+                     OR (excluded.status = inbound_assessability.status
+                         AND COALESCE(excluded.reason, '') > COALESCE(inbound_assessability.reason, ''))))`,
         [assessment.status, assessedAt, reason, receivingChannelId],
       ).run();
     },
