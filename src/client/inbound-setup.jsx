@@ -41,10 +41,11 @@ export default function InboundSetupPage({ request = defaultFetch }) {
 
   useEffect(() => {
     let active = true;
+    setQuality(null);
     void request("/api/v1/inbound/signals", { headers: { accept: "application/json" } })
-      .then((response) => response.json())
+      .then(async (response) => (response.ok ? response.json() : null))
       .then((body) => {
-        if (active && body?.status === "ok") setQuality(body.data?.quality ?? null);
+        if (active) setQuality(body?.status === "ok" ? (body.data?.quality ?? null) : null);
       })
       .catch(() => {
         if (active) setQuality(null);
