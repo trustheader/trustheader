@@ -74,12 +74,24 @@ export interface InboundSignalDetection {
 }
 
 export interface InboundSignalStore {
-  save(tenantId: string, signal: InboundSignal, dedupeKey?: string): Promise<void>;
+  save(
+    tenantId: string,
+    signal: InboundSignal,
+    dedupeKey?: string,
+    receivingChannelId?: string | null,
+    qualityStatus?: InboundQualityAssessment["status"] | null,
+  ): Promise<void>;
 }
 
 export function createD1InboundSignalStore(database: TenantDatabase): InboundSignalStore {
   return {
-    async save(tenantId, signal, dedupeKey = signal.id) {
+    async save(
+      tenantId,
+      signal,
+      dedupeKey = signal.id,
+      receivingChannelId = null,
+      qualityStatus = null,
+    ) {
       const evidence = JSON.stringify(signal.evidence);
       if (new TextEncoder().encode(evidence).byteLength > 16_384) {
         throw new Error("inbound-signal-evidence-too-large");
@@ -89,8 +101,8 @@ export function createD1InboundSignalStore(database: TenantDatabase): InboundSig
         tenantId,
         `INSERT INTO inbound_signal (
            tenant_id, signal_id, kind, subject_correspondent_domain,
-           evidence_json, observed_at, dedupe_key
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)
+           evidence_json, observed_at, dedupe_key, receiving_channel_id, quality_status
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (tenant_id, dedupe_key) DO NOTHING`,
         [
           signal.id,
@@ -99,6 +111,8 @@ export function createD1InboundSignalStore(database: TenantDatabase): InboundSig
           evidence,
           signal.observedAt,
           dedupeKey,
+          receivingChannelId,
+          receivingChannelId === null && qualityStatus !== null ? "unavailable" : qualityStatus,
         ],
       ).run();
     },

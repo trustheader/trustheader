@@ -84,6 +84,7 @@ import {
   persistInboundCopyMessage,
 } from "../ingest/inbound/queue";
 import type { InboundCopyMessage } from "../ingest/inbound/types";
+import { writeInboundEvidenceQuality } from "../ingest/inbound/repository";
 import { createD1ChatSecurityEventStore } from "../integrations/chat";
 import {
   createD1AuditRetentionDatabase,
@@ -1864,6 +1865,13 @@ async function persistInboundMessageAnalysis(
       message.headers.arcAuthenticationResults.length === 0 &&
       message.headers.arcSeals.length === 0,
   });
+  await writeInboundEvidenceQuality(
+    database,
+    message.tenantId,
+    message.receiptId,
+    message.receivingChannelId,
+    quality,
+  );
   const store = createD1InboundSignalStore(database);
   const registration = await resolveInboundRdapRegistration(
     rdap,
@@ -1880,7 +1888,15 @@ async function persistInboundMessageAnalysis(
     registration,
     replyToState: "not-retained",
   });
-  for (const signal of detection.signals) await store.save(message.tenantId, signal, signal.id);
+  for (const signal of detection.signals) {
+    await store.save(
+      message.tenantId,
+      signal,
+      signal.id,
+      message.receivingChannelId,
+      message.receivingChannelId === null ? "unavailable" : quality.status,
+    );
+  }
 }
 
 export async function resolveInboundSignalMonitoredDomains(

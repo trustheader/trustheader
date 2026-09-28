@@ -43,10 +43,24 @@ describe("demo dataset", () => {
       expect(seed).not.toMatch(/\b(?:account|zone)-[0-9a-f]{8,}\b/iu);
       expect(
         tenantTables(database).filter(
-          (table) => !teardown.includes(`DELETE FROM ${table} WHERE tenant_id = 'demo'`),
+          (table) =>
+            table !== "inbound_channel_assessability" &&
+            !teardown.includes(`DELETE FROM ${table} WHERE tenant_id = 'demo'`),
         ),
       ).toEqual([]);
 
+      // This child table is removed by the existing channel deletion, not a
+      // separate teardown statement; verify the cascade rather than exempting it blindly.
+      expect(
+        database
+          .prepare("PRAGMA foreign_key_list(inbound_channel_assessability)")
+          .all()
+          .filter((key) => key.table === "inbound_channel_v2")
+          .map((key) => [key.from, key.to, key.on_delete]),
+      ).toEqual([
+        ["tenant_id", "tenant_id", "CASCADE"],
+        ["channel_id", "channel_id", "CASCADE"],
+      ]);
       database.exec(teardown);
       expect(Object.values(allDemoCounts(database)).every((count) => count === 0)).toBe(true);
       expect(

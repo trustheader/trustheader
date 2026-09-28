@@ -2,6 +2,7 @@ import { isInboundCorrespondentDomain } from "./addressing";
 import { AuthenticationHeaderError, parseAuthenticationEvidence } from "./authentication-results";
 import { isInboundSenderHmac } from "./sender-evidence";
 import type { InboundCopyMessage, ParsedInboundVerdict } from "./types";
+import type { InboundQualityAssessment } from "../../features/inbound/verdict-quality";
 
 export interface InboundEvidenceDatabase {
   batch(statements: D1PreparedStatement[]): Promise<unknown>;
@@ -97,6 +98,26 @@ export async function writeInboundEvidence(
         headerFromHmac,
       ),
   ]);
+}
+
+export async function writeInboundEvidenceQuality(
+  database: Pick<InboundEvidenceDatabase, "prepare">,
+  tenantId: string,
+  receiptId: string,
+  receivingChannelId: string | null,
+  quality: Pick<InboundQualityAssessment, "status" | "reason">,
+): Promise<void> {
+  // The receipt and its trusted channel must agree; never relabel an existing
+  // observation using a newer assessment or an unrelated Queue delivery.
+  const status = receivingChannelId === null ? "unavailable" : quality.status;
+  const reason = receivingChannelId === null ? "unattributed-inbound-message" : quality.reason;
+  await database
+    .prepare(`UPDATE inbound_evidence
+    SET receiving_channel_id = ?, quality_status = ?, quality_reason = ?
+    WHERE tenant_id = ? AND evidence_id = ? AND receiving_channel_id IS ?
+      AND quality_status IS NULL`)
+    .bind(receivingChannelId, status, reason, tenantId, receiptId, receivingChannelId)
+    .run();
 }
 
 function plainAuthenticationResultsProjection(message: InboundCopyMessage): {

@@ -261,7 +261,8 @@ describe("processor recipient resolution boundary", () => {
     expect(database.qualityWrites).toHaveLength(2);
     expect(database.qualityWrites[0]).toContain("not-assessable");
     expect(database.qualityWrites[0]).toContain("no-evaluable-evidence");
-    expect(database.qualityWrites[0]?.at(-1)).toBe("a".repeat(32));
+    expect(database.qualityWrites[0]?.at(-1)).toBeNull();
+    expect(database.qualityWrites[1]?.at(-1)).toBeNull();
     expect(database.tenantLifecycleSql).toEqual([]);
     expect(database.preResolutionKeys).toEqual([]);
   });

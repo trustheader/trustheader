@@ -429,12 +429,7 @@ describe("inbound verdict quality", () => {
       reason: "no-evaluable-evidence",
       scoreable: false,
     });
-    expect(save).toHaveBeenCalledWith(
-      "tenant-a",
-      assessment,
-      message.receivedAt,
-      message.receivingChannelId,
-    );
+    expect(save).toHaveBeenCalledWith("tenant-a", assessment, message.receivedAt, null);
   });
 
   it("does not let an older queued quality observation replace a newer assessment", async () => {
@@ -452,6 +447,10 @@ describe("inbound verdict quality", () => {
         tenant_id TEXT NOT NULL,
         channel_id TEXT NOT NULL,
         opt_in_state TEXT NOT NULL
+      );
+      CREATE TABLE inbound_channel_assessability (
+        tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, status TEXT NOT NULL,
+        assessed_at TEXT NOT NULL, reason TEXT, PRIMARY KEY (tenant_id, channel_id)
       );
       INSERT INTO tenant (tenant_id) VALUES ('tenant-a');
     `);

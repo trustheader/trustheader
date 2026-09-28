@@ -473,7 +473,9 @@ export async function persistInboundNotAssessableMessage(
 ): Promise<InboundQualityAssessment> {
   validTimestamp(message.receivedAt);
   const assessment = quality("not-assessable", message.reason, remediationFor(message.reason), {});
-  await store.save(message.tenantId, assessment, message.receivedAt, message.receivingChannelId);
+  // The DLQ record is a failure notice, not a channel assessment. Keep only
+  // the conservative compatibility singleton; never advance keyed state.
+  await store.save(message.tenantId, assessment, message.receivedAt, null);
   return assessment;
 }
 
@@ -538,8 +540,46 @@ export function isInboundVerdictIncluded(
 
 export function createD1InboundAssessabilityStore(
   database: TenantDatabase,
-): InboundAssessabilityStore {
+): InboundAssessabilityStore & {
+  loadChannel(tenantId: string, channelId: string): Promise<InboundAssessabilityState>;
+} {
   return {
+    async loadChannel(tenantId, channelId) {
+      const row = await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT state.tenant_id, state.status, state.assessed_at, state.reason,
+                channel.opt_in_state, route.updated_at AS route_updated_at
+           FROM inbound_channel_v2 AS channel
+           LEFT JOIN inbound_channel_assessability AS state
+             ON state.tenant_id = channel.tenant_id AND state.channel_id = channel.channel_id
+           LEFT JOIN inbound_receiving_route_v2 AS route
+             ON route.tenant_id = channel.tenant_id AND route.channel_id = channel.channel_id
+            AND EXISTS (SELECT 1 FROM monitored_domain AS domain
+                         WHERE domain.tenant_id = route.tenant_id
+                           AND domain.domain = route.receiving_domain AND domain.is_active = 1)
+          WHERE channel.tenant_id = ? AND channel.channel_id = ?`,
+        [channelId],
+      ).first();
+      if (row === null || typeof row !== "object" || Array.isArray(row)) {
+        return unavailableAssessability(tenantId, "receiving-route-unavailable");
+      }
+      const record = row as Record<string, unknown>;
+      if (record.opt_in_state !== "enabled" || typeof record.route_updated_at !== "string") {
+        return unavailableAssessability(tenantId, "receiving-route-unavailable");
+      }
+      if (record.status === null) {
+        return unavailableAssessability(tenantId, "unattributed-inbound-message");
+      }
+      const state = assessabilityFromRow(row, tenantId);
+      if (
+        Date.parse(record.route_updated_at) > Date.parse(state.assessedAt) ||
+        !Number.isFinite(Date.parse(record.route_updated_at))
+      ) {
+        return unavailableAssessability(tenantId, "receiving-route-unavailable");
+      }
+      return state;
+    },
     async load(tenantId) {
       const enabledChannels = await prepareTenantScoped(
         database,
@@ -612,6 +652,28 @@ export function createD1InboundAssessabilityStore(
       const reason = assessment.reason;
       if (reason !== null && byteLength(reason) > MAX_REASON_BYTES) {
         throw new Error("inbound-assessability-reason-too-large");
+      }
+      if (receivingChannelId !== null) {
+        // At equal instants the less optimistic status wins, then the reason
+        // sorts lexically. Replays therefore converge regardless of Queue order.
+        await prepareTenantScoped(
+          database,
+          tenantId,
+          `INSERT INTO inbound_channel_assessability (
+             tenant_id, channel_id, status, assessed_at, reason
+           ) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (tenant_id, channel_id) DO UPDATE SET
+             status = excluded.status,
+             assessed_at = excluded.assessed_at,
+             reason = excluded.reason
+           WHERE julianday(excluded.assessed_at) > julianday(inbound_channel_assessability.assessed_at)
+              OR (julianday(excluded.assessed_at) = julianday(inbound_channel_assessability.assessed_at)
+                  AND (CASE excluded.status WHEN 'unavailable' THEN 3 WHEN 'not-assessable' THEN 2 ELSE 1 END >
+                       CASE inbound_channel_assessability.status WHEN 'unavailable' THEN 3 WHEN 'not-assessable' THEN 2 ELSE 1 END
+                       OR (excluded.status = inbound_channel_assessability.status
+                           AND COALESCE(excluded.reason, '') > COALESCE(inbound_channel_assessability.reason, ''))))`,
+          [receivingChannelId, assessment.status, assessedAt, reason],
+        ).run();
       }
       await prepareTenantScoped(
         database,

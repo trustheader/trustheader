@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { writeInboundEvidence } from "../../../src/ingest/inbound/repository";
+import {
+  writeInboundEvidence,
+  writeInboundEvidenceQuality,
+} from "../../../src/ingest/inbound/repository";
 import {
   INBOUND_COPY_KIND,
   INBOUND_VERDICT_PROVENANCE,
@@ -8,6 +11,46 @@ import {
 } from "../../../src/ingest/inbound/types";
 
 describe("inbound evidence repository", () => {
+  it("persists the event decision by tenant and receipt, refusing NULL identity as assessable", async () => {
+    const statements: Array<{ sql: string; params: unknown[] }> = [];
+    const database = {
+      prepare(sql: string) {
+        return {
+          bind(...params: unknown[]) {
+            statements.push({ sql, params });
+            return { run: async () => ({}) };
+          },
+        };
+      },
+    };
+    await writeInboundEvidenceQuality(database as never, "tenant-a", "receipt-a", "a".repeat(32), {
+      status: "assessable",
+      reason: null,
+    });
+    await writeInboundEvidenceQuality(database as never, "tenant-a", "receipt-old", null, {
+      status: "assessable",
+      reason: null,
+    });
+    expect(statements[0]?.sql).toContain(
+      "WHERE tenant_id = ? AND evidence_id = ? AND receiving_channel_id IS ?",
+    );
+    expect(statements[0]?.params).toEqual([
+      "a".repeat(32),
+      "assessable",
+      null,
+      "tenant-a",
+      "receipt-a",
+      "a".repeat(32),
+    ]);
+    expect(statements[1]?.params).toEqual([
+      null,
+      "unavailable",
+      "unattributed-inbound-message",
+      "tenant-a",
+      "receipt-old",
+      null,
+    ]);
+  });
   it("writes only tenant-bound, domain-level evidence", async () => {
     const captured: Array<{ sql: string; params: unknown[] }> = [];
     const database = {
