@@ -7,7 +7,7 @@ import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
-import { type InboundSignalsRepository, inboundQualityResponse } from "./inbound-signals";
+import { type InboundSignalsRepository, unavailableInboundQuality } from "./inbound-signals";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/inbound/correspondents" },
@@ -79,12 +79,14 @@ async function loadInboundQuality(
   const repository = context.inboundSignals;
   const load = repository?.loadAssessability ?? repository?.getAssessability;
   if (repository?.loadQuality === undefined && load === undefined)
-    return inboundQualityResponse(null);
+    return unavailableInboundQuality();
   try {
     if (repository?.loadQuality !== undefined) return await repository.loadQuality(tenantId);
-    return inboundQualityResponse((await load?.(tenantId)) ?? null);
+    // The compatibility singleton has no trusted per-channel identity or observation counts.
+    await load?.(tenantId);
+    return unavailableInboundQuality();
   } catch {
-    return inboundQualityResponse(null);
+    return unavailableInboundQuality();
   }
 }
 

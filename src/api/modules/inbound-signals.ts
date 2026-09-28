@@ -157,6 +157,10 @@ async function unavailableLegacySignalQuality(
   await legacy;
   // The compatibility singleton cannot establish channel ownership or observation counts.
   // Zero here means none can be verified from this repository, not that none were received.
+  return unavailableInboundQuality();
+}
+
+export function unavailableInboundQuality(): InboundQuality {
   return Object.freeze({
     status: "unavailable",
     channels: Object.freeze([]),
@@ -165,27 +169,6 @@ async function unavailableLegacySignalQuality(
     excludedCount: 0,
     eligibleObservationRate: null,
     tenantScore: null,
-  });
-}
-
-export function inboundQualityResponse(state: InboundAssessabilityState | null) {
-  const status = state?.status ?? "unavailable";
-  const reason = state?.reason ?? "mx-observation-unavailable";
-  const remediation =
-    state?.remediation ??
-    "Inbound evidence quality has not been established. No verdict-derived score or rate is available.";
-  const excluded = status !== "assessable";
-  return Object.freeze({
-    status,
-    qualityState: status,
-    assessedAt: state?.assessedAt ?? null,
-    reason,
-    remediation,
-    exclusion: Object.freeze({
-      fromScores: excluded,
-      fromRates: excluded,
-      visible: true as const,
-    }),
   });
 }
 

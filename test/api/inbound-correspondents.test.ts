@@ -79,11 +79,7 @@ describe("inbound correspondents API module", () => {
       status: "ok",
       data: {
         coverage: coverageDisclosure,
-        quality: {
-          status: "not-assessable",
-          qualityState: "not-assessable",
-          exclusion: { fromScores: true, fromRates: true, visible: true },
-        },
+        quality: unavailableQuality,
         correspondents: [
           { domain: "second.invalid", volume: 1, firstContact: true },
           { domain: "first.invalid", volume: 1, firstContact: true },
@@ -95,11 +91,7 @@ describe("inbound correspondents API module", () => {
       status: "ok",
       data: {
         coverage: coverageDisclosure,
-        quality: {
-          status: "not-assessable",
-          qualityState: "not-assessable",
-          exclusion: { fromScores: true, fromRates: true, visible: true },
-        },
+        quality: unavailableQuality,
         correspondent: { domain: "second.invalid", volume: 1 },
       },
     });
@@ -120,11 +112,7 @@ describe("inbound correspondents API module", () => {
 
     await expect(response?.json()).resolves.toMatchObject({
       data: {
-        quality: {
-          status: "unavailable",
-          qualityState: "unavailable",
-          exclusion: { fromScores: true, fromRates: true, visible: true },
-        },
+        quality: unavailableQuality,
       },
     });
   });
@@ -145,13 +133,41 @@ describe("inbound correspondents API module", () => {
     await expect(response?.json()).resolves.toMatchObject({
       data: {
         correspondents: [{ domain: "second.invalid" }, { domain: "first.invalid" }],
-        quality: {
-          status: "unavailable",
-          exclusion: { fromScores: true, fromRates: true, visible: true },
-        },
+        quality: unavailableQuality,
       },
     });
   });
+
+  it.each(["/api/v1/inbound/correspondents", "/api/v1/inbound/correspondents/second.invalid"])(
+    "fails closed on singleton and quality read fallbacks for %s",
+    async (path) => {
+      const unavailable = async () => {
+        throw new Error("quality store unavailable");
+      };
+      const repositories = [
+        undefined,
+        { loadAssessability: async () => assessableSingleton },
+        { loadAssessability: async () => null },
+        { loadAssessability: unavailable },
+        { loadQuality: unavailable },
+      ];
+      for (const inboundSignals of repositories) {
+        const response = await handle(
+          request(path),
+          dependencies({
+            sourceSurfaces: { all: async () => rows() } as never,
+            inboundSignals,
+          } as never),
+        );
+        expect(response?.status).toBe(200);
+        const body = (await response?.json()) as {
+          data: { quality: unknown; correspondents?: unknown; correspondent?: unknown };
+        };
+        expect(body.data.quality).toEqual(unavailableQuality);
+        expect(body.data.correspondents ?? body.data.correspondent).toBeDefined();
+      }
+    },
+  );
 
   it("rejects malformed request input before reading the source surfaces", async () => {
     const all = vi.fn(async () => rows());
@@ -224,6 +240,24 @@ function dependencies(overrides: Partial<ApiHandlerDependencies> = {}): ApiHandl
     ...overrides,
   } as ApiHandlerDependencies;
 }
+
+const unavailableQuality = {
+  status: "unavailable",
+  channels: [],
+  eligiblePass: 0,
+  eligibleFail: 0,
+  excludedCount: 0,
+  eligibleObservationRate: null,
+  tenantScore: null,
+};
+
+const assessableSingleton: InboundAssessabilityState = {
+  tenantId: "tenant-a",
+  status: "assessable",
+  assessedAt: "2026-08-26T12:00:00.000Z",
+  reason: null,
+  remediation: "Legacy singleton is not channel-attributed.",
+};
 
 const assessability: InboundAssessabilityState = {
   tenantId: "tenant-a",

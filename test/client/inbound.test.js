@@ -229,6 +229,26 @@ describe("inbound read surfaces", () => {
     expect(signals).toContain("Event-time quality: not-assessable");
   });
 
+  it("does not claim full channel coverage for a fail-closed correspondent quality response", () => {
+    const markup = renderToStaticMarkup(
+      createElement(InboundVerdictQualityBanner, {
+        quality: {
+          status: "unavailable",
+          channels: [],
+          eligiblePass: 0,
+          eligibleFail: 0,
+          excludedCount: 0,
+          eligibleObservationRate: null,
+          tenantScore: null,
+        },
+      }),
+    );
+    expect(markup).toContain('data-inbound-verdict-quality="unavailable"');
+    expect(markup).toContain("Tenant score: unavailable");
+    expect(markup).toContain("No skipped or unavailable observation counts as a pass");
+    expect(markup).not.toContain("All enabled receiving channels are assessable");
+  });
+
   it("renders a tenant quality banner wherever a verdict count is shown", () => {
     const markup = renderToStaticMarkup(
       createElement(InboundVerdictQualityBanner, { quality: quality("not-assessable") }),
