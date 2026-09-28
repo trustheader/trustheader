@@ -75,7 +75,7 @@ export async function handle(
     const quality =
       repository.loadQuality !== undefined
         ? await repository.loadQuality(context.tenantId)
-        : inboundQualityResponse((await loadAssessability?.(context.tenantId)) ?? null);
+        : await unavailableLegacySignalQuality(loadAssessability?.(context.tenantId));
     return apiSuccess({
       quality,
       signals: signals.slice(0, MAX_SIGNAL_ROWS).map(signalResponse),
@@ -149,6 +149,23 @@ export function createD1InboundSignalsRepository(
       ).run();
     },
   };
+}
+
+async function unavailableLegacySignalQuality(
+  legacy: Promise<InboundAssessabilityState | null> | undefined,
+): Promise<InboundQuality> {
+  await legacy;
+  // The compatibility singleton cannot establish channel ownership or observation counts.
+  // Zero here means none can be verified from this repository, not that none were received.
+  return Object.freeze({
+    status: "unavailable",
+    channels: Object.freeze([]),
+    eligiblePass: 0,
+    eligibleFail: 0,
+    excludedCount: 0,
+    eligibleObservationRate: null,
+    tenantScore: null,
+  });
 }
 
 export function inboundQualityResponse(state: InboundAssessabilityState | null) {

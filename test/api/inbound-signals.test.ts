@@ -96,6 +96,31 @@ describe("inbound signals API", () => {
       { receivingChannelId: channelB, qualityState: "unavailable" },
     ]);
   });
+  it("fails closed with a complete quality shape when only singleton assessability is available", async () => {
+    const repository: InboundSignalsRepository = {
+      listSignals: vi.fn(() => Promise.resolve([signal])),
+      loadAssessability: vi.fn(() =>
+        Promise.resolve({ ...assessability, status: "assessable" as const }),
+      ),
+    };
+    const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
+    expect(response?.status).toBe(200);
+    const body = (await response?.json()) as { data: { quality: unknown; signals: unknown[] } };
+    expect(body.data.quality).toEqual({
+      status: "unavailable",
+      channels: [],
+      eligiblePass: 0,
+      eligibleFail: 0,
+      excludedCount: 0,
+      eligibleObservationRate: null,
+      tenantScore: null,
+    });
+    expect(body.data.signals).toMatchObject([
+      { receivingChannelId: null, qualityState: "unavailable" },
+    ]);
+    expect(repository.loadAssessability).toHaveBeenCalledWith("tenant-a");
+  });
+
   it("returns extraction loss beside verdict-derived signals", async () => {
     const response = await handle(request("/api/v1/inbound/signals"), {
       ...dependencies({
@@ -137,10 +162,13 @@ describe("inbound signals API", () => {
       data: {
         coverage: coverageDisclosure,
         quality: {
-          status: "not-assessable",
-          qualityState: "not-assessable",
-          reason: "gateway-in-path",
-          exclusion: { fromScores: true, fromRates: true, visible: true },
+          status: "unavailable",
+          channels: [],
+          eligiblePass: 0,
+          eligibleFail: 0,
+          excludedCount: 0,
+          eligibleObservationRate: null,
+          tenantScore: null,
         },
         signals: [{ kind: "self-spoof", subjectCorrespondentDomain: "tenant.invalid" }],
       },
@@ -159,9 +187,12 @@ describe("inbound signals API", () => {
         coverage: coverageDisclosure,
         quality: {
           status: "unavailable",
-          qualityState: "unavailable",
-          assessedAt: null,
-          exclusion: { fromScores: true, fromRates: true },
+          channels: [],
+          eligiblePass: 0,
+          eligibleFail: 0,
+          excludedCount: 0,
+          eligibleObservationRate: null,
+          tenantScore: null,
         },
         signals: [],
       },
