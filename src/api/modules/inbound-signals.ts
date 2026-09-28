@@ -154,7 +154,11 @@ export function createD1InboundSignalsRepository(
 async function unavailableLegacySignalQuality(
   legacy: Promise<InboundAssessabilityState | null> | undefined,
 ): Promise<InboundQuality> {
-  await legacy;
+  try {
+    await legacy;
+  } catch {
+    // A failed compatibility read cannot invalidate independently loaded signals.
+  }
   // The compatibility singleton cannot establish channel ownership or observation counts.
   // Zero here means none can be verified from this repository, not that none were received.
   return unavailableInboundQuality();

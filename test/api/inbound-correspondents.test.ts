@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/inbound-correspondents";
+import { handle as handleSignals } from "../../src/api/modules/inbound-signals";
 import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { InboundAssessabilityState } from "../../src/features/inbound/verdict-quality";
 
@@ -168,6 +169,22 @@ describe("inbound correspondents API module", () => {
       }
     },
   );
+
+  it("keeps signal delivery available when the shared legacy quality loader rejects", async () => {
+    const response = await handleSignals(
+      request("/api/v1/inbound/signals"),
+      dependencies({
+        inboundSignals: {
+          listSignals: async () => [],
+          loadAssessability: async () => Promise.reject(new Error("quality store unavailable")),
+        },
+      } as never),
+    );
+    expect(response?.status).toBe(200);
+    const body = (await response?.json()) as { data: { quality: unknown; signals: unknown } };
+    expect(body.data).toMatchObject({ signals: [] });
+    expect(body.data.quality).toEqual(unavailableQuality);
+  });
 
   it("rejects malformed request input before reading the source surfaces", async () => {
     const all = vi.fn(async () => rows());
