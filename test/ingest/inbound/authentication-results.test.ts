@@ -325,6 +325,77 @@ describe("real-derived Microsoft 365 receiver headers", () => {
   });
 });
 
+describe("real-derived Google Workspace receiver headers", () => {
+  const fixture = "google-workspace-authentication-results.txt";
+  const plain = realDerivedHeaders(fixture, "Authentication-Results");
+  const [arc] = realDerivedHeaders(fixture, "ARC-Authentication-Results");
+  const [receivedSpf] = realDerivedHeaders(fixture, "Received-SPF");
+  const providerPlain = plain.filter((value) => value.startsWith("mx.google.com;"));
+
+  it("parses every captured provider form as conformant RFC 8601", () => {
+    expect(providerPlain).toHaveLength(3);
+    for (const value of providerPlain) {
+      const { observations } = parseAuthenticationEvidence(
+        { authenticationResults: [value] },
+        { dialect: "rfc8601" },
+      );
+      expect(observations.every((item) => item.evaluatedBy.identifier === "mx.google.com")).toBe(
+        true,
+      );
+      expect(observations.flatMap((item) => item.deviations)).toEqual([]);
+      expect(observations.find((item) => item.method === "dmarc")).toMatchObject({
+        result: "pass",
+        resultClass: "registered",
+        identityDomain: "sender.example",
+      });
+    }
+  });
+
+  it("keeps the non-registry dara method as an unregistered extension", () => {
+    const { observations } = parseAuthenticationEvidence(
+      { authenticationResults: [providerPlain[1] ?? ""] },
+      { dialect: "rfc8601" },
+    );
+    expect(observations.find((item) => item.method === "dara")).toMatchObject({
+      result: "neutral",
+      resultClass: "unregistered-extension",
+    });
+    expect(observations.find((item) => item.method === "dkim")?.identityDomain).toBe(
+      "sender.example",
+    );
+  });
+
+  it("rejects the captured upstream submission-hop form", () => {
+    const [upstream] = plain.filter((value) => !value.startsWith("mx.google.com;"));
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: [upstream ?? ""] },
+        { dialect: "rfc8601" },
+      ),
+    ).toThrow(/unsupported-authres-version/);
+  });
+
+  it("parses the captured ARC and Received-SPF forms", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [],
+        arcAuthenticationResults: [arc ?? ""],
+        receivedSpf: [receivedSpf ?? ""],
+      },
+      { dialect: "rfc8601", arcAuthenticationResults: "rfc8617" },
+    );
+    expect(
+      parsed.observations.map((item) => `${item.sourceHeader}:${item.method}=${item.result}`),
+    ).toEqual([
+      "received-spf:spf=pass",
+      "arc-authentication-results:dkim=pass",
+      "arc-authentication-results:arc=pass",
+      "arc-authentication-results:spf=pass",
+      "arc-authentication-results:dmarc=pass",
+    ]);
+  });
+});
+
 describe("RFC 7208 Received-SPF", () => {
   it("extracts the registered result and receiver while discarding arbitrary detail", () => {
     const parsed = parseAuthenticationEvidence(

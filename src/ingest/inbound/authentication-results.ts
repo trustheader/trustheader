@@ -37,7 +37,7 @@ export interface AuthenticationObservation {
 
 export interface AuthenticationIdentityProperty {
   readonly ptype: "header" | "smtp";
-  readonly property: "from" | "d" | "mailfrom" | "helo";
+  readonly property: "from" | "d" | "i" | "mailfrom" | "helo";
   readonly identityDomain: string | null;
 }
 
@@ -422,8 +422,10 @@ function parseProperties(
 
 function isIdentityPropertyName(
   name: string,
-): name is "header.from" | "header.d" | "smtp.mailfrom" | "smtp.helo" {
-  return ["header.from", "header.d", "smtp.mailfrom", "smtp.helo"].includes(name);
+): name is "header.from" | "header.d" | "header.i" | "smtp.mailfrom" | "smtp.helo" {
+  // header.i is the RFC 6376 agent or user identifier; some receivers report
+  // the DKIM signer only through it (`header.i=@domain`).
+  return ["header.from", "header.d", "header.i", "smtp.mailfrom", "smtp.helo"].includes(name);
 }
 
 function classifyResult(
