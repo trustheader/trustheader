@@ -256,6 +256,59 @@ describe("inbound metadata queue processing", () => {
     ]);
   });
 
+  describe("plain Authentication-Results on the Microsoft journal route", () => {
+    const providerHeader =
+      "mx.microsoft.com 1; spf=pass (sender IP is 192.0.2.10) smtp.mailfrom=source.invalid; dkim=pass (signature was verified) header.d=source.invalid;dmarc=pass action=none header.from=source.invalid;compauth=pass reason=100";
+    const { authenticationEvidencePolicy: _policy, ...withoutPolicy } = message;
+    const journal = (
+      authenticationResults: string[],
+      authenticationEvidencePolicy: InboundCopyMessage["authenticationEvidencePolicy"],
+    ) =>
+      extractVerdicts({
+        ...withoutPolicy,
+        classification: "journal-wrapper",
+        ...(authenticationEvidencePolicy === undefined ? {} : { authenticationEvidencePolicy }),
+        headers: { ...message.headers, authenticationResults },
+      });
+    const malformed = [
+      { method: "authentication", result: "malformed", provenance: "unverified-channel" },
+    ];
+
+    it("reads the provider's own header in the provider dialect", () => {
+      expect(journal([providerHeader], "rfc8617-arc-microsoft-365")).toEqual(
+        ["spf", "dkim", "dmarc", "compauth"].map((method) => ({
+          method,
+          result: "pass",
+          provenance: "unverified-channel",
+        })),
+      );
+    });
+
+    it("keeps the same header strict on any other route", () => {
+      expect(journal([providerHeader], "rfc8617-arc")).toEqual(malformed);
+      expect(journal([providerHeader], undefined)).toEqual(malformed);
+    });
+
+    it("gives a header without the provider's authserv-id no relaxed parsing", () => {
+      for (const value of [
+        providerHeader.replace("mx.microsoft.com 1; ", ""),
+        providerHeader.replace("mx.microsoft.com", "relay.invalid"),
+        providerHeader.replace("mx.microsoft.com 1", "mx.microsoft.com 2"),
+      ]) {
+        expect(journal([value], "rfc8617-arc-microsoft-365")).toEqual(malformed);
+      }
+    });
+
+    it("still reports an over-nested provider header as malformed", () => {
+      expect(
+        journal(
+          [`mx.microsoft.com 1; spf=pass ${"(".repeat(64)}x${")".repeat(64)}`],
+          "rfc8617-arc-microsoft-365",
+        ),
+      ).toEqual(malformed);
+    });
+  });
+
   it("keeps malformed ARC payloads explicit rather than selecting a relaxed dialect", () => {
     expect(
       extractVerdicts({

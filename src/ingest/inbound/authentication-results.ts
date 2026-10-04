@@ -225,6 +225,37 @@ export function parseAuthenticationEvidence(
   };
 }
 
+const MICROSOFT_365_AUTHSERV_ID = "mx.microsoft.com";
+
+/**
+ * Selects the grammar for one plain Authentication-Results value. The header
+ * is sender-controlled, so the trusted route policy alone never relaxes it:
+ * only a header that leads with the Microsoft 365 receiving infrastructure's
+ * own authserv-id, arriving on the Microsoft journal route, is read in that
+ * receiver's dialect. Anything else stays strict RFC 8601, so a header that
+ * omits or substitutes the authserv-id gains no relaxed parsing.
+ */
+export function plainAuthenticationResultsDialect(
+  value: string,
+  routePolicy: "rfc8601-only" | "rfc8617-arc" | "rfc8617-arc-microsoft-365" | undefined,
+): AuthenticationDialect {
+  if (routePolicy !== "rfc8617-arc-microsoft-365") return "rfc8601";
+  let first: string | undefined;
+  try {
+    [first] = splitStructured(value, DEFAULT_AUTHENTICATION_HEADER_LIMITS.commentDepth);
+  } catch (error: unknown) {
+    // Selection never throws: the strict parse that follows reports the defect.
+    if (error instanceof AuthenticationHeaderError) return "rfc8601";
+    throw error;
+  }
+  const tokens = (first ?? "").trim().split(/\s+/);
+  return tokens[0]?.toLowerCase() === MICROSOFT_365_AUTHSERV_ID &&
+    tokens.length <= 2 &&
+    (tokens[1] === undefined || tokens[1] === "1")
+    ? "microsoft-365-provisional"
+    : "rfc8601";
+}
+
 /** RFC 8617 section 4.1.1: `instance [CFWS] ";" authres-payload`. */
 function parseArcAuthenticationResultsPayload(
   value: string,
@@ -579,7 +610,10 @@ function resolveLimits(
 function domainFromIdentity(value: string): string | null {
   const candidate = value.includes("@") ? value.slice(value.lastIndexOf("@") + 1) : value;
   const normalized = candidate.replace(/^<|>$/g, "").toLowerCase();
-  return isDomain(normalized) ? normalized : null;
+  // A sender identity is a multi-label domain. Receivers fill the property
+  // with a placeholder such as `header.d=none` for an unsigned message, and a
+  // single label must not surface as the identity of a signer or sender.
+  return normalized.includes(".") && isDomain(normalized) ? normalized : null;
 }
 
 function requiredDomain(value: string, code: string): string {

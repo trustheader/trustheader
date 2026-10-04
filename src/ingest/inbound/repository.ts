@@ -1,5 +1,9 @@
 import { isInboundCorrespondentDomain } from "./addressing";
-import { AuthenticationHeaderError, parseAuthenticationEvidence } from "./authentication-results";
+import {
+  AuthenticationHeaderError,
+  parseAuthenticationEvidence,
+  plainAuthenticationResultsDialect,
+} from "./authentication-results";
 import { isInboundSenderHmac } from "./sender-evidence";
 import type { InboundCopyMessage, ParsedInboundVerdict } from "./types";
 import type { InboundQualityAssessment } from "../../features/inbound/verdict-quality";
@@ -129,10 +133,9 @@ function plainAuthenticationResultsProjection(message: InboundCopyMessage): {
     try {
       const parsed = parseAuthenticationEvidence(
         { authenticationResults: [value] },
-        // Plain Authentication-Results always uses strict RFC 8601. The
-        // trusted route policy is relevant only to ARC framing and cannot be
-        // selected by this sender-controlled header.
-        { dialect: "rfc8601" },
+        // The route policy relaxes the grammar only for a header carrying the
+        // provider's own authserv-id; see plainAuthenticationResultsDialect.
+        { dialect: plainAuthenticationResultsDialect(value, message.authenticationEvidencePolicy) },
       );
       verdicts.push(
         ...parsed.observations.map(({ method, result }) => ({

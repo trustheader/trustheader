@@ -3,6 +3,7 @@ import {
   DEFAULT_AUTHENTICATION_HEADER_LIMITS,
   type ParsedAuthenticationEvidence,
   parseAuthenticationEvidence,
+  plainAuthenticationResultsDialect,
 } from "./authentication-results";
 import { assertInboundCaptureRequest } from "./capture";
 import { type InboundEvidenceDatabase, writeInboundEvidence } from "./repository";
@@ -205,7 +206,12 @@ export function parseInboundAuthenticationEvidence(
 
   for (const value of message.headers.authenticationResults) {
     if (!admitHeader(value)) continue;
-    const standard = parse({ authenticationResults: [value] }, { dialect: "rfc8601" });
+    const standard = parse(
+      { authenticationResults: [value] },
+      {
+        dialect: plainAuthenticationResultsDialect(value, message.authenticationEvidencePolicy),
+      },
+    );
     if (standard !== null) observations.push(...standard.observations);
   }
 

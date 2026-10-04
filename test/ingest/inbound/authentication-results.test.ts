@@ -199,6 +199,132 @@ describe("named provisional receiver dialects", () => {
   });
 });
 
+function realDerivedHeaders(name: string, header: string): string[] {
+  const lines = readFileSync(`test/fixtures/ingest/inbound/${name}`, "utf8").trim().split(/\r?\n/);
+  expect(lines[0]).toMatch(/^# real-derived:/);
+  const prefix = `${header}: `;
+  return lines.filter((line) => line.startsWith(prefix)).map((line) => line.slice(prefix.length));
+}
+
+describe("real-derived Microsoft 365 receiver headers", () => {
+  const plain = realDerivedHeaders(
+    "microsoft-365-authentication-results.txt",
+    "Authentication-Results",
+  );
+  const arc = realDerivedHeaders(
+    "microsoft-365-authentication-results.txt",
+    "ARC-Authentication-Results",
+  );
+
+  it("parses every captured plain form under the Microsoft dialect", () => {
+    expect(plain).toHaveLength(3);
+    for (const value of plain) {
+      const { observations } = parseAuthenticationEvidence(
+        { authenticationResults: [value] },
+        { dialect: "microsoft-365-provisional" },
+      );
+      expect(observations.every((item) => item.evaluatedBy.identifier === "mx.microsoft.com")).toBe(
+        true,
+      );
+      expect(observations.flatMap((item) => item.deviations)).not.toContain("missing-authserv-id");
+      expect(observations.find((item) => item.method === "dmarc")).toMatchObject({
+        result: "pass",
+        resultClass: "registered",
+        action: "none",
+        identityDomain: "sender.example",
+        deviations: ["bare-action-property"],
+      });
+      expect(observations.find((item) => item.method === "compauth")).toMatchObject({
+        result: "pass",
+        resultClass: "receiver-extension",
+        reasonCode: "100",
+      });
+    }
+  });
+
+  it("keeps a second DKIM signature and an unsigned message distinct", () => {
+    const [, twoSignatures, unsigned] = plain.map(
+      (value) =>
+        parseAuthenticationEvidence(
+          { authenticationResults: [value ?? ""] },
+          { dialect: "microsoft-365-provisional" },
+        ).observations,
+    );
+    expect(
+      twoSignatures?.filter((item) => item.method === "dkim").map((item) => item.identityDomain),
+    ).toEqual(["sender.example", "esp.example"]);
+    expect(unsigned?.find((item) => item.method === "dkim")).toMatchObject({
+      result: "none",
+      identityDomain: null,
+    });
+  });
+
+  it("rejects every captured plain form under strict RFC 8601", () => {
+    for (const value of plain) {
+      expect(() =>
+        parseAuthenticationEvidence({ authenticationResults: [value] }, { dialect: "rfc8601" }),
+      ).toThrow(/malformed-property/);
+    }
+  });
+
+  it("parses captured ARC forms only under the Microsoft ARC route policy", () => {
+    expect(arc).toHaveLength(2);
+    const [unsealed, sealed] = arc.map((value) =>
+      parseAuthenticationEvidence(
+        { authenticationResults: [], arcAuthenticationResults: [value] },
+        { dialect: "rfc8601", arcAuthenticationResults: "rfc8617-microsoft-365" },
+      ),
+    );
+    expect(unsealed?.observations.map((item) => `${item.method}=${item.result}`)).toEqual([
+      "spf=none",
+      "dmarc=none",
+      "dkim=none",
+      "arc=none",
+    ]);
+    expect(sealed?.observations.find((item) => item.method === "dmarc")).toMatchObject({
+      result: "pass",
+      action: "none",
+      deviations: ["bare-action-property"],
+    });
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: [], arcAuthenticationResults: [arc[1] ?? ""] },
+        { dialect: "rfc8601", arcAuthenticationResults: "rfc8617" },
+      ),
+    ).toThrow(/malformed-property/);
+  });
+
+  it("ignores identity properties smuggled inside a captured-style comment", () => {
+    const { observations } = parseAuthenticationEvidence(
+      {
+        authenticationResults: [
+          "mx.microsoft.com 1; spf=pass (sender IP is 192.0.2.10; dkim=pass header.d=attacker.example) smtp.mailfrom=sender.example;dkim=fail (header.d=attacker.example) header.d=sender.example",
+        ],
+      },
+      { dialect: "microsoft-365-provisional" },
+    );
+    expect(observations.map((item) => [item.method, item.result, item.identityDomain])).toEqual([
+      ["spf", "pass", "sender.example"],
+      ["dkim", "fail", "sender.example"],
+    ]);
+  });
+
+  it("rejects truncated, empty-segment and out-of-range captured forms", () => {
+    for (const value of [
+      "mx.microsoft.com 1; spf=pass (sender IP is 192.0.2.10",
+      "mx.microsoft.com 1; dmarc=pass action=none;;compauth=pass reason=100",
+      "mx.microsoft.com 1; compauth=pass reason=1000",
+    ]) {
+      expect(() =>
+        parseAuthenticationEvidence(
+          { authenticationResults: [value] },
+          { dialect: "microsoft-365-provisional" },
+        ),
+      ).toThrow(AuthenticationHeaderError);
+    }
+  });
+});
+
 describe("RFC 7208 Received-SPF", () => {
   it("extracts the registered result and receiver while discarding arbitrary detail", () => {
     const parsed = parseAuthenticationEvidence(
