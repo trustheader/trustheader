@@ -11,19 +11,13 @@ describe("sending-platform catalogue contract", () => {
     expect(() => sendingPlatformEntityKey("Fictional Mail")).toThrow(/provider key/u);
   });
 
-  it("derives a deterministic content version from canonical bytes", async () => {
-    const first = await sendingPlatformCatalogueVersionKey(
-      new TextEncoder().encode('{"providerKey":"fictional-mail"}'),
-    );
-    const second = await sendingPlatformCatalogueVersionKey(
-      new TextEncoder().encode('{"providerKey":"fictional-mail"}'),
-    );
-    const changed = await sendingPlatformCatalogueVersionKey(
-      new TextEncoder().encode('{"providerKey":"fictional-mail-2"}'),
-    );
+  it("encodes the versioned wire key using the full SHA-256 digest of the supplied bytes", async () => {
+    // A known-answer vector checks the algorithm, byte handling, prefix and hex encoding,
+    // rather than comparing the implementation with another invocation of itself.
+    const version = await sendingPlatformCatalogueVersionKey(new TextEncoder().encode("abc"));
 
-    expect(first).toMatch(/^sha256-v1:[0-9a-f]{64}$/u);
-    expect(second).toBe(first);
-    expect(changed).not.toBe(first);
+    expect(version).toBe(
+      "sha256-v1:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
   });
 });

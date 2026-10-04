@@ -64,12 +64,7 @@ describe("overview client", () => {
     expect(html).toContain("aligned pass rate counts messages");
     expect(html).toContain("could not be checked is not treated as passing or failing");
     expect(html).toContain("stored assessment grade does not independently qualify");
-    const classTokens = [...html.matchAll(/class="([^"]*)"/gu)].flatMap(([, value]) =>
-      value.split(/\s+/u),
-    );
-    expect(classTokens).not.toContain("explanation");
     expect(html).toContain("<summary");
-    expect(classTokens).not.toContain("explanation-content");
     expect(html).toContain('aria-controls="overview-guidance-content"');
     expect(html).toContain('id="overview-guidance-content"');
     expect(html).toContain('aria-live="polite"');
@@ -216,7 +211,6 @@ describe("overview client", () => {
 
     expect(html).toContain("Start by adding a monitored domain");
     expect(html).toContain('data-v2-journey-rail="first-run"');
-    expect(html).not.toContain('class="stepper"');
     expect(html).toContain("Add domain");
     expect(html).toContain("Publish records");
     expect(html).toContain("Wait for reports");

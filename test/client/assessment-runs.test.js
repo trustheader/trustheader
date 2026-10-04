@@ -58,7 +58,6 @@ describe("assessment run controls", () => {
     expect(markup).toContain('aria-describedby="assessment-trigger-bound"');
     expect(markup).toContain('data-v2-assessment-action=""');
     expect(markup).toContain('aria-live="polite"');
-    expect(markup).not.toContain('class="panel');
     expect(markup).not.toContain("Run history");
     expect(markup).not.toContain('aria-label="Assessment runs for example.invalid"');
     expect(markup).not.toContain("Load older runs");

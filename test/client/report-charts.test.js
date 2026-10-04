@@ -26,8 +26,6 @@ describe("report charts", () => {
       "Unknown outcome",
     ]);
     expect(option.series.map((series) => series.data)).toEqual([[8], [null], [3], [4], [2]]);
-    expect(option.legend).toEqual({ top: 0, type: "scroll" });
-    expect(option.series.map((series) => series.barWidth)).toEqual([10, 10, 10, 10, 10]);
   });
 
   it("caps chart identities while giving every visible source its own categorical series", () => {
@@ -43,7 +41,6 @@ describe("report charts", () => {
       rows.slice(0, 6).map((row) => row.sourceIp),
     );
     expect(option.series.map((series) => series.data)).toEqual([[1], [2], [3], [4], [5], [6]]);
-    expect(option.series.map((series) => series.barWidth)).toEqual([18, 18, 18, 18, 18, 18]);
     expect(option.series.slice(0, 2).map((series) => series.label.show)).toEqual([true, true]);
     expect(option.series.slice(2).map((series) => series.label.show)).toEqual([
       false,

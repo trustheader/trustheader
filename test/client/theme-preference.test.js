@@ -23,6 +23,10 @@ describe("theme preference", () => {
     expect(readThemePreference(storage)).toBe(theme);
   });
 
+  it("falls back to System for an unsupported stored preference", () => {
+    expect(readThemePreference({ getItem: () => "unexpected" })).toBe("system");
+  });
+
   it("resolves System to the active OS palette before applying it", () => {
     const root = { setAttribute: vi.fn() };
 

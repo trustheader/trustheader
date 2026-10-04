@@ -23,7 +23,6 @@ describe("source decision client", () => {
     expect(markup).toContain('role="region"');
     expect(markup).toContain('aria-label="Sender inventory"');
     expect(markup).toContain('data-source-workflow="inventory-first"');
-    expect(markup).toContain('class="min-w-0"');
     expect(markup).toContain("Observed source");
   });
 

@@ -256,9 +256,7 @@ describe("TrustHeader reports screen", () => {
   it("explains how assessment evidence leads to verification", () => {
     const markup = renderToStaticMarkup(createElement(AssessmentSurfaceGuidance));
 
-    expect(markup).toContain(
-      '<details class="bg-surface px-6 py-3 text-sm text-ink-soft" id="assessments-guidance">',
-    );
+    expect(markup).toMatch(/<details\b[^>]*\bid="assessments-guidance"/u);
     expect(markup).toContain('aria-controls="assessments-guidance-content"');
     expect(markup).toContain("How to use an assessment");
     expect(markup).toContain("run verification again");
@@ -520,9 +518,17 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain('data-stat="unresolved"');
     expect(markup).toContain('data-stat="failures"');
     expect(markup).toContain('data-stat="aggregates"');
-    expect(markup.match(/class="text-2xl font-semibold tabular-nums">2<\/div>/gu)).toHaveLength(2);
-    expect(markup).toContain('class="text-2xl font-semibold tabular-nums">15</div>');
-    expect(markup).toContain('class="text-2xl font-semibold tabular-nums">1</div>');
+    for (const [stat, value] of Object.entries({
+      ingested: 2,
+      records: 15,
+      unresolved: 2,
+      failures: 1,
+      aggregates: 1,
+    })) {
+      expect(markup).toMatch(
+        new RegExp(`data-stat="${stat}"(?:(?!data-stat=)[\\s\\S])*?>${value}</div>`, "u"),
+      );
+    }
     expect(markup).not.toContain("187");
     expect(markup).not.toContain("28,109");
   });
@@ -552,12 +558,8 @@ describe("TrustHeader reports screen", () => {
       }),
     );
 
-    expect(markup).toMatch(
-      /data-stat="ingested"[^]*?class="text-2xl font-semibold tabular-nums">2<\/div>/u,
-    );
-    expect(markup).toMatch(
-      /data-stat="failures"[^]*?class="text-2xl font-semibold tabular-nums">2<\/div>/u,
-    );
+    expect(markup).toMatch(/data-stat="ingested"(?:(?!data-stat=)[\s\S])*?>2<\/div>/u);
+    expect(markup).toMatch(/data-stat="failures"(?:(?!data-stat=)[\s\S])*?>2<\/div>/u);
     expect(markup.match(/data-failure-report-source="192\.0\.2\.3"/gu)).toHaveLength(2);
   });
 

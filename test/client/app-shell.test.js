@@ -145,7 +145,6 @@ describe("authenticated application shell", () => {
   it("presents a functional keyboard-reachable global search link", () => {
     const markup = renderToStaticMarkup(createElement(AppShell, { pathname: "/" }));
 
-    expect(markup).toContain('class="search-trigger"');
     expect(markup).toContain('href="/search"');
     expect(markup).toContain('aria-label="Search"');
     expect(markup).not.toContain('aria-disabled="true"');

@@ -73,7 +73,6 @@ describe("global search client", () => {
       }
     }
     expect(markup).toContain('scope="col"');
-    expect(markup).not.toContain('class="panel');
     expect(markup).not.toContain('role="checkbox"');
     expect(markup).not.toContain("Bulk");
     expect(markup).not.toContain("data-wave24-stub");

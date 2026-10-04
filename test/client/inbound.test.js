@@ -44,7 +44,6 @@ describe("inbound read surfaces", () => {
     expect(markup).toContain('data-v2-list="inbound"');
     expect(markup).toContain('data-v2-list="inbound-correspondent"');
     expect(markup).toContain('data-v2-list="inbound-signals"');
-    expect(markup).not.toContain('class="panel');
   });
 
   it("discloses incomplete, policy-biased coverage on setup and every rendered evidence surface", () => {

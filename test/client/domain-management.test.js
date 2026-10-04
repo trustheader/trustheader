@@ -94,7 +94,6 @@ describe("domain management handoff structure", () => {
     expect(markup).toContain('data-v2-list="domains"');
     expect(markup).toContain('href="/domains/new"');
     expect(markup).not.toContain('data-v2-editor="domain-add"');
-    expect(markup).not.toContain('class="domain-detail-panel"');
     expect(markup).toContain('data-v2-list="domains"');
   });
 
@@ -118,8 +117,8 @@ describe("domain management handoff structure", () => {
     );
 
     expect(markup).toContain("Loading domain…");
-    expect(markup).not.toContain('class="panel panel-default domain-add-panel"');
-    expect(markup).not.toContain('class="panel panel-flush domain-list-panel"');
+    expect(markup).not.toContain('data-v2-editor="domain-add"');
+    expect(markup).not.toContain('data-v2-list="domains"');
   });
 });
 
