@@ -107,6 +107,17 @@ function isNonDeliverableAddress(value) {
   return labels.some((label) => NON_DELIVERABLE_MAILBOX_LABELS.has(label));
 }
 
+/**
+ * An RFC 8601 `ptype.property` name in an assignment (`smtp.mailfrom=`, `header.from =`) is a
+ * property name, not a hostname. Only exactly two labels with a registered ptype count, and only
+ * when an `=` follows, so a bare `smtp.<name>` hostname is still reported.
+ */
+function isAuthenticationResultsProperty(value, text, end) {
+  return (
+    /^(?:smtp|header|body|policy)\.[a-z][a-z0-9-]*$/iu.test(value) && /^\s*=/u.test(text.slice(end))
+  );
+}
+
 function isFileExtension(value) {
   const parts = value.toLowerCase().split(".");
   const extension = parts.slice(-2).join(".");
@@ -418,6 +429,7 @@ function scanTextValues(texts, { includeFictional = false, sourceCode = false } 
       if (
         (!includeFictional && isFictionalDomain(domain)) ||
         isFileExtension(domain) ||
+        isAuthenticationResultsProperty(match[0], text, start + match[0].length) ||
         isUnquotedSourceMemberAccess(match[0], sourceCode, sourceNonCode, start) ||
         !hasSensitiveDomainContext(text, start)
       ) {

@@ -139,6 +139,46 @@ describe("public identifier policy", () => {
     expect(findings).toEqual([]);
   });
 
+  it("does not report an RFC 8601 ptype.property name as a hostname", () => {
+    const findings = scanDecodedContent(
+      Buffer.from(
+        [
+          "a submission server adds `<host> smtp.user=<hidden>; auth=pass`",
+          "<recipient> header.from = sender",
+          "<host>policy.dmarc=reject",
+          "<mail> body.hash=x",
+        ].join("\n"),
+      ),
+      { includeFictional: true },
+    );
+
+    expect(findings).toEqual([]);
+  });
+
+  it("still reports smtp-labelled hostnames that are not a property assignment", () => {
+    const findings = scanDecodedContent(
+      Buffer.from(
+        [
+          "<host> smtp.invalid",
+          "<host> smtp.policy-sweep.invalid=1",
+          "<hostname>header.policy-sweep.invalid",
+        ].join("\n"),
+      ),
+      { includeFictional: true },
+    );
+
+    expect(findings).toEqual(
+      expect.arrayContaining(
+        ["smtp.invalid", "smtp.policy-sweep.invalid", "header.policy-sweep.invalid"].map(
+          (hostname) => ({
+            identifierClass: "domain-or-hostname",
+            fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+          }),
+        ),
+      ),
+    );
+  });
+
   it("reports a quoted hostname in a source sensitive assignment", () => {
     const hostname = "quoted.policy-sweep.invalid";
     const findings = scanDecodedContent(Buffer.from(`hostname = "${hostname}"`), {
