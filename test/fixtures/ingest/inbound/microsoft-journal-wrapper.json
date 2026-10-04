@@ -1,0 +1,25 @@
+{
+  "evidenceClass": "production-captured-shape-only",
+  "providerPath": "microsoft-365",
+  "classification": "journal-wrapper",
+  "structure": {
+    "outerHeaderNames": [
+      "other-header",
+      "arc-seal",
+      "other-header",
+      "arc-authentication-results",
+      "received-spf",
+      "authentication-results",
+      "other-header"
+    ],
+    "embeddedHeaderNames": [
+      "other-header",
+      "authentication-results",
+      "received-spf",
+      "other-header"
+    ],
+    "wrapper": "multipart-message-rfc822",
+    "selectedHeaderBoundary": "embedded",
+    "approvedHeaderOrder": ["authentication-results", "received-spf"]
+  }
+}
