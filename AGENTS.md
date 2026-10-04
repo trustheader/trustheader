@@ -82,9 +82,9 @@ binding and code change goes through a release.
 
 A script-API write marks the Worker last-updated-out-of-band, and the next
 `wrangler versions upload --strict` refuses it - after the release job has already applied migrations,
-so production is left half-advanced with new schema and old code. The release workflow now recognises
-that one message and retries without `--strict`, which recovers the release but does not make the
-out-of-band write safe: it is still silently discarded by the next deploy.
+so production is left half-advanced with new schema and old code. The release workflow
+recovers by retrying without `--strict`, but the out-of-band write is still silently discarded by the
+next deploy.
 
 Staging is not covered by this. Change a staging binding directly whenever it is useful.
 
@@ -99,21 +99,6 @@ it can, and a shipped licence violation is not a bug to fix later.
 
 `just check` is the gate. Run `just` with stdin from `/dev/null`. Recipes marked `[confirm]` mutate
 live resources; never bypass one with `--yes` or `JUST_YES=1`.
-
-## Tracker
-
-- Never use the bare form of a field that has an `--append-*` variant (`--notes`, `--plan`,
-  `--final-summary`). The bare flag silently replaces the whole section, an open upstream bug that
-  destroys another session's writes with no warning. Check `--help` for an append variant before
-  using any field-setting flag.
-- A second `task edit` REPLACES what the first set, for every flag with set semantics and no
-  `--append-` form: `--dep`, `--assignee`, `--label`, `--ref`, `--acceptance-criteria`,
-  `--modified-file`. Repeating a flag within one call is additive and correct. Prefer the additive
-  forms where they exist: `--add-label`, `--ac`, `--add-ref`.
-- Finalize in one call, so an interrupted session cannot leave finished work looking unfinished:
-  `backlog task edit MSS-0007 --check-ac 1 --check-ac 2 -s Done`.
-- Section boundaries in task markdown are HTML-comment markers: break one and the section is
-  silently dropped with exit code 0, and there is no repair command. One lane per task.
 
 ## Verification
 
