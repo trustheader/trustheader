@@ -110,9 +110,13 @@ that remains the original message is a re-send.
 Every inbound inventory, verdict mix, signal and posture result is built only from copies that reached
 this service. It is not the complete inbound flow. The absent subset is not random: re-sent originals
 whose authentication or sealed-chain evidence fails are more likely to be rejected before this
-Worker. The selection effect is carried sealed-chain survival, not sender policy strictness. An
-enforcing-policy sender can survive when the forwarding service seals and the receiving edge honours
-the chain. The wrapper's outer ARC does not establish which headers survive inside the original.
+Worker. For re-sent originals the selection effect is carried sealed-chain survival, not sender
+policy strictness. An enforcing-policy sender can survive when the forwarding service seals and the
+receiving edge honours the chain. Wrapped copies have a different bias: a wrapper that is not
+DKIM-signed or SPF-aligned for the original sender's domain, such as a Microsoft 365 journal report,
+is rejected on DMARC whenever that sender publishes `p=reject`, so a journal route observes only
+non-enforcing senders. The wrapper's outer ARC does not establish which headers survive inside the
+original.
 
 Stored rows cannot reveal the total number rejected before the Worker, so they provide neither a
 full-flow denominator nor a loss rate. At approximately 18:00Z, the re-sending route was narrowed to
@@ -181,6 +185,12 @@ message is included unaltered as an attachment to the journal report.
 
 Monitor journal non-delivery reports. Microsoft documents retries for an unavailable journaling
 mailbox, but a successful provider rule does not guarantee complete evidence in this application.
+
+Expect a steady stream of them. Journal reports are system messages that Exchange Online does not
+DKIM-sign, and tenant mail flow rules do not apply to them. The receiving service rejects every
+journal report whose original sender publishes an enforcing DMARC policy, and it has no exemption
+setting. This route therefore covers only senders that do not enforce DMARC; do not read its
+evidence as representative of all inbound mail.
 
 ### Google Workspace / Gmail
 

@@ -16,6 +16,7 @@ describe("inbound coverage documentation", () => {
       expect(content).toContain("before this Worker runs");
       expect(content).toContain("undeliverable");
       expect(content).toContain("not random");
+      expect(content).toContain("observes only non-enforcing senders");
       expect(content).toContain("loss rate");
       expect(content).toContain("different populations");
       expect(content).toContain("14 wrapped copies and 27 surviving re-sent copies");

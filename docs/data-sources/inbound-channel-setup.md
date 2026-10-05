@@ -37,10 +37,21 @@ The receiving service can then reject the copy before this Worker runs and send 
 notice to the operator. No Worker control, admission record, or stored evidence exists for a copy
 rejected at that stage.
 
+A wrapper is not automatically admitted either. The receiving service rejects mail that fails the
+sender's DMARC policy, and in production it rejected exactly the journal reports whose original
+sender enforces DMARC. Some wrappers, Microsoft 365 journal reports among them, are neither
+DKIM-signed nor SPF-aligned for the original sender's domain, so the receiving service
+rejects every such wrapper whose original sender publishes an enforcing DMARC policy (`p=reject`),
+before this Worker runs, and each rejection can bounce to the tenant's journal undeliverable address.
+A journal-report route therefore observes only senders that do not enforce DMARC. That bias is
+strong: in one production tenant most journal reports were rejected this way.
+
 Consequently, every inbound evidence surface describes only observed copies, not the complete inbound
-flow. Selection is on whether an intact sealed chain carries across the forwarding path, not on
-sender policy strictness: an enforcing-policy sender can survive when the forwarding service seals
-and the receiving edge honours the seal. This selection is not random. Outer wrapper ARC says nothing about the attached original.
+flow. For re-sent originals, selection is on whether an intact sealed chain carries across the
+forwarding path, not on sender policy strictness: an enforcing-policy sender can survive when the
+forwarding service seals and the receiving edge honours the seal. For wrappers that do not
+authenticate as the original sender, selection is on sender policy: enforcing senders are missing.
+In both cases the absent subset is not random. Outer wrapper ARC says nothing about the attached original.
 Stored evidence has no
 denominator for copies rejected before this Worker, so it cannot establish a loss rate. At
 approximately 18:00Z, the re-sending route was narrowed to direct arrivals only; observations before
@@ -142,6 +153,11 @@ discard of outbound copies does not reduce provider-side copying or SMTP transit
 3. Select the intended recipients and choose **Global** for the message scope.
 4. Review full-copy privacy and journal non-delivery handling, then enable the rule.
 5. Send a controlled inbound message. Keep the state unverified until the product observes receipt.
+
+Journal reports for originals whose sender publishes `p=reject` are rejected by the receiving
+service on DMARC before they reach this application, and each one bounces to the journal
+undeliverable address. This route observes only non-enforcing senders. See
+[Copy mechanism and coverage boundary](#copy-mechanism-and-coverage-boundary).
 
 ## Google Workspace / Gmail dual delivery
 
