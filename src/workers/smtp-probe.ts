@@ -47,24 +47,35 @@ export class SmtpProbeContainer extends Container<SmtpProbeWorkerEnvironment> {
   enableInternet = true;
   private readonly admission = createDurableProbeAdmission(this.ctx.storage);
 
-  constructor(ctx: DurableObjectState<object>, env: SmtpProbeWorkerEnvironment) {
-    super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => {
-      if ((await this.listSchedules("pruneExpiredSecurityState")).length === 0) {
-        await this.schedule(120, "pruneExpiredSecurityState");
-      }
-    });
-  }
-
+  /**
+   * Retained only to drain schedule rows persisted by earlier versions. Do not reschedule here:
+   * every wake renews the container's activity timeout, so a recurring schedule keeps it running
+   * forever. Do not delete it either: alarm() skips rows whose callback is missing without removing
+   * them, which loops the alarm.
+   */
   async pruneExpiredSecurityState(): Promise<void> {
-    try {
-      await pruneExpiredProbeSecurityState(this.ctx.storage);
-    } finally {
-      await this.schedule(120, "pruneExpiredSecurityState");
-    }
+    await pruneExpiredProbeSecurityState(this.ctx.storage);
   }
 
-  override fetch(request: Request): Promise<Response> {
+  override async fetch(request: Request): Promise<Response> {
+    // Nonce and rate state only grows when requests arrive, so prune it here rather than on a timer.
+    this.ctx.waitUntil(
+      pruneExpiredProbeSecurityState(this.ctx.storage).catch((error: unknown) => {
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: "smtp-probe-prune-failed",
+            worker: "smtp_probe",
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }),
+    );
+    return this.handleProbe(request);
+  }
+
+  private handleProbe(request: Request): Promise<Response> {
     const resolver = createResolver({
       primaryEndpoint: this.env.DNS_RESOLVER_PRIMARY,
       secondaryEndpoint: this.env.DNS_RESOLVER_SECONDARY,
