@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.35.1](https://github.com/m7kni/dmarc-reporties/compare/v0.35.0...v0.35.1) (2026-10-08)
+
+
+### Bug Fixes
+
+* **deps:** patch sharp and source-map-js advisories ([f6fb005](https://github.com/m7kni/dmarc-reporties/commit/f6fb005131b63ecc748dfcf096baf8facd5e72e4))
+* **deps:** pin patched undici within the current toolchain ([ae42ca1](https://github.com/m7kni/dmarc-reporties/commit/ae42ca1c86a9341bcf2ed94740dd6e2cd43590ba))
+* **deps:** restore patched undici with exact reviewed lock identity ([92b6d0f](https://github.com/m7kni/dmarc-reporties/commit/92b6d0f4c12dba2bbecd88ca9a74a507129ea994))
+* **inbound:** disclose that journal-report routes miss enforcing senders ([89d3788](https://github.com/m7kni/dmarc-reporties/commit/89d37884f701f2a53cf90750fa38d0e5a8ef944a))
+* **inbound:** keep Google's header.i DKIM signer and pin real Google header shapes ([33d2e5f](https://github.com/m7kni/dmarc-reporties/commit/33d2e5f49913357c711fe572aeba8d618d77657a))
+* **inbound:** read Microsoft journal-route verdicts in the provider dialect ([e4a797f](https://github.com/m7kni/dmarc-reporties/commit/e4a797f68f3214b06ef1812e65fd6888ccdad6a7))
+* **policy:** stop reporting RFC 8601 ptype.property names as hostnames ([ff137b4](https://github.com/m7kni/dmarc-reporties/commit/ff137b403e49fcd79eac67eefad45c658b3d5831))
+* **smtp-probe:** let the probe container sleep between probes ([7ff25ac](https://github.com/m7kni/dmarc-reporties/commit/7ff25ac9630f85f87e449ebdcfe84ce6645fcdec))
+
+
+### Documentation
+
+* **agents:** drop stale history, cached facts and restated global rules ([cfb9a89](https://github.com/m7kni/dmarc-reporties/commit/cfb9a8973a07fe5e2765ee17def84968d749915b))
+* distinguish protected production routes from tracked app routes ([2ba88c5](https://github.com/m7kni/dmarc-reporties/commit/2ba88c586152a5ecb54f7685c58e532ac41e02de))
+* **loop:** adopt the lean LOOP.md and point at the loop contract ([3f5fec9](https://github.com/m7kni/dmarc-reporties/commit/3f5fec99d104731b031abd8002836a1a22c6a7f9))
+* **loop:** declare main's known-red baseline and its owning task ([6d97a52](https://github.com/m7kni/dmarc-reporties/commit/6d97a529a7c391c56ac4ed1f0bf07717b20c06f2))
+* **loop:** run just test and just build as separate local gate steps ([1ee7b08](https://github.com/m7kni/dmarc-reporties/commit/1ee7b085da6c9ce63f4fade0482cca3d0d7fccc5))
+* **loop:** use the Grafana stack slug in LOOP.md ([e63ddf8](https://github.com/m7kni/dmarc-reporties/commit/e63ddf8f03bbd4ff6e2b40e2ff66d1fa7028550a))
+* publish canonical agent documents ([221dba0](https://github.com/m7kni/dmarc-reporties/commit/221dba0e8a79f465757a63d8bb7ecea052347413))
+* publish canonical agent documents ([eb48219](https://github.com/m7kni/dmarc-reporties/commit/eb482198c3894628bb201c94c112ce2d88985c60))
+* publish canonical agent documents ([8cf0aee](https://github.com/m7kni/dmarc-reporties/commit/8cf0aee6db301515d2cda52c95d2d8c2790c8117))
+* publish canonical agent documents ([787725e](https://github.com/m7kni/dmarc-reporties/commit/787725e2af559c204c8735b8649a698f62e7b9d1))
+* publish canonical agent documents ([8a14477](https://github.com/m7kni/dmarc-reporties/commit/8a14477a86596bd59bc30f4670a57d371ae10d4c))
+* publish canonical agent documents ([a11a198](https://github.com/m7kni/dmarc-reporties/commit/a11a198c83099ca34e4ba0b20d528dcad94f16c7))
+* publish canonical agent documents ([611331b](https://github.com/m7kni/dmarc-reporties/commit/611331bee1f914d1b0590e6ef7ff8d442bff408c))
+* publish canonical agent documents ([d49fd78](https://github.com/m7kni/dmarc-reporties/commit/d49fd78d7c917660ccd8c6d7695e57e34fbf9401))
+* publish canonical agent documents ([20d9466](https://github.com/m7kni/dmarc-reporties/commit/20d94661f6a3ee402202b98a6aca253b3c204814))
+* publish canonical agent documents ([bba54bf](https://github.com/m7kni/dmarc-reporties/commit/bba54bfa6ed0c1738c0c24d925769c9fafd8d851))
+* publish canonical agent documents ([2212f79](https://github.com/m7kni/dmarc-reporties/commit/2212f792a7500c640bbd4651057ffbd746c8adb7))
+* publish canonical agent documents ([215cabf](https://github.com/m7kni/dmarc-reporties/commit/215cabf3c1f5d388dbf6cabcceadc618e1ed0608))
+* publish canonical agent documents ([1920bba](https://github.com/m7kni/dmarc-reporties/commit/1920bbaf1249f41eb2e765265fdfb106e45b95f7))
+* publish canonical agent documents ([c2fe21b](https://github.com/m7kni/dmarc-reporties/commit/c2fe21b2e2d646d6b93d180e36443c269b3033af))
+* publish canonical agent documents ([fffee7b](https://github.com/m7kni/dmarc-reporties/commit/fffee7bc16ab1eb161e77261604fc980a2b2c0a8))
+* publish canonical agent documents ([7216244](https://github.com/m7kni/dmarc-reporties/commit/72162447d023c0e104113fd5a472040a61ed7aab))
+* record blocked production capture preflight ([077d60a](https://github.com/m7kni/dmarc-reporties/commit/077d60a63f2e62c44b142037f0c40c4c1954efea))
+* record loop105 production capture of the Microsoft journal route ([f833842](https://github.com/m7kni/dmarc-reporties/commit/f833842f75e7dc6e690dc85769258d749c8fd595))
+
+
+### Miscellaneous
+
+* record loop task execution and close dry-run acceptance debt ([4a4bfc8](https://github.com/m7kni/dmarc-reporties/commit/4a4bfc87d8da58be052988e8c7cc2c665eaeca6e))
+* retain reviewed identifiers for the patched lockfile ([e579cd9](https://github.com/m7kni/dmarc-reporties/commit/e579cd90b5b34d3e04e57a968d8c7a43c44e6600))
+
 ## [0.35.0](https://github.com/m7kni/dmarc-reporties/compare/v0.34.9...v0.35.0) (2026-09-28)
 
 
