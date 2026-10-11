@@ -12,6 +12,7 @@ import {
 } from "../../enrichment/platform-refresh";
 import type { VersionedR2Bucket } from "../../reference-data/versioned-r2";
 import type { ReportInclusionOrigin } from "../../shared/types";
+import { createCentralReportAddress } from "../../ingest/addressing";
 import type { EvidenceAvailability } from "../reports/models";
 import { loadSourceEntities, type SourceEntity, sourceEntityCompliance } from "../sources/entities";
 import type { SourceDecision } from "../sources/model";
@@ -21,6 +22,7 @@ import { createD1SourceDatabase } from "../sources/repository";
 import { buildRolloutAssessment } from "./projection";
 import type {
   RolloutAssessment,
+  RolloutPolicyObservation,
   RolloutReportObservation,
   RolloutSenderRemediationEvidence,
 } from "./types";
@@ -51,6 +53,11 @@ export interface RolloutRepositoryDependencies {
   ) => Promise<readonly RolloutSenderRemediationEvidence[]>;
   readonly loadSourceEntities?: (tenantId: string) => Promise<readonly SourceEntity[]>;
   readonly now?: () => Date;
+  readonly reportingDomain?: string;
+  readonly loadPolicyHistory?: (
+    tenantId: string,
+    policyDomain: string,
+  ) => Promise<readonly RolloutPolicyObservation[]>;
 }
 
 export interface RolloutRemediationSourceRow {
@@ -75,6 +82,7 @@ interface RolloutReportRow {
   readonly period_start: number;
   readonly period_end: number;
   readonly inclusion_origin: ReportInclusionOrigin;
+  readonly disposition: string | null;
 }
 
 interface RolloutReportEvidenceRow {
@@ -89,6 +97,7 @@ export function createD1RolloutRepository(
   database: D1Database,
   referenceData?: VersionedR2Bucket,
   now?: () => Date,
+  reportingDomain?: string,
 ): RolloutRepository {
   const sourceDatabase = createD1SourceDatabase(database);
   return createRolloutRepository({
@@ -105,6 +114,9 @@ export function createD1RolloutRepository(
     loadRemediationEvidence: (tenantId, policyDomain, snapshot) =>
       loadD1RolloutRemediationEvidence(database, referenceData, tenantId, policyDomain, snapshot),
     loadSourceEntities: (tenantId) => loadSourceEntities(sourceDatabase, tenantId),
+    loadPolicyHistory: (tenantId, policyDomain) =>
+      loadD1PolicyHistory(database, tenantId, policyDomain),
+    ...(reportingDomain === undefined ? {} : { reportingDomain }),
     ...(now === undefined ? {} : { now }),
   });
 }
@@ -140,6 +152,21 @@ export function createRolloutRepository(
             (record) =>
               record.recordKind === "dmarc" && record.state === "present" && record.value !== null,
           ) ?? [];
+        const policyHistory =
+          (await dependencies.loadPolicyHistory?.(tenantId, domain.domain)) ?? [];
+        const absent =
+          snapshot !== null &&
+          snapshot.records.some((record) => record.recordKind === "dmarc") &&
+          snapshot.records
+            .filter((record) => record.recordKind === "dmarc")
+            .every((record) => record.state === "absent");
+        const reportingAddress = !absent
+          ? undefined
+          : domain.ingest_mode === "per-zone"
+            ? `dmarc@${domain.domain}`
+            : dependencies.reportingDomain
+              ? createCentralReportAddress(domain.report_token, dependencies.reportingDomain)
+              : undefined;
         const reportObservations =
           reportObservationsByDomain === null
             ? await dependencies.loadReportObservations(tenantId, domain.domain)
@@ -158,19 +185,83 @@ export function createRolloutRepository(
             currentPolicy: {
               record: records.length === 1 ? (records[0]?.value ?? "") : "",
               observedAt: snapshot?.observedAt ?? domain.added_at,
+              absent,
             },
+            policyHistory,
+            ...(reportingAddress === undefined ? {} : { reportingAddress }),
             now: rolloutCurrentTimestamp(dependencies.now?.() ?? new Date()),
             delegation: { configured: false },
             remediationEvidence,
             ...(sourceEntities === null
               ? {}
-              : { sourceEntities: sourceEntitiesForInventory(sourceEntities, inventory) }),
+              : {
+                  sourceEntities: sourceEntitiesForInventory(sourceEntities, inventory),
+                }),
           }),
         );
       }
       return Object.freeze(assessments);
     },
   };
+}
+
+interface PolicyHistoryRow {
+  readonly tenant_id: string;
+  readonly domain: string;
+  readonly id: string;
+  readonly observed_at: string;
+  readonly state: string | null;
+  readonly value: string | null;
+}
+
+/** Bounded recent observations; stage age is the earliest contiguous stored evidence, not a publication date. */
+async function loadD1PolicyHistory(
+  database: D1Database,
+  tenantId: string,
+  policyDomain: string,
+): Promise<readonly RolloutPolicyObservation[]> {
+  const result = await prepareTenantScoped(
+    database,
+    tenantId,
+    `
+    SELECT snapshot.tenant_id, snapshot.domain, snapshot.id, snapshot.observed_at,
+           record.state, record.value
+    FROM (
+      SELECT tenant_id, domain, id, observed_at FROM domain_dns_snapshot
+      WHERE tenant_id = ? AND domain = ?
+      ORDER BY observed_at DESC, id DESC LIMIT 100
+    ) AS snapshot
+    LEFT JOIN domain_dns_snapshot_record AS record
+      ON record.tenant_id = snapshot.tenant_id AND record.snapshot_id = snapshot.id
+      AND record.record_kind = 'dmarc'
+    ORDER BY snapshot.observed_at, snapshot.id, record.answer_index`,
+    [policyDomain],
+  ).all();
+  const grouped = new Map<string, PolicyHistoryRow[]>();
+  for (const row of result.results as PolicyHistoryRow[]) {
+    if (row.tenant_id !== tenantId || row.domain !== policyDomain)
+      throw new Error("rollout policy history read crossed its domain boundary");
+    grouped.set(row.id, [...(grouped.get(row.id) ?? []), row]);
+  }
+  return Object.freeze(
+    [...grouped.values()].flatMap((rows) => {
+      // A lookup gap is not an observed policy transition; keep actual invalid records as boundaries.
+      if (rows.some((row) => row.state === null || row.state === "unresolved")) return [];
+      const first = rows[0];
+      if (first === undefined) throw new Error("rollout policy history is empty");
+      const present = rows.filter((row) => row.state === "present" && row.value !== null);
+      return [
+        Object.freeze({
+          observedAt: first.observed_at,
+          record:
+            present.length === 1 && rows.every((row) => row.state === "present")
+              ? (present[0]?.value ?? "")
+              : "",
+          absent: rows.every((row) => row.state === "absent"),
+        }),
+      ];
+    }),
+  );
 }
 
 function sourceEntitiesForInventory(
@@ -504,7 +595,7 @@ async function loadD1ReportObservationRows(
        row.tenant_id, report.policy_domain, row.source_ip,
        source.provider_key, source.as_org,
        SUM(row.count) AS message_count,
-       row.dkim_evaluated, row.spf_evaluated,
+       row.dkim_evaluated, row.spf_evaluated, row.disposition,
        report.period_start, report.period_end,
        CASE
          WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
@@ -535,7 +626,7 @@ async function loadD1ReportObservationRows(
      GROUP BY
        row.tenant_id, report.policy_domain, row.source_ip,
        source.provider_key, source.as_org,
-       row.dkim_evaluated, row.spf_evaluated,
+       row.dkim_evaluated, row.spf_evaluated, row.disposition,
        report.period_start, report.period_end, inclusion_origin
      ORDER BY report.period_end, row.source_ip, inclusion_origin`,
     policyDomain === undefined ? [] : [policyDomain],
@@ -557,5 +648,6 @@ function rolloutReportObservation(row: RolloutReportRow): RolloutReportObservati
     periodStart: row.period_start,
     periodEnd: row.period_end,
     inclusionOrigin: row.inclusion_origin,
+    disposition: row.disposition,
   });
 }

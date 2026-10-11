@@ -1795,7 +1795,8 @@ function preResolutionOutcomeFromDeadLetter(
   message: DeadLetterEnvelope,
 ): import("../storage/pre-resolution-retention").PreResolutionOutcome | null {
   const prefix = "ingest-recipient-";
-  if (!message.failure.code.startsWith(prefix)) return null;
+  const unresolvedTenant = message.body.tenantId === "";
+  if (!message.failure.code.startsWith(prefix)) return unresolvedTenant ? "unknown" : null;
   const outcome = message.failure.code.slice(prefix.length);
   if (
     outcome !== "unknown" &&
@@ -1803,7 +1804,7 @@ function preResolutionOutcomeFromDeadLetter(
     outcome !== "removed" &&
     outcome !== "ambiguous"
   ) {
-    return null;
+    return unresolvedTenant ? "unknown" : null;
   }
   return outcome;
 }

@@ -1,6 +1,8 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { receiptFixture } from "./receipt-fixture";
+
 import type { TenantDatabase } from "../../../src/data/tenant";
 import {
   createD1ReporterCoverageRepository,
@@ -58,11 +60,48 @@ function coverageRow(overrides: Partial<Record<string, unknown>> = {}): Record<s
     received_report_count: 3,
     zero_volume_report_count: 1,
     cadence_hours: 24,
+    last_live_received_at: "2026-08-20T00:00:00.000Z",
+    authentic_count: 0,
+    operator_count: 0,
+    unassessed_count: 3,
+    smtp_count: 3,
+    http_count: 0,
+    import_count: 0,
+    unknown_count: 0,
     ...overrides,
   };
 }
 
 describe("reporter coverage repository", () => {
+  it("does not infer stopped reporting from imports or unattributed historical receipts", async () => {
+    const fixture = receiptFixture();
+    try {
+      const rows = await createD1ReporterCoverageRepository(fixture.database).listReporterCoverage(
+        "tenant-a",
+        "example.invalid",
+        new Date("2026-08-25T00:00:00.000Z"),
+      );
+      for (const name of ["Imported receiver", "Unknown receiver"]) {
+        expect(rows.find((row) => row.reporterName === name)).toMatchObject({
+          status: "cadence-unavailable",
+          cadenceHours: null,
+          stoppedAfterHours: null,
+        });
+      }
+      expect(
+        fixture.sqlite
+          .prepare("SELECT ingest_origin FROM ingest_receipt_event WHERE r2_key = 'unknown-1'")
+          .get(),
+      ).toMatchObject({ ingest_origin: "unknown" });
+      expect(
+        fixture.sqlite
+          .prepare("SELECT COUNT(*) AS count FROM ingest_receipt_event WHERE r2_key = 'missing-1'")
+          .get(),
+      ).toMatchObject({ count: 0 });
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
   it("uses report receipt history, excluding other tenants and excluded reports", async () => {
     sqlite = new DatabaseSync(":memory:");
     sqlite.exec(`
@@ -75,7 +114,8 @@ describe("reporter coverage repository", () => {
         policy_domain TEXT NOT NULL,
         received_at TEXT NOT NULL,
         record_count INTEGER NOT NULL,
-        authenticity_effective_disposition TEXT
+        authenticity_effective_disposition TEXT,
+        r2_key TEXT
       );
       CREATE TABLE report_authenticity_override (
         tenant_id TEXT NOT NULL,
@@ -84,17 +124,24 @@ describe("reporter coverage repository", () => {
         decision TEXT NOT NULL,
         commit_order INTEGER NOT NULL
       );
+      CREATE TABLE ingest_receipt_event (
+        tenant_id TEXT, r2_key TEXT, received_at TEXT, ingest_origin TEXT,
+        UNIQUE (tenant_id, r2_key)
+      );
+      INSERT INTO ingest_receipt_event VALUES
+        ('tenant-a', 'raw-1', '2026-08-18T00:00:00.000Z', 'smtp'),
+        ('tenant-a', 'raw-2', '2026-08-19T00:00:00.000Z', 'smtp');
       INSERT INTO report VALUES
         (1, 'tenant-a', 'dmarc-aggregate', 'Example receiver', 'reports@receiver.invalid',
-          'example.invalid', '2026-08-18T00:00:00.000Z', 4, NULL),
+          'example.invalid', '2026-08-18T00:00:00.000Z', 4, NULL, 'raw-1'),
         (2, 'tenant-a', 'dmarc-aggregate', 'Example receiver', 'reports@receiver.invalid',
-          'example.invalid', '2026-08-19T00:00:00.000Z', 0, NULL),
+          'example.invalid', '2026-08-19T00:00:00.000Z', 0, NULL, 'raw-2'),
         (3, 'tenant-a', 'dmarc-aggregate', 'Example receiver', 'reports@receiver.invalid',
-          'example.invalid', '2026-08-20T00:00:00.000Z', 7, 'exclude'),
+          'example.invalid', '2026-08-20T00:00:00.000Z', 7, 'exclude', 'raw-3'),
         (4, 'tenant-b', 'dmarc-aggregate', 'Other tenant', 'reports@other.invalid',
-          'example.invalid', '2026-08-20T00:00:00.000Z', 9, NULL),
+          'example.invalid', '2026-08-20T00:00:00.000Z', 9, NULL, 'raw-4'),
         (5, 'tenant-a', 'tlsrpt', NULL, 'reports@tls.invalid',
-          'example.invalid', '2026-08-20T00:00:00.000Z', 2, NULL);
+          'example.invalid', '2026-08-20T00:00:00.000Z', 2, NULL, 'raw-5');
     `);
 
     const repository = createD1ReporterCoverageRepository(sqliteDatabase(sqlite));
@@ -113,7 +160,7 @@ describe("reporter coverage repository", () => {
         zeroVolumeReportCount: 0,
         cadenceHours: null,
         status: "cadence-unavailable",
-        inclusionOrigin: "unassessed",
+        inclusionOrigins: { "authentically-included": 0, "operator-included": 0, unassessed: 1 },
       }),
       expect.objectContaining({
         reporterName: "Example receiver",
@@ -122,7 +169,7 @@ describe("reporter coverage repository", () => {
         zeroVolumeReportCount: 1,
         cadenceHours: 24,
         status: "receiving",
-        inclusionOrigin: "unassessed",
+        inclusionOrigins: { "authentically-included": 0, "operator-included": 0, unassessed: 2 },
       }),
     ]);
   });
@@ -149,7 +196,9 @@ describe("reporter coverage repository", () => {
         timeSinceLastReceiptHours: 120,
         stoppedAfterHours: STOPPED_REPORTING_MIN_HOURS,
         status: "stopped-reporting",
-        inclusionOrigin: "unassessed",
+        lastLiveReceivedAt: "2026-08-20T00:00:00.000Z",
+        inclusionOrigins: { "authentically-included": 0, "operator-included": 0, unassessed: 3 },
+        receiptOrigins: { smtp: 3, "http-tlsrpt": 0, "operator-upload": 0, unknown: 0 },
       },
     ]);
 

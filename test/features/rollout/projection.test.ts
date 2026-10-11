@@ -52,6 +52,170 @@ function input(overrides: Partial<RolloutProjectionInput> = {}): RolloutProjecti
   };
 }
 
+describe("truthful rollout guidance", () => {
+  it.each(["quarantine", "reject"] as const)(
+    "models only steps stricter than active %s",
+    (policy) => {
+      const result = buildRolloutAssessment(
+        input({
+          currentPolicy: { record: `v=DMARC1; p=${policy}`, observedAt: now },
+        }),
+      );
+      expect(result.impacts.map(({ targetPolicy }) => targetPolicy)).toEqual(
+        policy === "reject" ? [] : ["reject"],
+      );
+    },
+  );
+
+  it("separates wholly failing undecided spoofing from approved sender remediation", () => {
+    const spoof = {
+      ...establishedSource,
+      sourceIp: "192.0.2.11",
+      classification: "unknown" as const,
+      authentication: "fail" as const,
+    };
+    const result = buildRolloutAssessment(
+      input({
+        currentPolicy: { record: "v=DMARC1; p=reject", observedAt: now },
+        inventory: {
+          domain: "example.invalid",
+          observedSince,
+          observedUntil,
+          sources: [spoof],
+        },
+        reportObservations: [
+          {
+            sourceIp: spoof.sourceIp,
+            messageCount: 100,
+            dkimEvaluated: "fail",
+            spfEvaluated: "fail",
+            disposition: "reject",
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+        remediationEvidence: [
+          {
+            sourceIp: spoof.sourceIp,
+            decision: "unreviewed",
+            platform: null,
+            dkimRecords: [],
+          },
+        ],
+        sourceEntities: [
+          sourceEntity({
+            key: "unresolved:spoof",
+            name: "Unknown source",
+            addresses: [spoof.sourceIp],
+          }),
+        ],
+      }),
+    );
+    expect(result.blockers).toEqual([]);
+    expect(result.senderRemediations).toEqual([]);
+    expect(result.blockedSpoofing).toEqual([
+      expect.objectContaining({
+        sourceIp: spoof.sourceIp,
+        messageCount: 100,
+        blockedMessages: 100,
+      }),
+    ]);
+    expect(result.readiness.blockingSourceCount).toBe(0);
+
+    const approved = buildRolloutAssessment(
+      input({
+        currentPolicy: { record: "v=DMARC1; p=reject", observedAt: now },
+        inventory: {
+          domain: "example.invalid",
+          observedSince,
+          observedUntil,
+          sources: [spoof],
+        },
+        reportObservations: [
+          {
+            sourceIp: spoof.sourceIp,
+            messageCount: 100,
+            dkimEvaluated: "fail",
+            spfEvaluated: "fail",
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+        remediationEvidence: [
+          {
+            sourceIp: spoof.sourceIp,
+            decision: "approved",
+            platform: null,
+            dkimRecords: [],
+          },
+        ],
+      }),
+    );
+    expect(approved.blockers.some(({ kind }) => kind === "unauthenticated-sender")).toBe(true);
+    expect(approved.blockedSpoofing).toEqual([]);
+  });
+
+  it("retains decision blockers before a quarantine-to-reject advance", () => {
+    const result = buildRolloutAssessment(
+      input({
+        currentPolicy: { record: "v=DMARC1; p=quarantine", observedAt: now },
+        inventory: {
+          domain: "example.invalid",
+          observedSince,
+          observedUntil,
+          sources: [{ ...establishedSource, classification: "unknown", authentication: "fail" }],
+        },
+        reportObservations: [
+          {
+            sourceIp: establishedSource.sourceIp,
+            messageCount: 100,
+            dkimEvaluated: "fail",
+            spfEvaluated: "fail",
+            disposition: "quarantine",
+            periodStart: observedSince,
+            periodEnd: observedUntil,
+          },
+        ],
+      }),
+    );
+    expect(result.blockedSpoofing).toEqual([]);
+    expect(result.blockers.some(({ kind }) => kind === "unidentified-sender")).toBe(true);
+    expect(result.nextAction?.blocked).toBe(true);
+    expect(result.recommendation).toBe("hold");
+  });
+
+  it("keeps passing undecided entity review neutral and omits duplicate address remediation", () => {
+    const entity = {
+      ...sourceEntity({
+        key: "catalogue:fictional",
+        name: "Fictional Mail",
+        addresses: ["192.0.2.10", "192.0.2.11"],
+      }),
+      compliancePercent: 100,
+    };
+    const result = buildRolloutAssessment(
+      input({
+        sourceEntities: [entity],
+        remediationEvidence: [
+          {
+            sourceIp: "192.0.2.10",
+            decision: "unreviewed",
+            platform: null,
+            dkimRecords: [],
+          },
+        ],
+      }),
+    );
+    expect(result.blockers.filter(({ kind }) => kind === "source-entity-decision")).toEqual([
+      expect.objectContaining({
+        severity: "warn",
+        sourceEntityKey: entity.key,
+      }),
+    ]);
+    expect(result.senderRemediations).toEqual([]);
+  });
+});
+
 describe("rollout readiness and policy impact", () => {
   it("counts unresolved named source entities once and links each blocker to remediation", () => {
     const result = buildRolloutAssessment(
@@ -122,7 +286,10 @@ describe("rollout readiness and policy impact", () => {
       }),
     );
 
-    expect(result.readiness).toMatchObject({ state: "ready", blockingSourceCount: 0 });
+    expect(result.readiness).toMatchObject({
+      state: "ready",
+      blockingSourceCount: 0,
+    });
     expect(result.blockers).toEqual([]);
   });
 
