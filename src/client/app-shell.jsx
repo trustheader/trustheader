@@ -119,7 +119,11 @@ export const navigation = [
       },
       { href: "/tls", label: "TLS delivery", icon: LockKeyIcon },
       { href: "/incidents", label: "Spoof incidents", icon: SirenIcon },
-      { href: "/registration", label: "Registrations", icon: IdentificationCardIcon },
+      {
+        href: "/registration",
+        label: "Registrations",
+        icon: IdentificationCardIcon,
+      },
       {
         href: "/inbound",
         label: "Inbound analysis",
@@ -132,8 +136,16 @@ export const navigation = [
   {
     label: "Policy",
     items: [
-      { href: "/rollout", label: "Rollout & enforcement", icon: PaperPlaneTiltIcon },
-      { href: "/compliance", label: "Compliance evidence", icon: SealCheckIcon },
+      {
+        href: "/rollout",
+        label: "Rollout & enforcement",
+        icon: PaperPlaneTiltIcon,
+      },
+      {
+        href: "/compliance",
+        label: "Compliance evidence",
+        icon: SealCheckIcon,
+      },
     ],
   },
   {
@@ -163,7 +175,11 @@ export const navigation = [
       { href: "/audit", label: "Audit log", icon: ListMagnifyingGlassIcon },
       { href: "/usage", label: "Storage and usage", icon: DatabaseIcon },
       { href: "/retention", label: "Retention", icon: CalendarDotIcon },
-      { href: "/pending-changes", label: "Pending changes", icon: FileTextIcon },
+      {
+        href: "/pending-changes",
+        label: "Pending changes",
+        icon: FileTextIcon,
+      },
     ],
   },
 ];
@@ -732,6 +748,7 @@ export function DemoModeBanner({ demoMode }) {
 }
 
 function findCurrentLabel(route) {
+  if (route === "/search") return "Search";
   if (route === "/domains/:domain/exit") return "Exit and portability";
   if (route === "/not-found") return "Page not found";
   for (const group of navigation) {

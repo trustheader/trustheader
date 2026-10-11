@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, calloutClass } from "./shell-primitives.jsx";
@@ -28,7 +28,9 @@ export async function loadSearch(query, request = defaultFetch) {
 
 export default function SearchPage({ search = "", request = defaultFetch }) {
   const query = queryFromSearch(search);
-  const [state, setState] = useState({ status: query === null ? "idle" : "loading" });
+  const [state, setState] = useState({
+    status: query === null ? "idle" : "loading",
+  });
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     if (query === null) {
@@ -38,9 +40,11 @@ export default function SearchPage({ search = "", request = defaultFetch }) {
     const controller = new globalThis.AbortController();
     setState({ status: "loading" });
     void loadSearch(query, (input, init) => request(input, { ...init, signal: controller.signal }))
-      .then((result) => setState({ status: "ready", result }))
+      .then((result) => {
+        if (!controller.signal.aborted) setState({ status: "ready", result });
+      })
       .catch((error) => {
-        if (error?.name !== "AbortError") {
+        if (!controller.signal.aborted && error?.name !== "AbortError") {
           setState({
             status: "error",
             message: error instanceof Error ? error.message : "Search could not be loaded.",
@@ -60,6 +64,16 @@ export default function SearchPage({ search = "", request = defaultFetch }) {
 }
 
 export function SearchView({ query = "", state = { status: "ready" }, result = null, onRetry }) {
+  const [draft, setDraft] = useState(() => query || readSearchDraft());
+  const previousQuery = useRef(query);
+  const focusQuery = useCallback((input) => input?.focus(), []);
+  useEffect(() => {
+    if (query !== previousQuery.current) {
+      previousQuery.current = query;
+      setDraft(query);
+      saveSearchDraft(query);
+    }
+  }, [query]);
   return (
     <section
       aria-labelledby="search-heading"
@@ -93,7 +107,12 @@ export function SearchView({ query = "", state = { status: "ready" }, result = n
             name="q"
             required
             type="search"
-            defaultValue={query}
+            ref={focusQuery}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              saveSearchDraft(event.target.value);
+            }}
           />
         </label>
         <Button type="submit">Search</Button>
@@ -198,6 +217,22 @@ function SearchGroup({ group }) {
       )}
     </section>
   );
+}
+
+const SEARCH_DRAFT_KEY = "trustheader-search-draft";
+function readSearchDraft() {
+  try {
+    return globalThis.sessionStorage?.getItem(SEARCH_DRAFT_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+function saveSearchDraft(value) {
+  try {
+    globalThis.sessionStorage?.setItem(SEARCH_DRAFT_KEY, value);
+  } catch {
+    // A blocked browser store must not prevent typing or searching.
+  }
 }
 
 function queryFromSearch(search) {

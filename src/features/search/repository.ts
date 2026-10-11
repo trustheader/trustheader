@@ -41,8 +41,8 @@ export function createD1SearchRepository(database: TenantDatabase): SearchReposi
           ? read(
               database,
               tenantId,
-              `SELECT tenant_id, ip FROM source WHERE tenant_id = ? AND ip LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY ip ASC LIMIT ?`,
-              [pattern, SEARCH_RESULT_LIMIT + 1],
+              `SELECT tenant_id, ip FROM source WHERE tenant_id = ? AND (ip LIKE ? ESCAPE '\\' COLLATE NOCASE OR as_org LIKE ? ESCAPE '\\' COLLATE NOCASE OR ptr LIKE ? ESCAPE '\\' COLLATE NOCASE) ORDER BY ip ASC LIMIT ?`,
+              [pattern, pattern, pattern, SEARCH_RESULT_LIMIT + 1],
             )
           : read(
               database,
