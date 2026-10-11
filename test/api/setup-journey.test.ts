@@ -352,12 +352,47 @@ describe("setup journey API module", () => {
     },
   );
 
+  it.each(["absent", "null-mx"])(
+    "withholds policy actions for mixed MX evidence: %s",
+    async (mixed) => {
+      const snapshot = verifiedSnapshot("central");
+      const base = {
+        recordKind: "mx" as const,
+        lookupName: "mail.example.invalid",
+        recordType: "MX" as const,
+        selectorKey: "",
+        preference: 0,
+        errorCode: null,
+      };
+      const response = await handle(
+        request("/api/v1/setup-journey?policyDomain=mail.example.invalid"),
+        dependencies({
+          snapshot: {
+            ...snapshot,
+            records: [
+              { ...base, answerIndex: 0, state: "present", value: "10 mx.example.invalid." },
+              {
+                ...base,
+                answerIndex: 1,
+                state: mixed === "absent" ? "absent" : "present",
+                value: mixed === "absent" ? null : "0 .",
+              },
+            ],
+          },
+        }),
+      );
+      if (response === null) throw new Error("Expected a setup journey response");
+      expect((await response.json()).data.mtaStsApplicability).toBe("unavailable");
+    },
+  );
+
   it("does not derive MX guidance from another tenant's snapshot", async () => {
     const response = await handle(
       request("/api/v1/setup-journey?policyDomain=mail.example.invalid"),
       dependencies({ snapshot: { ...verifiedSnapshot("central"), tenantId: "tenant-b" } }),
     );
-    expect((await response?.json()).data.mtaStsApplicability).toBe("unavailable");
+    if (response === null) throw new Error("Expected a setup journey response");
+    expect((await response.json()).data.mtaStsApplicability).toBe("unavailable");
   });
 
   it("rejects ambiguous input before storage and returns tenant-scoped absence as not found", async () => {

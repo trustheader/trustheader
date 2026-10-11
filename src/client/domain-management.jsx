@@ -340,7 +340,7 @@ export async function setMtastsEnforceMaxAge(
 export function mtastsInitialReloadKey(domain) {
   return domain === null || domain === undefined
     ? null
-    : `${domain.domain}\u0000${domain.isActive ? "active" : "inactive"}`;
+    : `${domain.domain}\u0000${domain.isActive ? "active" : "inactive"}\u0000${domain.verification?.checkedAt ?? "unchecked"}`;
 }
 export function mtastsPreparationNotice(initial) {
   const creation = initial.created ? "now has a stored" : "already has an existing";
@@ -596,7 +596,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
         if (!isMtastsInitialState(data)) {
           throw new Error("The stored MTA-STS response was invalid.");
         }
-        setMtastsInitial({ domain, status: "ready", initial: data });
+        setMtastsInitial((previous) => ({ ...previous, domain, status: "ready", initial: data }));
         setNotice({ tone: "success", text: mtastsPreparationNotice(data) });
       })
       .catch((cause) => {
@@ -626,7 +626,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     void action()
       .then((data) => {
         if (!isCurrent()) return;
-        setMtastsInitial({ domain, status: "ready", initial: data });
+        setMtastsInitial((previous) => ({ ...previous, domain, status: "ready", initial: data }));
         setNotice({ tone: "success", text: noticeText(data) });
       })
       .catch((cause) => {

@@ -127,9 +127,13 @@ export async function handle(
         ? "unavailable"
         : mx.every((record) => record.state === "absent")
           ? "no-mx"
-          : mx.every((record) => record.state === "present" && record.value === "0 .")
-            ? "null-mx"
-            : "applicable";
+          : !mx.every((record) => record.state === "present")
+            ? "unavailable"
+            : mx.every((record) => /^0\s+\.$/u.test(record.value?.trim() ?? ""))
+              ? "null-mx"
+              : mx.some((record) => /^0\s+\.$/u.test(record.value?.trim() ?? ""))
+                ? "unavailable"
+                : "applicable";
     return apiSuccess({
       policyDomain,
       ingestMode,
