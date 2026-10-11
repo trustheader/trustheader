@@ -656,7 +656,12 @@ export async function handleAppRequest(
       tlsSurfaces: createD1TlsRptAnalyticsRepository(env.DB),
       tlsPolicyEffectiveness: createD1TlsPolicyEffectivenessRepository(env.DB),
       diagnostics: createD1DiagnosticsRepository(env.DB),
-      rollout: createD1RolloutRepository(env.DB as D1Database, env.REFERENCE_DATA),
+      rollout: createD1RolloutRepository(
+        env.DB as D1Database,
+        env.REFERENCE_DATA,
+        undefined,
+        reportingDomain,
+      ),
       alerts,
       ...(reportingDomain === undefined || reportingDomain === ""
         ? {}

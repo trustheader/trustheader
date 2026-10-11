@@ -18,6 +18,8 @@ export type RolloutPolicyRecord = string | ParsedDmarcRecord;
 export interface RolloutPolicyObservation {
   readonly record: RolloutPolicyRecord;
   readonly observedAt: string;
+  /** True only for a stored DNS observation explicitly reporting absence. */
+  readonly absent?: boolean;
   /** Optional durable stage boundary supplied by a policy history store. */
   readonly stageSince?: string;
 }
@@ -55,6 +57,7 @@ export interface RolloutDelegation {
 
 export type RolloutStageKind =
   | "monitoring"
+  | "unpublished"
   | "legacy-sampling"
   | "testing"
   | "quarantine"
@@ -78,7 +81,11 @@ export interface RolloutStage {
   readonly isStalled: boolean;
 }
 
-export type RolloutStepKind = "advance-policy" | "exit-testing" | "replace-legacy-sampling";
+export type RolloutStepKind =
+  | "advance-policy"
+  | "exit-testing"
+  | "replace-legacy-sampling"
+  | "publish-monitoring";
 
 export interface RolloutPolicyStep {
   readonly kind: RolloutStepKind;
@@ -259,6 +266,8 @@ export interface RolloutProjectionInput {
   /** The detail-row availability independent of the retained report summary. */
   readonly reportEvidenceAvailability?: EvidenceAvailability;
   readonly currentPolicy: RolloutPolicyObservation;
+  /** Configured ingest address, never inferred from observed DNS. */
+  readonly reportingAddress?: string;
   readonly policyHistory?: readonly RolloutPolicyObservation[];
   readonly observationWindow?: RolloutObservationWindowInput;
   readonly now?: string;
@@ -267,6 +276,13 @@ export interface RolloutProjectionInput {
   readonly remediationEvidence?: readonly RolloutSenderRemediationEvidence[];
   /** Domain-relevant named source entities projected from the C1 entity model. */
   readonly sourceEntities?: readonly SourceEntity[];
+}
+
+export interface RolloutBlockedSpoofing {
+  readonly sourceIp: string;
+  readonly messageCount: number;
+  /** Actual receiver dispositions, not the published policy's requested action. */
+  readonly blockedMessages: number;
 }
 
 export interface RolloutAssessment {
@@ -280,6 +296,7 @@ export interface RolloutAssessment {
   readonly readiness: RolloutReadiness;
   readonly blockers: readonly RolloutBlocker[];
   readonly senderRemediations: readonly RolloutSenderRemediation[];
+  readonly blockedSpoofing?: readonly RolloutBlockedSpoofing[];
   readonly impacts: readonly RolloutPolicyImpact[];
   readonly warnings: readonly string[];
 }
