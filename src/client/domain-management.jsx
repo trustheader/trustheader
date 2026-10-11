@@ -11,6 +11,7 @@ import {
   MtastsInitialPreparation,
   MtastsPreview,
 } from "./domain-management/detail.jsx";
+import { refreshEnrollmentAuthorization } from "./domain-management/enrollment.js";
 import { DomainAddForm, IngestModeDisclosure } from "./domain-management/editor.jsx";
 import { DomainHealthChip, DomainHealthIndicator, DomainList } from "./domain-management/list.jsx";
 import {
@@ -388,13 +389,27 @@ export async function loadDomainDetailState(domain, request = defaultFetch) {
   }
 }
 export default function DomainManagement({ pathname = "/domains" }) {
-  const view = domainManagementView(pathname);
+  const [enrolledPath, setEnrolledPath] = useState(null);
+  const view = domainManagementView(
+    enrolledPath?.origin === pathname ? enrolledPath.path : pathname,
+  );
   const { kind: viewKind, domain: viewDomain } = view;
   const [domains, setDomains] = useState(null);
   const [domainListError, setDomainListError] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [publication, setPublication] = useState(null);
+  const authorizationRefresh = useRef(null);
+  const mounted = useRef(true);
+  const actionGeneration = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      authorizationRefresh.current?.abort();
+    };
+  }, []);
   const [verified, setVerified] = useState(null);
   const [detailError, setDetailError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -419,6 +434,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
   }, []);
   const openDomain = useCallback(async (domain) => {
     const state = await loadDomainDetailState(domain);
+    if (!mounted.current || selectedDomain.current !== domain) return;
     if (state.status === "error") throw new Error(state.error);
     setDetail(state.detail);
     setChangeDraft(null);
@@ -441,13 +457,46 @@ export default function DomainManagement({ pathname = "/domains" }) {
     },
     [openDomain],
   );
+  useEffect(() => {
+    if (publication?.domain !== routeDomain) return undefined;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    authorizationRefresh.current = controller;
+    const generation = actionGeneration.current;
+    const isCurrent = () =>
+      mounted.current &&
+      selectedDomain.current === publication.domain &&
+      actionGeneration.current === generation;
+    void refreshEnrollmentAuthorization({
+      domain: publication.domain,
+      publication,
+      signal: controller.signal,
+      isCurrent,
+      request: apiRequest,
+      onDetail: (fresh) => {
+        setDetail(fresh);
+        setVerified({ domain: fresh.domain, verification: fresh.verification });
+      },
+    }).catch((cause) => {
+      if (!controller.signal.aborted && isCurrent())
+        setError(errorMessage(cause, "Automatic DNS verification failed. Retry verification."));
+    });
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [publication, routeDomain]);
   const mtastsInitialReload = mtastsInitialReloadKey(detail);
   useEffect(() => {
     if (viewKind === "list") void refresh();
   }, [refresh, viewKind]);
   useEffect(() => {
-    if (viewKind === "detail") void loadDetail(viewDomain);
-  }, [viewKind, viewDomain, loadDetail]);
+    if (
+      viewKind === "detail" &&
+      enrolledPath?.path !== `/domains/${encodeURIComponent(viewDomain)}`
+    )
+      void loadDetail(viewDomain);
+  }, [viewKind, viewDomain, loadDetail, enrolledPath]);
   useEffect(() => {
     const domain = detail?.domain ?? null;
     if (domain === null) {
@@ -487,14 +536,30 @@ export default function DomainManagement({ pathname = "/domains" }) {
     if (domain === null) return undefined;
     let cancelled = false;
     setMtastsInitial({ domain, status: "loading" });
-    void loadMtastsInitialState(domain).then((state) => {
-      if (!cancelled) setMtastsInitial(state);
-    });
+    void (async () => {
+      const state = await loadMtastsInitialState(domain);
+      let journey = null;
+      try {
+        journey = await apiRequest(
+          `/api/v1/setup-journey?policyDomain=${encodeURIComponent(domain)}`,
+        );
+      } catch {
+        // Unknown MX is not permission to offer a policy action.
+      }
+      if (!cancelled)
+        setMtastsInitial({
+          ...state,
+          applicability: journey?.mtaStsApplicability ?? "unavailable",
+          observedMessageCount: journey?.observedMessageCount ?? null,
+        });
+    })();
     return () => {
       cancelled = true;
     };
   }, [mtastsInitialReload]);
   const run = async (action) => {
+    actionGeneration.current += 1;
+    authorizationRefresh.current?.abort();
     mtastsPreparationGeneration.current += 1;
     setBusy(true);
     setError("");
@@ -508,6 +573,8 @@ export default function DomainManagement({ pathname = "/domains" }) {
     }
   };
   const prepareMtasts = (domain) => {
+    actionGeneration.current += 1;
+    authorizationRefresh.current?.abort();
     const generation = mtastsPreparationGeneration.current + 1;
     mtastsPreparationGeneration.current = generation;
     const isCurrent = () =>
@@ -542,6 +609,8 @@ export default function DomainManagement({ pathname = "/domains" }) {
       });
   };
   const mutateMtasts = (domain, action, noticeText) => {
+    actionGeneration.current += 1;
+    authorizationRefresh.current?.abort();
     const generation = mtastsPreparationGeneration.current + 1;
     mtastsPreparationGeneration.current = generation;
     const isCurrent = () =>
@@ -572,10 +641,19 @@ export default function DomainManagement({ pathname = "/domains" }) {
   const addDomain = (event) => {
     event.preventDefault();
     void run(async () => {
+      const generation = actionGeneration.current;
+      const origin = selectedDomain.current;
       const data = await apiRequest("/api/v1/domains", {
         method: "POST",
         body: JSON.stringify({ domain: draftDomain, ingestMode }),
       });
+      if (
+        !mounted.current ||
+        actionGeneration.current !== generation ||
+        selectedDomain.current !== origin
+      )
+        return;
+      setPublication({ domain: data.domain.domain, ...data.authorizationPublication });
       setDetail(data.domain);
       setChangeDraft(null);
       setVerified(null);
@@ -583,17 +661,26 @@ export default function DomainManagement({ pathname = "/domains" }) {
       setDraftDomain("");
       setNotice({
         tone: "success",
-        text: `${data.domain.domain} is now monitored. Publish the records below, then verify.`,
+        text: `${data.domain.domain} is now monitored. Review the domain-managed records below. External report authorisation is managed by the platform.`,
       });
-      navigateTo(`/domains/${encodeURIComponent(data.domain.domain)}`);
+      const path = `/domains/${encodeURIComponent(data.domain.domain)}`;
+      globalThis.history?.replaceState?.(null, "", path);
+      setEnrolledPath({ origin: pathname, path });
     });
   };
   const verifyDomain = (domain) =>
     void run(async () => {
+      const generation = actionGeneration.current;
       const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}/verify`, {
         method: "POST",
       });
-      if (detail?.domain !== domain) await openDomain(domain);
+      if (
+        !mounted.current ||
+        actionGeneration.current !== generation ||
+        (selectedDomain.current !== null && selectedDomain.current !== domain)
+      )
+        return;
+      if (selectedDomain.current === domain) await openDomain(domain);
       setVerified({ domain, verification: data.verification });
       setNotice({
         tone: data.verification.status === "verified" ? "success" : "warning",
@@ -680,6 +767,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
         !canApplyDomainChange(detail, requested, requested.preview, requested.acknowledged)
       )
         return;
+      const generation = actionGeneration.current;
       const changedMode = requested.ingestMode !== detail.ingestMode;
       const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
         method: "PATCH",
@@ -689,6 +777,14 @@ export default function DomainManagement({ pathname = "/domains" }) {
           }),
         ),
       });
+      if (
+        !mounted.current ||
+        selectedDomain.current !== domain ||
+        actionGeneration.current !== generation
+      )
+        return;
+      if (data.authorizationPublication !== null)
+        setPublication({ domain, ...data.authorizationPublication });
       setDetail(data.domain);
       setChangeDraft(null);
       setVerified(
@@ -782,7 +878,12 @@ export default function DomainManagement({ pathname = "/domains" }) {
         <DomainDetailLoadState error={detailError} onRetry={() => void loadDetail(viewDomain)} />
       ) : (
         <DomainDetail
-          detail={detail}
+          detail={{
+            ...detail,
+            authorizationPublication: publication?.domain === detail.domain ? publication : null,
+            observedMessageCount:
+              mtastsInitial?.domain === detail.domain ? mtastsInitial.observedMessageCount : null,
+          }}
           verification={verified?.domain === detail.domain ? verified.verification : null}
           busy={busy}
           onVerify={() => verifyDomain(detail.domain)}

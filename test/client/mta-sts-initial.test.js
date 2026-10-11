@@ -323,6 +323,20 @@ describe("initial MTA-STS console surface", () => {
     ).rejects.toThrow("invalid");
   });
 
+  it.each(["no-mx", "null-mx"])("offers no policy action for %s", (applicability) => {
+    const markup = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        state: { domain: absentDomain, status: "ready", initial: absent },
+        applicability,
+        busy: false,
+      }),
+    );
+    expect(markup).toContain("MTA-STS does not apply");
+    expect(markup).toContain("null MX");
+    expect(markup).toContain("lockdown");
+    expect(markup).not.toContain("<button");
+  });
+
   it("offers a distinct enforce-first confirmation for an absent policy", () => {
     const markup = renderToStaticMarkup(
       createElement(MtastsInitialPreparation, {

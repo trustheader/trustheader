@@ -546,9 +546,11 @@ describe("domain management API", () => {
     );
     const data = (await dataOf(response)) as {
       domain: { reportAddress: string; ingestMode: string };
+      authorizationPublication: { status: string };
     };
 
     expect(response.status).toBe(200);
+    expect(data.authorizationPublication).toEqual({ status: "withdrawn" });
     expect(order.slice(0, 2)).toEqual(["update", "reconcile"]);
     expect(domains.update.mock.calls[0]).toEqual([
       "tenant-a",
@@ -678,6 +680,65 @@ describe("domain management API", () => {
       new Set(persisted?.records.map((record) => `${record.lookupName}\u0000${record.recordType}`))
         .size,
     );
+  });
+
+  it.each(["published", "already-published", "denied", "unavailable", "not-required"] as const)(
+    "returns the actual enrollment authorization outcome %s, separate from DNS verification",
+    async (status) => {
+      const authorizationDns = { reconcile: vi.fn(() => Promise.resolve({ status })) };
+      const response = await handleDomainsRequest(
+        request("/api/v1/domains", "POST", { domain: "other.invalid", ingestMode: "central" }),
+        dependencies({ authorizationDns }),
+      );
+      const body = await response.json();
+      expect(response.status).toBe(201);
+      expect(body.data.authorizationPublication).toEqual({ status });
+      expect(body.data.domain.health.externalAuthorization.status).not.toBe("published");
+    },
+  );
+
+  it.each(["absent", "throws"])(
+    "reports unavailable instead of successful publishing when the capability %s",
+    async (mode) => {
+      const response = await handleDomainsRequest(
+        request("/api/v1/domains", "POST", { domain: "other.invalid", ingestMode: "central" }),
+        dependencies(
+          mode === "absent"
+            ? {}
+            : {
+                authorizationDns: {
+                  reconcile: vi.fn(() => Promise.reject(new Error("provider unavailable"))),
+                },
+              },
+        ),
+      );
+      expect((await response.json()).data.authorizationPublication).toEqual({
+        status: "unavailable",
+      });
+    },
+  );
+
+  it("does not reconcile or verify another tenant's domain", async () => {
+    const domains = store([{ ...row(), tenant_id: "tenant-b" }]);
+    const authorizationDns = { reconcile: vi.fn() };
+    const snapshotStore = snapshots();
+    for (const [path, method, body] of [
+      [
+        "/api/v1/domains/other.invalid",
+        "PATCH",
+        { ingestMode: "per-zone", acknowledgeAddressChange: true },
+      ],
+      ["/api/v1/domains/other.invalid/verify", "POST", undefined],
+    ] as const) {
+      const response = await handleDomainsRequest(
+        request(path, method, body),
+        dependencies({ domains, authorizationDns, snapshots: snapshotStore }),
+      );
+      expect(response.status).toBe(404);
+    }
+    expect(authorizationDns.reconcile).not.toHaveBeenCalled();
+    expect(snapshotStore.persist).not.toHaveBeenCalled();
+    expect(domains.update).not.toHaveBeenCalled();
   });
 
   it("still returns the domain when the authorization DNS write fails", async () => {

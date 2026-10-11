@@ -1,7 +1,10 @@
 import { cleanupCandidate, type DomainCleanupStore } from "../data/domain-cleanup";
 import type { DomainDnsSnapshotStore } from "../data/domain-snapshots";
 import type { MonitoredDomainStore } from "../data/domains";
-import type { ReportAuthorizationDnsService } from "../dns/report-authorization-service";
+import type {
+  ReportAuthorizationDnsResult,
+  ReportAuthorizationDnsService,
+} from "../dns/report-authorization-service";
 import {
   type DomainVerification,
   normalizeMonitoredDomain,
@@ -292,9 +295,9 @@ async function mutateDomain(
     return apiError(500, "internal-error", "Internal server error");
   }
 
-  if (modeChanged) {
-    await reconcileReportAuthorization(dependencies, row.domain);
-  }
+  const authorizationPublication = modeChanged
+    ? await reconcileReportAuthorization(dependencies, row.domain)
+    : null;
   const updatedRow: MonitoredDomainRow = {
     ...row,
     ingest_mode: requestedIngestMode,
@@ -314,6 +317,7 @@ async function mutateDomain(
   }
   return apiSuccess({
     domain: await detailFor(dependencies, store, snapshots, updatedRow, reportingDomain),
+    authorizationPublication,
     change,
   });
 }
@@ -513,7 +517,7 @@ async function addDomain(
 
   // Section 9.1 fixes the existing ordering: the row exists before the
   // idempotent platform DNS write, and capture precedes response guidance.
-  await reconcileReportAuthorization(dependencies, domain);
+  const authorizationPublication = await reconcileReportAuthorization(dependencies, domain);
   try {
     await captureAndPersist(dependencies, snapshots, row, reportingDomain, "onboarding");
   } catch {
@@ -523,6 +527,7 @@ async function addDomain(
   return apiSuccess(
     {
       domain: await detailFor(dependencies, store, snapshots, row, reportingDomain),
+      authorizationPublication,
     },
     201,
   );
@@ -531,12 +536,14 @@ async function addDomain(
 async function reconcileReportAuthorization(
   dependencies: DomainHandlerDependencies,
   policyDomain: string,
-): Promise<void> {
+): Promise<ReportAuthorizationDnsResult> {
   try {
-    await dependencies.authorizationDns?.reconcile(policyDomain);
+    return (
+      (await dependencies.authorizationDns?.reconcile(policyDomain)) ?? { status: "unavailable" }
+    );
   } catch {
-    // The domain mutation is already durable. Verification is the retryable
-    // feedback path when the closed DNS capability is unavailable.
+    // The mutation is durable; never invent publication success on a capability failure.
+    return { status: "unavailable" };
   }
 }
 

@@ -315,6 +315,51 @@ describe("setup journey API module", () => {
     }
   });
 
+  it.each([
+    ["absent", null, "no-mx"],
+    ["present", "0 .", "null-mx"],
+    ["present", "10 mx.example.invalid.", "applicable"],
+    ["unresolved", null, "unavailable"],
+  ] as const)(
+    "reports MX applicability from conclusive scoped snapshot: %s",
+    async (state, value, applicability) => {
+      const snapshot = verifiedSnapshot("central");
+      const response = await handle(
+        request("/api/v1/setup-journey?policyDomain=mail.example.invalid"),
+        dependencies({
+          snapshot: {
+            ...snapshot,
+            records: [
+              ...snapshot.records,
+              {
+                recordKind: "mx",
+                lookupName: "mail.example.invalid",
+                recordType: "MX",
+                selectorKey: "",
+                answerIndex: 0,
+                state,
+                value,
+                preference: null,
+                errorCode: null,
+              },
+            ],
+          },
+        }),
+      );
+      const body = await response?.json();
+      expect(body.data.mtaStsApplicability).toBe(applicability);
+      expect(body.data.observedMessageCount).toBeNull();
+    },
+  );
+
+  it("does not derive MX guidance from another tenant's snapshot", async () => {
+    const response = await handle(
+      request("/api/v1/setup-journey?policyDomain=mail.example.invalid"),
+      dependencies({ snapshot: { ...verifiedSnapshot("central"), tenantId: "tenant-b" } }),
+    );
+    expect((await response?.json()).data.mtaStsApplicability).toBe("unavailable");
+  });
+
   it("rejects ambiguous input before storage and returns tenant-scoped absence as not found", async () => {
     const invalidContext = dependencies();
     const invalid = await handle(
