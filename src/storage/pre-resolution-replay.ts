@@ -6,6 +6,8 @@ import {
 } from "./pre-resolution-retention";
 
 export const MAX_PRE_RESOLUTION_REPLAY_CANDIDATES = 32;
+// Keep aligned with migration 0090's persisted budget constraint.
+export const MAX_PRE_RESOLUTION_REPLAY_ATTEMPTS = 8;
 
 /** Requeue pointers only. The ordinary consumer retains all hostile-input gates. */
 export async function replayPreResolutionArchives(input: {
@@ -36,11 +38,12 @@ export async function replayPreResolutionArchives(input: {
   const rows = await input.database.all<{ readonly r2_key: string }>({
     sql: `SELECT lifecycle.r2_key FROM pre_resolution_ingest_archive AS lifecycle
       WHERE lifecycle.raw_deleted_at IS NULL
+        AND lifecycle.replay_attempts < ?
         AND NOT EXISTS (SELECT 1 FROM report WHERE report.r2_key = lifecycle.r2_key)
         AND NOT EXISTS (SELECT 1 FROM pre_resolution_processing_lease AS lease
           WHERE lease.r2_key = lifecycle.r2_key AND lease.expires_at > ?)
       ORDER BY lifecycle.received_at, lifecycle.r2_key LIMIT ?`,
-    params: [input.now, limit],
+    params: [MAX_PRE_RESOLUTION_REPLAY_ATTEMPTS, input.now, limit],
   });
   const result = {
     candidates: rows.length,
@@ -53,23 +56,41 @@ export async function replayPreResolutionArchives(input: {
   for (const row of rows.slice(0, limit)) {
     try {
       // Claim even malformed/missing pointers before inspecting them, so failures are throttled too.
+      const claimToken = `replay:${crypto.randomUUID()}`;
       const claim = await input.database.run({
         sql: `INSERT INTO pre_resolution_processing_lease (r2_key, claim_token, claim_kind, claimed_at, expires_at)
           SELECT r2_key, ?, 'replay', ?, ? FROM pre_resolution_ingest_archive
-          WHERE r2_key = ? AND raw_deleted_at IS NULL
+          WHERE r2_key = ? AND raw_deleted_at IS NULL AND replay_attempts < ?
             AND NOT EXISTS (SELECT 1 FROM report WHERE report.r2_key = pre_resolution_ingest_archive.r2_key)
           ON CONFLICT (r2_key) DO UPDATE SET claim_token = excluded.claim_token,
             claim_kind = excluded.claim_kind, claimed_at = excluded.claimed_at, expires_at = excluded.expires_at
           WHERE pre_resolution_processing_lease.expires_at <= ?`,
         params: [
-          `replay:${crypto.randomUUID()}`,
+          claimToken,
           input.now,
           input.now + PRE_RESOLUTION_PROCESSING_LEASE_MS,
           row.r2_key,
+          MAX_PRE_RESOLUTION_REPLAY_ATTEMPTS,
           input.now,
         ],
       });
       if (claim.changes !== 1) {
+        result.busy++;
+        continue;
+      }
+      // Spend the durable budget before any R2/Queue side effect. A crash or
+      // failed send may consume an attempt, but can never yield an uncounted send.
+      // The token fence prevents a stale claimant spending a successor's budget.
+      const spent = await input.database.run({
+        sql: `UPDATE pre_resolution_ingest_archive SET replay_attempts = replay_attempts + 1
+          WHERE r2_key = ? AND raw_deleted_at IS NULL AND replay_attempts < ?
+            AND NOT EXISTS (SELECT 1 FROM report WHERE report.r2_key = pre_resolution_ingest_archive.r2_key)
+            AND EXISTS (SELECT 1 FROM pre_resolution_processing_lease AS lease
+              WHERE lease.r2_key = pre_resolution_ingest_archive.r2_key
+                AND lease.claim_token = ? AND lease.claim_kind = 'replay' AND lease.expires_at > ?)`,
+        params: [row.r2_key, MAX_PRE_RESOLUTION_REPLAY_ATTEMPTS, claimToken, input.now],
+      });
+      if (spent.changes !== 1) {
         result.busy++;
         continue;
       }
