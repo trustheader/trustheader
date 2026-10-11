@@ -8,6 +8,7 @@ export interface AbuseEvidencePack {
     readonly status: string;
     readonly openedAt: string;
     readonly lastObservedAt: string;
+    readonly sourceEntity: SpoofIncident["sourceEntity"];
   };
   readonly observedSources: readonly { sourceIp: string; sourceNetwork: string }[];
   readonly totalVolume: number;
@@ -68,6 +69,7 @@ export function buildEvidencePack(incident: SpoofIncident, generatedAt: string):
       status: incident.status,
       openedAt: incident.openedAt,
       lastObservedAt: incident.lastObservedAt,
+      sourceEntity: incident.sourceEntity ?? null,
     },
     observedSources: [...sources.values()].sort((a, b) => a.sourceIp.localeCompare(b.sourceIp)),
     totalVolume,
@@ -100,6 +102,14 @@ export function buildTakedownLetter(
     contactLine,
     `Incident: ${incident.incidentId}`,
     `Observed source: ${incident.sourceIp} (${incident.sourceNetwork})`,
+    ...(incident.sourceEntity == null
+      ? []
+      : [
+          `Source entity: ${incident.sourceEntity.name}; decision: ${incident.sourceEntity.decision}.`,
+          ["authorized", "forwarder"].includes(incident.sourceEntity.decision)
+            ? "Known source: authentication failures alone do not establish spoofing. Review this attribution before any takedown."
+            : "Attribution alone does not authorize this source.",
+        ]),
     `Observed volume: ${pack.totalVolume}`,
     `Affected domains: ${pack.affectedDomains.join(", ")}`,
     `Verdict evidence: ${pack.verdicts.map((item) => `${item.verdict}/${item.quality}: ${item.volume}`).join(", ")}`,

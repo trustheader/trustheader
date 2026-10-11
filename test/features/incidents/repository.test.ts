@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
@@ -10,6 +10,112 @@ import {
 } from "../../../src/features/incidents";
 
 describe("spoof incident repository", () => {
+  it("annotates authorized and forwarder entities without trusting a provider name or another tenant", async () => {
+    const fixture = databaseFixture();
+    try {
+      for (const tenant of ["tenant-a", "tenant-b"]) {
+        fixture.sqlite
+          .prepare(`INSERT INTO source_entity
+          (tenant_id, entity_key, name, attribution, weak) VALUES (?, 'catalogue:synthetic', 'Synthetic sending service', 'catalogue', 0)`)
+          .run(tenant);
+        fixture.sqlite
+          .prepare(`INSERT INTO source_entity_address
+          (tenant_id, source_ip, entity_key) VALUES (?, '192.0.2.10', 'catalogue:synthetic')`)
+          .run(tenant);
+      }
+      // Incident lookup must not inherit the Sources inventory's 100-entity cap.
+      for (let index = 1; index <= 110; index += 1) {
+        const ip = `198.51.100.${index}`;
+        const key = `address:${ip}`;
+        fixture.sqlite
+          .prepare(
+            `INSERT INTO source (tenant_id, ip, first_seen, last_seen) VALUES ('tenant-a', ?, '2026-08-23T00:00:00.000Z', '2026-08-24T00:00:00.000Z')`,
+          )
+          .run(ip);
+        fixture.sqlite
+          .prepare(
+            `INSERT INTO source_entity (tenant_id, entity_key, name, attribution, weak) VALUES ('tenant-a', ?, 'A synthetic filler', 'unresolved', 0)`,
+          )
+          .run(key);
+        fixture.sqlite
+          .prepare(
+            `INSERT INTO source_entity_address (tenant_id, source_ip, entity_key) VALUES ('tenant-a', ?, ?)`,
+          )
+          .run(ip, key);
+      }
+      fixture.sqlite
+        .prepare(`INSERT INTO source_entity_decision
+        (tenant_id, entity_key, decision) VALUES ('tenant-a', 'catalogue:synthetic', 'authorized')`)
+        .run();
+      let sequence = 0;
+      const repository = createD1IncidentRepository(
+        fixture.database,
+        () => `generated-${++sequence}`,
+      );
+      const own = await repository.cluster(
+        observation("tenant-a", "own", "2026-08-24T00:00:00.000Z"),
+      );
+      expect(fixture.queries.some((sql) => sql.includes("JOIN dmarc_row"))).toBe(false);
+      expect(own).toMatchObject({
+        sourceEntity: { name: "Synthetic sending service", decision: "authorized" },
+      });
+      expect(buildEvidencePack(own, "2026-08-24T04:00:00.000Z")).toMatchObject({
+        incident: { sourceEntity: { decision: "authorized" } },
+      });
+      expect(buildTakedownLetter(own, null, "2026-08-24T04:00:00.000Z").body).toContain(
+        "authentication failures alone do not establish spoofing",
+      );
+      expect(await repository.list("tenant-a")).toEqual([
+        expect.objectContaining({
+          sourceEntity: expect.objectContaining({ decision: "authorized" }),
+        }),
+      ]);
+      const unknown = await repository.cluster(
+        observation("tenant-b", "unknown", "2026-08-24T00:00:00.000Z"),
+      );
+      expect(unknown.status).toBe("open");
+      expect(unknown).toMatchObject({ sourceEntity: { decision: "uncategorized" } });
+      fixture.sqlite
+        .prepare(
+          `UPDATE source_entity_decision SET decision = 'forwarder' WHERE tenant_id = 'tenant-a'`,
+        )
+        .run();
+      expect(await repository.get("tenant-a", own.incidentId)).toMatchObject({
+        sourceEntity: { decision: "forwarder" },
+      });
+      expect(await repository.get("tenant-b", unknown.incidentId)).toMatchObject({
+        sourceEntity: { decision: "uncategorized" },
+      });
+      fixture.sqlite
+        .prepare(
+          `UPDATE source_entity SET attribution = 'asn-weak', weak = 1 WHERE tenant_id = 'tenant-b'`,
+        )
+        .run();
+      expect(await repository.get("tenant-b", unknown.incidentId)).toMatchObject({
+        status: "open",
+        sourceEntity: { decision: "uncategorized" },
+      });
+      for (let index = 1; index <= 110; index += 1) {
+        fixture.sqlite
+          .prepare(`INSERT INTO spoof_incident
+          (tenant_id, incident_id, source_ip, source_network, status, opened_at, last_observed_at, updated_at, updated_by)
+          VALUES ('tenant-a', ?, ?, '198.51.100.0/24', 'open', '2026-08-24T00:00:00.000Z', '2026-08-24T00:00:00.000Z', '2026-08-24T00:00:00.000Z', 'processor')`)
+          .run(`filler-${index}`, `198.51.100.${index}`);
+      }
+      const listed = await repository.list("tenant-a");
+      expect(listed).toHaveLength(111);
+      expect(
+        listed.find(({ incidentId }) => incidentId === own.incidentId)?.sourceEntity?.decision,
+      ).toBe("forwarder");
+      expect(
+        listed.filter(({ sourceEntity }) => sourceEntity?.decision === "uncategorized"),
+      ).toHaveLength(110);
+      for (const sql of fixture.queries.filter((sql) => sql.includes("FROM source_entity_address")))
+        expect(sql.match(/\?/g)?.length).toBeLessThanOrEqual(99);
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
   it("clusters an idempotent aggregate observation inside the bounded window and separates a later one", async () => {
     const fixture = databaseFixture();
     try {
@@ -27,6 +133,7 @@ describe("spoof incident repository", () => {
       const clustered = await repository.cluster(second);
       const separated = await repository.cluster(later);
 
+      expect(opened.sourceEntity).toBeNull();
       expect(retried.incidentId).toBe(opened.incidentId);
       expect(clustered.incidentId).toBe(opened.incidentId);
       expect(clustered).toMatchObject({ totalVolume: 14, observationCount: 2 });
@@ -131,8 +238,10 @@ function observation(tenantId: string, observationKey: string, observedAt: strin
 
 function databaseFixture() {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
-  sqlite.exec(readFileSync("migrations/0038_spoof_incident.sql", "utf8"));
+  for (const file of readdirSync("migrations")
+    .filter((file) => file.endsWith(".sql"))
+    .sort())
+    sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
   for (const tenant of ["tenant-a", "tenant-b"])
     sqlite
       .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
@@ -156,12 +265,14 @@ function databaseFixture() {
         `raw/${id}`,
         "2026-08-24T00:00:00.000Z",
       );
-  return { sqlite, database: asyncDatabase(sqlite) };
+  const queries: string[] = [];
+  return { sqlite, queries, database: asyncDatabase(sqlite, queries) };
 }
 
-function asyncDatabase(sqlite: DatabaseSync): TenantDatabase {
+function asyncDatabase(sqlite: DatabaseSync, queries: string[]): TenantDatabase {
   return {
     prepare(sql: string): TenantStatement {
+      queries.push(sql);
       let values: unknown[] = [];
       return {
         bind(...bound: unknown[]) {
