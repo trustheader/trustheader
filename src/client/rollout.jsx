@@ -75,6 +75,7 @@ function Guidance({ id, summary, children }) {
 const policies = new Set(["none", "quarantine", "reject"]);
 const stageKinds = new Set([
   "monitoring",
+  "unpublished",
   "legacy-sampling",
   "testing",
   "quarantine",
@@ -294,7 +295,9 @@ function RolloutAssessmentSection({ assessment, id }) {
           <div>
             <dt>Time at stage</dt>
             <dd>
-              {stage.daysInStage === null ? "Unknown" : `${String(stage.daysInStage)} days`}
+              {stage.daysInStage === null
+                ? "Unknown"
+                : `${String(stage.daysInStage)} days of stored stage evidence`}
               {stage.isStalled ? " · Stalled" : ""}
             </dd>
           </div>
@@ -329,13 +332,43 @@ function RolloutAssessmentSection({ assessment, id }) {
         <p>Each stricter step uses retained aggregate-report evidence only.</p>
       </div>
       <div className="grid min-w-0 gap-3">
-        {assessment.impacts.map((impact) => (
-          <PolicyImpact impact={impact} key={impact.targetPolicy} />
-        ))}
+        {assessment.impacts.length === 0 ? (
+          <Surface>
+            <p>No stricter policy step remains.</p>
+          </Surface>
+        ) : (
+          assessment.impacts.map((impact) => (
+            <PolicyImpact impact={impact} key={impact.targetPolicy} />
+          ))
+        )}
       </div>
 
+      {(assessment.blockedSpoofing?.length ?? 0) === 0 ? null : (
+        <Surface>
+          <h2>Blocked spoofing and suspected spoofing</h2>
+          <p>
+            Wholly DMARC-failing sources without a legitimate-sender decision are not rollout
+            blockers. These are suspected spoofing, not proof of sender intent. Published policy is
+            not proof of receiver disposition.
+          </p>
+          <ul>
+            {assessment.blockedSpoofing.map((source) => (
+              <li key={source.sourceIp}>
+                <code>{source.sourceIp}</code>: {String(source.messageCount)} failing messages;{" "}
+                {String(source.blockedMessages)} reported rejected or quarantined.
+              </li>
+            ))}
+          </ul>
+        </Surface>
+      )}
+
       <div className="grid min-w-0 gap-1 border-b border-border pb-3">
-        <h2>Blocking sender remediation</h2>
+        <h2>
+          {assessment.senderRemediations.some(({ blocking }) => blocking) ||
+          assessment.senderRemediations.length === 0
+            ? "Blocking sender remediation"
+            : "Sender decisions"}
+        </h2>
         <p>
           Active blockers are ranked by observed message volume. Exact DNS guidance appears only
           when stored evidence determines it.
@@ -345,7 +378,22 @@ function RolloutAssessmentSection({ assessment, id }) {
         <Surface>
           {assessment.blockers.some(({ sourceEntityKey }) => sourceEntityKey !== null) ? (
             <>
-              <StatusLabel tone="warn">Platform review required</StatusLabel>
+              <StatusLabel
+                tone={
+                  assessment.blockers.every(
+                    ({ kind, severity }) =>
+                      kind === "source-entity-decision" && severity === "warn",
+                  )
+                    ? "neutral"
+                    : "warn"
+                }
+              >
+                {assessment.blockers.every(
+                  ({ kind, severity }) => kind === "source-entity-decision" && severity === "warn",
+                )
+                  ? "Decision needed"
+                  : "Platform review required"}
+              </StatusLabel>
               <p>Platform-level blockers are listed below; each named source is counted once.</p>
             </>
           ) : (
@@ -375,8 +423,18 @@ function RolloutAssessmentSection({ assessment, id }) {
         <div className="grid min-w-0 gap-3">
           {assessment.blockers.map((blocker) => (
             <Surface key={blocker.id}>
-              <StatusLabel tone={blocker.severity === "critical" ? "ember" : "warn"}>
-                {blocker.kind.replaceAll("-", " ")}
+              <StatusLabel
+                tone={
+                  blocker.kind === "source-entity-decision" && blocker.severity === "warn"
+                    ? "neutral"
+                    : blocker.severity === "critical"
+                      ? "ember"
+                      : "warn"
+                }
+              >
+                {blocker.kind === "source-entity-decision" && blocker.severity === "warn"
+                  ? "Decision needed"
+                  : blocker.kind.replaceAll("-", " ")}
               </StatusLabel>
               <h3>{blocker.detail}</h3>
               <p>{blocker.remediation}</p>
@@ -433,16 +491,18 @@ export function sourceRemediationHref(sourceIp) {
 }
 
 function SenderRemediation({ remediation }) {
-  const progress = progressPresentation(remediation.progress);
+  const progress =
+    !remediation.blocking && remediation.decision === "unreviewed"
+      ? { tone: "neutral", label: "Decision needed" }
+      : progressPresentation(remediation.progress);
   const sourceHref = sourceRemediationHref(remediation.sourceIp);
   return (
     <Surface>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-            {remediation.rank === null
-              ? "Decision recorded"
-              : `Priority ${String(remediation.rank)}`}
+            {remediation.decision === "unreviewed" ? "Decision needed" : "Decision recorded"}
+            {remediation.rank === null ? "" : ` · Priority ${String(remediation.rank)}`}
           </p>
           <h3>
             <code>{remediation.sourceIp}</code>
@@ -472,6 +532,10 @@ function SenderRemediation({ remediation }) {
         >
           This sender is recorded as unauthorized through the existing source decision. It is
           dismissed from remediation, not counted as fixed.
+        </p>
+      ) : !remediation.blocking ? (
+        <p>
+          Review the sender decision; no authentication remediation is currently blocking rollout.
         </p>
       ) : remediation.exactRecords.length > 0 ? (
         <div className="grid min-w-0 gap-3">
@@ -593,6 +657,8 @@ function PolicyImpact({ impact }) {
 }
 
 function recommendationStatus(assessment) {
+  if (assessment.nextStep?.kind === "publish-monitoring")
+    return { tone: "neutral", label: "Start monitoring" };
   if (assessment.readiness.state === "ready") {
     return { tone: "success", label: "Ready" };
   }
@@ -665,8 +731,17 @@ function isRolloutAssessment(value) {
     Array.isArray(value.senderRemediations) &&
     isSenderRemediationList(value.senderRemediations) &&
     Array.isArray(value.impacts) &&
-    value.impacts.length > 0 &&
     value.impacts.every(isImpact) &&
+    (value.blockedSpoofing === undefined ||
+      (Array.isArray(value.blockedSpoofing) &&
+        value.blockedSpoofing.every(
+          (source) =>
+            isObject(source) &&
+            nonEmptyString(source.sourceIp) &&
+            nonNegativeInteger(source.messageCount) &&
+            nonNegativeInteger(source.blockedMessages) &&
+            source.blockedMessages <= source.messageCount,
+        ))) &&
     Array.isArray(value.warnings) &&
     value.warnings.every((warning) => typeof warning === "string")
   );
@@ -781,7 +856,9 @@ function isStage(value) {
 function isNextStep(value) {
   return (
     isObject(value) &&
-    ["advance-policy", "exit-testing", "replace-legacy-sampling"].includes(value.kind) &&
+    ["advance-policy", "exit-testing", "replace-legacy-sampling", "publish-monitoring"].includes(
+      value.kind,
+    ) &&
     optionalPolicy(value.fromPolicy) &&
     policies.has(value.targetPolicy) &&
     value.targetTesting === "n" &&

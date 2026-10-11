@@ -26,6 +26,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: just setup
+      - name: Install component-browser test runtime
+        run: npx playwright install --with-deps chromium
       - name: Install RFC schema validator
         run: sudo apt-get update && sudo apt-get install --yes libxml2-utils
       - run: just check

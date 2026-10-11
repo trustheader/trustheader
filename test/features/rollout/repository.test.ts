@@ -8,6 +8,88 @@ import {
 } from "../../../src/features/rollout/repository";
 
 describe("rollout repository", () => {
+  it("derives stage age from stored policy history instead of the latest refresh", async () => {
+    const repository = createRolloutRepository({
+      domains: domainsStore(),
+      snapshots: snapshotStore(),
+      loadInventory: () =>
+        Promise.resolve({
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
+          sources: [],
+        }),
+      loadReportObservations: () => Promise.resolve([]),
+      loadPolicyHistory: () =>
+        Promise.resolve([
+          {
+            record: "v=DMARC1; p=reject",
+            observedAt: "2026-06-01T00:00:00.000Z",
+          },
+          {
+            record: "v=DMARC1; p=none",
+            observedAt: "2026-07-01T00:00:00.000Z",
+          },
+        ]),
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
+    });
+    expect((await repository.load("tenant-a"))[0]?.currentStage).toMatchObject({
+      enteredAt: "2026-07-01T00:00:00.000Z",
+      daysInStage: 50,
+    });
+  });
+
+  it("recommends monitoring with the configured central token address only for confirmed absence", async () => {
+    const domains = domainsStore();
+    const originalDomain = (await domains.list("tenant-a"))[0];
+    if (originalDomain === undefined) throw new Error("fixture domain missing");
+    domains.list = () => Promise.resolve([{ ...originalDomain, report_token: "a".repeat(48) }]);
+    const snapshots = snapshotStore();
+    const originalSnapshot = await snapshots.latest("tenant-a", "example.invalid");
+    if (originalSnapshot === null) throw new Error("fixture snapshot missing");
+    snapshots.latest = () =>
+      Promise.resolve({
+        ...originalSnapshot,
+        records: originalSnapshot.records.map((record) => ({
+          ...record,
+          state: "absent" as const,
+          value: null,
+        })),
+      });
+    const repository = createRolloutRepository({
+      domains,
+      snapshots,
+      reportingDomain: "reports.example.invalid",
+      loadInventory: () =>
+        Promise.resolve({
+          domain: "example.invalid",
+          observedSince: "2026-07-01T00:00:00.000Z",
+          observedUntil: "2026-08-10T00:00:00.000Z",
+          sources: [],
+        }),
+      loadReportObservations: () => Promise.resolve([]),
+      now: () => new Date("2026-08-20T00:00:00.000Z"),
+    });
+    const result = (await repository.load("tenant-a"))[0];
+    if (result === undefined) throw new Error("fixture assessment missing");
+    expect(result.nextStep).toMatchObject({
+      targetPolicy: "none",
+      recordValue: `v=DMARC1; p=none; rua=mailto:${"a".repeat(48)}@reports.example.invalid`,
+    });
+    expect(result.recommendation).toBe("advance");
+    expect(result.nextAction?.blocked).toBe(false);
+    expect(result.readiness.suitableForEnforcement).toBe(false);
+    snapshots.latest = () =>
+      Promise.resolve({
+        ...originalSnapshot,
+        records: originalSnapshot.records.map((record) => ({
+          ...record,
+          state: "unresolved" as const,
+          value: null,
+        })),
+      });
+    expect((await repository.load("tenant-a"))[0]?.nextStep).toBeNull();
+  });
   it("loads source entities once and intersects them with each domain inventory", async () => {
     const loadSourceEntities = vi.fn(() =>
       Promise.resolve([sourceEntity("catalogue:fictional-mail", ["192.0.2.1", "192.0.2.99"])]),

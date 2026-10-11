@@ -134,11 +134,31 @@ describe("inbound evidence retention", () => {
         )
         .run(tenantId, domain, "2026-08-01T00:00:00.000Z");
 
-      const store = createD1InboundEvidenceRetentionDatabase(d1Database(sqlite));
+      await seedTenant(sqlite, "tenant-isolated");
+      await seedCorrespondentWithEvidence(sqlite, {
+        tenantId: "tenant-isolated",
+        domain,
+        evidenceId: "expired-cascade",
+        receivedAt: retentionNow.toISOString(),
+      });
+      const d1 = d1Database(sqlite);
+      const store = createD1InboundEvidenceRetentionDatabase(d1);
+      const batch = d1.batch.bind(d1);
+      const observed: number[] = [];
+      d1.batch = async <T = unknown>(statements: D1PreparedStatement[]) => {
+        const results = await batch<T>(statements);
+        observed.push(...results.map((result) => result.meta.changes));
+        return results;
+      };
       await expect(
         runInboundEvidenceRetention({ database: store, now: retentionNow, retentionDays }),
       ).resolves.toMatchObject({ deleted: 1, correspondentsDeleted: 1, eligibleAfter: 0 });
-      expect(count(sqlite, "correspondent")).toBe(0);
+      expect(observed).toEqual([1, 0, 2]);
+      expect(count(sqlite, "correspondent")).toBe(1);
+      expect(count(sqlite, "inbound_evidence")).toBe(1);
+      expect(sqlite.prepare("SELECT tenant_id FROM correspondent").get()?.tenant_id).toBe(
+        "tenant-isolated",
+      );
       expect(count(sqlite, "correspondent_posture")).toBe(0);
 
       await expect(
@@ -207,6 +227,40 @@ describe("inbound evidence retention", () => {
     }
   });
 
+  it("rejects per-parent overcounts even when the page total is within its bound", async () => {
+    const sqlite = database();
+    try {
+      await seedTenant(sqlite, "tenant-counts");
+      for (const evidenceId of ["a", "b"]) {
+        await seedCorrespondentWithEvidence(sqlite, {
+          tenantId: "tenant-counts",
+          domain: `${evidenceId}.invalid`,
+          evidenceId,
+          receivedAt: "2026-08-01T00:00:00.000Z",
+        });
+      }
+      const store = createD1InboundEvidenceRetentionDatabase(d1Database(sqlite));
+      await expect(
+        runInboundEvidenceRetention({
+          database: {
+            all: store.all,
+            batch: async () => [
+              { changes: 2 },
+              { changes: 0 },
+              { changes: 0 },
+              { changes: 0 },
+              { changes: 0 },
+              { changes: 0 },
+            ],
+          },
+          now: retentionNow,
+        }),
+      ).rejects.toThrow("evidence mutation result is invalid");
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("defaults the inbound evidence window independently of an omitted configuration binding", async () => {
     const sqlite = database();
     try {
@@ -267,6 +321,7 @@ describe("inbound evidence retention", () => {
 
 function database(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON");
   for (const migration of readdirSync(migrationsDirectory)
     .filter((name) => name.endsWith(".sql"))
     .sort()) {
@@ -338,8 +393,10 @@ function d1Database(sqlite: DatabaseSync, onFirstCandidateSelect?: () => void): 
           return d1Result(result);
         },
         async run() {
-          const output = sqlite.prepare(sql).run(...bindings);
-          return d1Result([], Number(output.changes));
+          const before = Number(sqlite.prepare("SELECT total_changes() AS n").get()?.n);
+          const results = sqlite.prepare(sql).all(...bindings);
+          const changes = Number(sqlite.prepare("SELECT total_changes() AS n").get()?.n) - before;
+          return d1Result(results, changes);
         },
       };
       return statement;

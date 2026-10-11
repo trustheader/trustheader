@@ -138,6 +138,45 @@ const assessment = {
 };
 
 describe("rollout client surface", () => {
+  it("labels an undecided nonblocking sender honestly and neutrally", () => {
+    const markup = renderToStaticMarkup(
+      createElement(RolloutView, {
+        assessments: [
+          {
+            ...assessment,
+            impacts: [],
+            senderRemediations: [
+              {
+                ...assessment.senderRemediations[0],
+                rank: null,
+                blocking: false,
+                blockerKinds: [],
+                decision: "unreviewed",
+                progress: "needs-review",
+                availability: "unavailable",
+                exactRecords: [],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(markup).toContain("Decision needed");
+    expect(markup).not.toContain("Decision recorded");
+    expect(markup).not.toContain("Needs review");
+    expect(markup).toContain("No stricter policy step remains");
+  });
+
+  it("accepts an enforcing assessment without modelled stricter steps", async () => {
+    const request = async () => ({
+      ok: true,
+      json: async () => ({
+        status: "ok",
+        data: { assessments: [{ ...assessment, impacts: [] }] },
+      }),
+    });
+    await expect(loadRollout(request)).resolves.toHaveLength(1);
+  });
   it("explains policy impact and what reviewing a source decision changes", () => {
     const markup = renderToStaticMarkup(createElement(RolloutGuidance));
 
@@ -273,7 +312,11 @@ describe("rollout client surface", () => {
   it("frames an already-enforcing domain as maintain and verify", () => {
     const enforcing = {
       ...assessment,
-      currentStage: { ...assessment.currentStage, kind: "reject", policy: "reject" },
+      currentStage: {
+        ...assessment.currentStage,
+        kind: "reject",
+        policy: "reject",
+      },
       nextStep: null,
       nextAction: null,
       readiness: { ...assessment.readiness, state: "maintain-and-verify" },

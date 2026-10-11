@@ -16,6 +16,7 @@ import {
   ENFORCEMENT_OBSERVATION_DAYS,
   type RolloutAssessment,
   type RolloutBlocker,
+  type RolloutBlockedSpoofing,
   type RolloutDelegation,
   type RolloutImpactSender,
   type RolloutInventory,
@@ -43,12 +44,14 @@ interface NormalizedReportObservation {
   readonly periodStart: number;
   readonly periodEnd: number;
   readonly inclusionOrigin: ReportInclusionOrigin;
+  readonly disposition: string | null;
 }
 
 interface ParsedPolicyObservation {
   readonly parsed: ParsedDmarcRecord;
   readonly observedAt: string;
   readonly stageSince: string | null;
+  readonly absent: boolean;
 }
 
 interface StageComputation {
@@ -87,30 +90,66 @@ export function projectRollout(input: RolloutProjectionInput): RolloutAssessment
   );
   const hasObservedSources = inventoryHasObservedSources(inventory, input.inventory);
   const reportRows = input.reportObservations.map(normalizeReportObservation);
-  const impacts = Object.freeze([
-    projectPolicyImpact("quarantine", reportRows, reportEvidenceAvailability),
-    projectPolicyImpact("reject", reportRows, reportEvidenceAvailability),
-  ]);
-
   const stageComputation = projectCurrentStage(policy, history, now, stalledAfterDays);
+  const stage = stageComputation.stage;
+  const impacts = Object.freeze(
+    (["quarantine", "reject"] as const)
+      .filter(
+        (target) =>
+          stage.effectivePolicy !== "reject" &&
+          (target === "reject" || stage.effectivePolicy !== "quarantine"),
+      )
+      .map((target) => projectPolicyImpact(target, reportRows, reportEvidenceAvailability)),
+  );
   const remediationEvidence = normalizedRemediationEvidence(input.remediationEvidence ?? []);
-  const blockers = buildBlockers(
-    inventory,
-    hasObservedSources,
-    observationWindow,
+  const blockedSpoofing = projectBlockedSpoofing(
+    stage,
     reportRows,
-    stageComputation.stage,
-    stageComputation.signature,
-    stalledAfterDays,
     remediationEvidence,
     input.sourceEntities,
+    input.inventory,
   );
-  const senderRemediations = projectSenderRemediations(blockers, reportRows, remediationEvidence);
-  const nextStep = projectNextStep(policy.parsed, stageComputation.stage, policyDomain);
+  const spoofAddresses = new Set(blockedSpoofing.map(({ sourceIp }) => sourceIp));
+  const sourceEntities = input.sourceEntities?.filter(
+    (entity) => !entity.addresses.every(({ ip }) => spoofAddresses.has(ip)),
+  );
+  const nextStep = projectNextStep(
+    policy.parsed,
+    stage,
+    policyDomain,
+    policy.absent ? input.reportingAddress : undefined,
+  );
+  const blockers =
+    nextStep?.kind === "publish-monitoring"
+      ? Object.freeze([])
+      : buildBlockers(
+          inventory,
+          hasObservedSources,
+          observationWindow,
+          reportRows,
+          stageComputation.stage,
+          stageComputation.signature,
+          stalledAfterDays,
+          remediationEvidence,
+          sourceEntities,
+          spoofAddresses,
+        );
+  const entityAddresses = new Set(
+    sourceEntities?.flatMap(({ addresses }) => addresses.map(({ ip }) => ip)) ?? [],
+  );
+  const senderRemediations = projectSenderRemediations(
+    blockers,
+    reportRows,
+    new Map(
+      [...remediationEvidence].filter(
+        ([ip]) => !spoofAddresses.has(ip) && !entityAddresses.has(ip),
+      ),
+    ),
+  );
   const nextAction = nextStep ? projectNextAction(nextStep, input.delegation, blockers) : null;
   const recommendation = recommendationFor(stageComputation.stage, nextStep, blockers);
   const blockingSourceCount =
-    input.sourceEntities === undefined ? 0 : blockerCountBySource(input.sourceEntities);
+    sourceEntities === undefined ? 0 : blockerCountBySource(sourceEntities);
   const readinessState = readinessStateFor(
     stageComputation.stage,
     hasObservedSources,
@@ -140,9 +179,58 @@ export function projectRollout(input: RolloutProjectionInput): RolloutAssessment
     }),
     blockers,
     senderRemediations,
+    blockedSpoofing,
     impacts,
     warnings: Object.freeze(policy.parsed.warnings),
   });
+}
+
+function projectBlockedSpoofing(
+  stage: RolloutStage,
+  rows: readonly NormalizedReportObservation[],
+  evidence: ReadonlyMap<string, RolloutSenderRemediationEvidence>,
+  entities: readonly SourceEntity[] | undefined,
+  inventory: RolloutInventory,
+): readonly RolloutBlockedSpoofing[] {
+  // Quarantine still has a stricter reject step, so undecided sources must gate that advance.
+  if (stage.effectivePolicy !== "reject") return Object.freeze([]);
+  const bySource = new Map<string, NormalizedReportObservation[]>();
+  for (const row of rows) bySource.set(row.sourceIp, [...(bySource.get(row.sourceIp) ?? []), row]);
+  return Object.freeze(
+    [...bySource].flatMap(([sourceIp, sourceRows]) => {
+      const decision = evidence.get(sourceIp)?.decision;
+      const entity = entities?.find(({ addresses }) => addresses.some(({ ip }) => ip === sourceIp));
+      const knownSender =
+        isInventoryInput(inventory) &&
+        inventory.sources.some(
+          (source) => source.sourceIp === sourceIp && source.classification === "authorised-sender",
+        );
+      if (
+        knownSender ||
+        decision === "approved" ||
+        decision === "third-party" ||
+        entity?.decision === "authorized" ||
+        entity?.decision === "forwarder" ||
+        entity?.decisionConflict != null ||
+        !sourceRows.every((row) => evaluatedOutcome(row.dkimEvaluated, row.spfEvaluated) === "fail")
+      )
+        return [];
+      return [
+        Object.freeze({
+          sourceIp,
+          messageCount: sourceRows.reduce((sum, row) => sum + row.messageCount, 0),
+          blockedMessages: sourceRows.reduce(
+            (sum, row) =>
+              sum +
+              (row.disposition === "reject" || row.disposition === "quarantine"
+                ? row.messageCount
+                : 0),
+            0,
+          ),
+        }),
+      ];
+    }),
+  );
 }
 
 function projectSenderRemediations(
@@ -382,7 +470,12 @@ function normalizePolicyObservation(input: RolloutPolicyObservation): ParsedPoli
   if (stageSince !== null && Date.parse(stageSince) > Date.parse(observedAt)) {
     throw new Error("Policy stage cannot begin after its observation.");
   }
-  return Object.freeze({ parsed, observedAt, stageSince });
+  return Object.freeze({
+    parsed,
+    observedAt,
+    stageSince,
+    absent: input.absent === true,
+  });
 }
 
 function parsePolicyRecord(record: RolloutPolicyRecord): ParsedDmarcRecord {
@@ -487,6 +580,7 @@ function normalizeReportObservation(input: RolloutReportObservation): Normalized
     periodStart,
     periodEnd,
     inclusionOrigin: input.inclusionOrigin ?? "unassessed",
+    disposition: input.disposition?.trim().toLowerCase() ?? null,
   });
 }
 
@@ -591,7 +685,11 @@ function projectPolicyImpact(
 function reportInclusionCounts(
   rows: readonly NormalizedReportObservation[],
 ): ReportInclusionMessageCounts {
-  const counts = { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
+  const counts = {
+    authenticallyIncluded: 0,
+    operatorIncluded: 0,
+    unassessed: 0,
+  };
   for (const row of rows) {
     if (row.inclusionOrigin === "authentically-included") {
       counts.authenticallyIncluded += row.messageCount;
@@ -623,7 +721,7 @@ function projectCurrentStage(
   now: string,
   stalledAfterDays: number,
 ): StageComputation {
-  const stageInfo = stageInfoFor(current.parsed);
+  const stageInfo = observedStageInfo(current);
   const signature = stageSignature(stageInfo);
   let enteredAt = current.stageSince;
   if (enteredAt === null) {
@@ -631,7 +729,7 @@ function projectCurrentStage(
     for (let index = history.length - 1; index >= 0; index -= 1) {
       const candidate = history[index];
       if (candidate === undefined) continue;
-      if (stageSignature(stageInfoFor(candidate.parsed)) !== signature) break;
+      if (stageSignature(observedStageInfo(candidate)) !== signature) break;
       enteredAt = candidate.observedAt;
     }
   }
@@ -651,6 +749,20 @@ function projectCurrentStage(
       isStalled,
     }),
   };
+}
+
+function observedStageInfo(observation: ParsedPolicyObservation): ReturnType<typeof stageInfoFor> {
+  return observation.absent
+    ? {
+        kind: "unpublished",
+        label: "No DMARC policy published",
+        policy: null,
+        effectivePolicy: null,
+        mechanism: "none",
+        pct: null,
+        testing: null,
+      }
+    : stageInfoFor(observation.parsed);
 }
 
 function stageInfoFor(
@@ -729,7 +841,23 @@ function projectNextStep(
   parsed: ParsedDmarcRecord,
   stage: RolloutStage,
   policyDomain: string,
+  reportingAddress?: string,
 ): RolloutPolicyStep | null {
+  if (stage.kind === "unpublished" && reportingAddress !== undefined) {
+    return Object.freeze({
+      kind: "publish-monitoring",
+      fromPolicy: null,
+      targetPolicy: "none",
+      targetTesting: "n",
+      recordName: `_dmarc.${policyDomain}`,
+      recordValue: `v=DMARC1; p=none; rua=mailto:${reportingAddress}`,
+      reason:
+        "Start collecting aggregate reports by publishing a monitoring policy; this does not enable enforcement.",
+      prerequisites: Object.freeze([
+        "Publish exactly one DMARC record and verify report delivery before considering enforcement.",
+      ]),
+    });
+  }
   if (!parsed.valid || stage.kind === "unavailable") return null;
   const policy = parsed.effectivePolicy ?? "none";
   let kind: RolloutPolicyStep["kind"];
@@ -843,6 +971,7 @@ function buildBlockers(
   stalledAfterDays: number,
   remediationEvidence: ReadonlyMap<string, RolloutSenderRemediationEvidence>,
   sourceEntities: readonly SourceEntity[] | undefined,
+  spoofAddresses: ReadonlySet<string>,
 ): readonly RolloutBlocker[] {
   const blockers: RolloutBlocker[] = [];
   const bySource = new Map<string, MutableBlockerSource>();
@@ -868,7 +997,10 @@ function buildBlockers(
     source: SenderInventorySource,
     kind: "unidentified-sender" | "unauthenticated-sender" | "low-frequency-sender",
   ): void => {
-    if (remediationEvidence.get(source.sourceIp)?.decision === "unauthorized") {
+    if (
+      spoofAddresses.has(source.sourceIp) ||
+      remediationEvidence.get(source.sourceIp)?.decision === "unauthorized"
+    ) {
       return;
     }
     sourceFor(source).kinds.add(kind);
@@ -884,7 +1016,7 @@ function buildBlockers(
       addSourceKind(source, "low-frequency-sender");
     }
   } else {
-    addSourceEntityBlockers(blockers, sourceEntities, inventory);
+    addSourceEntityBlockers(blockers, sourceEntities, inventory, spoofAddresses);
   }
 
   if (!hasObservedSources) {
@@ -959,7 +1091,11 @@ function buildBlockers(
 
   const unresolvedInventorySources = new Set(
     [...inventory.unidentified, ...inventory.unauthenticated, ...inventory.lowFrequencyRisk]
-      .filter((source) => remediationEvidence.get(source.sourceIp)?.decision !== "unauthorized")
+      .filter(
+        (source) =>
+          !spoofAddresses.has(source.sourceIp) &&
+          remediationEvidence.get(source.sourceIp)?.decision !== "unauthorized",
+      )
       .map((source) => source.sourceIp),
   );
   if (
@@ -1009,7 +1145,7 @@ function buildBlockers(
     );
   }
 
-  if (stage.kind === "unavailable") {
+  if (stage.kind === "unavailable" || stage.kind === "unpublished") {
     blockers.push(
       blocker(
         "invalid-policy",
@@ -1073,6 +1209,7 @@ function addSourceEntityBlockers(
   blockers: RolloutBlocker[],
   entities: readonly SourceEntity[],
   inventory: SenderInventory,
+  spoofAddresses: ReadonlySet<string>,
 ): void {
   const expectedDecisionBlockers = blockerCountBySource(entities);
   let decisionBlockers = 0;
@@ -1090,7 +1227,7 @@ function addSourceEntityBlockers(
       blockers.push(
         blocker(
           `source-entity-decision:${entity.key}`,
-          "critical",
+          entity.compliancePercent === 100 ? "warn" : "critical",
           null,
           entity.name,
           entity.messageCount,
@@ -1142,7 +1279,11 @@ function addSourceEntityBlockers(
       ...inventory.lowFrequencyRisk,
     ].map(({ sourceIp }) => sourceIp),
   );
-  if ([...inventoryAddresses].some((sourceIp) => !coveredAddresses.has(sourceIp))) {
+  if (
+    [...inventoryAddresses].some(
+      (sourceIp) => !coveredAddresses.has(sourceIp) && !spoofAddresses.has(sourceIp),
+    )
+  ) {
     blockers.push(
       blocker(
         "inventory-incomplete:source-entity-coverage",
@@ -1191,6 +1332,7 @@ function readinessStateFor(
   if (stage.kind === "reject") return "maintain-and-verify";
   if (
     stage.kind === "unavailable" ||
+    stage.kind === "unpublished" ||
     !hasObservedSources ||
     !observationWindow.adequate ||
     reportRows.length === 0
@@ -1226,7 +1368,14 @@ function recommendationFor(
   nextStep: RolloutPolicyStep | null,
   blockers: readonly RolloutBlocker[],
 ): { kind: RolloutAssessment["recommendation"]; detail: string } {
-  if (stage.kind === "unavailable") {
+  if (nextStep?.kind === "publish-monitoring") {
+    return {
+      kind: "advance",
+      detail:
+        "Publish p=none with the configured platform rua to start monitoring. Enforcement readiness has not yet been established.",
+    };
+  }
+  if (stage.kind === "unavailable" || stage.kind === "unpublished") {
     return {
       kind: "unavailable",
       detail:

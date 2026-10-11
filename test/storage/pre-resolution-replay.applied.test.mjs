@@ -23,6 +23,64 @@ const metadata = createArchiveMetadata({
 });
 
 describe("pre-resolution replay against the applied schema", () => {
+  it("exhausts a persisted eight-attempt budget across expired leases and unresolved re-parks", async () => {
+    const db = fixture();
+    try {
+      const sent = [];
+      let tickNow = now;
+      const processor = createRecipientResolvingProcessor({
+        processor: {
+          process: async () => {
+            throw new Error("unresolved must not parse");
+          },
+        },
+        directory: { resolve: async () => ({ status: "unknown" }) },
+        reportingDomain: "reports.example.com",
+        recordPreResolution: (message, outcome) =>
+          recordPreResolutionArchive(db.adapter, {
+            r2Key: message.r2Key,
+            receivedAt: message.receivedAt,
+            outcome,
+            observedAt: new Date(tickNow).toISOString(),
+          }),
+        claimPreResolution: (message) =>
+          claimPreResolutionProcessing(db.adapter, {
+            r2Key: message.r2Key,
+            now: tickNow + 1000,
+            claimToken: `consumer:${tickNow}`,
+          }),
+        releasePreResolution: (message, claimToken) =>
+          releasePreResolutionProcessing(db.adapter, {
+            r2Key: message.r2Key,
+            claimToken,
+          }),
+        clearPreResolution: async () => {
+          throw new Error("unresolved must not clear");
+        },
+      });
+      for (let tick = 0; tick < 12; tick++) {
+        tickNow = now + tick * 900000;
+        const previous = sent.length;
+        await replayPreResolutionArchives({
+          database: db.adapter,
+          archive: { head: async () => ({ customMetadata: metadata }) },
+          queue: { send: async (message) => sent.push(message) },
+          now: now + tick * 900000,
+        });
+        if (sent.length > previous) {
+          await expect(processor.process(sent.at(-1), 1)).rejects.toMatchObject({
+            code: "ingest-recipient-unknown",
+          });
+        }
+      }
+      expect(sent).toHaveLength(8);
+      expect(
+        db.sqlite.prepare("SELECT replay_attempts FROM pre_resolution_ingest_archive").get(),
+      ).toEqual({ replay_attempts: 8 });
+    } finally {
+      db.sqlite.close();
+    }
+  });
   it("keeps an unresolved parent and replay lease through re-park and throttles until expiry", async () => {
     const db = fixture();
     try {
@@ -80,6 +138,68 @@ describe("pre-resolution replay against the applied schema", () => {
       expect(
         db.sqlite.prepare("SELECT COUNT(*) AS n FROM pre_resolution_ingest_archive").get(),
       ).toEqual({ n: 1 });
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
+  it("spends the same durable budget on missing objects, bad metadata and queue failures", async () => {
+    const db = fixture();
+    try {
+      let heads = 0;
+      let sends = 0;
+      for (let tick = 0; tick < 12; tick++) {
+        await replayPreResolutionArchives({
+          database: db.adapter,
+          archive: {
+            head: async () => {
+              heads++;
+              if (tick % 3 === 0) return null;
+              return { customMetadata: tick % 3 === 1 ? {} : metadata };
+            },
+          },
+          queue: {
+            send: async () => {
+              sends++;
+              throw new Error("queue unavailable");
+            },
+          },
+          now: now + tick * 900000,
+        });
+      }
+      expect(heads).toBe(8);
+      expect(sends).toBe(2);
+      expect(
+        db.sqlite
+          .prepare("SELECT replay_attempts, raw_deleted_at FROM pre_resolution_ingest_archive")
+          .get(),
+      ).toEqual({ replay_attempts: 8, raw_deleted_at: null });
+    } finally {
+      db.sqlite.close();
+    }
+  });
+
+  it("fences simultaneous scheduler claims and does not reset attempts on lease removal", async () => {
+    const db = fixture();
+    try {
+      const sent = [];
+      const options = {
+        database: db.adapter,
+        archive: { head: async () => ({ customMetadata: metadata }) },
+        queue: { send: async (message) => sent.push(message) },
+        now,
+      };
+      await Promise.all([
+        replayPreResolutionArchives(options),
+        replayPreResolutionArchives(options),
+      ]);
+      expect(sent).toHaveLength(1);
+      db.sqlite.exec("DELETE FROM pre_resolution_processing_lease");
+      await replayPreResolutionArchives({ ...options, now: now + 1 });
+      expect(sent).toHaveLength(2);
+      expect(
+        db.sqlite.prepare("SELECT replay_attempts FROM pre_resolution_ingest_archive").get(),
+      ).toEqual({ replay_attempts: 2 });
     } finally {
       db.sqlite.close();
     }

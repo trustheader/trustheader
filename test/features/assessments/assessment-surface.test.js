@@ -2,7 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import AssessmentSurface from "../../../src/features/assessments/assessment-surface.jsx";
+import AssessmentSurface, {
+  AssessmentResults,
+} from "../../../src/features/assessments/assessment-surface.jsx";
+import lookupCountPlugin from "../../../src/assessment/checks/spf/lookup-count";
 import {
   projectAssessmentDetail,
   projectAssessmentHistory,
@@ -11,6 +14,148 @@ import {
 } from "../../../src/features/assessments/projection";
 
 describe("assessment product surface", () => {
+  it("renders persisted legacy SPF detail without exposing its JSON", () => {
+    const row = {
+      term: "include:<script>evil</script>",
+      kind: "include",
+      directLookupTerms: 1,
+      descendantLookupTerms: 2,
+      totalLookupTerms: 3,
+    };
+    const persisted = `Global lookup tree: ${JSON.stringify({ domain: "sender.test", terms: [] })} Lookup-cost attribution: ${JSON.stringify([row])}. Review-only remediation: ${JSON.stringify({ safeToPublish: false })}.`;
+    const render = (text) => {
+      const detail = projectAssessmentDetail(
+        {
+          id: 1,
+          policyDomain: "sender.test",
+          outcome: "complete",
+          findings: [
+            {
+              checkId: "spf-lookup-count",
+              severity: "warn",
+              status: "fail",
+              observed: "11 lookup terms",
+              expected: "At most 10 DNS lookup terms",
+              detail: text,
+            },
+          ],
+        },
+        [
+          {
+            ...lookupCountPlugin.check,
+            whatItInspects: "SPF tree",
+            severityJustification: "Lookup budget",
+          },
+        ],
+      );
+      expect(detail.score.derivedScore).toBe(0);
+      return renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+    };
+    const markup = render(persisted);
+    expect(markup).toContain("DNS lookup budget: 11 / 10 terms");
+    expect(
+      render(`A recursive include or redirect loop is a permanent error. ${persisted}`),
+    ).toContain("A recursive include or redirect loop is a permanent error.");
+    expect(markup).toContain(
+      "include:&lt;script&gt;evil&lt;/script&gt;: 3 lookup terms (1 direct + 2 descendants)",
+    );
+    expect(markup).toContain("Lookup-cost attribution:");
+    expect(markup).not.toContain("{&quot;");
+    expect(markup).not.toContain("<script>");
+    expect(render(persisted.replace('"totalLookupTerms":3', '"totalLookupTerms":9'))).toContain(
+      "Historical SPF detail unavailable",
+    );
+    expect(render("Global lookup tree: {broken}")).not.toContain("{broken}");
+    expect(render(`Global lookup tree: ${"x".repeat(70000)}`)).toContain(
+      "Historical SPF detail unavailable",
+    );
+    expect(
+      render(persisted.replace(JSON.stringify([row]), JSON.stringify(Array(200).fill(row)))),
+    ).toContain("Further SPF detail omitted");
+    expect(render("Plain SPF explanation.")).toContain("Plain SPF explanation.");
+  });
+  it("renders the real SPF lookup finding as readable count and per-include costs", async () => {
+    const records = {
+      "sender.test": "v=spf1 include:outer.test -all",
+      "outer.test": "v=spf1 include:inner.test a -all",
+      "inner.test": "v=spf1 ip4:192.0.2.1 -all",
+    };
+    const finding = await lookupCountPlugin.check.run({
+      domain: "sender.test",
+      resolver: {
+        async query(name, type) {
+          const record = type === "TXT" ? records[name.replace(/\.$/, "")] : undefined;
+          return {
+            transport: "json",
+            resolver: "primary",
+            message: {
+              Status: 0,
+              Answer: record === undefined ? [] : [{ name, type: 16, TTL: 300, data: record }],
+            },
+          };
+        },
+      },
+    });
+    expect(finding.status).toBe("pass");
+    expect(finding.observed).toBe("3 lookup terms");
+    expect(finding.expected).toBe("At most 10 DNS lookup terms");
+    const detail = projectAssessmentDetail(
+      {
+        id: 1,
+        policyDomain: "sender.test",
+        outcome: "complete",
+        findings: [{ ...finding, severity: "warn" }],
+      },
+      [
+        {
+          ...lookupCountPlugin.check,
+          whatItInspects: "SPF tree",
+          severityJustification: "Lookup budget",
+        },
+      ],
+    );
+    const markup = renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+    expect(markup).toContain("DNS lookup budget: 3 / 10 terms");
+    expect(markup).toContain("include:outer.test: 3 lookup terms (1 direct + 2 descendants)");
+    expect(markup).toContain("include:inner.test: 1 lookup term (1 direct + 0 descendants)");
+    expect(markup).not.toContain("Global lookup tree:");
+    expect(markup).not.toContain("&quot;lookup");
+    expect(markup).not.toContain("{&quot;");
+    expect(markup).toContain("No literal-address proposal was produced");
+  });
+  it("escapes hostile text in finding details without interpreting it as markup", () => {
+    const detail = projectAssessmentDetail(
+      {
+        id: 1,
+        policyDomain: "sender.test",
+        outcome: "complete",
+        findings: [
+          {
+            checkId: "spf-lookup-count",
+            severity: "warn",
+            status: "fail",
+            observed: "11 lookup terms",
+            expected: "At most 10 DNS lookup terms",
+            detail:
+              "DNS lookup budget: 11 / 10 terms.\ninclude:<script>alert(1)</script>: 1 lookup term.",
+          },
+        ],
+      },
+      [
+        {
+          ...lookupCountPlugin.check,
+          whatItInspects: "SPF tree",
+          severityJustification: "Lookup budget",
+        },
+      ],
+    );
+    const markup = renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+    expect(markup).toContain("include:&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(markup).not.toContain("<script>");
+    expect(markup).toContain("whitespace-pre-line");
+    expect(detail.score.derivedScore).toBe(0);
+  });
+
   it("renders skipped checks, remediation, history, selector limits, and missing DNS prominently", () => {
     const run = {
       id: 2,

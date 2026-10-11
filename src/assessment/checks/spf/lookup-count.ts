@@ -38,11 +38,28 @@ export default defineCheck(
         );
       }
       const remediation = buildSpfLookupRemediation(analysis);
-      const detail = [
-        `Global lookup tree: ${JSON.stringify(analysis.root)}`,
-        `Lookup-cost attribution: ${JSON.stringify(remediation.lookupCostAttribution)}.`,
-        `Review-only remediation: ${JSON.stringify(remediation.proposal)}.`,
-      ].join(" ");
+      const { proposal, lookupCostAttribution } = remediation;
+      const detail = boundedDetail([
+        `DNS lookup budget: ${String(analysis.lookupCount)} / 10 terms.`,
+        "Lookup-cost attribution: nested costs overlap; do not sum these rows.",
+        ...(lookupCostAttribution.length === 0
+          ? ["No include or redirect terms were evaluated."]
+          : lookupCostAttribution.map(
+              ({ term, directLookupTerms, descendantLookupTerms, totalLookupTerms }) =>
+                `${term}: ${String(totalLookupTerms)} lookup term${totalLookupTerms === 1 ? "" : "s"} (${String(directLookupTerms)} direct + ${String(descendantLookupTerms)} descendants).`,
+            )),
+        "Review-only remediation: not safe to publish automatically.",
+        ...(proposal.record === null
+          ? []
+          : [
+              `Draft SPF record: ${proposal.record}`,
+              `Draft lookup terms: ${String(proposal.lookupTerms)}.`,
+            ]),
+        ...proposal.changes,
+        ...proposal.stoppedAuthorization,
+        ...(proposal.stalenessRisk === null ? [] : [proposal.stalenessRisk]),
+        ...proposal.safetyReasons,
+      ]);
       return finding(
         analysis.lookupLimitExceeded || analysis.recursionLoop ? "fail" : "pass",
         `${String(analysis.lookupCount)} lookup term${analysis.lookupCount === 1 ? "" : "s"}`,
@@ -57,6 +74,16 @@ export default defineCheck(
   },
   ["spf-record"],
 );
+
+// Keep hostile DNS text from producing an unbounded finding. Truncation is explicit.
+function boundedDetail(lines: readonly string[]): string {
+  const maximumLength = 16_000;
+  const suffix = "\nFurther SPF detail omitted because the display limit was reached.";
+  const detail = lines.join("\n");
+  return detail.length <= maximumLength
+    ? detail
+    : `${detail.slice(0, maximumLength - suffix.length)}${suffix}`;
+}
 
 function finding(
   status: Finding["status"],

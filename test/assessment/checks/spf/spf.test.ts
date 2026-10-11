@@ -650,15 +650,25 @@ describe("SPF lookup-budget remediation", () => {
         "baseline.sender.test|TXT": {
           data: [txt("v=spf1 include:legacy.baseline.test -all")],
         },
-        "relay.transactional.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.10 -all")] },
+        "relay.transactional.test|TXT": {
+          data: [txt("v=spf1 ip4:192.0.2.10 -all")],
+        },
         "platform.transactional.test|TXT": {
           data: [txt("v=spf1 ip4:192.0.2.11 -all")],
         },
-        "bounce.marketing.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.12 -all")] },
-        "delivery.marketing.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.13 -all")] },
-        "automation.saas.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.14 -all")] },
+        "bounce.marketing.test|TXT": {
+          data: [txt("v=spf1 ip4:192.0.2.12 -all")],
+        },
+        "delivery.marketing.test|TXT": {
+          data: [txt("v=spf1 ip4:192.0.2.13 -all")],
+        },
+        "automation.saas.test|TXT": {
+          data: [txt("v=spf1 ip4:192.0.2.14 -all")],
+        },
         "billing.saas.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.15 -all")] },
-        "legacy.baseline.test|TXT": { data: [txt("v=spf1 ip4:192.0.2.16 -all")] },
+        "legacy.baseline.test|TXT": {
+          data: [txt("v=spf1 ip4:192.0.2.16 -all")],
+        },
       }),
     );
 
@@ -881,7 +891,14 @@ describe("SPF lookup-budget remediation", () => {
     expect(finding.status).toBe("fail");
     expect(finding.detail).toContain("Lookup-cost attribution:");
     expect(finding.detail).toContain("Review-only remediation:");
-    expect(finding.detail).toContain('"lookupTerms":0');
+    expect(finding.detail).toContain("DNS lookup budget: 11 / 10 terms.");
+    expect(finding.detail).toContain("Draft lookup terms: 0.");
+    expect(finding.detail).toContain("not safe to publish automatically");
+    expect(finding.detail).toContain(
+      "include:one.sender.test: 1 lookup term (1 direct + 0 descendants).",
+    );
+    expect(finding.detail).not.toContain("Global lookup tree:");
+    expect(finding.detail).not.toContain('{"');
   });
 });
 

@@ -394,7 +394,11 @@ export async function runScheduledPortfolioMonitoring(
   const activeDomainsByTenant = new Map<string, readonly string[]>();
   const attemptedRegistrationDomains = new Map<string, Set<string>>();
   let outcomePersistenceFailure: unknown = null;
-  const rdap = createRdapClient({ cache: createRdapKvCache(env.CACHE) });
+  const rdapOptions = {
+    cache: createRdapKvCache(env.CACHE),
+    loadPublicSuffixIndex: () => loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
+  };
+  const rdap = createRdapClient(rdapOptions);
   const dependencyMonitor = createDependencyMonitor({
     resolver: createCachedResolver({
       resolver: createResolver({
@@ -554,7 +558,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               ...retention,
             }),
           );
-        } catch {
+        } catch (error: unknown) {
           firstFailure ??= new Error("inbound evidence retention failed");
           console.error(
             JSON.stringify({
@@ -562,6 +566,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               event: "inbound-evidence-retention-failed",
               level: "error",
               worker: "processor",
+              error: error instanceof Error ? error.message.slice(0, 240) : "unknown",
             }),
           );
         }
@@ -1139,9 +1144,11 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       });
       const triage = createD1TriageDatabase(env.DB);
       const receiptEvents = createD1ReceiptEventDatabase(env.DB);
-      const inboundRdap = createRdapClient({
+      const inboundRdapOptions = {
         cache: createRdapKvCache(env.CACHE),
-      });
+        loadPublicSuffixIndex: () => loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
+      };
+      const inboundRdap = createRdapClient(inboundRdapOptions);
       if (batch.queue.endsWith("-dlq")) {
         const reportDeadLetters: Message[] = [];
         for (const message of batch.messages) {
@@ -1783,7 +1790,8 @@ function preResolutionOutcomeFromDeadLetter(
   message: DeadLetterEnvelope,
 ): import("../storage/pre-resolution-retention").PreResolutionOutcome | null {
   const prefix = "ingest-recipient-";
-  if (!message.failure.code.startsWith(prefix)) return null;
+  const unresolvedTenant = message.body.tenantId === "";
+  if (!message.failure.code.startsWith(prefix)) return unresolvedTenant ? "unknown" : null;
   const outcome = message.failure.code.slice(prefix.length);
   if (
     outcome !== "unknown" &&
@@ -1791,7 +1799,7 @@ function preResolutionOutcomeFromDeadLetter(
     outcome !== "removed" &&
     outcome !== "ambiguous"
   ) {
-    return null;
+    return unresolvedTenant ? "unknown" : null;
   }
   return outcome;
 }
