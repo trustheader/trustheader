@@ -11,7 +11,13 @@ export interface ReporterCoverageRow {
   readonly receivedReportCount: number;
   readonly zeroVolumeReportCount: number;
   readonly cadenceHours: number | null;
-  readonly timeSinceLastReceiptHours: number;
+  /** Elapsed time since the last proven live receipt, not the last imported report. */
+  readonly timeSinceLastReceiptHours: number | null;
+  readonly lastLiveReceivedAt?: string | null;
+  readonly inclusionOrigins?: Readonly<Record<ReportInclusionOrigin, number>>;
+  readonly receiptOrigins?: Readonly<
+    Record<"smtp" | "http-tlsrpt" | "operator-upload" | "unknown", number>
+  >;
   readonly stoppedAfterHours: number | null;
   readonly status: ReporterCoverageStatus;
   /** Operator inclusion is a review decision, never an authenticity verdict. */
@@ -36,7 +42,14 @@ interface CoverageDatabaseRow {
   readonly received_report_count: number;
   readonly zero_volume_report_count: number;
   readonly cadence_hours: number | null;
-  readonly inclusion_origin?: ReportInclusionOrigin;
+  readonly last_live_received_at: string | null;
+  readonly authentic_count: number;
+  readonly operator_count: number;
+  readonly unassessed_count: number;
+  readonly smtp_count: number;
+  readonly http_count: number;
+  readonly import_count: number;
+  readonly unknown_count: number;
 }
 
 const coverageSql = `
@@ -54,12 +67,17 @@ const coverageSql = `
       report.report_type,
       report.received_at,
       report.record_count,
+      COALESCE(receipt.ingest_origin, 'unknown') AS receipt_origin,
+      CASE WHEN receipt.ingest_origin IN ('smtp', 'http-tlsrpt')
+        THEN receipt.received_at ELSE NULL END AS live_received_at,
       CASE
         WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
         WHEN latest_override.decision = 'include' THEN 'operator-included'
         ELSE 'authentically-included'
       END AS inclusion_origin
     FROM report
+    LEFT JOIN ingest_receipt_event AS receipt
+      ON receipt.tenant_id = report.tenant_id AND receipt.r2_key = report.r2_key
     LEFT JOIN report_authenticity_override AS latest_override
       ON latest_override.tenant_id = report.tenant_id
      AND latest_override.report_id = report.id
@@ -74,37 +92,37 @@ const coverageSql = `
       AND report.report_type IN ('dmarc-aggregate', 'tlsrpt')
       AND (report.authenticity_effective_disposition IS NULL
         OR report.authenticity_effective_disposition = 'include')
-  ), report_receipts AS (
-    SELECT
-      *,
-      LAG(received_at) OVER (
-        PARTITION BY tenant_id, reporter_email, report_type, inclusion_origin
-        ORDER BY received_at ASC, id ASC
-      ) AS previous_received_at
+  ), live_receipts AS (
+    SELECT id,
+      (julianday(live_received_at) - julianday(LAG(live_received_at) OVER (
+        PARTITION BY tenant_id, reporter_email, report_type
+        ORDER BY live_received_at ASC, id ASC
+      ))) * 24 AS interval_hours
     FROM classified_receipts
-  ), cadence_intervals AS (
-    SELECT
-      *,
-      CASE
-        WHEN previous_received_at IS NULL THEN NULL
-        ELSE (julianday(received_at) - julianday(previous_received_at)) * 24
-      END AS interval_hours
-    FROM report_receipts
+    WHERE live_received_at IS NOT NULL
   )
   SELECT
     tenant_id,
     MAX(reporter_org) AS reporter_org,
     MAX(reporter_domain) AS reporter_domain,
     report_type,
-    inclusion_origin,
+    SUM(CASE WHEN inclusion_origin = 'authentically-included' THEN 1 ELSE 0 END) AS authentic_count,
+    SUM(CASE WHEN inclusion_origin = 'operator-included' THEN 1 ELSE 0 END) AS operator_count,
+    SUM(CASE WHEN inclusion_origin = 'unassessed' THEN 1 ELSE 0 END) AS unassessed_count,
+    SUM(CASE WHEN receipt_origin = 'smtp' THEN 1 ELSE 0 END) AS smtp_count,
+    SUM(CASE WHEN receipt_origin = 'http-tlsrpt' THEN 1 ELSE 0 END) AS http_count,
+    SUM(CASE WHEN receipt_origin = 'operator-upload' THEN 1 ELSE 0 END) AS import_count,
+    SUM(CASE WHEN receipt_origin = 'unknown' THEN 1 ELSE 0 END) AS unknown_count,
+    MAX(live_received_at) AS last_live_received_at,
     MIN(received_at) AS first_received_at,
     MAX(received_at) AS last_received_at,
     COUNT(*) AS received_report_count,
     SUM(CASE WHEN record_count = 0 THEN 1 ELSE 0 END) AS zero_volume_report_count,
     AVG(interval_hours) AS cadence_hours
-  FROM cadence_intervals
-  GROUP BY tenant_id, reporter_email, report_type, inclusion_origin
-  ORDER BY last_received_at DESC, report_type ASC, reporter_org ASC, reporter_domain ASC, inclusion_origin
+  FROM classified_receipts
+  LEFT JOIN live_receipts ON live_receipts.id = classified_receipts.id
+  GROUP BY tenant_id, reporter_email, report_type
+  ORDER BY last_received_at DESC, report_type ASC, reporter_org ASC, reporter_domain ASC
 `;
 
 /**
@@ -156,16 +174,20 @@ export function reporterCoverageFromRow(
     throw new Error("Reporter coverage has more zero-volume reports than receipts");
   }
 
-  const timeSinceLastReceiptHours = Math.max(
-    0,
-    (observedAt.valueOf() - Date.parse(lastReceivedAt)) / (60 * 60 * 1000),
-  );
+  const lastLiveReceivedAt =
+    value.last_live_received_at === null
+      ? null
+      : requiredTimestamp(value.last_live_received_at, "last_live_received_at");
+  const timeSinceLastReceiptHours =
+    lastLiveReceivedAt === null
+      ? null
+      : Math.max(0, (observedAt.valueOf() - Date.parse(lastLiveReceivedAt)) / (60 * 60 * 1000));
   const stoppedAfterHours =
     cadenceHours === null
       ? null
       : Math.max(STOPPED_REPORTING_MIN_HOURS, cadenceHours * STOPPED_REPORTING_CADENCE_MULTIPLIER);
   const status: ReporterCoverageStatus =
-    stoppedAfterHours === null
+    stoppedAfterHours === null || timeSinceLastReceiptHours === null
       ? "cadence-unavailable"
       : timeSinceLastReceiptHours > stoppedAfterHours
         ? "stopped-reporting"
@@ -182,20 +204,22 @@ export function reporterCoverageFromRow(
     timeSinceLastReceiptHours,
     stoppedAfterHours,
     status,
-    inclusionOrigin: inclusionOrigin(value.inclusion_origin),
+    lastLiveReceivedAt,
+    inclusionOrigins: {
+      "authentically-included": requiredNonNegativeInteger(
+        value.authentic_count,
+        "authentic_count",
+      ),
+      "operator-included": requiredNonNegativeInteger(value.operator_count, "operator_count"),
+      unassessed: requiredNonNegativeInteger(value.unassessed_count, "unassessed_count"),
+    },
+    receiptOrigins: {
+      smtp: requiredNonNegativeInteger(value.smtp_count, "smtp_count"),
+      "http-tlsrpt": requiredNonNegativeInteger(value.http_count, "http_count"),
+      "operator-upload": requiredNonNegativeInteger(value.import_count, "import_count"),
+      unknown: requiredNonNegativeInteger(value.unknown_count, "unknown_count"),
+    },
   };
-}
-
-function inclusionOrigin(value: unknown): ReportInclusionOrigin {
-  if (value === undefined) return "unassessed";
-  if (
-    value === "authentically-included" ||
-    value === "operator-included" ||
-    value === "unassessed"
-  ) {
-    return value;
-  }
-  throw new Error("Reporter coverage inclusion_origin is invalid");
 }
 
 function reporterName(reporterOrg: string | null, reporterDomain: string | null): string {

@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { ApiSuccess } from "../../src/api/http";
 import { handle } from "../../src/api/modules/reporter-coverage";
 import { createApiReportRepository, type TenantReportStore } from "../../src/api/repository";
 import type { ApiHandlerDependencies } from "../../src/api/routes";
+import {
+  createD1ReporterCoverageRepository,
+  type ReporterCoverageRow,
+} from "../../src/features/reporter-coverage/repository";
+import { receiptFixture } from "../features/reporter-coverage/receipt-fixture";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -46,6 +52,54 @@ function request(path: string, method = "GET"): Request {
 }
 
 describe("reporter coverage API module", () => {
+  it("projects one mixed-origin reporter without letting backfill hide a live outage", async () => {
+    const fixture = receiptFixture();
+    try {
+      const repository = createD1ReporterCoverageRepository(fixture.database);
+      const context = dependencies();
+      context.reports.listReporterCoverage = (tenant, domain) =>
+        repository.listReporterCoverage(tenant, domain, new Date("2026-08-25T00:00:00.000Z"));
+      const response = await handle(
+        request("/api/v1/reporter-coverage?policyDomain=example.invalid"),
+        context,
+      );
+      expect(response?.status).toBe(200);
+      const body = (await response?.json<
+        ApiSuccess<{
+          policyDomain: string;
+          reporters: readonly ReporterCoverageRow[];
+          receiptEvidence: "no-receipts" | "available";
+          expectedReporterCoverage: { state: "not-configured"; detail: string };
+        }>
+      >())!;
+      expect(body.data.reporters).toHaveLength(3);
+      const mixed = body.data.reporters.find(
+        (row: { reporterName: string }) => row.reporterName === "Mixed receiver",
+      );
+      expect(mixed).toMatchObject({
+        receivedReportCount: 3,
+        cadenceHours: 24,
+        status: "stopped-reporting",
+        lastReceivedAt: "2026-08-25T00:00:00.000Z",
+        lastLiveReceivedAt: "2026-08-02T00:00:00.000Z",
+        timeSinceLastReceiptHours: 552,
+        inclusionOrigins: { "authentically-included": 2, "operator-included": 1, unassessed: 0 },
+        receiptOrigins: { smtp: 2, "http-tlsrpt": 0, "operator-upload": 1, unknown: 0 },
+      });
+      for (const name of ["Imported receiver", "Unknown receiver"]) {
+        expect(
+          body.data.reporters.find((row: { reporterName: string }) => row.reporterName === name),
+        ).toMatchObject({
+          cadenceHours: null,
+          stoppedAfterHours: null,
+          status: "cadence-unavailable",
+          lastLiveReceivedAt: null,
+        });
+      }
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
   it("keeps the reporter-coverage repository call behind the existing API tenant boundary", async () => {
     const listReporterCoverage = vi.fn(() => Promise.resolve([]));
     const store: TenantReportStore = {

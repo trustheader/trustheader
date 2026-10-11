@@ -2,6 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { createD1ReporterCoverageRepository } from "../../src/features/reporter-coverage/repository";
+import { receiptFixture } from "../features/reporter-coverage/receipt-fixture";
+
 import DomainReportersPage, {
   domainFromReporterPath,
   ReporterCoverage,
@@ -29,6 +32,61 @@ const stoppedReporter = {
 };
 
 describe("reporter coverage domain section", () => {
+  it("renders the real mixed-origin projection once while retaining its live outage", async () => {
+    const fixture = receiptFixture();
+    try {
+      const reporters = await createD1ReporterCoverageRepository(
+        fixture.database,
+      ).listReporterCoverage("tenant-a", "example.invalid", new Date("2026-08-25T00:00:00.000Z"));
+      const data = reporterCoverageState({
+        policyDomain: "example.invalid",
+        receiptEvidence: "available",
+        expectedReporterCoverage,
+        reporters,
+      });
+      expect(data).not.toBeNull();
+      const markup = renderToStaticMarkup(
+        createElement(ReporterCoverage, { domain: "example.invalid", data }),
+      );
+      expect(markup.match(/Mixed receiver/gu)).toHaveLength(1);
+      expect(markup.match(/Stopped reporting:/gu)).toHaveLength(1);
+      expect(markup).toContain("no receipt for 23 days");
+      expect(markup.match(/imports and unknown origins do not establish health/gu)).toHaveLength(2);
+      expect(markup).toContain("Imported: 2");
+      expect(markup).not.toContain("0 hours");
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
+  it("renders origin counts and sub-hour live cadence without zero-hour wording", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReporterCoverage, {
+        domain: "example.invalid",
+        data: reporterCoverageState({
+          policyDomain: "example.invalid",
+          receiptEvidence: "available",
+          expectedReporterCoverage,
+          reporters: [
+            {
+              ...stoppedReporter,
+              cadenceHours: 1 / 6,
+              inclusionOrigins: {
+                "authentically-included": 2,
+                "operator-included": 1,
+                unassessed: 0,
+              },
+              receiptOrigins: { smtp: 2, "http-tlsrpt": 0, "operator-upload": 1, unknown: 0 },
+            },
+          ],
+        }),
+      }),
+    );
+    expect(markup).toContain("Authentically included: 2");
+    expect(markup).toContain("Operator included: 1");
+    expect(markup).toContain("Imported: 1");
+    expect(markup).toContain("About every 10 minutes");
+    expect(markup).not.toContain("0 hours");
+  });
   it("uses the exact reporter-coverage route and decodes only the reporter section path", () => {
     expect(reporterCoveragePath("example.invalid")).toBe(
       "/api/v1/reporter-coverage?policyDomain=example.invalid",

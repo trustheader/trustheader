@@ -121,7 +121,8 @@ export function ReporterCoverage({ data, domain, onRetry = undefined }) {
               <th scope="col">Type</th>
               <th scope="col">First received</th>
               <th scope="col">Last received</th>
-              <th scope="col">Cadence</th>
+              <th scope="col">Origins</th>
+              <th scope="col">Live cadence</th>
               <th scope="col">Receipt state</th>
             </tr>
           </thead>
@@ -134,6 +135,9 @@ export function ReporterCoverage({ data, domain, onRetry = undefined }) {
                 <td>{reportTypeLabel(reporter.reportType)}</td>
                 <td>{formatTimestamp(reporter.firstReceivedAt)}</td>
                 <td>{formatTimestamp(reporter.lastReceivedAt)}</td>
+                <td>
+                  <OriginBreakdown reporter={reporter} />
+                </td>
                 <td>{cadenceLabel(reporter)}</td>
                 <td>
                   <ReceiptState reporter={reporter} />
@@ -144,6 +148,18 @@ export function ReporterCoverage({ data, domain, onRetry = undefined }) {
         </table>
       </TableRegion>
       <ExpectedReporterBoundary coverage={data.expectedReporterCoverage} />
+    </div>
+  );
+}
+
+function OriginBreakdown({ reporter }) {
+  const inclusion = reporter.inclusionOrigins;
+  const receipts = reporter.receiptOrigins;
+  if (inclusion === undefined || receipts === undefined) return "Origin breakdown unavailable";
+  return (
+    <div className="grid gap-1 py-2 text-xs">
+      <span>{`Authentically included: ${inclusion["authentically-included"]}; Operator included: ${inclusion["operator-included"]}; Unassessed: ${inclusion.unassessed}`}</span>
+      <span>{`Live SMTP: ${receipts.smtp}; Live HTTP TLS: ${receipts["http-tlsrpt"]}; Imported: ${receipts["operator-upload"]}; Unknown: ${receipts.unknown}`}</span>
     </div>
   );
 }
@@ -208,11 +224,32 @@ function isReporter(value) {
     value.zeroVolumeReportCount <= value.receivedReportCount &&
     (value.cadenceHours === null ||
       (typeof value.cadenceHours === "number" && value.cadenceHours >= 0)) &&
-    typeof value.timeSinceLastReceiptHours === "number" &&
-    value.timeSinceLastReceiptHours >= 0 &&
+    (value.timeSinceLastReceiptHours === null ||
+      (typeof value.timeSinceLastReceiptHours === "number" &&
+        Number.isFinite(value.timeSinceLastReceiptHours) &&
+        value.timeSinceLastReceiptHours >= 0)) &&
+    validOriginCounts(
+      value.inclusionOrigins,
+      ["authentically-included", "operator-included", "unassessed"],
+      value.receivedReportCount,
+    ) &&
+    validOriginCounts(
+      value.receiptOrigins,
+      ["smtp", "http-tlsrpt", "operator-upload", "unknown"],
+      value.receivedReportCount,
+    ) &&
     (value.stoppedAfterHours === null ||
       (typeof value.stoppedAfterHours === "number" && value.stoppedAfterHours >= 0)) &&
     ["receiving", "stopped-reporting", "cadence-unavailable"].includes(value.status)
+  );
+}
+function validOriginCounts(value, keys, total) {
+  if (value === undefined) return true;
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    keys.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0) &&
+    keys.reduce((sum, key) => sum + value[key], 0) === total
   );
 }
 function validTimestamp(value) {
@@ -225,7 +262,7 @@ function formatTimestamp(value) {
   return formatOperatorTimestamp(value);
 }
 function cadenceLabel(reporter) {
-  if (reporter.cadenceHours === null) return "Needs another receipt";
+  if (reporter.cadenceHours === null) return "Needs two live receipts";
   return `About every ${formatHours(reporter.cadenceHours)}`;
 }
 function receiptStateLabel(reporter) {
@@ -234,13 +271,18 @@ function receiptStateLabel(reporter) {
       ? null
       : `${reporter.zeroVolumeReportCount} received report${reporter.zeroVolumeReportCount === 1 ? "" : "s"} had zero records.`;
   if (reporter.status === "stopped-reporting")
-    return `Stopped reporting: no receipt for ${formatHours(reporter.timeSinceLastReceiptHours)} (overdue after ${formatHours(reporter.stoppedAfterHours)}).${zeroVolume === null ? "" : ` ${zeroVolume}`}`;
+    return `Stopped reporting: no receipt for ${formatHours(reporter.timeSinceLastReceiptHours)} (live receipts; overdue after ${formatHours(reporter.stoppedAfterHours)}).${zeroVolume === null ? "" : ` ${zeroVolume}`}`;
   if (reporter.status === "cadence-unavailable")
-    return `Receipt cadence is not established.${zeroVolume === null ? "" : ` ${zeroVolume}`}`;
-  return `Receiving; last receipt ${formatHours(reporter.timeSinceLastReceiptHours)} ago.${zeroVolume === null ? "" : ` ${zeroVolume}`}`;
+    return `Live receipt cadence is not established; imports and unknown origins do not establish health.${zeroVolume === null ? "" : ` ${zeroVolume}`}`;
+  return `Receiving; last live receipt ${formatHours(reporter.timeSinceLastReceiptHours)} ago.${zeroVolume === null ? "" : ` ${zeroVolume}`}`;
 }
 function formatHours(value) {
-  const rounded = Math.max(0, Math.round(value));
+  if (value < 1) {
+    if (value < 1 / 60) return "less than a minute";
+    const minutes = Math.max(1, Math.round(value * 60));
+    return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  }
+  const rounded = Math.max(1, Math.round(value));
   if (rounded < 48) return `${rounded} hour${rounded === 1 ? "" : "s"}`;
   const days = Math.round(rounded / 24);
   return `${days} day${days === 1 ? "" : "s"}`;
