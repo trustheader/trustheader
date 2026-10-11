@@ -20,6 +20,8 @@ interface SetupJourneyResponseBody {
   readonly data: {
     readonly policyDomain: string;
     readonly ingestMode: "central" | "per-zone";
+    readonly mtaStsApplicability: "applicable" | "no-mx" | "null-mx" | "unavailable";
+    readonly observedMessageCount: number | null;
     readonly steps: readonly {
       readonly id: string;
       readonly state: string;
@@ -346,7 +348,8 @@ describe("setup journey API module", () => {
           },
         }),
       );
-      const body = await response?.json();
+      if (response === null) throw new Error("Expected a setup journey response");
+      const body = await response.json<SetupJourneyResponseBody>();
       expect(body.data.mtaStsApplicability).toBe(applicability);
       expect(body.data.observedMessageCount).toBeNull();
     },
@@ -382,7 +385,9 @@ describe("setup journey API module", () => {
         }),
       );
       if (response === null) throw new Error("Expected a setup journey response");
-      expect((await response.json()).data.mtaStsApplicability).toBe("unavailable");
+      expect((await response.json<SetupJourneyResponseBody>()).data.mtaStsApplicability).toBe(
+        "unavailable",
+      );
     },
   );
 
@@ -392,7 +397,9 @@ describe("setup journey API module", () => {
       dependencies({ snapshot: { ...verifiedSnapshot("central"), tenantId: "tenant-b" } }),
     );
     if (response === null) throw new Error("Expected a setup journey response");
-    expect((await response.json()).data.mtaStsApplicability).toBe("unavailable");
+    expect((await response.json<SetupJourneyResponseBody>()).data.mtaStsApplicability).toBe(
+      "unavailable",
+    );
   });
 
   it("rejects ambiguous input before storage and returns tenant-scoped absence as not found", async () => {

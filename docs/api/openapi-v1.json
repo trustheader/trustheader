@@ -931,7 +931,34 @@
           "200": {
             "description": "Setup journey and current step states.",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["observedMessageCount", "mtaStsApplicability"],
+                          "properties": {
+                            "observedMessageCount": {
+                              "type": ["integer", "null"],
+                              "minimum": 0,
+                              "description": "Tenant/domain-scoped observed mail count, or null when unavailable. Report receipt alone is not proof of volume."
+                            },
+                            "mtaStsApplicability": {
+                              "type": "string",
+                              "enum": ["no-mx", "null-mx", "applicable", "unavailable"],
+                              "description": "Derived from the scoped stored MX snapshot; absent or exclusive null MX makes MTA-STS not applicable. Empty, unresolved or mixed invalid evidence is unavailable."
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
             }
           },
           "default": { "$ref": "#/components/responses/ApiError" }
@@ -3545,10 +3572,13 @@
                       "properties": {
                         "data": {
                           "type": "object",
-                          "required": ["domain"],
+                          "required": ["domain", "authorizationPublication"],
                           "properties": {
                             "domain": {
                               "$ref": "#/components/schemas/DomainDetail"
+                            },
+                            "authorizationPublication": {
+                              "$ref": "#/components/schemas/ReportAuthorizationPublication"
                             }
                           },
                           "additionalProperties": false
@@ -3682,6 +3712,13 @@
                             },
                             "change": {
                               "$ref": "#/components/schemas/DomainChangePreview"
+                            },
+                            "authorizationPublication": {
+                              "description": "Omitted for a preview, null for an applied mutation without ingest-mode change; otherwise the actual reconciliation outcome.",
+                              "anyOf": [
+                                { "$ref": "#/components/schemas/ReportAuthorizationPublication" },
+                                { "type": "null" }
+                              ]
                             }
                           },
                           "additionalProperties": false
@@ -5974,6 +6011,27 @@
               {
                 "type": "null"
               }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReportAuthorizationPublication": {
+        "type": "object",
+        "description": "Outcome of the closed platform authorization DNS capability, not evidence of resolver propagation. Never inferred from enrollment. Missing capability or thrown failure returns unavailable.",
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "already-published",
+              "withdrawn",
+              "already-absent",
+              "not-required",
+              "retained",
+              "denied",
+              "unavailable"
             ]
           }
         },

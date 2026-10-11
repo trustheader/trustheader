@@ -1,10 +1,13 @@
 import { describe, expect, it, type Mock, vi } from "vitest";
 import type { DomainHandlerDependencies } from "../../src/api/domains";
 import { handleDomainsRequest } from "../../src/api/domains";
+import type { ApiSuccess } from "../../src/api/http";
 import type { DomainCleanupStore } from "../../src/data/domain-cleanup";
 import type { DomainDnsSnapshotStore } from "../../src/data/domain-snapshots";
 import type { MonitoredDomainStore } from "../../src/data/domains";
+import type { ReportAuthorizationDnsResult } from "../../src/dns/report-authorization-service";
 import type { DomainDnsSnapshot } from "../../src/domains/snapshot";
+import type { DomainHealth } from "../../src/domains/verification";
 import { createDelegationExitBundle } from "../../src/onboarding/delegation-exit";
 import type { Resolver } from "../../src/shared/resolver";
 import type { MonitoredDomainRow } from "../../src/shared/types";
@@ -690,7 +693,13 @@ describe("domain management API", () => {
         request("/api/v1/domains", "POST", { domain: "other.invalid", ingestMode: "central" }),
         dependencies({ authorizationDns }),
       );
-      const body = await response.json();
+      const body =
+        await response.json<
+          ApiSuccess<{
+            authorizationPublication: ReportAuthorizationDnsResult;
+            domain: { health: DomainHealth };
+          }>
+        >();
       expect(response.status).toBe(201);
       expect(body.data.authorizationPublication).toEqual({ status });
       expect(body.data.domain.health.externalAuthorization.status).not.toBe("published");
@@ -712,7 +721,13 @@ describe("domain management API", () => {
               },
         ),
       );
-      expect((await response.json()).data.authorizationPublication).toEqual({
+      expect(
+        (
+          await response.json<
+            ApiSuccess<{ authorizationPublication: ReportAuthorizationDnsResult }>
+          >()
+        ).data.authorizationPublication,
+      ).toEqual({
         status: "unavailable",
       });
     },
