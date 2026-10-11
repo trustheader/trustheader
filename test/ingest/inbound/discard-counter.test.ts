@@ -58,7 +58,7 @@ describe("inbound discarded-byte counter", () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
-  it("returns timed-out at 50ms and handles a late reservation rejection", async () => {
+  it("returns timed-out at 1000ms and handles a late reservation rejection", async () => {
     vi.useFakeTimers();
     let rejectReservation: ((reason?: unknown) => void) | undefined;
     const state: InboundExtractionCounterStateStub = {
@@ -78,7 +78,7 @@ describe("inbound discarded-byte counter", () => {
     });
 
     try {
-      await vi.advanceTimersByTimeAsync(50);
+      await vi.advanceTimersByTimeAsync(1000);
       await expect(pending).resolves.toBe("timed-out");
       rejectReservation?.(new Error("late reservation failure"));
       await Promise.resolve();

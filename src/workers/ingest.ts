@@ -123,7 +123,10 @@ export function createIngestHandler({
     async email(
       message: IngestEmail,
       env: IngestEnvironment,
-      executionContext?: { readonly tracing?: WorkerTracing },
+      executionContext?: {
+        readonly tracing?: WorkerTracing;
+        readonly waitUntil?: ExecutionContext["waitUntil"];
+      },
     ): Promise<void> {
       const edgeContext = createOperationContext();
       const telemetry = createIngestTelemetry({
@@ -210,6 +213,9 @@ export function createIngestHandler({
             REPORTING_DOMAIN: reportingDomain,
           },
           receivedAt,
+          ...(executionContext?.waitUntil === undefined
+            ? {}
+            : { context: { waitUntil: (promise) => executionContext.waitUntil?.(promise) } }),
         })
       ) {
         return;
@@ -504,7 +510,7 @@ export default {
         environment: env,
         context,
       },
-      () => ingestHandler.email(message, ingestEnvironmentFromGenerated(env)),
+      () => ingestHandler.email(message, ingestEnvironmentFromGenerated(env), context),
     );
   },
 } satisfies ExportedHandler<GeneratedIngestEnvironment>;

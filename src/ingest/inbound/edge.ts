@@ -62,6 +62,7 @@ export async function handleInboundCopyAtEdge(input: {
   readonly env: InboundEdgeEnvironment;
   readonly receivedAt: string;
   readonly receiptId?: () => string;
+  readonly context?: Pick<ExecutionContext, "waitUntil">;
 }): Promise<boolean> {
   const identity = parseInboundRecipient(input.message.to);
   if (identity === null) return false;
@@ -113,33 +114,36 @@ export async function handleInboundCopyAtEdge(input: {
   } catch (error) {
     const diagnostic = readInboundExtractionDiagnostic(error);
     if (diagnostic !== null) {
-      await recordDiscardVolume(
-        input.env,
-        database,
-        resolution.tenantId,
-        diagnostic.reason,
-        error !== null && typeof error === "object" ? takeInboundDiscardedBytes(error) : 0,
-      );
+      const discardedBytes =
+        error !== null && typeof error === "object" ? takeInboundDiscardedBytes(error) : 0;
       emitInboundExtractionDiagnostic(diagnostic);
-      const outcome = await recordExtractionRejection(
-        input.env,
-        database,
-        resolution.tenantId,
-        diagnostic,
-      );
-      if (outcome === "failed" || outcome === "timed-out") {
-        console.error(JSON.stringify({ event: "inbound-extraction-counter-failure", outcome }));
-      }
+      await observeCounters(input.context, async () => {
+        await recordDiscardVolume(
+          input.env,
+          database,
+          resolution.tenantId,
+          diagnostic.reason,
+          discardedBytes,
+        );
+        const outcome = await recordExtractionRejection(
+          input.env,
+          database,
+          resolution.tenantId,
+          diagnostic,
+        );
+        if (outcome === "failed") {
+          console.error(JSON.stringify({ event: "inbound-extraction-counter-failure", outcome }));
+        } else if (outcome === "timed-out") {
+          console.warn(JSON.stringify({ event: "inbound-extraction-counter-failure", outcome }));
+        }
+      });
     }
     // Preserve the extractor or parallel lookup's exact original Error object.
     throw error;
   }
-  await recordDiscardVolume(
-    input.env,
-    database,
-    resolution.tenantId,
-    "extracted",
-    takeInboundDiscardedBytes(extracted),
+  const discardedBytes = takeInboundDiscardedBytes(extracted);
+  await observeCounters(input.context, () =>
+    recordDiscardVolume(input.env, database, resolution.tenantId, "extracted", discardedBytes),
   );
   const headerSender = takeExtractedInboundSender(extracted);
   const classified = classifyInboundCopy(
@@ -247,6 +251,19 @@ export async function handleInboundCopyAtEdge(input: {
   return true;
 }
 
+/** Bound optional telemetry independently of extraction/admission. The fallback
+ * keeps direct callers without a Worker context fail-open and bounded too. */
+async function observeCounters(
+  context: Pick<ExecutionContext, "waitUntil"> | undefined,
+  record: () => Promise<void>,
+): Promise<void> {
+  const observation = record().catch(() => {
+    // Telemetry must never replace extraction errors or change admission output.
+  });
+  if (context === undefined) await observation;
+  else context.waitUntil(observation);
+}
+
 async function recordDiscardVolume(
   env: InboundEdgeEnvironment,
   database: D1Database,
@@ -263,8 +280,10 @@ async function recordDiscardVolume(
       reason,
       discardedBytes,
     });
-    if (outcome === "failed" || outcome === "timed-out")
+    if (outcome === "failed")
       console.error(JSON.stringify({ event: "inbound-discard-counter-failure", outcome }));
+    else if (outcome === "timed-out")
+      console.warn(JSON.stringify({ event: "inbound-discard-counter-failure", outcome }));
   } catch {
     // Optional binding lookup cannot change extraction, admission, or queue output.
   }

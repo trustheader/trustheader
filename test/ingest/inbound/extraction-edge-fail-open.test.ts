@@ -105,6 +105,41 @@ describe("inbound extraction edge fail-open boundary", () => {
     },
   );
 
+  it("records both counters once after a 470ms reservation without false errors", async () => {
+    extractionCapture.original = undefined;
+    const d1 = edgeDatabase({});
+    const reserve = vi.fn(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 470));
+      return { reserved: true, bucketStart };
+    });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(
+        handleInboundCopyAtEdge({
+          message: {
+            to: `inbound-${token}@reports.invalid`,
+            raw: rejectingStream().raw,
+            rawSize: 70_000,
+          },
+          env: {
+            DB: d1.database,
+            INGEST_QUEUE: { send: vi.fn() },
+            INBOUND_EXTRACTION_COUNTER: { getByName: () => ({ reserve }) } as never,
+            ...admissionConfig,
+            INBOUND_ANALYSIS_ENABLED: "true",
+            REPORTING_DOMAIN: "reports.invalid",
+          },
+          receivedAt,
+        }),
+      ).rejects.toThrow(reason);
+      expect(reserve).toHaveBeenCalledTimes(2);
+      expect(d1.run).toHaveBeenCalledTimes(2);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it("returns after the bounded timeout and handles a late reservation rejection", async () => {
     extractionCapture.original = undefined;
     const send = vi.fn();
@@ -122,6 +157,7 @@ describe("inbound extraction edge fail-open boundary", () => {
     };
     process.on("unhandledRejection", onUnhandled);
     const startedAt = performance.now();
+    const observations: Promise<unknown>[] = [];
     try {
       const outcome = handleInboundCopyAtEdge({
         message: {
@@ -142,6 +178,7 @@ describe("inbound extraction edge fail-open boundary", () => {
           REPORTING_DOMAIN: "reports.invalid",
         },
         receivedAt,
+        context: { waitUntil: (promise) => observations.push(promise) },
       });
 
       const thrown = await outcome.then(
@@ -154,7 +191,9 @@ describe("inbound extraction edge fail-open boundary", () => {
       expect(admissionReserve).not.toHaveBeenCalled();
       expect(send).not.toHaveBeenCalled();
 
+      expect(observations).toHaveLength(1);
       rejectReservation?.(new Error("late reservation failure"));
+      await Promise.all(observations);
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(unhandled).toEqual([]);
     } finally {

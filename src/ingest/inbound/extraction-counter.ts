@@ -7,7 +7,9 @@ import {
   type InboundExtractionDiagnosticReason,
 } from "./extraction-diagnostic";
 
-export const INBOUND_EXTRACTION_COUNTER_EDGE_TIMEOUT_MS = 50;
+// Observed reservation latency reaches 470ms before the D1 write. Leave room
+// for both stores instead of treating ordinary Durable Object latency as failure.
+export const INBOUND_EXTRACTION_COUNTER_EDGE_TIMEOUT_MS = 1_000;
 
 export type InboundExtractionCounterRecordOutcome = "recorded" | "capacity-exhausted";
 

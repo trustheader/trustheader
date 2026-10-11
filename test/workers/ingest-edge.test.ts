@@ -4,6 +4,109 @@ import { createLogger } from "../../src/shared/logging";
 import { createIngestHandler } from "../../src/workers/ingest";
 
 describe("ingest email edge", () => {
+  it("keeps slow inbound counters in waitUntil after the exact extraction rejection", async () => {
+    const archive = memoryArchive();
+    const send = vi.fn(async () => undefined);
+    const writes: { sql: string; values: unknown[] }[] = [];
+    const bucketStart = "2026-08-18T01:02:00.000Z";
+    let release: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reserve = vi.fn(async () => {
+      await pending;
+      return { reserved: true, bucketStart };
+    });
+    const database = {
+      prepare(sql: string) {
+        return {
+          bind(...values: unknown[]) {
+            return {
+              all: async () => ({
+                results: sql.includes("FROM inbound_channel")
+                  ? [
+                      {
+                        tenant_id: "tenant-shape",
+                        channel_id: "c".repeat(32),
+                        opt_in_state: "enabled",
+                        provider_path: "microsoft-365",
+                      },
+                    ]
+                  : [{ domain: "tenant.invalid" }],
+              }),
+              first: async () => null,
+              run: async () => {
+                writes.push({ sql, values });
+              },
+            };
+          },
+        };
+      },
+    } as unknown as D1Database;
+    const context = {
+      observations: [] as Promise<unknown>[],
+      waitUntil(promise: Promise<unknown>) {
+        // Assert the Worker forwards a receiver-bound context method.
+        this.observations.push(promise);
+      },
+    };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const raw = new TextEncoder().encode(
+        [
+          "Content-Type: multipart/mixed; boundary=counter-boundary",
+          "",
+          "--counter-boundary",
+          "Content-Type: application/octet-stream",
+          "",
+          ...Array.from({ length: 5 }, () => "x".repeat(16_000)),
+          "",
+        ].join("\r\n"),
+      );
+      await expect(
+        handlerFor("unused").email(
+          email(raw, `inbound-${"b".repeat(48)}@reports.example.invalid`),
+          {
+            ...environment(archive.bucket, send),
+            DB: database,
+            INBOUND_ANALYSIS_ENABLED: "true",
+            INBOUND_EXTRACTION_COUNTER: { getByName: () => ({ reserve }) } as never,
+          },
+          context,
+        ),
+      ).rejects.toThrow("inbound-non-message-part-too-large");
+      expect(context.observations).toHaveLength(1);
+      expect(writes).toEqual([]);
+      expect(send).not.toHaveBeenCalled();
+      expect(archive.objects.size).toBe(0);
+      // Ordinary slow reservation latency must not end the observation at 50ms.
+      await new Promise<void>((resolve) => setTimeout(resolve, 470));
+      release?.();
+      await Promise.all(context.observations);
+      expect(reserve).toHaveBeenCalledTimes(2);
+      expect(writes).toHaveLength(2);
+      expect(writes[0]?.sql).toContain("INSERT INTO inbound_extraction_discard_bucket");
+      expect(writes[0]?.values.slice(0, 4)).toEqual([
+        "tenant-shape",
+        bucketStart,
+        "inbound-non-message-part-too-large",
+        1,
+      ]);
+      expect(writes[1]?.sql).toContain("INSERT INTO inbound_extraction_rejection_bucket");
+      expect(writes[1]?.values).toEqual([
+        "tenant-shape",
+        bucketStart,
+        "inbound-non-message-part-too-large",
+      ]);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      release?.();
+      await Promise.all(context.observations);
+      consoleError.mockRestore();
+      consoleLog.mockRestore();
+    }
+  });
   it("resolves the telemetry subject key from Secrets Store in handler context", async () => {
     const archive = memoryArchive();
     const store = { get: vi.fn(() => Promise.resolve("store-subject-key")) };
