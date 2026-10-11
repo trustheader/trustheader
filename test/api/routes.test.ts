@@ -182,6 +182,8 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/incidents" },
       { method: "GET", path: "/api/v1/incidents/:incidentId" },
       { method: "PATCH", path: "/api/v1/incidents/:incidentId" },
+      { method: "POST", path: "/api/v1/incidents/:incidentId/acknowledge" },
+      { method: "POST", path: "/api/v1/incidents/:incidentId/resolve" },
       { method: "GET", path: "/api/v1/incidents/:incidentId/evidence" },
       { method: "GET", path: "/api/v1/incidents/:incidentId/takedown" },
       { method: "GET", path: "/api/v1/compliance-evidence" },

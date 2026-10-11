@@ -7,7 +7,7 @@ import {
   type IncidentUpdate,
 } from "../../features/incidents";
 import { authenticateAccessRequest } from "../../security/access";
-import { identityKeyFromAccessPayload } from "../../security/roles";
+import { accessAuthorizationFromPayload } from "../../security/roles";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -15,6 +15,7 @@ const collectionPath = "/api/v1/incidents";
 const detailPattern = /^\/api\/v1\/incidents\/([^/]+)$/u;
 const evidencePattern = /^\/api\/v1\/incidents\/([^/]+)\/evidence$/u;
 const takedownPattern = /^\/api\/v1\/incidents\/([^/]+)\/takedown$/u;
+const actionPattern = /^\/api\/v1\/incidents\/([^/]+)\/(acknowledge|resolve)$/u;
 
 export interface IncidentHandlerDependencies {
   readonly incidents?: IncidentRepository;
@@ -26,6 +27,8 @@ export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/incidents" },
   { method: "GET", path: "/api/v1/incidents/:incidentId" },
   { method: "PATCH", path: "/api/v1/incidents/:incidentId" },
+  { method: "POST", path: "/api/v1/incidents/:incidentId/acknowledge" },
+  { method: "POST", path: "/api/v1/incidents/:incidentId/resolve" },
   { method: "GET", path: "/api/v1/incidents/:incidentId/evidence" },
   { method: "GET", path: "/api/v1/incidents/:incidentId/takedown" },
 ];
@@ -38,11 +41,13 @@ export async function handle(
   const detailMatch = detailPattern.exec(url.pathname);
   const evidenceMatch = evidencePattern.exec(url.pathname);
   const takedownMatch = takedownPattern.exec(url.pathname);
+  const actionMatch = actionPattern.exec(url.pathname);
   if (
     url.pathname !== collectionPath &&
     detailMatch === null &&
     evidenceMatch === null &&
-    takedownMatch === null
+    takedownMatch === null &&
+    actionMatch === null
   )
     return null;
   const context = baseContext as ApiHandlerDependencies & IncidentHandlerDependencies;
@@ -70,16 +75,27 @@ export async function handle(
       return apiError(500, "internal-error", "Internal server error");
     }
   }
-  const encodedId = evidenceMatch?.[1] ?? takedownMatch?.[1] ?? detailMatch?.[1];
+  const encodedId =
+    actionMatch?.[1] ?? evidenceMatch?.[1] ?? takedownMatch?.[1] ?? detailMatch?.[1];
   const incidentId = decodeId(encodedId);
   if (incidentId === null) return invalidRequest();
-  if (detailMatch !== null && request.method === "PATCH") {
+  if (actionMatch !== null && request.method !== "POST") return methodNotAllowed("POST");
+  if ((detailMatch !== null && request.method === "PATCH") || actionMatch !== null) {
+    const authorization = accessAuthorizationFromPayload(identity);
+    if (authorization === null || !["admin", "operator"].includes(authorization.role))
+      return apiError(403, "access-denied", "Access denied");
     if (!jsonContentType(request.headers.get("content-type"))) return invalidRequest();
-    const actor = identityKeyFromAccessPayload(identity);
-    const update = await updateBody(request);
-    if (actor === null) return apiError(403, "access-denied", "Access denied");
+    const actor = authorization.identityKey;
+    const update = await updateBody(request, actionMatch?.[2]);
     if (update === null) return invalidRequest();
     try {
+      // The named acknowledge action must not reopen a resolved incident.
+      // Generic PATCH retains its existing operator-selected status behavior.
+      if (actionMatch?.[2] === "acknowledge") {
+        const current = await context.incidents.get(context.tenantId, incidentId);
+        if (current === null) return apiError(404, "resource-not-found", "Incident not found");
+        if (current.status === "resolved") return apiSuccess({ incident: current });
+      }
       const incident = await context.incidents.update(
         context.tenantId,
         incidentId,
@@ -128,7 +144,7 @@ function decodeId(value: string | undefined): string | null {
   }
 }
 
-async function updateBody(request: Request): Promise<IncidentUpdate | null> {
+async function updateBody(request: Request, action?: string): Promise<IncidentUpdate | null> {
   let value: unknown;
   try {
     value = await request.json();
@@ -138,11 +154,21 @@ async function updateBody(request: Request): Promise<IncidentUpdate | null> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
   if (
-    Object.keys(input).length === 0 ||
-    Object.keys(input).some((key) => !["status", "note", "resolution"].includes(key))
+    (action === undefined && Object.keys(input).length === 0) ||
+    Object.keys(input).some(
+      (key) =>
+        !(
+          action === undefined
+            ? ["status", "note", "resolution"]
+            : action === "resolve"
+              ? ["note", "resolution"]
+              : ["note"]
+        ).includes(key),
+    )
   )
     return null;
-  const status = input.status;
+  const status =
+    action === undefined ? input.status : action === "acknowledge" ? "investigating" : "resolved";
   const note = input.note;
   const resolution = input.resolution;
   if (status !== undefined && !isStatus(status)) return null;

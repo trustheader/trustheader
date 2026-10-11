@@ -1,4 +1,5 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import { annotateIncident, incidentSourceEntities } from "./attribution";
 import type {
   IncidentEvidenceObservation,
   IncidentRepository,
@@ -35,7 +36,13 @@ export function createD1IncidentRepository(
         ORDER BY i.last_observed_at DESC, i.incident_id
       `,
       );
-      return result.results.map((row) => summary(row, tenantId));
+      const incidents = result.results.map((row) => summary(row, tenantId));
+      const entities = await incidentSourceEntities(
+        database,
+        tenantId,
+        incidents.map(({ sourceIp }) => sourceIp),
+      );
+      return incidents.map((incident) => annotateIncident(incident, entities));
     },
     async get(tenantId, incidentId) {
       const row = await first(
@@ -54,7 +61,10 @@ export function createD1IncidentRepository(
       `,
         incidentId,
       );
-      return row === null ? null : hydrate(database, tenantId, summary(row, tenantId));
+      if (row === null) return null;
+      const incident = summary(row, tenantId);
+      const entities = await incidentSourceEntities(database, tenantId, [incident.sourceIp]);
+      return hydrate(database, tenantId, annotateIncident(incident, entities));
     },
     async cluster(observation) {
       validateObservation(observation);

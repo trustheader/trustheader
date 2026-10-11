@@ -1130,7 +1130,7 @@
     "/api/v1/incidents": {
       "get": {
         "operationId": "listSpoofIncidents",
-        "description": "Lists tenant-scoped spoof incidents derived from aggregate evidence.",
+        "description": "Lists tenant-scoped incidents derived from aggregate evidence, annotated with current source entity decisions. Provider or ASN attribution alone is not authorization; authorized and forwarder decisions qualify the evidence without deleting it.",
         "responses": {
           "200": {
             "description": "Spoof incident summaries.",
@@ -1195,6 +1195,79 @@
         "responses": {
           "200": {
             "description": "Updated incident.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/incidents/{incidentId}/acknowledge": {
+      "post": {
+        "operationId": "acknowledgeSpoofIncident",
+        "description": "Requires operator or admin authority in the configured tenant. Marks the incident investigating; actor and time are server-derived. No query parameters.",
+        "parameters": [
+          {
+            "name": "incidentId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "note": { "type": "string", "minLength": 1, "maxLength": 4000 } },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated tenant-scoped incident and timeline.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/incidents/{incidentId}/resolve": {
+      "post": {
+        "operationId": "resolveSpoofIncident",
+        "description": "Requires operator or admin authority in the configured tenant. Marks the incident resolved; actor and time are server-derived. No query parameters.",
+        "parameters": [
+          {
+            "name": "incidentId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": { "type": "string", "minLength": 1, "maxLength": 4000 },
+                  "resolution": { "type": "string", "minLength": 1, "maxLength": 4000 }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated tenant-scoped incident and timeline.",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/SuccessEnvelope" } }
             }

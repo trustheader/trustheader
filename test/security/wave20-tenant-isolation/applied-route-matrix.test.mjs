@@ -95,7 +95,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(106);
+      expect(foreignProbes).toHaveLength(108);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -142,6 +142,107 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
           .filter(({ key }) => !key.startsWith("GET "))
           .reduce((count, probe) => count + 1 + (probe.absent === undefined ? 0 : 1), 0),
       );
+
+      // Same-ID collision proves actual applied tenant SQL on successful actions,
+      // not only a repository mock or a foreign-only 404.
+      for (const tenant of [TENANT_A, TENANT_B]) {
+        sqlite
+          .prepare(`INSERT INTO spoof_incident (
+          tenant_id, incident_id, source_ip, source_network, status, opened_at,
+          last_observed_at, updated_at, updated_by
+        ) VALUES (?, 'collision-incident', ?, '192.0.2.0/24', 'open', ?, ?, ?, 'processor')`)
+          .run(tenant, SHARED_SOURCE, NOW, NOW, NOW);
+      }
+      for (const role of ["operator", "viewer"]) {
+        sqlite
+          .prepare(`INSERT INTO identity_role (tenant_id, identity_key, role, updated_at, updated_by)
+          VALUES (?, ?, ?, ?, 'synthetic-admin')`)
+          .run(TENANT_A, `incident-${role}@example.invalid`, role, NOW);
+      }
+      const collisionBeforeB = tenantSnapshot(sqlite, TENANT_B);
+      const roleVerification = (role) => ({
+        verifyToken: () =>
+          Promise.resolve({ sub: `incident-${role}`, email: `incident-${role}@example.invalid` }),
+      });
+      for (const [action, status] of [
+        ["acknowledge", "investigating"],
+        ["resolve", "resolved"],
+      ]) {
+        const denied = await executeRequest(
+          request("POST", `/api/v1/incidents/collision-incident/${action}`, {}),
+          env,
+          roleVerification("viewer"),
+        );
+        expect(denied.status, denied.body).toBe(403);
+        const allowed = await executeRequest(
+          request("POST", `/api/v1/incidents/collision-incident/${action}`, {}),
+          env,
+          roleVerification("operator"),
+        );
+        expect(allowed.status, allowed.body).toBe(200);
+        expect(JSON.parse(allowed.body)).toMatchObject({
+          data: {
+            incident: {
+              incidentId: "collision-incident",
+              status,
+              timeline: expect.arrayContaining([
+                expect.objectContaining({
+                  actor: "incident-operator@example.invalid",
+                  kind: "status",
+                }),
+              ]),
+            },
+          },
+        });
+        expect(
+          sqlite
+            .prepare(
+              "SELECT status FROM spoof_incident WHERE tenant_id = ? AND incident_id = 'collision-incident'",
+            )
+            .get(TENANT_A).status,
+        ).toBe(status);
+        expect(tenantSnapshot(sqlite, TENANT_B)).toEqual(collisionBeforeB);
+        const statusEvents = sqlite
+          .prepare(
+            "SELECT COUNT(*) AS count FROM spoof_incident_timeline WHERE tenant_id = ? AND incident_id = 'collision-incident' AND event_kind = 'status'",
+          )
+          .get(TENANT_A).count;
+        const repeated = await executeRequest(
+          request("POST", `/api/v1/incidents/collision-incident/${action}`, {}),
+          env,
+          roleVerification("operator"),
+        );
+        expect(repeated.status, repeated.body).toBe(200);
+        expect(JSON.parse(repeated.body).data.incident.status).toBe(status);
+        expect(
+          sqlite
+            .prepare(
+              "SELECT COUNT(*) AS count FROM spoof_incident_timeline WHERE tenant_id = ? AND incident_id = 'collision-incident' AND event_kind = 'status'",
+            )
+            .get(TENANT_A).count,
+        ).toBe(statusEvents);
+        expect(tenantSnapshot(sqlite, TENANT_B)).toEqual(collisionBeforeB);
+      }
+      const { audit_event: auditBeforeA, ...resolvedBeforeA } = tenantSnapshot(sqlite, TENANT_A);
+      const acknowledgeResolved = await executeRequest(
+        request("POST", "/api/v1/incidents/collision-incident/acknowledge", {
+          note: "Must not reopen.",
+        }),
+        env,
+        roleVerification("operator"),
+      );
+      expect(acknowledgeResolved.status, acknowledgeResolved.body).toBe(200);
+      expect(JSON.parse(acknowledgeResolved.body).data.incident.status).toBe("resolved");
+      const { audit_event: auditAfterA, ...resolvedAfterA } = tenantSnapshot(sqlite, TENANT_A);
+      // A no-op action is still audited by the real dispatcher; all other tenant state is unchanged.
+      expect(auditAfterA.count).toBe(auditBeforeA.count + 1);
+      expect(resolvedAfterA).toEqual(resolvedBeforeA);
+      expect(tenantSnapshot(sqlite, TENANT_B)).toEqual(collisionBeforeB);
+      const reloaded = await executeRequest(request("GET", "/api/v1/incidents"), env, verification);
+      expect(reloaded.status, reloaded.body).toBe(200);
+      expect(JSON.parse(reloaded.body).data.incidents).toEqual([
+        expect.objectContaining({ incidentId: "collision-incident", status: "resolved" }),
+      ]);
 
       const tenantBBeforeCreates = tenantSnapshot(sqlite, TENANT_B);
       const aBeforeCreates = tenantCounts(sqlite, TENANT_A);
@@ -470,6 +571,16 @@ function foreignAndCollectionProbes(ids) {
       { status: "resolved" },
       undefined,
       [FOREIGN_INCIDENT, "absent-incident"],
+    ),
+    ...["acknowledge", "resolve"].map((action) =>
+      foreignJson(
+        "POST",
+        `/api/v1/incidents/${FOREIGN_INCIDENT}/${action}`,
+        `/api/v1/incidents/absent-incident/${action}`,
+        {},
+        undefined,
+        [FOREIGN_INCIDENT, "absent-incident"],
+      ),
     ),
     foreignGet(
       `/api/v1/incidents/${FOREIGN_INCIDENT}/evidence`,
@@ -938,6 +1049,11 @@ function routePath(path) {
       /^\/api\/v1\/channel-deliveries\/[^/]+\/headers$/u,
       "/api/v1/channel-deliveries/:channelId/headers",
     )
+    .replace(
+      /^\/api\/v1\/incidents\/[^/]+\/acknowledge$/u,
+      "/api/v1/incidents/:incidentId/acknowledge",
+    )
+    .replace(/^\/api\/v1\/incidents\/[^/]+\/resolve$/u, "/api/v1/incidents/:incidentId/resolve")
     .replace(/^\/api\/v1\/incidents\/[^/]+\/evidence$/u, "/api/v1/incidents/:incidentId/evidence")
     .replace(/^\/api\/v1\/incidents\/[^/]+\/takedown$/u, "/api/v1/incidents/:incidentId/takedown")
     .replace(/^\/api\/v1\/incidents\/[^/]+$/u, "/api/v1/incidents/:incidentId")

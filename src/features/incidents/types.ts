@@ -1,3 +1,5 @@
+import type { SourceEntityDecision } from "../sources/entities";
+
 export type IncidentStatus = "open" | "investigating" | "mitigated" | "resolved";
 export type VerdictQuality = "observed" | "inferred" | "unknown";
 
@@ -5,6 +7,11 @@ export interface IncidentSummary {
   readonly incidentId: string;
   readonly sourceIp: string;
   readonly sourceNetwork: string;
+  readonly sourceEntity?: {
+    readonly key: string;
+    readonly name: string;
+    readonly decision: SourceEntityDecision;
+  } | null;
   readonly status: IncidentStatus;
   readonly openedAt: string;
   readonly lastObservedAt: string;

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
+  actOnIncident,
   downloadIncidentArtifact,
   IncidentsView,
   loadIncidentArtifacts,
@@ -20,12 +21,38 @@ describe("incident client", () => {
     expect(markup).toContain("Review only");
     expect(markup).toContain("has not sent or submitted");
     expect(markup).toContain("Save incident update");
+    expect(markup).toContain("Acknowledge incident");
+    expect(markup).toContain("Resolve incident");
     expect(markup).toContain('aria-label="Open incident for 192.0.2.10"');
     expect(markup).toContain('aria-controls="incident-detail"');
     expect(markup).toContain('aria-labelledby="incident-detail-heading"');
     expect(markup).not.toContain("Review incident");
     expect(markup).toContain("<caption");
     expect(markup).not.toContain("data-wave24-stub");
+  });
+  it.each(["ready", "saving"])("blocks exports with unavailable artifacts while %s", (status) => {
+    const markup = renderToStaticMarkup(
+      createElement(IncidentsView, {
+        incidents: [summary],
+        selected: { ...selected, pack: null, letter: null },
+        status,
+      }),
+    );
+    expect(markup).toContain("Fresh evidence unavailable");
+    expect(markup).toContain("Fresh letter unavailable");
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Download evidence pack<\/button>/);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Download takedown letter<\/button>/);
+  });
+  it("blocks otherwise available exports during a save", () => {
+    const markup = renderToStaticMarkup(
+      createElement(IncidentsView, {
+        incidents: [summary],
+        selected,
+        status: "saving",
+      }),
+    );
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Download evidence pack<\/button>/);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Download takedown letter<\/button>/);
   });
   it("labels the incident surface and gives an empty queue a distinct state", () => {
     const markup = renderToStaticMarkup(
@@ -46,6 +73,45 @@ describe("incident client", () => {
       "/api/v1/incidents/incident-a",
       expect.objectContaining({ method: "PATCH" }),
     );
+  });
+  it.each(["acknowledge", "resolve"])(
+    "posts a server-derived %s action and surfaces a denied role",
+    async (action) => {
+      const request = vi.fn(
+        async () =>
+          new Response(JSON.stringify({ status: "ok", data: { incident: selected.incident } })),
+      );
+      await actOnIncident("incident-a", action, request);
+      expect(request).toHaveBeenCalledWith(
+        `/api/v1/incidents/incident-a/${action}`,
+        expect.objectContaining({ method: "POST", body: "{}" }),
+      );
+      await expect(
+        actOnIncident(
+          "incident-a",
+          action,
+          async () =>
+            new Response(JSON.stringify({ status: "error", error: { message: "Access denied" } }), {
+              status: 403,
+            }),
+        ),
+      ).rejects.toThrow("Access denied");
+    },
+  );
+  it("annotates known source decisions without treating a name as authorization", () => {
+    for (const decision of ["authorized", "forwarder", "uncategorized"]) {
+      const markup = renderToStaticMarkup(
+        createElement(IncidentsView, {
+          incidents: [
+            { ...summary, sourceEntity: { name: "Synthetic sending service", decision } },
+          ],
+        }),
+      );
+      expect(markup).toContain(`Synthetic sending service: ${decision}`);
+      expect(markup).toContain(
+        decision === "uncategorized" ? "Attribution alone does not authorize" : "Known source",
+      );
+    }
   });
   it("uses one collection GET and exactly three artifact GETs", async () => {
     const request = vi.fn(
