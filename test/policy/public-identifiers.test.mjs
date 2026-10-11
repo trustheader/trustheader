@@ -1,7 +1,7 @@
 /* global process */
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -32,7 +32,9 @@ function createRepository() {
   git(root, ["config", "user.name", "Policy test"]);
   writeFileSync(
     path.join(root, "tracked.json"),
-    JSON.stringify({ report: "mailto:history@sweep-synthetic-customer.invalid" }),
+    JSON.stringify({
+      report: "mailto:history@sweep-synthetic-customer.invalid",
+    }),
   );
   writeFileSync(path.join(root, "identifier.json"), JSON.stringify({ account_id: "a".repeat(32) }));
   git(root, ["add", "tracked.json", "identifier.json"]);
@@ -41,7 +43,13 @@ function createRepository() {
 }
 
 function emptyBaseline() {
-  return { schemaVersion: 1, history: [], commits: [], current: [], packageLockHistory: [] };
+  return {
+    schemaVersion: 1,
+    history: [],
+    commits: [],
+    current: [],
+    packageLockHistory: [],
+  };
 }
 
 function writePackageLock(
@@ -333,11 +341,61 @@ describe("public identifier policy", () => {
     expect(result.coverage.currentPaths).toBeGreaterThanOrEqual(2);
     expect(result.findings).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ scope: "history", identifierClass: "report-address" }),
-        expect.objectContaining({ scope: "commit", identifierClass: "domain-or-hostname" }),
+        expect.objectContaining({
+          scope: "history",
+          identifierClass: "report-address",
+        }),
+        expect.objectContaining({
+          scope: "commit",
+          identifierClass: "domain-or-hostname",
+        }),
         expect.objectContaining({ scope: "current", path: "overlay.json" }),
       ]),
     );
+  });
+
+  it("ignores machine-local artifacts and unrelated refs in scans and baselines", async () => {
+    const root = createRepository();
+    writeFileSync(path.join(root, ".gitignore"), "codex/\n");
+    commitAll(root, "ignore local artifacts");
+    const options = { baseline: emptyBaseline(), includeFictional: true };
+    const before = await scanRepository(root, options);
+    git(root, ["checkout", "-b", "local-only"]);
+    writePackageLock(root, {
+      version: "1.0.0",
+      identifier: "local-only.example.invalid",
+    });
+    commitAll(root, "hostname: local-only.example.invalid");
+    git(root, ["update-ref", "refs/remotes/origin/local-only", "HEAD"]);
+    git(root, ["tag", "local-only-tag"]);
+    git(root, ["checkout", "main"]);
+    mkdirSync(path.join(root, "codex"));
+    writeFileSync(
+      path.join(root, "codex", "artifact.json"),
+      '{"account_id":"' + "b".repeat(32) + '"}',
+    );
+    const after = await scanRepository(root, options);
+    expect(after).toEqual(before);
+    expect(createBaseline(after.proposed)).toEqual(createBaseline(before.proposed));
+  });
+
+  it("checks dirty and untracked content without approving it in the baseline", async () => {
+    const root = createRepository();
+    const options = { baseline: emptyBaseline(), includeFictional: true };
+    const before = await scanRepository(root, options);
+    writeFileSync(
+      path.join(root, "identifier.json"),
+      JSON.stringify({ account_id: "c".repeat(32) }),
+    );
+    writeFileSync(
+      path.join(root, "untracked.json"),
+      JSON.stringify({ account_id: "d".repeat(32) }),
+    );
+    const after = await scanRepository(root, options);
+    expect(after.findings).toContainEqual(
+      expect.objectContaining({ scope: "current", path: "untracked.json" }),
+    );
+    expect(createBaseline(after.proposed)).toEqual(createBaseline(before.proposed));
   });
 
   it("omits tracked paths deleted from the working overlay", async () => {
@@ -369,7 +427,10 @@ describe("public identifier policy", () => {
       path.join(root, "reintroduced.txt"),
       "mailto:history@sweep-synthetic-customer.invalid\n",
     );
-    const result = await scanRepository(root, { baseline, includeFictional: true });
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
     const output = JSON.stringify(result.findings);
 
     expect(result.findings).toContainEqual(
@@ -396,7 +457,10 @@ describe("public identifier policy", () => {
       }),
     );
     commitAll(root, "restore reviewed identifier carrier");
-    const result = await scanRepository(root, { baseline, includeFictional: true });
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
 
     expect(result.findings).not.toContainEqual(
       expect.objectContaining({ scope: "history", path: "tracked.json" }),
@@ -420,10 +484,16 @@ describe("public identifier policy", () => {
       }),
     );
     commitAll(root, "move approved identifier to another historical path");
-    const result = await scanRepository(root, { baseline, includeFictional: true });
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
 
     expect(result.findings).toContainEqual(
-      expect.objectContaining({ scope: "history", path: "historical-copy.json" }),
+      expect.objectContaining({
+        scope: "history",
+        path: "historical-copy.json",
+      }),
     );
   });
 
@@ -441,7 +511,10 @@ describe("public identifier policy", () => {
       JSON.stringify({ report: `mailto:${identifier}` }),
     );
     commitAll(root, "change reviewed identifier");
-    const result = await scanRepository(root, { baseline, includeFictional: true });
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
 
     expect(result.findings).toContainEqual(
       expect.objectContaining({
@@ -469,7 +542,9 @@ describe("public identifier policy", () => {
       ],
     };
 
-    const migrated = migratePublicIdentifierBaseline(root, legacy, { includeFictional: true });
+    const migrated = migratePublicIdentifierBaseline(root, legacy, {
+      includeFictional: true,
+    });
     const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
       includeFictional: true,
     });
@@ -483,8 +558,9 @@ describe("public identifier policy", () => {
 
     const broken = { ...migrated, history: [] };
     expect(
-      compareHistoricalBaselineVerdicts(root, legacy, broken, { includeFictional: true })
-        .differences,
+      compareHistoricalBaselineVerdicts(root, legacy, broken, {
+        includeFictional: true,
+      }).differences,
     ).toContainEqual(
       expect.objectContaining({
         object,
@@ -519,13 +595,21 @@ describe("public identifier policy", () => {
       history: [{ object: acceptedObject, ...finding }],
     };
 
-    const migrated = migratePublicIdentifierBaseline(root, legacy, { includeFictional: true });
+    const migrated = migratePublicIdentifierBaseline(root, legacy, {
+      includeFictional: true,
+    });
     const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
       includeFictional: true,
     });
 
-    expect(migrated.history).toContainEqual({ path: "tracked.json", ...finding });
-    expect(migrated.historyRejects).toContainEqual({ object: rejectedObject, ...finding });
+    expect(migrated.history).toContainEqual({
+      path: "tracked.json",
+      ...finding,
+    });
+    expect(migrated.historyRejects).toContainEqual({
+      object: rejectedObject,
+      ...finding,
+    });
     expect(comparison.differences).toEqual([]);
   });
 

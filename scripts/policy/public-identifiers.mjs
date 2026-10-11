@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
@@ -380,7 +380,10 @@ function historyBlobs(root, objects) {
       if (contentEnd >= output.length || output[contentEnd] !== 0x0a) {
         throw new Error("git cat-file batch output ended before a blob completed");
       }
-      result.push({ object, content: output.subarray(contentStart, contentEnd) });
+      result.push({
+        object,
+        content: output.subarray(contentStart, contentEnd),
+      });
       offset = contentEnd + 1;
     }
   }
@@ -400,7 +403,10 @@ function opaqueIdentifierClass(key, value) {
 function addFinding(findings, identifierClass, value) {
   const normalizedValue = value.toLowerCase();
   const fingerprint = identifierFingerprint(identifierClass, normalizedValue);
-  findings.set(`${identifierClass}:${fingerprint}`, { identifierClass, fingerprint });
+  findings.set(`${identifierClass}:${fingerprint}`, {
+    identifierClass,
+    fingerprint,
+  });
 }
 
 /**
@@ -485,28 +491,13 @@ async function exists(candidate) {
   }
 }
 
-async function filesBelow(root, directory) {
-  const absolute = path.join(root, directory);
-  if (!(await exists(absolute))) return [];
-  const result = [];
-  for (const entry of await readdir(absolute, { withFileTypes: true })) {
-    const relative = path.posix.join(directory, entry.name);
-    if (entry.isDirectory()) result.push(...(await filesBelow(root, relative)));
-    else if (entry.isFile()) result.push(relative);
-  }
-  return result;
-}
-
 async function currentPaths(root) {
   const trackedAndUntracked = runGit(root, ["ls-files", "-co", "--exclude-standard", "-z"])
     .toString("utf8")
     .split("\0")
     .filter(Boolean);
-  // codex/ is intentionally ignored but the task explicitly covers its textual run artefacts.
-  const codex = (await filesBelow(root, "codex")).filter(
-    (candidate) => !candidate.endsWith(".env"),
-  );
-  const candidates = [...new Set([...trackedAndUntracked, ...codex])].sort();
+  // Match checkout content, while still checking non-ignored new files before they are committed.
+  const candidates = [...new Set(trackedAndUntracked)].sort();
   const present = await Promise.all(
     candidates.map(async (candidate) =>
       (await exists(path.join(root, candidate))) ? candidate : undefined,
@@ -580,7 +571,7 @@ function historicalObjectPaths(root, objectLines) {
   const paths = new Map();
   const rawHistory = runGit(root, [
     "log",
-    "--all",
+    "HEAD",
     "--root",
     "--raw",
     "--no-renames",
@@ -684,13 +675,20 @@ function headEntries(root) {
 }
 
 function historicalInventory(root) {
-  const objectLines = runGit(root, ["rev-list", "--objects", "--all"])
+  // CI checks out only the tested head (shallow by default). Its ancestors, when available,
+  // belong to that same history; unrelated local branches, remote refs and tags do not.
+  const objectLines = runGit(root, ["rev-list", "--objects", "HEAD"])
     .toString("utf8")
     .split("\n")
     .filter(Boolean);
   const historyPaths = historicalObjectPaths(root, objectLines);
   const objects = [...new Set(objectLines.map((line) => line.split(" ", 1)[0]))];
-  return { objectLines, historyPaths, objects, blobs: historyBlobs(root, objects) };
+  return {
+    objectLines,
+    historyPaths,
+    objects,
+    blobs: historyBlobs(root, objects),
+  };
 }
 
 export function migratePublicIdentifierBaseline(root, legacyBaseline, options = {}) {
@@ -812,7 +810,12 @@ export async function scanRepository(root, options = {}) {
   const allowedCommits = baselineSet(baseline.commits, "commit");
   const allowedCurrent = baselineSet(baseline.current, "path");
   const findings = [];
-  const proposed = { history: [], commits: [], current: [], packageLockHistory: [] };
+  const proposed = {
+    history: [],
+    commits: [],
+    current: [],
+    packageLockHistory: [],
+  };
   const coverage = {
     historyBlobs: 0,
     historyTextBlobs: 0,
@@ -843,7 +846,11 @@ export async function scanRepository(root, options = {}) {
             finding,
           })
         ) {
-          findings.push({ scope: "history", path: PACKAGE_LOCK_PATH, ...finding });
+          findings.push({
+            scope: "history",
+            path: PACKAGE_LOCK_PATH,
+            ...finding,
+          });
         }
         continue;
       }
@@ -863,7 +870,7 @@ export async function scanRepository(root, options = {}) {
     }
   }
 
-  const commits = runGit(absoluteRoot, ["rev-list", "--all"])
+  const commits = runGit(absoluteRoot, ["rev-list", "HEAD"])
     .toString("utf8")
     .trim()
     .split("\n")
@@ -874,7 +881,11 @@ export async function scanRepository(root, options = {}) {
     for (const finding of scanDecodedContent(message, options)) {
       proposed.commits.push(proposedRecord("commit", commit, finding));
       if (!allowedCommits.has(`${commit}:${baselineKey(finding)}`)) {
-        findings.push({ scope: "commit", path: `git-commit:${commit.slice(0, 12)}`, ...finding });
+        findings.push({
+          scope: "commit",
+          path: `git-commit:${commit.slice(0, 12)}`,
+          ...finding,
+        });
       }
     }
   }
@@ -901,7 +912,7 @@ export async function scanRepository(root, options = {}) {
     const detected = scanTextValues(texts, optionsForPaths(options, [relativePath]));
     if (texts.length > 0) coverage.currentTextPaths += 1;
     for (const finding of detected) {
-      proposed.current.push(proposedRecord("path", relativePath, finding));
+      // Baseline proposals come only from HEAD above, never from a dirty or untracked overlay.
       if (!allowedCurrent.has(`${relativePath}:${baselineKey(finding)}`)) {
         findings.push({ scope: "current", path: relativePath, ...finding });
       }
