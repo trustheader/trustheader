@@ -115,9 +115,30 @@ export async function handle(
     );
 
     const firstReport = reports[0] ?? null;
+    const reportEvidence = await domains.reportEvidence?.(tenantId, policyDomain);
+    const mx =
+      snapshot?.tenantId === tenantId && snapshot.domain === policyDomain
+        ? snapshot.records.filter(
+            (record) => record.recordKind === "mx" && record.lookupName === policyDomain,
+          )
+        : [];
+    const mtaStsApplicability =
+      mx.length === 0 || mx.some((record) => record.state === "unresolved")
+        ? "unavailable"
+        : mx.every((record) => record.state === "absent")
+          ? "no-mx"
+          : !mx.every((record) => record.state === "present")
+            ? "unavailable"
+            : mx.every((record) => /^0\s+\.$/u.test(record.value?.trim() ?? ""))
+              ? "null-mx"
+              : mx.some((record) => /^0\s+\.$/u.test(record.value?.trim() ?? ""))
+                ? "unavailable"
+                : "applicable";
     return apiSuccess({
       policyDomain,
       ingestMode,
+      observedMessageCount: reportEvidence?.observedMessageCount ?? null,
+      mtaStsApplicability,
       steps: Object.freeze([
         monitoringStep(policyDomain, domain.is_active === 1),
         reportRoutingStep(

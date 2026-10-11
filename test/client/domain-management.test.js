@@ -418,6 +418,42 @@ describe("domain health consumer", () => {
     expect(markup).toContain('aria-label="External authorisation: Missing"');
   });
 
+  it.each([undefined, null, 0, 12])(
+    "claims volume only when observed: %s",
+    (observedMessageCount) => {
+      const markup = renderToStaticMarkup(
+        createElement(ExternalAuthorizationNotice, {
+          health: { externalAuthorization: { required: true, status: "missing" } },
+          observedMessageCount,
+        }),
+      );
+      expect(markup.includes("Report volume has been observed")).toBe(observedMessageCount === 12);
+      expect(markup).not.toContain("Publish or correct");
+    },
+  );
+
+  it.each(["published", "already-published", "denied", "unavailable"])(
+    "shows provider outcome %s without claiming propagated DNS",
+    (status) => {
+      const markup = renderToStaticMarkup(
+        createElement(ExternalAuthorizationNotice, {
+          health: { externalAuthorization: { required: true, status: "missing" } },
+          publication: { status },
+        }),
+      );
+      if (status === "published" || status === "already-published") {
+        expect(markup).toContain("Published by the platform");
+        expect(markup).toContain("DNS propagation is not yet confirmed");
+        expect(markup).not.toContain("authorisation is missing");
+      } else {
+        expect(markup).toContain(
+          status === "denied" ? "Publication was denied" : "Publication is unavailable",
+        );
+        expect(markup).not.toContain("Published by the platform");
+      }
+    },
+  );
+
   it("makes a missing authorisation actionable when observed volume is zero", () => {
     const markup = renderToStaticMarkup(
       createElement(ExternalAuthorizationNotice, {

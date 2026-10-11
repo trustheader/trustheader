@@ -69,6 +69,7 @@ export function ExternalAuthorizationNotice({
   health,
   requiredRecords = [],
   observedMessageCount,
+  publication,
 }) {
   const authorization = health?.externalAuthorization;
   if (
@@ -77,6 +78,32 @@ export function ExternalAuthorizationNotice({
     authorization.status === "published"
   )
     return null;
+  const providerPublished = ["published", "already-published"].includes(publication?.status);
+  if (providerPublished || ["denied", "unavailable"].includes(publication?.status)) {
+    return (
+      <aside className="border-s-2 border-warn bg-surface p-4" role="status">
+        <h3>
+          {providerPublished
+            ? "Published by the platform"
+            : publication.status === "denied"
+              ? "Publication was denied"
+              : "Publication is unavailable"}
+        </h3>
+        <p>
+          {providerPublished
+            ? "DNS propagation is not yet confirmed. The platform manages this authorisation record; do not publish it yourself."
+            : "The platform could not publish this authorisation record. Contact the platform administrator; do not publish it yourself."}
+        </p>
+        <p>
+          {observedMessageCount > 0
+            ? "Report volume has been observed."
+            : observedMessageCount === 0
+              ? "No report volume has been observed."
+              : "Report volume is not known."}
+        </p>
+      </aside>
+    );
+  }
   const record = requiredRecords.find((candidate) => candidate.kind === "external-authorization");
   const actionNeeded = authorization.status === "missing" || authorization.status === "mismatch";
   const heading =
@@ -85,13 +112,16 @@ export function ExternalAuthorizationNotice({
       : authorization.status === "mismatch"
         ? "External report authorisation does not match"
         : "External report authorisation could not be checked";
-  const volume = actionNeeded
-    ? observedMessageCount === 0
-      ? "No report volume has been observed. Check this record first; zero volume alone does not prove a failure."
-      : "Report volume has been observed, but this record still needs attention."
-    : observedMessageCount === 0
-      ? "No report volume has been observed, but DNS could not be checked. Retry verification; zero volume does not prove this record is missing."
-      : "DNS could not be checked. Retry verification before treating this record as missing; zero volume would not prove that conclusion.";
+  const volume =
+    observedMessageCount == null
+      ? "Report volume is not known. DNS verification is independent of report receipt."
+      : actionNeeded
+        ? observedMessageCount === 0
+          ? "No report volume has been observed. Check this record first; zero volume alone does not prove a failure."
+          : "Report volume has been observed, but this record still needs attention."
+        : observedMessageCount === 0
+          ? "No report volume has been observed, but DNS could not be checked. Retry verification; zero volume does not prove this record is missing."
+          : "DNS could not be checked. Retry verification before treating this record as missing; zero volume would not prove that conclusion.";
   return (
     <aside
       className={`border-s-2 p-4 ${actionNeeded ? "border-fail bg-surface" : "border-warn bg-surface"}`}
@@ -114,7 +144,7 @@ export function ExternalAuthorizationNotice({
       <p>{volume}</p>
       <p>
         {actionNeeded
-          ? "Publish or correct the platform-provided TXT record, then verify DNS again."
+          ? "The platform manages this authorisation record. Retry DNS verification or contact the platform administrator; do not publish it yourself."
           : "Retry DNS verification before taking remediation action; an unverifiable lookup is not evidence that the record is missing."}
       </p>
     </aside>
@@ -204,6 +234,7 @@ export function MtastsPreview({ state }) {
 
 export function MtastsInitialPreparation({
   state,
+  applicability,
   busy,
   onPrepare = () => {},
   onConfirmPublished = () => {},
@@ -228,6 +259,23 @@ export function MtastsInitialPreparation({
   useEffect(() => {
     if (activePolicy) setMaxAgeInput(String(activePolicy.maxAge === 86400 ? 3600 : 86400));
   }, [activePolicy?.id, activePolicy?.maxAge]);
+  if (["no-mx", "null-mx"].includes(applicability))
+    return (
+      <section className="border-t border-border pt-4">
+        <h3>MTA-STS does not apply</h3>
+        <p>
+          This domain has no receiving mail servers. Use null MX to declare that it does not receive
+          mail, and review lockdown for an intentionally non-sending domain.
+        </p>
+      </section>
+    );
+  if (applicability === "unavailable")
+    return (
+      <section className="border-t border-border pt-4">
+        <h3>MTA-STS applicability could not be checked</h3>
+        <p>Verify DNS before preparing or changing a policy.</p>
+      </section>
+    );
   if (state === null || state.status === "loading")
     return (
       <section
@@ -981,7 +1029,10 @@ export function DomainDetail({
         <ExternalAuthorizationNotice
           health={detail.health ?? null}
           requiredRecords={detail.requiredRecords}
-          observedMessageCount={detail.observedMessageCount}
+          observedMessageCount={
+            detail.recommendation?.observedMessageCount ?? detail.observedMessageCount
+          }
+          publication={detail.authorizationPublication}
         />
         <section
           className="grid gap-3 border-t border-border pt-4"
@@ -1070,10 +1121,13 @@ export function DomainDetail({
           )}
         </section>
         <DomainRecommendation recommendation={detail.recommendation} />
-        <MtastsPreview key={detail.domain} state={mtastsPreview} />
+        {!["no-mx", "null-mx"].includes(mtastsInitial?.applicability) && (
+          <MtastsPreview key={detail.domain} state={mtastsPreview} />
+        )}
         <MtastsInitialPreparation
           key={`${detail.domain}-initial`}
           state={mtastsInitial}
+          applicability={mtastsInitial?.applicability ?? "unavailable"}
           busy={busy}
           onPrepare={onPrepareMtasts}
           onConfirmPublished={onConfirmMtastsPublished}
