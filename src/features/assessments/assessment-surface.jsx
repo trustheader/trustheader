@@ -346,6 +346,73 @@ export function AssessmentResults({ detail, history = [] }) {
   );
 }
 
+// Only the historical SPF lookup writer's labelled representation is interpreted.
+function readableFindingDetail(finding) {
+  const text = finding.detail;
+  if (finding.checkId !== "spf-lookup-count" || !text.includes("Global lookup tree:")) {
+    return text;
+  }
+  const unavailable =
+    "Historical SPF detail unavailable: the stored lookup explanation could not be read safely. The recorded outcome and lookup count are unchanged.";
+  if (text.length > 65_536) return unavailable;
+  const match =
+    /^(?:(A recursive include or redirect loop is a permanent error\.|The shared evaluation budget was exceeded\.) )?Global lookup tree: (.+) Lookup-cost attribution: (.+)\. Review-only remediation: (.+)\.$/s.exec(
+      text,
+    );
+  if (match === null) return unavailable;
+  try {
+    const reason = match[1];
+    const tree = JSON.parse(match[2]);
+    const rows = JSON.parse(match[3]);
+    const proposal = JSON.parse(match[4]);
+    if (
+      tree === null ||
+      typeof tree !== "object" ||
+      Array.isArray(tree) ||
+      !Array.isArray(tree.terms) ||
+      !Array.isArray(rows) ||
+      rows.length > 512 ||
+      proposal === null ||
+      typeof proposal !== "object" ||
+      proposal.safeToPublish !== false ||
+      !rows.every(
+        (row) =>
+          row !== null &&
+          typeof row === "object" &&
+          typeof row.term === "string" &&
+          row.term.length <= 2048 &&
+          (row.kind === "include" || row.kind === "redirect") &&
+          (row.directLookupTerms === 0 || row.directLookupTerms === 1) &&
+          Number.isSafeInteger(row.descendantLookupTerms) &&
+          row.descendantLookupTerms >= 0 &&
+          Number.isSafeInteger(row.totalLookupTerms) &&
+          row.totalLookupTerms === row.directLookupTerms + row.descendantLookupTerms,
+      )
+    )
+      return unavailable;
+    const count = /^(\d+) lookup terms?$/.exec(finding.observed ?? "")?.[1];
+    const lines = [
+      ...(reason === undefined ? [] : [reason]),
+      `DNS lookup budget: ${count ?? "count unavailable"} / 10 terms.`,
+      "Lookup-cost attribution: nested costs overlap; do not sum these rows.",
+      ...rows
+        .slice(0, 100)
+        .map(
+          (row) =>
+            `${row.term}: ${row.totalLookupTerms} lookup term${row.totalLookupTerms === 1 ? "" : "s"} (${row.directLookupTerms} direct + ${row.descendantLookupTerms} descendants).`,
+        ),
+      ...(rows.length === 0 ? ["No include or redirect terms were evaluated."] : []),
+      "Review-only remediation: not safe to publish automatically. Historical draft details are unavailable; run a new assessment for a current review draft.",
+    ];
+    const output = lines.join("\n");
+    return output.length > 16_000 || rows.length > 100
+      ? `${output.slice(0, 15_900)}\nFurther SPF detail omitted because the display limit was reached.`
+      : output;
+  } catch {
+    return unavailable;
+  }
+}
+
 function AssessmentFinding({ finding }) {
   const outcome = outcomePresentation(finding.status);
   return (
@@ -371,7 +438,9 @@ function AssessmentFinding({ finding }) {
             {finding.skipReason}
           </p>
         ) : finding.detail === null ? null : (
-          <p className="mt-1 text-sm text-ink-soft">{finding.detail}</p>
+          <p className="mt-1 text-sm whitespace-pre-line text-ink-soft [overflow-wrap:anywhere]">
+            {readableFindingDetail(finding)}
+          </p>
         )}
         {finding.observed === null && finding.expected === null ? null : (
           <dl className="mt-3 grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-2 gap-y-1">
@@ -468,8 +537,9 @@ export function SelectorHealth({ response }) {
       </aside>
       {hiddenCount > 0 ? (
         <p className="px-6 pb-4 text-sm text-ink-soft" role="status">
-          {hiddenCount} catalogue-only selector probe{hiddenCount === 1 ? "" : "s"} without key
-          evidence. These are not observed signing selectors or DKIM failures.
+          {hiddenCount} catalogue-only selector probe
+          {hiddenCount === 1 ? "" : "s"} without key evidence. These are not observed signing
+          selectors or DKIM failures.
         </p>
       ) : null}
       {selectors.length === 0 ? (
