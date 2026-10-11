@@ -81,10 +81,16 @@ describe("incident client", () => {
         async () =>
           new Response(JSON.stringify({ status: "ok", data: { incident: selected.incident } })),
       );
-      await actOnIncident("incident-a", action, request);
-      expect(request).toHaveBeenCalledWith(
-        `/api/v1/incidents/incident-a/${action}`,
-        expect.objectContaining({ method: "POST", body: "{}" }),
+      await expect(actOnIncident("incident/a ?#", action, request)).resolves.toEqual(
+        selected.incident,
+      );
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        `/api/v1/incidents/incident%2Fa%20%3F%23/${action}`,
+        {
+          method: "POST",
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: "{}",
+        },
       );
       await expect(
         actOnIncident(
@@ -96,6 +102,16 @@ describe("incident client", () => {
             }),
         ),
       ).rejects.toThrow("Access denied");
+    },
+  );
+  it.each(["reopen", "", "ACKNOWLEDGE", "resolve/extra", null, undefined])(
+    "rejects invalid action %s before requesting",
+    async (action) => {
+      const request = vi.fn();
+      await expect(actOnIncident("incident-a", action, request)).rejects.toThrow(
+        "Invalid incident action.",
+      );
+      expect(request).not.toHaveBeenCalled();
     },
   );
   it("annotates known source decisions without treating a name as authorization", () => {

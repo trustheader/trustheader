@@ -42,7 +42,11 @@ export async function updateIncident(incidentId, update, request = defaultFetch)
 
 export async function actOnIncident(incidentId, action, request = defaultFetch) {
   if (!["acknowledge", "resolve"].includes(action)) throw new Error("Invalid incident action.");
-  const response = await request(`/api/v1/incidents/${encodeURIComponent(incidentId)}/${action}`, {
+  const path =
+    action === "acknowledge"
+      ? `/api/v1/incidents/${encodeURIComponent(incidentId)}/acknowledge`
+      : `/api/v1/incidents/${encodeURIComponent(incidentId)}/resolve`;
+  const response = await request(path, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify({}),
