@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.35.2](https://github.com/m7kni/dmarc-reporties/compare/v0.35.1...v0.35.2) (2026-10-11)
+
+
+### Bug Fixes
+
+* bug bash fixes for overview origins, record drift, score change, probe shutdown ([c47d8f5](https://github.com/m7kni/dmarc-reporties/commit/c47d8f59860e8a8b445d668959a12160cd7bac6e))
+
+
+### Documentation
+
+* publish canonical agent documents ([dbc3aed](https://github.com/m7kni/dmarc-reporties/commit/dbc3aedb2b114f5d36636919899af100c671f694))
+
 ## [0.35.1](https://github.com/m7kni/dmarc-reporties/compare/v0.35.0...v0.35.1) (2026-10-08)
 
 
