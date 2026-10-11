@@ -47,7 +47,15 @@ describe("registration portfolio client", () => {
       "No RDAP service is published for this TLD.",
     );
     expect(registrationRefreshOutcomeMessage({ refreshOutcome: "unavailable" })).toBe(
-      "Registration refresh was temporarily unavailable.",
+      "Registration refresh was unavailable.",
+    );
+    expect(
+      registrationRefreshOutcomeMessage({
+        refreshOutcome: "permanent-failure",
+      }),
+    ).toBe("The RDAP service returned a non-transient rejection.");
+    expect(registrationRefreshOutcomeMessage({ refreshOutcome: "not-found" })).toBe(
+      "The RDAP service did not find this registration.",
     );
     expect(registrationRefreshOutcomeMessage({ refreshOutcome: "skipped" })).toBe(
       "Registration refresh was skipped because this scheduled run was truncated.",
@@ -59,7 +67,8 @@ describe("registration portfolio client", () => {
       createElement(RegistrationView, {
         registrations: [
           {
-            domain: "example.invalid",
+            domain: "mail.example.invalid",
+            registrationDomain: "example.invalid",
             noObservedMail: false,
             refreshOutcome: "not-yet-observed",
             expiresAt: null,
@@ -76,7 +85,8 @@ describe("registration portfolio client", () => {
     expect(markup).toContain('tabindex="0"');
     expect(markup).toContain("<table");
     expect(markup).toContain("<caption");
-    expect(markup).toContain("example.invalid");
+    expect(markup).toContain("mail.example.invalid");
+    expect(markup).toContain("Parent registration: example.invalid");
     expect(markup).toContain("Registration has not yet been checked.");
   });
 });

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildPublicSuffixIndex,
+  decodePublicSuffixIndex,
+} from "../../src/assessment/checks/dmarc/public-suffix";
+import {
   createRdapClient,
   IANA_DNS_BOOTSTRAP_URL,
   RDAP_TLD_OVERRIDES,
@@ -7,11 +11,184 @@ import {
 } from "../../src/domains/rdap";
 
 describe("RDAP client", () => {
+  it.each([
+    ["mail.example.co.uk", "example.co.uk"],
+    ["mail.owner.branch.ck", "owner.branch.ck"],
+    ["mail.www.ck", "www.ck"],
+  ])("queries the PSL registrable apex for %s", async (domain, apex) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ services: [[[""], ["https://registry.example.invalid/"]]] }))
+      .mockResolvedValueOnce(json({ objectClassName: "domain" }));
+    const index = decodePublicSuffixIndex(buildPublicSuffixIndex("co.uk\n*.ck\n!www.ck\n"));
+    const options = {
+      fetch: fetcher,
+      loadPublicSuffixIndex: async () => index,
+    };
+    await createRdapClient(options).lookup(domain);
+    expect(fetcher.mock.calls[1]?.[0]).toBe(`https://registry.example.invalid/domain/${apex}`);
+  });
+
+  it("fails closed before network when the configured PSL loader fails", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const options = {
+      fetch: fetcher,
+      loadPublicSuffixIndex: async () => {
+        throw new Error("private");
+      },
+    };
+    await expect(createRdapClient(options).lookup("mail.example.co.uk")).rejects.toThrow(
+      "Public suffix index is unavailable",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([400, 403, 404, 429, 503])(
+    "classifies HTTP %i without retrying permanent responses",
+    async (status) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ services: [[[""], ["https://registry.example.invalid/"]]] }))
+        .mockImplementation(async () => new Response("private upstream body", { status }));
+      const sleep = vi.fn(async () => undefined);
+      await expect(
+        createRdapClient({ fetch: fetcher, sleep }).lookup("example.invalid"),
+      ).rejects.toMatchObject({
+        responseClass:
+          status === 404
+            ? "not-found"
+            : status === 429 || status >= 500
+              ? "transient"
+              : "permanent",
+        status,
+      });
+      expect(fetcher).toHaveBeenCalledTimes(status === 429 || status >= 500 ? 3 : 2);
+    },
+  );
+  it("emits only bounded response metadata, never domain, URL, body or exception text", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ services: [[[""], ["https://registry.example.invalid/"]]] }))
+        .mockResolvedValueOnce(new Response("secret-token-and-body", { status: 400 }));
+      const options = {
+        fetch: fetcher,
+        loadPublicSuffixIndex: async () =>
+          decodePublicSuffixIndex(buildPublicSuffixIndex("invalid\n")),
+      };
+      await expect(createRdapClient(options).lookup("mail.example.invalid")).rejects.toThrow();
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        JSON.stringify({
+          event: "rdap-lookup",
+          responseClass: "permanent",
+          targetType: "parent-registration",
+          httpStatus: 400,
+          registrableTld: "invalid",
+          lookupKind: "registration",
+        }),
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it.each(["public-suffix", "bootstrap", "cache"] as const)(
+    "identifies the %s stage without claiming a registration HTTP observation",
+    async (stage) => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      try {
+        const fetcher = vi
+          .fn<typeof fetch>()
+          .mockResolvedValueOnce(
+            stage === "bootstrap"
+              ? new Response("private", { status: 400 })
+              : json({
+                  services: [[[""], ["https://registry.example.invalid/"]]],
+                }),
+          )
+          .mockResolvedValueOnce(json({ objectClassName: "domain" }));
+        const client = createRdapClient({
+          fetch: fetcher,
+          loadPublicSuffixIndex: async () => {
+            if (stage === "public-suffix") throw new Error("private-error");
+            return decodePublicSuffixIndex(buildPublicSuffixIndex("invalid\n"));
+          },
+          ...(stage === "cache"
+            ? {
+                cache: {
+                  match: async (key: RequestInfo | URL) =>
+                    cacheKey(key) === IANA_DNS_BOOTSTRAP_URL
+                      ? undefined
+                      : json({
+                          expiryAt: null,
+                          lockCodes: [],
+                          nameservers: [],
+                          registrantHandle: null,
+                          delegationSigned: null,
+                        }),
+                  put: async () => undefined,
+                },
+              }
+            : {}),
+        });
+        if (stage === "cache") await client.lookup("mail.example.invalid");
+        else await expect(client.lookup("mail.example.invalid")).rejects.toThrow();
+        expect(log).toHaveBeenCalledExactlyOnceWith(
+          JSON.stringify({
+            event: "rdap-lookup",
+            responseClass:
+              stage === "public-suffix"
+                ? "unavailable"
+                : stage === "bootstrap"
+                  ? "permanent"
+                  : "success",
+            targetType: stage === "public-suffix" ? "unresolved" : "parent-registration",
+            httpStatus: stage === "bootstrap" ? 400 : null,
+            registrableTld: "invalid",
+            lookupKind: stage,
+          }),
+        );
+        if (stage === "cache") expect(fetcher).toHaveBeenCalledTimes(1);
+      } finally {
+        log.mockRestore();
+      }
+    },
+  );
+
+  it("shares the parent cache between monitored subdomains with authoritative PSL enabled", async () => {
+    const entries = new Map<string, Response>();
+    const cache = {
+      match: async (request: RequestInfo | URL) => entries.get(cacheKey(request))?.clone(),
+      put: async (request: RequestInfo | URL, response: Response) => {
+        entries.set(cacheKey(request), response.clone());
+      },
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ services: [[[""], ["https://registry.example.invalid/"]]] }))
+      .mockResolvedValueOnce(json({ objectClassName: "domain" }));
+    const client = createRdapClient({
+      fetch: fetcher,
+      cache,
+      loadPublicSuffixIndex: async () => decodePublicSuffixIndex(buildPublicSuffixIndex("co.uk\n")),
+    });
+    await client.lookup("one.example.co.uk");
+    await client.lookup("two.example.co.uk");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect([...entries.keys()]).toEqual([
+      IANA_DNS_BOOTSTRAP_URL,
+      "https://registry.example.invalid/domain/example.co.uk",
+    ]);
+  });
+
   it("uses the IANA longest-label bootstrap match and projects only registration state", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        json({ services: [[["com"], ["https://registry.example.invalid/rdap/"]]] }),
+        json({
+          services: [[["com"], ["https://registry.example.invalid/rdap/"]]],
+        }),
       )
       .mockResolvedValueOnce(
         json({
@@ -46,7 +223,9 @@ describe("RDAP client", () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        json({ services: [[["invalid"], ["https://registry.example.invalid/rdap/"]]] }),
+        json({
+          services: [[["invalid"], ["https://registry.example.invalid/rdap/"]]],
+        }),
       )
       .mockResolvedValueOnce(json({ objectClassName: "domain" }));
 
@@ -66,7 +245,9 @@ describe("RDAP client", () => {
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        json({ services: [[["io"], ["https://iana-listed.example.invalid/rdap/"]]] }),
+        json({
+          services: [[["io"], ["https://iana-listed.example.invalid/rdap/"]]],
+        }),
       )
       .mockResolvedValueOnce(json({ objectClassName: "domain" }));
 
@@ -78,11 +259,11 @@ describe("RDAP client", () => {
   });
 
   it("makes an absent bootstrap service a permanent non-retryable outcome", async () => {
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        json({ services: [[["other"], ["https://registry.example.invalid/rdap/"]]] }),
-      );
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      json({
+        services: [[["other"], ["https://registry.example.invalid/rdap/"]]],
+      }),
+    );
 
     await expect(createRdapClient({ fetch: fetcher }).lookup("example.invalid")).rejects.toEqual(
       new RdapNoServicePublishedError("invalid"),
@@ -91,8 +272,13 @@ describe("RDAP client", () => {
   });
 
   it("retries a bounded registry rate limit", async () => {
-    const bootstrap = json({ services: [[["invalid"], ["https://registry.example.invalid/"]]] });
-    const limited = new Response("slow", { status: 429, headers: { "retry-after": "1" } });
+    const bootstrap = json({
+      services: [[["invalid"], ["https://registry.example.invalid/"]]],
+    });
+    const limited = new Response("slow", {
+      status: 429,
+      headers: { "retry-after": "1" },
+    });
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(bootstrap)
@@ -106,11 +292,15 @@ describe("RDAP client", () => {
   });
 
   it("rejects a response above the hard byte ceiling", async () => {
-    const oversized = new Response("{}", { headers: { "content-length": "524289" } });
+    const oversized = new Response("{}", {
+      headers: { "content-length": "524289" },
+    });
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        json({ services: [[["invalid"], ["https://registry.example.invalid/"]]] }),
+        json({
+          services: [[["invalid"], ["https://registry.example.invalid/"]]],
+        }),
       )
       .mockResolvedValueOnce(oversized);
 
@@ -131,7 +321,10 @@ describe("RDAP client", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(json({ services: [[[""], ["https://registry.example.invalid/"]]] }))
       .mockResolvedValueOnce(
-        json({ objectClassName: "domain", secureDNS: { delegationSigned: false } }),
+        json({
+          objectClassName: "domain",
+          secureDNS: { delegationSigned: false },
+        }),
       );
     const client = createRdapClient({ cache, fetch: fetcher });
 

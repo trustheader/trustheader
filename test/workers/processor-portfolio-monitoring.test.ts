@@ -88,23 +88,32 @@ describe("scheduled portfolio monitoring", () => {
     ]);
   });
 
-  it("counts an explicitly permanent no-service outcome apart from a transient failure", async () => {
+  it("counts no-service separately without losing permanent or transient failures", async () => {
     const result = await runPortfolioMonitoring({
       listTenantIds: async () => ["tenant-a"],
-      listActiveDomains: async () => ["missing.example", "transient.example"],
+      listActiveDomains: async () => [
+        "missing.example",
+        "transient.example",
+        "permanent.example",
+        "absent.example",
+      ],
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
-      refreshRegistration: async (_tenantId, domain) =>
-        domain === "missing.example" ? "no-rdap-service" : "unavailable",
+      refreshRegistration: async (_tenantId, domain) => {
+        if (domain === "missing.example") return "no-rdap-service";
+        if (domain === "permanent.example") return "permanent-failure";
+        if (domain === "absent.example") return "not-found";
+        return "unavailable";
+      },
       checkDependencies: async () => undefined,
       scheduleAlertEvaluation: async () => undefined,
     });
 
     expect(result).toEqual({
       tenants: 1,
-      domains: 2,
+      domains: 4,
       registrationNoRdapService: 1,
-      registrationUnavailable: 1,
+      registrationUnavailable: 3,
       dependencyUnavailable: 0,
       truncatedTenants: 0,
     });

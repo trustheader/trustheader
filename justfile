@@ -174,3 +174,9 @@ clean:
 [group('check')]
 selector-history-headroom config environment output:
     node scripts/ci/selector-history-headroom.mjs --config {{ quote(config) }} --env {{ quote(environment) }} --output {{ quote(output) }}
+
+# verify post-release RDAP observations from an independently verified private manifest
+[group('release')]
+[positional-arguments]
+verify-rdap-registration *args:
+    node scripts/verify/rdap-registration.mjs "$@"
