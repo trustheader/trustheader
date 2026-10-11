@@ -554,7 +554,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               ...retention,
             }),
           );
-        } catch {
+        } catch (error: unknown) {
           firstFailure ??= new Error("inbound evidence retention failed");
           console.error(
             JSON.stringify({
@@ -562,6 +562,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               event: "inbound-evidence-retention-failed",
               level: "error",
               worker: "processor",
+              error: error instanceof Error ? error.message.slice(0, 240) : "unknown",
             }),
           );
         }

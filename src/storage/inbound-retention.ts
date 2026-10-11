@@ -63,14 +63,23 @@ export function createD1InboundEvidenceRetentionDatabase(
       const results = await database.batch(
         commands.map((command) => database.prepare(command.sql).bind(...command.params)),
       );
-      return results.map((result) => mutationResult(result.meta.changes));
+      return results.map((result) => {
+        // D1 meta.changes includes FK cascades. RETURNING observes only the
+        // directly targeted parents, without changing the deletion predicates.
+        const totalChanges = mutationResult(result.meta.changes).changes;
+        const rows = result.results as { affected: number }[];
+        if (rows.some((row) => row.affected !== 1) || totalChanges < rows.length) {
+          throw new Error("inbound evidence retention D1 mutation result is invalid");
+        }
+        return mutationResult(rows.length);
+      });
     },
   };
 }
 
 /**
  * Removes one bounded page of expired inbound header evidence. Every mutation
- * result is read from D1, so operators can measure real reclaimed rows instead
+ * result counts D1 RETURNING rows, so operators can measure direct effects instead
  * of treating the configured page size as a deletion rate.
  */
 export async function runInboundEvidenceRetention(input: {
@@ -178,7 +187,8 @@ function deleteEvidenceCommand(
 ): InboundEvidenceRetentionSqlCommand {
   return {
     sql: `DELETE FROM inbound_evidence
-      WHERE tenant_id = ? AND evidence_id = ? AND julianday(received_at) < julianday(?)`,
+      WHERE tenant_id = ? AND evidence_id = ? AND julianday(received_at) < julianday(?)
+      RETURNING 1 AS affected`,
     params: [target.tenant_id, target.evidence_id, cutoffAt],
   };
 }
@@ -210,7 +220,8 @@ function updateCorrespondentCommand(target: Correspondent): InboundEvidenceReten
         AND EXISTS (
           SELECT 1 FROM inbound_evidence
           WHERE tenant_id = ? AND correspondent_sender_domain = ?
-        )`,
+        )
+      RETURNING 1 AS affected`,
     params: [
       target.tenantId,
       target.senderDomain,
@@ -237,7 +248,8 @@ function deleteEmptyCorrespondentCommand(
         AND NOT EXISTS (
           SELECT 1 FROM inbound_evidence
           WHERE tenant_id = ? AND correspondent_sender_domain = ?
-        )`,
+        )
+      RETURNING 1 AS affected`,
     params: [target.tenantId, target.senderDomain, target.tenantId, target.senderDomain],
   };
 }
@@ -279,6 +291,9 @@ function sumChanges(
 ): number {
   if (results.length !== expected) {
     throw new Error(`inbound evidence retention ${label} mutation count is invalid`);
+  }
+  if (results.some((result) => mutationResult(result.changes).changes > 1)) {
+    throw new Error(`inbound evidence retention ${label} mutation result is invalid`);
   }
   const changes = results.reduce(
     (total, result) => total + mutationResult(result.changes).changes,
