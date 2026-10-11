@@ -351,7 +351,12 @@ export async function runPortfolioMonitoring(
       try {
         const registrationResult = await dependencies.refreshRegistration(tenantId, domain);
         if (registrationResult === "no-rdap-service") registrationNoRdapService += 1;
-        else if (registrationResult === "unavailable") registrationUnavailable += 1;
+        else if (
+          registrationResult === "unavailable" ||
+          registrationResult === "permanent-failure" ||
+          registrationResult === "not-found"
+        )
+          registrationUnavailable += 1;
         else alertEvaluationRequired ||= registrationResult === true;
       } catch {
         registrationUnavailable += 1;

@@ -1,14 +1,105 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  buildPublicSuffixIndex,
+  decodePublicSuffixIndex,
+} from "../../src/assessment/checks/dmarc/public-suffix";
 
 import {
   createD1RegistrationPersistence,
   createD1RegistrationStore,
   recordRegistrationRefreshSkipped,
   refreshRegistrationPortfolio,
+  refreshRegistrationDomain,
 } from "../../src/api/modules/registration";
-import { RdapNoServicePublishedError, type RegistrationState } from "../../src/domains/rdap";
+import {
+  createRdapClient,
+  RdapNoServicePublishedError,
+  type RegistrationState,
+} from "../../src/domains/rdap";
 
 describe("registration persistence", () => {
+  it.each([400, 404, 429, 503])(
+    "persists real client HTTP %i under the monitored identity",
+    async (status) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              services: [[[""], ["https://registry.example.invalid/"]]],
+            }),
+          ),
+        )
+        .mockImplementation(async () => new Response("private upstream", { status }));
+      const client = createRdapClient({
+        fetch: fetcher,
+        sleep: async () => undefined,
+        loadPublicSuffixIndex: async () =>
+          decodePublicSuffixIndex(buildPublicSuffixIndex("invalid\n")),
+      });
+      const registration = {
+        save: vi.fn(async () => []),
+        recordOutcome: vi.fn(async () => undefined),
+      };
+      const outcome =
+        status === 400 ? "permanent-failure" : status === 404 ? "not-found" : "unavailable";
+      await expect(
+        refreshRegistrationDomain({
+          tenantId: "tenant-a",
+          domain: "mail.example.invalid",
+          registration,
+          lookup: (domain) => client.lookup(domain),
+          now: () => new Date("2026-10-11T00:00:00Z"),
+        }),
+      ).resolves.toBe(outcome);
+      expect(registration.recordOutcome).toHaveBeenCalledWith(
+        "tenant-a",
+        "mail.example.invalid",
+        outcome,
+        "2026-10-11T00:00:00.000Z",
+      );
+      expect(fetcher.mock.calls[1]?.[0]).toBe(
+        "https://registry.example.invalid/domain/example.invalid",
+      );
+      expect(registration.save).not.toHaveBeenCalled();
+    },
+  );
+
+  it("saves parent registration data against the original tenant and monitored subdomain", async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            services: [[[""], ["https://registry.example.invalid/"]]],
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ objectClassName: "domain" })));
+    const client = createRdapClient({
+      fetch: fetcher,
+      loadPublicSuffixIndex: async () =>
+        decodePublicSuffixIndex(buildPublicSuffixIndex("invalid\n")),
+    });
+    const registration = {
+      save: vi.fn(async () => []),
+      recordOutcome: vi.fn(async () => undefined),
+    };
+    await refreshRegistrationDomain({
+      tenantId: "tenant-a",
+      domain: "mail.example.invalid",
+      registration,
+      lookup: (domain) => client.lookup(domain),
+    });
+    expect(registration.save).toHaveBeenCalledWith(
+      "tenant-a",
+      "mail.example.invalid",
+      expect.objectContaining({
+        rdapUrl: "https://registry.example.invalid/domain/example.invalid",
+      }),
+      expect.any(String),
+    );
+  });
   it("projects the tenant discriminator required by the isolated portfolio decoder", async () => {
     let query = "";
     const database = {
@@ -22,7 +113,8 @@ describe("registration persistence", () => {
             results: [
               {
                 tenant_id: "tenant-a",
-                domain: "example.invalid",
+                domain: "mail.example.invalid",
+                rdap_url: "https://registry.example.invalid/domain/example.invalid",
                 observed_at: null,
                 expires_at: null,
                 lock_codes_json: null,
@@ -56,7 +148,8 @@ describe("registration persistence", () => {
 
     await expect(createD1RegistrationStore(database).list("tenant-a")).resolves.toMatchObject([
       {
-        domain: "example.invalid",
+        domain: "mail.example.invalid",
+        registrationDomain: "example.invalid",
         noObservedMail: true,
         refreshOutcome: "not-yet-observed",
       },

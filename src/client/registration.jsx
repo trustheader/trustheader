@@ -28,7 +28,13 @@ export function registrationRefreshOutcomeMessage(item) {
     return "No RDAP service is published for this TLD.";
   }
   if (item.refreshOutcome === "unavailable") {
-    return "Registration refresh was temporarily unavailable.";
+    return "Registration refresh was unavailable.";
+  }
+  if (item.refreshOutcome === "permanent-failure") {
+    return "The RDAP service returned a non-transient rejection.";
+  }
+  if (item.refreshOutcome === "not-found") {
+    return "The RDAP service did not find this registration.";
   }
   if (item.refreshOutcome === "skipped") {
     return "Registration refresh was skipped because this scheduled run was truncated.";
@@ -38,7 +44,11 @@ export function registrationRefreshOutcomeMessage(item) {
 }
 
 export default function RegistrationPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ registrations: [], error: "", loading: true });
+  const [state, setState] = useState({
+    registrations: [],
+    error: "",
+    loading: true,
+  });
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let active = true;
@@ -155,6 +165,11 @@ export function RegistrationView({ registrations }) {
                 scope="row"
               >
                 <span>{item.domain}</span>
+                {item.registrationDomain && item.registrationDomain !== item.domain ? (
+                  <span className="mt-1 block text-xs font-normal text-ink-muted">
+                    Parent registration: {item.registrationDomain}
+                  </span>
+                ) : null}
                 <span className="mt-1 block text-xs font-normal text-ink-muted">
                   {item.noObservedMail === true
                     ? "No observed mail volume."
@@ -207,7 +222,9 @@ function RegistrationStatus({ item }) {
       data-v2-status-word="registration"
       note={note}
       status={
-        item.refreshOutcome === "unavailable"
+        item.refreshOutcome === "unavailable" ||
+        item.refreshOutcome === "permanent-failure" ||
+        item.refreshOutcome === "not-found"
           ? "fail"
           : item.refreshOutcome === "no-rdap-service"
             ? "warn"

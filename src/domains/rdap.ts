@@ -1,3 +1,4 @@
+import type { PublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
 import { defaultFetch } from "../shared/fetcher";
 
 /** IANA's authoritative DNS registration bootstrap. Never replace with a redirector. */
@@ -66,7 +67,27 @@ export class RdapNoServicePublishedError extends Error {
   }
 }
 
+export type RdapResponseClass =
+  | "success"
+  | "permanent"
+  | "not-found"
+  | "transient"
+  | "unavailable"
+  | "no-service";
+
+/** Safe typed HTTP metadata; never retains a response body or request URL. */
+export class RdapHttpError extends Error {
+  readonly responseClass: "permanent" | "not-found" | "transient";
+  constructor(readonly status: number) {
+    super(`RDAP request failed with ${String(status)}`);
+    this.name = "RdapHttpError";
+    this.responseClass =
+      status === 404 ? "not-found" : status === 429 || status >= 500 ? "transient" : "permanent";
+  }
+}
+
 export interface RdapClientOptions {
+  readonly loadPublicSuffixIndex?: () => Promise<PublicSuffixIndex>;
   readonly cache?: RdapCache;
   readonly fetch?: typeof fetch;
   readonly now?: () => Date;
@@ -85,24 +106,77 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
     ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
   return {
     async lookup(domain) {
-      const normalized = normalizedDomain(domain);
-      if (normalized === null) throw new Error("RDAP domain is invalid");
-      const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep);
-      const baseUrl =
-        authoritativeBaseUrl(bootstrap, normalized) ?? authoritativeOverrideBaseUrl(normalized);
-      if (baseUrl === null) {
-        const tld = topLevelDomain(normalized);
-        if (tld === null) throw new Error("RDAP domain is invalid");
-        throw new RdapNoServicePublishedError(tld);
+      const monitored = normalizedDomain(domain);
+      if (monitored === null) throw new Error("RDAP domain is invalid");
+      let targetType:
+        | "monitored-domain"
+        | "registrable-apex"
+        | "parent-registration"
+        | "unresolved" =
+        options.loadPublicSuffixIndex === undefined ? "monitored-domain" : "unresolved";
+      let responseClass: RdapResponseClass = "unavailable";
+      let httpStatus: number | null = null;
+      const registrableTld = topLevelDomain(monitored);
+      let lookupKind: "public-suffix" | "bootstrap" | "cache" | "registration" = "public-suffix";
+      try {
+        let normalized = monitored;
+        if (options.loadPublicSuffixIndex !== undefined) {
+          let index: PublicSuffixIndex;
+          try {
+            index = await boundedLoad(options.loadPublicSuffixIndex);
+          } catch {
+            throw new Error("Public suffix index is unavailable");
+          }
+          const apex = index.organisationalDomain(monitored);
+          if (apex === null) throw new Error("RDAP domain has no registrable apex");
+          normalized = apex;
+          targetType = apex === monitored ? "registrable-apex" : "parent-registration";
+        }
+        lookupKind = "bootstrap";
+        const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep);
+        const baseUrl =
+          authoritativeBaseUrl(bootstrap, normalized) ?? authoritativeOverrideBaseUrl(normalized);
+        if (baseUrl === null) {
+          const tld = topLevelDomain(normalized);
+          if (tld === null) throw new Error("RDAP domain is invalid");
+          throw new RdapNoServicePublishedError(tld);
+        }
+        const endpoint = new URL(`domain/${encodeURIComponent(normalized)}`, baseUrl).toString();
+        const cacheKey = new Request(endpoint, { method: "GET" });
+        lookupKind = "cache";
+        const cached = await loadCachedState(options.cache, cacheKey, endpoint);
+        if (cached !== null) {
+          responseClass = "success";
+          return cached;
+        }
+        lookupKind = "registration";
+        const response = await fetchRdap(fetcher, endpoint, sleep, now);
+        httpStatus = response.status;
+        const state = parseRegistrationState(await boundedJson(response), endpoint);
+        await cacheState(options.cache, cacheKey, state);
+        responseClass = "success";
+        httpStatus = response.status;
+        return state;
+      } catch (error) {
+        if (error instanceof RdapHttpError) {
+          responseClass = error.responseClass;
+          httpStatus = error.status;
+        } else if (error instanceof RdapNoServicePublishedError) {
+          responseClass = "no-service";
+        }
+        throw error;
+      } finally {
+        console.log(
+          JSON.stringify({
+            event: "rdap-lookup",
+            responseClass,
+            targetType,
+            httpStatus,
+            registrableTld,
+            lookupKind,
+          }),
+        );
       }
-      const endpoint = new URL(`domain/${encodeURIComponent(normalized)}`, baseUrl).toString();
-      const cacheKey = new Request(endpoint, { method: "GET" });
-      const cached = await loadCachedState(options.cache, cacheKey, endpoint);
-      if (cached !== null) return cached;
-      const response = await fetchRdap(fetcher, endpoint, sleep, now);
-      const state = parseRegistrationState(await boundedJson(response), endpoint);
-      await cacheState(options.cache, cacheKey, state);
-      return state;
     },
   };
 }
@@ -149,25 +223,41 @@ async function fetchRdap(
     try {
       response = await fetcher(url, {
         headers: { accept: "application/rdap+json, application/json" },
+        signal: AbortSignal.timeout(10_000),
       });
-    } catch (error) {
-      failure = error instanceof Error ? error : new Error("RDAP request failed");
+    } catch {
+      failure = new Error("RDAP network request failed");
       if (attempt + 1 < RDAP_MAX_ATTEMPTS) {
         await sleep(500);
       }
       continue;
     }
     if (response.ok) return response;
+    await response.body?.cancel().catch(() => undefined);
     if (response.status !== 429 && response.status < 500) {
-      throw new Error(`RDAP request failed with ${String(response.status)}`);
+      throw new RdapHttpError(response.status);
     }
-    failure = new Error(`RDAP request retryable failure ${String(response.status)}`);
+    failure = new RdapHttpError(response.status);
     const retryAfter = retryAfterMilliseconds(response.headers.get("retry-after"), now());
     if (attempt + 1 < RDAP_MAX_ATTEMPTS) {
       await sleep(retryAfter ?? 500);
     }
   }
   throw failure ?? new Error("RDAP request failed");
+}
+
+async function boundedLoad(loader: () => Promise<PublicSuffixIndex>): Promise<PublicSuffixIndex> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      loader(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("Public suffix index is unavailable")), 10_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function parseBootstrap(value: unknown): Bootstrap {
@@ -300,12 +390,19 @@ async function boundedJson(response: Response): Promise<unknown> {
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
-  while (true) {
-    const read = await reader.read();
-    if (read.done) break;
-    size += read.value.byteLength;
-    if (size > RDAP_MAX_RESPONSE_BYTES) throw new Error("RDAP response exceeds byte limit");
-    chunks.push(read.value);
+  try {
+    while (true) {
+      const read = await reader.read();
+      if (read.done) break;
+      size += read.value.byteLength;
+      if (size > RDAP_MAX_RESPONSE_BYTES) throw new Error("RDAP response exceeds byte limit");
+      chunks.push(read.value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
   }
   const bytes = new Uint8Array(size);
   let offset = 0;
@@ -464,9 +561,9 @@ function retryAfterMilliseconds(value: string | null, now: Date): number | null 
   if (value === null) return null;
   if (/^[0-9]+$/u.test(value)) {
     const seconds = Number(value);
-    return Number.isSafeInteger(seconds) ? Math.min(seconds * 1_000, 60_000) : null;
+    return Number.isSafeInteger(seconds) ? Math.min(seconds * 1_000, 5_000) : null;
   }
   const retryAt = Date.parse(value);
   if (!Number.isFinite(retryAt)) return null;
-  return Math.min(Math.max(retryAt - now.getTime(), 0), 60_000);
+  return Math.min(Math.max(retryAt - now.getTime(), 0), 5_000);
 }

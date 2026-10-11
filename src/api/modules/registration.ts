@@ -1,6 +1,10 @@
 import type { MonitoredDomainStore } from "../../data/domains";
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
-import { RdapNoServicePublishedError, type RegistrationState } from "../../domains/rdap";
+import {
+  RdapHttpError,
+  RdapNoServicePublishedError,
+  type RegistrationState,
+} from "../../domains/rdap";
 import { apiError, apiSuccess } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -11,6 +15,7 @@ export const routes: readonly ApiRouteDescriptor[] = [
 
 export interface RegistrationItem {
   readonly domain: string;
+  readonly registrationDomain?: string | null;
   readonly refreshOutcome: RegistrationRefreshStatus;
   readonly refreshOutcomeAt: string | null;
   readonly observedAt: string | null;
@@ -37,13 +42,17 @@ export async function handle(
   const url = new URL(request.url);
   if (url.pathname !== REGISTRATION_PATH) return null;
   if (request.method !== "GET")
-    return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
+    return apiError(405, "method-not-allowed", "Method not allowed", {
+      allow: "GET",
+    });
   if (request.body !== null || [...url.searchParams].length > 0)
     return apiError(400, "invalid-request", "Invalid request");
   if (context.registration === undefined)
     return apiError(500, "configuration-error", "Internal configuration error");
   try {
-    return apiSuccess({ registrations: await context.registration.list(context.tenantId) });
+    return apiSuccess({
+      registrations: await context.registration.list(context.tenantId),
+    });
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
@@ -58,7 +67,7 @@ export function createD1RegistrationStore(database: TenantDatabase): Registratio
         `
         SELECT domain.tenant_id, domain.domain, state.observed_at, state.expires_at, state.lock_codes_json,
                state.nameservers_json, state.registrant_handle, state.delegation_signed,
-               state.changed_fields_json, outcome.outcome AS refresh_outcome,
+               state.changed_fields_json, state.rdap_url, outcome.outcome AS refresh_outcome,
                outcome.recorded_at AS refresh_outcome_at,
                COALESCE((SELECT SUM(row.count) FROM report
                  INNER JOIN dmarc_row AS row ON row.tenant_id = report.tenant_id AND row.report_id = report.id
@@ -94,7 +103,12 @@ export interface RegistrationPersistence {
   ): Promise<void>;
 }
 
-export type RegistrationRefreshOutcome = "no-rdap-service" | "unavailable" | "skipped";
+export type RegistrationRefreshOutcome =
+  | "no-rdap-service"
+  | "unavailable"
+  | "skipped"
+  | "permanent-failure"
+  | "not-found";
 export type RegistrationRefreshStatus =
   | RegistrationRefreshOutcome
   | "observed"
@@ -129,7 +143,12 @@ export async function refreshRegistrationDomain(
 }
 
 export function registrationRefreshOutcomeFor(error: unknown): RegistrationRefreshOutcome {
-  return error instanceof RdapNoServicePublishedError ? "no-rdap-service" : "unavailable";
+  if (error instanceof RdapNoServicePublishedError) return "no-rdap-service";
+  if (error instanceof RdapHttpError) {
+    if (error.responseClass === "not-found") return "not-found";
+    if (error.responseClass === "permanent") return "permanent-failure";
+  }
+  return "unavailable";
 }
 
 export async function recordRegistrationRefreshSkipped(input: {
@@ -253,6 +272,7 @@ function registrationItem(value: unknown, tenantId: string): RegistrationItem {
   const refreshOutcome = registrationRefreshStatus(value);
   return {
     domain: value.domain,
+    registrationDomain: registrationDomainFromUrl(value.rdap_url, value.domain),
     refreshOutcome,
     refreshOutcomeAt:
       refreshOutcome === "observed" || refreshOutcome === "not-yet-observed"
@@ -268,11 +288,27 @@ function registrationItem(value: unknown, tenantId: string): RegistrationItem {
     noObservedMail: typeof value.observed_mail === "number" ? value.observed_mail === 0 : null,
   };
 }
+function registrationDomainFromUrl(value: unknown, monitored: string): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const target = decodeURIComponent(new URL(value).pathname.split("/domain/")[1] ?? "");
+    return target !== "" &&
+      (monitored === target || monitored.endsWith(`.${target}`)) &&
+      /^[a-z0-9.-]+$/u.test(target)
+      ? target
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function registrationRefreshStatus(value: Record<string, unknown>): RegistrationRefreshStatus {
   if (
     value.refresh_outcome === "no-rdap-service" ||
     value.refresh_outcome === "unavailable" ||
-    value.refresh_outcome === "skipped"
+    value.refresh_outcome === "skipped" ||
+    value.refresh_outcome === "permanent-failure" ||
+    value.refresh_outcome === "not-found"
   ) {
     if (typeof value.refresh_outcome_at !== "string")
       throw new Error("registration refresh outcome timestamp is invalid");
