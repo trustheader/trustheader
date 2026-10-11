@@ -66,7 +66,52 @@ const diagnostics = {
   unavailable: {},
 };
 
+const reviewCategories = [
+  [
+    "Standards-shaped parser or routing gap",
+    "activeUnresolvedByProvenance",
+    "standards-shaped-parser-routing-gap",
+  ],
+  ["Unavailable", "activeUnresolvedByProvenance", "unavailable"],
+  ["Standards-shaped, no stored child", "retainedPayloadClasses", "standardsShapedNoStoredChild"],
+  ["Explicit hardening rejection", "retainedPayloadClasses", "explicitHardeningRejections"],
+  ["Opaque retry or unavailable", "retainedPayloadClasses", "opaqueRetryOrUnavailable"],
+  ["Dead-lettered payloads", "lifecycleAnnotations", "deadLetteredPayloads"],
+  [
+    "External dependency failure payloads",
+    "lifecycleAnnotations",
+    "externalDependencyFailurePayloads",
+  ],
+];
+
 describe("diagnostics client surface", () => {
+  it.each(reviewCategories)(
+    "renders %s with zero neutral, positive review and unknown distinct",
+    (title, group, key) => {
+      for (const value of [0, 2, null]) {
+        const markup = renderToStaticMarkup(
+          createElement(DiagnosticsView, {
+            diagnostics: {
+              ...diagnostics,
+              [group]: { ...diagnostics[group], [key]: value },
+            },
+          }),
+        );
+        const category = markup
+          .match(/<section\b[^>]*>\s*<h3\b[^>]*>[^<]*<\/h3>[\s\S]*?<\/section>/gu)
+          ?.find((section) => section.includes(`>${title}</h3>`));
+        expect(category).toBeDefined();
+        expect(category).toContain(value === null ? ">Unknown<" : `>${value}<`);
+        if (value === 0) {
+          expect(category).not.toContain("WARN");
+          expect(category).not.toContain("Needs review");
+        } else {
+          expect(category).toContain("WARN");
+          expect(category).toContain("Needs review");
+        }
+      }
+    },
+  );
   it("loads nullable pipeline counters from the diagnostics envelope", async () => {
     const request = async () => ({
       ok: true,
