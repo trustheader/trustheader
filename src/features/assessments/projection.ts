@@ -429,7 +429,9 @@ function selectorHealthItem(
     passRate: rate(state),
     passRateHistory,
     dnsState,
-    dnsRecordMissing: dnsState === "missing" || dnsState === "absent",
+    dnsRecordMissing:
+      state.discoverySources.has("report-observed") &&
+      (dnsState === "missing" || dnsState === "absent"),
     snapshotEvidence: evidence ?? null,
     keyStrength: keyStrength(assessment, evidence),
     rotationStale: assessment?.stale ?? null,

@@ -8,6 +8,8 @@ import {
   Timestamp,
 } from "../../client/presentation.jsx";
 
+import { isSelectorVisible } from "./selector-visibility.js";
+
 const FINDING_FILTERS = [
   { id: "all", label: "All" },
   { id: "action", label: "Need action" },
@@ -435,6 +437,11 @@ function AssessmentStatusWord({ status }) {
 }
 
 export function SelectorHealth({ response }) {
+  const selectors = response.selectors.filter(isSelectorVisible);
+  const hiddenCount = response.selectors.length - selectors.length;
+  const isFailure = (selector) =>
+    selector.discoverySources.includes("report-observed") &&
+    ["missing", "absent", "invalid", "revoked"].includes(selector.dnsState);
   return (
     <section
       className="min-w-0 border-y border-border bg-surface"
@@ -459,7 +466,13 @@ export function SelectorHealth({ response }) {
         </strong>{" "}
         {response.catalogueCoverage.limitation}
       </aside>
-      {response.selectors.length === 0 ? (
+      {hiddenCount > 0 ? (
+        <p className="px-6 pb-4 text-sm text-ink-soft" role="status">
+          {hiddenCount} catalogue-only selector probe{hiddenCount === 1 ? "" : "s"} without key
+          evidence. These are not observed signing selectors or DKIM failures.
+        </p>
+      ) : null}
+      {selectors.length === 0 ? (
         <p className="px-6 pb-6 text-sm text-ink-soft">
           No report-observed or catalogue-discovered selectors are available. This is not evidence
           that the domain has no selectors.
@@ -497,12 +510,12 @@ export function SelectorHealth({ response }) {
               </tr>
             </thead>
             <tbody>
-              {response.selectors.map((selector) => (
+              {selectors.map((selector) => (
                 <tr
                   className="h-(--row-table) border-b border-border last:border-0 hover:bg-hover"
                   key={selector.selector}
                   data-dns-state={selector.dnsState}
-                  data-alert={selector.dnsRecordMissing ? "critical" : "none"}
+                  data-alert={isFailure(selector) ? "critical" : "none"}
                 >
                   <th className="px-6 text-left" scope="row">
                     <code>{selector.selector}</code>
@@ -537,9 +550,11 @@ export function SelectorHealth({ response }) {
                     )}
                   </td>
                   <td className="px-2">
-                    {selector.dnsRecordMissing ? (
+                    {isFailure(selector) ? (
                       <strong className="font-medium text-fail">
-                        DNS record missing - mail using this selector fails DKIM
+                        {selector.dnsRecordMissing
+                          ? "DNS record missing - mail using this selector fails DKIM"
+                          : "No valid key - mail using this report-observed selector fails DKIM"}
                       </strong>
                     ) : selector.dnsState === "ambiguous" ? (
                       <strong className="font-medium text-warn">
