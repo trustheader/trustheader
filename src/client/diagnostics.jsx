@@ -357,7 +357,7 @@ function CountCategory({ title, value, tone = "neutral" }) {
         {title}
       </h3>
       <p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{displayCount(value)}</p>
-      {tone === "warn" ? <StatusWord note="Needs review" status="warn" /> : null}
+      {tone === "warn" && value !== 0 ? <StatusWord note="Needs review" status="warn" /> : null}
     </section>
   );
 }
