@@ -59,6 +59,7 @@ export interface OverviewAssessmentActivityInput {
 }
 
 export interface OverviewInput {
+  readonly undeliverableAlertRules?: number;
   readonly domains: readonly OverviewDomainInput[];
   /** Pre-projection rollup rows; every row carries its sampling weight. */
   readonly rollups: readonly OverviewRollupInput[];
@@ -90,6 +91,7 @@ export interface OverviewActivityItem {
 }
 
 export interface OverviewModel {
+  readonly undeliverableAlertRules: number;
   readonly monitoredDomains: number;
   readonly messageVolume: number;
   readonly alignedPassRate: number | null;

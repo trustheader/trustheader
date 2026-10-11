@@ -10,6 +10,50 @@ import {
 } from "../../src/client/alerts.jsx";
 
 describe("alerts dashboard", () => {
+  it("flags only enabled unassigned rules and offers channel setup", () => {
+    const render = (enabled, channelIds, channels = []) =>
+      renderToStaticMarkup(
+        createElement(AlertsDashboard, {
+          rules: [
+            {
+              ruleId: 1,
+              ruleType: "new-sender",
+              enabled,
+              severity: "warn",
+              config: { scope: "all", channelIds },
+            },
+          ],
+          channels,
+          events: [],
+          digests: [],
+          onSaveRule: () => {},
+          onAddChannel: () => {},
+          onTestChannel: () => {},
+          onRemoveChannel: () => {},
+        }),
+      );
+    const missing = render(true, []);
+    expect(missing).toContain("Enabled rules have no delivery channel");
+    expect(missing).toContain("No delivery channel — alerts will not be delivered");
+    expect(missing).toContain('href="#add-alert-channel"');
+    expect(missing).toContain('id="add-alert-channel"');
+    expect(render(false, [])).not.toContain("Enabled rules have no delivery channel");
+    expect(render(false, [])).not.toContain("No delivery channel — alerts will not be delivered");
+    const configured = render(
+      true,
+      ["primary"],
+      [
+        {
+          channelId: "primary",
+          kind: "email",
+          target: "operator@example.invalid",
+        },
+      ],
+    );
+    expect(configured).not.toContain("Enabled rules have no delivery channel");
+    expect(configured).not.toContain("No delivery channels configured");
+    expect(configured).toContain("operator@example.invalid");
+  });
   it("uses the injected bound request function for API calls", async () => {
     const request = vi.fn(() =>
       Promise.resolve(

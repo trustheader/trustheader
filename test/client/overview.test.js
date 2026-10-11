@@ -57,6 +57,23 @@ const overview = {
 };
 
 describe("overview client", () => {
+  it("warns about enabled rules without channels, including before domain setup", () => {
+    for (const monitoredDomains of [0, 2]) {
+      const render = (undeliverableAlertRules) =>
+        renderToStaticMarkup(
+          createElement(Overview, {
+            overview: {
+              ...overview,
+              monitoredDomains,
+              undeliverableAlertRules,
+            },
+          }),
+        );
+      expect(render(2)).toContain("2 enabled alert rules have no delivery channel");
+      expect(render(2)).toContain('href="/alerts"');
+      expect(render(0)).not.toContain("enabled alert rules have no delivery channel");
+    }
+  });
   it("explains how overview totals and attention states affect the operator's domain", () => {
     const html = renderToStaticMarkup(createElement(OverviewGuidance));
 

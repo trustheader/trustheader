@@ -99,6 +99,10 @@ export function createD1OverviewRepository(options: {
       }
       const rollups = rollupRows.results.map((value) => rollupFromRow(value, tenant));
 
+      const rules = await options.alerts.listRules(tenant);
+      const undeliverableAlertRules = rules.filter(
+        (rule) => rule.enabled && rule.config.channelIds.length === 0,
+      ).length;
       const history = await options.alerts.listHistory(tenant, { limit: 10 });
       const assessmentRows = await prepareTenantScoped(
         options.database,
@@ -111,6 +115,7 @@ export function createD1OverviewRepository(options: {
          LIMIT 10`,
       ).all();
       return {
+        undeliverableAlertRules,
         domains,
         rollups,
         alerts: history.map((event) => ({

@@ -240,6 +240,18 @@ describe("overview projection", () => {
     ).toThrow("overview activity timestamp is invalid");
   });
 
+  it("projects the current undeliverable count and rejects invalid counts", () => {
+    expect(projectOverview({ ...input, undeliverableAlertRules: 2 }).undeliverableAlertRules).toBe(
+      2,
+    );
+    expect(projectOverview({ ...input, undeliverableAlertRules: 0 }).undeliverableAlertRules).toBe(
+      0,
+    );
+    expect(() => projectOverview({ ...input, undeliverableAlertRules: -1 })).toThrow(
+      "overview undeliverable alert rule count is invalid",
+    );
+  });
+
   it("does not expose any resolver or assessment callback", () => {
     expect(Object.keys(projectOverview(input)).sort()).toEqual([
       "alignedPassRate",
@@ -249,6 +261,7 @@ describe("overview projection", () => {
       "monitoredDomains",
       "recentActivity",
       "sendingSources",
+      "undeliverableAlertRules",
     ]);
   });
 });

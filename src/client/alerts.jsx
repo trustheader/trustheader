@@ -376,6 +376,30 @@ export function AlertsDashboard({
       value={activeTab}
       onValueChange={setActiveTab}
     >
+      {rules.some((rule) => rule.enabled && rule.config.channelIds.length === 0) ? (
+        <section className={calloutClass()} role="alert">
+          <h2 className="text-sm font-semibold text-ink">Enabled rules have no delivery channel</h2>
+          <p>
+            Alerts from these rules are recorded but will not be delivered. Select each flagged rule
+            to attach a channel.
+          </p>
+          <Button intent="ghost" onClick={() => setActiveTab("channels")}>
+            Configure delivery channels
+          </Button>
+        </section>
+      ) : null}
+      {sectionErrors.channels === undefined && channels.length === 0 ? (
+        <EmptySurface
+          title="No delivery channels configured"
+          action={
+            <Button as="a" href="#add-alert-channel" onClick={() => setActiveTab("channels")}>
+              Add a delivery channel
+            </Button>
+          }
+        >
+          <p>Add a channel, then attach it to the rules you want delivered.</p>
+        </EmptySurface>
+      ) : null}
       <V2Tabs label="Alert settings and history" tabs={tabs} />
       <V2TabPanel id="rules">
         {sectionErrors.rules === undefined && rules.length === 0 ? (
@@ -435,7 +459,15 @@ export function AlertsDashboard({
                       </th>
                       <td className="px-5 py-3.5">{severityLabel(rule.severity)}</td>
                       <td className="px-5 py-3.5">{ruleScopeLabel(rule.config.scope)}</td>
-                      <td className="px-5 py-3.5">{rule.config.channelIds.length}</td>
+                      <td className="px-5 py-3.5">
+                        {rule.enabled && rule.config.channelIds.length === 0 ? (
+                          <StatusLabel tone="warn">
+                            No delivery channel — alerts will not be delivered
+                          </StatusLabel>
+                        ) : (
+                          rule.config.channelIds.length
+                        )}
+                      </td>
                       <td className="px-5 py-3.5">{rule.enabled ? "Enabled" : "Paused"}</td>
                     </tr>
                   ))}
@@ -464,12 +496,9 @@ export function AlertsDashboard({
           <h2>Delivery channels</h2>
           <p>Channels are added, tested, or removed; they are never edited in place.</p>
         </div>
-        <AddChannelForm onAdd={onAddChannel} />
-        {sectionErrors.channels === undefined && channels.length === 0 ? (
-          <EmptySurface title="No delivery channels configured">
-            <p>Add an allowlisted email address or an HTTPS webhook.</p>
-          </EmptySurface>
-        ) : null}
+        <div id="add-alert-channel">
+          <AddChannelForm onAdd={onAddChannel} />
+        </div>
         {sectionErrors.channels === undefined ? null : (
           <ErrorState title="Delivery channels could not load">
             <p>{sectionErrors.channels}</p>

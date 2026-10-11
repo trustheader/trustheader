@@ -14,7 +14,12 @@ import type {
 export function projectOverview(input: OverviewInput): OverviewModel {
   const rollup = projectRollups(input.rollups);
   input.domains.forEach(validateDomainHealth);
+  const undeliverableAlertRules = input.undeliverableAlertRules ?? 0;
+  if (!Number.isSafeInteger(undeliverableAlertRules) || undeliverableAlertRules < 0) {
+    throw new Error("overview undeliverable alert rule count is invalid");
+  }
   return Object.freeze({
+    undeliverableAlertRules,
     monitoredDomains: input.domains.filter((domain) => domain.isActive).length,
     messageVolume: rollup.messageVolume,
     alignedPassRate: rollup.alignedPassRate,
@@ -100,7 +105,12 @@ interface PopulationAccumulator {
 }
 
 function populationAccumulator(): PopulationAccumulator {
-  return { messageVolume: 0, evaluatedMessages: 0, alignedMessages: 0, sources: new Set() };
+  return {
+    messageVolume: 0,
+    evaluatedMessages: 0,
+    alignedMessages: 0,
+    sources: new Set(),
+  };
 }
 
 function addRollup(population: PopulationAccumulator, row: OverviewRollupInput): void {

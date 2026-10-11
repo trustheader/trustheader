@@ -116,6 +116,9 @@ function isOverview(value) {
   return (
     value !== null &&
     typeof value === "object" &&
+    (value.undeliverableAlertRules === undefined ||
+      (Number.isSafeInteger(value.undeliverableAlertRules) &&
+        value.undeliverableAlertRules >= 0)) &&
     Number.isSafeInteger(value.monitoredDomains) &&
     value.monitoredDomains >= 0 &&
     Number.isSafeInteger(value.messageVolume) &&

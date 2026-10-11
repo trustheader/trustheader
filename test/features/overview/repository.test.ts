@@ -56,6 +56,13 @@ describe("overview repository", () => {
       } as never,
       snapshots: {} as never,
       alerts: {
+        listRules: vi.fn(() =>
+          Promise.resolve([
+            { enabled: true, config: { channelIds: [] } },
+            { enabled: false, config: { channelIds: [] } },
+            { enabled: true, config: { channelIds: ["primary"] } },
+          ]),
+        ),
         listHistory: vi.fn(() => Promise.resolve([])),
       } as never,
       reportingDomain: "reports.example.invalid",
@@ -64,6 +71,7 @@ describe("overview repository", () => {
 
     const result = await repository.load("tenant-a");
 
+    expect(result.undeliverableAlertRules).toBe(1);
     expect(result.rollups).toEqual([
       {
         _sample_interval: 1,
@@ -120,7 +128,10 @@ describe("overview repository", () => {
       database,
       domains: { list: vi.fn(() => Promise.resolve([])) } as never,
       snapshots: {} as never,
-      alerts: { listHistory: vi.fn(() => Promise.resolve([])) } as never,
+      alerts: {
+        listRules: vi.fn(() => Promise.resolve([])),
+        listHistory: vi.fn(() => Promise.resolve([])),
+      } as never,
       reportingDomain: "reports.example.invalid",
       now: () => new Date("2026-08-19T12:00:00.000Z"),
     });
@@ -191,7 +202,9 @@ describe("overview repository", () => {
             first: () => Promise.resolve(sqlite.prepare(sql).get(...(values as never[])) ?? null),
             run: () => Promise.resolve(),
             all: () =>
-              Promise.resolve({ results: sqlite.prepare(sql).all(...(values as never[])) }),
+              Promise.resolve({
+                results: sqlite.prepare(sql).all(...(values as never[])),
+              }),
           };
         },
       };
@@ -199,7 +212,10 @@ describe("overview repository", () => {
         database,
         domains: { list: vi.fn(() => Promise.resolve([])) } as never,
         snapshots: {} as never,
-        alerts: { listHistory: vi.fn(() => Promise.resolve([])) } as never,
+        alerts: {
+          listRules: vi.fn(() => Promise.resolve([])),
+          listHistory: vi.fn(() => Promise.resolve([])),
+        } as never,
         reportingDomain: "reports.example.invalid",
         now: () => new Date("2026-08-19T12:00:00.000Z"),
       });

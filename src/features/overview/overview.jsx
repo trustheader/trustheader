@@ -4,10 +4,23 @@ import { ActivityIcon, ClockIcon, ShieldWarningIcon, WarningIcon } from "@phosph
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
 
 const attentionPresentation = {
-  "action-needed": { label: "Action needed", status: "fail", Icon: ShieldWarningIcon },
-  "could-not-check": { label: "Could not check", status: "warn", Icon: WarningIcon },
+  "action-needed": {
+    label: "Action needed",
+    status: "fail",
+    Icon: ShieldWarningIcon,
+  },
+  "could-not-check": {
+    label: "Could not check",
+    status: "warn",
+    Icon: WarningIcon,
+  },
   stale: { label: "Stale", status: "warn", Icon: ClockIcon },
-  unchecked: { label: "Not checked", neutralWord: "NOT CHECKED", status: null, Icon: ClockIcon },
+  unchecked: {
+    label: "Not checked",
+    neutralWord: "NOT CHECKED",
+    status: null,
+    Icon: ClockIcon,
+  },
 };
 
 const unknownAttentionPresentation = {
@@ -18,7 +31,13 @@ const unknownAttentionPresentation = {
 };
 
 export default function Overview({ overview }) {
-  if (overview.monitoredDomains === 0) return <FirstRunOverview />;
+  if (overview.monitoredDomains === 0)
+    return (
+      <>
+        <AlertDeliveryWarning count={overview.undeliverableAlertRules} />
+        <FirstRunOverview />
+      </>
+    );
 
   return (
     <div className="grid gap-6" data-v2-dashboard="overview">
@@ -32,6 +51,8 @@ export default function Overview({ overview }) {
           monitored {overview.monitoredDomains === 1 ? "domain" : "domains"}.
         </p>
       </header>
+
+      <AlertDeliveryWarning count={overview.undeliverableAlertRules} />
 
       <StatStrip
         aria-label="Overview statistics"
@@ -66,10 +87,34 @@ export default function Overview({ overview }) {
   );
 }
 
+function AlertDeliveryWarning({ count = 0 }) {
+  if (count === 0) return null;
+  return (
+    <section className="border-l-2 border-warning bg-surface px-6 py-4" role="alert">
+      <h2 className="text-sm font-semibold text-ink">
+        {count} enabled alert {count === 1 ? "rule has" : "rules have"} no delivery channel
+      </h2>
+      <p className="mt-1 text-sm text-ink-soft">
+        Alerts are recorded but will not be delivered.{" "}
+        <a className="text-primary underline" href="/alerts">
+          Configure alert delivery
+        </a>
+        .
+      </p>
+    </section>
+  );
+}
+
 function primaryStats(overview) {
   return [
-    { label: "Domains monitored", value: formatInteger(overview.monitoredDomains) },
-    { label: "Messages observed (30d)", value: formatInteger(overview.messageVolume) },
+    {
+      label: "Domains monitored",
+      value: formatInteger(overview.monitoredDomains),
+    },
+    {
+      label: "Messages observed (30d)",
+      value: formatInteger(overview.messageVolume),
+    },
     {
       label: "Aligned pass rate (30d)",
       value:
@@ -77,7 +122,10 @@ function primaryStats(overview) {
           ? "Unavailable"
           : `${formatPercent(overview.alignedPassRate)}%`,
     },
-    { label: "Sending sources (30d)", value: formatInteger(overview.sendingSources) },
+    {
+      label: "Sending sources (30d)",
+      value: formatInteger(overview.sendingSources),
+    },
   ];
 }
 
