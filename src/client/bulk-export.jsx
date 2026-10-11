@@ -379,7 +379,7 @@ function isExportLimit(value) {
 }
 
 const exportControl =
-  "h-7 min-h-0 w-full min-w-0 rounded-md border border-border bg-canvas px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-50";
+  "h-7 min-h-0 w-full min-w-0 rounded-md border border-border bg-canvas px-2 py-0 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-50";
 
 function ExportSelect({ label, children, ...props }) {
   const id = props.name;

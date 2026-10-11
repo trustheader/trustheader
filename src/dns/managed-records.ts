@@ -531,7 +531,14 @@ function changedRecords(
     const currentState = aggregateState(current);
     const previousValues = values(previous);
     const currentValues = values(current);
-    if (previousState === currentState && sameValues(previousValues, currentValues)) return [];
+    // An RRset is unordered and resolvers rotate answers, so only a change in
+    // the set of values is drift.
+    if (
+      previousState === currentState &&
+      sameValues([...previousValues].sort(), [...currentValues].sort())
+    ) {
+      return [];
+    }
     return [
       {
         recordKind: reference.record_kind,

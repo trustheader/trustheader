@@ -64,7 +64,8 @@ export function projectAssessmentHistory(
   }
   return Object.freeze(
     groups.map(({ run, repeatCount }, index) => {
-      const previous = groups[index + 1]?.run;
+      // A failed run has no score, so compare against the last scored posture.
+      const previous = groups.slice(index + 1).find((group) => group.run.score !== null)?.run;
       return Object.freeze({
         runId: run.id,
         policyDomain: run.policyDomain,

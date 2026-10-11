@@ -135,7 +135,7 @@ export function DomainPicker({ surface, path, policyDomain = null, domains }) {
       </label>
       <select
         id={id}
-        className="h-7 min-h-0 w-full max-w-sm rounded-sm border border-border bg-surface px-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        className="h-7 min-h-0 w-full max-w-sm rounded-sm border border-border bg-surface px-2 py-0 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
         value={selected}
         onChange={(event) => setSelected(event.target.value)}
       >

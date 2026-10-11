@@ -380,7 +380,7 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave }) {
         <label className="grid gap-1 text-xs text-ink-muted">
           Status
           <select
-            className="h-7 min-h-0 w-full rounded-md border border-border bg-canvas px-2 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            className="h-7 min-h-0 w-full rounded-md border border-border bg-canvas px-2 py-0 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             name="status"
             value={status}
             onChange={(event) => setStatus(event.currentTarget.value)}

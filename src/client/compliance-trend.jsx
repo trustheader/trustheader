@@ -21,7 +21,7 @@ export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
           <span>Reporting range</span>
           <select
             aria-label="Compliance trend reporting range"
-            className="h-7 min-h-0 min-w-32 rounded-md border border-border bg-canvas px-2 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring"
+            className="h-7 min-h-0 min-w-32 rounded-md border border-border bg-canvas px-2 py-0 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring"
             value={rangeDays}
             onChange={(event) => onRangeChange(Number(event.target.value))}
           >

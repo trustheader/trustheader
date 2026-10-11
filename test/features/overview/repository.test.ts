@@ -1,3 +1,8 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL } from "node:url";
+
 import { describe, expect, it, vi } from "vitest";
 import type { TenantDatabase } from "../../../src/data/tenant";
 import { createD1OverviewRepository } from "../../../src/features/overview";
@@ -121,5 +126,97 @@ describe("overview repository", () => {
     });
 
     await expect(repository.load("tenant-a")).rejects.toThrow("overview rollup row limit exceeded");
+  });
+  it("classifies rollups by inclusion origin against the applied schema", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      const migrations = fileURLToPath(new URL("../../../migrations", import.meta.url));
+      for (const name of readdirSync(migrations)
+        .filter((file) => file.endsWith(".sql"))
+        .sort()) {
+        sqlite.exec(readFileSync(join(migrations, name), "utf8"));
+      }
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-a', 'Tenant A', '2026-08-01T00:00:00.000Z')
+        ON CONFLICT (tenant_id) DO NOTHING;
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('tenant-a', 'example.com', '2026-08-01T00:00:00.000Z', 'central', 'token', 1);
+      `);
+      const period = Math.floor(Date.parse("2026-08-18T00:00:00.000Z") / 1_000);
+      const insertReport = sqlite.prepare(
+        `INSERT INTO report
+           (tenant_id, report_type, reporter_email, external_report_id, policy_domain,
+            period_start, period_end, r2_key, schema_generation, received_at, record_count,
+            authenticity_provenance_source, authenticity_provenance_observed_at,
+            authenticity_confidence_score, authenticity_flagged,
+            authenticity_excluded_by_default, authenticity_effective_disposition)
+         SELECT 'tenant-a', 'dmarc-aggregate', 'noreply@reporter.example', ?1, 'example.com',
+                ?2, ?3, ?4, 1, '2026-08-18T12:00:00.000Z', 1,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 'operator-upload' END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE '2026-08-18T12:00:00.000Z' END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 1 END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 0 END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 0 END,
+                ?5`,
+      );
+      const insertRow = sqlite.prepare(
+        `INSERT INTO dmarc_row
+           (tenant_id, report_id, source_ip, count, disposition, dkim_evaluated,
+            spf_evaluated, header_from)
+         VALUES ('tenant-a', ?, '192.0.2.1', ?, 'none', 'pass', 'pass', 'example.com')`,
+      );
+      for (const [externalId, disposition, count] of [
+        ["authentic", "include", 5],
+        ["unassessed", null, 7],
+      ] as const) {
+        const report = insertReport.run(
+          externalId,
+          period,
+          period + 86_400,
+          `raw/${externalId}`,
+          disposition,
+        );
+        insertRow.run(Number(report.lastInsertRowid), count);
+      }
+      const database: TenantDatabase = {
+        prepare(sql) {
+          let values: unknown[] = [];
+          return {
+            bind(...bound) {
+              values = bound;
+              return this;
+            },
+            first: () => Promise.resolve(sqlite.prepare(sql).get(...(values as never[])) ?? null),
+            run: () => Promise.resolve(),
+            all: () =>
+              Promise.resolve({ results: sqlite.prepare(sql).all(...(values as never[])) }),
+          };
+        },
+      };
+      const repository = createD1OverviewRepository({
+        database,
+        domains: { list: vi.fn(() => Promise.resolve([])) } as never,
+        snapshots: {} as never,
+        alerts: { listHistory: vi.fn(() => Promise.resolve([])) } as never,
+        reportingDomain: "reports.example.invalid",
+        now: () => new Date("2026-08-19T12:00:00.000Z"),
+      });
+
+      const result = await repository.load("tenant-a");
+
+      expect(
+        result.rollups.map(({ messageCount, inclusionOrigin }) => ({
+          messageCount,
+          inclusionOrigin,
+        })),
+      ).toEqual([
+        { messageCount: 5, inclusionOrigin: "authentically-included" },
+        { messageCount: 7, inclusionOrigin: "unassessed" },
+      ]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

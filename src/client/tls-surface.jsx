@@ -96,7 +96,7 @@ export function TlsSurfacePage({ search = "", onDomainScope = undefined }) {
         <label className="grid w-fit gap-1 text-xs text-ink-muted md:absolute md:top-0 md:right-0">
           Reporting range
           <select
-            className="h-7 min-h-0 min-w-32 rounded-md border border-border bg-canvas px-2 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring"
+            className="h-7 min-h-0 min-w-32 rounded-md border border-border bg-canvas px-2 py-0 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring"
             value={rangeDays}
             onChange={(event) => setRangeDays(Number(event.target.value))}
           >

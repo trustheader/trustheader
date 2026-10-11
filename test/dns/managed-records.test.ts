@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
@@ -76,6 +76,45 @@ describe("managed DNS record restoration", () => {
         state: "reserved",
         attempts: 1,
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("does not report an unchanged TXT set whose answer order rotated as drift", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      for (const name of readdirSync(join(repositoryRoot, "migrations"))
+        .filter((file) => file.endsWith(".sql"))
+        .sort()) {
+        sqlite.exec(readFileSync(join(repositoryRoot, "migrations", name), "utf8"));
+      }
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-a', 'Tenant A', '2026-08-24T00:00:00.000Z')
+        ON CONFLICT (tenant_id) DO NOTHING;
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('tenant-a', 'example.invalid', '2026-08-01T00:00:00.000Z', 'central', 'token', 1);
+        INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at, trigger) VALUES
+          ('tenant-a', 'snap-1', 'example.invalid', '2026-08-23T00:00:00.000Z', 'scheduled'),
+          ('tenant-a', 'snap-2', 'example.invalid', '2026-08-24T00:00:00.000Z', 'scheduled');
+        INSERT INTO domain_dns_snapshot_record
+          (tenant_id, snapshot_id, record_kind, lookup_name, record_type, selector_key,
+           answer_index, state, value)
+        VALUES
+          ('tenant-a', 'snap-1', 'spf', 'example.invalid', 'TXT', '', 0, 'present', 'verification=a'),
+          ('tenant-a', 'snap-1', 'spf', 'example.invalid', 'TXT', '', 1, 'present', 'v=spf1 -all'),
+          ('tenant-a', 'snap-2', 'spf', 'example.invalid', 'TXT', '', 0, 'present', 'v=spf1 -all'),
+          ('tenant-a', 'snap-2', 'spf', 'example.invalid', 'TXT', '', 1, 'present', 'verification=a');
+      `);
+      const repository = createD1ManagedRecordRepository(
+        sqliteTenantDatabase(sqlite) as unknown as D1Database,
+      );
+
+      const loaded = await repository.loadComparison("tenant-a", "example.invalid");
+
+      expect(loaded?.records).toEqual([]);
     } finally {
       sqlite.close();
     }

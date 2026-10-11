@@ -61,15 +61,15 @@ export function createD1OverviewRepository(options: {
            row.source_ip,
            row.dkim_evaluated,
            row.spf_evaluated,
-           CASE (
-             SELECT override.decision
-             FROM report_authenticity_override AS override
-             WHERE override.tenant_id = report.tenant_id
-               AND override.report_id = report.id
-             ORDER BY override.commit_order DESC
-             LIMIT 1
-           )
-             WHEN 'include' THEN 'operator-included'
+           CASE
+             WHEN (
+               SELECT override.decision
+               FROM report_authenticity_override AS override
+               WHERE override.tenant_id = report.tenant_id
+                 AND override.report_id = report.id
+               ORDER BY override.commit_order DESC
+               LIMIT 1
+             ) = 'include' THEN 'operator-included'
              WHEN report.authenticity_effective_disposition = 'include' THEN 'authentically-included'
              ELSE 'unassessed'
            END AS inclusion_origin

@@ -440,5 +440,11 @@ async function readBody(request) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  createProbeServer().listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
+  const server = createProbeServer().listen(Number(process.env.PORT ?? 8080), "0.0.0.0");
+  // Node running as PID 1 ignores SIGTERM unless it installs a handler, and the
+  // container runtime stops an idle instance only by sending SIGTERM.
+  process.once("SIGTERM", () => {
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5_000).unref();
+  });
 }

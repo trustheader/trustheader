@@ -59,6 +59,23 @@ describe("assessment view projections", () => {
       { runId: 1, repeatCount: 1, scoreChange: null },
     ]);
   });
+
+  it("compares against the last scored run when a failed run sits between them", () => {
+    const failed = {
+      ...summary(2, 0),
+      score: null,
+      grade: null,
+      outcome: "failed" as const,
+      errorCode: "handler-threw",
+    };
+    const history = projectAssessmentHistory([summary(3, 90), failed, summary(1, 75)]);
+
+    expect(history.map(({ runId, scoreChange }) => ({ runId, scoreChange }))).toEqual([
+      { runId: 3, scoreChange: 15 },
+      { runId: 2, scoreChange: null },
+      { runId: 1, scoreChange: null },
+    ]);
+  });
 });
 
 describe("selector health projection", () => {

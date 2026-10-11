@@ -155,7 +155,7 @@ export function InboundCaptureWindowState({
           >
             <span>Capture duration</span>
             <select
-              className="h-7 min-h-0 w-full border border-border bg-surface px-2 font-mono text-xs text-ink"
+              className="h-7 min-h-0 w-full border border-border bg-surface px-2 py-0 font-mono text-xs text-ink"
               id="inbound-capture-duration"
               onChange={onDurationChange}
               value={durationSeconds}

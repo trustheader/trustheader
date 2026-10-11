@@ -202,7 +202,7 @@ function EnableForm({ providerPath, onChange, onSubmit, busy, error, additional 
         <label className="grid gap-1 text-sm font-medium text-ink" htmlFor="inbound-provider-path">
           <span>Provider</span>
           <select
-            className="h-7 min-h-0 w-full border border-border bg-surface px-2 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            className="h-7 min-h-0 w-full border border-border bg-surface px-2 py-0 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             id="inbound-provider-path"
             onChange={(event) => onChange(event.target.value)}
             value={providerPath}
