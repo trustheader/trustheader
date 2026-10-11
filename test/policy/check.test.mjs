@@ -855,15 +855,29 @@ describe("Workers policy check", () => {
     it("does not merge comments or quoted keywords into an authorized addition", () => {
       const definition =
         "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8)";
-      for (const altered of [
-        definition.replace("INTEGER", "INT/**/EGER"),
-        definition.replace("DEFAULT", '"DEFAULT"'),
-        `${definition} CHECK (replay_attempts < 8)`,
-        `${definition} COLLATE NOCASE`,
-        `${definition}, payload TEXT`,
-      ]) {
-        expectCliFinding(`ALTER TABLE pre_resolution_ingest_archive ADD COLUMN ${altered};`, 1);
-      }
+      const variants = [
+        ["split-type", definition.replace("INTEGER", "INT/**/EGER")],
+        ["quoted-default", definition.replace("DEFAULT", '"DEFAULT"')],
+        ["extra-check", `${definition} CHECK (replay_attempts < 8)`],
+        ["extra-collation", `${definition} COLLATE NOCASE`],
+        ["extra-column", `${definition}, payload TEXT`],
+      ];
+      const root = createFixture();
+      const expectedFindings = variants.map(([name, altered], index) => {
+        const filename = `migrations/000${index + 2}_${name}.sql`;
+        writeFileSync(
+          path.join(root, filename),
+          `ALTER TABLE pre_resolution_ingest_archive ADD COLUMN ${altered};`,
+        );
+        return `- Domain contract §2.2.1: ${filename} ${lifecycleFinding}.`;
+      });
+      const failures = failureLines(runPolicy(root), root);
+      expect(failures.filter((line) => line.includes(lifecycleFinding)).sort()).toEqual(
+        expectedFindings.sort(),
+      );
+      expect(failures.filter((line) => !line.includes(lifecycleFinding))).toEqual(
+        unrelatedFailures,
+      );
     });
 
     it("keeps the authorized statement separate from a malicious second statement", () => {
