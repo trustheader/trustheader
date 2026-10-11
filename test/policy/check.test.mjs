@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import {
   PROGRAMMATIC_ONLY_ROUTES,
@@ -648,6 +649,254 @@ describe("Workers policy check", () => {
       ),
     ).toContain("Domain contract §2.2.1");
   });
+
+  it("permits the closed lifetime replay budget addition", () => {
+    const migration = readFileSync(
+      path.join(repositoryRoot, "migrations/0090_pre_resolution_replay_attempts.sql"),
+      "utf8",
+    );
+    expect(runPolicy(createFixture({ migration }))).not.toContain("Domain contract §2.2.1");
+  });
+
+  it.each([
+    "payload TEXT",
+    "tenant_id TEXT NOT NULL",
+    "replay_attempts TEXT NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8)",
+    "replay_attempts INTEGER DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8)",
+    "replay_attempts INTEGER NOT NULL DEFAULT 1 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8)",
+    "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (replay_attempts BETWEEN 0 AND 8)",
+    "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'INTEGER' AND replay_attempts BETWEEN 0 AND 8)",
+    "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN -1 AND 8)",
+    "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 9)",
+    "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8), payload TEXT",
+    "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8); ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT",
+  ])("rejects unauthorized lifecycle additions: %s", (definition) => {
+    expect(
+      runPolicy(
+        createFixture({
+          migration: `ALTER TABLE pre_resolution_ingest_archive ADD COLUMN ${definition};`,
+        }),
+      ),
+    ).toContain("alters the exact global pre-resolution lifecycle shape");
+  });
+
+  describe("SQLite-valid lifecycle ALTER lexical controls at the policy CLI", () => {
+    const lifecycleFinding = "alters the exact global pre-resolution lifecycle shape";
+    const baselineSchema = `CREATE TABLE pre_resolution_ingest_archive (
+      r2_key TEXT PRIMARY KEY,
+      received_at TEXT NOT NULL,
+      resolution_outcome TEXT NOT NULL CHECK (
+        resolution_outcome IN ('unknown', 'inactive', 'removed', 'ambiguous')
+      ),
+      first_observed_at TEXT NOT NULL,
+      raw_deleted_at TEXT
+    );`;
+    let unrelatedFailures;
+    const failureLines = (output, root) =>
+      output
+        .replaceAll(root, "<fixture>")
+        .split("\n")
+        .filter((line) => line.startsWith("- "));
+
+    beforeAll(() => {
+      const root = createFixture();
+      unrelatedFailures = failureLines(runPolicy(root), root);
+      expect(unrelatedFailures.join("\n")).not.toContain(lifecycleFinding);
+    });
+
+    function exercise(migration) {
+      // Execute only these authored test cases, never migrations in the policy implementation.
+      const sqlite = new DatabaseSync(":memory:");
+      try {
+        sqlite.exec(baselineSchema);
+        sqlite.exec(migration);
+        return sqlite;
+      } catch (error) {
+        sqlite.close();
+        throw error;
+      }
+    }
+
+    function expectCliFinding(migration, count) {
+      const root = createFixture({ migration });
+      const failures = failureLines(runPolicy(root), root);
+      expect(failures.filter((line) => line.includes(lifecycleFinding))).toHaveLength(count);
+      // Fixture policy failures are not evidence of detecting this ALTER.
+      expect(failures.filter((line) => !line.includes(lifecycleFinding))).toEqual(
+        unrelatedFailures,
+      );
+    }
+
+    const targets = [
+      "pre_resolution_ingest_archive",
+      "'pre_resolution_ingest_archive'",
+      '"pre_resolution_ingest_archive"',
+      "`pre_resolution_ingest_archive`",
+      "[pre_resolution_ingest_archive]",
+      "main.pre_resolution_ingest_archive",
+      "'main'.'pre_resolution_ingest_archive'",
+      '"main"."pre_resolution_ingest_archive"',
+      "`main`.`pre_resolution_ingest_archive`",
+      "[main].[pre_resolution_ingest_archive]",
+      "[main]/* schema separator */. -- target follows\n'pre_resolution_ingest_archive'",
+    ];
+
+    it.each(targets)("detects SQLite-valid unauthorized ADD target %s", (target) => {
+      const migration = `ALTER TABLE ${target} ADD COLUMN payload TEXT;`;
+      const sqlite = exercise(migration);
+      try {
+        expect(sqlite.prepare("PRAGMA table_info(pre_resolution_ingest_archive)").all()).toEqual(
+          expect.arrayContaining([expect.objectContaining({ name: "payload" })]),
+        );
+      } finally {
+        sqlite.close();
+      }
+      expectCliFinding(migration, 1);
+    });
+
+    it.each([
+      "ALTER/* keyword separator */TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;",
+      "ALTER-- keyword separator\nTABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;",
+      "ALTER TABLE/* target separator */pre_resolution_ingest_archive ADD COLUMN payload TEXT;",
+      "ALTER TABLE pre_resolution_ingest_archive/* action separator */ADD COLUMN payload TEXT;",
+      "ALTER TABLE pre_resolution_ingest_archive-- action separator\nADD COLUMN payload TEXT;",
+      "SELECT 'a; ALTER TABLE fake;'; /* ; */ ALTER/**/TABLE 'main'.'pre_resolution_ingest_archive' ADD/**/COLUMN payload TEXT;",
+      "ALTER TABLE 'pre_resolution_ingest_archive' ADD COLUMN payload TEXT",
+    ])("detects SQLite-valid comment/boundary variant %s", (migration) => {
+      const sqlite = exercise(migration);
+      try {
+        expect(sqlite.prepare("PRAGMA table_info(pre_resolution_ingest_archive)").all()).toEqual(
+          expect.arrayContaining([expect.objectContaining({ name: "payload" })]),
+        );
+      } finally {
+        sqlite.close();
+      }
+      expectCliFinding(migration, 1);
+    });
+
+    it.each([
+      "ALTER/**/TABLE 'main'.'pre_resolution_ingest_archive' DROP/**/COLUMN raw_deleted_at;",
+      "ALTER TABLE [pre_resolution_ingest_archive] RENAME/**/COLUMN raw_deleted_at TO changed;",
+      "ALTER TABLE `pre_resolution_ingest_archive`/**/RENAME TO other_archive;",
+    ])("detects SQLite-valid destructive ALTER %s", (migration) => {
+      const sqlite = exercise(migration);
+      try {
+        const columns = sqlite.prepare("PRAGMA table_info(pre_resolution_ingest_archive)").all();
+        expect(columns.some(({ name }) => name === "raw_deleted_at")).toBe(false);
+      } finally {
+        sqlite.close();
+      }
+      expectCliFinding(migration, 1);
+    });
+
+    it.each([
+      "-- ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;\nSELECT 1;",
+      "/* ALTER TABLE pre_resolution_ingest_archive DROP COLUMN raw_deleted_at; */ SELECT 1;",
+      "SELECT 'ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;';",
+      "SELECT 'escaped '' quote; ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;';",
+      'SELECT 1 AS "escaped "" quote; ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;";',
+      "SELECT 1 AS `escaped `` quote; ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;`;",
+      "SELECT 1 AS [; ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;];",
+      "CREATE TABLE unrelated (value TEXT); ALTER TABLE unrelated ADD COLUMN note TEXT DEFAULT 'ALTER TABLE pre_resolution_ingest_archive ADD COLUMN payload TEXT;';",
+    ])("does not mistake SQLite-valid comments/literals for ALTER %s", (migration) => {
+      const sqlite = exercise(migration);
+      sqlite.close();
+      // The unrelated CREATE intentionally has its own tenant-scoping rejection.
+      if (migration.startsWith("CREATE TABLE unrelated")) {
+        expect(runPolicy(createFixture({ migration }))).not.toContain(lifecycleFinding);
+      } else {
+        expectCliFinding(migration, 0);
+      }
+    });
+
+    it.each([
+      "pre_resolution_ingest_archive_suffix",
+      "pre_resolution_ingest_archive$other",
+      "'main.pre_resolution_ingest_archive'",
+      '"pre_resolution_ingest_archive""suffix"',
+      "'pre_resolution_ingest_archive''suffix'",
+      "`pre_resolution_ingest_archive``suffix`",
+    ])("does not confuse a different SQLite table name with the lifecycle %s", (target) => {
+      const sqlite = new DatabaseSync(":memory:");
+      const migration = `ALTER TABLE ${target} ADD COLUMN payload TEXT;`;
+      try {
+        sqlite.exec(`CREATE TABLE ${target} (id INTEGER);`);
+        sqlite.exec(migration);
+      } finally {
+        sqlite.close();
+      }
+      expectCliFinding(migration, 0);
+    });
+
+    it("permits only the closed addition with comments as token separators", () => {
+      const migration = `ALTER/**/TABLE pre_resolution_ingest_archive
+        ADD-- optional COLUMN\nCOLUMN replay_attempts INTEGER NOT NULL DEFAULT 0 /* ; */
+        CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8);`;
+      const sqlite = exercise(migration);
+      try {
+        sqlite.exec(`INSERT INTO pre_resolution_ingest_archive
+          (r2_key, received_at, resolution_outcome, first_observed_at)
+          VALUES ('fixture', 'now', 'unknown', 'now');`);
+        expect(
+          sqlite.prepare("SELECT replay_attempts FROM pre_resolution_ingest_archive").get(),
+        ).toMatchObject({ replay_attempts: 0 });
+        for (const value of ["-1", "9", "0.5", "NULL", "'text'"]) {
+          expect(() =>
+            sqlite.exec(`UPDATE pre_resolution_ingest_archive SET replay_attempts = ${value}`),
+          ).toThrow();
+        }
+        sqlite.exec("UPDATE pre_resolution_ingest_archive SET replay_attempts = 8");
+      } finally {
+        sqlite.close();
+      }
+      expectCliFinding(migration, 0);
+    });
+
+    it("does not merge comments or quoted keywords into an authorized addition", () => {
+      const definition =
+        "replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8)";
+      for (const altered of [
+        definition.replace("INTEGER", "INT/**/EGER"),
+        definition.replace("DEFAULT", '"DEFAULT"'),
+        `${definition} CHECK (replay_attempts < 8)`,
+        `${definition} COLLATE NOCASE`,
+        `${definition}, payload TEXT`,
+      ]) {
+        expectCliFinding(`ALTER TABLE pre_resolution_ingest_archive ADD COLUMN ${altered};`, 1);
+      }
+    });
+
+    it("keeps the authorized statement separate from a malicious second statement", () => {
+      const authorized = readFileSync(
+        path.join(repositoryRoot, "migrations/0090_pre_resolution_replay_attempts.sql"),
+        "utf8",
+      );
+      const migration = `${authorized} /* ; */ ALTER/**/TABLE 'pre_resolution_ingest_archive' ADD COLUMN payload TEXT;`;
+      const sqlite = exercise(migration);
+      sqlite.close();
+      expectCliFinding(migration, 1);
+    });
+  });
+
+  it.each(["main.pre_resolution_ingest_archive", '"main"."pre_resolution_ingest_archive"'])(
+    "rejects schema-qualified lifecycle additions: %s",
+    (table) => {
+      expect(
+        runPolicy(createFixture({ migration: `ALTER TABLE ${table} ADD COLUMN payload TEXT;` })),
+      ).toContain("alters the exact global pre-resolution lifecycle shape");
+    },
+  );
+
+  it.each(["DROP COLUMN raw_deleted_at", "RENAME TO other_archive"])(
+    "rejects other lifecycle ALTER actions: %s",
+    (action) => {
+      expect(
+        runPolicy(
+          createFixture({ migration: `ALTER TABLE pre_resolution_ingest_archive ${action};` }),
+        ),
+      ).toContain("alters the exact global pre-resolution lifecycle shape");
+    },
+  );
 
   it("rejects later columns added to the exact global lifecycle exception", () => {
     expect(

@@ -13,8 +13,8 @@ import { validateCapabilityStatus } from "./capability-status.mjs";
 import { validateConfigurationDocumentation } from "./config-docs.mjs";
 import { validateDatasetLicences } from "./dataset-licences.mjs";
 import { validateDocsNavigation } from "./docs-nav.mjs";
-import { validateProtectedConfigLogging } from "./protected-config-logging.mjs";
 import { validateProductionDeployInvocations } from "./production-deploy.mjs";
+import { validateProtectedConfigLogging } from "./protected-config-logging.mjs";
 import { scanRepository as scanPublicIdentifiers } from "./public-identifiers.mjs";
 import { validateUnusedDeclarations } from "./unused-declarations.mjs";
 
@@ -449,13 +449,118 @@ function checkTenantScoping(relativePath, source, failures) {
     }
   }
 
-  const alteredException =
-    /ALTER\s+TABLE\s+pre_resolution_ingest_archive\s+ADD\s+(?:COLUMN\s+)?\w+/iu;
-  if (alteredException.test(source)) {
+  // Historical CREATE remains the five-column shape; only this closed addition is authorized.
+  const [replayBudgetAddition] = sqlStatements(
+    "ALTER TABLE pre_resolution_ingest_archive ADD replay_attempts INTEGER NOT NULL DEFAULT 0 CHECK (typeof(replay_attempts) = 'integer' AND replay_attempts BETWEEN 0 AND 8);",
+  );
+  for (const statement of sqlStatements(source)) {
+    // Keywords must be bare. SQLite accepts all four quote forms as a table name,
+    // including single-quoted strings in this identifier position.
+    if (!sqlWord(statement[0], "alter") || !sqlWord(statement[1], "table")) continue;
+    let target = statement[2];
+    if (sqlName(target) && statement[3]?.value === ".") target = statement[4];
+    if (sqlName(target)?.toLowerCase() !== "pre_resolution_ingest_archive") continue;
+
+    const addition = statement.filter((token, index) => !(index === 4 && sqlWord(token, "column")));
+    // Compare token kinds as well as values: quoted keywords, split words, extra
+    // constraints, numeric spellings and case-sensitive string values cannot pass.
+    if (
+      addition.length === replayBudgetAddition.length &&
+      addition.every((token, index) => {
+        const expected = replayBudgetAddition[index];
+        return (
+          token.kind === expected.kind &&
+          (token.kind === "word"
+            ? token.value.toLowerCase() === expected.value.toLowerCase()
+            : token.value === expected.value)
+        );
+      })
+    )
+      continue;
     failures.push(
       `Domain contract §2.2.1: ${relativePath} alters the exact global pre-resolution lifecycle shape.`,
     );
   }
+}
+
+function sqlWord(token, value) {
+  return token?.kind === "word" && token.value.toLowerCase() === value;
+}
+
+function sqlName(token) {
+  return token && ["word", "identifier", "string"].includes(token.kind) ? token.value : null;
+}
+
+/**
+ * Lex only; never execute repository SQL. Comments separate tokens, and only
+ * unquoted semicolons end statements. SQLite quote escaping is doubling the
+ * delimiter, except bracket identifiers, which end at the first closing bracket.
+ */
+function* sqlStatements(source) {
+  let statement = [];
+  let index = 0;
+  const wordStart = (character) => /[A-Za-z_\u0080-\uFFFF]/u.test(character ?? "");
+  const wordPart = (character) => /[A-Za-z_0-9$\u0080-\uFFFF]/u.test(character ?? "");
+  while (index < source.length) {
+    const character = source[index];
+    if (/\s/u.test(character)) {
+      index += 1;
+      continue;
+    }
+    if (source.startsWith("--", index)) {
+      const end = source.indexOf("\n", index + 2);
+      index = end === -1 ? source.length : end + 1;
+      continue;
+    }
+    if (source.startsWith("/*", index)) {
+      const end = source.indexOf("*/", index + 2);
+      index = end === -1 ? source.length : end + 2;
+      continue;
+    }
+    if (["'", '"', "`", "["].includes(character)) {
+      const closing = character === "[" ? "]" : character;
+      let value = "";
+      let closed = false;
+      index += 1;
+      while (index < source.length) {
+        const current = source[index++];
+        if (current === closing) {
+          if (character !== "[" && source[index] === closing) {
+            value += closing;
+            index += 1;
+          } else {
+            closed = true;
+            break;
+          }
+        } else {
+          value += current;
+        }
+      }
+      statement.push({
+        kind: closed ? (character === "'" ? "string" : "identifier") : "invalid",
+        value,
+      });
+      continue;
+    }
+    if (wordStart(character) || /[0-9]/u.test(character)) {
+      const start = index++;
+      const kind = wordStart(character) ? "word" : "number";
+      while (
+        index < source.length &&
+        (kind === "word" ? wordPart(source[index]) : /[0-9]/u.test(source[index]))
+      )
+        index += 1;
+      statement.push({ kind, value: source.slice(start, index) });
+      continue;
+    }
+    statement.push({ kind: "symbol", value: character });
+    index += 1;
+    if (character === ";") {
+      yield statement;
+      statement = [];
+    }
+  }
+  if (statement.length > 0) yield statement;
 }
 
 function splitTopLevelSqlList(source) {

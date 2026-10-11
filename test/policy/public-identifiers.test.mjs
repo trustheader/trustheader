@@ -117,6 +117,64 @@ describe("public identifier policy", () => {
     expect(JSON.stringify(findings)).not.toContain("escaped@sweep-synthetic-customer.invalid");
   });
 
+  it.each(["example.com", "example.net", "example.org"])(
+    "exempts documentation apex and descendants of %s",
+    (apex) => {
+      for (const hostname of [apex, `mail.${apex}`, `deep.mail.${apex}`.toUpperCase()]) {
+        expect(
+          scanDecodedContent(Buffer.from(`hostname = ${hostname}.\nmailto:reports@${hostname}`)),
+        ).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    ["notexample.com"],
+    ["notexample.net"],
+    ["notexample.org"],
+    ["example.com.policy-sweep.invalid", true],
+    ["example.net.policy-sweep.invalid", true],
+    ["example.org.policy-sweep.invalid", true],
+    ["mail.example.edu"],
+    ["mail.policy-sweep.com"],
+  ])("still reports non-reserved controls: %s", (hostname, includeFictional = false) => {
+    expect(
+      scanDecodedContent(Buffer.from(`hostname = ${hostname}`), { includeFictional }),
+    ).toContainEqual({
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", hostname),
+    });
+  });
+
+  it("exempts reserved descendants in current files and historical CLI scans", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "dmarc-reporties-reserved-identifiers-"));
+    temporaryRoots.push(root);
+    git(root, ["init", "--initial-branch=main"]);
+    git(root, ["config", "user.email", "policy@example.invalid"]);
+    git(root, ["config", "user.name", "Policy test"]);
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({
+        hostname: "historical.mail.example.org",
+        report: "reports@mail.example.net",
+      }),
+    );
+    commitAll(root, "reserved hostname mail.example.com");
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({ hostname: "current.mail.example.com" }),
+    );
+    commitAll(root, "current reserved documentation");
+    writeFileSync(path.join(root, "baseline.json"), JSON.stringify(emptyBaseline()));
+    expect(
+      execFileSync(
+        process.execPath,
+        [identifierCheck, "--root", root, "--baseline", "baseline.json"],
+        { encoding: "utf8", timeout: 30_000 },
+      ),
+    ).toContain("Public identifier check passed");
+  });
+
   it("ignores non-deliverable mailboxes that can never be a report address", () => {
     const findings = scanDecodedContent(
       Buffer.from(
