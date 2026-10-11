@@ -394,7 +394,11 @@ export async function runScheduledPortfolioMonitoring(
   const activeDomainsByTenant = new Map<string, readonly string[]>();
   const attemptedRegistrationDomains = new Map<string, Set<string>>();
   let outcomePersistenceFailure: unknown = null;
-  const rdap = createRdapClient({ cache: createRdapKvCache(env.CACHE) });
+  const rdapOptions = {
+    cache: createRdapKvCache(env.CACHE),
+    loadPublicSuffixIndex: () => loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
+  };
+  const rdap = createRdapClient(rdapOptions);
   const dependencyMonitor = createDependencyMonitor({
     resolver: createCachedResolver({
       resolver: createResolver({
@@ -1140,9 +1144,11 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       });
       const triage = createD1TriageDatabase(env.DB);
       const receiptEvents = createD1ReceiptEventDatabase(env.DB);
-      const inboundRdap = createRdapClient({
+      const inboundRdapOptions = {
         cache: createRdapKvCache(env.CACHE),
-      });
+        loadPublicSuffixIndex: () => loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
+      };
+      const inboundRdap = createRdapClient(inboundRdapOptions);
       if (batch.queue.endsWith("-dlq")) {
         const reportDeadLetters: Message[] = [];
         for (const message of batch.messages) {
