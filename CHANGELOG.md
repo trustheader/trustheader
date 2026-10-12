@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.36.0](https://github.com/m7kni/dmarc-reporties/compare/v0.35.2...v0.36.0) (2026-10-12)
+
+
+### Features
+
+* publish reviewed incident annotation and action candidate ([e23efe9](https://github.com/m7kni/dmarc-reporties/commit/e23efe9d91fbbc66ff106add1aa7ae60b65ad283))
+
+
+### Bug Fixes
+
+* **alerts:** warn when enabled rules have no delivery channel ([4f11fe7](https://github.com/m7kni/dmarc-reporties/commit/4f11fe7fb108724a94adbfd539ea5a8ecc9c9a0c))
+* bound selector history insert maintenance ([21e62a9](https://github.com/m7kni/dmarc-reporties/commit/21e62a96e3a35964714500cc7225dc27f5c4a984))
+* constrain long assessment titles without clipping page overflow ([a1d4639](https://github.com/m7kni/dmarc-reporties/commit/a1d46391e053d1ce94f45d09e2a96898b81f33e4))
+* count direct retention mutations across cascades ([43f9fa4](https://github.com/m7kni/dmarc-reporties/commit/43f9fa46057242c9ebe4b2b5eaf83777196b4628))
+* derive reporter coverage health from live receipts ([3033d86](https://github.com/m7kni/dmarc-reporties/commit/3033d86ea2203d9432e4937ff53b014ee2d92faa))
+* hide speculative DKIM selector misses ([79db503](https://github.com/m7kni/dmarc-reporties/commit/79db503578005a75a85a10c3d36211456a78e4c3))
+* **incidents:** expose explicit shipping action routes ([1f3acae](https://github.com/m7kni/dmarc-reporties/commit/1f3acaec18f03fcdd5768d1b82e000641a44b0bc))
+* **ingest:** track slow inbound counters off the critical path ([a330b08](https://github.com/m7kni/dmarc-reporties/commit/a330b082b263306a715e96f95f23b0a5b38a2213))
+* integrate enrollment API test response types and schema ([44d3875](https://github.com/m7kni/dmarc-reporties/commit/44d3875c7fd6bd45b8e19939d763e3170de3cf16))
+* keep inbound counters fail-open in background ([5aefded](https://github.com/m7kni/dmarc-reporties/commit/5aefdede12ede6fd495897ef4dbcfed3a10dc8da))
+* keep known-zero diagnostics counters neutral ([2fb75ef](https://github.com/m7kni/dmarc-reporties/commit/2fb75ef553dd53aeb8484d33c08155b67894f3cc))
+* make rollout guidance reflect policy and sender evidence ([8d3b3fb](https://github.com/m7kni/dmarc-reporties/commit/8d3b3fb378140d1b5853bdf012cf1495c3b919ea))
+* **policy:** align public identifier scan with checked-out history ([7dfe1c7](https://github.com/m7kni/dmarc-reporties/commit/7dfe1c7a1e41996c83aa8f545e63c6c356a085e8))
+* **policy:** match local identifier scans to hosted main scope ([27a1bb8](https://github.com/m7kni/dmarc-reporties/commit/27a1bb88588e7ad79e707929fd5f0f7acf0e599b))
+* **policy:** recognize closed lifecycle ALTER and documentation namespaces ([7a24bec](https://github.com/m7kni/dmarc-reporties/commit/7a24beca98050d755959dafd9b97f8b7dc28d49c))
+* prepare registrable-domain RDAP and response classification ([9c1fce9](https://github.com/m7kni/dmarc-reporties/commit/9c1fce903725df80c406e17b161a289a0b49ad6e))
+* preserve search navigation and match source organization and PTR ([1a7a3f0](https://github.com/m7kni/dmarc-reporties/commit/1a7a3f06c52cce636e5b10ed63349f8aeb1e794c))
+* **verify:** read the RDAP verifier's Grafana origin and token file from the environment ([d029407](https://github.com/m7kni/dmarc-reporties/commit/d0294074f50277b740fcc5703288fc99ea8c34c2))
+
+
+### Refactoring
+
+* prepare lazy PSL loading at RDAP call sites ([015809d](https://github.com/m7kni/dmarc-reporties/commit/015809de4df97847d1ab9aac7c24926c8b00544f))
+
+
+### Documentation
+
+* **loop:** trim three LOOP.md lines the ruleset and confirm rule already cover ([0d5c9e1](https://github.com/m7kni/dmarc-reporties/commit/0d5c9e130a57e8ebf983493b4b5f4a8c8527ec37))
+* record basic-read Graph header proof and bounded connector proposal ([568325c](https://github.com/m7kni/dmarc-reporties/commit/568325c8e07a56bb1014da7add4d6fc6410799ea))
+
+
+### Build & CI
+
+* wire post-release RDAP observation verification ([8dada1a](https://github.com/m7kni/dmarc-reporties/commit/8dada1af9d420a1c1c069c1cd096ab6f7b21582c))
+
 ## [0.35.2](https://github.com/m7kni/dmarc-reporties/compare/v0.35.1...v0.35.2) (2026-10-11)
 
 
