@@ -21,6 +21,49 @@ test("the domain console validates and safely renders first-time enforce refusal
   if (typeof domain !== "string") throw new Error("An active monitored domain is required.");
 
   const endpoint = `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`;
+  // First-time enforcement requires a receiving domain, independent of live inventory.
+  await page.route("**/api/v1/setup-journey?*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() !== "GET" || url.searchParams.get("policyDomain") !== domain)
+      return route.fallback();
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "ok",
+        data: {
+          policyDomain: domain,
+          ingestMode: "central",
+          mtaStsApplicability: "applicable",
+          observedMessageCount: null,
+          steps: [],
+        },
+      }),
+    });
+  });
+  await page.route("**/api/v1/mta-sts/preview?*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() !== "GET" || url.searchParams.get("policyDomain") !== domain)
+      return route.fallback();
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "ok",
+        data: {
+          preview: {
+            status: "preview",
+            requiresPublicationConfirmation: true,
+            domain,
+            mode: "testing",
+            mx: ["mx.example.invalid"],
+            dnsRecord: "v=STSv1; id=receivingfixture",
+            body: "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 1209600\r\n",
+          },
+        },
+      }),
+    });
+  });
   /** @type {unknown[]} */
   const attemptedMutations = [];
   await page.route("**/api/v1/domains/*/mta-sts", async (route) => {
