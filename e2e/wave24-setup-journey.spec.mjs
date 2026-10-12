@@ -8,9 +8,9 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator follows an evidence-derived setup journey for a monitored domain", async ({
   page,
 }) => {
-  // Existing domain navigation performs four product GETs: list, selected detail, MTA-STS preview,
-  // and stored initial-policy state. This journey adds exactly one GET and performs no mutation
-  // request.
+  // Existing domain navigation performs five product GETs: list, selected detail, MTA-STS preview,
+  // stored initial-policy state, and setup-journey receiving applicability. The tab is a separate
+  // stored-read consumer adding exactly one GET (six total), with no mutation request.
   /** @type {string[]} */
   const productRequests = [];
   page.on("request", (request) => {
@@ -39,13 +39,31 @@ test("an operator follows an evidence-derived setup journey for a monitored doma
   const domainLink = rows.first().locator('th[scope="row"] a');
   const domain = (await domainLink.textContent())?.trim() ?? "";
   expect(domain.length).toBeGreaterThan(0);
+  const applicabilityResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/api/v1/setup-journey" &&
+      url.searchParams.get("policyDomain") === domain
+    );
+  });
   await domainLink.click();
 
   const tabs = domainsScreen.getByRole("navigation", { name: "Domain sections", exact: true });
   await expect(tabs).toBeVisible({ timeout: 30_000 });
+  // Finish the initial applicability consumer before the tab consumer can exist.
+  const applicabilityResponse = await applicabilityResponsePromise;
+  expect(applicabilityResponse.status()).toBe(200);
+  const applicabilityBody = await applicabilityResponse.json();
+  expect(applicabilityBody.status).toBe("ok");
+  expect(applicabilityBody.data.policyDomain).toBe(domain);
   const journeyResponsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return response.request().method() === "GET" && url.pathname === "/api/v1/setup-journey";
+    return (
+      response.request().method() === "GET" &&
+      url.pathname === "/api/v1/setup-journey" &&
+      url.searchParams.get("policyDomain") === domain
+    );
   });
   await tabs.getByRole("link", { name: "Setup journey", exact: true }).click();
   const journeyResponse = await journeyResponsePromise;
@@ -91,12 +109,14 @@ test("an operator follows an evidence-derived setup journey for a monitored doma
     }),
   ).toBeVisible();
 
-  await expect.poll(() => productRequests.length).toBe(5);
+  await expect.poll(() => productRequests.length).toBe(6);
   expect(productRequests).toEqual([
     "/api/v1/domains",
     `/api/v1/domains/${encodeURIComponent(domain)}`,
     `/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`,
     `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+    // Deliberately retain both identical URLs: initial applicability, then the tab's stored read.
+    `/api/v1/setup-journey?policyDomain=${encodeURIComponent(domain)}`,
     `/api/v1/setup-journey?policyDomain=${encodeURIComponent(domain)}`,
   ]);
 });
