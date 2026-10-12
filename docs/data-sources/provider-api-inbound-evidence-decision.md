@@ -1,6 +1,6 @@
 # Provider API inbound-evidence decision
 
-Status: decision record for MSS-0307.
+Status: decision record for MSS-0307 (evaluate opt-in provider API inbound-evidence routes).
 Decision date: 2026-08-26.
 Scope: fallback evidence routes for a tenant that has authorized access. SMTP-copy ingest remains the
 preferred non-OAuth route and is not ranked here.
@@ -76,11 +76,14 @@ decide the route: scheduled polling is cheaper, restartable and auditable.
 
 ## Open empirical questions — do not infer either answer
 
-1. **Microsoft Graph basic-read headers.** In a disposable, authorized tenant, does a message delta
-   query using `Mail.ReadBasic.All` and `$select=internetMessageHeaders` return the headers required
-   for the declared metadata-only extraction? Capture only a redacted response shape, permission,
-   HTTP status and provider request identifier. Do not test against a personal or production mailbox.
-   If headers are absent, denied or body-bearing, this route remains no-go.
+1. **Microsoft Graph basic-read headers.** Does the explicitly authorized mailbox return the
+   required authentication header names using app-only `Mail.ReadBasic.All` and
+   `$select=internetMessageHeaders`? The bounded capability experiment below tests list-messages,
+   not delta synchronization. Capture only the sanitized request shape, header-name counts,
+   body/bodyPreview presence, stage and HTTP status; never provider request identifiers, message
+   identifiers or raw responses. No other mailbox is authorized by this experiment.
+   If headers are absent, denied or body-bearing, this route remains no-go. A list-messages success
+   alone does not prove delta behavior or approve a connector.
 2. **Gmail metadata-scope header behavior.** In a disposable, authorized Workspace tenant, does
    `users.messages.get` with `format=METADATA`, a named `metadataHeaders` allowlist and
    `gmail.metadata` return the required authentication-related headers without a message body? Record
@@ -90,6 +93,119 @@ decide the route: scheduled polling is cheaper, restartable and auditable.
 These are empirical because published documentation establishes selection and scope categories but
 does not answer the exact least-privilege behavior needed by this product. No tenant is available in
 this decision task, so neither question is answered here.
+
+## Bounded Graph header gate — implementation candidate, 2026-10-12
+
+MSS-0452 (read-only Microsoft Graph header capability gate) supplies
+`scripts/verify/graph-header-gate.mjs`, invoked with `node scripts/verify/graph-header-gate.mjs`
+and no arguments. **No live experiment has been run by the implementation lane. Route 3 remains
+no-go pending the separately granted operations probe; no permission or policy change is allowed.**
+The existing app, consent and mailbox access policy are immutable. There is no connector here.
+
+### Private configuration and authentication
+
+- `GRAPH_GATE_CREDS` is an absolute path to `creds.json` beneath a directory named `credentials`.
+  `certPath` and `keyPath` are relative to that credentials-tree root (not the JSON file's directory).
+  Files and symlink targets must remain within that tree. The JSON supplies `appId`, `tenantId`,
+  `certThumbprint`, `certPath`, `keyPath`; unrelated existing fields are not used or printed.
+- `GRAPH_GATE_MAILBOX` is the single authorized mailbox UPN or GUID. No default, discovery, other
+  mailbox, delegated grant, fallback secret or permission expansion exists.
+- `certThumbprint` is a 40-character SHA-1 or 64-character SHA-256 hexadecimal certificate digest,
+  case-insensitive, without separators. PEM certificate and unencrypted PEM RSA private key must
+  match; certificate validity and a minimum 2048-bit RSA key are checked. The assertion uses
+  PS256/PSS with SHA-256 certificate DER thumbprint (`x5t#S256`), a random UUID `jti`, token-endpoint
+  audience, app ID issuer/subject and a five-minute lifetime.
+- The token is obtained directly from the fixed TLS endpoint. Decoded token roles are a diagnostic
+  preflight, not identity/JWT verification: the script refuses to make a mailbox request unless the
+  only application role is `Mail.ReadBasic.All` and no delegated `scp` exists. An opaque token is
+  inconclusive/denied, never assumed least-privileged. Graph performs token validation.
+
+### Exact sanitized request shape and bounds
+
+```http
+POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id={app}&scope=https%3A%2F%2Fgraph.microsoft.com%2F.default&grant_type=client_credentials&client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer&client_assertion={signed-assertion}
+
+GET https://graph.microsoft.com/v1.0/users/{mailbox}/messages?$top=10&$orderby=receivedDateTime%20desc&$select=internetMessageHeaders
+Accept: application/json
+Authorization: Bearer {token}
+```
+
+The GET has no body, `$expand`, other selected property, or subsequent message/detail call. Sorting
+uses `receivedDateTime` without selecting/printing timestamps. There is exactly one token POST and
+at most one GET: ten recent messages, one page, no retries, no following `@odata.nextLink`, no
+redirects (including identity redirects), and a 15-second timeout per request covering body reads.
+The token response is limited to 64 KiB, the Graph response to 1 MiB while streaming; credential
+JSON is capped at 16 KiB and each certificate/key at 64 KiB. More than ten messages or 1,000 header
+entries per message fails closed. Responses are reduced in memory, never written as raw evidence.
+
+### Safe output and interpretation
+
+One JSON line on stdout, no stderr, including failures. Output is closed-shape: the sanitized request
+above, classification, safe stage, numeric HTTP status (or null), `body`/`bodyPreview` booleans
+(or null when no successful response could be inspected), sample counts and fixed header-name
+counts. Header values, addresses, subjects, message IDs, tokens, certificate fingerprints, tenant/app
+identifiers, paths, response errors/stacks and redirect locations are never printed. Unexpected
+fields are discarded. Only fixed standard header names are reported; arbitrary/custom names can
+encode identifiers and are reduced to `otherHeaderCount`. No provider request identifier is retained.
+
+- `present` (exit 0): at least one sampled message has plain `Authentication-Results` and no body
+  field appeared. The counts disclose sample size and how many messages had that header. Related
+  SPF/DKIM/ARC header names are counted separately. This proves names only, not trusted header
+  values, complete mailbox coverage, or delta compatibility.
+- `absent` (exit 1): a valid bounded sample lacks plain `Authentication-Results`, including an empty
+  mailbox/sample. ARC alone is not a substitute for the required plain header.
+- `body-bearing` (exit 1): `body` or `bodyPreview` appears anywhere in the parsed success response,
+  including null/empty fields or nested unexpected shapes. Only presence flags leave memory.
+- `denied` (exit 1): configuration/authentication failure, a non-200 response, redirect, malformed
+  response, over-budget response or network/filesystem failure. This is fail-closed/inconclusive,
+  not necessarily a provider permissions verdict. Non-200 response bodies are not parsed or echoed;
+  body flags stay null. Stage/status distinguishes token failures from mailbox failures safely.
+
+Process-edge tests use synthetic credential/filesystem/token/HTTP fixtures and verify the actual
+CLI's certificate signature, exact query, budget, classifications and privacy on both success and
+failure. They neither read live credentials nor call Graph. Root security review and the separately
+authorized operations probe remain required after landing the reviewed script.
+
+### Result-dependent decision and OWNER review placeholder
+
+**Live result: not observed.** AC1–2 await root's exact landed-SHA probe evidence. Do not infer
+least-privilege header availability from documentation or these mocks. If absent/denied/body-bearing,
+record the sanitized result here, retain route 3 no-go, and ask the owner how to proceed **without
+requesting broader scope**. AC3 remains unchecked and AC4 (production connector coverage) is outside
+this bounded implementation.
+
+If the live gate passes, return a connector design for OWNER review before any implementation,
+covering all of the following unresolved decisions (not approvals or a grant to build):
+
+1. Consent model: explicit tenant opt-in/revocation using the existing basic-read app grant, no
+   higher scope; reconfirm the authorized mailbox boundary and revocation behavior.
+2. Per-mailbox scoping: enforce the existing provider access policy and a tenant-owned mailbox
+   allowlist; never enumerate tenant mailboxes or silently expand the approved set.
+3. Delta state: validate header-only delta separately, bound initial sync and pages; bind sensitive
+   cursors/watermarks and deduplication to tenant/mailbox/folder, with explicit expiry/reset handling.
+   A successful list gate is not proof that folder delta supports identical scope/selection.
+4. Throttling: scheduled bounded polls, per-tenant/per-mailbox request and record budgets, provider
+   backoff and Retry-After, no held connection; unavailable/revoked/throttled is skipped, not pass.
+5. Channel identity: join the frozen inbound evidence seam with authenticated `provider-api`
+   provenance and explicit coverage gaps, not SMTP receipt claims. Require a reviewed identity and
+   dedupe mapping; no new queue/storage contract is introduced by this gate.
+6. Retention: pre-write discard of bodies, subjects, raw headers and address local parts, existing
+   normalized/HMAC identities only, tenant-bound retention/deletion including sensitive delta state;
+   raw mailbox responses must never enter archive/log/triage/error paths.
+
+### Official sources revalidated 2026-10-12
+
+Fetched read-only with bounded `curl` requests to official documentation, not identity or Graph
+service endpoints. Current certificate documentation specifies **PS256** and `x5t#S256`; an older
+RS256 example on the client-credentials flow page is not used as the assertion algorithm authority.
+
+- [Certificate credentials / assertion format](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials)
+- [Client credentials grant, certificate token request](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow)
+- [List messages: application Mail.ReadBasic.All, query parameters and page size](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0)
+- [Message resource: internetMessageHeaders requires explicit selection](https://learn.microsoft.com/en-us/graph/api/resources/message?view=graph-rest-1.0)
 
 ## Rejected alternatives
 
