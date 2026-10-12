@@ -59,8 +59,27 @@ test("an operator sees evidence-derived per-domain readiness with linked blocker
   const summaries = page.getByRole("group", { name: "Domain rollout summaries" });
   await expect(summaries.getByRole("heading", { level: 2 })).toHaveCount(assessments.length);
   await expect(
-    summaries
-      .locator("h2 + span")
-      .filter({ hasText: /(Ready|Not ready|Cannot evaluate|Maintain and verify)/u }),
+    summaries.locator("h2 + span").filter({
+      hasText: /(Ready|Not ready|Cannot evaluate|Maintain and verify|Start monitoring)/u,
+    }),
   ).toHaveCount(assessments.length);
+
+  const monitoringAssessments = [];
+  for (const assessment of assessments) {
+    if (assessment.nextStep?.kind === "publish-monitoring") {
+      monitoringAssessments.push(assessment);
+    }
+  }
+  await expect(summaries.locator("h2 + span").filter({ hasText: /Start monitoring/u })).toHaveCount(
+    monitoringAssessments.length,
+  );
+  for (const assessment of monitoringAssessments) {
+    const heading = summaries.getByRole("heading", {
+      level: 2,
+      name: assessment.policyDomain,
+      exact: true,
+    });
+    await expect(heading).toBeVisible();
+    await expect(heading.locator("..").locator("h2 + span")).toContainText("Start monitoring");
+  }
 });
