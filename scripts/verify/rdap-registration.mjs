@@ -5,8 +5,10 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-const ORIGIN = "https://grafana.example.invalid";
-const TOKEN_PATH = "/srv/repos/chat-personal/credentials/grafana/sa_token_m7kni";
+// The operator's Grafana origin and token file are private deployment facts, so they come from
+// the environment with no default; a missing or malformed value fails closed.
+const ORIGIN_ENV = "RDAP_VERIFY_GRAFANA_ORIGIN";
+const TOKEN_FILE_ENV = "RDAP_VERIFY_TOKEN_FILE";
 const DATASOURCE_UID = "grafanacloud-logs";
 const LIMIT = 1000;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -248,7 +250,22 @@ async function boundedJson(response) {
   }
 }
 
+function grafanaOrigin(value) {
+  if (typeof value !== "string") fail();
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    fail();
+  }
+  if (url.protocol !== "https:" || url.origin !== value) fail();
+  return url.origin;
+}
+
 async function main() {
+  const origin = grafanaOrigin(process.env[ORIGIN_ENV]);
+  const tokenPath = process.env[TOKEN_FILE_ENV];
+  if (typeof tokenPath !== "string" || !path.isAbsolute(tokenPath)) fail();
   const args = process.argv.slice(2);
   const manifestPath =
     args.length === 0
@@ -258,11 +275,11 @@ async function main() {
         : undefined;
   if (typeof manifestPath !== "string" || !path.isAbsolute(manifestPath)) fail();
   const manifest = validateManifest(JSON.parse(await boundedFile(manifestPath, 16_384)));
-  const token = (await boundedFile(TOKEN_PATH, 4096)).trim();
+  const token = (await boundedFile(tokenPath, 4096)).trim();
   if (token === "" || /\s/u.test(token)) fail();
   const url = new URL(
     `/api/datasources/proxy/uid/${DATASOURCE_UID}/loki/api/v1/query_range`,
-    ORIGIN,
+    origin,
   );
   url.searchParams.set(
     "query",

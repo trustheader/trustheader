@@ -54,7 +54,17 @@ function fixture() {
   return { manifest, event, response };
 }
 
-async function cli({ manifest, event, response }, mode = "normal", argsMode = "argument") {
+const PRIVATE_ENV = {
+  RDAP_VERIFY_GRAFANA_ORIGIN: "https://grafana.example.test",
+  RDAP_VERIFY_TOKEN_FILE: "/synthetic/private/token",
+};
+
+async function cli(
+  { manifest, event, response },
+  mode = "normal",
+  argsMode = "argument",
+  privateEnv = PRIVATE_ENV,
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "rdap-registration-cli-"));
   const manifestPath = path.join(directory, "private-manifest.json");
   const preloadPath = path.join(directory, "fake-upstream.mjs");
@@ -71,13 +81,13 @@ async function cli({ manifest, event, response }, mode = "normal", argsMode = "a
       import { syncBuiltinESMExports } from "node:module";
       const read = fs.readFile;
       const stat = fs.stat;
-      const tokenPath = "/srv/repos/chat-personal/credentials/grafana/sa_token_m7kni";
+      const tokenPath = process.env.RDAP_VERIFY_TOKEN_FILE;
       fs.readFile = async (file, ...rest) => file === tokenPath ? Buffer.from("synthetic-token") : read(file, ...rest);
       fs.stat = async (file, ...rest) => file === tokenPath ? { size: 15 } : stat(file, ...rest);
       syncBuiltinESMExports();
       globalThis.fetch = async (input, options) => {
         const url = new URL(input);
-        if (url.origin !== "https://grafana.example.invalid" || url.pathname !== "/api/datasources/proxy/uid/grafanacloud-logs/loki/api/v1/query_range" || options.method !== "GET" || options.redirect !== "error" || options.headers.authorization !== "Bearer synthetic-token" || url.searchParams.get("limit") !== "1000" || url.searchParams.get("direction") !== "forward" || url.searchParams.get("query") !== '{service_name="synthetic-processor"} |= "rdap-lookup"' || !options.signal) throw new Error("unsafe query");
+        if (url.origin !== "https://grafana.example.test" || url.pathname !== "/api/datasources/proxy/uid/grafanacloud-logs/loki/api/v1/query_range" || options.method !== "GET" || options.redirect !== "error" || options.headers.authorization !== "Bearer synthetic-token" || url.searchParams.get("limit") !== "1000" || url.searchParams.get("direction") !== "forward" || url.searchParams.get("query") !== '{service_name="synthetic-processor"} |= "rdap-lookup"' || !options.signal) throw new Error("unsafe query");
         const mode = process.env.FAKE_MODE;
         if (mode === "auth") return new Response("private-provider-body", { status: 401 });
         if (mode === "rate-limit") return new Response("private-provider-body", { status: 429 });
@@ -103,6 +113,7 @@ async function cli({ manifest, event, response }, mode = "normal", argsMode = "a
           PATH: process.env.PATH,
           FAKE_MODE: mode,
           FAKE_RESPONSE: JSON.stringify(response),
+          ...privateEnv,
           ...(argsMode === "env" ? { RDAP_REGISTRATION_MANIFEST: manifestPath } : {}),
         },
       });
@@ -159,6 +170,18 @@ describe("RDAP verifier public CLI with process-edge fake upstream", () => {
   it("accepts the explicit private manifest environment path", async () => {
     expect((await cli(fixture(), "normal", "env")).exit).toBe(0);
   });
+  it.each([
+    [{ RDAP_VERIFY_TOKEN_FILE: PRIVATE_ENV.RDAP_VERIFY_TOKEN_FILE }],
+    [{ RDAP_VERIFY_GRAFANA_ORIGIN: PRIVATE_ENV.RDAP_VERIFY_GRAFANA_ORIGIN }],
+    [{ ...PRIVATE_ENV, RDAP_VERIFY_GRAFANA_ORIGIN: "http://grafana.example.test" }],
+    [{ ...PRIVATE_ENV, RDAP_VERIFY_GRAFANA_ORIGIN: "https://grafana.example.test/api" }],
+    [{ ...PRIVATE_ENV, RDAP_VERIFY_TOKEN_FILE: "relative/token" }],
+  ])(
+    "fails closed on missing or malformed private origin and token configuration %#",
+    async (env) => {
+      failed(await cli(fixture(), "normal", "argument", env));
+    },
+  );
   it.each([
     { httpStatus: 200, responseClass: "unavailable" },
     { httpStatus: 400, responseClass: "transient" },
