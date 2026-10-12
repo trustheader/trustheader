@@ -19,6 +19,25 @@ test("the domain console promotes and reverts a captured MTA-STS revision", asyn
   if (typeof domain !== "string") throw new Error("An active monitored domain is required.");
 
   const endpoint = `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`;
+  // Applicability must match the receiving MX in the prepared policy, not live inventory.
+  await page.route("**/api/v1/setup-journey?*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() !== "GET" || url.searchParams.get("policyDomain") !== domain)
+      return route.fallback();
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify(
+        ok({
+          policyDomain: domain,
+          ingestMode: "central",
+          mtaStsApplicability: "applicable",
+          observedMessageCount: null,
+          steps: [],
+        }),
+      ),
+    });
+  });
   const testing = policyState(domain, "testing", "0123456789abcdef", 1);
   const enforce = policyState(domain, "enforce", "abcdef0123456789", 2);
   /** @type {unknown[]} */
