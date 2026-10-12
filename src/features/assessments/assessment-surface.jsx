@@ -38,12 +38,12 @@ export default function AssessmentSurface({
   const policyDomain = detail?.policyDomain ?? selectorHealth.policyDomain;
   return (
     <div
-      className="grid min-w-0 gap-6"
+      className="grid min-w-0 grid-cols-1 gap-6"
       data-feature="assessment-surface"
       data-v2-findings="assessments"
     >
       <header className="flex flex-wrap items-start gap-4">
-        <div className="min-w-0">
+        <div className="min-w-0 max-w-full">
           <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
             Domain posture
           </p>
@@ -656,8 +656,11 @@ export function AssessmentTrend({ complianceTrend, onRangeChange }) {
   return (
     <section className="min-w-0 border-y border-border bg-surface" aria-labelledby="trend-heading">
       <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-border px-6 py-3">
-        <div>
-          <h2 className="text-md font-semibold text-ink" id="trend-heading">
+        <div className="min-w-0 max-w-full">
+          <h2
+            className="text-md font-semibold text-ink [overflow-wrap:anywhere]"
+            id="trend-heading"
+          >
             Aligned authentication, {complianceTrend.policyDomain}
           </h2>
           <p className="font-mono text-xs text-ink-muted">
