@@ -15,7 +15,8 @@ private today and intended to go public.
   the interfaces are; this owns how they are implemented.
 - **Platform feasibility and capability findings** - verified platform limits, structural blockers
   and implementer traps. Read before concluding something is impossible, or re-deriving a limit.
-- **Wave operating model** - this project's lane conventions and exclusive resources.
+
+Loops: the protocol lives in `~/repos/agent-docs/sources/loop/` (this board's "Loop protocol pointer" doc points there); this repository's loop facts are in `LOOP.md`.
 
 ## Rules
 
@@ -95,12 +96,51 @@ self-hoster to supply their own key. Any task introducing a dataset records its 
 redistribution is permitted; prefer fetch-at-runtime over bundling. `just policy-check` enforces what
 it can, and a shipped licence violation is not a bug to fix later.
 
+### This is a single-operator tool: do not engineer around a planned outage
+
+A planned maintenance window of a couple of hours is acceptable, and manually backing up and
+reinserting data is an acceptable migration technique. Durable ingress gates, cross-instance
+quiescence, bootstrap epochs or legacy-adoption paths built only to avoid a planned window are
+over-engineering. Preservation of work already durably accepted is not relaxed: accepted reports,
+archives and metadata survive any migration, proved by before/after manifests taken from live reads,
+never inferred from a tool's exit status.
+
+### Restoration returns state, not merely a row
+
+A change to an alert channel records the channel's enabled state at close-out. A proof channel is
+disabled during restoration (retained only where immutable delivery history requires it) with the
+restoration action, `enabled=0` and the read-back query recorded. An enabled webhook or chat channel
+uses the operator-controlled external-host approval authority; a missing, unreadable or malformed
+authority fails closed. Approved hosts and recipients never go in repository material.
+
 ## Task interface
 
 `just check` is the gate. Run `just` with stdin from `/dev/null`. Recipes marked `[confirm]` mutate
 live resources; never bypass one with `--yes` or `JUST_YES=1`.
 
 ## Verification
+
+The standing proof for a UI change is the deployment exercised in Chromium as an authenticated
+person: source `codex/service-token.env` (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`; never
+print or copy the values), set `E2E_BASE_URL` to the deployed app origin and run
+`npx playwright test --config e2e/playwright.config.mjs e2e/usability-workflows.spec.mjs`.
+`npm run test:e2e:deployed` is the full deployment-safe suite and `npm run test:e2e:seeded` is not
+deployment evidence. Production CI runs the deployment-safe suite after every Worker version is
+deployed and the authenticated smoke passes. A lane that cannot get browser evidence records the exact
+command, the complete redacted output and the capability check it ran first
+(`rg --files e2e .github/workflows` and `rg -n "playwright|test:e2e|E2E_BASE_URL|CF_ACCESS_CLIENT"
+package.json e2e .github/workflows`), then re-runs both at close-out. A missing credential is reported
+by variable name only.
+
+A workflow is evidence only if it would have failed on the behaviour the change replaced. The root
+runs a proposed workflow against the deployment before deploying the change, records the failure,
+then deploys and re-runs; lanes do not deploy. Where there is no binary before-state, the workflow
+asserts a marker or measured property the change introduced (a named field box, a computed contrast
+ratio, an accessible name, a resolved grid track) and the task states which. Guard against the
+vacuous pass: reading `textContent` where the text is in an accessible name, measuring a
+lazily-mounted route before it rendered, resizing without reloading, and asserting an accessible
+name "contains a comma" when the timestamp inside it does. Wait for something that exists only once
+the surface is there, and assert a measured population is non-empty first.
 
 Every task inherits the gate from `definition_of_done` in `backlog/config.yml`. Beyond it: parser
 work is tested against real-world malformed input, not only spec-conformant fixtures - empty
