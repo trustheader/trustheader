@@ -26,9 +26,11 @@ author = "Rob Knight"
 # channel's publication prerequisite. The repository remains private, so the
 # page cannot accurately offer that channel until the owner authorises the
 # visibility transition tracked by MSS-0150.
+# `maintainers.md` is maintainer-only working notes, never published.
 exclude = [
     "design/trustheader/**",
     "security/private-vulnerability-reporting.md",
+    "maintainers.md",
 ]
 
 [[site.nav]]

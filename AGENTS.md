@@ -6,7 +6,7 @@ private today and intended to go public.
 
 ## Read before writing code
 
-`backlog doc list --plain` lists these.
+These are frozen board documents under `backlog/docs/`.
 
 - **Email security domain contract** - the frozen seams: storage layout, queue message shape, parser
   contract, check identity, config keys, Worker boundaries. A lane that invents a name this document
@@ -15,8 +15,6 @@ private today and intended to go public.
   the interfaces are; this owns how they are implemented.
 - **Platform feasibility and capability findings** - verified platform limits, structural blockers
   and implementer traps. Read before concluding something is impossible, or re-deriving a limit.
-
-Loops: the protocol lives in `~/repos/agent-docs/sources/loop/` (this board's "Loop protocol pointer" doc points there); this repository's loop facts are in `LOOP.md`.
 
 ## Rules
 
@@ -72,7 +70,7 @@ and is forbidden.
 ### The tracker is bound for a public repository
 
 No real monitored domains, account or zone identifiers, custom hostname values, report addresses or
-tenant identifiers in `backlog/`, fixtures, tests or docs. Write the shape, not the instance.
+tenant identifiers in issues, pull requests, fixtures, tests or docs. Write the shape, not the instance.
 Infrastructure identifiers are not credentials, which is exactly why they get waved through. Sweep
 before committing.
 
@@ -142,7 +140,9 @@ lazily-mounted route before it rendered, resizing without reloading, and asserti
 name "contains a comma" when the timestamp inside it does. Wait for something that exists only once
 the surface is there, and assert a measured population is non-empty first.
 
-Every task inherits the gate from `definition_of_done` in `backlog/config.yml`. Beyond it: parser
+Every change meets the standing gate: `just check` passes (fmt, lint, gen drift, typecheck, policy and
+tests), new logic has tests or the pull request says why none were warranted, `just deploy-dry-run`
+succeeds, and no secrets, real account identifiers or personal data are added. Beyond it: parser
 work is tested against real-world malformed input, not only spec-conformant fixtures - empty
 elements, mixed-case enums, duplicate report IDs, trailing bytes after a valid gzip stream, enum
 values that have never existed in any RFC. Anything touching the ingest path needs an adversarial
@@ -152,32 +152,28 @@ case: a compression bomb, a deeply nested container, an entity-expansion attempt
 nesting: import walks it recursively and detects format from content, not from the extension. Prefer
 it over the fixture corpus when proving a report or analytics surface, because it is real reporter
 output rather than something written to satisfy a parser. Nothing derived from it may be quoted into
-`backlog/`, tests, fixtures or docs; read `report-inbox/README.md` for what is in it and what is not
+issues, pull requests, tests, fixtures or docs; read `report-inbox/README.md` for what is in it and what is not
 importable.
 
-<!-- BACKLOG.MD GUIDELINES START -->
-<!-- backlog.md-instructions-version: 1.50.1 -->
-<CRITICAL_INSTRUCTION>
 
-## Backlog.md Workflow
+## Tracking work
 
-This project uses Backlog.md for task and project management.
+Work is tracked in this repository's GitHub issues. An issue's body is its contract: the outcome and
+an `Acceptance criteria` list of `- [ ] ACn` lines.
 
-**For every user request in this project, run `backlog instructions overview` before answering or taking action.**
-
-Use the overview to decide whether to search, read, create, or update Backlog tasks.
-
-Before task lifecycle actions, read the matching detailed guide:
-- `backlog instructions task-creation` before creating or splitting tasks
-- `backlog instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
-- `backlog instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
-
-Use `backlog <command> --help` before running unfamiliar commands. Help shows options, fields, and examples.
-
-Do not edit Backlog task, draft, document, decision, or milestone markdown files directly. Use the `backlog` CLI so metadata, relationships, and history stay consistent.
-
-</CRITICAL_INSTRUCTION>
-<!-- BACKLOG.MD GUIDELINES END -->
+- A pull request body says, on a line of its own, `Closes #N` with the `Acceptance evidence` table
+  from `.github/pull_request_template.md` (one row per AC of each closed issue), `Refs #N` when it
+  only relates to an issue, or `Task: none, <reason>` when there is no issue. The `ac-evidence` job
+  in `ci.yml` checks every pull request, and `ci-success` covers it.
+- A pull request that changes `.github/workflows/` or `.github/actions/` carries no closing keyword:
+  `Task: none, <reason>`, optionally beside `Refs #N`.
+- Contributors never need the project board or the tracker tooling.
+- Board ids from before the move (`MSS-0042`) stay valid wherever code, commits or docs cite them.
+  `just issue <ID>` prints the issue each one became; `.github/tracker/id-map.json` is the map.
+- `backlog/` is frozen history: a pull request may delete files there, never add or change one.
+- Never delete an issue. The Renovate Dependency Dashboard stays open.
+- Issue bodies and comments carry no real monitored domains, account or zone identifiers, report
+  addresses or tenant identifiers. Write the shape, not the instance.
 
 ## Loop facts
 

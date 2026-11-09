@@ -3,7 +3,8 @@
 docs/superpowers/
 
 # Agent harness config — the guard hook is global, there is nothing here to track.
-.claude/
+.claude/*
+!.claude/skills/
 
 # Node
 node_modules/
