@@ -1,7 +1,7 @@
 /* global process */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -468,6 +468,26 @@ describe("public identifier policy", () => {
     expect(result.coverage.currentPaths).toBe(1);
     expect(result.findings).not.toContainEqual(
       expect.objectContaining({ scope: "current", path: "identifier.json" }),
+    );
+  });
+
+  it("scans a symbolic link to a directory as its link text instead of failing", async () => {
+    const root = createRepository();
+    mkdirSync(path.join(root, "skills", "example"), { recursive: true });
+    writeFileSync(path.join(root, "skills", "example", "SKILL.md"), "A skill.\n");
+    mkdirSync(path.join(root, "links"));
+    symlinkSync("../skills/example", path.join(root, "links", "example"));
+    git(root, ["add", "skills/example/SKILL.md", "links/example"]);
+    git(root, ["commit", "-m", "link"]);
+
+    const result = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+
+    expect(result.coverage.currentPaths).toBe(4);
+    expect(result.findings).not.toContainEqual(
+      expect.objectContaining({ scope: "current", path: "links/example" }),
     );
   });
 

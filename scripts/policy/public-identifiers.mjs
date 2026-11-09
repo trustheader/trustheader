@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, readlink, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
@@ -509,6 +509,13 @@ async function currentPaths(root) {
   return present.filter((candidate) => candidate !== undefined);
 }
 
+// A symbolic link (the contributor kit links `.claude/skills/<name>` to a directory) is scanned as
+// its link text, which is what Git stores; its target is scanned under its own path.
+async function currentContent(absolutePath) {
+  const info = await lstat(absolutePath);
+  return info.isSymbolicLink() ? Buffer.from(await readlink(absolutePath)) : readFile(absolutePath);
+}
+
 function loadBaseline(buffer) {
   const baseline = JSON.parse(buffer.toString("utf8"));
   if (baseline.schemaVersion !== 1 && baseline.schemaVersion !== 2) {
@@ -910,7 +917,7 @@ export async function scanRepository(root, options = {}) {
 
   for (const relativePath of await currentPaths(absoluteRoot)) {
     coverage.currentPaths += 1;
-    const content = await readFile(path.join(absoluteRoot, relativePath));
+    const content = await currentContent(path.join(absoluteRoot, relativePath));
     const texts = decodedText(content);
     const detected = scanTextValues(texts, optionsForPaths(options, [relativePath]));
     if (texts.length > 0) coverage.currentTextPaths += 1;
