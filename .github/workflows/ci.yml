@@ -4,7 +4,8 @@ on:
   push:
     branches:
       - main
-  pull_request: {}
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
 
 permissions:
   contents: read
@@ -61,14 +62,68 @@ jobs:
       runs-on: arc-arm64
       harden: false
 
-  # The organisation-enforced security configuration disables the five other
-  # shared sensors for this private repository: zizmor, dependency-review,
-  # scorecard, codeql, and docker-security. They are intentionally not called.
+  # zizmor fails a pull request on any finding (enforce). Pull request only: a push run uploads
+  # SARIF, which needs Code Security on this private repository, and it is not enabled. Runs on a
+  # GitHub-hosted runner because the arc-arm64 image has no pip for the reusable to install zizmor.
+  zizmor:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: rknightion/.github/.github/workflows/zizmor.yml@e5b9f15bc8ccafdbad75e623bbd0dbb27127f049 # v1.28.0
+    with:
+      enforce: true
+
+  # Evidence check. The reusable fails on any event but pull_request, hence the job-level if.
+  # Private m7kni repo: every pull request needs an issue, a `Task: none, <reason>` line or a
+  # Renovate or release-please footer. The check run is "ac-evidence / Acceptance evidence". The
+  # pull request body is read live, so `edited` is a trigger above.
+  ac-evidence:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9
+    with:
+      enforce-all-prs: true
+      runs-on: arc-arm64
+      harden: false
+
+  # The Backlog.md board is frozen history since the move to GitHub issues. A pull request may
+  # delete files under backlog/ (or move them out of it), never add or change one there. Reads
+  # the file list from the API, so no pull request code is checked out.
+  backlog-freeze:
+    if: github.event_name == 'pull_request'
+    runs-on: arc-arm64
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Refuse additions and changes under backlog/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          touched=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
+            --jq '.[] | select(.filename | startswith("backlog/")) | select(.status != "removed") | "\(.status) \(.filename)"')
+          if [ -n "$touched" ]; then
+            echo "backlog/ is frozen: work is tracked in GitHub issues. Only deletions may touch it."
+            printf '%s\n' "$touched"
+            exit 1
+          fi
+          echo "No additions or changes under backlog/."
+
+  # The organisation-enforced security configuration disables the four other shared sensors for
+  # this private repository: dependency-review, scorecard, codeql and docker-security. They are
+  # intentionally not called. zizmor is called above, on pull requests only.
   ci-success:
     name: ci-success
     runs-on: arc-arm64
     if: always()
-    needs: [gate, actionlint]
+    needs: [gate, actionlint, zizmor, ac-evidence, backlog-freeze]
     steps:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -76,12 +131,15 @@ jobs:
       - name: Require every applicable check to succeed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
         run: |
           node --input-type=module <<'JS'
           const results = JSON.parse(process.env.RESULTS);
-          const applicable = ["gate", "actionlint"];
+          const pullRequest = process.env.EVENT === "pull_request";
+          const always = ["gate", "actionlint"];
+          // These run on pull requests only: they must pass there and be skipped everywhere else.
+          const pullRequestOnly = ["zizmor", "ac-evidence", "backlog-freeze"];
           const inapplicable = [
-            "zizmor",
             "dependency-review",
             "scorecard",
             "codeql",
@@ -92,14 +150,17 @@ jobs:
             console.log(`${name}: inapplicable under the enforced organisation policy; skipped, not passed`);
           }
 
-          for (const name of applicable) {
+          const expect = (name, wanted) => {
             const job = results[name];
             if (!job) {
               console.error(`${name}: absent`);
               process.exitCode = 1;
-            } else if (job.result !== "success") {
-              console.error(`${name}: ${job.result}`);
+            } else if (job.result !== wanted) {
+              console.error(`${name}: ${job.result} (wanted ${wanted})`);
               process.exitCode = 1;
             }
-          }
+          };
+
+          for (const name of always) expect(name, "success");
+          for (const name of pullRequestOnly) expect(name, pullRequest ? "success" : "skipped");
           JS

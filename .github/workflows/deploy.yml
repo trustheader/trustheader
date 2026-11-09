@@ -1,7 +1,7 @@
 name: Deploy
 
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] head_sha, conclusion and same-repository guards on the job
     workflows: [CI]
     types: [completed]
 
@@ -49,7 +49,7 @@ jobs:
           D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
           KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
           DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
-        run: |
+        run: | # zizmor: ignore[github-env] values are resolver output, not event data
           node scripts/ci/resolve-config.mjs --input wrangler.jsonc --output "$RUNNER_TEMP/wrangler.resolved.json" --deployment-environment "$DEPLOYMENT_ENVIRONMENT"
           jq --arg run_id "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
             '.env |= with_entries(.value.vars = ((.value.vars // {}) + {OTLP_DEPLOYMENT_RUN_ID: $run_id}))' \

@@ -8,14 +8,25 @@ if (!aggregateJobSource) throw new Error("CI aggregate job not found");
 const script = source.match(/<<'JS'\n([\s\S]*?)\n\s+JS\s*$/u)?.[1];
 if (!script) throw new Error("CI aggregate program not found");
 
-function aggregate(overrides = {}) {
+const pullRequestOnly = ["zizmor", "ac-evidence", "backlog-freeze"];
+
+function aggregate(overrides = {}, event = "pull_request") {
+  // Off a pull request the pull-request-only jobs are skipped, so that is their default there.
+  const offPullRequest = event !== "pull_request";
   const results = Object.fromEntries(
-    ["gate", "actionlint"]
+    ["gate", "actionlint", ...pullRequestOnly]
       .filter((name) => overrides[name] !== null)
-      .map((name) => [name, { result: overrides[name] ?? "success" }]),
+      .map((name) => [
+        name,
+        {
+          result:
+            overrides[name] ??
+            (offPullRequest && pullRequestOnly.includes(name) ? "skipped" : "success"),
+        },
+      ]),
   );
   const output = [];
-  const process = { env: { RESULTS: JSON.stringify(results) } };
+  const process = { env: { RESULTS: JSON.stringify(results), EVENT: event } };
   vm.runInNewContext(script, {
     process,
     console: { log: (line) => output.push(line), error: (line) => output.push(line) },
@@ -27,10 +38,9 @@ describe("CI sensor aggregate", () => {
   it("requires the gate and actionlint while logging inapplicable sensors as skipped", () => {
     const result = aggregate();
     expect(result.exitCode).toBe(0);
-    expect(result.output).toHaveLength(5);
+    expect(result.output).toHaveLength(4);
     expect(result.output).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("zizmor: inapplicable"),
         expect.stringContaining("dependency-review: inapplicable"),
         expect.stringContaining("scorecard: inapplicable"),
         expect.stringContaining("codeql: inapplicable"),
@@ -51,12 +61,29 @@ describe("CI sensor aggregate", () => {
     expect(result.output).toContain("actionlint: absent");
   });
 
-  it("calls only the pinned actionlint reusable", () => {
+  it("requires the pull-request-only jobs to pass on a pull request and be skipped elsewhere", () => {
+    expect(aggregate({}, "pull_request").exitCode).toBe(0);
+    expect(aggregate({}, "push").exitCode).toBe(0);
+    for (const name of pullRequestOnly) {
+      expect(aggregate({ [name]: "skipped" }, "pull_request").exitCode).toBe(1);
+      expect(aggregate({ [name]: "failure" }, "pull_request").exitCode).toBe(1);
+      expect(aggregate({ [name]: "success" }, "push").exitCode).toBe(1);
+      expect(aggregate({ [name]: null }, "pull_request").exitCode).toBe(1);
+    }
+  });
+
+  it("calls only the pinned actionlint, zizmor and ac-evidence reusables", () => {
     expect(source).toContain(
       "rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0",
     );
+    expect(source).toContain(
+      "rknightion/.github/.github/workflows/zizmor.yml@e5b9f15bc8ccafdbad75e623bbd0dbb27127f049 # v1.28.0",
+    );
+    expect(source).toContain(
+      "rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9",
+    );
     expect(source).not.toMatch(
-      /uses:\s*rknightion\/\.github\/\.github\/workflows\/(?:zizmor|dependency-review|scorecard|codeql|docker-security)\.yml@/u,
+      /uses:\s*rknightion\/\.github\/\.github\/workflows\/(?:dependency-review|scorecard|codeql|docker-security)\.yml@/u,
     );
   });
 

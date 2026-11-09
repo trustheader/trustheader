@@ -3,6 +3,7 @@
   "extends": ["local>m7kni/renovate-config"],
   "prCreation": "immediate",
   "prConcurrentLimit": 2,
+  "prFooter": "Task: none, dependency update",
   "separateMajorMinor": true,
   "customManagers": [
     {
