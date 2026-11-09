@@ -27,11 +27,11 @@ The design source is a separate tool; the implementation target is this repo. Ex
 | Rollout.dc.html | `backlog/tasks/mss-0125` (milestone m-8, guided policy rollout) |
 | Alerts.dc.html | **Implemented server-side** — `src/client/alerts.jsx`, `src/api/{alerts,alert-store}.ts`, `src/alerting/{engine,rules,evaluation,channels,channel-target,email-templates}.ts`, `src/alerting/evaluators/*` (5 rule types incl. `ingest-health.ts`), `backlog/tasks/mss-0115` to `mss-0121` |
 | Diagnostics.dc.html | `backlog/tasks/mss-0041` (parked/To Do), `mss-0011` (OTLP→Grafana/Tempo, done), `mss-0017` (structured logging + error taxonomy, done) |
-| All 7 notification emails | `src/alerting/email-templates.ts` (implemented — this is the literal render code, not a backlog target), plus `backlog/docs/doc-0004` for voice/contract |
+| All 7 notification emails | `src/alerting/email-templates.ts` (implemented — this is the literal render code, not a backlog target), plus `.github/tracker/history/doc-0004` for voice/contract |
 | Message-level numbers (Reports/Assessments/Sources/TLS) | `src/storage/analytics.ts` — see Data contracts below |
-| Domain verification pills (Domains/Overview) | `backlog/docs/doc-0004` §9.1 `DomainHealth`, `src/api/domains.ts` |
+| Domain verification pills (Domains/Overview) | `.github/tracker/history/doc-0004` §9.1 `DomainHealth`, `src/api/domains.ts` |
 
-Other load-bearing repo references: `backlog/docs/doc-0004 - Email-security-domain-contract.md` is the canonical API/type contract (read before changing any shape above); `backlog/docs/doc-0005 - Cloudflare-Workers-design-rules.md` covers platform constraints (fail-open/closed, health-check rules); `backlog/tasks/` has 167 tracked tasks total if a screen needs a source not listed here.
+Other load-bearing repo references: `.github/tracker/history/doc-0004 - Email-security-domain-contract.md` is the canonical API/type contract (read before changing any shape above); `.github/tracker/history/doc-0005 - Cloudflare-Workers-design-rules.md` covers platform constraints (fail-open/closed, health-check rules); the repository's GitHub issues hold the tracked tasks if a screen needs a source not listed here (a board id such as `MSS-0042` resolves with `just issue MSS-0042`).
 
 ---
 

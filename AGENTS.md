@@ -74,7 +74,7 @@ which overrides this block for loop work; nothing here depends on it.
 
 ## Read before writing code
 
-These are frozen board documents under `backlog/docs/`.
+These are frozen board documents under `.github/tracker/history/` (`doc-0004`, `doc-0005` and `doc-0003`).
 
 - **Email security domain contract** - the frozen seams: storage layout, queue message shape, parser
   contract, check identity, config keys, Worker boundaries. A lane that invents a name this document

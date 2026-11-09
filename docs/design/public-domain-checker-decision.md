@@ -106,7 +106,7 @@ This decision becomes go only when all checks below pass against the proposed de
 - [Cloudflare rate limiting bindings](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
   document the 10/60-second limiter periods, opaque keys and location-local counters; checked
   2026-08-26.
-- The repository [Cloudflare Workers design rules](https://github.com/m7kni/dmarc-reporties/blob/main/backlog/docs/doc-0005%20-%20Cloudflare-workers-design-rules.md)
-  and [domain contract](https://github.com/m7kni/dmarc-reporties/blob/main/backlog/docs/doc-0004%20-%20Email-security-domain-contract.md) freeze
+- The repository [Cloudflare Workers design rules](https://github.com/m7kni/dmarc-reporties/blob/main/.github/tracker/history/doc-0005%20-%20Cloudflare-Workers-design-rules.md)
+  and [domain contract](https://github.com/m7kni/dmarc-reporties/blob/main/.github/tracker/history/doc-0004%20-%20Email-security-domain-contract.md) freeze
   the six-connection ceiling, bounded concurrency, unknown-vs-pass semantics and public/app
   separation.
