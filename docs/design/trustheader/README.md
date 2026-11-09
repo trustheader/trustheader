@@ -24,9 +24,9 @@ The design source is a separate tool; the implementation target is this repo. Ex
 | Assessments.dc.html | `src/features/assessments/{types,assessment-surface,projection}.*` |
 | Sources.dc.html | `src/features/sources/{model,source-inventory,source-drilldown}.*`, `src/client/sources.jsx`, `src/alerting/evaluators/new-sender.ts` |
 | TLS.dc.html | `src/features/tls/{analytics-model,analytics-view}.*`, `src/analytics/certificate-health.ts` |
-| Rollout.dc.html | `backlog/tasks/mss-0125` (milestone m-8, guided policy rollout) |
-| Alerts.dc.html | **Implemented server-side** — `src/client/alerts.jsx`, `src/api/{alerts,alert-store}.ts`, `src/alerting/{engine,rules,evaluation,channels,channel-target,email-templates}.ts`, `src/alerting/evaluators/*` (5 rule types incl. `ingest-health.ts`), `backlog/tasks/mss-0115` to `mss-0121` |
-| Diagnostics.dc.html | `backlog/tasks/mss-0041` (parked/To Do), `mss-0011` (OTLP→Grafana/Tempo, done), `mss-0017` (structured logging + error taxonomy, done) |
+| Rollout.dc.html | board task `MSS-0125` (milestone m-8, guided policy rollout) |
+| Alerts.dc.html | **Implemented server-side** — `src/client/alerts.jsx`, `src/api/{alerts,alert-store}.ts`, `src/alerting/{engine,rules,evaluation,channels,channel-target,email-templates}.ts`, `src/alerting/evaluators/*` (5 rule types incl. `ingest-health.ts`), board task `MSS-0115` to `mss-0121` |
+| Diagnostics.dc.html | board task `MSS-0041` (parked/To Do), `MSS-0011` (OTLP→Grafana/Tempo, done), `MSS-0017` (structured logging + error taxonomy, done) |
 | All 7 notification emails | `src/alerting/email-templates.ts` (implemented — this is the literal render code, not a backlog target), plus `.github/tracker/history/doc-0004` for voice/contract |
 | Message-level numbers (Reports/Assessments/Sources/TLS) | `src/storage/analytics.ts` — see Data contracts below |
 | Domain verification pills (Domains/Overview) | `.github/tracker/history/doc-0004` §9.1 `DomainHealth`, `src/api/domains.ts` |

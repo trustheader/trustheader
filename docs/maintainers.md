@@ -13,8 +13,8 @@ Maintainer-only working notes. This page is excluded from the published document
   passing acceptance evidence.
 - `just issue MSS-0042` prints the issue a board id from before the move became. The committed map
   is `.github/tracker/id-map.json`.
-- The Backlog.md board is frozen. Its documents live under `.github/tracker/history/` once moved,
-  byte for byte, and `backlog/` accepts deletions only (the `backlog-freeze` job in `ci.yml`).
+- The Backlog.md board is removed. Its documents live under `.github/tracker/history/`, byte for
+  byte, and the `backlog-freeze` job in `ci.yml` refuses any added or changed file under `backlog/`.
 - Issues that were In progress on the old board imported with Status In progress; reset a stale one
   to Ready before queueing it.
 

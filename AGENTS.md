@@ -238,7 +238,8 @@ an `Acceptance criteria` list of `- [ ] ACn` lines.
 - Contributors never need the project board or the tracker tooling.
 - Board ids from before the move (`MSS-0042`) stay valid wherever code, commits or docs cite them.
   `just issue <ID>` prints the issue each one became; `.github/tracker/id-map.json` is the map.
-- `backlog/` is frozen history: a pull request may delete files there, never add or change one.
+- The Backlog.md board is gone; its documents are under `.github/tracker/history/`. A pull request
+  that adds or changes a file under `backlog/` fails the `backlog-freeze` job.
 - Never delete an issue. The Renovate Dependency Dashboard stays open.
 - Issue bodies and comments carry no real monitored domains, account or zone identifiers, report
   addresses or tenant identifiers. Write the shape, not the instance.
