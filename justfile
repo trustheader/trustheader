@@ -8,6 +8,11 @@ default:
 setup:
     npm ci
 
+# Prepare locked npm dependencies and the browser used by headless tests.
+cloud-bootstrap:
+    npm_config_audit=false npm_config_fund=false npm_config_userconfig=/dev/null npm_config_registry=https://registry.npmjs.org just setup
+    ./node_modules/.bin/playwright install --only-shell chromium
+
 # format source in place
 [group('check')]
 fmt:
