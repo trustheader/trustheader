@@ -4,6 +4,7 @@ on:
   workflow_run: # zizmor: ignore[dangerous-triggers] head_sha, conclusion and same-repository guards on the job
     workflows: [CI]
     types: [completed]
+    branches: [main]
 
 permissions: {}
 
