@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: arc-arm64
+    runs-on: ci-fleet-x64-small
     timeout-minutes: 10
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
 
@@ -42,7 +42,6 @@ jobs:
           permission-set: dmarc-reporties-docs-write
           role: dmarc-reporties-docs-write
           join-tailnet: "false"
-          resolve-via: openbao.tailscale.svc.cluster.local
 
       - name: Trigger documentation rebuild
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4

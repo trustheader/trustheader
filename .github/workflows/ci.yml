@@ -17,10 +17,18 @@ concurrency:
 jobs:
   gate:
     name: Complete repository gate
-    # Stays on arc-arm64 for now: on the x86_64 runner fleet (m7kni/ci-fleet)
+    # Runs on the x86_64 runner fleet (m7kni/ci-fleet). Fleet runners use the LAN
+    # resolver, whose search list includes a domain with a wildcard record: an
+    # unstubbed lookup of a fixture name such as resolver-primary.example.invalid
+    # then resolved, through the search list, to a LAN address the fleet may not
+    # reach, and
     # test/security/wave20-tenant-isolation/applied-route-matrix.test.mjs overran
-    # vitest's 5 s timeout on every run (about 1 s on ARC), even with 4 workers.
-    runs-on: arc-arm64
+    # vitest's 5 s timeout waiting on it (about 1.5 s otherwise). An empty
+    # LOCALDOMAIN clears the search list for this job, so a .invalid name fails
+    # fast, as it did on ARC, without changing any test.
+    runs-on: ci-fleet-x64
+    env:
+      LOCALDOMAIN: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
