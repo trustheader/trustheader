@@ -173,14 +173,18 @@ jobs:
     name: Deploy released version to production
     needs: immutable-release
     if: needs.immutable-release.outputs.release_authorized == 'true'
-    # Stays on the ARC scale set for now: it deploys production and runs only on a
-    # release, so a move cannot be proved without one. Its `just check` needs the
-    # same empty LOCALDOMAIN as ci.yml's gate on the fleet.
-    runs-on: arc-arm64
+    # The x86_64 runner fleet (m7kni/ci-fleet). Its steps before the first
+    # Cloudflare write were proved on the fleet in the pull request that moved
+    # it, and deploy.yml runs the same wrangler, D1 and deploy steps against
+    # staging on the fleet after every merge. LOCALDOMAIN is empty for the same
+    # reason as ci.yml's gate: `just check` must not resolve a .invalid fixture
+    # name through the host resolver's search list.
+    runs-on: ci-fleet-x64
     timeout-minutes: 60
     environment: release
     env:
       DEPLOYMENT_ENVIRONMENT: production
+      LOCALDOMAIN: ""
     concurrency:
       group: dmarc-reporties-production-deploy
       queue: max
@@ -197,6 +201,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Install component-browser test runtime
+        run: npx playwright install --with-deps chromium
       - name: Install release gate and restore-proof tools
         run: sudo apt-get update && sudo apt-get install --yes libxml2-utils sqlite3
       - name: Verify immutable release and exact-SHA staging authority

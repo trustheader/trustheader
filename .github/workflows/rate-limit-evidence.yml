@@ -25,10 +25,11 @@ permissions:
 
 jobs:
   evidence:
-    # Every job in this repository runs on the self-hosted pool. GitHub-hosted
-    # runners are unavailable on this account, and a hosted job fails before
-    # allocation with a billing annotation rather than a workflow error.
-    runs-on: arc-arm64
+    # Every job in this repository runs on the self-hosted runner fleet
+    # (m7kni/ci-fleet). GitHub-hosted runners are unavailable on this account,
+    # and a hosted job fails before allocation with a billing annotation rather
+    # than a workflow error. Node and outbound HTTPS only, so the small pool.
+    runs-on: ci-fleet-x64-small
     environment: production
     timeout-minutes: 10
     env:

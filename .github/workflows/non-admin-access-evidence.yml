@@ -10,7 +10,8 @@ permissions:
 jobs:
   evidence:
     if: github.ref == 'refs/heads/main'
-    runs-on: arc-arm64
+    # The runner fleet's small pool (m7kni/ci-fleet): Node and outbound HTTPS only.
+    runs-on: ci-fleet-x64-small
     environment: production
     timeout-minutes: 10
     steps:
