@@ -17,6 +17,9 @@ concurrency:
 jobs:
   gate:
     name: Complete repository gate
+    # Stays on arc-arm64 for now: on the x86_64 runner fleet (m7kni/ci-fleet)
+    # test/security/wave20-tenant-isolation/applied-route-matrix.test.mjs overran
+    # vitest's 5 s timeout on every run (about 1 s on ARC), even with 4 workers.
     runs-on: arc-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,12 +62,12 @@ jobs:
       contents: read
     uses: rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0
     with:
-      runs-on: arc-arm64
+      runs-on: ci-fleet-x64-small
       harden: false
 
   # zizmor fails a pull request on any finding (enforce). Pull request only: a push run uploads
   # SARIF, which needs Code Security on this private repository, and it is not enabled. Runs on a
-  # GitHub-hosted runner because the arc-arm64 image has no pip for the reusable to install zizmor.
+  # GitHub-hosted runner because the reusable installs zizmor with pip.
   zizmor:
     if: github.event_name == 'pull_request'
     permissions:
@@ -88,7 +91,7 @@ jobs:
     uses: rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9
     with:
       enforce-all-prs: true
-      runs-on: arc-arm64
+      runs-on: ci-fleet-x64-small
       harden: false
 
   # The Backlog.md board is frozen history since the move to GitHub issues. A pull request may
@@ -96,7 +99,7 @@ jobs:
   # the file list from the API, so no pull request code is checked out.
   backlog-freeze:
     if: github.event_name == 'pull_request'
-    runs-on: arc-arm64
+    runs-on: ci-fleet-x64-small
     permissions:
       contents: read
       pull-requests: read
@@ -121,7 +124,7 @@ jobs:
   # intentionally not called. zizmor is called above, on pull requests only.
   ci-success:
     name: ci-success
-    runs-on: arc-arm64
+    runs-on: ci-fleet-x64-small
     if: always()
     needs: [gate, actionlint, zizmor, ac-evidence, backlog-freeze]
     steps:
