@@ -197,21 +197,6 @@ authority fails closed. Approved hosts and recipients never go in repository mat
 `just check` is the gate. Run `just` with stdin from `/dev/null`. Recipes marked `[confirm]` mutate
 live resources; never bypass one with `--yes` or `JUST_YES=1`.
 
-## Cursor Cloud specific instructions
-
-The Cloud Build uses Node 24 and `just cloud-bootstrap </dev/null` to install the locked npm
-dependencies and Playwright's headless Chromium. The fast check is
-`just fmt-check lint gen-check typecheck </dev/null`. The full source gate is `just check </dev/null`.
-CI also runs `just migrate-check` and `just deploy-dry-run` with synthetic staging binding IDs.
-
-The agent reuses a ready local Docker daemon or starts it when the session starts. Wrangler's
-SMTP probe dry run needs that daemon and access to the public `docker.io/library/node:24-alpine`
-base image. Use the hosted CI dry run when the agent cannot resolve the image.
-
-For local D1 and dashboard work, follow the [seeded quick start](docs/operators/quick-start.md).
-Keep the Workers on loopback and use the checked-in synthetic fixtures. Live Cloudflare, Email
-Routing, and the deployed browser suites require the authorized hosted environments.
-
 ## Verification
 
 The standing proof for a UI change is the deployment exercised in Chromium as an authenticated
