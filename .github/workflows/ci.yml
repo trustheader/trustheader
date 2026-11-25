@@ -5,7 +5,7 @@ on:
     branches:
       - main
   pull_request:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
   contents: read
@@ -86,22 +86,6 @@ jobs:
     with:
       enforce: true
 
-  # Evidence check. The reusable fails on any event but pull_request, hence the job-level if.
-  # Private m7kni repo: every pull request needs an issue, a `Task: none, <reason>` line or a
-  # Renovate or release-please footer. The check run is "ac-evidence / Acceptance evidence". The
-  # pull request body is read live, so `edited` is a trigger above.
-  ac-evidence:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-      issues: read
-      pull-requests: read
-    uses: rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9
-    with:
-      enforce-all-prs: true
-      runs-on: ci-fleet-x64-small
-      harden: false
-
   # The Backlog.md board is frozen history since the move to GitHub issues. A pull request may
   # delete files under backlog/ (or move them out of it), never add or change one there. Reads
   # the file list from the API, so no pull request code is checked out.
@@ -134,7 +118,7 @@ jobs:
     name: ci-success
     runs-on: ci-fleet-x64-small
     if: always()
-    needs: [gate, actionlint, zizmor, ac-evidence, backlog-freeze]
+    needs: [gate, actionlint, zizmor, backlog-freeze]
     steps:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -149,7 +133,7 @@ jobs:
           const pullRequest = process.env.EVENT === "pull_request";
           const always = ["gate", "actionlint"];
           // These run on pull requests only: they must pass there and be skipped everywhere else.
-          const pullRequestOnly = ["zizmor", "ac-evidence", "backlog-freeze"];
+          const pullRequestOnly = ["zizmor", "backlog-freeze"];
           const inapplicable = [
             "dependency-review",
             "scorecard",

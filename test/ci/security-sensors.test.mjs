@@ -8,7 +8,9 @@ if (!aggregateJobSource) throw new Error("CI aggregate job not found");
 const script = source.match(/<<'JS'\n([\s\S]*?)\n\s+JS\s*$/u)?.[1];
 if (!script) throw new Error("CI aggregate program not found");
 
-const pullRequestOnly = ["zizmor", "ac-evidence", "backlog-freeze"];
+const pullRequestOnly = ["zizmor", "backlog-freeze"];
+// The acceptance-evidence check reads the pull request body, so it runs in pr-metadata.yml.
+const metadataSource = readFileSync(".github/workflows/pr-metadata.yml", "utf8");
 
 function aggregate(overrides = {}, event = "pull_request") {
   // Off a pull request the pull-request-only jobs are skipped, so that is their default there.
@@ -72,16 +74,19 @@ describe("CI sensor aggregate", () => {
     }
   });
 
-  it("calls only the pinned actionlint, zizmor and ac-evidence reusables", () => {
+  it("calls only the pinned actionlint and zizmor reusables, with ac-evidence in pr-metadata.yml", () => {
     expect(source).toContain(
       "rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0",
     );
     expect(source).toContain(
       "rknightion/.github/.github/workflows/zizmor.yml@e5b9f15bc8ccafdbad75e623bbd0dbb27127f049 # v1.28.0",
     );
-    expect(source).toContain(
+    expect(source).not.toContain("workflows/ac-evidence.yml@");
+    expect(source).not.toMatch(/types: \[[^\]]*\bedited\b/u);
+    expect(metadataSource).toContain(
       "rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9",
     );
+    expect(metadataSource).toMatch(/types: \[[^\]]*\bedited\b/u);
     expect(source).not.toMatch(
       /uses:\s*rknightion\/\.github\/\.github\/workflows\/(?:dependency-review|scorecard|codeql|docker-security)\.yml@/u,
     );
