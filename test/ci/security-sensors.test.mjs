@@ -84,7 +84,7 @@ describe("CI sensor aggregate", () => {
     expect(source).not.toContain("workflows/ac-evidence.yml@");
     expect(source).not.toMatch(/types: \[[^\]]*\bedited\b/u);
     expect(metadataSource).toContain(
-      "rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9",
+      "rknightion/.github/.github/workflows/ac-evidence.yml@3dacb3010d3967dfa9d7619c2d61dc7af14d72dc # v1.34.1",
     );
     expect(metadataSource).toMatch(/types: \[[^\]]*\bedited\b/u);
     expect(source).not.toMatch(
