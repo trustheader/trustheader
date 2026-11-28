@@ -27,11 +27,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
 
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
-        with:
-          egress-policy: audit
-
       # This token carries contents:write on m7kni/dmarc-reporties-docs only.
       # The broker is intentionally a hard dependency: DNS, authentication or
       # mint failure fails this job and prevents a misleading green result.

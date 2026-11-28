@@ -24,6 +24,8 @@ jobs:
           github.event.workflow_run.head_branch == 'main' &&
           github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ci-fleet-x64
+    # No recent runs to size this from (workflow_run after CI on main); matches production-deploy's 60 in release.yml.
+    timeout-minutes: 60
     # The existing protected GitHub environment named production owns the
     # staging deployment credentials. Production promotion remains in the
     # separate self-contained release workflow.

@@ -17,6 +17,7 @@ concurrency:
 jobs:
   gate:
     name: Complete repository gate
+    timeout-minutes: 30
     # Runs on the x86_64 runner fleet (m7kni/ci-fleet). Fleet runners use the LAN
     # resolver, whose search list includes a domain with a wildcard record: an
     # unstubbed lookup of a fixture name such as resolver-primary.example.invalid
@@ -65,7 +66,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Pull request only: a push to main adds nothing a pull request run did not already lint, and the
+  # job costs a runner start. ci-success requires it to pass on a pull request and to be skipped off one.
   actionlint:
+    if: github.event_name == 'pull_request'
     permissions:
       contents: read
     uses: rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0
@@ -74,8 +78,8 @@ jobs:
       harden: false
 
   # zizmor fails a pull request on any finding (enforce). Pull request only: a push run uploads
-  # SARIF, which needs Code Security on this private repository, and it is not enabled. Runs on a
-  # GitHub-hosted runner because the reusable installs zizmor with pip.
+  # SARIF, which needs Code Security on this private repository, and it is not enabled. Runs on the
+  # fleet's small pool (its image bakes the zizmor the reusable pins); harden stays false there.
   zizmor:
     if: github.event_name == 'pull_request'
     permissions:
@@ -85,18 +89,30 @@ jobs:
     uses: rknightion/.github/.github/workflows/zizmor.yml@e5b9f15bc8ccafdbad75e623bbd0dbb27127f049 # v1.28.0
     with:
       enforce: true
+      runs-on: ci-fleet-x64-small
+      harden: false
 
-  # The Backlog.md board is frozen history since the move to GitHub issues. A pull request may
-  # delete files under backlog/ (or move them out of it), never add or change one there. Reads
-  # the file list from the API, so no pull request code is checked out.
-  backlog-freeze:
-    if: github.event_name == 'pull_request'
+  # The organisation-enforced security configuration disables the four other shared sensors for
+  # this private repository: dependency-review, scorecard, codeql and docker-security. They are
+  # intentionally not called. zizmor is called above, on pull requests only.
+  ci-success:
+    name: ci-success
     runs-on: ci-fleet-x64-small
+    if: always()
+    needs: [gate, actionlint, zizmor]
+    timeout-minutes: 5
+    # contents/pull-requests read: the folded backlog freeze step lists the pull request's files.
     permissions:
       contents: read
       pull-requests: read
     steps:
+      # The Backlog.md board is frozen history since the move to GitHub issues. A pull request may delete
+      # files under backlog/ (or move them out of it), never add or change one there. Folded in here from
+      # its own job (a few-second job that cost a runner start); it still fails ci-success on any
+      # offending file. Reads the file list from the API, so no pull request code is checked out.
       - name: Refuse additions and changes under backlog/
+        id: backlog-freeze
+        if: ${{ always() && github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -111,29 +127,22 @@ jobs:
           fi
           echo "No additions or changes under backlog/."
 
-  # The organisation-enforced security configuration disables the four other shared sensors for
-  # this private repository: dependency-review, scorecard, codeql and docker-security. They are
-  # intentionally not called. zizmor is called above, on pull requests only.
-  ci-success:
-    name: ci-success
-    runs-on: ci-fleet-x64-small
-    if: always()
-    needs: [gate, actionlint, zizmor, backlog-freeze]
-    steps:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
       - name: Require every applicable check to succeed
+        if: always()
         env:
           RESULTS: ${{ toJSON(needs) }}
+          FREEZE: ${{ steps.backlog-freeze.outcome }}
           EVENT: ${{ github.event_name }}
         run: |
           node --input-type=module <<'JS'
           const results = JSON.parse(process.env.RESULTS);
           const pullRequest = process.env.EVENT === "pull_request";
-          const always = ["gate", "actionlint"];
+          const always = ["gate"];
           // These run on pull requests only: they must pass there and be skipped everywhere else.
-          const pullRequestOnly = ["zizmor", "backlog-freeze"];
+          const pullRequestOnly = ["actionlint", "zizmor"];
           const inapplicable = [
             "dependency-review",
             "scorecard",
@@ -158,4 +167,11 @@ jobs:
 
           for (const name of always) expect(name, "success");
           for (const name of pullRequestOnly) expect(name, pullRequest ? "success" : "skipped");
+          // The backlog freeze is a step of this job, not a job: same rule, read from its outcome.
+          const freeze = process.env.FREEZE;
+          const freezeWanted = pullRequest ? "success" : "skipped";
+          if (freeze !== freezeWanted) {
+            console.error(`backlog-freeze: ${freeze} (wanted ${freezeWanted})`);
+            process.exitCode = 1;
+          }
           JS
