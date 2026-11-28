@@ -26,11 +26,12 @@
     ".agents/skills/write-docs/SKILL.md": "522d8171a7067b20880b17f389009d7aaa8d38ec4ffdc46af9ae4147e5353eb7",
     ".agents/skills/write-tests/LICENSE": "653bb41fb060605c0e01fd72e6e6be72bffef192e0ab6ae8b0cd4abf9ba8d040",
     ".agents/skills/write-tests/SKILL.md": "56a08e2276b2aa64e666ad184f768b53d89668b25da21c3d38ec01dd5779955e",
-    "AGENTS.md": "72df61e0f2252a8a41ef0325ecbfc87ce1364a0cb693ae3e17354ac4815a64ea",
+    ".github/pull_request_template.md": "a62a73552fceec31a92aa10e69f2bfd02361c54facd6d9a2df463e05a01647d1",
+    "AGENTS.md": "7b42fbb800463f74d73ff25d885ea1c63b507abf7043731399184b75a7505888",
     "CONTRIBUTING.md": "cad335154f1e9710da3e9527ca5a96811bdd1a27888fe06a627ed30bd9bb0c21"
   },
   "ref": "main",
   "schema": 1,
-  "sha": "c56215db51679a35a48b0f6065f7d41366974cf2",
+  "sha": "08a808c35f95c91009926149ff9041b72c61efa1",
   "source": "rknightion/.github"
 }
