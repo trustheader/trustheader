@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { observeDirectOtlp } from "../../src/observability";
-import { MAX_CLIENT_SPANS_PER_REQUEST } from "../../src/observability/client-spans";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import ts from "typescript-compiler-api";
+
+import {
+  D1_BINDINGS,
+  DURABLE_OBJECT_BINDINGS,
+  instrumentEnvironment,
+  KV_BINDINGS,
+  MAX_CLIENT_SPANS_PER_REQUEST,
+  RequestTracer,
+} from "../../src/observability/client-spans";
 import { defaultFetch } from "../../src/shared/fetcher";
 
 const ENDPOINT = "https://telemetry.example.invalid/otlp";
@@ -100,6 +112,12 @@ function tracePayload(exported: { url: string; body: string }[]): Span[] {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+interface WranglerWorker {
+  readonly d1_databases?: readonly { readonly binding: string }[];
+  readonly kv_namespaces?: readonly { readonly binding: string }[];
+  readonly durable_objects?: { readonly bindings?: readonly { readonly name: string }[] };
+}
 
 describe("in-code CLIENT spans", () => {
   it("exports D1, KV, Durable Object and fetch CLIENT spans under the SERVER span", async () => {
@@ -266,6 +284,44 @@ describe("in-code CLIENT spans", () => {
     expect(counts[1]).toBeLessThanOrEqual(MAX_CLIENT_SPANS_PER_REQUEST);
     expect(JSON.stringify(bodies[0]).length).toBeLessThanOrEqual(64 * 1024);
     expect(JSON.stringify(bodies[1]).length).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  it("passes Secrets Store and service bindings through untouched", () => {
+    // An RPC stub answers every property with a callable, so it looks like any
+    // binding shape. A wrapped Secrets Store binding broke Access on staging.
+    const rpcStub = new Proxy(
+      {},
+      { get: (_target, property) => (property === "then" ? undefined : () => "value") },
+    );
+    const environment = {
+      ACCESS_POLICY_AUD_STORE: rpcStub,
+      REPORT_AUTH_DNS: rpcStub,
+      OTHER: rpcStub,
+    };
+    const view = instrumentEnvironment(environment, new RequestTracer((n) => new Uint8Array(n)));
+    expect(view.ACCESS_POLICY_AUD_STORE).toBe(rpcStub);
+    expect(view.REPORT_AUTH_DNS).toBe(rpcStub);
+    expect(view.OTHER).toBe(rpcStub);
+  });
+
+  it("instruments exactly the D1, KV and Durable Object bindings wrangler.jsonc declares", () => {
+    const root = path.resolve(import.meta.dirname, "../..");
+    const config = ts.parseConfigFileTextToJson(
+      path.join(root, "wrangler.jsonc"),
+      readFileSync(path.join(root, "wrangler.jsonc"), "utf8"),
+    ).config;
+    const d1 = new Set<string>();
+    const kv = new Set<string>();
+    const durableObjects = new Set<string>();
+    for (const worker of Object.values(config.env) as WranglerWorker[]) {
+      for (const binding of worker.d1_databases ?? []) d1.add(binding.binding);
+      for (const binding of worker.kv_namespaces ?? []) kv.add(binding.binding);
+      for (const binding of worker.durable_objects?.bindings ?? [])
+        durableObjects.add(binding.name);
+    }
+    expect([...D1_BINDINGS].sort()).toEqual([...d1].sort());
+    expect([...KV_BINDINGS].sort()).toEqual([...kv].sort());
+    expect([...DURABLE_OBJECT_BINDINGS].sort()).toEqual([...durableObjects].sort());
   });
 
   it("is a plain pass-through when export is not configured", async () => {

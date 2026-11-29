@@ -355,22 +355,45 @@ function instrumentNamespace(namespace: object, name: string, tracer: RequestTra
   });
 }
 
+/**
+ * The bindings to instrument, by the names `wrangler.jsonc` gives them (a test
+ * keeps these in step with it). Kind is chosen by name, never by shape: Secrets
+ * Store and service bindings are RPC stubs that answer every property with a
+ * callable, so they look like D1, KV or a namespace, and a wrapped Secrets Store
+ * binding failed every read (staging Access, 2026-11-29). Anything not named
+ * here passes through untouched.
+ */
+export const D1_BINDINGS: ReadonlySet<string> = new Set(["DB"]);
+export const KV_BINDINGS: ReadonlySet<string> = new Set(["CACHE"]);
+export const DURABLE_OBJECT_BINDINGS: ReadonlySet<string> = new Set([
+  "AUTHENTICATED_API_RATE_LIMITER",
+  "CHAT_THREAD_STATE",
+  "DURABLE_INBOX",
+  "INBOUND_ADMISSION_STATE",
+  "INBOUND_EXTRACTION_COUNTER",
+  "MTA_STS_PUBLICATION_COORDINATOR",
+  "SMTP_PROBE_CONTAINER",
+  "TENANT_COORDINATOR",
+]);
+
 function instrumentBinding(name: string, value: object, tracer: RequestTracer): unknown {
   const shape = value as Unknown;
-  if (hasFunctions(shape, ["prepare", "batch", "exec"])) return instrumentD1(shape, name, tracer);
-  if (hasFunctions(shape, ["get", "put", "delete", "list", "getWithMetadata"])) {
+  if (D1_BINDINGS.has(name) && hasFunctions(shape, ["prepare", "batch", "exec"])) {
+    return instrumentD1(shape, name, tracer);
+  }
+  if (KV_BINDINGS.has(name) && hasFunctions(shape, ["get", "put", "delete", "list"])) {
     return instrumentKv(value, name, tracer);
   }
-  if (hasFunctions(shape, ["idFromName", "idFromString", "newUniqueId", "get"])) {
+  if (DURABLE_OBJECT_BINDINGS.has(name) && hasFunctions(shape, ["idFromName", "get"])) {
     return instrumentNamespace(value, name, tracer);
   }
   return value;
 }
 
 /**
- * Returns a view of `environment` whose D1, KV and Durable Object namespace
- * bindings record CLIENT spans on `tracer`. Other values pass through
- * untouched, and the original environment is never mutated.
+ * Returns a view of `environment` whose named D1, KV and Durable Object
+ * namespace bindings record CLIENT spans on `tracer`. Other values pass
+ * through untouched, and the original environment is never mutated.
  */
 export function instrumentEnvironment<E extends object>(environment: E, tracer: RequestTracer): E {
   const cache = new Map<string, { readonly source: object; readonly wrapped: unknown }>();
