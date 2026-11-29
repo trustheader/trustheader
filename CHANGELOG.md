@@ -1,5 +1,56 @@
 # Changelog
 
+## [0.37.0](https://github.com/m7kni/dmarc-reporties/compare/v0.36.0...v0.37.0) (2026-11-29)
+
+
+### Features
+
+* **observability:** environment on every Worker and in-code client spans; native traces off ([#628](https://github.com/m7kni/dmarc-reporties/issues/628)) ([9c75383](https://github.com/m7kni/dmarc-reporties/commit/9c7538343b1607038b520220dc56d66d6a1a71ef))
+
+
+### Bug Fixes
+
+* **deps:** clear the npm advisory audit ([#97](https://github.com/m7kni/dmarc-reporties/issues/97)) ([0b15011](https://github.com/m7kni/dmarc-reporties/commit/0b15011c487c96e1ec10241d4bfb8a69b01c9a35))
+* **observability:** call RPC stub methods with Reflect.apply ([#631](https://github.com/m7kni/dmarc-reporties/issues/631)) ([e0e7e23](https://github.com/m7kni/dmarc-reporties/commit/e0e7e230e89bac6ce448ec47f89ea96af0f750df))
+* **observability:** instrument bindings by configured name, not by shape ([#629](https://github.com/m7kni/dmarc-reporties/issues/629)) ([f8d855d](https://github.com/m7kni/dmarc-reporties/commit/f8d855d240a4ff1bfddbe590190566555c05e314))
+* **policy:** scan a symbolic link as its link text in the public identifier check ([#218](https://github.com/m7kni/dmarc-reporties/issues/218)) ([be4959a](https://github.com/m7kni/dmarc-reporties/commit/be4959a7abffaa8916205b73647f75683fc0f20e))
+
+
+### Documentation
+
+* cut over to GitHub issues ([#135](https://github.com/m7kni/dmarc-reporties/issues/135)) ([b08a925](https://github.com/m7kni/dmarc-reporties/commit/b08a9250f3e9c31f7b6660347b9ab43a355d68bb))
+* move the Backlog.md board documents to .github/tracker/history ([#299](https://github.com/m7kni/dmarc-reporties/issues/299)) ([a1669ae](https://github.com/m7kni/dmarc-reporties/commit/a1669ae296fadde08f5913f21ac974bd178c4b16)), closes [#216](https://github.com/m7kni/dmarc-reporties/issues/216)
+* publish canonical agent documents ([cc76f07](https://github.com/m7kni/dmarc-reporties/commit/cc76f0776a45e9ea0d0357d817526ba92f49b134))
+* publish canonical agent documents ([ae11eff](https://github.com/m7kni/dmarc-reporties/commit/ae11eff7df25edd5a2c4a7694ee2aa61831e55ba))
+* remove the frozen Backlog.md board and commit the complete id map ([#601](https://github.com/m7kni/dmarc-reporties/issues/601)) ([1883dfe](https://github.com/m7kni/dmarc-reporties/commit/1883dfea6aa7b26200732f21a55e4b4107d7d18a)), closes [#300](https://github.com/m7kni/dmarc-reporties/issues/300)
+
+
+### Build & CI
+
+* move the ac-evidence check to rknightion/.github v1.34.1 ([#623](https://github.com/m7kni/dmarc-reporties/issues/623)) ([e4abacd](https://github.com/m7kni/dmarc-reporties/commit/e4abacdccbd46e02679834d001eb30f1f2ecb3fa))
+* restrict downstream subscriptions to main ([c0b5edf](https://github.com/m7kni/dmarc-reporties/commit/c0b5edfb3169623fedaf1a553ee8f97e7c285364)), closes [#604](https://github.com/m7kni/dmarc-reporties/issues/604)
+* run PR metadata checks in their own workflow so body edits do not restart CI ([#621](https://github.com/m7kni/dmarc-reporties/issues/621)) ([7c8ff99](https://github.com/m7kni/dmarc-reporties/commit/7c8ff9947f9f9169f3544a98a83e8a909bbfb183))
+* run the gate and the staging deploy on the Zoomies runner fleet ([#616](https://github.com/m7kni/dmarc-reporties/issues/616)) ([505a259](https://github.com/m7kni/dmarc-reporties/commit/505a259eb26da73875660d4862d6ab9007e757eb))
+* run the gate, release maintenance and the docs-sync trigger on the runner fleet ([#617](https://github.com/m7kni/dmarc-reporties/issues/617)) ([8a76c3b](https://github.com/m7kni/dmarc-reporties/commit/8a76c3b2645f3dd0cc3cca25725e179e47b06746))
+* run the production deploy and the evidence workflows on the runner fleet ([#618](https://github.com/m7kni/dmarc-reporties/issues/618)) ([4db898d](https://github.com/m7kni/dmarc-reporties/commit/4db898d088cc3fa10450a7f17369c4f70e493b8d))
+* trim repeated CI work (fleet CI review) ([#625](https://github.com/m7kni/dmarc-reporties/issues/625)) ([e17617f](https://github.com/m7kni/dmarc-reporties/commit/e17617f268aa8c5aba82807855c880918dd1e1ac))
+* wire the GitHub issue tracker tools, evidence check and zizmor ([#99](https://github.com/m7kni/dmarc-reporties/issues/99)) ([a9c3d60](https://github.com/m7kni/dmarc-reporties/commit/a9c3d60f1d953aa40b369efb38c6dcad9ff5631a))
+
+
+### Miscellaneous
+
+* add Cursor Cloud environment ([#611](https://github.com/m7kni/dmarc-reporties/issues/611)) ([23dc589](https://github.com/m7kni/dmarc-reporties/commit/23dc589e4df78c7f5b1071b5df7636b6d1525684))
+* remove the .cursor folder ([#622](https://github.com/m7kni/dmarc-reporties/issues/622)) ([2ef02e1](https://github.com/m7kni/dmarc-reporties/commit/2ef02e1f0a43796b8d4f66f977471395d4f4b7f1))
+* remove the retired fan-out/wave loop protocol ([1e910b8](https://github.com/m7kni/dmarc-reporties/commit/1e910b87b1733cd9a9b5f1b66ab93f92b7a2fed6))
+* retire legacy review configuration ([f85e46e](https://github.com/m7kni/dmarc-reporties/commit/f85e46ebfecbb961ea7b57dc14db9997130f84de))
+* **vended:** sync from rknightion/.github main ([#217](https://github.com/m7kni/dmarc-reporties/issues/217)) ([3b7bb5b](https://github.com/m7kni/dmarc-reporties/commit/3b7bb5b733556c13a5cd70f2b951b9b4a8d1d8e5))
+* **vended:** sync from rknightion/.github main ([#603](https://github.com/m7kni/dmarc-reporties/issues/603)) ([72ff936](https://github.com/m7kni/dmarc-reporties/commit/72ff936b149dc2c34510b993a630eae3676f687a))
+* **vended:** sync from rknightion/.github main ([#614](https://github.com/m7kni/dmarc-reporties/issues/614)) ([403525a](https://github.com/m7kni/dmarc-reporties/commit/403525acaeeff17173792ba3d9ef207c3a9d2d70))
+* **vended:** sync from rknightion/.github main ([#615](https://github.com/m7kni/dmarc-reporties/issues/615)) ([4f7560f](https://github.com/m7kni/dmarc-reporties/commit/4f7560f562e4fff8fe62b1cd30e2cbb73b0555b6))
+* **vended:** sync from rknightion/.github main ([#619](https://github.com/m7kni/dmarc-reporties/issues/619)) ([54b1f90](https://github.com/m7kni/dmarc-reporties/commit/54b1f90327ecd89cf5d40231f3f39617f1bf6fc4))
+* **vended:** sync from rknightion/.github main ([#620](https://github.com/m7kni/dmarc-reporties/issues/620)) ([6856e29](https://github.com/m7kni/dmarc-reporties/commit/6856e29d003cd29a3afa5fcfa51b4d5defc63ced))
+* **vended:** sync from rknightion/.github main ([#624](https://github.com/m7kni/dmarc-reporties/issues/624)) ([73e8fb1](https://github.com/m7kni/dmarc-reporties/commit/73e8fb1072f37bf64dc52ff9fe6a0962776969f7))
+
 ## [0.36.0](https://github.com/m7kni/dmarc-reporties/compare/v0.35.2...v0.36.0) (2026-10-12)
 
 
