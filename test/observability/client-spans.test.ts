@@ -304,6 +304,35 @@ describe("in-code CLIENT spans", () => {
     expect(view.OTHER).toBe(rpcStub);
   });
 
+  it("calls a Durable Object RPC method by name, not through its .apply property", async () => {
+    // On an RPC stub every property, `apply` included, is a remote method, so
+    // `method.apply(stub, args)` calls a method named "admit.apply" (staging,
+    // 2026-11-29). Record the remote paths a call reaches.
+    const calls: string[] = [];
+    const remote = (path: string): unknown =>
+      new Proxy(() => undefined, {
+        get: (_target, property) =>
+          property === "then"
+            ? undefined
+            : remote(path === "" ? String(property) : `${path}.${String(property)}`),
+        apply: (_target, _this, args) => {
+          calls.push(path);
+          return Promise.resolve(args[0]);
+        },
+      });
+    const stub = remote("");
+    const namespace = { idFromName: (name: string) => name, get: () => stub };
+    const view = instrumentEnvironment(
+      { TENANT_COORDINATOR: namespace },
+      new RequestTracer((n) => new Uint8Array(n)),
+    );
+    const coordinator = view.TENANT_COORDINATOR.get() as {
+      admit: (value: number) => Promise<number>;
+    };
+    await expect(coordinator.admit(7)).resolves.toBe(7);
+    expect(calls).toEqual(["admit"]);
+  });
+
   it("instruments exactly the D1, KV and Durable Object bindings wrangler.jsonc declares", () => {
     const root = path.resolve(import.meta.dirname, "../..");
     const config = ts.parseConfigFileTextToJson(

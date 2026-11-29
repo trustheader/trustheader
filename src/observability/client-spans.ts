@@ -225,7 +225,8 @@ function instrumentD1(database: Unknown, name: string, tracer: RequestTracer): u
         if (property === "bind") {
           return (...values: unknown[]) =>
             wrapStatement(
-              (Reflect.get(target, "bind", target) as (...v: unknown[]) => object).apply(
+              Reflect.apply(
+                Reflect.get(target, "bind", target) as (...v: unknown[]) => object,
                 target,
                 values,
               ),
@@ -279,7 +280,7 @@ function instrumentD1(database: Unknown, name: string, tracer: RequestTracer): u
       if (property === "withSession") {
         return (...args: unknown[]) =>
           instrumentD1(
-            (target.withSession as (...a: unknown[]) => Unknown).apply(target, args),
+            Reflect.apply(target.withSession as (...a: unknown[]) => Unknown, target, args),
             name,
             tracer,
           );
@@ -307,7 +308,7 @@ function instrumentKv(namespace: object, name: string, tracer: RequestTracer): u
               "db.name": name,
               "db.operation.name": property,
             },
-            async () => method.apply(target, args),
+            async () => Reflect.apply(method, target, args),
           );
       }
       return bindIfFunction(target, property);
@@ -332,7 +333,9 @@ function instrumentStub(stub: object, name: string, tracer: RequestTracer): unkn
             "rpc.system": "cloudflare-durable-object",
             "rpc.method": property,
           },
-          async () => (value as (...a: unknown[]) => unknown).apply(target, args),
+          // Reflect.apply, never value.apply: on an RPC stub `apply` is itself a
+          // remote method name, so value.apply(...) calls "<method>.apply".
+          async () => Reflect.apply(value as (...a: unknown[]) => unknown, target, args),
         );
     },
   });
@@ -343,12 +346,13 @@ function instrumentNamespace(namespace: object, name: string, tracer: RequestTra
     get(target, property) {
       if (property === "get" || property === "getByName") {
         const method = Reflect.get(target, property, target) as (...a: unknown[]) => object;
-        return (...args: unknown[]) => instrumentStub(method.apply(target, args), name, tracer);
+        return (...args: unknown[]) =>
+          instrumentStub(Reflect.apply(method, target, args), name, tracer);
       }
       if (property === "jurisdiction") {
         const method = Reflect.get(target, property, target) as (...a: unknown[]) => object;
         return (...args: unknown[]) =>
-          instrumentNamespace(method.apply(target, args), name, tracer);
+          instrumentNamespace(Reflect.apply(method, target, args), name, tracer);
       }
       return bindIfFunction(target, property);
     },
