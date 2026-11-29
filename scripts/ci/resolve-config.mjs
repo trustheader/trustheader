@@ -251,6 +251,39 @@ function applyStagingStoreOverlay(config) {
   }
 }
 
+// The frozen Grafana Knowledge Graph vocabulary for deployment.environment.name.
+const TELEMETRY_ENVIRONMENT_NAMES = Object.freeze(["production", "test"]);
+
+function requiredTelemetryEnvironmentName(value) {
+  if (!TELEMETRY_ENVIRONMENT_NAMES.includes(value))
+    fail("selected telemetry environment name must be production or test");
+  return value;
+}
+
+// Every Worker that exports direct OTLP gets the same environment name, so the
+// exporter can stamp deployment.environment.name on its resource.
+function applyTelemetryEnvironmentName(config, name) {
+  for (const worker of Object.values(config.env)) {
+    if (worker?.vars?.OTLP_EXPORT_ENDPOINT !== undefined) {
+      worker.vars.DEPLOYMENT_ENVIRONMENT_NAME = name;
+    }
+  }
+}
+
+// Workers with the direct OTLP exporter export traces in code
+// (src/observability/otlp.ts) so they carry deployment.environment.name.
+// Cloudflare's native Workers trace export cannot, and would add a second set of
+// services named after the scripts, so whatever the tracked file says it is
+// off for them. Workers without the exporter (the relays) keep native traces,
+// or they would have none. Native logs are kept everywhere.
+function disableNativeTraces(config) {
+  for (const worker of Object.values(config.env)) {
+    if (worker?.observability === undefined || worker.observability === null) continue;
+    if (worker.vars?.OTLP_EXPORT_ENDPOINT === undefined) continue;
+    worker.observability.traces = { ...worker.observability.traces, enabled: false };
+  }
+}
+
 async function loadEnvironmentDefinition(deploymentEnvironment) {
   const definitionPath = path.resolve(
     import.meta.dirname,
@@ -286,6 +319,9 @@ async function loadEnvironmentDefinition(deploymentEnvironment) {
   return {
     configurationSource,
     resourcePrefix: requiredString(environment.resourcePrefix, "selected resource prefix"),
+    telemetryEnvironmentName: requiredTelemetryEnvironmentName(
+      environment.telemetryEnvironmentName,
+    ),
   };
 }
 
@@ -491,6 +527,8 @@ async function main() {
     applyStagingStoreOverlay(config);
     validateStagingSecretNames(config);
   }
+  applyTelemetryEnvironmentName(config, deployment.telemetryEnvironmentName);
+  disableNativeTraces(config);
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, {
     encoding: "utf8",

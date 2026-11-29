@@ -122,9 +122,9 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      async () => {
+      async (tracedEnv) => {
         try {
-          const service = await serviceFor(this.env, this.ctx.props);
+          const service = await serviceFor(tracedEnv, this.ctx.props);
           return service === null ? { status: "unavailable" } : service.reconcile(policyDomain);
         } catch {
           return { status: "unavailable" };
@@ -143,9 +143,9 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      async () => {
+      async (tracedEnv) => {
         try {
-          const service = await serviceFor(this.env, this.ctx.props);
+          const service = await serviceFor(tracedEnv, this.ctx.props);
           return service === null ? { processed: 0, unavailable: 1 } : service.processDue();
         } catch {
           return { processed: 0, unavailable: 1 };
@@ -169,7 +169,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      () => applyExactValue(this.env, this.ctx.props, input),
+      (tracedEnv) => applyExactValue(tracedEnv, this.ctx.props, input),
     );
   }
 
@@ -186,7 +186,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      () => readBack(this.env, this.ctx.props, input),
+      (tracedEnv) => readBack(tracedEnv, this.ctx.props, input),
     );
   }
 
@@ -206,7 +206,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      () => writeMtaStsDiscovery(this.env, this.ctx.props, input),
+      (tracedEnv) => writeMtaStsDiscovery(tracedEnv, this.ctx.props, input),
     );
   }
 
@@ -225,7 +225,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      () => proofScratchWrite(this.env, this.ctx.props, input),
+      (tracedEnv) => proofScratchWrite(tracedEnv, this.ctx.props, input),
     );
   }
 
@@ -239,7 +239,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      () => proofTeardown(this.env, this.ctx.props, input),
+      (tracedEnv) => proofTeardown(tracedEnv, this.ctx.props, input),
     );
   }
 
@@ -258,7 +258,7 @@ export default class ReportAuthorizationDnsEntrypoint extends WorkerEntrypoint<
         environment: this.env,
         context: this.ctx,
       },
-      () => proofHostedSpfFixtureTeardown(this.env, this.ctx.props, input),
+      (tracedEnv) => proofHostedSpfFixtureTeardown(tracedEnv, this.ctx.props, input),
     );
   }
 }

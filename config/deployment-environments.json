@@ -9,11 +9,13 @@
   "environments": {
     "staging": {
       "resourcePrefix": "sta-trustheader",
+      "telemetryEnvironmentName": "test",
       "configurationSource": "tracked-legacy",
       "promotion": "main"
     },
     "production": {
       "resourcePrefix": "prd-trustheader",
+      "telemetryEnvironmentName": "production",
       "configurationSource": "protected-environment",
       "promotion": "release"
     }

@@ -8,4 +8,18 @@
  * plain function has no receiver requirement. The fault only appears in
  * production. Always fall back to this wrapper rather than to `fetch` itself.
  */
-export const defaultFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
+export const untracedFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
+
+let outboundFetch: typeof fetch = untracedFetch;
+
+/**
+ * Worker bundles install a request-aware wrapper here (see
+ * src/observability/client-spans.ts) so outbound calls become CLIENT spans.
+ * The browser bundle never installs one, and the OTLP exporter uses
+ * `untracedFetch` so it never traces itself.
+ */
+export function installOutboundFetch(wrapper: typeof fetch): void {
+  outboundFetch = wrapper;
+}
+
+export const defaultFetch: typeof fetch = (input, init) => outboundFetch(input, init);

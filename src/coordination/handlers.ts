@@ -63,6 +63,7 @@ import { requiresExternalAuthorization } from "../domains/records";
 import { captureDomainDnsSnapshot } from "../domains/snapshot";
 import { createExternalAuthorizationRecord } from "../ingest/addressing";
 import { resolveStoreFirstSecret, type SecretStoreBinding } from "../security/access";
+import { defaultFetch } from "../shared/fetcher";
 import { createResolver } from "../shared/resolver";
 import type { ChunkResult, LeaseKind, LeaseKindHandler } from "../shared/types";
 import {
@@ -612,7 +613,7 @@ function createAssessmentDeadline(deadlineAt: number): {
 
 function createDeadlineBoundFetcher(signal: AbortSignal): typeof fetch {
   return (input, init = {}) =>
-    fetch(input, {
+    defaultFetch(input, {
       ...init,
       signal:
         init.signal === undefined || init.signal === null

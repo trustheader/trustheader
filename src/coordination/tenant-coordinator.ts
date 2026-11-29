@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
+import { observeDirectOtlp } from "../observability";
 import type {
   ClaimResult,
   CoordinatorFailure,
@@ -310,7 +311,33 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     });
   }
 
-  async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
+  /**
+   * Alarm work (DNS and RDAP lookups, D1 writes) runs here, not in the queue
+   * consumer that armed it, and a Durable Object invocation does not inherit
+   * the caller's request context. Observe it as its own processor operation so
+   * those CLIENT spans reach the service graph.
+   */
+  alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
+    return observeDirectOtlp(
+      {
+        worker: "processor",
+        operation: "scheduled",
+        correlationId: crypto.randomUUID(),
+        environment: this.env,
+        context: { waitUntil: (promise) => this.ctx.waitUntil(promise) },
+      },
+      (tracedEnv) =>
+        this.#runAlarm(
+          alarmInfo,
+          tracedEnv === this.env ? this.#handlers : createLeaseKindHandlerRegistry(tracedEnv),
+        ),
+    );
+  }
+
+  async #runAlarm(
+    alarmInfo: AlarmInvocationInfo | undefined,
+    handlers: LeaseKindHandlerRegistry,
+  ): Promise<void> {
     const retryCount = alarmInfo?.retryCount ?? 0;
     await this.#rearmAlarm();
     const dueKinds = this.#dueKinds(Date.now());
@@ -340,12 +367,16 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     for (const kind of LEASE_KINDS) {
       if (!dueKinds.includes(kind)) continue;
       this.#clearSchedule(kind);
-      await this.#dispatchKind(kind, retryCount);
+      await this.#dispatchKind(kind, retryCount, handlers);
     }
     await this.#rearmAlarm();
   }
 
-  async #dispatchKind(kind: LeaseKind, retryCount: number): Promise<void> {
+  async #dispatchKind(
+    kind: LeaseKind,
+    retryCount: number,
+    handlers: LeaseKindHandlerRegistry,
+  ): Promise<void> {
     const lease = await this.acquireLease(kind, HANDLER_LEASE_TTL_MS);
     if (!lease.acquired || lease.leaseId === null) return;
 
@@ -355,7 +386,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     const subject = dequeuedSubject?.subject ?? null;
     this.#startRunState(kind, startedAt, subject);
     try {
-      const result = await this.#handlers[kind].runChunk({
+      const result = await handlers[kind].runChunk({
         tenantId,
         leaseId: lease.leaseId,
         cursor: subject,

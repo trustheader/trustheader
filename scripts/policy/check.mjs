@@ -136,14 +136,17 @@ function checkObservability(config, failures) {
       continue;
     }
 
-    for (const [signal, destination] of [
-      ["logs", "grafana-logs"],
-      ["traces", "grafana-traces"],
+    // Logs use Cloudflare's native export. Traces are exported in code, so the
+    // native trace export must stay explicitly off (it creates services with no
+    // deployment.environment.name).
+    for (const [signal, destination, expectEnabled] of [
+      ["logs", "grafana-logs", true],
+      ["traces", "grafana-traces", false],
     ]) {
       const signalConfig = worker.observability?.[signal];
       const prefix = `Design rule 11: ${workerName} observability.${signal}`;
-      if (!signalConfig || signalConfig.enabled !== true) {
-        failures.push(`${prefix}.enabled must be explicitly true.`);
+      if (!signalConfig || signalConfig.enabled !== expectEnabled) {
+        failures.push(`${prefix}.enabled must be explicitly ${expectEnabled}.`);
       }
       if (
         !Array.isArray(signalConfig?.destinations) ||

@@ -21,16 +21,24 @@ const workerNames = [
   "smtp_probe",
 ];
 
+const NATIVE_TRACE_WORKERS = ["relay", "relay_control"];
+
 describe("Worker observability configuration", () => {
-  it("keeps logs and traces enabled with both OTLP destinations for all nine environments", () => {
+  it("keeps native logs on everywhere and native traces only where no in-code exporter runs", () => {
     expect(Object.keys(config.env).sort()).toEqual(workerNames);
     for (const workerName of workerNames) {
       const observability = config.env[workerName].observability;
       expect(observability.logs).toEqual(
         expect.objectContaining({ enabled: true, destinations: ["grafana-logs"] }),
       );
-      expect(observability.traces).toEqual(
-        expect.objectContaining({ enabled: true, destinations: ["grafana-traces"] }),
+      const exportsInCode = config.env[workerName].vars?.OTLP_EXPORT_ENDPOINT !== undefined;
+      // Workers that export in code carry deployment.environment.name there; the
+      // relay Workers have no in-code exporter, so they keep the native export.
+      expect(exportsInCode, workerName).toBe(!NATIVE_TRACE_WORKERS.includes(workerName));
+      expect(observability.traces, workerName).toEqual(
+        exportsInCode
+          ? expect.objectContaining({ enabled: false })
+          : expect.objectContaining({ enabled: true, destinations: ["grafana-traces"] }),
       );
     }
   });

@@ -395,6 +395,43 @@ describe("deployment configuration resolver", () => {
     expect(resolved.env.ingest.secrets_store_secrets[0].secret_name).toBe(
       "TELEMETRY_SUBJECT_KEY_SECRET",
     );
+    for (const workerName of [
+      "ingest",
+      "processor",
+      "app",
+      "report_auth_dns",
+      "mcp",
+      "public",
+      "smtp_probe",
+    ]) {
+      expect(resolved.env[workerName].vars.DEPLOYMENT_ENVIRONMENT_NAME).toBe("test");
+    }
+    expect(resolved.env.relay.vars?.DEPLOYMENT_ENVIRONMENT_NAME).toBeUndefined();
+  });
+
+  it("forces native traces off for in-code exporters even if the tracked file enables them", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "staging.json");
+    const tracked = ts.parseConfigFileTextToJson(
+      path.join(repositoryRoot, "wrangler.jsonc"),
+      readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8"),
+    ).config;
+    for (const worker of Object.values(tracked.env)) worker.observability.traces.enabled = true;
+    writeFileSync(input, JSON.stringify(tracked));
+
+    const result = runResolver(input, output);
+    const resolved = JSON.parse(readFileSync(output, "utf8"));
+
+    expect(result.status).toBe(0);
+    for (const [workerName, worker] of Object.entries(resolved.env)) {
+      expect(worker.observability.logs.enabled, `${workerName} logs`).toBe(true);
+      expect(worker.observability.traces.enabled, `${workerName} traces`).toBe(
+        ["relay", "relay_control"].includes(workerName),
+      );
+    }
+    expect(resolved.compatibility_flags).toEqual(["nodejs_als"]);
   });
 
   it("applies only the frozen staging Store overlay and preserves compatibility fields", () => {
@@ -517,6 +554,24 @@ describe("deployment configuration resolver", () => {
 
     expect(result).toMatchObject({ error: "", output: "", status: 0 });
     expect(resolved.env.app.name).toBe("prd-trustheader-app");
+    for (const workerName of [
+      "ingest",
+      "processor",
+      "app",
+      "report_auth_dns",
+      "mcp",
+      "public",
+      "smtp_probe",
+    ]) {
+      expect(resolved.env[workerName].vars.DEPLOYMENT_ENVIRONMENT_NAME).toBe("production");
+    }
+    for (const [workerName, worker] of Object.entries(resolved.env)) {
+      expect(worker.observability.logs.enabled, `${workerName} logs`).toBe(true);
+      // The relay Workers have no in-code exporter and keep native traces.
+      expect(worker.observability.traces.enabled, `${workerName} traces`).toBe(
+        ["relay", "relay_control"].includes(workerName),
+      );
+    }
     expect(resolved.env.processor.analytics_engine_datasets[0].dataset).toBe("prd-trustheader");
     expect(resolved.env.app.analytics_engine_datasets[0].dataset).toBe("prd-trustheader");
     expect(resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-ingest");

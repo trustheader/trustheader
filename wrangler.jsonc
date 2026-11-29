@@ -1,6 +1,8 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "compatibility_date": "2026-08-17",
+  // AsyncLocalStorage carries the per-request tracer to outbound fetch spans.
+  "compatibility_flags": ["nodejs_als"],
   "env": {
     "ingest": {
       "name": "sta-trustheader-ingest",
@@ -15,7 +17,7 @@
           "persist": false
         },
         "traces": {
-          "enabled": true,
+          "enabled": false,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
           "persist": false
@@ -136,7 +138,7 @@
           "persist": false
         },
         "traces": {
-          "enabled": true,
+          "enabled": false,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
           "persist": false
@@ -322,7 +324,7 @@
           "persist": false
         },
         "traces": {
-          "enabled": true,
+          "enabled": false,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
           "persist": false
@@ -489,7 +491,7 @@
           "persist": false
         },
         "traces": {
-          "enabled": true,
+          "enabled": false,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
           "persist": false
@@ -551,7 +553,7 @@
           "persist": false
         },
         "traces": {
-          "enabled": true,
+          "enabled": false,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
           "persist": false
@@ -593,7 +595,7 @@
           "persist": false
         },
         "traces": {
-          "enabled": true,
+          "enabled": false,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
           "persist": false
@@ -676,7 +678,7 @@
           "persist": false
         },
         "traces": {
-          "enabled": true,
+          "enabled": false,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
           "persist": false
@@ -765,6 +767,7 @@
           "persist": false
         },
         "traces": {
+          // No in-code exporter in this Worker yet, so it keeps the native export.
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,
@@ -799,6 +802,7 @@
           "persist": false
         },
         "traces": {
+          // No in-code exporter in this Worker yet, so it keeps the native export.
           "enabled": true,
           "destinations": ["grafana-traces"],
           "head_sampling_rate": 1,

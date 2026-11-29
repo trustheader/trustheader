@@ -162,8 +162,8 @@ ${additionalImports.join("\n")}
       "CREATE TABLE example (tenant_id TEXT NOT NULL, id INTEGER PRIMARY KEY);\n",
   );
 
-  const signal = (destination) => ({
-    enabled: true,
+  const signal = (destination, enabled = true) => ({
+    enabled,
     destinations: [destination],
     head_sampling_rate: 1,
     persist: false,
@@ -175,7 +175,7 @@ ${additionalImports.join("\n")}
           main: "src/fixture-entry.ts",
           observability: {
             logs: signal("grafana-logs"),
-            traces: signal("grafana-traces"),
+            traces: signal("grafana-traces", false),
           },
         };
   const app = {

@@ -594,3 +594,87 @@ describe("direct OTLP export", () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });
+
+describe("direct OTLP resource identity", () => {
+  const WORKERS = [
+    ["ingest", "dmarc-reporties-ingest"],
+    ["processor", "dmarc-reporties-processor"],
+    ["app", "dmarc-reporties-app"],
+    ["public", "dmarc-reporties-public"],
+    ["report_auth_dns", "dmarc-reporties-report-authorization-dns"],
+    ["mcp", "dmarc-reporties-mcp"],
+    ["smtp_probe", "dmarc-reporties-smtp-probe"],
+  ] as const;
+  const ENVIRONMENTS = ["production", "test"] as const;
+
+  function resourceAttributes(resource: {
+    attributes: Array<{ key: string; value: { stringValue?: string } }>;
+  }): Record<string, string | undefined> {
+    return Object.fromEntries(resource.attributes.map((a) => [a.key, a.value.stringValue]));
+  }
+
+  it.each(
+    WORKERS.flatMap(([worker, service]) =>
+      ENVIRONMENTS.map((environment) => [worker, service, environment] as const),
+    ),
+  )(
+    "stamps %s (%s) with environment %s on logs, traces and metrics",
+    async (worker, service, environment) => {
+      const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+      const { context, settle } = waitUntilCollector();
+      const exporter = createDirectOtlpExporter(
+        {
+          OTLP_EXPORT_ENDPOINT: ENDPOINT,
+          OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+          OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+          DEPLOYMENT_ENVIRONMENT_NAME: environment,
+        },
+        { fetcher, sample: () => true, randomBytes: (length) => new Uint8Array(length).fill(7) },
+      );
+
+      exporter.schedule(context, [event({ worker })]);
+      await settle();
+
+      const bodies = fetcher.mock.calls.map((call) => JSON.parse(String(fetchCall(call)[1].body)));
+      expect(bodies).toHaveLength(3);
+      const resources = [
+        bodies.find((b) => b.resourceLogs)?.resourceLogs[0].resource,
+        bodies.find((b) => b.resourceSpans)?.resourceSpans[0].resource,
+        bodies.find((b) => b.resourceMetrics)?.resourceMetrics[0].resource,
+      ];
+      for (const resource of resources) {
+        expect(resourceAttributes(resource)).toMatchObject({
+          "service.name": service,
+          "service.namespace": "dmarc-reporties",
+          "deployment.environment.name": environment,
+        });
+        expect(resourceAttributes(resource)).not.toHaveProperty("deployment.environment");
+      }
+    },
+  );
+
+  it.each([[undefined], [""], ["staging"], ["prod"]])(
+    "never invents an environment from %j",
+    async (value) => {
+      const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+      const { context, settle } = waitUntilCollector();
+      const exporter = createDirectOtlpExporter(
+        {
+          OTLP_EXPORT_ENDPOINT: ENDPOINT,
+          OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+          OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+          ...(value === undefined ? {} : { DEPLOYMENT_ENVIRONMENT_NAME: value }),
+        },
+        { fetcher, sample: () => true },
+      );
+      exporter.schedule(context, [event()]);
+      await settle();
+      const body = JSON.parse(String(fetchCall(fetcher.mock.calls[0] as never)[1].body));
+      const attrs = resourceAttributes(
+        (body.resourceLogs ?? body.resourceSpans ?? body.resourceMetrics)[0].resource,
+      );
+      expect(attrs).not.toHaveProperty("deployment.environment.name");
+      expect(attrs["service.namespace"]).toBe("dmarc-reporties");
+    },
+  );
+});

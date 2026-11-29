@@ -1082,15 +1082,16 @@ export default {
         environment: env,
         context,
       },
-      () =>
+      (tracedEnv) =>
         handleAppRequest(request, {
-          ...env,
-          TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+          ...tracedEnv,
+          TENANT_COORDINATOR:
+            tracedEnv.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
           MTA_STS_PUBLICATION_COORDINATOR:
-            env.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
+            tracedEnv.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
           AUTHENTICATED_API_RATE_LIMITER:
-            env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as NonNullable<
+            tracedEnv.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+          REPORT_AUTH_DNS: tracedEnv.REPORT_AUTH_DNS as unknown as NonNullable<
             AppEnvironment["REPORT_AUTH_DNS"]
           >,
         }),
@@ -1106,15 +1107,16 @@ export default {
         environment: env,
         context,
       },
-      () =>
+      (tracedEnv) =>
         handleAppScheduled({
-          ...env,
-          TENANT_COORDINATOR: env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+          ...tracedEnv,
+          TENANT_COORDINATOR:
+            tracedEnv.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
           MTA_STS_PUBLICATION_COORDINATOR:
-            env.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
+            tracedEnv.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
           AUTHENTICATED_API_RATE_LIMITER:
-            env.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-          REPORT_AUTH_DNS: env.REPORT_AUTH_DNS as unknown as NonNullable<
+            tracedEnv.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+          REPORT_AUTH_DNS: tracedEnv.REPORT_AUTH_DNS as unknown as NonNullable<
             AppEnvironment["REPORT_AUTH_DNS"]
           >,
         }),

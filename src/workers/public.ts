@@ -208,7 +208,7 @@ export default {
         environment: env,
         context,
       },
-      () => handlePublicRequest(request, env),
+      (tracedEnv) => handlePublicRequest(request, tracedEnv),
     );
   },
 } satisfies ExportedHandler<Cloudflare.PublicEnv>;

@@ -510,7 +510,8 @@ export default {
         environment: env,
         context,
       },
-      () => ingestHandler.email(message, ingestEnvironmentFromGenerated(env), context),
+      (tracedEnv) =>
+        ingestHandler.email(message, ingestEnvironmentFromGenerated(tracedEnv), context),
     );
   },
 } satisfies ExportedHandler<GeneratedIngestEnvironment>;

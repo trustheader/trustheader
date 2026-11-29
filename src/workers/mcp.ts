@@ -724,7 +724,7 @@ export default {
         environment: env,
         context,
       },
-      () => handleMcpRequest(request, env),
+      (tracedEnv) => handleMcpRequest(request, tracedEnv),
     );
   },
 } satisfies ExportedHandler<Cloudflare.McpEnv>;

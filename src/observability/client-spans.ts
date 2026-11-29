@@ -1,0 +1,390 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { installOutboundFetch, untracedFetch } from "../shared/fetcher";
+
+/**
+ * Request-scoped CLIENT spans for the direct OTLP exporter.
+ *
+ * Cloudflare's native Workers trace export drew service-graph edges to D1, KV,
+ * Durable Object storage and outbound hosts. The native export cannot carry
+ * resource attributes, so the Workers export in code instead and this module
+ * records the same edges as CLIENT spans with `peer.service`.
+ *
+ * Like the exporter, nothing here is shared across requests. A tracer lives for
+ * one `observeDirectOtlp` call; the environment wrapper holds it by closure and
+ * outbound `fetch` finds it through AsyncLocalStorage, never a module global.
+ */
+export const MAX_CLIENT_SPANS_PER_REQUEST = 100;
+
+export const PEER_D1 = "cloudflare-d1";
+export const PEER_KV = "cloudflare-kv";
+export const PEER_DURABLE_OBJECT = "cloudflare-durable-object-sql";
+
+export const PEER_EXTERNAL = "external-https";
+
+/**
+ * Fixed third-party hosts the Workers call. Only these are exported as
+ * `server.address` and `peer.service`. Any other host (an MTA-STS policy
+ * host, an RDAP server picked from the bootstrap, a customer URL) can name a
+ * monitored domain, so it is reported as one closed peer with no address.
+ */
+export const KNOWN_OUTBOUND_HOSTS: ReadonlySet<string> = new Set([
+  "api.botframework.com",
+  "api.certspotter.com",
+  "api.cloudflare.com",
+  "check.spamhaus.org",
+  "data.iana.org",
+  "dns.google",
+  "iptoasn.com",
+  "login.botframework.com",
+  "login.microsoftonline.com",
+  "publicsuffix.org",
+  "spamcheck.postmarkapp.com",
+]);
+
+export type SpanAttributeValue = string | number | boolean;
+
+export interface ClientSpanRecord {
+  readonly spanId: string;
+  readonly name: string;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly attributes: Readonly<Record<string, SpanAttributeValue>>;
+  readonly error?: string;
+}
+
+export interface ClientSpanOutcome {
+  readonly attributes?: Readonly<Record<string, SpanAttributeValue>>;
+  readonly error?: string;
+}
+
+export interface RequestTraceSnapshot {
+  readonly traceId: string;
+  readonly rootSpanId: string;
+  readonly clientSpans: readonly ClientSpanRecord[];
+}
+
+function hex(bytes: Uint8Array): string {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export class RequestTracer {
+  readonly traceId: string;
+  readonly rootSpanId: string;
+  readonly #spans: ClientSpanRecord[] = [];
+  readonly #randomBytes: (length: number) => Uint8Array;
+  readonly #now: () => number;
+
+  constructor(randomBytes: (length: number) => Uint8Array, now: () => number = Date.now) {
+    this.#randomBytes = randomBytes;
+    this.#now = now;
+    this.traceId = hex(randomBytes(16));
+    this.rootSpanId = hex(randomBytes(8));
+  }
+
+  snapshot(): RequestTraceSnapshot {
+    return {
+      traceId: this.traceId,
+      rootSpanId: this.rootSpanId,
+      clientSpans: [...this.#spans],
+    };
+  }
+
+  /** Runs `work` as a CLIENT span under the request's root span. */
+  async client<T>(
+    name: string,
+    attributes: Readonly<Record<string, SpanAttributeValue>>,
+    work: () => Promise<T> | T,
+    describe?: (result: T) => ClientSpanOutcome | undefined,
+  ): Promise<T> {
+    const startMs = this.#now();
+    const spanId = hex(this.#randomBytes(8));
+    try {
+      const result = await work();
+      const outcome = describe?.(result);
+      this.#record({
+        spanId,
+        name,
+        startMs,
+        endMs: this.#now(),
+        attributes: { ...attributes, ...outcome?.attributes },
+        ...(outcome?.error === undefined ? {} : { error: outcome.error }),
+      });
+      return result;
+    } catch (error) {
+      this.#record({
+        spanId,
+        name,
+        startMs,
+        endMs: this.#now(),
+        attributes,
+        error: error instanceof Error ? error.name : "error",
+      });
+      throw error;
+    }
+  }
+
+  #record(span: ClientSpanRecord): void {
+    // Bounded so one chatty request cannot grow without limit; the export path
+    // trims further to fit the payload cap.
+    if (this.#spans.length < MAX_CLIENT_SPANS_PER_REQUEST) this.#spans.push(span);
+  }
+}
+
+const storage = new AsyncLocalStorage<RequestTracer>();
+
+export function runWithTracer<T>(tracer: RequestTracer, work: () => T): T {
+  return storage.run(tracer, work);
+}
+
+export function currentTracer(): RequestTracer | undefined {
+  return storage.getStore();
+}
+
+function requestUrl(input: Parameters<typeof fetch>[0]): URL | undefined {
+  try {
+    if (typeof input === "string") return new URL(input);
+    if (input instanceof URL) return input;
+    return new URL(input.url);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Outbound `fetch` for Worker code. Records a CLIENT span when called inside an
+ * instrumented request, and is a plain fetch otherwise. The span never carries
+ * the path or query, and names the host only when it is in
+ * `KNOWN_OUTBOUND_HOSTS`; see there.
+ */
+const tracedOutboundFetch: typeof fetch = (input, init) => {
+  const tracer = currentTracer();
+  const url = requestUrl(input);
+  if (tracer === undefined || url === undefined) return untracedFetch(input, init);
+  const method = (
+    init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET")
+  ).toUpperCase();
+  const known = KNOWN_OUTBOUND_HOSTS.has(url.hostname.toLowerCase());
+  return tracer.client(
+    method,
+    {
+      "http.request.method": method,
+      "url.scheme": url.protocol.replace(":", ""),
+      ...(known
+        ? {
+            "server.address": url.hostname.toLowerCase(),
+            "server.port":
+              url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port),
+            "peer.service": url.hostname.toLowerCase(),
+          }
+        : { "peer.service": PEER_EXTERNAL }),
+    },
+    () => untracedFetch(input, init),
+    (response) => ({
+      attributes: { "http.response.status_code": response.status },
+      ...(response.status >= 500 ? { error: String(response.status) } : {}),
+    }),
+  );
+};
+
+installOutboundFetch(tracedOutboundFetch);
+
+type Unknown = Record<string, unknown>;
+
+function hasFunctions(value: Unknown, names: readonly string[]): boolean {
+  return names.every((name) => typeof value[name] === "function");
+}
+
+function bindIfFunction(target: object, property: string | symbol): unknown {
+  const value: unknown = Reflect.get(target, property, target);
+  return typeof value === "function" ? value.bind(target) : value;
+}
+
+function sqlVerb(sql: string): string {
+  return /^\s*([A-Za-z]+)/u.exec(sql)?.[1]?.toUpperCase() ?? "QUERY";
+}
+
+const originalStatements = new WeakMap<object, object>();
+
+function instrumentD1(database: Unknown, name: string, tracer: RequestTracer): unknown {
+  const spanned = <T>(label: string, operation: string, work: () => Promise<T>): Promise<T> =>
+    tracer.client(
+      `${label} ${name}`,
+      {
+        "peer.service": PEER_D1,
+        "db.system": PEER_D1,
+        "db.name": name,
+        "db.operation.name": operation,
+      },
+      work,
+    );
+
+  const wrapStatement = (statement: object, sql: string): object => {
+    const wrapped = new Proxy(statement, {
+      get(target, property) {
+        if (property === "bind") {
+          return (...values: unknown[]) =>
+            wrapStatement(
+              (Reflect.get(target, "bind", target) as (...v: unknown[]) => object).apply(
+                target,
+                values,
+              ),
+              sql,
+            );
+        }
+        if (
+          property === "first" ||
+          property === "all" ||
+          property === "run" ||
+          property === "raw"
+        ) {
+          return (...args: unknown[]) =>
+            spanned(sqlVerb(sql), String(property), async () =>
+              Reflect.apply(Reflect.get(target, property, target) as () => unknown, target, args),
+            );
+        }
+        return bindIfFunction(target, property);
+      },
+    });
+    originalStatements.set(wrapped, statement);
+    return wrapped;
+  };
+
+  const unwrap = (statement: unknown): unknown =>
+    typeof statement === "object" && statement !== null
+      ? (originalStatements.get(statement) ?? statement)
+      : statement;
+
+  return new Proxy(database, {
+    get(target, property) {
+      if (property === "prepare") {
+        return (sql: string) =>
+          wrapStatement((target.prepare as (s: string) => object).call(target, sql), sql);
+      }
+      if (property === "batch") {
+        return (statements: unknown[]) =>
+          spanned("BATCH", "batch", async () =>
+            (target.batch as (s: unknown[]) => Promise<unknown>).call(
+              target,
+              statements.map(unwrap),
+            ),
+          );
+      }
+      if (property === "exec") {
+        return (sql: string) =>
+          spanned(sqlVerb(sql), "exec", async () =>
+            (target.exec as (s: string) => Promise<unknown>).call(target, sql),
+          );
+      }
+      if (property === "withSession") {
+        return (...args: unknown[]) =>
+          instrumentD1(
+            (target.withSession as (...a: unknown[]) => Unknown).apply(target, args),
+            name,
+            tracer,
+          );
+      }
+      return bindIfFunction(target, property);
+    },
+  });
+}
+
+const KV_METHODS = new Set(["get", "getWithMetadata", "put", "delete", "list"]);
+
+function instrumentKv(namespace: object, name: string, tracer: RequestTracer): unknown {
+  return new Proxy(namespace, {
+    get(target, property) {
+      if (typeof property === "string" && KV_METHODS.has(property)) {
+        const method = Reflect.get(target, property, target) as (
+          ...a: unknown[]
+        ) => Promise<unknown>;
+        return (...args: unknown[]) =>
+          tracer.client(
+            `${property} ${name}`,
+            {
+              "peer.service": PEER_KV,
+              "db.system": PEER_KV,
+              "db.name": name,
+              "db.operation.name": property,
+            },
+            async () => method.apply(target, args),
+          );
+      }
+      return bindIfFunction(target, property);
+    },
+  });
+}
+
+function instrumentStub(stub: object, name: string, tracer: RequestTracer): unknown {
+  return new Proxy(stub, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof property === "symbol" || property === "then" || typeof value !== "function") {
+        return value;
+      }
+      return (...args: unknown[]) =>
+        tracer.client(
+          `${name} ${property}`,
+          {
+            "peer.service": PEER_DURABLE_OBJECT,
+            "db.system": PEER_DURABLE_OBJECT,
+            "db.name": name,
+            "rpc.system": "cloudflare-durable-object",
+            "rpc.method": property,
+          },
+          async () => (value as (...a: unknown[]) => unknown).apply(target, args),
+        );
+    },
+  });
+}
+
+function instrumentNamespace(namespace: object, name: string, tracer: RequestTracer): unknown {
+  return new Proxy(namespace, {
+    get(target, property) {
+      if (property === "get" || property === "getByName") {
+        const method = Reflect.get(target, property, target) as (...a: unknown[]) => object;
+        return (...args: unknown[]) => instrumentStub(method.apply(target, args), name, tracer);
+      }
+      if (property === "jurisdiction") {
+        const method = Reflect.get(target, property, target) as (...a: unknown[]) => object;
+        return (...args: unknown[]) =>
+          instrumentNamespace(method.apply(target, args), name, tracer);
+      }
+      return bindIfFunction(target, property);
+    },
+  });
+}
+
+function instrumentBinding(name: string, value: object, tracer: RequestTracer): unknown {
+  const shape = value as Unknown;
+  if (hasFunctions(shape, ["prepare", "batch", "exec"])) return instrumentD1(shape, name, tracer);
+  if (hasFunctions(shape, ["get", "put", "delete", "list", "getWithMetadata"])) {
+    return instrumentKv(value, name, tracer);
+  }
+  if (hasFunctions(shape, ["idFromName", "idFromString", "newUniqueId", "get"])) {
+    return instrumentNamespace(value, name, tracer);
+  }
+  return value;
+}
+
+/**
+ * Returns a view of `environment` whose D1, KV and Durable Object namespace
+ * bindings record CLIENT spans on `tracer`. Other values pass through
+ * untouched, and the original environment is never mutated.
+ */
+export function instrumentEnvironment<E extends object>(environment: E, tracer: RequestTracer): E {
+  const cache = new Map<string, { readonly source: object; readonly wrapped: unknown }>();
+  return new Proxy(environment, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof property !== "string" || typeof value !== "object" || value === null) {
+        return value;
+      }
+      const cached = cache.get(property);
+      if (cached?.source === value) return cached.wrapped;
+      const wrapped = instrumentBinding(property, value, tracer);
+      cache.set(property, { source: value, wrapped });
+      return wrapped;
+    },
+  });
+}

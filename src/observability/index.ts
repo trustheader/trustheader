@@ -42,6 +42,7 @@ export {
   type OtlpOutcome,
   type OtlpWaitUntilContext,
   type OtlpWorker,
+  type TelemetryEnvironmentName,
   observeDirectOtlp,
 } from "./otlp";
 export {

@@ -1998,7 +1998,7 @@ export default {
         environment: env,
         context,
       },
-      () => processorHandler.scheduled(controller, env),
+      (tracedEnv) => processorHandler.scheduled(controller, tracedEnv),
     );
   },
   queue(batch, env, context): Promise<void> {
@@ -2011,7 +2011,7 @@ export default {
         environment: env,
         context,
       },
-      () => processorHandler.queue(batch, env),
+      (tracedEnv) => processorHandler.queue(batch, tracedEnv),
     );
   },
 } satisfies ExportedHandler<Cloudflare.ProcessorEnv>;

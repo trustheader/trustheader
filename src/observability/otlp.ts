@@ -1,4 +1,10 @@
-import { defaultFetch } from "../shared/fetcher";
+import { untracedFetch } from "../shared/fetcher";
+import {
+  type ClientSpanRecord,
+  instrumentEnvironment,
+  RequestTracer,
+  runWithTracer,
+} from "./client-spans";
 
 /**
  * Direct OTLP export deliberately has no module-scoped event buffer. A Worker
@@ -39,6 +45,15 @@ export interface OtlpOperationEvent {
   readonly endedAt: Date;
   readonly httpMethod?: string;
   readonly httpStatus?: number;
+  /**
+   * The request's own trace identity and the CLIENT spans recorded under it.
+   * Absent for events that were not produced by `observeDirectOtlp`.
+   */
+  readonly trace?: {
+    readonly traceId: string;
+    readonly spanId: string;
+    readonly clientSpans: readonly ClientSpanRecord[];
+  };
 }
 
 export interface OtlpExportEnvironment {
@@ -46,6 +61,12 @@ export interface OtlpExportEnvironment {
   readonly OTLP_EXPORT_AUTHORIZATION_STORE?: Pick<SecretsStoreSecret, "get">;
   readonly OTLP_EXPORT_AUTHORIZATION?: string;
   readonly OTLP_DEPLOYMENT_RUN_ID?: string;
+  /**
+   * Set by the deploy-time config resolver: "production" or "test". Emitted as
+   * the deployment.environment.name resource attribute; anything else is
+   * dropped rather than invented.
+   */
+  readonly DEPLOYMENT_ENVIRONMENT_NAME?: string;
 }
 
 export interface OtlpWaitUntilContext {
@@ -71,6 +92,7 @@ interface OtlpExportConfiguration {
   readonly authorization?: string;
   readonly authorizationStore?: Pick<SecretsStoreSecret, "get">;
   readonly deploymentRunId: string;
+  readonly environmentName?: TelemetryEnvironmentName;
   readonly logsUrl: string;
   readonly metricsUrl: string;
   readonly tracesUrl: string;
@@ -81,11 +103,19 @@ interface OtlpAttribute {
   readonly value: { readonly stringValue?: string; readonly intValue?: string };
 }
 
+export type TelemetryEnvironmentName = "production" | "test";
+
+function telemetryEnvironmentName(value: string | undefined): TelemetryEnvironmentName | undefined {
+  const normalized = value?.trim();
+  return normalized === "production" || normalized === "test" ? normalized : undefined;
+}
+
 function configuredExporter(env: OtlpExportEnvironment): OtlpExportConfiguration | undefined {
   const endpoint = env.OTLP_EXPORT_ENDPOINT?.trim();
   const authorization = env.OTLP_EXPORT_AUTHORIZATION?.trim();
   const authorizationStore = env.OTLP_EXPORT_AUTHORIZATION_STORE;
   const deploymentRunId = env.OTLP_DEPLOYMENT_RUN_ID?.trim();
+  const environmentName = telemetryEnvironmentName(env.DEPLOYMENT_ENVIRONMENT_NAME);
   if (
     endpoint === undefined ||
     endpoint === "" ||
@@ -112,6 +142,7 @@ function configuredExporter(env: OtlpExportEnvironment): OtlpExportConfiguration
       ...(authorization === undefined || authorization === "" ? {} : { authorization }),
       ...(authorizationStore === undefined ? {} : { authorizationStore }),
       deploymentRunId,
+      ...(environmentName === undefined ? {} : { environmentName }),
       logsUrl: new URL("v1/logs", base).toString(),
       tracesUrl: new URL("v1/traces", base).toString(),
       metricsUrl: new URL("v1/metrics", base).toString(),
@@ -166,7 +197,7 @@ function serviceName(worker: OtlpWorker): string {
 
 function resource(
   worker: OtlpWorker,
-  deploymentRunId: string,
+  configuration: Pick<OtlpExportConfiguration, "deploymentRunId" | "environmentName">,
 ): {
   readonly attributes: readonly OtlpAttribute[];
 } {
@@ -174,11 +205,19 @@ function resource(
     attributes: [
       { key: "service.name", value: { stringValue: serviceName(worker) } },
       { key: "service.namespace", value: { stringValue: "dmarc-reporties" } },
+      ...(configuration.environmentName === undefined
+        ? []
+        : [
+            {
+              key: "deployment.environment.name",
+              value: { stringValue: configuration.environmentName },
+            },
+          ]),
       { key: "cloud.provider", value: { stringValue: "cloudflare" } },
       { key: "telemetry.export.mode", value: { stringValue: "direct" } },
       {
         key: "dmarc.deployment.run_id",
-        value: { stringValue: deploymentRunId },
+        value: { stringValue: configuration.deploymentRunId },
       },
     ],
   };
@@ -295,13 +334,32 @@ function boundedJson<T>(
   return undefined;
 }
 
-function logsPayload(events: readonly OtlpOperationEvent[], deploymentRunId: string): object {
+/**
+ * Trims CLIENT spans before it ever drops a SERVER/INTERNAL span: the request
+ * span is the useful one, the children are best effort.
+ */
+function boundedTraces(
+  events: readonly OtlpOperationEvent[],
+  build: (events: readonly OtlpOperationEvent[], maxClientSpans: number) => object,
+): string | undefined {
+  if (events.length === 0) return undefined;
+  for (const cap of [Number.POSITIVE_INFINITY, 48, 24, 12, 6]) {
+    const encoded = JSON.stringify(build(events, cap));
+    if (encoded.length <= OTLP_MAX_PAYLOAD_BYTES) return encoded;
+  }
+  return boundedJson(events, (batch) => build(batch, 0));
+}
+
+function logsPayload(
+  events: readonly OtlpOperationEvent[],
+  configuration: OtlpExportConfiguration,
+): object {
   const worker = events[0]?.worker;
   if (worker === undefined) return { resourceLogs: [] };
   return {
     resourceLogs: [
       {
-        resource: resource(worker, deploymentRunId),
+        resource: resource(worker, configuration),
         scopeLogs: [
           {
             scope: scope(),
@@ -324,32 +382,65 @@ function logsPayload(events: readonly OtlpOperationEvent[], deploymentRunId: str
   };
 }
 
+function clientSpanAttributes(span: ClientSpanRecord): readonly OtlpAttribute[] {
+  return Object.entries(span.attributes).map(([key, value]) => ({
+    key,
+    value:
+      typeof value === "string"
+        ? { stringValue: value }
+        : typeof value === "number"
+          ? { intValue: String(Math.trunc(value)) }
+          : { stringValue: String(value) },
+  }));
+}
+
 function tracesPayload(
   events: readonly OtlpOperationEvent[],
   randomBytes: (length: number) => Uint8Array,
-  deploymentRunId: string,
+  configuration: OtlpExportConfiguration,
+  maxClientSpans: number = Number.POSITIVE_INFINITY,
 ): object {
   const worker = events[0]?.worker;
   if (worker === undefined) return { resourceSpans: [] };
   return {
     resourceSpans: [
       {
-        resource: resource(worker, deploymentRunId),
+        resource: resource(worker, configuration),
         scopeSpans: [
           {
             scope: scope(),
-            spans: events.map((event) => ({
-              traceId: hexadecimal(randomBytes(16)),
-              spanId: hexadecimal(randomBytes(8)),
-              name: event.operation,
-              kind: event.operation === "fetch" ? "SPAN_KIND_SERVER" : "SPAN_KIND_INTERNAL",
-              startTimeUnixNano: timestampNanoseconds(event.startedAt),
-              endTimeUnixNano: timestampNanoseconds(event.endedAt),
-              attributes: attributes(event),
-              status: {
-                code: event.outcome === "success" ? "STATUS_CODE_OK" : "STATUS_CODE_ERROR",
-              },
-            })),
+            spans: events.flatMap((event) => {
+              const traceId = event.trace?.traceId ?? hexadecimal(randomBytes(16));
+              const spanId = event.trace?.spanId ?? hexadecimal(randomBytes(8));
+              return [
+                {
+                  traceId,
+                  spanId,
+                  name: event.operation,
+                  kind: event.operation === "fetch" ? "SPAN_KIND_SERVER" : "SPAN_KIND_INTERNAL",
+                  startTimeUnixNano: timestampNanoseconds(event.startedAt),
+                  endTimeUnixNano: timestampNanoseconds(event.endedAt),
+                  attributes: attributes(event),
+                  status: {
+                    code: event.outcome === "success" ? "STATUS_CODE_OK" : "STATUS_CODE_ERROR",
+                  },
+                },
+                ...(event.trace?.clientSpans ?? []).slice(0, maxClientSpans).map((span) => ({
+                  traceId,
+                  spanId: span.spanId,
+                  parentSpanId: spanId,
+                  name: span.name,
+                  kind: "SPAN_KIND_CLIENT",
+                  startTimeUnixNano: timestampNanoseconds(new Date(span.startMs)),
+                  endTimeUnixNano: timestampNanoseconds(new Date(span.endMs)),
+                  attributes: clientSpanAttributes(span),
+                  status:
+                    span.error === undefined
+                      ? { code: "STATUS_CODE_OK" }
+                      : { code: "STATUS_CODE_ERROR", message: span.error },
+                })),
+              ];
+            }),
           },
         ],
       },
@@ -357,14 +448,17 @@ function tracesPayload(
   };
 }
 
-function metricsPayload(events: readonly OtlpOperationEvent[], deploymentRunId: string): object {
+function metricsPayload(
+  events: readonly OtlpOperationEvent[],
+  configuration: OtlpExportConfiguration,
+): object {
   const worker = events[0]?.worker;
   if (worker === undefined) return { resourceMetrics: [] };
   const groups = metricGroups(events);
   return {
     resourceMetrics: [
       {
-        resource: resource(worker, deploymentRunId),
+        resource: resource(worker, configuration),
         scopeMetrics: [
           {
             scope: scope(),
@@ -432,7 +526,8 @@ export function createDirectOtlpExporter(
     return { enabled: false, schedule: () => undefined };
   }
 
-  const fetcher = options.fetcher ?? defaultFetch;
+  // The exporter must never trace itself, so it bypasses the traced fetch.
+  const fetcher = options.fetcher ?? untracedFetch;
   const sample = options.sample ?? defaultSample;
   const randomBytes = options.randomBytes ?? defaultRandomBytes;
 
@@ -443,15 +538,11 @@ export function createDirectOtlpExporter(
         const events = selectedEvents(input);
         if (events.length === 0) return;
         const sampled = events.filter(() => sample());
-        const logs = boundedJson(sampled, (batch) =>
-          logsPayload(batch, configuration.deploymentRunId),
+        const logs = boundedJson(sampled, (batch) => logsPayload(batch, configuration));
+        const traces = boundedTraces(sampled, (batch, maxClientSpans) =>
+          tracesPayload(batch, randomBytes, configuration, maxClientSpans),
         );
-        const traces = boundedJson(sampled, (batch) =>
-          tracesPayload(batch, randomBytes, configuration.deploymentRunId),
-        );
-        const metrics = boundedJson(events, (batch) =>
-          metricsPayload(batch, configuration.deploymentRunId),
-        );
+        const metrics = boundedJson(events, (batch) => metricsPayload(batch, configuration));
         const exportWork = (async (): Promise<void> => {
           const authorization = await resolveAuthorization(configuration);
           if (authorization === undefined) return;
@@ -477,38 +568,60 @@ export function createDirectOtlpExporter(
   };
 }
 
-export async function observeDirectOtlp<T>(
-  input: Omit<OtlpOperationEvent, "outcome" | "startedAt" | "endedAt"> & {
-    readonly environment: OtlpExportEnvironment;
+export async function observeDirectOtlp<E extends OtlpExportEnvironment, T>(
+  input: Omit<OtlpOperationEvent, "outcome" | "startedAt" | "endedAt" | "trace"> & {
+    readonly environment: E;
     readonly context: OtlpWaitUntilContext;
     readonly now?: () => Date;
     readonly exporterOptions?: DirectOtlpExporterOptions;
   },
-  operation: () => T | Promise<T>,
+  /**
+   * Receives the Worker environment to use for the operation. When export is
+   * enabled it is a view whose D1, KV and Durable Object bindings record
+   * CLIENT spans, and outbound `defaultFetch` calls record them too.
+   */
+  operation: (environment: E) => T | Promise<T>,
 ): Promise<T> {
   const now = input.now ?? (() => new Date());
   const startedAt = now();
   const exporter = createDirectOtlpExporter(input.environment, input.exporterOptions);
-  const { context, environment, exporterOptions: _exporterOptions, now: _now, ...event } = input;
-  void environment;
-  void _exporterOptions;
+  const { context, environment, exporterOptions, now: _now, ...event } = input;
   void _now;
-  try {
-    const result = await operation();
+  const tracer = exporter.enabled
+    ? new RequestTracer(exporterOptions?.randomBytes ?? defaultRandomBytes)
+    : undefined;
+  const finish = (outcome: OtlpOutcome, result?: unknown): void => {
+    const snapshot = tracer?.snapshot();
     exporter.schedule(context, [
       {
         ...event,
         startedAt,
         endedAt: now(),
-        outcome: "success",
+        outcome,
         ...(event.httpStatus === undefined && result instanceof Response
           ? { httpStatus: result.status }
           : {}),
+        ...(snapshot === undefined
+          ? {}
+          : {
+              trace: {
+                traceId: snapshot.traceId,
+                spanId: snapshot.rootSpanId,
+                clientSpans: snapshot.clientSpans,
+              },
+            }),
       },
     ]);
+  };
+  try {
+    const result =
+      tracer === undefined
+        ? await operation(environment)
+        : await runWithTracer(tracer, () => operation(instrumentEnvironment(environment, tracer)));
+    finish("success", result);
     return result;
   } catch (error) {
-    exporter.schedule(context, [{ ...event, startedAt, endedAt: now(), outcome: "error" }]);
+    finish("error");
     throw error;
   }
 }
