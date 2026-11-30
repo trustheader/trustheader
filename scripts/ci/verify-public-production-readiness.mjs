@@ -7,7 +7,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 const API_ORIGIN = "https://api.cloudflare.com/client/v4";
-const PUBLIC_RESOLVER_ORIGIN = "https://dns.google/resolve";
+const PUBLIC_RESOLVERS = ["8.8.8.8", "9.9.9.9"];
 const PUBLIC_PROBE_PATH = "/v1/tls";
 const MAX_ATTEMPTS = 24;
 const DEADLINE_MS = 180_000;
@@ -146,29 +146,29 @@ async function authoritativeAddresses(hostname, zoneName) {
   return addresses;
 }
 
-async function publicResolverAddresses(hostname) {
-  const responses = await Promise.all(
-    ["A", "AAAA"].map(async (type) => {
-      const query = new URLSearchParams({ name: hostname, type });
-      const response = await fetch(PUBLIC_RESOLVER_ORIGIN + "?" + query.toString(), {
-        headers: { Accept: "application/dns-json" },
-        redirect: "error",
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
-      if (!response.ok) fail("public DNS resolver returned HTTP " + response.status);
-      return response.json();
-    }),
-  );
-  const addresses = [
-    ...new Set(
-      responses.flatMap((body) => {
-        if (body?.Status !== 0) return [];
-        return (body.Answer ?? [])
-          .filter((answer) => answer?.type === 1 || answer?.type === 28)
-          .map((answer) => answer.data);
-      }),
-    ),
-  ];
+// Answers, or an answer that there are none. Anything else is a failed lookup.
+const EMPTY_DNS_ANSWERS = new Set(["ENODATA", "ENOTFOUND", "ESERVFAIL"]);
+
+async function answeredAddresses(lookup) {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (EMPTY_DNS_ANSWERS.has(error?.code)) return [];
+    throw error;
+  }
+}
+
+// Plain DNS, because the network some release runners use blocks DNS-over-HTTPS. That network also
+// redirects port 53 to its own resolver, so on those runners this proves that a recursive resolver
+// sees the name, not that this named one does.
+export async function publicResolverAddresses(hostname, servers = PUBLIC_RESOLVERS) {
+  const resolver = new Resolver({ timeout: 5_000, tries: 1 });
+  resolver.setServers(servers);
+  const answers = await Promise.all([
+    answeredAddresses(resolver.resolve4(hostname)),
+    answeredAddresses(resolver.resolve6(hostname)),
+  ]);
+  const addresses = [...new Set(answers.flat())];
   if (addresses.length === 0) fail("independent public DNS resolver returned no public address");
   return addresses;
 }

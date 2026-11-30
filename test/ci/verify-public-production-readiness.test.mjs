@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { createSocket } from "node:dgram";
+import { once } from "node:events";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   exactPublicTarget,
+  publicResolverAddresses,
   validateControlPlane,
   validatePublicHttpsResponse,
   waitForReadiness,
@@ -26,6 +30,91 @@ const mailRecord = {
   proxied: false,
   type: "MX",
 };
+
+const TYPE_A = 1;
+const TYPE_AAAA = 28;
+const NXDOMAIN = 3;
+const REFUSED = 5;
+const closers = [];
+
+// A DNS server on loopback. `answer(type)` returns { rcode, addresses } with addresses as bytes.
+async function dnsServer(answer) {
+  const socket = createSocket("udp4");
+  const queried = [];
+  socket.on("message", (query, peer) => {
+    let end = 12;
+    while (query[end] !== 0) end += query[end] + 1;
+    const type = query.readUInt16BE(end + 1);
+    queried.push(type);
+    const { addresses = [], rcode = 0 } = answer(type);
+    const header = Buffer.alloc(12);
+    query.copy(header, 0, 0, 2);
+    header.writeUInt16BE(0x8180 | rcode, 2);
+    header.writeUInt16BE(1, 4);
+    header.writeUInt16BE(addresses.length, 6);
+    const records = addresses.map((bytes) => {
+      const record = Buffer.from([0xc0, 12, 0, type, 0, 1, 0, 0, 0, 60, 0, bytes.length]);
+      return Buffer.concat([record, Buffer.from(bytes)]);
+    });
+    socket.send(
+      Buffer.concat([header, query.subarray(12, end + 5), ...records]),
+      peer.port,
+      peer.address,
+    );
+  });
+  socket.bind(0, "127.0.0.1");
+  await once(socket, "listening");
+  closers.push(() => new Promise((resolve) => socket.close(resolve)));
+  return { queried, server: "127.0.0.1:" + socket.address().port };
+}
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await Promise.all(closers.splice(0).map((close) => close()));
+});
+
+describe("public resolver lookup", () => {
+  it("reads both address families over plain DNS and never over HTTPS", async () => {
+    const fetchSpy = vi.fn().mockRejectedValue(new Error("DNS-over-HTTPS is blocked"));
+    vi.stubGlobal("fetch", fetchSpy);
+    const ipv6 = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    const { queried, server } = await dnsServer((type) => ({
+      addresses: type === TYPE_A ? [[192, 0, 2, 10]] : [ipv6],
+    }));
+
+    await expect(publicResolverAddresses("public.example.invalid", [server])).resolves.toEqual([
+      "192.0.2.10",
+      "2001:db8::1",
+    ]);
+    expect(queried.sort((a, b) => a - b)).toEqual([TYPE_A, TYPE_AAAA]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("accepts one address family when the other has no records", async () => {
+    const { server } = await dnsServer((type) => ({
+      addresses: type === TYPE_A ? [[192, 0, 2, 10]] : [],
+    }));
+    await expect(publicResolverAddresses("public.example.invalid", [server])).resolves.toEqual([
+      "192.0.2.10",
+    ]);
+  });
+
+  it("fails when the name does not exist", async () => {
+    const { server } = await dnsServer(() => ({ rcode: NXDOMAIN }));
+    await expect(publicResolverAddresses("public.example.invalid", [server])).rejects.toThrow(
+      "returned no public address",
+    );
+  });
+
+  it("fails when either lookup is refused", async () => {
+    const { server } = await dnsServer((type) =>
+      type === TYPE_A ? { addresses: [[192, 0, 2, 10]] } : { rcode: REFUSED },
+    );
+    await expect(publicResolverAddresses("public.example.invalid", [server])).rejects.toMatchObject(
+      { code: "EREFUSED" },
+    );
+  });
+});
 
 describe("public production readiness", () => {
   it("probes the public Worker's deterministic non-mutating TLS report contract", () => {
