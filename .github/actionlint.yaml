@@ -2,6 +2,7 @@ self-hosted-runner:
   labels:
     # The Zoomies runner fleet (x86_64, runner group zoomies-private); see m7kni/ci-fleet.
     - ci-fleet-x64
+    - ci-fleet-x64-medium
     # The fleet's small pool (0.5 CPU, no Docker), for metadata checks and ci-success.
     - ci-fleet-x64-small
 

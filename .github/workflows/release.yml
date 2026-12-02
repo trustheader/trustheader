@@ -179,7 +179,7 @@ jobs:
     # staging on the fleet after every merge. LOCALDOMAIN is empty for the same
     # reason as ci.yml's gate: `just check` must not resolve a .invalid fixture
     # name through the host resolver's search list.
-    runs-on: ci-fleet-x64
+    runs-on: ci-fleet-x64-medium
     timeout-minutes: 60
     environment: release
     env:

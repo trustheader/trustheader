@@ -35,8 +35,13 @@ const workflowRoot = path.join(root, ".github/workflows");
 // GitHub-hosted runners are unavailable on this account. A hosted job fails before
 // allocation with a billing annotation and no steps, which reads as an infrastructure
 // flake rather than a configuration error, so the labels are pinned here instead:
-// the ARC scale set, and the Zoomies runner fleet and its small pool (m7kni/ci-fleet).
-const selfHostedRunnerLabels = new Set(["arc-arm64", "ci-fleet-x64", "ci-fleet-x64-small"]);
+// the ARC scale set, and the Zoomies runner fleet with its medium and small pools (m7kni/ci-fleet).
+const selfHostedRunnerLabels = new Set([
+  "arc-arm64",
+  "ci-fleet-x64",
+  "ci-fleet-x64-medium",
+  "ci-fleet-x64-small",
+]);
 const REVIEW_CONCERNS = [
   "Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.",
   "Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.",

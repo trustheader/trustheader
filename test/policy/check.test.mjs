@@ -422,12 +422,12 @@ describe("Workers policy check", () => {
 
   it("rejects a workflow job on a GitHub-hosted runner", () => {
     expect(runPolicy(createFixture({ runnerLabel: "ubuntu-latest" }))).toContain(
-      "runs-on must be a self-hosted label (arc-arm64, ci-fleet-x64, ci-fleet-x64-small), not ubuntu-latest.",
+      "runs-on must be a self-hosted label (arc-arm64, ci-fleet-x64, ci-fleet-x64-medium, ci-fleet-x64-small), not ubuntu-latest.",
     );
   });
 
   it("accepts the runner fleet labels", () => {
-    for (const runnerLabel of ["ci-fleet-x64", "ci-fleet-x64-small"]) {
+    for (const runnerLabel of ["ci-fleet-x64", "ci-fleet-x64-medium", "ci-fleet-x64-small"]) {
       expect(runPolicy(createFixture({ runnerLabel }))).not.toContain(
         "runs-on must be a self-hosted label",
       );
