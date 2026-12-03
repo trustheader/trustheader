@@ -157,6 +157,28 @@ describe("seed fixture product-read drift", () => {
     }
   });
 
+  it("reads the seeded MTA-STS policy as present however the clock moves while seeding", async () => {
+    // SQLite holds 'now' steady within one statement only. The current policy row and its
+    // history row are separate statements, and the product reads them as corrupt unless
+    // their publication times are identical, so the fixture must not rely on both
+    // statements reading the same second.
+    const sqlite = migratedDatabase();
+    try {
+      advanceClockOnEveryRead(sqlite);
+      sqlite.exec(fixture);
+      const state = await createD1MtaStsPolicyRepository(d1Database(sqlite)).inspectInitial(
+        "default",
+        "example.invalid",
+      );
+      expect(state).toMatchObject({
+        status: "present",
+        version: { document: { domain: "example.invalid", policyId: "SeedTestingB" } },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("gives assessment history identical consecutive finished runs", async () => {
     // Deployed assessment-history proof needs two adjacent identical runs; a freshly built
     // environment has no scheduled runs yet, so the corpus must carry them.
@@ -223,6 +245,23 @@ function migratedDatabase(): DatabaseSync {
     database.exec(readFileSync(join(root, "migrations", migration), "utf8"));
   }
   return database;
+}
+
+/** Replaces datetime() so that each read of 'now' returns one second later than the last. */
+function advanceClockOnEveryRead(sqlite: DatabaseSync): void {
+  const calendar = new DatabaseSync(":memory:");
+  let seconds = Date.UTC(2026, 11, 2, 23, 3, 0) / 1_000;
+  sqlite.function(
+    "datetime",
+    { varargs: true, deterministic: false },
+    (time: SQLInputValue, ...modifiers: SQLInputValue[]) => {
+      const args = time === "now" ? [seconds++, "unixepoch", ...modifiers] : [time, ...modifiers];
+      const row = calendar
+        .prepare(`SELECT datetime(${args.map(() => "?").join(", ")}) AS value`)
+        .get(...args) as { value: SQLInputValue };
+      return row.value;
+    },
+  );
 }
 
 function d1Database(sqlite: DatabaseSync): D1Database {

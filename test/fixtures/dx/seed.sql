@@ -524,7 +524,11 @@ VALUES
   (10202, 'default', 'example.invalid', 'SeedTestingB', 'testing', '["mx-b.example.invalid"]', 86400,
    'version: STSv1' || char(13, 10) || 'mode: testing' || char(13, 10) ||
    'mx: mx-b.example.invalid' || char(13, 10) || 'max_age: 86400' || char(13, 10),
-   datetime('now', '-3 days'), datetime('now', '-3 days'))
+   -- The product reads a current policy whose history row was published at another time as
+   -- corrupt, and 'now' can move a second between statements: copy the current row's time.
+   datetime('now', '-3 days'),
+   (SELECT published_at FROM mta_sts_policy
+    WHERE tenant_id = 'default' AND domain = 'example.invalid' AND policy_id = 'SeedTestingB'))
 ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, mx_patterns = excluded.mx_patterns,
   max_age = excluded.max_age, body = excluded.body, published_at = excluded.published_at;
 SELECT 'mta_sts_policy_version' AS seed_class, changes() AS direct_changes;
