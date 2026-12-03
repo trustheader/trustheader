@@ -5,7 +5,37 @@
   "prConcurrentLimit": 2,
   "prFooter": "Task: none, dependency update",
   "separateMajorMinor": true,
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
+  ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "test/ci/security-sensors.test.mjs asserts the exact reusable-workflow pins the workflows call. Bump them in the same pull request as the workflows, or every hub bump fails the test. depTypeTemplate matches the fleet config's hub groups for a major update; minor and patch updates join the non-major group below. config:recommended ignores test/ for every manager, so ignorePaths above restates its list without the test and tests entries; nothing else under test/ is a package file today.",
+      "managerFilePatterns": ["/^test/ci/security-sensors\\.test\\.mjs$/"],
+      "matchStrings": [
+        "\"(?<depName>[\\w.-]+/[\\w.-]+)/\\.github/workflows/[\\w.-]+\\.ya?ml@(?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "depTypeTemplate": "workflow"
+    },
+    {
+      "customType": "regex",
+      "description": "The same test asserts the exact actions/setup-node pin of the aggregate job. Bump it in the same pull request as the workflow.",
+      "managerFilePatterns": ["/^test/ci/security-sensors\\.test\\.mjs$/"],
+      "matchStrings": [
+        "\"uses: (?<depName>[\\w.-]+/[\\w.-]+)@(?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "github-tags",
+      "depTypeTemplate": "action"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": ["/^justfile$/"],
