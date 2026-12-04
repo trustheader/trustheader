@@ -33,6 +33,9 @@ const LEASE_KINDS: readonly LeaseKind[] = [
 const MIN_LEASE_TTL_MS = 1_000;
 const MAX_LEASE_TTL_MS = 900_000;
 const HANDLER_LEASE_TTL_MS = 30_000;
+// A scheduled assessment makes a few hundred DNS lookups. With a cold cache it does not fit in the
+// ordinary lease, and a retry arrives after the short-lived negative answers have expired again.
+const ASSESSMENT_LEASE_TTL_MS = 120_000;
 const HANDLER_DEADLINE_SAFETY_MS = 1_000;
 const RETRY_DELAY_BASE_MS = 5_000;
 const RETRY_DELAY_MAX_MS = 15 * 60_000;
@@ -388,7 +391,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     retryCount: number,
     handlers: LeaseKindHandlerRegistry,
   ): Promise<void> {
-    const lease = await this.acquireLease(kind, HANDLER_LEASE_TTL_MS);
+    const lease = await this.acquireLease(
+      kind,
+      kind === "assessment" ? ASSESSMENT_LEASE_TTL_MS : HANDLER_LEASE_TTL_MS,
+    );
     if (!lease.acquired || lease.leaseId === null) return;
 
     const tenantId = requiredValue(this.ctx.id.name ?? "", "tenant id");

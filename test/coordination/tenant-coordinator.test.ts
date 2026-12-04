@@ -764,6 +764,38 @@ describe("TenantCoordinator dispatch invariants", () => {
     });
   });
 
+  it("gives an assessment long enough for a cold DNS cache and leaves other kinds short", async () => {
+    const stub = coordinator("default");
+    await runInDurableObject(stub, async (instance, state) => {
+      const coordinatorInstance = instance as TenantCoordinator;
+      const acquire = vi.spyOn(coordinatorInstance, "acquireLease");
+      const dueAt = Date.now() - 1;
+      state.storage.sql.exec(
+        `INSERT INTO pending_subject (kind, subject, enqueued_at)
+         VALUES ('assessment', 'not a domain', ?)`,
+        dueAt,
+      );
+      state.storage.sql.exec(
+        `INSERT INTO schedule (kind, next_run_at)
+         VALUES ('assessment', ?), ('alert-evaluation', ?)`,
+        dueAt,
+        dueAt,
+      );
+      try {
+        await coordinatorInstance.alarm();
+        expect(acquire.mock.calls).toEqual([
+          ["assessment", 120_000],
+          ["alert-evaluation", 30_000],
+        ]);
+      } finally {
+        acquire.mockRestore();
+        state.storage.sql.exec("DELETE FROM schedule");
+        state.storage.sql.exec("DELETE FROM pending_subject");
+        await state.storage.deleteAlarm();
+      }
+    });
+  });
+
   it("records a post-dequeue throw as a failed run and continues remaining kinds", async () => {
     const stub = coordinator("default");
     await runInDurableObject(stub, async (_instance, state) => {
