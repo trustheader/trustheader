@@ -14,11 +14,11 @@ const pullRequestOnly = ["actionlint", "zizmor"];
 // The acceptance-evidence check reads the pull request body, so it runs in pr-metadata.yml.
 const metadataSource = readFileSync(".github/workflows/pr-metadata.yml", "utf8");
 
-function aggregate(overrides = {}, event = "pull_request") {
+function aggregate(overrides = {}, event = "pull_request", heavyOutput = "true") {
   // Off a pull request the pull-request-only jobs are skipped, so that is their default there.
   const offPullRequest = event !== "pull_request";
   const results = Object.fromEntries(
-    ["gate", ...pullRequestOnly]
+    ["changes", "static", "heavy", ...pullRequestOnly]
       .filter((name) => overrides[name] !== null)
       .map((name) => [
         name,
@@ -26,6 +26,7 @@ function aggregate(overrides = {}, event = "pull_request") {
           result:
             overrides[name] ??
             (offPullRequest && pullRequestOnly.includes(name) ? "skipped" : "success"),
+          ...(name === "changes" ? { outputs: { heavy: heavyOutput } } : {}),
         },
       ]),
   );
@@ -83,6 +84,13 @@ describe("CI sensor aggregate", () => {
     expect(result.output).toContain("actionlint: absent");
   });
 
+  it("allows heavy to skip only on docs-only pull requests and fails closed otherwise", () => {
+    expect(aggregate({ heavy: "skipped" }, "pull_request", "false").exitCode).toBe(0);
+    expect(aggregate({ heavy: "success" }, "pull_request", "false").exitCode).toBe(1);
+    expect(aggregate({ heavy: "skipped" }, "pull_request", "true").exitCode).toBe(1);
+    expect(aggregate({ heavy: "skipped" }, "push", "false").exitCode).toBe(1);
+  });
+
   it("requires the pull-request-only jobs to pass on a pull request and be skipped elsewhere", () => {
     expect(aggregate({}, "pull_request").exitCode).toBe(0);
     expect(aggregate({}, "push").exitCode).toBe(0);
@@ -106,9 +114,10 @@ describe("CI sensor aggregate", () => {
     expect(metadataSource).toContain(
       "rknightion/.github/.github/workflows/ac-evidence.yml@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2",
     );
-    // Rob dropped `edited`: a body or title edit no longer re-runs the metadata check.
+    // Rob dropped `edited` and `ready_for_review`: only opened, reopened, synchronize trigger CI/metadata.
+    expect(source).not.toMatch(/types: \[[^\]]*\bready_for_review\b/u);
     expect(metadataSource).not.toMatch(/types: \[[^\]]*\bedited\b/u);
-    expect(metadataSource).toMatch(/types: \[opened, reopened, synchronize, ready_for_review\]/u);
+    expect(metadataSource).toMatch(/types: \[opened, reopened, synchronize\]/u);
     expect(source).not.toMatch(
       /uses:\s*rknightion\/\.github\/\.github\/workflows\/(?:dependency-review|scorecard|codeql|docker-security)\.yml@/u,
     );
