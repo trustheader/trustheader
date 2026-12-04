@@ -32,7 +32,7 @@ jobs:
       # mint failure fails this job and prevents a misleading green result.
       - name: Mint a scoped documentation dispatch token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0
+        uses: rknightion/.github/.github/actions/broker-token@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2
         with:
           permission-set: dmarc-reporties-docs-write
           role: dmarc-reporties-docs-write

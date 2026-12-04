@@ -95,13 +95,13 @@ export class RequestTracer {
     name: string,
     attributes: Readonly<Record<string, SpanAttributeValue>>,
     work: () => Promise<T> | T,
-    describe?: (result: T) => ClientSpanOutcome | undefined,
+    summarise?: (result: T) => ClientSpanOutcome | undefined,
   ): Promise<T> {
     const startMs = this.#now();
     const spanId = hex(this.#randomBytes(8));
     try {
       const result = await work();
-      const outcome = describe?.(result);
+      const outcome = summarise?.(result);
       this.#record({
         spanId,
         name,

@@ -96,15 +96,15 @@ describe("CI sensor aggregate", () => {
 
   it("calls only the pinned actionlint and zizmor reusables, with ac-evidence in pr-metadata.yml", () => {
     expect(source).toContain(
-      "rknightion/.github/.github/workflows/actionlint.yml@4d749e93fb2ba8ae3d213c21686bc7ac204bb928 # v1.23.0",
+      "rknightion/.github/.github/workflows/actionlint.yml@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2",
     );
     expect(source).toContain(
-      "rknightion/.github/.github/workflows/zizmor.yml@e5b9f15bc8ccafdbad75e623bbd0dbb27127f049 # v1.28.0",
+      "rknightion/.github/.github/workflows/zizmor.yml@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2",
     );
     expect(source).not.toContain("workflows/ac-evidence.yml@");
     expect(source).not.toMatch(/types: \[[^\]]*\bedited\b/u);
     expect(metadataSource).toContain(
-      "rknightion/.github/.github/workflows/ac-evidence.yml@3dacb3010d3967dfa9d7619c2d61dc7af14d72dc # v1.34.1",
+      "rknightion/.github/.github/workflows/ac-evidence.yml@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2",
     );
     // Rob dropped `edited`: a body or title edit no longer re-runs the metadata check.
     expect(metadataSource).not.toMatch(/types: \[[^\]]*\bedited\b/u);
@@ -116,7 +116,7 @@ describe("CI sensor aggregate", () => {
 
   it("installs Node before running the aggregate program", () => {
     expect(aggregateJobSource).toContain(
-      "uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0",
+      "uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
     );
   });
 });

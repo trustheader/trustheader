@@ -1,6 +1,11 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
 
+const smtpProbeUnavailable = () =>
+  new Response("SMTP probe is unavailable in the coordination test pool", {
+    status: 503,
+  });
+
 export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations");
 
@@ -14,10 +19,7 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations },
           serviceBindings: {
-            SMTP_PROBE: () =>
-              new Response("SMTP probe is unavailable in the coordination test pool", {
-                status: 503,
-              }),
+            SMTP_PROBE: smtpProbeUnavailable,
           },
         },
       }),

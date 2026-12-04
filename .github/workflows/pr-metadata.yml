@@ -27,7 +27,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
-    uses: rknightion/.github/.github/workflows/ac-evidence.yml@3dacb3010d3967dfa9d7619c2d61dc7af14d72dc # v1.34.1
+    uses: rknightion/.github/.github/workflows/ac-evidence.yml@47daba3c58a92980a69a843ce966a3d3e6192ab5 # v1.42.2
     with:
       enforce-all-prs: true
       runs-on: ci-fleet-x64-small

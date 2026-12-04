@@ -770,7 +770,7 @@ async function expectNoHorizontalPageOverflow(page, screen) {
       return ancestors;
     };
     /** @param {Element} element */
-    const describe = (element) => {
+    const describeElement = (element) => {
       const rect = element.getBoundingClientRect();
       return {
         tag: element.tagName.toLowerCase(),
@@ -796,7 +796,7 @@ async function expectNoHorizontalPageOverflow(page, screen) {
         (left, right) => right.getBoundingClientRect().right - left.getBoundingClientRect().right,
       )
       .slice(0, 12)
-      .map(describe);
+      .map(describeElement);
     const nearViewportEdge = [...globalThis.document.body.querySelectorAll("*")]
       .filter((element) => {
         const rect = element.getBoundingClientRect();
@@ -809,13 +809,13 @@ async function expectNoHorizontalPageOverflow(page, screen) {
         (left, right) => left.getBoundingClientRect().right - right.getBoundingClientRect().right,
       )
       .slice(0, 12)
-      .map(describe);
+      .map(describeElement);
 
     return {
       pageFits: globalThis.document.documentElement.scrollWidth <= viewportWidth,
       viewportWidth,
       documentScrollWidth: globalThis.document.documentElement.scrollWidth,
-      body: describe(globalThis.document.body),
+      body: describeElement(globalThis.document.body),
       offenders,
       nearViewportEdge,
     };
