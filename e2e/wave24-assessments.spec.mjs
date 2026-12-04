@@ -27,13 +27,14 @@ test("assessment history is compact and current posture stays ahead of it", asyn
   ).toBeVisible();
   await expect(screen.locator(".assessment-posture-tile")).toHaveCount(0);
   await screen.getByRole("tab", { name: "Passing", exact: true }).click();
-  const passingFindings = screen.getByRole("tabpanel");
+  // Named, because the panel being left stays in the document while the tabs animate.
+  const passingFindings = screen.getByRole("tabpanel", { name: "Passing", exact: true });
   await expect(passingFindings).toBeVisible();
   await expect(
     passingFindings.locator('article[data-status]:not([data-status="pass"])'),
   ).toHaveCount(0);
   await screen.getByRole("tab", { name: "Could not run", exact: true }).click();
-  const unavailableFindings = screen.getByRole("tabpanel");
+  const unavailableFindings = screen.getByRole("tabpanel", { name: "Could not run", exact: true });
   await expect(unavailableFindings).toBeVisible();
   await expect(
     unavailableFindings.locator('article[data-status]:not([data-status="skipped"])'),
