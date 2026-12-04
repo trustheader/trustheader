@@ -36,6 +36,10 @@ const HANDLER_LEASE_TTL_MS = 30_000;
 const HANDLER_DEADLINE_SAFETY_MS = 1_000;
 const RETRY_DELAY_BASE_MS = 5_000;
 const RETRY_DELAY_MAX_MS = 15 * 60_000;
+// Attempts a subject gets between two fresh enqueues (one scheduled cycle) before it is dropped
+// from the queue; the next enqueue starts a new budget.
+const MAX_SUBJECT_ATTEMPTS = 3;
+const MAX_LOGGED_ERROR_MESSAGE_LENGTH = 240;
 
 type LeaseRow = Record<string, SqlStorageValue> & {
   lease_id: string;
@@ -108,6 +112,12 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       );
       CREATE INDEX IF NOT EXISTS pending_subject_by_kind_enqueued_at
         ON pending_subject (kind, enqueued_at, subject);
+      CREATE TABLE IF NOT EXISTS subject_attempt (
+        kind TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        attempts INTEGER NOT NULL,
+        PRIMARY KEY (kind, subject)
+      );
     `);
     this.#handlers = createLeaseKindHandlerRegistry(this.env);
   }
@@ -273,6 +283,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       pendingSubject,
       now,
     );
+    this.#clearAttempts(kind, pendingSubject);
     const existing = this.#nextRunAt(kind);
     const scheduledFor = existing !== null && existing <= now ? existing : now;
     if (existing === null || existing > now) {
@@ -392,13 +403,21 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         cursor: subject,
         deadlineAt: lease.expiresAt - HANDLER_DEADLINE_SAFETY_MS,
       });
+      if (subject !== null) this.#clearAttempts(kind, subject);
       const nextSubject = this.#peekSubject(kind);
       const cursor = result.cursor ?? nextSubject;
       this.#finishRunState(kind, result.outcome, result.errorCode, cursor);
       if (cursor !== null) {
         await this.scheduleNextRun(kind, Date.now());
       }
-    } catch {
+    } catch (error: unknown) {
+      logCoordinatorError("coordinator-handler-failed", {
+        tenantId,
+        kind,
+        errorName: error instanceof Error ? error.name : typeof error,
+        errorMessage: boundedErrorMessage(error),
+        elapsedMs: Date.now() - startedAt,
+      });
       let errorCode = "handler-threw";
       try {
         if (subject !== null && kind === "assessment") {
@@ -417,12 +436,21 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         errorCode = "history-write-failed";
       }
       if (dequeuedSubject !== null) {
-        this.#requeueSubject(kind, dequeuedSubject);
+        const attempts = this.#recordAttempt(kind, dequeuedSubject.subject);
+        if (attempts < MAX_SUBJECT_ATTEMPTS) {
+          this.#requeueSubject(kind, dequeuedSubject.subject);
+        } else {
+          this.#clearAttempts(kind, dequeuedSubject.subject);
+          logCoordinatorError("coordinator-subject-discarded", { tenantId, kind, attempts });
+        }
       }
       const cursor = this.#peekSubject(kind);
       this.#finishRunState(kind, "failed", errorCode, cursor);
-      const failures = this.#stateRow(kind)?.consecutive_failures ?? 1;
-      await this.scheduleNextRun(kind, Date.now() + retryDelayMs(failures));
+      // A subject kind with nothing left to run has nothing to retry.
+      if (dequeuedSubject === null || cursor !== null) {
+        const failures = this.#stateRow(kind)?.consecutive_failures ?? 1;
+        await this.scheduleNextRun(kind, Date.now() + retryDelayMs(failures));
+      }
     } finally {
       await this.releaseLease(kind, lease.leaseId);
     }
@@ -498,14 +526,45 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     return subject;
   }
 
-  #requeueSubject(kind: LeaseKind, subject: DequeuedSubject): void {
+  /**
+   * Puts a failed subject behind every subject already pending, so a subject that fails on every
+   * attempt cannot hold the head of the queue and starve the rest of the tenant.
+   */
+  #requeueSubject(kind: LeaseKind, subject: string): void {
+    const latest =
+      this.ctx.storage.sql
+        .exec<{ latest: number | null }>(
+          "SELECT MAX(enqueued_at) AS latest FROM pending_subject WHERE kind = ?",
+          kind,
+        )
+        .one().latest ?? 0;
     this.ctx.storage.sql.exec(
       `INSERT INTO pending_subject (kind, subject, enqueued_at)
        VALUES (?, ?, ?)
        ON CONFLICT (kind, subject) DO NOTHING`,
       kind,
-      subject.subject,
-      subject.enqueued_at,
+      subject,
+      Math.max(Date.now(), latest + 1),
+    );
+  }
+
+  #recordAttempt(kind: LeaseKind, subject: string): number {
+    return this.ctx.storage.sql
+      .exec<{ attempts: number }>(
+        `INSERT INTO subject_attempt (kind, subject, attempts) VALUES (?, ?, 1)
+         ON CONFLICT (kind, subject) DO UPDATE SET attempts = attempts + 1
+         RETURNING attempts`,
+        kind,
+        subject,
+      )
+      .one().attempts;
+  }
+
+  #clearAttempts(kind: LeaseKind, subject: string): void {
+    this.ctx.storage.sql.exec(
+      "DELETE FROM subject_attempt WHERE kind = ? AND subject = ?",
+      kind,
+      subject,
     );
   }
 
@@ -636,6 +695,29 @@ function normalizedWindow(value: number): number {
 function retryDelayMs(consecutiveFailures: number): number {
   const exponent = Math.max(0, Math.trunc(consecutiveFailures) - 1);
   return Math.min(RETRY_DELAY_BASE_MS * 2 ** exponent, RETRY_DELAY_MAX_MS);
+}
+
+/**
+ * The message of a thrown value, cut to a fixed length with mailbox addresses removed, so a
+ * failure's cause reaches the logs without carrying an address read from DNS or a report.
+ */
+export function boundedErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return "non-error value thrown";
+  return error.message
+    .replace(/[^\s@<>"'(),;:]+@[^\s@<>"'(),;:]+/g, "[address]")
+    .slice(0, MAX_LOGGED_ERROR_MESSAGE_LENGTH);
+}
+
+function logCoordinatorError(event: string, fields: Record<string, string | number>): void {
+  console.error(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: "error",
+      event,
+      worker: "processor",
+      ...fields,
+    }),
+  );
 }
 
 function requiredValue(value: string, label: string): string {

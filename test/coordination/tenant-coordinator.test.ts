@@ -10,6 +10,7 @@ import { channelCeilingKey } from "../../src/alerting/channels/channel-ceiling";
 import { createLeaseKindHandlerRegistry } from "../../src/coordination/handlers";
 import {
   assessmentScheduleDue,
+  boundedErrorMessage,
   type TenantCoordinator,
 } from "../../src/coordination/tenant-coordinator";
 import { handleAppRequest } from "../../src/workers/app";
@@ -739,7 +740,8 @@ describe("TenantCoordinator dispatch invariants", () => {
       await coordinatorInstance.alarm();
       const state = await coordinatorInstance.getRunState("assessment");
       expect(state.status).toBe("scheduled");
-      expect(state.cursor).toBe("broken domain");
+      // The failed subject went behind the later one, which is now the head of the queue.
+      expect(state.cursor).toBe("later.invalid");
       await expect(durableState.storage.getAlarm()).resolves.not.toBeNull();
       durableState.storage.sql.exec("DELETE FROM schedule");
       durableState.storage.sql.exec("DELETE FROM pending_subject");
@@ -842,7 +844,7 @@ describe("TenantCoordinator dispatch invariants", () => {
         ).resolves.toMatchObject({
           status: "scheduled",
           lastOutcome: "failed",
-          cursor: "broken domain",
+          cursor: "later.invalid",
         });
         expect(
           state.storage.sql
@@ -853,13 +855,120 @@ describe("TenantCoordinator dispatch invariants", () => {
             )
             .toArray()
             .map(({ subject }) => subject),
-        ).toEqual(["broken domain", "later.invalid"]);
+        ).toEqual(["later.invalid", "broken domain"]);
         await expect(state.storage.getAlarm()).resolves.not.toBeNull();
         state.storage.sql.exec("DELETE FROM schedule");
         state.storage.sql.exec("DELETE FROM pending_subject");
         await state.storage.deleteAlarm();
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it("moves a failing subject behind later work and stops it after a bounded number of attempts", async () => {
+    const stub = coordinator("default");
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fetchSpy = mockEmptyDnsResponses();
+    try {
+      await runInDurableObject(stub, async (_instance, state) => {
+        const now = Date.now();
+        // The failing subject was accepted long before the healthy one, as in a tenant whose
+        // queue head has failed on every retry since it was first enqueued.
+        state.storage.sql.exec(
+          `INSERT INTO pending_subject (kind, subject, enqueued_at)
+           VALUES ('assessment', 'not a domain', ?), ('assessment', 'later.invalid', ?)`,
+          now - 86_400_000,
+          now,
+        );
+        state.storage.sql.exec(
+          "INSERT INTO schedule (kind, next_run_at) VALUES ('assessment', ?)",
+          now - 1,
+        );
+        await state.storage.setAlarm(now + 60_000);
+      });
+
+      for (let pass = 0; pass < 8; pass += 1) {
+        const idle = await runInDurableObject(stub, async (instance, state) => {
+          const pending = state.storage.sql
+            .exec<{ count: number }>("SELECT COUNT(*) AS count FROM pending_subject")
+            .one().count;
+          const scheduled = state.storage.sql
+            .exec<{ count: number }>("SELECT COUNT(*) AS count FROM schedule")
+            .one().count;
+          if (pending === 0 && scheduled === 0) return true;
+          // Each pass stands in for the retry alarm firing once its backoff has elapsed.
+          state.storage.sql.exec("UPDATE schedule SET next_run_at = ?", Date.now() - 1);
+          await (instance as TenantCoordinator).alarm();
+          return false;
+        });
+        if (idle) break;
+      }
+
+      const runs = await required(env.DB)
+        .prepare(
+          `SELECT domain, outcome, error_code FROM assessment_run
+           WHERE tenant_id = ? ORDER BY id`,
+        )
+        .bind("default")
+        .all<{ domain: string; outcome: string; error_code: string | null }>();
+      const healthy = runs.results.filter((run) => run.domain === "later.invalid");
+      const failing = runs.results.filter((run) => run.domain === "not a domain");
+      expect(healthy).toHaveLength(1);
+      expect(["complete", "partial"]).toContain(healthy[0]?.outcome);
+      expect(failing).toHaveLength(3);
+      expect(failing.every((run) => run.outcome === "failed")).toBe(true);
+      // The healthy subject ran straight after the first failure, not after the retry budget.
+      expect(runs.results.map((run) => run.domain).slice(0, 2)).toEqual([
+        "not a domain",
+        "later.invalid",
+      ]);
+
+      await runInDurableObject(stub, (_instance, state) => {
+        expect(state.storage.sql.exec("SELECT subject FROM pending_subject").toArray()).toEqual([]);
+        expect(state.storage.sql.exec("SELECT kind FROM schedule").toArray()).toEqual([]);
+      });
+
+      const logged = errorLog.mock.calls
+        .map(([line]) => (typeof line === "string" ? line : ""))
+        .filter((line) => line.startsWith("{"))
+        .map((line): unknown => JSON.parse(line))
+        .filter(isRecord);
+      const failures = logged.filter((line) => line.event === "coordinator-handler-failed");
+      expect(failures).toHaveLength(3);
+      for (const failure of failures) {
+        expect(failure).toMatchObject({
+          level: "error",
+          worker: "processor",
+          kind: "assessment",
+          tenantId: "default",
+        });
+        expect(typeof failure.errorName).toBe("string");
+        expect(typeof failure.errorMessage).toBe("string");
+        expect(String(failure.errorMessage).length).toBeGreaterThan(0);
+        expect(String(failure.errorMessage).length).toBeLessThanOrEqual(240);
+        expect(typeof failure.elapsedMs).toBe("number");
+      }
+      expect(logged.filter((line) => line.event === "coordinator-subject-discarded")).toEqual([
+        expect.objectContaining({ kind: "assessment", tenantId: "default", attempts: 3 }),
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+      errorLog.mockRestore();
+      await runInDurableObject(stub, async (_instance, state) => {
+        state.storage.sql.exec("DELETE FROM schedule");
+        state.storage.sql.exec("DELETE FROM pending_subject");
+        await state.storage.deleteAlarm();
+      });
+    }
+  }, 20_000);
+
+  it("bounds a logged handler error message and redacts mailbox addresses", () => {
+    const message = boundedErrorMessage(
+      new Error(`lookup failed for mailto:someone@example.invalid ${"x".repeat(400)}`),
+    );
+    expect(message).not.toContain("someone@example.invalid");
+    expect(message).toContain("[address]");
+    expect(message.length).toBeLessThanOrEqual(240);
+    expect(boundedErrorMessage("not an error")).toBe("non-error value thrown");
   });
 
   it("enqueues each pending subject idempotently", async () => {
@@ -1007,6 +1116,7 @@ async function resetCoordinator(name: string): Promise<void> {
       DELETE FROM run_state;
       DELETE FROM event_claim;
       DELETE FROM pending_subject;
+      DELETE FROM subject_attempt;
     `);
     await state.storage.deleteAlarm();
   });
