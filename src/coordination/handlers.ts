@@ -304,8 +304,10 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
       }
 
       const deadline = createAssessmentDeadline(ctx.deadlineAt);
+      const timing = createStepTimer("inputs");
+      let completed = false;
       try {
-        const fetcher = createDeadlineBoundFetcher(deadline.signal);
+        const fetcher = timing.countFetches(createDeadlineBoundFetcher(deadline.signal));
         const resolver = createCachedResolver({
           resolver: createResolver({
             primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
@@ -336,6 +338,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           ctx.cursor,
         );
         if (monitoredDomain !== null) {
+          timing.step("dns-snapshot");
           const externalAuthorizationNames =
             monitoredDomain.ingest_mode === "central" &&
             requiresExternalAuthorization(ctx.cursor, env.REPORTING_DOMAIN)
@@ -356,9 +359,11 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           if (deadline.signal.aborted) {
             throw new Error("Assessment execution was aborted.");
           }
+          timing.step("snapshot-store");
           await createD1DomainSnapshotStore(env.DB).persist(snapshot);
           await persistDkimKeyObservations(env.DB, snapshot);
         }
+        timing.step("check-setup");
         const blocklistKey = await resolveStoreFirstSecret(
           env.BLOCKLIST_DQS_KEY_STORE,
           env.BLOCKLIST_DQS_KEY,
@@ -379,7 +384,9 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
                 signal: deadline.signal,
               });
         const result = await createAssessmentOrchestrator(
-          deadlineBoundRegistry(runtimeAssessmentRegistry, deadline.signal),
+          deadlineBoundRegistry(runtimeAssessmentRegistry, deadline.signal, (checkId) =>
+            timing.step(checkId),
+          ),
         ).runScheduled({
           domain: ctx.cursor,
           tenantId: ctx.tenantId,
@@ -408,6 +415,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
         });
         const score = scoreFindings(weightedFindings);
         const outcome = result.completeness;
+        timing.step("store-result");
         const runInsert = env.DB.prepare(
           `INSERT INTO assessment_run
            (tenant_id, domain, started_at, finished_at, score, grade,
@@ -446,9 +454,11 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           ),
         ]);
 
+        completed = true;
         return { outcome, cursor: null, errorCode: null };
       } finally {
         deadline.cancel();
+        timing.log(completed);
       }
     },
   };
@@ -578,11 +588,58 @@ function settleBeforeAbort<T>(operation: Promise<T>, signal: AbortSignal): Promi
   });
 }
 
-function deadlineBoundRegistry(registry: CheckRegistry, signal: AbortSignal): CheckRegistry {
+function deadlineBoundRegistry(
+  registry: CheckRegistry,
+  signal: AbortSignal,
+  onCheckStart: (checkId: string) => void,
+): CheckRegistry {
   return {
     checks: registry.checks,
     plugins: registry.plugins,
-    run: (context) => registry.run(context, { signal }),
+    run: (context) => registry.run(context, { signal, onCheckStart }),
+  };
+}
+
+/**
+ * Where an assessment chunk's time went, in one log line: step and check names, milliseconds and a
+ * request count only. Never a domain, an address or anything read from DNS or a report.
+ */
+function createStepTimer(firstStep: string) {
+  const steps: string[] = [];
+  let current = firstStep;
+  let since = Date.now();
+  let fetches = 0;
+  const close = () => {
+    const now = Date.now();
+    steps.push(`${current}=${now - since}`);
+    since = now;
+  };
+  return {
+    step(name: string): void {
+      close();
+      current = name;
+    },
+    countFetches(fetcher: typeof fetch): typeof fetch {
+      return (input, init) => {
+        fetches += 1;
+        return fetcher(input, init);
+      };
+    },
+    log(completed: boolean): void {
+      close();
+      console.info(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: "info",
+          event: "assessment-chunk-timing",
+          worker: "processor",
+          completed,
+          lastStep: current,
+          fetches,
+          steps: steps.join(","),
+        }),
+      );
+    },
   };
 }
 

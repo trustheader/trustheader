@@ -29,6 +29,7 @@ export interface CheckRegistry {
 
 export interface CheckRegistryRunOptions {
   readonly signal?: AbortSignal;
+  readonly onCheckStart?: (checkId: string) => void;
 }
 
 /**
@@ -80,6 +81,7 @@ export function createCheckRegistry(moduleMap: Readonly<Record<string, unknown>>
           continue;
         }
 
+        options.onCheckStart?.(plugin.check.id);
         try {
           const result: unknown = await settleBeforeAbort(
             plugin.check.run(context),

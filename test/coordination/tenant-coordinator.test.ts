@@ -417,6 +417,7 @@ describe("TenantCoordinator dispatch invariants", () => {
       });
     });
     const deadlineAt = Date.now() + 1_500;
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => undefined);
 
     try {
       const handler = createLeaseKindHandlerRegistry({
@@ -447,7 +448,21 @@ describe("TenantCoordinator dispatch invariants", () => {
         .bind("default", "deadline.invalid")
         .all();
       expect(runs.results).toEqual([]);
+
+      const timings = infoSpy.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.includes('"event":"assessment-chunk-timing"'));
+      expect(timings).toHaveLength(1);
+      expect(JSON.parse(timings[0] ?? "{}")).toMatchObject({
+        worker: "processor",
+        completed: false,
+        lastStep: expect.stringMatching(/^dkim-/),
+        steps: expect.stringMatching(/^inputs=\d+,check-setup=\d+,dkim-[a-z-]+=\d+/),
+        fetches: expect.any(Number),
+      });
+      expect(timings[0]).not.toContain("deadline.invalid");
     } finally {
+      infoSpy.mockRestore();
       fetchSpy.mockRestore();
     }
   }, 15_000);
