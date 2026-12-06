@@ -16,16 +16,11 @@ describe("domain authorization cleanup store", () => {
         { meta: { changes: 1 } },
       ]),
     );
-    const statement = {
-      bind: vi.fn(() => statement),
-      all: vi.fn(),
-      first: vi.fn(),
-      run: vi.fn(),
-    };
-    const store = createD1DomainCleanupStore({
-      prepare: vi.fn(() => statement),
-      batch,
-    } as never);
+    const prepare = vi.fn((sql: string) => {
+      const statement = { sql, bind: vi.fn(() => statement), all: vi.fn(), first: vi.fn() };
+      return statement;
+    });
+    const store = createD1DomainCleanupStore({ prepare, batch } as never);
 
     await expect(
       store.removeAndEnqueue("tenant-a", "example.invalid", {
@@ -36,8 +31,18 @@ describe("domain authorization cleanup store", () => {
         now: "2026-08-19T00:00:00.000Z",
       }),
     ).resolves.toBe(true);
-    expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls.flat()[0]).toHaveLength(4);
+    // The snapshot purge runs in batches of its own first; the domain delete and the cleanup
+    // enqueue are in exactly one batch, the last, so they commit or fail together.
+    const batches = (batch.mock.calls as unknown as [{ sql: string }[]][]).map(([statements]) =>
+      statements.map((statement) => statement.sql),
+    );
+    const holding = (pattern: RegExp) =>
+      batches.flatMap((statements, index) =>
+        statements.some((sql) => pattern.test(sql)) ? [index] : [],
+      );
+    expect(batches.at(-1)).toHaveLength(4);
+    expect(holding(/DELETE FROM monitored_domain/)).toEqual([batches.length - 1]);
+    expect(holding(/INSERT INTO dns_authorization_cleanup/)).toEqual([batches.length - 1]);
   });
 
   it("binds the tenant before cleanup status fields when marking a candidate complete", async () => {
