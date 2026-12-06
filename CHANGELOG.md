@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.37.2](https://github.com/m7kni/dmarc-reporties/compare/v0.37.1...v0.37.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* bound the cost of removing a domain with long snapshot history ([#661](https://github.com/m7kni/dmarc-reporties/issues/661)) ([b738355](https://github.com/m7kni/dmarc-reporties/commit/b73835562f4a16ed3a3de94b66607c095a1d88bb))
+
+
+### Documentation
+
+* remove the retired synthetic reporter rig guide ([#658](https://github.com/m7kni/dmarc-reporties/issues/658)) ([6f327ec](https://github.com/m7kni/dmarc-reporties/commit/6f327ec5ab3e9cef056e6ebfb54be396d888269e))
+
 ## [0.37.1](https://github.com/m7kni/dmarc-reporties/compare/v0.37.0...v0.37.1) (2026-12-06)
 
 
