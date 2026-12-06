@@ -37,7 +37,7 @@ describe("domain authorization cleanup store", () => {
       }),
     ).resolves.toBe(true);
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls.flat()[0]).toHaveLength(3);
+    expect(batch.mock.calls.flat()[0]).toHaveLength(4);
   });
 
   it("binds the tenant before cleanup status fields when marking a candidate complete", async () => {

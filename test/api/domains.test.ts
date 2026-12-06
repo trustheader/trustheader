@@ -990,6 +990,29 @@ describe("domain management API", () => {
     });
   });
 
+  it("logs the failure class without the domain when removal throws", async () => {
+    const domains = store([row()]);
+    const cleanup = cleanupStore();
+    cleanup.removeAndEnqueue.mockRejectedValueOnce(
+      new Error("FOREIGN KEY failed for other.invalid"),
+    );
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const response = await handleDomainsRequest(
+        request("/api/v1/domains/other.invalid", "DELETE"),
+        dependencies({ domains, cleanup }),
+      );
+
+      expect(response.status).toBe(500);
+      expect(log).toHaveBeenCalledOnce();
+      const logged = String(log.mock.calls[0]?.[0]);
+      expect(JSON.parse(logged)).toEqual({ event: "domain-removal-failed", errorClass: "Error" });
+      expect(logged).not.toContain("other.invalid");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("accepts a DELETE request with an empty body stream", async () => {
     const domains = store([row()]);
     const response = await handleDomainsRequest(

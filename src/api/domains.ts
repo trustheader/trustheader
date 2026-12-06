@@ -625,9 +625,20 @@ async function removeDomain(
       domain: row.domain,
       removal: removalOutcome(retained.reports, retained.assessmentRuns),
     });
-  } catch {
+  } catch (error) {
+    // Class only: a D1 error message can embed bound values such as the domain.
+    console.error(
+      JSON.stringify({
+        event: "domain-removal-failed",
+        errorClass: error instanceof Error ? safeErrorName(error.name) : "Unknown",
+      }),
+    );
     return apiError(500, "internal-error", "Internal server error");
   }
+}
+
+function safeErrorName(name: string): string {
+  return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(name) ? name : "[redacted]";
 }
 
 function summaryFor(

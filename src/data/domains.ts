@@ -2,6 +2,7 @@ import { INBOUND_ALERT_RULE_DEFAULTS } from "../alerting/inbound-rules";
 import type { EvidenceAvailability } from "../features/reports/models";
 import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainRow, ReportInclusionMessageCounts } from "../shared/types";
+import { purgeDomainSnapshots, type SnapshotPurgeOptions } from "./domain-purge";
 import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
 export type DomainDatabase = TenantDatabase;
@@ -42,7 +43,10 @@ export interface MonitoredDomainStore {
   reportEvidence?(tenantId: string, domain: string): Promise<DomainReportEvidence>;
 }
 
-export function createD1MonitoredDomainStore(database: DomainDatabase): MonitoredDomainStore {
+export function createD1MonitoredDomainStore(
+  database: DomainDatabase,
+  options: SnapshotPurgeOptions = {},
+): MonitoredDomainStore {
   return {
     async list(tenantId) {
       const result = await prepareTenantScoped(
@@ -164,6 +168,7 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
     },
 
     async remove(tenantId, domain) {
+      await purgeDomainSnapshots(database, tenantId, domain, options);
       const updatedAt = new Date().toISOString();
       const statements = [
         prepareTenantScoped(
@@ -182,6 +187,14 @@ export function createD1MonitoredDomainStore(database: DomainDatabase): Monitore
             DELETE FROM monitored_domain
             WHERE tenant_id = ? AND domain = ?
           `,
+          [domain],
+        ),
+        // No FK links the current policy to its domain; a leftover row without its version
+        // history would make a re-added domain unservable.
+        prepareTenantScoped(
+          database,
+          tenantId,
+          `DELETE FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?`,
           [domain],
         ),
       ];

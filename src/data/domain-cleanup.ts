@@ -1,5 +1,6 @@
 import { requiresExternalAuthorization } from "../domains/records";
 import type { AuthorizationPublisher } from "../dns/authorization-publisher";
+import { purgeDomainSnapshots, type SnapshotPurgeOptions } from "./domain-purge";
 import { DEFAULT_TENANT_ID, prepareTenantScoped } from "./tenant";
 
 export type CleanupStatus = "pending" | "retrying" | "completed" | "retained";
@@ -93,9 +94,13 @@ interface ActiveDomainRow {
 const MAX_DUE_CANDIDATES = 25;
 const MAX_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
 
-export function createD1DomainCleanupStore(database: CleanupDatabase): DomainCleanupStore {
+export function createD1DomainCleanupStore(
+  database: CleanupDatabase,
+  options: SnapshotPurgeOptions = {},
+): DomainCleanupStore {
   return {
     async removeAndEnqueue(tenantId, domain, input) {
+      await purgeDomainSnapshots(database, tenantId, domain, options);
       const retireAddress = prepareTenantScoped(
         database,
         tenantId,
@@ -140,7 +145,13 @@ export function createD1DomainCleanupStore(database: CleanupDatabase): DomainCle
           input.now,
         ],
       ) as D1PreparedStatement;
-      const results = await database.batch([retireAddress, removal, enqueue]);
+      const removePolicy = prepareTenantScoped(
+        database,
+        tenantId,
+        `DELETE FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?`,
+        [domain],
+      ) as D1PreparedStatement;
+      const results = await database.batch([retireAddress, removal, enqueue, removePolicy]);
       return (results[1]?.meta.changes ?? 0) > 0;
     },
 
