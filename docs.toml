@@ -137,7 +137,6 @@ Runbooks = [
 Verification = [
     { "Test strategy" = "testing/test-strategy.md" },
     { "SPF conformance corpus" = "testing/spf-rfc7208-conformance.md" },
-    { "Synthetic reporter" = "testing/synthetic-reporter.md" },
     { "Seeded corpus" = "testing/seeded-corpus.md" },
 ]
 
