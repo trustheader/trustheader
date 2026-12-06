@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.37.1](https://github.com/m7kni/dmarc-reporties/compare/v0.37.0...v0.37.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ci:** use plain DNS in the production readiness probe ([#633](https://github.com/m7kni/dmarc-reporties/issues/633)) ([fbf80ba](https://github.com/m7kni/dmarc-reporties/commit/fbf80ba7a0ba7a5174eed11792cadf1ec38ff60d))
+* **coordination:** give an assessment a lease long enough for a cold DNS cache ([#647](https://github.com/m7kni/dmarc-reporties/issues/647)) ([835e298](https://github.com/m7kni/dmarc-reporties/commit/835e298d48bfedb0677b3a01e403d7c6fe2159ef))
+* **coordination:** log where an assessment chunk's time goes ([#646](https://github.com/m7kni/dmarc-reporties/issues/646)) ([01b31c4](https://github.com/m7kni/dmarc-reporties/commit/01b31c4a2a6becab381b8596286b47c18232bca4))
+* **coordination:** stop a failing subject from starving the tenant queue ([#645](https://github.com/m7kni/dmarc-reporties/issues/645)) ([dd40bbf](https://github.com/m7kni/dmarc-reporties/commit/dd40bbff4991f190f035307215b56ab4f03b4bc3))
+* **deps:** pin ws to 8.23.1 for GHSA-37g9-w4hg-h9qr ([#638](https://github.com/m7kni/dmarc-reporties/issues/638)) ([7adafa2](https://github.com/m7kni/dmarc-reporties/commit/7adafa208fd905cc489246ff0171424b44533595))
+* **deps:** update non-major dependency updates ([#626](https://github.com/m7kni/dmarc-reporties/issues/626)) ([1652f86](https://github.com/m7kni/dmarc-reporties/commit/1652f86728287563ff68d0f46bd5c878c00ce6bd))
+* make monitored domain removal succeed for long-lived domains ([#657](https://github.com/m7kni/dmarc-reporties/issues/657)) ([8d5b390](https://github.com/m7kni/dmarc-reporties/commit/8d5b3901ac5bd320cfdd7c6da15ffa3cd3fd0639))
+* seed the MTA-STS history row with the current publication time ([#642](https://github.com/m7kni/dmarc-reporties/issues/642)) ([e0873a2](https://github.com/m7kni/dmarc-reporties/commit/e0873a26f7d46677fee6696ce46025234e363e59))
+
+
+### Documentation
+
+* **loop:** align LOOP.md landing rules and add ci-budget ([#651](https://github.com/m7kni/dmarc-reporties/issues/651)) ([e15ea1c](https://github.com/m7kni/dmarc-reporties/commit/e15ea1c04547642349cea9584bc585e41d2ac995))
+* use open issues labelled ready as the queue ([#641](https://github.com/m7kni/dmarc-reporties/issues/641)) ([e64393a](https://github.com/m7kni/dmarc-reporties/commit/e64393a0b6ce25cb2bcc14f7d4405927316e0c4f))
+
+
+### Build & CI
+
+* run medium jobs on the ci-fleet-x64-medium pool ([#636](https://github.com/m7kni/dmarc-reporties/issues/636)) ([956bb8f](https://github.com/m7kni/dmarc-reporties/commit/956bb8ffdea5819a6c22130934096b721ca088b8))
+* split static and heavy gates, skip heavy on docs PRs, and drop ready_for_review ([#650](https://github.com/m7kni/dmarc-reporties/issues/650)) ([7abfaf3](https://github.com/m7kni/dmarc-reporties/commit/7abfaf38cc1907767fa2bcfbac6166d407384571))
+
+
+### Miscellaneous
+
+* **deps:** update cloudflare toolchain ([#87](https://github.com/m7kni/dmarc-reporties/issues/87)) ([b972d7e](https://github.com/m7kni/dmarc-reporties/commit/b972d7e0a5954fe05e88eeff9bca8f1610e7fa89))
+* **deps:** update dependency rknightion/.github to v1.42.4 ([#652](https://github.com/m7kni/dmarc-reporties/issues/652)) ([39e7eb2](https://github.com/m7kni/dmarc-reporties/commit/39e7eb20b1bdc52bca4da6c92b8df8a95599b8d5))
+* **deps:** update dependency rknightion/.github to v1.42.5 ([#654](https://github.com/m7kni/dmarc-reporties/issues/654)) ([a13b80a](https://github.com/m7kni/dmarc-reporties/commit/a13b80a9392b696b4693b1d0b292b645403e1f67))
+* LOOP.md leaves the gate to hosted CI ([#635](https://github.com/m7kni/dmarc-reporties/issues/635)) ([50e21fc](https://github.com/m7kni/dmarc-reporties/commit/50e21fc44b1cf51401448701cabf03ebc14b288f))
+* **orca:** add orca.yaml and .worktreeinclude for worktree setup ([#653](https://github.com/m7kni/dmarc-reporties/issues/653)) ([47487bb](https://github.com/m7kni/dmarc-reporties/commit/47487bb3f2dde857b26f471ec2f1806ca7dccf02))
+* **renovate:** bump the pins the security sensor test asserts ([#644](https://github.com/m7kni/dmarc-reporties/issues/644)) ([b76e4aa](https://github.com/m7kni/dmarc-reporties/commit/b76e4aa57f2e28d0769adabe5a125a82e17064a5))
+* **vended:** sync from rknightion/.github main ([#639](https://github.com/m7kni/dmarc-reporties/issues/639)) ([d956e14](https://github.com/m7kni/dmarc-reporties/commit/d956e142f96c7bb0490484c70ff6b43ab28eeed1))
+* **vended:** sync from rknightion/.github main ([#640](https://github.com/m7kni/dmarc-reporties/issues/640)) ([cf7f41d](https://github.com/m7kni/dmarc-reporties/commit/cf7f41d78962c6f5caf14594f383dfb0cfefaff5))
+* **vended:** sync from rknightion/.github main ([#643](https://github.com/m7kni/dmarc-reporties/issues/643)) ([8aff32e](https://github.com/m7kni/dmarc-reporties/commit/8aff32e572a69dad28f9ad63349844f322721c71))
+
 ## [0.37.0](https://github.com/m7kni/dmarc-reporties/compare/v0.36.0...v0.37.0) (2026-11-29)
 
 
