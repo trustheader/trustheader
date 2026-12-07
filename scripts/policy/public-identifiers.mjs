@@ -54,6 +54,49 @@ const FILE_EXTENSIONS = new Set([
   "yml",
 ]);
 const SOURCE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"]);
+// Package registries, open-source code forges and public funding platforms that appear in npm
+// lockfile metadata (`resolved` and `funding` URLs). Exact-match only and scoped strictly to
+// `package-lock.json` so private hostnames in the lockfile and public hostnames in any other file
+// are still reported.
+const PUBLIC_LOCKFILE_HOSTNAMES = new Set([
+  "api.github.com",
+  "bitbucket.org",
+  "buymeacoffee.com",
+  "codeberg.org",
+  "codeload.github.com",
+  "eslint.org",
+  "github.com",
+  "gitlab.com",
+  "jsr.io",
+  "ko-fi.com",
+  "liberapay.com",
+  "npm.jsr.io",
+  "npm.pkg.github.com",
+  "npmjs.com",
+  "npmjs.org",
+  "opencollective.com",
+  "patreon.com",
+  "paypal.com",
+  "paypal.me",
+  "polar.sh",
+  "raw.githubusercontent.com",
+  "registry.npmjs.org",
+  "registry.yarnpkg.com",
+  "sr.ht",
+  "thanks.dev",
+  "tidelift.com",
+  "www.bitbucket.org",
+  "www.buymeacoffee.com",
+  "www.github.com",
+  "www.gitlab.com",
+  "www.npmjs.com",
+  "www.npmjs.org",
+  "www.opencollective.com",
+  "www.patreon.com",
+  "www.paypal.com",
+]);
+const EXACT_DOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u;
+const URL_AUTHORITY_HOST_PATTERN = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@\s]+@)?([^/:?#\s]+)/iu;
 const DOMAIN_PATTERN =
   /(?<![a-z0-9_-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?![a-z0-9_-])/giu;
 const EMAIL_PATTERN =
@@ -99,6 +142,58 @@ function isFictionalDomain(value) {
   // RFC 6761 §6.5 reserves these documentation domains and every name within them.
   if (DOCUMENTATION_DOMAINS.some((apex) => domain.endsWith(`.${apex}`))) return true;
   return FICTIONAL_SUFFIXES.some((suffix) => domain.endsWith(suffix));
+}
+
+function isPublicLockfileHostname(value) {
+  return PUBLIC_LOCKFILE_HOSTNAMES.has(normalizeDomain(value));
+}
+
+function extractUrlHost(value) {
+  if (typeof value !== "string") return null;
+  const match = URL_AUTHORITY_HOST_PATTERN.exec(value.trim());
+  if (!match) return null;
+  const host = normalizeDomain(match[1]);
+  return EXACT_DOMAIN_PATTERN.test(host) ? host : null;
+}
+
+function scanPackageLockMetadataHosts(rawText, findings, { includeFictional = false } = {}) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
+
+  const inspectUrl = (candidate) => {
+    const host = extractUrlHost(candidate);
+    if (host === null) return;
+    if ((!includeFictional && isFictionalDomain(host)) || isPublicLockfileHostname(host)) return;
+    addFinding(findings, "domain-or-hostname", host);
+  };
+
+  const inspectPackage = (entry) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return;
+    inspectUrl(entry.resolved);
+    const funding = entry.funding;
+    if (typeof funding === "string") inspectUrl(funding);
+    else if (Array.isArray(funding)) {
+      for (const item of funding) {
+        if (typeof item === "string") inspectUrl(item);
+        else if (typeof item === "object" && item !== null) inspectUrl(item.url);
+      }
+    } else if (typeof funding === "object" && funding !== null) {
+      inspectUrl(funding.url);
+    }
+    if (typeof entry.dependencies === "object" && entry.dependencies !== null) {
+      for (const child of Object.values(entry.dependencies)) inspectPackage(child);
+    }
+  };
+
+  if (typeof parsed.packages === "object" && parsed.packages !== null) {
+    for (const pkg of Object.values(parsed.packages)) inspectPackage(pkg);
+  }
+  inspectPackage(parsed);
 }
 
 function isNonDeliverableAddress(value) {
@@ -416,7 +511,10 @@ function addFinding(findings, identifierClass, value) {
  * Finds sensitive identifier shapes without returning their values. JSON fields are scanned after
  * decoding so escaped values cannot bypass the policy.
  */
-function scanTextValues(texts, { includeFictional = false, sourceCode = false } = {}) {
+function scanTextValues(
+  texts,
+  { includeFictional = false, sourceCode = false, packageLock = false } = {},
+) {
   const findings = new Map();
   for (const text of texts) {
     const sourceNonCode = sourceCode ? sourceNonCodeSpans(text) : [];
@@ -437,6 +535,7 @@ function scanTextValues(texts, { includeFictional = false, sourceCode = false } 
       const domain = normalizeDomain(match[0]);
       if (
         (!includeFictional && isFictionalDomain(domain)) ||
+        (packageLock && isPublicLockfileHostname(domain)) ||
         isFileExtension(domain) ||
         isAuthenticationResultsProperty(match[0], text, start + match[0].length) ||
         isUnquotedSourceMemberAccess(match[0], sourceCode, sourceNonCode, start) ||
@@ -468,6 +567,9 @@ function scanTextValues(texts, { includeFictional = false, sourceCode = false } 
       addFinding(findings, "runner-hostname", match[0].toLowerCase());
     }
   }
+  if (packageLock && texts.length > 0) {
+    scanPackageLockMetadataHosts(texts[0], findings, { includeFictional });
+  }
   return [...findings.values()];
 }
 
@@ -476,11 +578,14 @@ export function scanDecodedContent(buffer, options) {
 }
 
 function optionsForPaths(options, paths) {
+  const pathList = [...(paths ?? [])];
   return {
     ...options,
-    sourceCode: [...(paths ?? [])].some((candidate) =>
+    sourceCode: pathList.some((candidate) =>
       SOURCE_EXTENSIONS.has(path.extname(candidate).toLowerCase()),
     ),
+    packageLock:
+      pathList.length > 0 && pathList.every((candidate) => candidate === PACKAGE_LOCK_PATH),
   };
 }
 

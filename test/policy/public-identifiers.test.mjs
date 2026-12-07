@@ -810,6 +810,164 @@ describe("public identifier policy", () => {
     );
   });
 
+  it("exempts public registry, source, and funding hostnames in package-lock.json across dependency updates", async () => {
+    const root = createRepository();
+    const publicRegistry = "registry.npmjs.org";
+    const publicFunding = [
+      "opencollective.com",
+      "github.com",
+      "polar.sh",
+      "paypal.me",
+      "tidelift.com",
+      "eslint.org",
+    ];
+    const writePublicLock = (version, dependencyVersion) => {
+      writeFileSync(
+        path.join(root, "package-lock.json"),
+        `${JSON.stringify(
+          {
+            name: "policy-test",
+            version,
+            lockfileVersion: 3,
+            requires: true,
+            packages: {
+              "": { name: "policy-test", version },
+              "node_modules/lodash.merge": {
+                version: dependencyVersion,
+                resolved: `https://${publicRegistry}/lodash.merge/-/lodash.merge-${dependencyVersion}.tgz`,
+                funding: publicFunding.map((provider) => ({
+                  type: "individual",
+                  url: `https://${provider}/sponsors/policy-dependency`,
+                })),
+              },
+              "node_modules/shorthand-funding-dependency": {
+                version: dependencyVersion,
+                resolved: `git+https://${publicFunding[1]}/policy-org/policy-repo.git#deadbeef`,
+                funding: `https://${publicFunding[0]}/policy-dependency`,
+              },
+            },
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    };
+
+    writePublicLock("1.0.0", "1.0.0");
+    commitAll(root, "add lockfile with public package metadata");
+    const baseline = createBaseline(
+      (await scanRepository(root, { baseline: emptyBaseline(), includeFictional: true })).proposed,
+    );
+
+    writePublicLock("1.0.0", "1.1.0");
+    commitAll(root, "update dependency version in lockfile");
+
+    const updatedResult = await scanRepository(root, { baseline, includeFictional: true });
+    expect(updatedResult.findings).toEqual([]);
+
+    const unbaselinedResult = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: false,
+    });
+    expect(
+      unbaselinedResult.findings.filter((finding) => finding.path === "package-lock.json"),
+    ).toEqual([]);
+  });
+
+  it("still rejects private hostnames in package-lock.json and public hostnames in other files", async () => {
+    const root = createRepository();
+    const privateRegistry = "registry.private-corp.invalid";
+    const escapedPrivateRegistry = "escaped-registry.private-corp.invalid";
+    const privateFunding = "funding.private-corp.invalid";
+    const spoofedPublic = "github.com.private-corp.invalid";
+    const publicForge = "github.com";
+    const deliverableOnForge = `ops@${publicForge}`;
+
+    const lockText = JSON.stringify(
+      {
+        name: "policy-test",
+        version: "1.0.0",
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          "": { name: "policy-test", version: "1.0.0" },
+          "node_modules/private-registry-pkg": {
+            version: "1.0.0",
+            resolved: `https://${privateRegistry}/private-registry-pkg/-/private-registry-pkg-1.0.0.tgz`,
+            funding: `https://${privateFunding}/support`,
+          },
+          "node_modules/escaped-registry-pkg": {
+            version: "1.0.0",
+            resolved: "PLACEHOLDER_ESCAPED_REGISTRY",
+          },
+          "node_modules/spoofed-funding-pkg": {
+            version: "1.0.0",
+            funding: { url: `https://${spoofedPublic}/sponsors/pkg` },
+            author: deliverableOnForge,
+          },
+        },
+      },
+      null,
+      2,
+    ).replace(
+      "PLACEHOLDER_ESCAPED_REGISTRY",
+      "https://escaped\\u002dregistry.private-corp.invalid/escaped-pkg/-/escaped-pkg-1.0.0.tgz",
+    );
+
+    writeFileSync(path.join(root, "package-lock.json"), `${lockText}\n`);
+    writeFileSync(
+      path.join(root, "other.json"),
+      JSON.stringify({
+        hostname: "other.private-corp.invalid",
+        url: `https://${publicForge}/org/repo`,
+      }),
+    );
+    commitAll(root, "add private lockfile entries and other file entries");
+
+    const result = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+
+    for (const candidate of [
+      privateRegistry,
+      escapedPrivateRegistry,
+      privateFunding,
+      spoofedPublic,
+    ]) {
+      expect(result.findings).toContainEqual({
+        scope: "current",
+        path: "package-lock.json",
+        identifierClass: "domain-or-hostname",
+        fingerprint: identifierFingerprint("domain-or-hostname", candidate),
+      });
+      expect(result.findings).toContainEqual({
+        scope: "history",
+        path: "package-lock.json",
+        identifierClass: "domain-or-hostname",
+        fingerprint: identifierFingerprint("domain-or-hostname", candidate),
+      });
+    }
+    expect(result.findings).toContainEqual({
+      scope: "current",
+      path: "package-lock.json",
+      identifierClass: "report-address",
+      fingerprint: identifierFingerprint("report-address", deliverableOnForge),
+    });
+    expect(result.findings).toContainEqual({
+      scope: "current",
+      path: "other.json",
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", "other.private-corp.invalid"),
+    });
+    expect(result.findings).toContainEqual({
+      scope: "current",
+      path: "other.json",
+      identifierClass: "domain-or-hostname",
+      fingerprint: identifierFingerprint("domain-or-hostname", publicForge),
+    });
+  });
+
   it("keeps CLI failures shape-only", () => {
     const root = createRepository();
     writeFileSync(path.join(root, "baseline.json"), JSON.stringify(emptyBaseline()));
