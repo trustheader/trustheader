@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* global AbortSignal, console, fetch */
 
-import { Resolver, resolve4, resolveNs } from "node:dns/promises";
+import { getServers, Resolver } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -122,32 +122,215 @@ async function readControlPlane({ accountId, hostname, service, token }) {
   return validateControlPlane({ dnsRecords, domainRecords, hostname, service });
 }
 
-async function settledAddresses(tasks) {
-  const results = await Promise.allSettled(tasks);
-  return [
-    ...new Set(results.flatMap((result) => (result.status === "fulfilled" ? result.value : []))),
-  ];
-}
-
-async function authoritativeAddresses(hostname, zoneName) {
-  const nameservers = await resolveNs(zoneName);
-  if (nameservers.length === 0) fail("zone has no authoritative nameservers");
-  const serverAddresses = await settledAddresses(
-    nameservers.map((nameserver) => resolve4(nameserver)),
-  );
-  if (serverAddresses.length === 0) fail("authoritative nameserver addresses did not resolve");
-  const resolver = new Resolver({ timeout: 5_000, tries: 1 });
-  resolver.setServers(serverAddresses);
-  const addresses = await settledAddresses([
-    resolver.resolve4(hostname),
-    resolver.resolve6(hostname),
-  ]);
-  if (addresses.length === 0) fail("authoritative DNS returned no public address");
-  return addresses;
-}
-
 // Answers, or an answer that there are none. Anything else is a failed lookup.
 const EMPTY_DNS_ANSWERS = new Set(["ENODATA", "ENOTFOUND", "ESERVFAIL"]);
+const RESOLVER_TRANSPORT_ERRORS = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ETIMEDOUT",
+  "ETIMEOUT",
+]);
+
+function createResolver(servers) {
+  const resolver = new Resolver({ timeout: 5_000, tries: 1 });
+  resolver.setServers(servers);
+  return resolver;
+}
+
+function formatServers(servers) {
+  return servers.length > 0 ? servers.join(", ") : "none";
+}
+
+function formatServerPort(address, port) {
+  if (port === undefined) return address;
+  return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`;
+}
+
+function isResolverTransportError(error) {
+  return RESOLVER_TRANSPORT_ERRORS.has(error?.code);
+}
+
+function sameServerList(left, right) {
+  return left.length === right.length && left.every((server, index) => server === right[index]);
+}
+
+async function resolveZoneNameservers(zoneName, defaultServers, fallbackServers) {
+  let primaryError;
+  if (defaultServers.length > 0) {
+    try {
+      const nameservers = await createResolver(defaultServers).resolveNs(zoneName);
+      return { nameservers, servers: defaultServers };
+    } catch (error) {
+      if (
+        !isResolverTransportError(error) ||
+        fallbackServers.length === 0 ||
+        sameServerList(defaultServers, fallbackServers)
+      ) {
+        fail(
+          "authoritative NS lookup for " +
+            zoneName +
+            " failed via resolver [" +
+            formatServers(defaultServers) +
+            "]: " +
+            errorState(error),
+        );
+      }
+      primaryError = error;
+    }
+  }
+
+  if (fallbackServers.length === 0) {
+    fail(
+      "authoritative NS lookup for " +
+        zoneName +
+        " failed: no DNS resolvers configured (default=[" +
+        formatServers(defaultServers) +
+        "])",
+    );
+  }
+
+  try {
+    const nameservers = await createResolver(fallbackServers).resolveNs(zoneName);
+    return { nameservers, servers: fallbackServers };
+  } catch (fallbackError) {
+    if (primaryError !== undefined) {
+      fail(
+        "authoritative NS lookup for " +
+          zoneName +
+          " failed via default resolver [" +
+          formatServers(defaultServers) +
+          "] (" +
+          errorState(primaryError) +
+          ") and fallback resolver [" +
+          formatServers(fallbackServers) +
+          "] (" +
+          errorState(fallbackError) +
+          ")",
+      );
+    }
+    fail(
+      "authoritative NS lookup for " +
+        zoneName +
+        " failed via fallback resolver [" +
+        formatServers(fallbackServers) +
+        "]: " +
+        errorState(fallbackError),
+    );
+  }
+}
+
+async function resolveNameserverAddresses(nameservers, servers) {
+  const resolver = createResolver(servers);
+  const results = await Promise.allSettled(
+    nameservers.map((nameserver) => resolver.resolve4(nameserver)),
+  );
+  const addresses = [
+    ...new Set(results.flatMap((result) => (result.status === "fulfilled" ? result.value : []))),
+  ];
+  const errors = results
+    .filter((result) => result.status === "rejected")
+    .map((result) => result.reason);
+  return { addresses, errors };
+}
+
+export async function authoritativeAddresses(
+  hostname,
+  zoneName,
+  { authoritativePort, defaultServers = getServers(), fallbackServers = PUBLIC_RESOLVERS } = {},
+) {
+  const { nameservers, servers: recursiveServers } = await resolveZoneNameservers(
+    zoneName,
+    defaultServers,
+    fallbackServers,
+  );
+  if (nameservers.length === 0) {
+    fail(
+      "zone " +
+        zoneName +
+        " has no authoritative nameservers via resolver [" +
+        formatServers(recursiveServers) +
+        "]",
+    );
+  }
+
+  let activeRecursiveServers = recursiveServers;
+  let nsAddressResolution = await resolveNameserverAddresses(nameservers, activeRecursiveServers);
+  if (
+    nsAddressResolution.addresses.length === 0 &&
+    nsAddressResolution.errors.some(isResolverTransportError) &&
+    fallbackServers.length > 0 &&
+    !sameServerList(activeRecursiveServers, fallbackServers)
+  ) {
+    const fallbackResolution = await resolveNameserverAddresses(nameservers, fallbackServers);
+    if (fallbackResolution.addresses.length > 0) {
+      activeRecursiveServers = fallbackServers;
+      nsAddressResolution = fallbackResolution;
+    } else {
+      const primaryReasons = [...new Set(nsAddressResolution.errors.map(errorState))].join("; ");
+      const fallbackReasons = [...new Set(fallbackResolution.errors.map(errorState))].join("; ");
+      fail(
+        "authoritative nameserver addresses did not resolve via default resolver [" +
+          formatServers(activeRecursiveServers) +
+          "] (" +
+          primaryReasons +
+          ") or fallback resolver [" +
+          formatServers(fallbackServers) +
+          "] (" +
+          fallbackReasons +
+          ")",
+      );
+    }
+  }
+
+  if (nsAddressResolution.addresses.length === 0) {
+    const reasons = [...new Set(nsAddressResolution.errors.map(errorState))].join("; ");
+    fail(
+      "authoritative nameserver addresses did not resolve via resolver [" +
+        formatServers(activeRecursiveServers) +
+        "]" +
+        (reasons ? ": " + reasons : ""),
+    );
+  }
+
+  const authoritativeServers = nsAddressResolution.addresses.map((address) =>
+    formatServerPort(address, authoritativePort),
+  );
+  const authoritativeResolver = createResolver(authoritativeServers);
+  const lookupResults = await Promise.allSettled([
+    authoritativeResolver.resolve4(hostname),
+    authoritativeResolver.resolve6(hostname),
+  ]);
+  const addresses = [
+    ...new Set(
+      lookupResults.flatMap((result) => (result.status === "fulfilled" ? result.value : [])),
+    ),
+  ];
+  const failures = lookupResults
+    .filter((result) => result.status === "rejected")
+    .map((result) => result.reason);
+  const unexpectedFailure = failures.find((error) => !EMPTY_DNS_ANSWERS.has(error?.code));
+  if (unexpectedFailure !== undefined) {
+    const details = [...new Set(failures.map(errorState))].join("; ");
+    fail(
+      "authoritative DNS lookup failed via resolver [" +
+        formatServers(authoritativeServers) +
+        "]: " +
+        details,
+    );
+  }
+  if (addresses.length === 0) {
+    const details = [...new Set(failures.map(errorState))].join("; ");
+    fail(
+      "authoritative DNS returned no public address via resolver [" +
+        formatServers(authoritativeServers) +
+        "]" +
+        (details ? ": " + details : ""),
+    );
+  }
+  return addresses;
+}
 
 async function answeredAddresses(lookup) {
   try {
@@ -162,8 +345,7 @@ async function answeredAddresses(lookup) {
 // redirects port 53 to its own resolver, so on those runners this proves that a recursive resolver
 // sees the name, not that this named one does.
 export async function publicResolverAddresses(hostname, servers = PUBLIC_RESOLVERS) {
-  const resolver = new Resolver({ timeout: 5_000, tries: 1 });
-  resolver.setServers(servers);
+  const resolver = createResolver(servers);
   const answers = await Promise.all([
     answeredAddresses(resolver.resolve4(hostname)),
     answeredAddresses(resolver.resolve6(hostname)),

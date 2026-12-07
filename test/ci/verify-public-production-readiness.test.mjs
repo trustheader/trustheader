@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  authoritativeAddresses,
   exactPublicTarget,
   publicResolverAddresses,
   validateControlPlane,
@@ -32,32 +33,58 @@ const mailRecord = {
 };
 
 const TYPE_A = 1;
+const TYPE_NS = 2;
 const TYPE_AAAA = 28;
 const NXDOMAIN = 3;
 const REFUSED = 5;
 const closers = [];
 
-// A DNS server on loopback. `answer(type)` returns { rcode, addresses } with addresses as bytes.
+function encodeDnsName(name) {
+  const labels = name.replace(/\.+$/u, "").split(".").filter(Boolean);
+  const parts = labels.flatMap((label) => {
+    const bytes = Buffer.from(label, "ascii");
+    return [Buffer.from([bytes.length]), bytes];
+  });
+  return Buffer.concat([...parts, Buffer.from([0])]);
+}
+
+function decodeDnsName(packet, offset) {
+  const labels = [];
+  let pos = offset;
+  while (packet[pos] !== 0) {
+    const length = packet[pos];
+    labels.push(packet.subarray(pos + 1, pos + 1 + length).toString("ascii"));
+    pos += 1 + length;
+  }
+  return { name: labels.join("."), nextOffset: pos + 1 };
+}
+
+// A DNS server on loopback. `answer(type, name)` returns { rcode, addresses, nameservers }.
 async function dnsServer(answer) {
   const socket = createSocket("udp4");
   const queried = [];
   socket.on("message", (query, peer) => {
-    let end = 12;
-    while (query[end] !== 0) end += query[end] + 1;
-    const type = query.readUInt16BE(end + 1);
+    const { name, nextOffset } = decodeDnsName(query, 12);
+    const type = query.readUInt16BE(nextOffset);
     queried.push(type);
-    const { addresses = [], rcode = 0 } = answer(type);
+    const { addresses = [], nameservers = [], rcode = 0 } = answer(type, name);
+    const rdataItems = [
+      ...addresses.map((bytes) => Buffer.from(bytes)),
+      ...nameservers.map((nsName) => encodeDnsName(nsName)),
+    ];
     const header = Buffer.alloc(12);
     query.copy(header, 0, 0, 2);
     header.writeUInt16BE(0x8180 | rcode, 2);
     header.writeUInt16BE(1, 4);
-    header.writeUInt16BE(addresses.length, 6);
-    const records = addresses.map((bytes) => {
-      const record = Buffer.from([0xc0, 12, 0, type, 0, 1, 0, 0, 0, 60, 0, bytes.length]);
-      return Buffer.concat([record, Buffer.from(bytes)]);
+    header.writeUInt16BE(rdataItems.length, 6);
+    const records = rdataItems.map((rdata) => {
+      const record = Buffer.from([0xc0, 12, 0, 0, 0, 1, 0, 0, 0, 60, 0, 0]);
+      record.writeUInt16BE(type, 2);
+      record.writeUInt16BE(rdata.length, 10);
+      return Buffer.concat([record, rdata]);
     });
     socket.send(
-      Buffer.concat([header, query.subarray(12, end + 5), ...records]),
+      Buffer.concat([header, query.subarray(12, nextOffset + 4), ...records]),
       peer.port,
       peer.address,
     );
@@ -65,7 +92,17 @@ async function dnsServer(answer) {
   socket.bind(0, "127.0.0.1");
   await once(socket, "listening");
   closers.push(() => new Promise((resolve) => socket.close(resolve)));
-  return { queried, server: "127.0.0.1:" + socket.address().port };
+  const { port } = socket.address();
+  return { port, queried, server: "127.0.0.1:" + port };
+}
+
+async function unboundServer() {
+  const socket = createSocket("udp4");
+  socket.bind(0, "127.0.0.1");
+  await once(socket, "listening");
+  const { port } = socket.address();
+  await new Promise((resolve) => socket.close(resolve));
+  return { port, server: "127.0.0.1:" + port };
 }
 
 afterEach(async () => {
@@ -112,6 +149,141 @@ describe("public resolver lookup", () => {
     );
     await expect(publicResolverAddresses("public.example.invalid", [server])).rejects.toMatchObject(
       { code: "EREFUSED" },
+    );
+  });
+});
+
+describe("authoritative resolver lookup", () => {
+  it("resolves authoritative addresses through the default recursive resolver when reachable", async () => {
+    const ipv6 = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+    const recursive = await dnsServer((type, name) => {
+      if (type === TYPE_NS && name === "example.invalid") {
+        return { nameservers: ["ns1.example.invalid"] };
+      }
+      if (type === TYPE_A && name === "ns1.example.invalid") {
+        return { addresses: [[127, 0, 0, 1]] };
+      }
+      return { rcode: NXDOMAIN };
+    });
+    const fallback = await dnsServer(() => ({ rcode: NXDOMAIN }));
+    const authoritative = await dnsServer((type, name) => {
+      if (name !== "public.example.invalid") return { rcode: NXDOMAIN };
+      return { addresses: type === TYPE_A ? [[192, 0, 2, 10]] : [ipv6] };
+    });
+
+    await expect(
+      authoritativeAddresses("public.example.invalid", "example.invalid", {
+        authoritativePort: authoritative.port,
+        defaultServers: [recursive.server],
+        fallbackServers: [fallback.server],
+      }),
+    ).resolves.toEqual(["192.0.2.10", "2001:db8::1"]);
+    expect(fallback.queried).toEqual([]);
+  });
+
+  it("falls back to public resolvers when the default NS query gets ECONNREFUSED", async () => {
+    const refusedDefault = await unboundServer();
+    const fallback = await dnsServer((type, name) => {
+      if (type === TYPE_NS && name === "example.invalid") {
+        return { nameservers: ["ns1.example.invalid"] };
+      }
+      if (type === TYPE_A && name === "ns1.example.invalid") {
+        return { addresses: [[127, 0, 0, 1]] };
+      }
+      return { rcode: NXDOMAIN };
+    });
+    const authoritative = await dnsServer((type, name) => {
+      if (name !== "public.example.invalid") return { rcode: NXDOMAIN };
+      return { addresses: type === TYPE_A ? [[192, 0, 2, 20]] : [] };
+    });
+
+    await expect(
+      authoritativeAddresses("public.example.invalid", "example.invalid", {
+        authoritativePort: authoritative.port,
+        defaultServers: [refusedDefault.server],
+        fallbackServers: [fallback.server],
+      }),
+    ).resolves.toEqual(["192.0.2.20"]);
+    expect(fallback.queried.sort((a, b) => a - b)).toEqual([TYPE_A, TYPE_NS]);
+  });
+
+  it("reports both default and fallback resolvers when both NS lookups get ECONNREFUSED", async () => {
+    const refusedDefault = await unboundServer();
+    const refusedFallback = await unboundServer();
+
+    await expect(
+      authoritativeAddresses("public.example.invalid", "example.invalid", {
+        defaultServers: [refusedDefault.server],
+        fallbackServers: [refusedFallback.server],
+      }),
+    ).rejects.toThrow(
+      new RegExp(
+        `${refusedDefault.server}.*ECONNREFUSED.*${refusedFallback.server}.*ECONNREFUSED`,
+        "u",
+      ),
+    );
+  });
+
+  it("reports the resolver tried without falling back on a real DNS fault during NS lookup", async () => {
+    const defaultResolver = await dnsServer(() => ({ rcode: NXDOMAIN }));
+    const fallback = await dnsServer(() => ({
+      nameservers: ["ns1.example.invalid"],
+    }));
+
+    await expect(
+      authoritativeAddresses("public.example.invalid", "example.invalid", {
+        defaultServers: [defaultResolver.server],
+        fallbackServers: [fallback.server],
+      }),
+    ).rejects.toThrow(new RegExp(`${defaultResolver.server}.*ENOTFOUND`, "u"));
+    expect(fallback.queried).toEqual([]);
+  });
+
+  it("reports the recursive resolver tried when authoritative nameserver addresses do not resolve", async () => {
+    const recursive = await dnsServer((type, name) => {
+      if (type === TYPE_NS && name === "example.invalid") {
+        return { nameservers: ["ns1.example.invalid"] };
+      }
+      return { rcode: NXDOMAIN };
+    });
+
+    await expect(
+      authoritativeAddresses("public.example.invalid", "example.invalid", {
+        defaultServers: [recursive.server],
+        fallbackServers: [],
+      }),
+    ).rejects.toThrow(new RegExp(`${recursive.server}.*ENOTFOUND`, "u"));
+  });
+
+  it("reports the authoritative resolver tried and distinguishes network faults from empty DNS answers", async () => {
+    const recursive = await dnsServer((type, name) => {
+      if (type === TYPE_NS && name === "example.invalid") {
+        return { nameservers: ["ns1.example.invalid"] };
+      }
+      if (type === TYPE_A && name === "ns1.example.invalid") {
+        return { addresses: [[127, 0, 0, 1]] };
+      }
+      return { rcode: NXDOMAIN };
+    });
+    const closedAuthoritative = await unboundServer();
+    const emptyAuthoritative = await dnsServer(() => ({ addresses: [] }));
+
+    await expect(
+      authoritativeAddresses("public.example.invalid", "example.invalid", {
+        authoritativePort: closedAuthoritative.port,
+        defaultServers: [recursive.server],
+        fallbackServers: [],
+      }),
+    ).rejects.toThrow(new RegExp(`${closedAuthoritative.server}.*ECONNREFUSED`, "u"));
+
+    await expect(
+      authoritativeAddresses("public.example.invalid", "example.invalid", {
+        authoritativePort: emptyAuthoritative.port,
+        defaultServers: [recursive.server],
+        fallbackServers: [],
+      }),
+    ).rejects.toThrow(
+      new RegExp(`returned no public address.*${emptyAuthoritative.server}.*ENODATA`, "u"),
     );
   });
 });
