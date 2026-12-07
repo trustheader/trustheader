@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.37.3](https://github.com/m7kni/dmarc-reporties/compare/v0.37.2...v0.37.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **policy:** allow public lockfile hostnames in identifier scan ([#673](https://github.com/m7kni/dmarc-reporties/issues/673)) ([837ebbf](https://github.com/m7kni/dmarc-reporties/commit/837ebbf0938d3b26cf736c4bfd2745f4ab545a41))
+* **release:** report resolver and fall back on refused NS query in readiness probe ([#669](https://github.com/m7kni/dmarc-reporties/issues/669)) ([6d17392](https://github.com/m7kni/dmarc-reporties/commit/6d17392e0678c643c4eeeddf54a054e6c3f07cb0))
+* **security:** assert MCP Worker exposure boundary and fix operator doc ([#667](https://github.com/m7kni/dmarc-reporties/issues/667)) ([5a6fb15](https://github.com/m7kni/dmarc-reporties/commit/5a6fb158f6e43e9bd6759c974e8a12eb4c12c757))
+
+
+### Performance
+
+* **db:** bound remaining domain-delete cascade and update triggers ([#674](https://github.com/m7kni/dmarc-reporties/issues/674)) ([6d3faf5](https://github.com/m7kni/dmarc-reporties/commit/6d3faf5f2fc9f5a0d5e2d2802f2433038e4837cd))
+
+
+### Miscellaneous
+
+* **release:** retire staging environment and move D1 gates to CI ([#676](https://github.com/m7kni/dmarc-reporties/issues/676)) ([c403205](https://github.com/m7kni/dmarc-reporties/commit/c403205367d78000978d0d94f1ce38b55b00203d))
+
 ## [0.37.2](https://github.com/m7kni/dmarc-reporties/compare/v0.37.1...v0.37.2) (2026-12-06)
 
 
