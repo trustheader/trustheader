@@ -303,6 +303,20 @@ function validateExposureBoundary(production) {
   ) {
     fail("SMTP probe must remain a route-less singleton Container service");
   }
+
+  const mcp = production.env.mcp;
+  if (
+    mcp.workers_dev !== true ||
+    mcp.preview_urls !== false ||
+    mcp.route !== undefined ||
+    (mcp.routes !== undefined && (!Array.isArray(mcp.routes) || mcp.routes.length !== 0)) ||
+    (mcp.custom_domains !== undefined &&
+      (!Array.isArray(mcp.custom_domains) || mcp.custom_domains.length !== 0))
+  ) {
+    fail(
+      "MCP Worker must remain exposed only on workers.dev with preview URLs and routes disabled",
+    );
+  }
 }
 
 /** Prepare the final and no-exposure Durable Object bootstrap configurations. */

@@ -152,6 +152,62 @@ describe("production configuration preparation", () => {
     }
   });
 
+  it.each([
+    [
+      "a route",
+      (env) => {
+        env.mcp.routes = [{ pattern: "mcp.example.invalid/*" }];
+      },
+    ],
+    [
+      "a singular route",
+      (env) => {
+        env.mcp.route = "mcp.example.invalid/*";
+      },
+    ],
+    [
+      "a custom-domain route",
+      (env) => {
+        env.mcp.routes = [{ pattern: "mcp.example.invalid", custom_domain: true }];
+      },
+    ],
+    [
+      "custom_domains",
+      (env) => {
+        env.mcp.custom_domains = ["mcp.example.invalid"];
+      },
+    ],
+    [
+      "preview URLs enabled",
+      (env) => {
+        env.mcp.preview_urls = true;
+      },
+    ],
+    [
+      "preview URLs omitted",
+      (env) => {
+        delete env.mcp.preview_urls;
+      },
+    ],
+    [
+      "workers_dev disabled",
+      (env) => {
+        env.mcp.workers_dev = false;
+      },
+    ],
+    [
+      "workers_dev omitted",
+      (env) => {
+        delete env.mcp.workers_dev;
+      },
+    ],
+  ])("rejects MCP Worker configuration with %s", (_label, mutate) => {
+    const fixture = productionFixture();
+    mutate(fixture.resolved.env);
+
+    expect(() => prepareProductionConfigs(fixture)).toThrow("MCP Worker");
+  });
+
   it("enforces nine Workers while retaining the Workflow as a nested binding", () => {
     const fixture = productionFixture();
 

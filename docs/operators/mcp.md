@@ -33,10 +33,14 @@ The operator deploys the Worker with these bindings:
   deployment only. A direct `MCP_AUTH_TOKEN` Worker secret remains supported when no Store binding
   is configured.
 
-The endpoint must remain on its dedicated `workers.dev` hostname. Do not route it through the
-authenticated application hostname or the public policy/reporting hostname. Keep the token in a
-secret manager or environment variable; do not put it in a repository, client configuration file,
-shell history, URL, or query string.
+The endpoint must remain on its dedicated `workers.dev` hostname. The Worker is named
+`<prefix>-trustheader-mcp` (`sta-trustheader-mcp` for staging or `prd-trustheader-mcp` for
+production), so the endpoint URL has the shape
+`https://<prefix>-trustheader-mcp.<account-subdomain>.workers.dev/mcp` using the operator's
+Cloudflare `workers.dev` account subdomain. Do not route it through the authenticated application
+hostname or the public policy/reporting hostname. Keep the token in a secret manager or
+environment variable; do not put it in a repository, client configuration file, shell history, URL,
+or query string.
 
 ## Codex
 
@@ -50,7 +54,7 @@ Add the remote server to the active Codex profile's `config.toml`:
 
 ```toml
 [mcp_servers.dmarc_reporties]
-url = "https://dmarc-reporties-mcp.<account-subdomain>.workers.dev/mcp"
+url = "https://<prefix>-trustheader-mcp.<account-subdomain>.workers.dev/mcp"
 bearer_token_env_var = "DMARC_REPORTIES_MCP_TOKEN"
 ```
 
@@ -63,7 +67,7 @@ remote HTTP MCP servers and `bearer_token_env_var` in its
 For clients with a remote MCP server form, including IDE and desktop MCP clients that support
 Streamable HTTP, configure:
 
-- URL: `https://dmarc-reporties-mcp.<account-subdomain>.workers.dev/mcp`
+- URL: `https://<prefix>-trustheader-mcp.<account-subdomain>.workers.dev/mcp`
 - transport: Streamable HTTP;
 - request header: `Authorization: Bearer <token supplied by the operator>`;
 - secret handling: reference a protected environment variable or the client's secret store rather
