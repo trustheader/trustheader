@@ -1,11 +1,16 @@
 #!/usr/bin/env node
+/* global console */
 
-import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import process from "node:process";
 import { pathToFileURL } from "node:url";
 
+import { Miniflare } from "miniflare";
+import { unstable_splitSqlQuery } from "wrangler";
+
 const root = path.resolve(import.meta.dirname, "../..");
+const migrationsDirectory = path.join(root, "migrations");
 const budget = 80_000;
 const warningFraction = 0.9;
 const REQUIRED_SELECTOR_TABLES = Object.freeze([
@@ -55,47 +60,6 @@ export function inspectSelectorSchema(rows) {
     driftDetectorPresent: views.has(SELECTOR_DRIFT_VIEW),
     tableNames: [...tables].sort(),
     viewNames: [...views].sort(),
-  };
-}
-
-export function initializationUnmeasuredResult(measuredAt, schema) {
-  if (
-    !Number.isSafeInteger(schema?.applicationTableCount) ||
-    schema.applicationTableCount !== 0 ||
-    schema.projectionPresent !== false
-  ) {
-    throw new Error("Initialization result requires an empty application schema.");
-  }
-  return {
-    schemaVersion: 1,
-    measuredAt,
-    state: "initialization-unmeasured",
-    applicationTableCount: 0,
-    projectionPresent: false,
-  };
-}
-
-export function allowEmptyStagingSchema(_workerEnvironment, deploymentEnvironment) {
-  return deploymentEnvironment === "staging";
-}
-
-export function emptyPopulationUnmeasuredResult(measuredAt, schema, counts) {
-  if (
-    !Number.isSafeInteger(schema?.applicationTableCount) ||
-    schema.applicationTableCount < 1 ||
-    !Number.isSafeInteger(counts?.snapshot) ||
-    !Number.isSafeInteger(counts?.report) ||
-    counts.snapshot !== 0 ||
-    counts.report !== 0
-  ) {
-    throw new Error("Empty selector population requires two zero source counts.");
-  }
-  return {
-    schemaVersion: 1,
-    measuredAt,
-    state: "empty-population-unmeasured",
-    projectionPresent: schema.projectionPresent,
-    selectorPopulation: { snapshot: 0, report: 0 },
   };
 }
 
@@ -217,164 +181,242 @@ export function selectorCurrentMeasurement(rowsRead, consistencyProven = false) 
   };
 }
 
-function main() {
-  const args = process.argv.slice(2);
-  if (
-    args.length !== 6 ||
-    args[0] !== "--config" ||
-    args[2] !== "--env" ||
-    args[4] !== "--output"
-  ) {
-    throw new Error(
-      "Usage: selector-history-headroom.mjs --config <absolute> --env <name> --output <file>",
-    );
+function migrationPrefixNumber(name) {
+  return Number.parseInt(name.split("_")[0] ?? "0", 10);
+}
+
+async function applyAllMigrations(database) {
+  const migrations = readdirSync(migrationsDirectory)
+    .filter((name) => name.endsWith(".sql"))
+    .sort((left, right) => {
+      const diff = migrationPrefixNumber(left) - migrationPrefixNumber(right);
+      return diff !== 0 ? diff : left.localeCompare(right);
+    });
+  for (const name of migrations) {
+    const sql = readFileSync(path.join(migrationsDirectory, name), "utf8");
+    const statements = unstable_splitSqlQuery(sql);
+    if (statements.length > 0) {
+      await database.batch(statements.map((query) => database.prepare(query)));
+    }
   }
-  const [, config, , environment, , output] = args;
-  if (!path.isAbsolute(config)) throw new Error("An absolute configuration is required.");
-  const execute = (sql) => {
-    const raw = execFileSync(
-      path.join(root, "node_modules/.bin/wrangler"),
-      [
-        "d1",
-        "execute",
-        "DB",
-        "--remote",
-        "--cwd",
-        "/tmp",
-        "--config",
-        config,
-        "--env",
-        environment,
-        "--command",
-        sql,
-        "--json",
-      ],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    );
-    return measuredQuery(JSON.parse(raw)[0], "Selector preflight query");
-  };
-  const writeResult = (result) => {
-    writeFileSync(output, `${JSON.stringify(result)}\n`);
-    console.log(JSON.stringify(result));
-  };
-  const schema = inspectSelectorSchema(
-    execute(
-      "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name",
-    ).results,
+}
+
+async function execStatements(database, sql) {
+  const statements = unstable_splitSqlQuery(sql);
+  if (statements.length > 0) {
+    await database.batch(statements.map((query) => database.prepare(query)));
+  }
+}
+
+async function seedSnapshotRange(database, { start, count, baseIso }) {
+  await execStatements(
+    database,
+    `WITH RECURSIVE seq(n) AS (
+       SELECT ${start} UNION ALL SELECT n + 1 FROM seq WHERE n < ${start + count - 1}
+     )
+     INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at, trigger)
+     SELECT 'tenant-headroom', printf('snap-%06d', n), 'scope.invalid',
+            strftime('%Y-%m-%dT%H:%M:%fZ', '${baseIso}', printf('+%d minutes', n * 10)),
+            'scheduled'
+     FROM seq;
+
+     WITH RECURSIVE seq(n) AS (
+       SELECT ${start} UNION ALL SELECT n + 1 FROM seq WHERE n < ${start + count - 1}
+     ),
+     selectors(s) AS (
+       VALUES ('sel-0'), ('sel-1'), ('sel-2'), ('sel-3'), ('sel-4'), ('sel-5'), ('sel-6'), ('sel-7')
+     ),
+     answers(a) AS (VALUES (0), (1))
+     INSERT INTO domain_dns_snapshot_record (
+       tenant_id, snapshot_id, record_kind, lookup_name, record_type, selector_key,
+       answer_index, state, value
+     )
+     SELECT 'tenant-headroom', printf('snap-%06d', seq.n), 'dkim',
+            selectors.s || '._domainkey.scope.invalid', 'TXT',
+            selectors.s, answers.a, 'present', 'v=DKIM1; p=shape-only'
+     FROM seq CROSS JOIN selectors CROSS JOIN answers;`,
   );
-  const now = new Date().toISOString();
-  if (schema.applicationTableCount === 0) {
-    if (!allowEmptyStagingSchema(environment, process.env.DEPLOYMENT_ENVIRONMENT)) {
-      throw new Error("Selector preflight has no application schema outside staging.");
-    }
-    writeResult(initializationUnmeasuredResult(now, schema));
-    return;
+}
+
+/**
+ * Prove selector-history headroom on an ephemeral local Miniflare D1 with real
+ * workerd SQLite cursor counters:
+ * 1. The sidecar projection and drift view exist and report zero drift.
+ * 2. Legacy full-history scan scales linearly past the 80,000-row ceiling
+ *    (non-vacuous corpus proof).
+ * 3. Current selectorSnapshotHistorySql stays strictly constant as snapshot
+ *    history grows from 100 to 5,100 snapshots (well within the 80,000 budget).
+ */
+export async function measureLocalSelectorHeadroom({
+  initialSnapshots = 100,
+  totalSnapshots = 5_100,
+  now = new Date().toISOString(),
+} = {}) {
+  if (initialSnapshots < 20 || totalSnapshots <= initialSnapshots) {
+    throw new Error("Selector headroom requires strictly increasing snapshot cohorts.");
   }
-  const scopeResult = execute(`SELECT s.tenant_id, s.domain FROM domain_dns_snapshot s
-    WHERE EXISTS (SELECT 1 FROM domain_dns_snapshot_record r
-      WHERE r.tenant_id=s.tenant_id AND r.snapshot_id=s.id AND r.record_kind='dkim'
-        AND r.record_type='TXT' AND trim(r.selector_key)<>'')
-    GROUP BY s.tenant_id,s.domain ORDER BY count(*) DESC LIMIT 1`);
-  if (scopeResult.results.length > 1) {
-    throw new Error("Selector preflight scope selection returned multiple rows.");
-  }
-  const scope = scopeResult.results[0] ?? null;
-  if (!scope) {
-    const counts = {
-      snapshot: countResult(
-        execute(`SELECT COUNT(*) AS n FROM domain_dns_snapshot AS snapshot
-          WHERE EXISTS (SELECT 1 FROM domain_dns_snapshot_record AS record
-            WHERE record.tenant_id=snapshot.tenant_id AND record.snapshot_id=snapshot.id
-              AND record.record_kind='dkim' AND record.record_type='TXT'
-              AND trim(record.selector_key)<>'')`),
-        "selector snapshot population count",
-      ),
-      report: countResult(
-        execute(`SELECT COUNT(*) AS n FROM report
-          INNER JOIN dmarc_row AS row
-            ON row.tenant_id=report.tenant_id AND row.report_id=report."id"
-          INNER JOIN dmarc_auth_dkim AS auth
-            ON auth.tenant_id=row.tenant_id AND auth.dmarc_row_id=row.id
-          WHERE auth.selector IS NOT NULL AND trim(auth.selector)<>''`),
-        "selector report population count",
-      ),
-    };
-    if (
-      allowEmptyStagingSchema(environment, process.env.DEPLOYMENT_ENVIRONMENT) &&
-      counts.snapshot === 0 &&
-      counts.report === 0
-    ) {
-      writeResult(emptyPopulationUnmeasuredResult(now, schema, counts));
-      return;
-    }
-    throw new Error("Selector preflight has no populated scope; measurement is unproven.");
-  }
-  const tenant = literal(scope.tenant_id);
-  const { domain: selectedDomain } = scope;
-  const domain = literal(selectedDomain);
-  const history = execute(`SELECT observed_at, count(*) AS n FROM domain_dns_snapshot
-    WHERE tenant_id=${tenant} AND domain=${domain}
-    GROUP BY observed_at ORDER BY observed_at`).results;
-  const snapshots = history.reduce((count, row) => count + row.n, 0);
-  const recent = history
-    .filter((row) => Date.parse(row.observed_at) >= Date.parse(now) - 30 * 86_400_000)
-    .reduce((count, row) => count + row.n, 0);
-  const ageDays =
-    history.length === 0
-      ? 0
-      : Math.min(30, (Date.parse(now) - Date.parse(history[0].observed_at)) / 86_400_000);
-  const snapshotsPerDay = ageDays > 0 ? recent / ageDays : 0;
-  const projectionPresent = schema.projectionPresent;
-  const driftDetectorPresent = schema.driftDetectorPresent;
-  const drift = driftDetectorPresent
-    ? requireSelectorHistoryConsistency(
-        execute(
-          `SELECT drift_kind, count(*) AS n FROM dkim_selector_snapshot_history_drift
-            WHERE tenant_id=${tenant} AND domain=${domain} GROUP BY drift_kind`,
-        ).results,
-      )
-    : null;
-  const source = readFileSync(path.join(root, "src/features/assessments/repository.ts"), "utf8");
-  const currentSql = source.match(/const selectorSnapshotHistorySql = `([\s\S]*?)`;/u)?.[1];
-  if (!currentSql) throw new Error("Current selector query is unavailable.");
-  const cohorts = [];
-  for (const fraction of [1 / 3, 2 / 3, 1]) {
-    const row = history[Math.max(0, Math.ceil(history.length * fraction) - 1)];
-    if (!row) continue;
-    const cutoff = row.observed_at;
-    const cohortSnapshots = history
-      .filter((item) => item.observed_at <= cutoff)
-      .reduce((sum, item) => sum + item.n, 0);
-    const result = execute(legacyQuery(tenant, domain, literal(cutoff)));
-    cohorts.push({ snapshots: cohortSnapshots, rowsRead: result.meta.rows_read });
-  }
-  const legacyRows = cohorts.at(-1)?.rowsRead;
-  if (!Number.isSafeInteger(legacyRows)) throw new Error("Legacy growth population is absent.");
-  const legacyProjection = projectSelectorHeadroom({
-    rowsRead: legacyRows,
-    snapshots,
-    rowsPerSnapshot: selectorGrowthSlope(cohorts),
-    snapshotsPerDay,
-    now,
+  const runtime = new Miniflare({
+    workers: [
+      {
+        config: {
+          name: "selector-history-headroom-gate",
+          compatibilityDate: "2026-09-01",
+          manifest: {
+            mainModule: "index.js",
+            modules: {
+              "index.js": {
+                type: "esm",
+                contents: "export default { fetch() { return new Response('unused'); } };",
+              },
+            },
+          },
+          env: { DB: { type: "d1", id: "selector-history-headroom-gate" } },
+        },
+      },
+    ],
   });
-  const current = projectionPresent
-    ? execute(bindSelectorHistoryScope(currentSql, scope.tenant_id, selectedDomain))
-    : null;
-  const currentRowsRead = current?.meta.rows_read ?? null;
-  const result = {
-    schemaVersion: 1,
-    measuredAt: now,
-    cohorts,
-    legacyProjection,
-    current: selectorCurrentMeasurement(currentRowsRead, drift !== null),
-    drift,
-  };
-  writeResult(result);
-  const warningRows = currentRowsRead ?? legacyRows;
-  if (warningRows >= budget * warningFraction) {
-    console.log(
-      `::warning::Selector history reads ${warningRows}/${budget} (${result.current.measurement}) before migrations or deployment; inspect measured headroom.`,
+
+  try {
+    const database = await runtime.getD1Database("DB");
+    await applyAllMigrations(database);
+    const execute = async (sql, label = "Selector preflight query") =>
+      measuredQuery(await database.prepare(sql).all(), label);
+
+    const schema = inspectSelectorSchema(
+      (
+        await execute(
+          "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name",
+          "selector schema inspection",
+        )
+      ).results,
     );
+    if (
+      schema.applicationTableCount === 0 ||
+      !schema.projectionPresent ||
+      !schema.driftDetectorPresent
+    ) {
+      throw new Error(
+        "Selector headroom schema is incomplete: projection and drift view are required.",
+      );
+    }
+
+    await execStatements(
+      database,
+      `INSERT INTO tenant (tenant_id, name, created_at)
+       VALUES
+         ('tenant-headroom', 'Headroom Tenant', '2026-01-01T00:00:00.000Z'),
+         ('tenant-noise', 'Noise Tenant', '2026-01-01T00:00:00.000Z');
+       INSERT INTO monitored_domain (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+       VALUES
+         ('tenant-headroom', 'scope.invalid', '2026-01-01T00:00:00.000Z', 'central', 'tok-headroom', 1),
+         ('tenant-noise', 'noise.invalid', '2026-01-01T00:00:00.000Z', 'central', 'tok-noise', 1);`,
+    );
+
+    const baseIso = "2026-08-01T00:00:00.000Z";
+    const source = readFileSync(path.join(root, "src/features/assessments/repository.ts"), "utf8");
+    const currentSql = source.match(/const selectorSnapshotHistorySql = `([\s\S]*?)`;/u)?.[1];
+    if (!currentSql) throw new Error("Current selector query is unavailable.");
+
+    await seedSnapshotRange(database, { start: 1, count: initialSnapshots, baseIso });
+    const boundCurrentSql = bindSelectorHistoryScope(
+      currentSql,
+      "tenant-headroom",
+      "scope.invalid",
+    );
+    const initialCurrent = await execute(boundCurrentSql, "initial selector snapshot history");
+    if (initialCurrent.results.length === 0 || initialCurrent.meta.rows_read <= 0) {
+      throw new Error("Initial selector snapshot history measurement was empty.");
+    }
+
+    await seedSnapshotRange(database, {
+      start: initialSnapshots + 1,
+      count: totalSnapshots - initialSnapshots,
+      baseIso,
+    });
+
+    const tenant = literal("tenant-headroom");
+    const domain = literal("scope.invalid");
+    const drift = requireSelectorHistoryConsistency(
+      (
+        await execute(
+          `SELECT drift_kind, count(*) AS n FROM dkim_selector_snapshot_history_drift
+           WHERE tenant_id=${tenant} AND domain=${domain} GROUP BY drift_kind`,
+          "selector drift check",
+        )
+      ).results,
+    );
+
+    const history = (
+      await execute(
+        `SELECT observed_at, count(*) AS n FROM domain_dns_snapshot
+         WHERE tenant_id=${tenant} AND domain=${domain}
+         GROUP BY observed_at ORDER BY observed_at`,
+        "selector history timeline",
+      )
+    ).results;
+    const snapshots = history.reduce((count, row) => count + row.n, 0);
+    const cohorts = [];
+    for (const fraction of [1 / 3, 2 / 3, 1]) {
+      const row = history[Math.max(0, Math.ceil(history.length * fraction) - 1)];
+      if (!row) continue;
+      const cutoff = row.observed_at;
+      const cohortSnapshots = history
+        .filter((item) => item.observed_at <= cutoff)
+        .reduce((sum, item) => sum + item.n, 0);
+      const cohortResult = await execute(
+        legacyQuery(tenant, domain, literal(cutoff)),
+        "legacy selector cohort",
+      );
+      cohorts.push({ snapshots: cohortSnapshots, rowsRead: cohortResult.meta.rows_read });
+    }
+
+    const legacyRows = cohorts.at(-1)?.rowsRead;
+    const slope = selectorGrowthSlope(cohorts);
+    if (!Number.isSafeInteger(legacyRows) || slope <= 0 || legacyRows <= budget) {
+      throw new Error(
+        `Legacy selector corpus is non-discriminating (legacyRows=${String(legacyRows)}, slope=${String(slope)}).`,
+      );
+    }
+
+    const finalCurrent = await execute(boundCurrentSql, "final selector snapshot history");
+    if (finalCurrent.results.length === 0 || finalCurrent.meta.rows_read <= 0) {
+      throw new Error("Final selector snapshot history measurement was empty.");
+    }
+    if (finalCurrent.meta.rows_read !== initialCurrent.meta.rows_read) {
+      throw new Error(
+        `Current selector history read count grew with history depth (${initialCurrent.meta.rows_read} -> ${finalCurrent.meta.rows_read}).`,
+      );
+    }
+
+    const currentMeasurement = selectorCurrentMeasurement(finalCurrent.meta.rows_read, true);
+    if (currentMeasurement.state !== "within-headroom") {
+      throw new Error(
+        `Current selector history exceeded headroom ceiling (${finalCurrent.meta.rows_read}/${budget}).`,
+      );
+    }
+
+    const legacyProjection = projectSelectorHeadroom({
+      rowsRead: legacyRows,
+      snapshots,
+      rowsPerSnapshot: slope,
+      snapshotsPerDay: 24,
+      now,
+    });
+
+    return {
+      schemaVersion: 1,
+      measuredAt: now,
+      cohorts,
+      currentByDepth: [
+        { snapshots: initialSnapshots, rowsRead: initialCurrent.meta.rows_read },
+        { snapshots: totalSnapshots, rowsRead: finalCurrent.meta.rows_read },
+      ],
+      legacyProjection,
+      current: currentMeasurement,
+      drift,
+    };
+  } finally {
+    await runtime.dispose();
   }
 }
 
@@ -398,12 +440,26 @@ function legacyQuery(tenant, domain, cutoff) {
     ORDER BY lower(selector_key),observed_at,snapshot_id,answer_index`;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {
-    main();
-  } catch {
-    // Wrangler failures can echo bound tenant/domain values. Keep CI output count-only.
-    console.error("Selector history preflight failed; no measurement is claimed.");
-    process.exitCode = 1;
+function parseArguments(args) {
+  if (args.length !== 2 || args[0] !== "--output" || !args[1] || args[1].startsWith("--")) {
+    throw new Error("Usage: selector-history-headroom.mjs --output <file>");
   }
+  return { output: args[1] };
+}
+
+async function main() {
+  const { output } = parseArguments(process.argv.slice(2));
+  const result = await measureLocalSelectorHeadroom();
+  writeFileSync(output, `${JSON.stringify(result)}\n`);
+  console.log(JSON.stringify(result));
+}
+
+if (
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
 }

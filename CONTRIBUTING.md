@@ -227,8 +227,8 @@ source attribution available.
   validated instead of receiving artificial tests.
 - Run focused checks while working. Before review, run the proportionate final gate for the changed
   surface. Cross-cutting and release changes should pass `just check`; pull request CI also runs the
-  staging migration and bundle preflights (`just migrate-check`, `just deploy-dry-run`), which need
-  staging configuration a contributor does not have.
+  local migration, headroom, rows-read budget and bundle preflights (`just migrate-check`,
+  `just deploy-dry-run`), which use synthetic placeholder identifiers and need no cloud credentials.
 - `just policy-check` scans every tracked file and its history for real identifiers. Run it from a
   clean clone: a checkout holding private local files can fail it, and CI is the source for it.
 - `just deploy-dry-run` validates the Worker bundles but does not deploy or prove external DNS, mail

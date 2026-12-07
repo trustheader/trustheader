@@ -87,17 +87,21 @@ describe("post-deploy authenticated smoke", () => {
     },
   );
 
-  it("runs after all version deployments and loads only the durable secret names", () => {
-    const workflow = readFileSync(`${repositoryRoot}/.github/workflows/deploy.yml`, "utf8");
-    const deployStep = workflow.indexOf("- name: Deploy all ordinary Worker versions");
-    const smokeStep = workflow.indexOf("- name: Authenticated post-deploy smoke");
+  it("runs after all production version deployments and loads only the durable secret names", () => {
+    const workflow = readFileSync(`${repositoryRoot}/.github/workflows/release.yml`, "utf8");
+    const deployStep = workflow.indexOf(
+      "- name: Deploy all eight ordinary uploaded versions in dependency order",
+    );
+    const smokeStep = workflow.indexOf(
+      "- name: Prove authenticated and public production reachability",
+    );
     const nextStep = workflow.indexOf("\n      - name:", smokeStep + 1);
     const smokeBlock = workflow.slice(smokeStep, nextStep === -1 ? undefined : nextStep);
 
     expect(deployStep).toBeGreaterThanOrEqual(0);
     expect(smokeStep).toBeGreaterThan(deployStep);
-    expect(smokeBlock).toContain("E2E_BASE_URL: ${{ secrets.E2E_BASE_URL }}");
-    expect(smokeBlock).toContain("E2E_ALLOWED_ORIGIN:");
+    expect(workflow).toContain("E2E_BASE_URL=%s\\nE2E_ALLOWED_ORIGIN=%s\\nPUBLIC_BASE_URL=%s\\n");
+    expect(smokeBlock).toContain("node scripts/ci/authenticated-smoke.mjs");
     expect(smokeBlock).toContain("CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}");
     expect(smokeBlock).toContain("CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}");
   });

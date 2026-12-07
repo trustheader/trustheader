@@ -60,7 +60,7 @@
       "groupSlug": "non-major-dependency-updates"
     },
     {
-      "description": "Cloudflare toolchain updates never automerge: the wave root merges them serially and holds them during a staging recreate window",
+      "description": "Cloudflare toolchain updates never automerge: the wave root merges them serially",
       "matchPackageNames": ["wrangler", "@cloudflare/**"],
       "groupName": "cloudflare toolchain",
       "groupSlug": "cloudflare-toolchain",

@@ -4,6 +4,12 @@ import {
   D1_ROWS_READ_BUDGET_STATUS,
   evaluateRowsReadBudget,
 } from "../../scripts/ci/d1-rows-read-budget.mjs";
+import {
+  diagnosticsScopeSql,
+  measuredCount,
+  measuredScope,
+  operationMeasurement,
+} from "../../scripts/ci/measure-d1-rows-read.mjs";
 
 describe("D1 rows-read budget", () => {
   it("marks its values calibrated after same-harness D1 measurement", () => {
@@ -82,5 +88,61 @@ describe("D1 rows-read budget", () => {
         { "app.assessment.selector-pass-rate": 500 },
       ),
     ).toThrow(/app\.assessment\.selector-pass-rate.*501.*500/u);
+  });
+
+  it("rejects empty results, zero reads, and missing metadata in operation measurements", () => {
+    expect(
+      diagnosticsScopeSql({
+        previousFrom: "2026-07-24T00:00:00.000Z",
+        to: "2026-09-22T00:00:00.000Z",
+      }),
+    ).toContain(
+      "received_at >= '2026-07-24T00:00:00.000Z' AND received_at < '2026-09-22T00:00:00.000Z'",
+    );
+    expect(() => measuredCount({ success: true, results: [{ n: 0 }], meta: {} }, "scope")).toThrow(
+      "measured metadata",
+    );
+    expect(
+      measuredScope(
+        { success: true, results: [{ tenant_id: "t" }], meta: { rows_read: 9 } },
+        "scope",
+      ),
+    ).toEqual({ tenant_id: "t" });
+    expect(() =>
+      operationMeasurement({
+        operation: "app.assessment.selector-pass-rate",
+        name: "assessment.selector-pass-rate",
+        population: "empty",
+        result: { success: true, results: [], meta: { rows_read: 0 } },
+      }),
+    ).toThrow("populated measurement");
+    expect(() =>
+      operationMeasurement({
+        operation: "app.assessment.selector-pass-rate",
+        name: "assessment.selector-pass-rate",
+        population: "populated",
+        result: { success: true, results: [], meta: { rows_read: 10 } },
+      }),
+    ).toThrow("zero rows");
+    expect(() =>
+      operationMeasurement({
+        operation: "app.assessment.selector-pass-rate",
+        name: "assessment.selector-pass-rate",
+        population: "populated",
+        result: { success: true, results: [{ id: 1 }], meta: { rows_read: 0 } },
+      }),
+    ).toThrow("zero reads");
+    expect(
+      operationMeasurement({
+        operation: "scheduled-export.latest-findings",
+        name: "exports.latest-findings",
+        population: "populated",
+        result: { success: true, results: [{ finding: "retained" }], meta: { rows_read: 14 } },
+      }),
+    ).toMatchObject({
+      operation: "scheduled-export.latest-findings",
+      population: "populated",
+      queries: [{ meta: { rows_read: 14 } }],
+    });
   });
 });

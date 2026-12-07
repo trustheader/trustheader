@@ -93,17 +93,17 @@ check: fmt-check lint gen-check typecheck policy-check test build
 build:
     npm run build
 
-# validate every Worker bundle deploys against staging config, without deploying
+# validate every Worker bundle builds and binds cleanly, without deploying
 [group('infra')]
 [no-exit-message]
 deploy-dry-run:
-    DEPLOYMENT_ENVIRONMENT=staging npm run deploy:dry-run
+    npm run deploy:dry-run
 
-# validate pending D1 migrations apply cleanly against staging config
+# validate all D1 migrations apply cleanly against an ephemeral local database
 [group('infra')]
 [no-exit-message]
 migrate-check:
-    DEPLOYMENT_ENVIRONMENT=staging npm run db:migrate:check
+    npm run db:migrate:check
 
 # generate dated dependency/licence release evidence for the exact lockfile
 [group('release')]
@@ -116,7 +116,7 @@ release-evidence output="release-dependency-evidence.json":
 release-evidence-check evidence="release-dependency-evidence.json":
     npm run release:evidence:check -- --evidence {{ quote(evidence) }}
 
-# run the deployed-environment smoke and accessibility e2e suite (needs E2E_BASE_URL etc; CI/staging only)
+# run the deployed-environment browser suite (needs E2E_BASE_URL and Access headers)
 [group('release')]
 smoke:
     npm run test:e2e:deployed
@@ -175,10 +175,10 @@ restore *args:
 clean:
     rm -rf dist .wrangler/dx-state
 
-# measure selector history headroom before remote migrations or deployment
+# measure selector history headroom against an ephemeral local Miniflare D1
 [group('check')]
-selector-history-headroom config environment output:
-    node scripts/ci/selector-history-headroom.mjs --config {{ quote(config) }} --env {{ quote(environment) }} --output {{ quote(output) }}
+selector-history-headroom output:
+    node scripts/ci/selector-history-headroom.mjs --output {{ quote(output) }}
 
 # verify post-release RDAP observations from an independently verified private manifest;
 # needs RDAP_VERIFY_GRAFANA_ORIGIN (https origin) and RDAP_VERIFY_TOKEN_FILE (absolute path)

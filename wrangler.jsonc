@@ -5,7 +5,7 @@
   "compatibility_flags": ["nodejs_als"],
   "env": {
     "ingest": {
-      "name": "sta-trustheader-ingest",
+      "name": "prd-trustheader-ingest",
       "main": "src/workers/ingest.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -26,13 +26,13 @@
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "prd-trustheader-archive"
         }
       ],
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -71,7 +71,7 @@
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "prd-trustheader-ingest"
           }
         ]
       },
@@ -97,20 +97,18 @@
           "secret_name": "OTLP_EXPORT_AUTHORIZATION"
         }
       ],
-      // OUT_OF_SCOPE_MAIL_FORWARD_TO is bound as a SECRET, not a var. It is a
-      // real mailbox address and this repository is going public. Set it with:
-      //   npx wrangler secret put OUT_OF_SCOPE_MAIL_FORWARD_TO --env ingest -c wrangler.jsonc
-      // The destination must already be a verified Email Routing destination
-      // address, or Cloudflare refuses the forward at delivery time.
+      // Production rejects out-of-scope mail before archive or queue work.
+      // Self-hosters who opt into OUT_OF_SCOPE_MAIL_DISPOSITION="forward" bind
+      // OUT_OF_SCOPE_MAIL_FORWARD_TO as a secret (never a var).
       "secrets": {
-        "required": ["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]
+        "required": []
       },
       "vars": {
-        "TELEMETRY_SERVICE_NAME": "dmarc-reporties-ingest",
+        "TELEMETRY_SERVICE_NAME": "prd-trustheader-ingest",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
-        "OUT_OF_SCOPE_MAIL_DISPOSITION": "forward",
+        "OUT_OF_SCOPE_MAIL_DISPOSITION": "reject",
         "DEFAULT_TENANT_ID": "default",
         "MAX_DECOMPRESSED_BYTES": "26214400",
         "INGEST_RECIPIENT_WINDOW_LIMIT": "120",
@@ -126,7 +124,7 @@
       }
     },
     "processor": {
-      "name": "sta-trustheader-processor",
+      "name": "prd-trustheader-processor",
       "main": "src/workers/processor.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -147,7 +145,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -169,11 +167,11 @@
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "prd-trustheader-archive"
         },
         {
           "binding": "REFERENCE_DATA",
-          "bucket_name": "sta-trustheader-reference-data"
+          "bucket_name": "prd-trustheader-reference-data"
         }
       ],
       "triggers": {
@@ -182,29 +180,29 @@
       "analytics_engine_datasets": [
         {
           "binding": "ANALYTICS",
-          "dataset": "dmarc-reporties"
+          "dataset": "prd-trustheader"
         }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "prd-trustheader-ingest"
           },
           {
             "binding": "INGEST_DLQ",
-            "queue": "sta-trustheader-ingest-dlq"
+            "queue": "prd-trustheader-ingest-dlq"
           }
         ],
         "consumers": [
           {
-            "queue": "sta-trustheader-ingest",
+            "queue": "prd-trustheader-ingest",
             "max_retries": 5,
             "retry_delay": 30,
-            "dead_letter_queue": "sta-trustheader-ingest-dlq"
+            "dead_letter_queue": "prd-trustheader-ingest-dlq"
           },
           {
-            "queue": "sta-trustheader-ingest-dlq",
+            "queue": "prd-trustheader-ingest-dlq",
             "max_retries": 5,
             "retry_delay": 30
             // No recursive third sink: terminal D1 failure is made loud by the
@@ -230,7 +228,7 @@
       "services": [
         {
           "binding": "SMTP_PROBE",
-          "service": "sta-trustheader-smtp-probe"
+          "service": "prd-trustheader-smtp-probe"
         }
       ],
       "secrets_store_secrets": [
@@ -266,14 +264,14 @@
         }
       ],
       "secrets": {
-        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+        "required": []
       },
       "vars": {
-        "TELEMETRY_SERVICE_NAME": "dmarc-reporties-processor",
+        "TELEMETRY_SERVICE_NAME": "prd-trustheader-processor",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
-        "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
+        "APPLICATION_BASE_URL": "https://app.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "ASSESSMENT_SCHEDULE": "daily",
         "CORRESPONDENT_ASSESSMENT_BUDGET": "25",
@@ -300,7 +298,7 @@
       }
     },
     "app": {
-      "name": "sta-trustheader-app",
+      "name": "prd-trustheader-app",
       "main": "src/workers/app.ts",
       "assets": {
         "directory": "./dist/client",
@@ -312,7 +310,7 @@
       "preview_urls": false,
       "routes": [
         {
-          "pattern": "dmarc.example.invalid",
+          "pattern": "app.example.invalid",
           "custom_domain": true
         }
       ],
@@ -333,7 +331,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -341,29 +339,29 @@
       "workflows": [
         {
           "binding": "PENDING_CHANGES_WORKFLOW",
-          "name": "sta-trustheader-pending-changes",
+          "name": "prd-trustheader-pending-changes",
           "class_name": "PendingChangeWorkflow"
         }
       ],
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "prd-trustheader-archive"
         },
         {
           "binding": "HOSTED_ASSETS",
-          "bucket_name": "sta-trustheader-hosted-assets"
+          "bucket_name": "prd-trustheader-hosted-assets"
         },
         {
           "binding": "REFERENCE_DATA",
-          "bucket_name": "sta-trustheader-reference-data"
+          "bucket_name": "prd-trustheader-reference-data"
         }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "prd-trustheader-ingest"
           }
         ]
       },
@@ -372,7 +370,7 @@
           {
             "name": "TENANT_COORDINATOR",
             "class_name": "TenantCoordinator",
-            "script_name": "sta-trustheader-processor"
+            "script_name": "prd-trustheader-processor"
           },
           {
             "name": "AUTHENTICATED_API_RATE_LIMITER",
@@ -387,7 +385,7 @@
       "services": [
         {
           "binding": "REPORT_AUTH_DNS",
-          "service": "sta-trustheader-report-authorization-dns",
+          "service": "prd-trustheader-report-authorization-dns",
           "props": {
             "tenantId": "default"
           }
@@ -406,7 +404,7 @@
       "analytics_engine_datasets": [
         {
           "binding": "ANALYTICS",
-          "dataset": "dmarc-reporties"
+          "dataset": "prd-trustheader"
         }
       ],
       "triggers": {
@@ -455,13 +453,13 @@
         }
       ],
       "secrets": {
-        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+        "required": ["ACCESS_ADMIN_IDENTITIES"]
       },
       "vars": {
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
         "REPORTING_DOMAIN": "reports.example.invalid",
         "NOTIFICATION_FROM_ADDRESS": "alerts@reports.example.invalid",
-        "APPLICATION_BASE_URL": "https://dmarc.example.invalid",
+        "APPLICATION_BASE_URL": "https://app.example.invalid",
         "PUBLIC_HOSTED_ASSET_ORIGIN": "https://mta-sts.example.invalid",
         "DEFAULT_TENANT_ID": "default",
         "DETAIL_RETENTION_DAYS": "730",
@@ -479,7 +477,7 @@
       }
     },
     "report_auth_dns": {
-      "name": "sta-trustheader-report-authorization-dns",
+      "name": "prd-trustheader-report-authorization-dns",
       "main": "src/workers/report-authorization-dns.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -500,7 +498,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -523,7 +521,7 @@
         }
       ],
       "secrets": {
-        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+        "required": []
       },
       "vars": {
         // Proof RPCs fail closed unless root temporarily narrows this to the
@@ -541,7 +539,7 @@
       }
     },
     "mcp": {
-      "name": "sta-trustheader-mcp",
+      "name": "prd-trustheader-mcp",
       "main": "src/workers/mcp.ts",
       "workers_dev": true,
       "preview_urls": false,
@@ -562,7 +560,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -575,7 +573,7 @@
         }
       ],
       "secrets": {
-        "required": ["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]
+        "required": ["MCP_AUTH_TOKEN"]
       },
       "vars": {
         "DEFAULT_TENANT_ID": "default",
@@ -583,7 +581,7 @@
       }
     },
     "smtp_probe": {
-      "name": "sta-trustheader-smtp-probe",
+      "name": "prd-trustheader-smtp-probe",
       "main": "src/workers/smtp-probe.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -604,7 +602,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -650,7 +648,7 @@
       }
     },
     "public": {
-      "name": "sta-trustheader-public",
+      "name": "prd-trustheader-public",
       "main": "src/workers/public.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -663,7 +661,7 @@
       "services": [
         {
           "binding": "CHAT_PRODUCT",
-          "service": "sta-trustheader-app",
+          "service": "prd-trustheader-app",
           "entrypoint": "ChatProductEntrypoint",
           "props": {
             "tenantId": "default"
@@ -687,7 +685,7 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
@@ -695,18 +693,18 @@
       "r2_buckets": [
         {
           "binding": "ARCHIVE",
-          "bucket_name": "sta-trustheader-archive"
+          "bucket_name": "prd-trustheader-archive"
         },
         {
           "binding": "HOSTED_ASSETS",
-          "bucket_name": "sta-trustheader-hosted-assets"
+          "bucket_name": "prd-trustheader-hosted-assets"
         }
       ],
       "queues": {
         "producers": [
           {
             "binding": "INGEST_QUEUE",
-            "queue": "sta-trustheader-ingest"
+            "queue": "prd-trustheader-ingest"
           }
         ]
       },
@@ -742,7 +740,7 @@
         }
       ],
       "secrets": {
-        "required": ["OTLP_EXPORT_AUTHORIZATION"]
+        "required": []
       },
       "vars": {
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp",
@@ -755,7 +753,7 @@
       }
     },
     "relay_control": {
-      "name": "sta-trustheader-relay-control",
+      "name": "prd-trustheader-relay-control",
       "main": "src/workers/relay-control.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -777,14 +775,14 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "sta-trustheader",
+          "database_name": "prd-trustheader",
           "database_id": "00000000-0000-4000-8000-000000000001",
           "migrations_dir": "migrations"
         }
       ]
     },
     "relay": {
-      "name": "sta-trustheader-relay",
+      "name": "prd-trustheader-relay",
       "main": "src/workers/relay.ts",
       "workers_dev": false,
       "preview_urls": false,
@@ -817,7 +815,7 @@
       "services": [
         {
           "binding": "RELAY_CONTROL",
-          "service": "sta-trustheader-relay-control"
+          "service": "prd-trustheader-relay-control"
         }
       ],
       "vars": {

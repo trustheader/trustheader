@@ -21,7 +21,7 @@ for (const theme of themes) {
       .locator("tbody th button");
     await expect(
       ruleTriggers,
-      "A populated staging alert rule is required to prove the Rule Editor journey.",
+      "A populated alert rule is required to prove the Rule Editor journey.",
     ).not.toHaveCount(0);
 
     await ruleTriggers.first().click();
@@ -40,7 +40,7 @@ for (const theme of themes) {
     const scheduleTriggers = screen.locator("[data-schedule-row] th button");
     await expect(
       scheduleTriggers,
-      "A populated staging scheduled export is required to prove the removal-cancel journey.",
+      "A populated scheduled export is required to prove the removal-cancel journey.",
     ).not.toHaveCount(0);
 
     await scheduleTriggers.first().click();

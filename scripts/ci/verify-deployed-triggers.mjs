@@ -12,6 +12,8 @@ const environments = [
   "app",
   "mcp",
   "public",
+  "relay_control",
+  "relay",
 ];
 
 function fail(message) {
@@ -29,10 +31,10 @@ function configPath(argumentsList) {
     argumentsList.length !== 4 ||
     argumentsList[0] !== "--config" ||
     argumentsList[2] !== "--deployment-environment" ||
-    !["staging", "production"].includes(argumentsList[3])
+    argumentsList[3] !== "production"
   ) {
     fail(
-      "usage: verify-deployed-triggers.mjs --config <resolved-config.json> --deployment-environment <staging|production>",
+      "usage: verify-deployed-triggers.mjs --config <resolved-config.json> --deployment-environment production",
     );
   }
   return argumentsList[1];
@@ -64,8 +66,6 @@ async function api(path, token) {
 }
 
 const path = configPath(process.argv.slice(2));
-// Relay has a released-production route only; staging deploys the original seven.
-if (process.argv[5] === "production") environments.push("relay_control", "relay");
 const config = JSON.parse(await readFile(path, "utf8"));
 const accountId = requiredEnvironment("CLOUDFLARE_ACCOUNT_ID");
 const token = requiredEnvironment("CLOUDFLARE_API_TOKEN");

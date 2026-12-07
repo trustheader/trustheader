@@ -21,21 +21,13 @@ const WORKER_ENVIRONMENTS = [
   "relay_control",
   "relay",
 ];
-const TRACKED_PREFIX = "sta-trustheader";
+const RETIRED_STAGING_PREFIX = "sta-trustheader";
 const PRODUCTION_PREFIX = "prd-trustheader";
-const COMPATIBILITY_ASSIGNMENTS = Object.freeze({
-  tracked: Object.freeze({
-    processorAnalyticsDataset: "dmarc-reporties",
-    appAnalyticsDataset: "dmarc-reporties",
-    ingestTelemetryServiceName: "dmarc-reporties-ingest",
-    processorTelemetryServiceName: "dmarc-reporties-processor",
-  }),
-  production: Object.freeze({
-    processorAnalyticsDataset: "prd-trustheader",
-    appAnalyticsDataset: "prd-trustheader",
-    ingestTelemetryServiceName: "prd-trustheader-ingest",
-    processorTelemetryServiceName: "prd-trustheader-processor",
-  }),
+const PRODUCTION_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
+  processorAnalyticsDataset: "prd-trustheader",
+  appAnalyticsDataset: "prd-trustheader",
+  ingestTelemetryServiceName: "prd-trustheader-ingest",
+  processorTelemetryServiceName: "prd-trustheader-processor",
 });
 const REMOVED_OPTIONAL_SECRET = "OTLP_EXPORT_AUTHORIZATION";
 const REMOVED_FORWARD_SECRET = "OUT_OF_SCOPE_MAIL_FORWARD_TO";
@@ -77,12 +69,33 @@ function parseJsonc(fileName, text) {
   return object(result.config, "tracked configuration");
 }
 
+function assertNoRetiredPrefix(value, label) {
+  if (typeof value === "string") {
+    if (value.includes(RETIRED_STAGING_PREFIX)) {
+      fail(`${label} contains retired staging resource prefix ${RETIRED_STAGING_PREFIX}`);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      assertNoRetiredPrefix(value[index], `${label}[${index}]`);
+    }
+    return;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [key, nested] of Object.entries(value)) {
+      assertNoRetiredPrefix(nested, `${label}.${key}`);
+    }
+  }
+}
+
 function assertPrefixResolution(tracked, resolved, label = "configuration") {
   if (typeof tracked === "string") {
-    if (tracked.startsWith(TRACKED_PREFIX)) {
-      const expected = `${PRODUCTION_PREFIX}${tracked.slice(TRACKED_PREFIX.length)}`;
-      if (resolved !== expected)
-        fail(`${label} does not use the frozen production resource prefix`);
+    if (tracked.includes(RETIRED_STAGING_PREFIX)) {
+      fail(`${label} contains retired staging resource prefix ${RETIRED_STAGING_PREFIX}`);
+    }
+    if (tracked.startsWith(PRODUCTION_PREFIX) && resolved !== tracked) {
+      fail(`${label} does not use the frozen production resource prefix`);
     }
     return;
   }
@@ -146,13 +159,17 @@ function validateSecretMap(tracked, resolved, protectedConfig) {
 }
 
 function validateWorkerShape(tracked, resolved) {
+  assertNoRetiredPrefix(tracked, "tracked configuration");
+  assertNoRetiredPrefix(resolved, "resolved configuration");
   exactKeys(tracked.env, WORKER_ENVIRONMENTS, "tracked Worker environments");
   exactKeys(resolved.env, WORKER_ENVIRONMENTS, "resolved Worker environments");
   for (const workerName of WORKER_ENVIRONMENTS) {
-    const expectedName = `${PRODUCTION_PREFIX}${tracked.env[workerName].name.slice(TRACKED_PREFIX.length)}`;
+    const trackedName = tracked.env[workerName].name;
+    const resolvedName = resolved.env[workerName].name;
     if (
-      !tracked.env[workerName].name.startsWith(TRACKED_PREFIX) ||
-      resolved.env[workerName].name !== expectedName
+      typeof trackedName !== "string" ||
+      !trackedName.startsWith(PRODUCTION_PREFIX) ||
+      resolvedName !== trackedName
     ) {
       fail(`${workerName} does not use the frozen production resource prefix`);
     }
@@ -166,7 +183,6 @@ function validateWorkerShape(tracked, resolved) {
   ) {
     fail("pending-changes must remain the prefixed Workflow binding, not a Worker environment");
   }
-  assertPrefixResolution(tracked, resolved);
 }
 
 function compatibilityValues(config, label) {
@@ -201,12 +217,10 @@ function compatibilityValues(config, label) {
 function validateCompatibilityAssignments(tracked, resolved) {
   const trackedValues = compatibilityValues(tracked, "tracked");
   const resolvedValues = compatibilityValues(resolved, "resolved");
-  for (const [key, expected] of Object.entries(COMPATIBILITY_ASSIGNMENTS.tracked)) {
+  for (const [key, expected] of Object.entries(PRODUCTION_COMPATIBILITY_ASSIGNMENTS)) {
     if (trackedValues[key] !== expected) {
-      fail(`tracked ${key} compatibility assignment changed unexpectedly`);
+      fail(`tracked ${key} compatibility assignment is not production-compatible`);
     }
-  }
-  for (const [key, expected] of Object.entries(COMPATIBILITY_ASSIGNMENTS.production)) {
     if (resolvedValues[key] !== expected) {
       fail(`resolved ${key} compatibility assignment is not production-compatible`);
     }
@@ -218,11 +232,12 @@ function preparePlainSecrets(production) {
     const worker = production.env[workerName];
     const required = [...(worker.secrets?.required ?? [])];
     for (const secretName of required) {
-      const removable =
+      const allowed =
         secretName === REMOVED_OPTIONAL_SECRET ||
         (workerName === "ingest" && secretName === REMOVED_FORWARD_SECRET) ||
+        (workerName === "app" && secretName === APP_SECRET) ||
         (workerName === "mcp" && secretName === MCP_SECRET);
-      if (!removable) {
+      if (!allowed) {
         fail(`${workerName} declares an unassigned plain Worker secret ${secretName}`);
       }
     }
@@ -323,6 +338,7 @@ function validateExposureBoundary(production) {
 export function prepareProductionConfigs({ tracked, resolved, protectedConfig }) {
   validateWorkerShape(tracked, resolved);
   validateCompatibilityAssignments(tracked, resolved);
+  assertPrefixResolution(tracked, resolved);
   const secretSummary = validateSecretMap(tracked, resolved, protectedConfig);
   const production = structuredClone(resolved);
   validateProtectedRoutes(production, protectedConfig, tracked);

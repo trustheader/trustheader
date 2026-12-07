@@ -108,9 +108,9 @@ command, not the versioned direct-secret command.
 
 Direct OTLP export uses one environment-isolated Store entry as the
 authorization source for every Worker that exports directly. Reuse that one
-entry within the environment; do not create a separate credential per Worker.
-Keep staging and production in different entries even when both target the
-same collector.
+entry within the deployment; do not create a separate credential per Worker.
+Keep separate deployments in different entries even when they target the same
+collector.
 
 Before creating anything, page through all Store metadata and check whether
 the selected environment already has an OTLP authorization entry. Wrangler

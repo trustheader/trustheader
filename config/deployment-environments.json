@@ -3,16 +3,10 @@
   "identifier": {
     "name": "deploymentEnvironment",
     "cliFlag": "--deployment-environment",
-    "allowedValues": ["staging", "production"],
+    "allowedValues": ["production"],
     "default": null
   },
   "environments": {
-    "staging": {
-      "resourcePrefix": "sta-trustheader",
-      "telemetryEnvironmentName": "test",
-      "configurationSource": "tracked-legacy",
-      "promotion": "main"
-    },
     "production": {
       "resourcePrefix": "prd-trustheader",
       "telemetryEnvironmentName": "production",

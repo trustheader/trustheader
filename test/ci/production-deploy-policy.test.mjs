@@ -36,6 +36,7 @@ on:
     types: [completed]
 jobs:
   immutable-release:
+    if: github.event.workflow_run.head_repository.full_name == github.repository
     concurrency:
       group: immutable-release-\${{ github.event.workflow_run.head_sha }}
       queue: max
@@ -72,10 +73,12 @@ jobs:
       group: dmarc-reporties-production-deploy
       queue: max
     steps:
-      - run: node scripts/ci/verify-production-authority.mjs
+      - run: node scripts/ci/verify-production-authority.mjs --ci-success-conclusion success
       - run: node scripts/ci/prepare-production-config.mjs
       - name: Record and prove a restorable pre-migration database boundary
         run: restorable-boundary
+      - name: Rehearse pending migrations against a disposable copy of the production snapshot
+        run: node scripts/ci/rehearse-migrations.mjs --sqlite "$RUNNER_TEMP/restore-proof.sqlite" --migrations-dir migrations
       - run: |
           cleanup() { rm -f "$RUNNER_TEMP/app-secrets.json" "$RUNNER_TEMP/mcp-secrets.json"; }
           trap cleanup EXIT
@@ -86,7 +89,7 @@ ${uploadPath("mcp_output", "mcp")}
         run: |
 ${uploadPath("upload_output", "$worker_env")}
       - run: npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
-      - run: npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app
+      - run: npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app
       - run: node scripts/ci/verify-deployed-triggers.mjs
       - name: Wait for the deployed origin to serve this released build
         run: await-deployed-assets
@@ -401,6 +404,8 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
     ["if: always()", "release_authorized"],
     ["environment: production", "release GitHub environment"],
     ["run: echo skipped", "verify-production-authority"],
+    ["run: echo skipped", "ci-success job conclusion"],
+    ["run: echo skipped", "pre-migration production snapshot rehearsal"],
     ["run: echo skipped", "prepare-production-config"],
     ["run: echo skipped", "write-production-secret-files"],
     ["run: echo skipped", "strict upload"],
@@ -422,7 +427,11 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
     let source = mutations[replacement];
     if (replacement === "run: echo skipped") {
       const markers = {
-        "verify-production-authority": "node scripts/ci/verify-production-authority.mjs",
+        "verify-production-authority":
+          "node scripts/ci/verify-production-authority.mjs --ci-success-conclusion success",
+        "ci-success job conclusion": "--ci-success-conclusion",
+        "pre-migration production snapshot rehearsal":
+          'node scripts/ci/rehearse-migrations.mjs --sqlite "$RUNNER_TEMP/restore-proof.sqlite" --migrations-dir migrations',
         "prepare-production-config": "node scripts/ci/prepare-production-config.mjs",
         "write-production-secret-files": "node scripts/ci/write-production-secret-files.mjs",
         "strict upload": "--strict",

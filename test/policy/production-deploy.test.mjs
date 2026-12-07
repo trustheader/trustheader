@@ -27,7 +27,8 @@ describe("production deployment configuration policy", () => {
   it.each([
     "wrangler.migrate.resolved.json",
     "wrangler.dry-run.resolved.json",
-    "wrangler.staging-bootstrap.json",
+    "wrangler.production.json",
+    "wrangler.bootstrap.json",
   ])("accepts an isolated CI scratch configuration %s", (fileName) => {
     expect(
       validateProductionDeployCommand(
@@ -36,10 +37,10 @@ describe("production deployment configuration policy", () => {
     ).toEqual([]);
   });
 
-  it("accepts the CI trigger deployment with its generated absolute configuration", () => {
+  it("accepts the CI trigger deployment with the resolved production configuration", () => {
     expect(
       validateProductionDeployCommand(
-        'npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.triggers.json" --env app',
+        'npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app',
       ),
     ).toEqual([]);
   });

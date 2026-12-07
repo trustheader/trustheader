@@ -6,18 +6,24 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 const FULL_COMMIT_ID = /^[0-9a-f]{40}$/u;
+const REPOSITORY_NAME = /^[^/\s]+\/[^/\s]+$/u;
 const REQUIRED_ARGUMENTS = [
   "checkout-sha",
+  "ci-branch",
+  "ci-conclusion",
+  "ci-event",
+  "ci-sha",
+  "ci-status",
+  "ci-success-conclusion",
+  "ci-success-sha",
+  "ci-success-status",
+  "ci-workflow",
   "event-name",
+  "head-repository",
   "release-authorized",
   "release-sha",
   "release-target-sha",
-  "staging-branch",
-  "staging-conclusion",
-  "staging-event",
-  "staging-sha",
-  "staging-status",
-  "staging-workflow",
+  "repository",
   "tag-sha",
 ];
 
@@ -52,23 +58,39 @@ function parseArguments(argumentsList) {
 
 /**
  * Verify that a production job is running for the exact immutable release
- * commit after the terminal staging canary for that same commit succeeded.
- * The workflow resolves the tag and Release target through the GitHub API and
- * passes only their commit IDs here; this helper never polls or mutates GitHub.
+ * commit after the terminal main-branch CI workflow and its ci-success job
+ * succeeded for that same commit in the same repository.
+ * The workflow resolves the tag, Release target and ci-success job through the
+ * GitHub API and passes their values here; this helper never polls or mutates GitHub.
  */
 export function verifyReleaseAuthority(values) {
   if (values.releaseAuthorized !== "true") fail("release_authorized must be true");
   if (values.eventName !== "workflow_run") {
-    fail("production promotion must follow a completed staging workflow_run");
+    fail("production promotion must follow a completed CI workflow_run");
   }
-  if (values.stagingWorkflow !== "CI") fail("staging canary workflow must be CI");
-  if (values.stagingStatus !== "completed") fail("staging canary must be terminal");
-  if (values.stagingConclusion !== "success") fail("staging canary must conclude success");
-  if (values.stagingEvent !== "push" || values.stagingBranch !== "main") {
-    fail("staging canary must be the main-branch push deployment");
+  if (!REPOSITORY_NAME.test(values.repository ?? "")) {
+    fail("repository must be owner/repository");
   }
+  if (values.headRepository !== values.repository) {
+    fail("CI workflow run must originate from the target repository");
+  }
+  if (values.ciWorkflow !== "CI") fail("CI gate workflow must be CI");
+  if (values.ciStatus !== "completed") fail("CI workflow run must be terminal");
+  if (values.ciConclusion !== "success") fail("CI workflow run must conclude success");
+  if (values.ciEvent !== "push" || values.ciBranch !== "main") {
+    fail("CI workflow run must be a push on main");
+  }
+  if (values.ciSuccessStatus !== "completed") fail("ci-success job must be terminal");
+  if (values.ciSuccessConclusion !== "success") fail("ci-success job must conclude success");
 
-  const commitFields = ["releaseSha", "checkoutSha", "tagSha", "releaseTargetSha", "stagingSha"];
+  const commitFields = [
+    "releaseSha",
+    "checkoutSha",
+    "tagSha",
+    "releaseTargetSha",
+    "ciSha",
+    "ciSuccessSha",
+  ];
   for (const field of commitFields) {
     if (!FULL_COMMIT_ID.test(values[field] ?? "")) {
       fail(`${field} must be a full commit ID`);

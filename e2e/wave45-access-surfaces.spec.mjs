@@ -64,7 +64,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expectDocumentWithinViewport(page, "Registration");
   });
 
-  test(`Roles preserves the staging administrator view in ${theme} at ${viewportName} width`, async ({
+  test(`Roles preserves the configured administrator view in ${theme} at ${viewportName} width`, async ({
     page,
   }) => {
     await configureAppearance(page, theme, viewport);
@@ -77,9 +77,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     expect(navigation?.ok()).toBe(true);
 
     const response = await rolesResponse;
-    expect(response.status(), "Staging roles must remain readable to its configured admin.").toBe(
-      200,
-    );
+    expect(response.status(), "Roles must remain readable to its configured admin.").toBe(200);
     /** @type {unknown} */
     const responseBody = await response.json();
     const roles = roleState(responseBody);
@@ -114,7 +112,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expectDocumentWithinViewport(page, "Roles");
   });
 
-  test(`Relay preserves the staging empty credential collection in ${theme} at ${viewportName} width`, async ({
+  test(`Relay preserves the empty credential collection in ${theme} at ${viewportName} width`, async ({
     page,
   }) => {
     await configureAppearance(page, theme, viewport);
@@ -127,9 +125,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     expect(navigation?.ok()).toBe(true);
 
     const response = await relayResponse;
-    expect(response.status(), "Staging relay must remain readable to its configured admin.").toBe(
-      200,
-    );
+    expect(response.status(), "Relay must remain readable to its configured admin.").toBe(200);
     /** @type {unknown} */
     const responseBody = await response.json();
     const credentials = relayCredentials(responseBody);

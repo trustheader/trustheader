@@ -15,7 +15,7 @@ const appearances = [
 for (const [theme, width] of appearances) {
   test(`Core ready surfaces ${theme} ${width}`, async ({ page }) => {
     const domain = process.env.WAVE19_DOMAIN;
-    if (!domain) throw new Error("Configured staging domain required.");
+    if (!domain) throw new Error("Configured monitored domain required.");
     await appearance(page, theme, width);
     let mutations = 0;
     await page.route("**/api/**", async (route) => {

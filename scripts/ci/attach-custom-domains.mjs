@@ -7,7 +7,6 @@ import { pathToFileURL } from "node:url";
 
 const apiBase = "https://api.cloudflare.com/client/v4";
 const deployedEnvironments = {
-  staging: ["smtp_probe", "ingest", "processor", "report_auth_dns", "app", "mcp", "public"],
   production: [
     "smtp_probe",
     "ingest",
@@ -110,10 +109,10 @@ function argumentsFromCli(args) {
     args.length !== 4 ||
     args[0] !== "--config" ||
     args[2] !== "--deployment-environment" ||
-    !["staging", "production"].includes(args[3])
+    args[3] !== "production"
   ) {
     fail(
-      "usage: attach-custom-domains.mjs --config <resolved-config.json> --deployment-environment <staging|production>",
+      "usage: attach-custom-domains.mjs --config <resolved-config.json> --deployment-environment production",
     );
   }
   return args[1];

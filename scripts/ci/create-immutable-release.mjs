@@ -323,7 +323,7 @@ async function main() {
   const result = await createOrVerifyImmutableRelease({
     apiOrigin: process.env.GITHUB_API_URL,
     repository: process.env.GITHUB_REPOSITORY,
-    sha: process.env.STAGING_SHA,
+    sha: process.env.CI_SHA,
     token: process.env.GH_TOKEN,
   });
   const output = process.env.GITHUB_OUTPUT;

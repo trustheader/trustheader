@@ -63,7 +63,7 @@ surface; see the [inbound structure-capture runbook](../runbooks/inbound-structu
 | Key                      | Environments                                                     | Default      | Purpose                                                                                                                                                                                        | Status                                                                                     |
 | ------------------------ | ---------------------------------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `OTLP_EXPORT_ENDPOINT`   | ingest, processor, report_auth_dns, app, public, mcp, smtp_probe | Absent (off) | HTTPS base URL for optional direct OTLP/HTTP JSON export. The implementation appends the standard `/v1/logs`, `/v1/traces`, and `/v1/metrics` paths.                                           | <span class="status-implemented">Implemented when wired into the Worker entrypoints</span> |
-| `DEPLOYMENT_ENVIRONMENT_NAME` | ingest, processor, report_auth_dns, app, public, mcp, smtp_probe | Absent (attribute omitted) | `production` or `test`, written by `scripts/ci/resolve-config.mjs` from `telemetryEnvironmentName` in `config/deployment-environments.json` (staging is `test`). Emitted as the `deployment.environment.name` resource attribute so the Grafana Knowledge Graph can group services by environment. Any other value is dropped. | <span class="status-implemented">Implemented when wired into the Worker entrypoints</span> |
+| `DEPLOYMENT_ENVIRONMENT_NAME` | ingest, processor, report_auth_dns, app, public, mcp, smtp_probe | Absent (attribute omitted) | `production` or `test`, written by `scripts/ci/resolve-config.mjs` from `telemetryEnvironmentName` in `config/deployment-environments.json`. Emitted as the `deployment.environment.name` resource attribute so the Grafana Knowledge Graph can group services by environment. Any other value is dropped. | <span class="status-implemented">Implemented when wired into the Worker entrypoints</span> |
 | `OTLP_DEPLOYMENT_RUN_ID` | ingest, processor, report_auth_dns, app, public, mcp, smtp_probe | Absent (off) | Release-automation identity in `<workflow-run-id>.<attempt>` form. Direct export includes it as the `dmarc.deployment.run_id` resource attribute so evidence can select one immutable release. | <span class="status-implemented">Implemented when wired into the Worker entrypoints</span> |
 
 ### Lookalike-domain observation
@@ -216,16 +216,16 @@ configuration error rather than falling through to a stale or absent direct valu
   mailbox address and this repository is intended to go public. A Secrets Store reference is
   authoritative when configured; the direct Worker secret remains a compatibility path only when
   no Store binding exists. Tracked configuration never assigns the value.
-- **D1 database ID and KV namespace ID** are not committed. `scripts/ci/resolve-config.mjs` reads
-  `D1_DATABASE_ID` and `KV_NAMESPACE_ID` from the deploy environment, validates each against a UUID or
-  namespace-ID pattern, and writes them into every matching `DB` and `CACHE` binding of an ephemeral,
-  gitignored resolved configuration file outside the repository. It also strips `ACCESS_TEAM_DOMAIN`
-  and `ACCESS_POLICY_AUD` from the `app` Worker's `vars` block if either was ever accidentally
-  committed there, since both belong in Secrets Store, not a tracked variable. See
-  [deployment](deployment.md) for where this fits in the pipeline.
-- **Secrets Store store IDs, custom-domain hostnames, and rate-limiter namespace IDs** in
-  `wrangler.jsonc` are this deployment's own infrastructure identifiers and are not reproduced on this
-  page; a self-hoster supplies their own. See [self-hosting](../operators/self-hosting.md).
+- **D1 database ID, KV namespace ID, Secrets Store IDs and custom-domain hostnames** are not
+  committed as live values. Tracked `wrangler.jsonc` carries synthetic placeholder identifiers and
+  `.example.invalid` hostnames. During local preflight (`--preflight`), `scripts/ci/resolve-config.mjs`
+  writes synthetic placeholder IDs to an ephemeral file outside the repository; during production
+  releases (`--deployment-environment production`), it reads live values from
+  `DEPLOYMENT_PROTECTED_CONFIG`, validates each identifier, and strips `ACCESS_TEAM_DOMAIN` and
+  `ACCESS_POLICY_AUD` from `app.vars` if either was ever accidentally committed there, since both
+  belong in Secrets Store. See [deployment](deployment.md) for where this fits in the pipeline.
+- **Self-hosted infrastructure identifiers** are supplied by each operator in their own deployment
+  configuration. See [self-hosting](../operators/self-hosting.md).
 
 ## Cross-references
 

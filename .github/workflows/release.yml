@@ -16,7 +16,8 @@ jobs:
     if: >-
       ${{ github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.event == 'push' &&
-          github.event.workflow_run.head_branch == 'main' }}
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ci-fleet-x64-small
     timeout-minutes: 15
     concurrency:
@@ -57,7 +58,7 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ steps.bao.outputs.token }}
-          STAGING_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
         run: node scripts/ci/create-immutable-release.mjs
 
       # Release-please generates the changelog and release body from commits.
@@ -140,7 +141,8 @@ jobs:
     if: >-
       ${{ github.event.workflow_run.conclusion == 'success' &&
           github.event.workflow_run.event == 'push' &&
-          github.event.workflow_run.head_branch == 'main' }}
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ci-fleet-x64-small
     timeout-minutes: 15
     concurrency:
@@ -173,12 +175,9 @@ jobs:
     name: Deploy released version to production
     needs: immutable-release
     if: needs.immutable-release.outputs.release_authorized == 'true'
-    # The x86_64 runner fleet (m7kni/ci-fleet). Its steps before the first
-    # Cloudflare write were proved on the fleet in the pull request that moved
-    # it, and deploy.yml runs the same wrangler, D1 and deploy steps against
-    # staging on the fleet after every merge. LOCALDOMAIN is empty for the same
-    # reason as ci.yml's gate: `just check` must not resolve a .invalid fixture
-    # name through the host resolver's search list.
+    # The x86_64 runner fleet (m7kni/ci-fleet). LOCALDOMAIN is empty for the
+    # same reason as ci.yml's gate: `just check` must not resolve a .invalid
+    # fixture name through the host resolver's search list.
     runs-on: ci-fleet-x64-medium
     timeout-minutes: 60
     environment: release
@@ -189,6 +188,7 @@ jobs:
       group: dmarc-reporties-production-deploy
       queue: max
     permissions:
+      actions: read
       contents: read
       deployments: write
     steps:
@@ -205,18 +205,21 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Install release gate and restore-proof tools
         run: sudo apt-get update && sudo apt-get install --yes libxml2-utils sqlite3
-      - name: Verify immutable release and exact-SHA staging authority
+      - name: Verify immutable release and exact-SHA CI authority
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_AUTHORIZED: ${{ needs.immutable-release.outputs.release_authorized }}
           RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
           RELEASE_TAG: ${{ needs.immutable-release.outputs.tag_name }}
-          STAGING_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          STAGING_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          STAGING_EVENT: ${{ github.event.workflow_run.event }}
-          STAGING_SHA: ${{ github.event.workflow_run.head_sha }}
-          STAGING_STATUS: ${{ github.event.workflow_run.status }}
-          STAGING_WORKFLOW: ${{ github.event.workflow_run.name }}
+          CI_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          CI_EVENT: ${{ github.event.workflow_run.event }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_STATUS: ${{ github.event.workflow_run.status }}
+          CI_WORKFLOW: ${{ github.event.workflow_run.name }}
+          HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
         run: |
           api="https://api.github.com/repos/$GITHUB_REPOSITORY"
           api_get() {
@@ -225,6 +228,18 @@ jobs:
               -H "Accept: application/vnd.github+json" \
               "$api/$1"
           }
+
+          if [[ ! "$CI_RUN_ID" =~ ^[0-9]+$ || ! "$CI_RUN_ATTEMPT" =~ ^[0-9]+$ ]]; then
+            echo "CI workflow run identity is malformed" >&2
+            exit 1
+          fi
+
+          jobs_json="$(api_get "actions/runs/$CI_RUN_ID/attempts/$CI_RUN_ATTEMPT/jobs?per_page=100")"
+          jq -e '(.jobs | length) == .total_count' <<<"$jobs_json" > /dev/null
+          jq -e '[.jobs[] | select(.name == "ci-success")] | length == 1' <<<"$jobs_json" > /dev/null
+          ci_success_status="$(jq -er '[.jobs[] | select(.name == "ci-success")][0].status' <<<"$jobs_json")"
+          ci_success_conclusion="$(jq -er '[.jobs[] | select(.name == "ci-success")][0].conclusion' <<<"$jobs_json")"
+          ci_success_sha="$(jq -er '[.jobs[] | select(.name == "ci-success")][0].head_sha' <<<"$jobs_json")"
 
           checkout_sha="$(git rev-parse HEAD)"
           tag_object="$(api_get "git/ref/tags/$RELEASE_TAG")"
@@ -241,16 +256,21 @@ jobs:
 
           node scripts/ci/verify-production-authority.mjs \
             --checkout-sha "$checkout_sha" \
+            --ci-branch "$CI_BRANCH" \
+            --ci-conclusion "$CI_CONCLUSION" \
+            --ci-event "$CI_EVENT" \
+            --ci-sha "$CI_SHA" \
+            --ci-status "$CI_STATUS" \
+            --ci-success-conclusion "$ci_success_conclusion" \
+            --ci-success-sha "$ci_success_sha" \
+            --ci-success-status "$ci_success_status" \
+            --ci-workflow "$CI_WORKFLOW" \
             --event-name "$GITHUB_EVENT_NAME" \
+            --head-repository "$HEAD_REPOSITORY" \
             --release-authorized "$RELEASE_AUTHORIZED" \
             --release-sha "$RELEASE_SHA" \
             --release-target-sha "$release_target_sha" \
-            --staging-branch "$STAGING_BRANCH" \
-            --staging-conclusion "$STAGING_CONCLUSION" \
-            --staging-event "$STAGING_EVENT" \
-            --staging-sha "$STAGING_SHA" \
-            --staging-status "$STAGING_STATUS" \
-            --staging-workflow "$STAGING_WORKFLOW" \
+            --repository "$GITHUB_REPOSITORY" \
             --tag-sha "$tag_sha"
       - name: Run the complete released-SHA gate
         run: just check
@@ -299,18 +319,6 @@ jobs:
             "$RUNNER_TEMP/wrangler.production.json" > /dev/null
       - name: Verify every Durable Object class migration has an explicit deploy step
         run: node scripts/ci/verify-class-migrations.mjs --config "$RUNNER_TEMP/wrangler.production.json" --workflow .github/workflows/release.yml
-      - name: Prove release authority cannot resolve staging configuration
-        env:
-          DEPLOYMENT_PROTECTED_CONFIG: ${{ secrets.DEPLOYMENT_PROTECTED_CONFIG }}
-        run: |
-          if node scripts/ci/resolve-config.mjs \
-            --input wrangler.jsonc \
-            --output "$RUNNER_TEMP/opposite-environment.json" \
-            --deployment-environment staging > /dev/null 2>&1; then
-            echo "Release authority unexpectedly resolved staging configuration" >&2
-            exit 1
-          fi
-          test ! -s "$RUNNER_TEMP/opposite-environment.json"
       - name: Preflight all nine released-SHA Worker bundles before Cloudflare access
         run: |
           for worker_env in smtp_probe ingest processor report_auth_dns app mcp public relay_control relay; do
@@ -351,6 +359,12 @@ jobs:
             pre_assessments="$(sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" 'SELECT count(*) FROM assessment_run')"
           fi
           printf '%s %s\n' "$pre_reports" "$pre_assessments" > "$RUNNER_TEMP/pre-migration-counts"
+      - name: Rehearse pending migrations against a disposable copy of the production snapshot
+        run: >-
+          node scripts/ci/rehearse-migrations.mjs
+          --sqlite "$RUNNER_TEMP/restore-proof.sqlite"
+          --migrations-dir migrations
+          --pending-list "$RUNNER_TEMP/pending-before.txt"
       - name: Apply migrations and prove post-migration invariants
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

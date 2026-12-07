@@ -199,10 +199,7 @@ for (const surface of surfaces) {
  */
 async function liveSnapshot(page, endpoint) {
   const response = await page.request.get(endpoint, { headers: { accept: "application/json" } });
-  expect(
-    response.status(),
-    `${endpoint} must remain readable to the configured staging admin`,
-  ).toBe(200);
+  expect(response.status(), `${endpoint} must remain readable to the configured admin`).toBe(200);
   /** @type {unknown} */
   const body = await response.json();
   if (!isRecord(body) || body.status !== "ok" || !isRecord(body.data)) {

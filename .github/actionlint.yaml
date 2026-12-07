@@ -7,10 +7,6 @@ self-hosted-runner:
     - ci-fleet-x64-small
 
 paths:
-  .github/workflows/deploy.yml:
-    ignore:
-      # Same GitHub concurrency.queue syntax as the release workflow below.
-      - 'unexpected key "queue" for "concurrency" section'
   .github/workflows/release.yml:
     ignore:
       # GitHub Actions now accepts concurrency.queue, but actionlint v1.7.12

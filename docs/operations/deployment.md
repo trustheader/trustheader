@@ -1,44 +1,54 @@
 # Deployment
 
-How TrustHeader reaches production from a push to `main`, and what an operator running the checked-in
+How TrustHeader reaches production from a release on `main`, and what an operator running the checked-in
 pipeline can and cannot rely on. The full first-time bootstrap — creating resources, provisioning
 Access, onboarding Email Routing — is [self-hosting](../operators/self-hosting.md); this page covers the routine,
-repeatable release path defined in `.github/workflows/ci.yml`.
+repeatable CI and release path defined in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
 
 ## Pipeline shape
 
-Two jobs. `gate` runs on every push. `deploy` runs only on push to `main`, after `gate` succeeds, and
-only one staging deploy runs at a time (`concurrency: dmarc-reporties-staging-deploy`,
-`cancel-in-progress: false` — a second push waits rather than interrupting one already deploying).
+Two workflows. `.github/workflows/ci.yml` runs on every pull request and push to `main` and gates on
+`ci-success`. `.github/workflows/release.yml` runs after `CI` completes successfully on `main`:
+`immutable-release` creates or verifies an immutable release tag on a merged release-please pull
+request, `release-please` maintains the release pull request, and `production-deploy` promotes that
+exact released commit to production under `concurrency: dmarc-reporties-production-deploy`
+(`queue: max` — a second release waits rather than interrupting one already deploying).
 
-### The gate job
+### The CI gate
 
 `just check` composes, in order: `fmt-check`, `lint`, `gen-check` (generated
-`worker-configuration.d.ts` is current), `typecheck`, the full test suite, `policy-check`, and
-`build` (client assets). The gate job then runs `just migrate-check` (a local D1 migration apply)
-and `just deploy-dry-run` (a `wrangler deploy --dry-run` preflight of every Worker environment)
-against its staging-resolved configuration. It then generates and checks dependency-and-licence
-evidence through `just release-evidence` / `just release-evidence-check` (backed by
-`scripts/release/dependency-evidence.mjs`) and uploads it as a 30-day build artifact. A gate failure
-anywhere in this chain blocks `deploy` from running at all.
+`worker-configuration.d.ts` is current), `typecheck`, `policy-check`, the full test suite, and
+`build` (client assets). The heavy CI job then runs `just migrate-check` (a local D1 migration apply
+from zero), `scripts/ci/selector-history-headroom.mjs` and `scripts/ci/measure-d1-rows-read.mjs` /
+`scripts/ci/d1-rows-read-budget.mjs` (against a scaled ephemeral local Miniflare D1), and
+`just deploy-dry-run` (a `wrangler deploy --dry-run` preflight of all nine Worker environments) using
+synthetic placeholder identifiers and no cloud credentials. It then generates and checks
+dependency-and-licence evidence through `just release-evidence` / `just release-evidence-check`
+(backed by `scripts/release/dependency-evidence.mjs`) and uploads it as a 30-day build artifact. A
+gate failure anywhere in this chain blocks `ci-success` and prevents `release.yml` from running.
 
 ### Configuration resolution
 
-The tracked `wrangler.jsonc` deliberately omits the D1 database ID and KV namespace ID. The `deploy`
-job's "Resolve deployment configuration" step runs `scripts/ci/resolve-config.mjs`, which reads
-`D1_DATABASE_ID` and `KV_NAMESPACE_ID` from the CI secrets, validates each against a UUID or
-namespace-ID pattern, and writes a fully resolved `wrangler.jsonc` to an ephemeral path outside the
-repository (`$RUNNER_TEMP`). Every later step in the job operates on this resolved file, never on the
-tracked one. See [configuration](configuration.md) for exactly what else this step strips or rewrites.
+Tracked `wrangler.jsonc` carries canonical `prd-trustheader*` resource names with synthetic
+placeholder identifiers and `.example.invalid` hostnames. During local preflight,
+`scripts/ci/resolve-config.mjs --preflight` resolves relative paths to absolute paths and injects
+synthetic placeholder IDs into an ephemeral file outside the repository (`$RUNNER_TEMP`). During a
+production release, `resolve-config.mjs --deployment-environment production` reads
+`DEPLOYMENT_PROTECTED_CONFIG` from the `release` GitHub environment, injects live D1, KV, Secrets
+Store, rate-limit and hostname values, and `scripts/ci/prepare-production-config.mjs` validates the
+result and emits `wrangler.production.json` and `wrangler.bootstrap.json` under `$RUNNER_TEMP`. Every
+later step in the job operates on those resolved files, never on tracked `wrangler.jsonc`. See
+[configuration](configuration.md) for what else this step validates or strips.
 
 ### Preflight before any deploy
 
-Before touching staging, the job dry-runs every one of the seven Worker bundles
-(`ingest`, `processor`, `report_auth_dns`, `app`, `mcp`, `public`) against the resolved configuration:
+Before touching Cloudflare, `production-deploy` dry-runs all nine Worker bundles (`smtp_probe`,
+`ingest`, `processor`, `report_auth_dns`, `app`, `mcp`, `public`, `relay_control`, `relay`) against
+`$RUNNER_TEMP/wrangler.production.json`:
 
 ```sh
-for worker_env in ingest processor report_auth_dns app mcp public; do
-  npx wrangler deploy --dry-run --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env"
+for worker_env in smtp_probe ingest processor report_auth_dns app mcp public relay_control relay; do
+  npx wrangler deploy --dry-run --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env"
 done
 ```
 
@@ -49,11 +59,15 @@ into a preflight failure instead.
 
 ### Database migrations
 
-Migrations apply next, against the resolved configuration and the `processor` environment, which owns
-the D1 migration directory:
+Before applying migrations to live production D1, `production-deploy` exports the database to
+`$RUNNER_TEMP/production-before.sql`, proves it restores cleanly into
+`$RUNNER_TEMP/restore-proof.sqlite` (`PRAGMA integrity_check` and `PRAGMA foreign_key_check`), and
+runs `scripts/ci/rehearse-migrations.mjs` to apply every pending migration against a disposable copy
+of that snapshot. Only after that rehearsal passes do migrations apply remotely through the
+`processor` environment:
 
 ```sh
-npx wrangler d1 migrations apply DB --remote --config "$RUNNER_TEMP/wrangler.resolved.json" --env processor
+npx wrangler d1 migrations apply DB --remote --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env processor
 ```
 
 This runs before any Worker version is uploaded or deployed, so new code and its schema requirements
@@ -61,62 +75,36 @@ land together rather than a new Worker version briefly running against an old sc
 
 ### Reconcile routes, custom domains and cron triggers
 
-Version upload/deploy does not apply routes, custom domains or cron triggers. After all versions are
-active, the workflow therefore runs `wrangler triggers deploy` for every environment from the
-resolved absolute configuration, then reads the deployed sets back from the platform API and fails
-if any differs from tracked configuration. This makes a tracked trigger change part of the routine
-deployment rather than leaving it as undeployed intent.
+Version upload/deploy does not attach custom domains or apply routes and cron triggers. After all
+versions are active, the workflow attaches declared custom domains through
+`scripts/ci/attach-custom-domains.mjs`, runs `wrangler triggers deploy` for every environment from
+`$RUNNER_TEMP/wrangler.production.json`, then reads the deployed sets back from the platform API
+through `scripts/ci/verify-deployed-triggers.mjs` and fails if any differs from configuration.
 
 ### Upload, then deploy — two phases
 
-The workflow uploads a version for every environment first, extracting and validating each returned
-version ID:
+The route-less SMTP probe is deployed first with `wrangler deploy --strict --containers-rollout
+immediate` because Containers require `wrangler deploy` to build and roll out their image. Any new
+Durable Object class migration is applied next under `scripts/ci/verify-class-migrations.mjs`. The
+workflow then uploads all eight ordinary Workers (`relay_control`, `ingest`, `processor`,
+`report_auth_dns`, `public`, `relay`, plus `app` and `mcp` with ephemeral mode-`0600` secret files
+cleaned up by an `EXIT` trap), validates every returned version ID, and only then deploys all eight
+uploaded versions at 100 percent in dependency order. Each version is tagged with the exact released
+commit SHA.
 
-```sh
-for worker_env in ingest processor report_auth_dns app mcp public; do
-  upload_output="$(npx wrangler versions upload --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --tag "$GITHUB_SHA")"
-  # ... extract and validate the printed "Worker Version ID", fail the job if it doesn't match
-done
-```
+### Authenticated smoke, public readiness and asset freshness
 
-The route-less SMTP probe is different: Containers require `wrangler deploy` to build and publish
-the image and roll out its instance. A version upload does not update a Container image. CI deploys
-that Worker first with the current commit as its version tag and an immediate single-instance
-rollout. Only after every one of the six ordinary uploads has succeeded and produced a validated
-version ID does the second loop deploy each ordinary version at 100 percent:
+After deploying all Workers and triggers, `production-deploy` runs:
 
-```sh
-for worker_env in ingest processor report_auth_dns app mcp public; do
-  npx wrangler versions deploy --config "$RUNNER_TEMP/wrangler.resolved.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
-done
-```
+1. `scripts/ci/authenticated-smoke.mjs` — one authenticated `GET /api/v1/domains` against the
+   resolved production app origin using the `release` environment's Cloudflare Access service token
+   (`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`);
+2. `scripts/ci/verify-public-production-readiness.mjs` — control-plane, authoritative/recursive DNS,
+   and anonymous HTTPS `/v1/tls` contract checks on the public Worker's custom domain;
+3. `scripts/ci/await-deployed-assets.mjs` — polls the deployed app origin for up to three minutes
+   until every asset path referenced by `dist/client/index.html` is served live.
 
-Splitting upload from deploy means a failure partway through the upload loop — a bad bundle for the
-fourth environment, say — never triggers even a partial deploy: nothing has been made live yet. Only
-once every environment has a validated, uploaded version does the pipeline start making any of them
-live, and each version is tagged with the exact commit SHA that produced it.
-
-### Authenticated post-deploy smoke
-
-`scripts/ci/authenticated-smoke.mjs` makes one authenticated request to `/api/v1/domains` on the
-deployed origin, using a Cloudflare Access service token (`CF_ACCESS_CLIENT_ID` /
-`CF_ACCESS_CLIENT_SECRET`) against the base URL and allowed origin the workflow supplies. It fails
-the job if the deployed `app` Worker cannot serve one real authenticated API call.
-
-### Waiting for the origin to serve the new build
-
-`scripts/ci/await-deployed-assets.mjs` polls the deployed origin for up to three minutes, checking
-that every asset path referenced by the just-built `dist/client/index.html` is actually being served.
-The recorded reason: a Worker deploy returns before every edge location is serving the new assets, so
-a browser suite started immediately afterward can load a stale HTML entry point, request a chunk that
-no longer exists, and report a route as broken when nothing is actually wrong. This step makes that
-race observable and fails loudly on a timeout instead of letting the suite guess.
-
-### Deployed browser suite
-
-Only after the asset-freshness wait passes does the workflow install a Playwright/Chromium runtime and
-run `npm run test:e2e:deployed` against the live deployed origin, authenticated through the same
-Access service-token headers as the smoke step.
+Only after all three pass does the workflow publish `final-production-deployment-status`.
 
 ## What CI deliberately does not do
 

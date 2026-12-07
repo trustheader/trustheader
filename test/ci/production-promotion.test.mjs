@@ -29,30 +29,6 @@ function productionFixture() {
   const resolved = structuredClone(tracked);
   const secretNames = {};
 
-  const replacePrefix = (value) => {
-    if (Array.isArray(value)) {
-      for (const item of value) replacePrefix(item);
-      return;
-    }
-    if (value === null || typeof value !== "object") return;
-    for (const [key, nested] of Object.entries(value)) {
-      if (typeof nested === "string" && nested.startsWith("sta-trustheader")) {
-        value[key] = `prd-trustheader${nested.slice("sta-trustheader".length)}`;
-      } else {
-        replacePrefix(nested);
-      }
-    }
-  };
-  replacePrefix(resolved);
-  resolved.env.processor.analytics_engine_datasets.find(
-    (dataset) => dataset.binding === "ANALYTICS",
-  ).dataset = "prd-trustheader";
-  resolved.env.app.analytics_engine_datasets.find(
-    (dataset) => dataset.binding === "ANALYTICS",
-  ).dataset = "prd-trustheader";
-  resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME = "prd-trustheader-ingest";
-  resolved.env.processor.vars.TELEMETRY_SERVICE_NAME = "prd-trustheader-processor";
-
   for (const [workerName, worker] of Object.entries(resolved.env)) {
     const workerNames = {};
     for (const secret of worker.secrets_store_secrets ?? []) {
@@ -88,37 +64,46 @@ describe("released-SHA production authority", () => {
   function authority(overrides = {}) {
     return {
       checkoutSha: releasedSha,
+      ciBranch: "main",
+      ciConclusion: "success",
+      ciEvent: "push",
+      ciSha: releasedSha,
+      ciStatus: "completed",
+      ciSuccessConclusion: "success",
+      ciSuccessSha: releasedSha,
+      ciSuccessStatus: "completed",
+      ciWorkflow: "CI",
       eventName: "workflow_run",
+      headRepository: "m7kni/dmarc-reporties",
       releaseAuthorized: "true",
       releaseSha: releasedSha,
       releaseTargetSha: releasedSha,
-      stagingBranch: "main",
-      stagingConclusion: "success",
-      stagingEvent: "push",
-      stagingSha: releasedSha,
-      stagingStatus: "completed",
-      stagingWorkflow: "CI",
+      repository: "m7kni/dmarc-reporties",
       tagSha: releasedSha,
       ...overrides,
     };
   }
 
-  it("accepts only a terminal successful exact-SHA staging canary and matching release", () => {
+  it("accepts only a terminal successful exact-SHA main CI run whose ci-success passed and matching release", () => {
     expect(verifyReleaseAuthority(authority())).toEqual({ releasedSha });
   });
 
   it.each([
     ["releaseAuthorized", "false"],
     ["eventName", "push"],
-    ["stagingWorkflow", "Other"],
-    ["stagingStatus", "in_progress"],
-    ["stagingConclusion", "failure"],
-    ["stagingEvent", "workflow_dispatch"],
-    ["stagingBranch", "release"],
+    ["ciWorkflow", "Other"],
+    ["ciStatus", "in_progress"],
+    ["ciConclusion", "failure"],
+    ["ciEvent", "workflow_dispatch"],
+    ["ciBranch", "release"],
+    ["ciSuccessStatus", "in_progress"],
+    ["ciSuccessConclusion", "skipped"],
+    ["ciSuccessSha", "f".repeat(40)],
+    ["headRepository", "attacker/dmarc-reporties"],
     ["checkoutSha", "f".repeat(40)],
     ["tagSha", "f".repeat(40)],
     ["releaseTargetSha", "f".repeat(40)],
-    ["stagingSha", "f".repeat(40)],
+    ["ciSha", "f".repeat(40)],
   ])("fails closed when %s does not prove release authority", (field, value) => {
     expect(() => verifyReleaseAuthority(authority({ [field]: value }))).toThrow();
   });
@@ -306,14 +291,16 @@ describe("production configuration preparation", () => {
     }
   });
 
-  it("rejects an unexpected Worker or retired production prefix", () => {
+  it("rejects an unexpected Worker or retired staging prefix", () => {
     const extraWorker = productionFixture();
     extraWorker.resolved.env.seventh = {};
     expect(() => prepareProductionConfigs(extraWorker)).toThrow("frozen keys");
 
     const retiredPrefix = productionFixture();
-    retiredPrefix.resolved.env.app.name = "sta-trustheader-production-app";
-    expect(() => prepareProductionConfigs(retiredPrefix)).toThrow("production resource prefix");
+    retiredPrefix.resolved.env.app.name = "sta-trustheader-app";
+    expect(() => prepareProductionConfigs(retiredPrefix)).toThrow(
+      "retired staging resource prefix",
+    );
   });
 
   it.each([

@@ -15,10 +15,6 @@ const SAFE_CONFIG_VARIABLES = new Set([
   "${RUNNER_TEMP}/wrangler.migrate.resolved.json",
   "$RUNNER_TEMP/wrangler.dry-run.resolved.json",
   "${RUNNER_TEMP}/wrangler.dry-run.resolved.json",
-  "$RUNNER_TEMP/wrangler.staging-bootstrap.json",
-  "${RUNNER_TEMP}/wrangler.staging-bootstrap.json",
-  "$RUNNER_TEMP/wrangler.triggers.json",
-  "${RUNNER_TEMP}/wrangler.triggers.json",
   "$RUNNER_TEMP/wrangler.production.json",
   "${RUNNER_TEMP}/wrangler.production.json",
   "$RUNNER_TEMP/wrangler.bootstrap.json",
@@ -29,8 +25,6 @@ const SAFE_CONFIG_BASENAMES = new Set([
   "wrangler.resolved.json",
   "wrangler.migrate.resolved.json",
   "wrangler.dry-run.resolved.json",
-  "wrangler.staging-bootstrap.json",
-  "wrangler.triggers.json",
   "wrangler.production.json",
   "wrangler.bootstrap.json",
 ]);
@@ -302,7 +296,7 @@ function validateScriptApiConflictPaths(job) {
 /** Validate the static authority and secret-handling boundary of release.yml. */
 export function validateProductionWorkflowSource(source) {
   const failures = [];
-  requireSource(source, /\bworkflow_run\s*:/u, "workflow_run staging-canary trigger", failures);
+  requireSource(source, /\bworkflow_run\s*:/u, "workflow_run CI trigger", failures);
   requireSource(
     source,
     /\bworkflows\s*:\s*(?:\[\s*["']?CI["']?\s*\]|[\s\S]*?-\s*["']?CI["']?)/u,
@@ -335,6 +329,12 @@ export function validateProductionWorkflowSource(source) {
   if (immutableJob.length === 0) {
     failures.push("Production deploy policy (release workflow): missing immutable-release job.");
   } else {
+    requireSource(
+      immutableJob,
+      /github\.event\.workflow_run\.head_repository\.full_name\s*==\s*github\.repository\b/u,
+      "same-repository workflow_run guard",
+      failures,
+    );
     requireSource(
       immutableJob,
       /concurrency\s*:[\s\S]*?group\s*:\s*immutable-release-\$\{\{\s*github\.event\.workflow_run\.head_sha\s*\}\}[\s\S]*?queue\s*:\s*max\b/u,
@@ -468,6 +468,18 @@ export function validateProductionWorkflowSource(source) {
   );
   requireSource(
     job,
+    /--ci-success-conclusion\b/u,
+    "ci-success job conclusion verification",
+    failures,
+  );
+  requireSource(
+    job,
+    /node\s+scripts\/ci\/rehearse-migrations\.mjs\b/u,
+    "pre-migration production snapshot rehearsal",
+    failures,
+  );
+  requireSource(
+    job,
     /node\s+scripts\/ci\/prepare-production-config\.mjs\b/u,
     "prepare-production-config fail-closed gate",
     failures,
@@ -534,6 +546,11 @@ export function validateProductionWorkflowSource(source) {
   const restoreBoundary = productionSteps.findIndex(
     (step) => step.name === "Record and prove a restorable pre-migration database boundary",
   );
+  const migrationRehearsal = productionSteps.findIndex(
+    (step) =>
+      step.name ===
+      "Rehearse pending migrations against a disposable copy of the production snapshot",
+  );
   const deployedOriginWait = productionSteps.findIndex(
     (step) => step.name === "Wait for the deployed origin to serve this released build",
   );
@@ -543,13 +560,15 @@ export function validateProductionWorkflowSource(source) {
   );
   if (
     restoreBoundary < 0 ||
+    migrationRehearsal < 0 ||
     deployedOriginWait < 0 ||
     finalStatus < 0 ||
-    restoreBoundary >= finalStatus ||
+    restoreBoundary >= migrationRehearsal ||
+    migrationRehearsal >= finalStatus ||
     deployedOriginWait >= finalStatus
   ) {
     failures.push(
-      "Production deploy policy (release workflow): the restorable migration boundary and deployed-origin readiness must precede final deployment status.",
+      "Production deploy policy (release workflow): the restorable migration boundary, pre-migration rehearsal and deployed-origin readiness must precede final deployment status.",
     );
   }
   if (hostedMutationLines(job).length === 0) {

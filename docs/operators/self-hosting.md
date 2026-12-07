@@ -268,17 +268,17 @@ DMARC authorization records.
 
 ## 3. Resolve private resource IDs and validate all bundles
 
-The same resolver used by CI injects the D1 and KV identifiers into every Worker binding. Its output
-must be outside the repository:
+The repository resolver injects private production identifiers and hostnames from
+`DEPLOYMENT_PROTECTED_CONFIG` into an ephemeral file outside the repository (or `--preflight` for a
+credential-free local dry run):
 
 ```sh
-export D1_DATABASE_ID="<d1-database-id>"
-export KV_NAMESPACE_ID="<kv-namespace-id>"
 SELF_HOST_DIR="$(mktemp -d)"
 SELF_HOST_CONFIG="$SELF_HOST_DIR/wrangler.resolved.json"
 node scripts/ci/resolve-config.mjs \
   --input wrangler.jsonc \
-  --output "$SELF_HOST_CONFIG"
+  --output "$SELF_HOST_CONFIG" \
+  --deployment-environment production
 ```
 
 Build the browser assets, run the repository gate, then preflight each deployable against the

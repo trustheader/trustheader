@@ -10,6 +10,8 @@ import ts from "typescript-compiler-api";
 import { applyProtectedRoutes } from "./protected-routes.mjs";
 
 const PROTECTED_CONFIG_ENVIRONMENT = "DEPLOYMENT_PROTECTED_CONFIG";
+const PREFLIGHT_D1_DATABASE_ID = "00000000-0000-4000-8000-000000000001";
+const PREFLIGHT_KV_NAMESPACE_ID = "00000000000000000000000000000001";
 const HOST_VARIABLE_NAMES = new Set([
   "REPORTING_DOMAIN",
   "NOTIFICATION_FROM_ADDRESS",
@@ -21,44 +23,12 @@ const d1DatabaseIdPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const kvNamespaceIdPattern =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
-const TRACKED_RESOURCE_PREFIX = "sta-trustheader";
-const TRACKED_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
-  ingestTelemetryServiceName: "dmarc-reporties-ingest",
-  processorTelemetryServiceName: "dmarc-reporties-processor",
-  analyticsDataset: "dmarc-reporties",
-});
+const RETIRED_STAGING_PREFIX = "sta-trustheader";
+const PRODUCTION_RESOURCE_PREFIX = "prd-trustheader";
 const PRODUCTION_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
   ingestTelemetryServiceName: "prd-trustheader-ingest",
   processorTelemetryServiceName: "prd-trustheader-processor",
   analyticsDataset: "prd-trustheader",
-});
-const STAGING_STORE_OVERLAYS = Object.freeze([
-  Object.freeze({
-    worker: "ingest",
-    binding: "OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE",
-    secretName: "OUT_OF_SCOPE_MAIL_FORWARD_TO",
-    required: Object.freeze(["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]),
-  }),
-  Object.freeze({
-    worker: "app",
-    binding: "ACCESS_ADMIN_IDENTITIES_STORE",
-    secretName: "ACCESS_ADMIN_IDENTITIES",
-    required: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
-  }),
-  Object.freeze({
-    worker: "mcp",
-    binding: "MCP_AUTH_TOKEN_STORE",
-    secretName: "MCP_AUTH_TOKEN",
-    required: Object.freeze(["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]),
-  }),
-]);
-const STAGING_REQUIRED_SECRET_ROLES = Object.freeze({
-  ingest: Object.freeze(["OUT_OF_SCOPE_MAIL_FORWARD_TO", "OTLP_EXPORT_AUTHORIZATION"]),
-  processor: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
-  app: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
-  report_auth_dns: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
-  mcp: Object.freeze(["MCP_AUTH_TOKEN", "OTLP_EXPORT_AUTHORIZATION"]),
-  public: Object.freeze(["OTLP_EXPORT_AUTHORIZATION"]),
 });
 
 function fail(message) {
@@ -66,23 +36,32 @@ function fail(message) {
 }
 
 function parseArguments(argumentsList) {
-  const options = {};
+  const options = { preflight: false };
   for (let index = 0; index < argumentsList.length; index += 1) {
     const argument = argumentsList[index];
+    if (argument === "--preflight") {
+      if (options.preflight) fail("duplicate --preflight argument");
+      options.preflight = true;
+      continue;
+    }
     if (!["--input", "--output", "--deployment-environment"].includes(argument)) {
-      fail("expected --input, --output, and --deployment-environment arguments");
+      fail("expected --input, --output, and either --deployment-environment or --preflight");
     }
     const value = argumentsList[index + 1];
     if (value === undefined || value.startsWith("--")) fail(`missing value for ${argument}`);
-    options[argument.slice(2).replaceAll("-", "_")] = value;
+    const key = argument.slice(2).replaceAll("-", "_");
+    if (options[key] !== undefined) fail(`duplicate ${argument} argument`);
+    options[key] = value;
     index += 1;
   }
-  if (
-    ![options.input, options.output, options.deployment_environment].every(
-      (value) => typeof value === "string",
-    )
-  ) {
-    fail("--input, --output, and --deployment-environment are required");
+  if (typeof options.input !== "string" || typeof options.output !== "string") {
+    fail("--input and --output are required");
+  }
+  if (options.preflight && options.deployment_environment !== undefined) {
+    fail("--preflight and --deployment-environment are mutually exclusive");
+  }
+  if (!options.preflight && typeof options.deployment_environment !== "string") {
+    fail("either --deployment-environment or --preflight is required");
   }
   return options;
 }
@@ -153,16 +132,39 @@ function requiredWorker(config, workerName) {
   );
 }
 
-function arraysEqual(left, right) {
-  return (
-    Array.isArray(left) &&
-    Array.isArray(right) &&
-    left.length === right.length &&
-    left.every((value, index) => value === right[index])
-  );
+function assertNoRetiredStagingPrefix(value, label = "configuration") {
+  if (typeof value === "string") {
+    if (value.includes(RETIRED_STAGING_PREFIX)) {
+      fail(`${label} contains retired staging prefix ${RETIRED_STAGING_PREFIX}`);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      assertNoRetiredStagingPrefix(value[index], `${label}[${index}]`);
+    }
+    return;
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [key, nestedValue] of Object.entries(value)) {
+      assertNoRetiredStagingPrefix(nestedValue, `${label}.${key}`);
+    }
+  }
 }
 
-function assertTrackedCompatibilityAssignments(config) {
+function assertProductionResourcePrefix(config, expectedPrefix) {
+  assertNoRetiredStagingPrefix(config, "tracked configuration");
+  for (const [workerName, worker] of Object.entries(
+    requiredObject(config.env, "tracked configuration environments"),
+  )) {
+    const name = requiredString(worker?.name, `tracked ${workerName}.name`);
+    if (!name.startsWith(expectedPrefix)) {
+      fail(`tracked ${workerName}.name must use resource prefix ${expectedPrefix}`);
+    }
+  }
+}
+
+function assertTrackedProductionCompatibilityAssignments(config) {
   const ingest = requiredWorker(config, "ingest");
   const processor = requiredWorker(config, "processor");
   const app = requiredWorker(config, "app");
@@ -174,80 +176,13 @@ function assertTrackedCompatibilityAssignments(config) {
   );
   if (
     ingest.vars?.TELEMETRY_SERVICE_NAME !==
-      TRACKED_COMPATIBILITY_ASSIGNMENTS.ingestTelemetryServiceName ||
+      PRODUCTION_COMPATIBILITY_ASSIGNMENTS.ingestTelemetryServiceName ||
     processor.vars?.TELEMETRY_SERVICE_NAME !==
-      TRACKED_COMPATIBILITY_ASSIGNMENTS.processorTelemetryServiceName ||
-    processorDataset?.dataset !== TRACKED_COMPATIBILITY_ASSIGNMENTS.analyticsDataset ||
-    appDataset?.dataset !== TRACKED_COMPATIBILITY_ASSIGNMENTS.analyticsDataset
+      PRODUCTION_COMPATIBILITY_ASSIGNMENTS.processorTelemetryServiceName ||
+    processorDataset?.dataset !== PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset ||
+    appDataset?.dataset !== PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset
   ) {
-    fail("tracked compatibility assignments changed unexpectedly");
-  }
-}
-
-function applyProductionCompatibilityAssignments(config) {
-  const ingest = requiredWorker(config, "ingest");
-  const processor = requiredWorker(config, "processor");
-  const app = requiredWorker(config, "app");
-  const processorDataset = processor.analytics_engine_datasets?.find(
-    (dataset) => dataset?.binding === "ANALYTICS",
-  );
-  const appDataset = app.analytics_engine_datasets?.find(
-    (dataset) => dataset?.binding === "ANALYTICS",
-  );
-  if (!processorDataset || !appDataset) fail("tracked configuration is missing Analytics bindings");
-  if (!ingest.vars || typeof ingest.vars !== "object") fail("ingest Worker is missing vars");
-  if (!processor.vars || typeof processor.vars !== "object")
-    fail("processor Worker is missing vars");
-  ingest.vars.TELEMETRY_SERVICE_NAME =
-    PRODUCTION_COMPATIBILITY_ASSIGNMENTS.ingestTelemetryServiceName;
-  processor.vars.TELEMETRY_SERVICE_NAME =
-    PRODUCTION_COMPATIBILITY_ASSIGNMENTS.processorTelemetryServiceName;
-  processorDataset.dataset = PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset;
-  appDataset.dataset = PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset;
-}
-
-function applyStagingStoreOverlay(config) {
-  const plans = [];
-  for (const [workerName, required] of Object.entries(STAGING_REQUIRED_SECRET_ROLES)) {
-    const worker = requiredWorker(config, workerName);
-    const secrets = worker.secrets_store_secrets;
-    const workerSecrets = requiredObject(worker.secrets, `staging ${workerName}.secrets`);
-    if (!Array.isArray(secrets)) fail(`staging ${workerName}.secrets_store_secrets is required`);
-    if (!arraysEqual(workerSecrets.required, required)) {
-      fail(`staging ${workerName}.secrets.required does not match the frozen tracked list`);
-    }
-    if (secrets.some((secret) => secret?.binding === undefined)) {
-      fail(`staging ${workerName}.secrets_store_secrets contains an invalid binding`);
-    }
-    const source = secrets.filter(
-      (secret) => secret?.binding === "OTLP_EXPORT_AUTHORIZATION_STORE",
-    );
-    if (
-      source.length !== 1 ||
-      typeof source[0].store_id !== "string" ||
-      source[0].store_id.trim() === ""
-    ) {
-      fail(`staging ${workerName} must have one OTLP_EXPORT_AUTHORIZATION_STORE source`);
-    }
-    plans.push({ workerName, worker, secrets, storeId: source[0].store_id });
-  }
-  for (const overlay of STAGING_STORE_OVERLAYS) {
-    const plan = plans.find(({ workerName }) => workerName === overlay.worker);
-    if (!plan) fail(`staging overlay worker ${overlay.worker} is not in the required roles`);
-    if (plan.secrets.some((secret) => secret?.binding === overlay.binding)) {
-      fail(`staging ${overlay.worker} already declares ${overlay.binding}`);
-    }
-  }
-  for (const plan of plans) {
-    const overlay = STAGING_STORE_OVERLAYS.find(({ worker }) => worker === plan.workerName);
-    if (overlay) {
-      plan.secrets.push({
-        binding: overlay.binding,
-        store_id: plan.storeId,
-        secret_name: overlay.secretName,
-      });
-    }
-    plan.worker.secrets = { ...plan.worker.secrets, required: [] };
+    fail("tracked compatibility assignments must use the production assignments");
   }
 }
 
@@ -314,7 +249,7 @@ async function loadEnvironmentDefinition(deploymentEnvironment) {
     environment.configurationSource,
     "selected configuration source",
   );
-  if (!["tracked-legacy", "protected-environment"].includes(configurationSource))
+  if (configurationSource !== "protected-environment")
     fail("selected configuration source is unsupported");
   return {
     configurationSource,
@@ -329,15 +264,6 @@ function validateIdentifiers(values) {
   if (!d1DatabaseIdPattern.test(values.D1_DATABASE_ID)) fail("D1_DATABASE_ID must be a UUID");
   if (!kvNamespaceIdPattern.test(values.KV_NAMESPACE_ID))
     fail("KV_NAMESPACE_ID must be a namespace identifier");
-}
-
-function legacyEnvironmentValues() {
-  const values = {
-    D1_DATABASE_ID: valueFromEnvironment("D1_DATABASE_ID"),
-    KV_NAMESPACE_ID: valueFromEnvironment("KV_NAMESPACE_ID"),
-  };
-  validateIdentifiers(values);
-  return values;
 }
 
 function protectedEnvironmentValues() {
@@ -361,7 +287,7 @@ function protectedValue(values, group, key) {
   );
 }
 
-function protectedSecretName(values, workerName, binding, stagingSecretName) {
+function protectedSecretName(values, workerName, binding, trackedSecretName) {
   const secretNames = requiredObject(values.identifiers.secretNames, "protected secretNames");
   const workerSecretNames = requiredObject(
     secretNames[workerName],
@@ -370,24 +296,11 @@ function protectedSecretName(values, workerName, binding, stagingSecretName) {
   const label = `protected secretNames.${workerName}.${binding}`;
   const secretName = requiredString(workerSecretNames[binding], label);
   const expectedSecretName = `PRODUCTION_${requiredString(
-    stagingSecretName,
+    trackedSecretName,
     `tracked secret name for ${workerName}.${binding}`,
   )}`;
   if (secretName !== expectedSecretName) fail(`${label} must equal ${expectedSecretName}`);
   return secretName;
-}
-
-function validateStagingSecretNames(config) {
-  for (const [workerName, worker] of Object.entries(config.env)) {
-    for (const secret of worker.secrets_store_secrets ?? []) {
-      const secretName = requiredString(
-        secret.secret_name,
-        `staging ${workerName}.${secret.binding}`,
-      );
-      if (secretName.startsWith("PRODUCTION_"))
-        fail(`staging ${workerName}.${secret.binding} must not use a production secret name`);
-    }
-  }
 }
 
 function protectedHostValue(values, group, workerName, variableName) {
@@ -397,20 +310,6 @@ function protectedHostValue(values, group, workerName, variableName) {
     worker[variableName],
     `protected hostnames.${group}.${workerName}.${variableName}`,
   );
-}
-
-function prefixResourceNames(value, legacyPrefix, resourcePrefix) {
-  if (Array.isArray(value)) {
-    for (const item of value) prefixResourceNames(item, legacyPrefix, resourcePrefix);
-  } else if (value !== null && typeof value === "object") {
-    for (const [key, nestedValue] of Object.entries(value)) {
-      if (typeof nestedValue === "string" && nestedValue.startsWith(legacyPrefix)) {
-        value[key] = `${resourcePrefix}${nestedValue.slice(legacyPrefix.length)}`;
-      } else {
-        prefixResourceNames(nestedValue, legacyPrefix, resourcePrefix);
-      }
-    }
-  }
 }
 
 function resolveEnvironmentConfig(config, values, repositoryRoot) {
@@ -506,29 +405,33 @@ async function main() {
   if (!isOutside(repositoryRoot, outputPath))
     fail("output must be an ephemeral path outside the repository");
 
-  const deployment = await loadEnvironmentDefinition(options.deployment_environment);
   const config = parseJsonc(inputPath, await readFile(inputPath, "utf8"));
-  assertTrackedCompatibilityAssignments(config);
-  const protectedConfig =
-    deployment.configurationSource === "protected-environment"
-      ? protectedEnvironmentValues()
-      : undefined;
-  resolveEnvironmentConfig(
-    config,
-    protectedConfig?.values ?? legacyEnvironmentValues(),
-    repositoryRoot,
-  );
-  if (protectedConfig !== undefined) {
-    prefixResourceNames(config, TRACKED_RESOURCE_PREFIX, deployment.resourcePrefix);
-    applyProductionCompatibilityAssignments(config);
-    resolveProtectedValues(config, protectedConfig);
+  assertTrackedProductionCompatibilityAssignments(config);
+
+  if (options.preflight) {
+    if ((process.env[PROTECTED_CONFIG_ENVIRONMENT] ?? "").trim() !== "") {
+      fail("preflight resolution refuses DEPLOYMENT_PROTECTED_CONFIG");
+    }
+    assertProductionResourcePrefix(config, PRODUCTION_RESOURCE_PREFIX);
+    const values = {
+      D1_DATABASE_ID: PREFLIGHT_D1_DATABASE_ID,
+      KV_NAMESPACE_ID: PREFLIGHT_KV_NAMESPACE_ID,
+    };
+    validateIdentifiers(values);
+    resolveEnvironmentConfig(config, values, repositoryRoot);
+    applyTelemetryEnvironmentName(config, "production");
+    disableNativeTraces(config);
   } else {
-    prefixResourceNames(config, TRACKED_RESOURCE_PREFIX, deployment.resourcePrefix);
-    applyStagingStoreOverlay(config);
-    validateStagingSecretNames(config);
+    const deployment = await loadEnvironmentDefinition(options.deployment_environment);
+    assertProductionResourcePrefix(config, deployment.resourcePrefix);
+    const protectedConfig = protectedEnvironmentValues();
+    resolveEnvironmentConfig(config, protectedConfig.values, repositoryRoot);
+    resolveProtectedValues(config, protectedConfig);
+    assertNoRetiredStagingPrefix(config, "resolved configuration");
+    applyTelemetryEnvironmentName(config, deployment.telemetryEnvironmentName);
+    disableNativeTraces(config);
   }
-  applyTelemetryEnvironmentName(config, deployment.telemetryEnvironmentName);
-  disableNativeTraces(config);
+
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, {
     encoding: "utf8",

@@ -38,13 +38,11 @@ command rather than deleting or reusing a generated configuration blindly.
 
 ## One-off classic zone-route creation
 
-Classic zone routes are deliberately outside CI. The CI trigger config removes every `routes` entry
-and CI applies only the cron sets within its authority. CI still reads back the cron, classic-route,
-and custom-domain sets for all seven Worker environments and fails on drift. The `smtp_probe`
-Container Worker is built and rolled out with `wrangler deploy`; `versions upload` does not publish
-Container images. Use this procedure for a deliberate, attended route create, change, or removal;
-it is not a request for CI route-write
-authority.
+Classic zone routes are deliberately outside routine CI changes. Release automation reads back the
+cron, classic-route, and custom-domain sets for all nine Worker environments and fails on drift. The
+`smtp_probe` Container Worker is built and rolled out with `wrangler deploy`; `versions upload` does
+not publish Container images. Use this procedure for a deliberate, attended route create, change, or
+removal; it is not a request for CI classic-route write authority.
 
 ### Prerequisites
 
@@ -99,15 +97,18 @@ route_config_dir="$(mktemp -d /tmp/dmarc-route.XXXXXX)"
 route_config="$route_config_dir/wrangler.resolved.json"
 node scripts/ci/resolve-config.mjs \
   --input "$repo_root/wrangler.jsonc" \
-  --output "$route_config"
+  --output "$route_config" \
+  --deployment-environment production
 CLOUDFLARE_ACCOUNT_ID="<account-id>" \
 CLOUDFLARE_API_TOKEN="<token-from-protected-storage>" \
-node scripts/ci/verify-deployed-triggers.mjs --config "$route_config"
+node scripts/ci/verify-deployed-triggers.mjs \
+  --config "$route_config" \
+  --deployment-environment production
 ```
 
-`D1_DATABASE_ID` and `KV_NAMESPACE_ID` must already be present in the protected operator environment
-for `resolve-config.mjs`; the command writes them only to the temporary file. Remove the temporary
-directory after preserving the redacted evidence.
+`DEPLOYMENT_PROTECTED_CONFIG` must already be present in the protected operator environment for
+`resolve-config.mjs`; the command writes resolved identifiers only to the temporary file. Remove the
+temporary directory after preserving the redacted evidence.
 
 The verifier must exit successfully and compare exact sorted sets for every environment: cron
 triggers, classic routes, and custom domains. An authentication failure on the route read-back is a

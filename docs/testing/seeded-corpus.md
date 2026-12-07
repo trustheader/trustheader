@@ -1,15 +1,8 @@
 # Local seeded corpus
 
 `test/fixtures/dx/seed.sql` is a fictional, example-shaped dataset. It serves the local
-loopback Worker and the guarded staging Deploy seed; it must never be applied to production.
-All domains end in `.invalid`, all IP addresses use the documentation range, and the names and
-report addresses are synthetic. The staging seed checks the resolved resource names and
-existing numeric IDs before applying the fixture, and its tenant insert preserves an existing
-tenant name.
-
-The staging seed also creates, through the product API, the state the deployed browser suite
-needs on a freshly built environment: it waits for the corpus scheduled export to produce an
-artifact and then pauses that schedule, and it enables one inbound channel when none is enabled.
+loopback Worker harness only; it must never be applied to production. All domains end in `.invalid`,
+all IP addresses use the documentation range, and the names and report addresses are synthetic.
 Corpus reports carry fictional receipt evidence (size, digest, envelope sender) with no archived
 bytes behind their keys, and assessment history holds two identical consecutive runs.
 

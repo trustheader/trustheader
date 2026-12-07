@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  allowEmptyStagingSchema,
   bindSelectorHistoryScope,
+  inspectSelectorSchema,
+  measuredQuery,
   projectSelectorHeadroom,
   requireSelectorHistoryConsistency,
   selectorCurrentMeasurement,
@@ -32,6 +33,7 @@ describe("selector history advance warning", () => {
       state: "approaching-ceiling",
     });
   });
+
   it("does not fabricate a date from absent growth or a quiet population", () => {
     expect(projectSelectorHeadroom({ ...input, rowsPerSnapshot: 0 })).toMatchObject({
       remainingSnapshots: null,
@@ -44,6 +46,7 @@ describe("selector history advance warning", () => {
       projectedCeilingAt: input.now,
     });
   });
+
   it("rejects invalid measurement and warns before the deployment ceiling", () => {
     expect(() => projectSelectorHeadroom({ ...input, rowsRead: -1 })).toThrow();
     expect(projectSelectorHeadroom({ ...input, rowsRead: 71_999 }).state).toBe("within-headroom");
@@ -54,16 +57,30 @@ describe("selector history advance warning", () => {
 });
 
 describe("selector measurement provenance and scope", () => {
-  it("allows an empty schema for a staging deployment with a processor Worker environment", () => {
-    expect(allowEmptyStagingSchema("processor", "staging")).toBe(true);
-    expect(allowEmptyStagingSchema("processor", "production")).toBe(false);
+  it("inspects schema completeness and rejects partial or malformed schema results", () => {
+    expect(inspectSelectorSchema([{ name: "_cf_KV", type: "table" }])).toMatchObject({
+      applicationTableCount: 0,
+      projectionPresent: false,
+      driftDetectorPresent: false,
+    });
+    expect(() => inspectSelectorSchema([{ name: "domain_dns_snapshot", type: "table" }])).toThrow(
+      "partially initialized",
+    );
+    expect(() => inspectSelectorSchema([{ name: "domain_dns_snapshot", type: "index" }])).toThrow(
+      "malformed",
+    );
+    expect(() => measuredQuery({ success: true, results: [] }, "test")).toThrow(
+      "measured metadata",
+    );
   });
+
   it("refuses headroom claims when the authoritative projection has drift", () => {
     expect(requireSelectorHistoryConsistency([])).toEqual({ missing: 0, unexpected: 0 });
     expect(() => requireSelectorHistoryConsistency([{ drift_kind: "missing", n: 1 }])).toThrow();
     expect(() => requireSelectorHistoryConsistency([{ drift_kind: "unexpected", n: 1 }])).toThrow();
     expect(() => requireSelectorHistoryConsistency([{ drift_kind: "unknown", n: 0 }])).toThrow();
   });
+
   it("keeps an absent projection unmeasured while retaining the fallback marker", () => {
     expect(selectorCurrentMeasurement(null)).toMatchObject({
       rowsRead: null,
@@ -83,13 +100,14 @@ describe("selector measurement provenance and scope", () => {
       projectionPresent: true,
     });
   });
+
   it("binds only the exact tenant-then-domain contract and rejects reordered or extra parameters", () => {
     const sql = "SELECT * FROM history WHERE history.tenant_id = ? AND history.domain = ?";
     expect(bindSelectorHistoryScope(sql, "tenant'a", "scope.invalid")).toBe(
       "SELECT * FROM history WHERE history.tenant_id = 'tenant''a' AND history.domain = 'scope.invalid'",
     );
     for (const invalid of [
-      sql + " AND other = ?",
+      `${sql} AND other = ?`,
       sql.replace("history.tenant_id", "history.domain"),
       sql.replace("history.domain", "history.tenant_id"),
       sql.replace("?", "'fixed'"),

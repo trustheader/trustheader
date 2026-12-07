@@ -104,16 +104,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes libxml2-utils
       - run: just test
       - run: just build
-      - name: Validate staging D1 migrations
+      - name: Validate D1 migrations
         run: just migrate-check
-        env:
-          D1_DATABASE_ID: 00000000-0000-4000-8000-000000000001
-          KV_NAMESPACE_ID: "00000000000000000000000000000001"
-      - name: Preflight all staging Worker bundles
+      - name: Check selector history headroom on ephemeral D1
+        run: node scripts/ci/selector-history-headroom.mjs --output "$RUNNER_TEMP/selector-history-headroom.json"
+      - name: Enforce measured D1 rows-read budgets on ephemeral D1
+        run: |
+          node scripts/ci/measure-d1-rows-read.mjs --output "$RUNNER_TEMP/d1-rows-read.json"
+          node scripts/ci/d1-rows-read-budget.mjs "$RUNNER_TEMP/d1-rows-read.json"
+      - name: Preflight all Worker bundles
         run: just deploy-dry-run
-        env:
-          D1_DATABASE_ID: 00000000-0000-4000-8000-000000000001
-          KV_NAMESPACE_ID: "00000000000000000000000000000001"
       - name: Generate and verify exact-lockfile release evidence
         run: |
           just release-evidence "$RUNNER_TEMP/release-dependency-evidence.json"

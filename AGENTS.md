@@ -169,8 +169,6 @@ so production is left half-advanced with new schema and old code. The release wo
 recovers by retrying without `--strict`, but the out-of-band write is still silently discarded by the
 next deploy.
 
-Staging is not covered by this. Change a staging binding directly whenever it is useful.
-
 ### Licence discipline on bundled data
 
 Several IP-to-ASN and geolocation datasets are not redistributable under AGPL-3.0, or require the
@@ -207,8 +205,8 @@ person: source `codex/service-token.env` (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIE
 print or copy the values), set `E2E_BASE_URL` to the deployed app origin and run
 `npx playwright test --config e2e/playwright.config.mjs e2e/usability-workflows.spec.mjs`.
 `npm run test:e2e:deployed` is the full deployment-safe suite and `npm run test:e2e:seeded` is not
-deployment evidence. Production CI runs the deployment-safe suite after every Worker version is
-deployed and the authenticated smoke passes. A lane that cannot get browser evidence records the exact
+deployment evidence. Production CI runs the authenticated smoke, public readiness verification and
+deployed-asset freshness wait after every released Worker version is deployed. A lane that cannot get browser evidence records the exact
 command, the complete redacted output and the capability check it ran first
 (`rg --files e2e .github/workflows` and `rg -n "playwright|test:e2e|E2E_BASE_URL|CF_ACCESS_CLIENT"
 package.json e2e .github/workflows`), then re-runs both at close-out. A missing credential is reported
