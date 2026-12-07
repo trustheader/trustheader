@@ -33,10 +33,7 @@ interface StatementCost {
 
 beforeAll(async () => {
   await applyD1Migrations(requiredDatabase(), env.TEST_MIGRATIONS);
-  await requiredDatabase()
-    .prepare("INSERT OR IGNORE INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
-    .bind(tenantId, "Domain purge cost", createdAt)
-    .run();
+  await ensureTenant(requiredDatabase(), tenantId, "Domain purge cost");
 });
 
 describe("domain removal cost with long snapshot history", () => {
@@ -52,6 +49,146 @@ describe("domain removal cost with long snapshot history", () => {
     expect(long.maxPurgeStatementRowsRead).toBeLessThanOrEqual(10 * rowsOwnedPerSnapshot);
     // The whole removal, including the final atomic delete, stays far below D1's limits.
     expect(long.maxStatementRowsRead).toBeLessThanOrEqual(25_000);
+  });
+
+  it("does not scan other domains' DKIM key observations when deleting a monitored domain", async () => {
+    const database = requiredDatabase();
+    const cascadeTenant = "domain-purge-observation-cost";
+    await ensureTenant(database, cascadeTenant, "Domain purge observation cost");
+
+    const measureDomainDelete = async (label: string, neighbourSnapshots: number) => {
+      const target = `${label}-target.example.invalid`;
+      const neighbour = `${label}-neighbour.example.invalid`;
+      await seedDomain(database, target, 1, cascadeTenant);
+      await seedDomain(database, neighbour, neighbourSnapshots, cascadeTenant);
+      const measured = measuringDatabase(database);
+
+      const removed = await createD1DomainCleanupStore(measured.database).removeAndEnqueue(
+        cascadeTenant,
+        target,
+        {
+          recordName: `${target}._report._dmarc.reports.example.invalid`,
+          recordValue: "v=DMARC1;",
+          policyDomain: target,
+          reportingDomain: "reports.example.invalid",
+          now: createdAt,
+        },
+      );
+
+      expect(removed).toBe(true);
+      await expect(
+        countRows(database, "dkim_key_observation", target, cascadeTenant),
+      ).resolves.toBe(0);
+      await expect(
+        countRows(database, "dkim_key_observation", neighbour, cascadeTenant),
+      ).resolves.toBe(neighbourSnapshots * observations);
+
+      const domainDelete = measured.costs.find((cost) =>
+        /^\s*DELETE\s+FROM\s+monitored_domain\b/i.test(cost.sql),
+      );
+      expect(domainDelete).toBeDefined();
+      expect(domainDelete?.rowsRead ?? 0).toBeGreaterThan(0);
+      return domainDelete?.rowsRead ?? -1;
+    };
+
+    const smallNeighbour = await measureDomainDelete("small", 12);
+    const largeNeighbour = await measureDomainDelete("large", 36);
+
+    // Deleting a domain after its own snapshots are purged must not scale with other domains'
+    // DKIM key observations (12 vs 12 + 36 neighbour snapshots = 360 vs 1,440 observation rows).
+    expect(smallNeighbour).toBeLessThanOrEqual(100);
+    expect(largeNeighbour).toBeLessThanOrEqual(100);
+    expect(largeNeighbour).toBeLessThanOrEqual(Math.max(smallNeighbour * 1.5, 25));
+  });
+
+  it("does not scan other domains' snapshot records in selector-history update triggers", async () => {
+    const database = requiredDatabase();
+    const updateTenant = "domain-purge-update-cost";
+    await ensureTenant(database, updateTenant, "Domain purge update cost");
+    const target = "update-target.example.invalid";
+    await seedDomain(database, target, 2, updateTenant);
+
+    const measureUpdates = async (
+      nextSelector: string,
+      previousSelector: string,
+      nextObservedAt: string,
+    ) => {
+      const measured = measuringDatabase(database);
+      const recordResult = await measured.database
+        .prepare(
+          `UPDATE domain_dns_snapshot_record
+           SET selector_key = ?3, lookup_name = ?3 || '._domainkey'
+           WHERE tenant_id = ?1 AND snapshot_id = ?2 AND record_kind = 'dkim'
+             AND record_type = 'TXT' AND selector_key = ?4 AND answer_index = 0`,
+        )
+        .bind(updateTenant, `${target}-0000`, nextSelector, previousSelector)
+        .run();
+      const snapshotResult = await measured.database
+        .prepare(
+          `UPDATE domain_dns_snapshot
+           SET observed_at = ?3
+           WHERE tenant_id = ?1 AND id = ?2`,
+        )
+        .bind(updateTenant, `${target}-0001`, nextObservedAt)
+        .run();
+      // D1 counts trigger DML inside meta.changes, so assert >= 1 and confirm the updated rows.
+      expect(recordResult.meta.changes).toBeGreaterThanOrEqual(1);
+      expect(snapshotResult.meta.changes).toBeGreaterThanOrEqual(1);
+      await expect(
+        database
+          .prepare(
+            `SELECT selector_key FROM domain_dns_snapshot_record
+             WHERE tenant_id = ?1 AND snapshot_id = ?2 AND record_kind = 'dkim'
+               AND record_type = 'TXT' AND selector_key = ?3 AND answer_index = 0`,
+          )
+          .bind(updateTenant, `${target}-0000`, nextSelector)
+          .first(),
+      ).resolves.toEqual({ selector_key: nextSelector });
+      await expect(
+        database
+          .prepare(
+            `SELECT observed_at FROM domain_dns_snapshot
+             WHERE tenant_id = ?1 AND id = ?2`,
+          )
+          .bind(updateTenant, `${target}-0001`)
+          .first(),
+      ).resolves.toEqual({ observed_at: nextObservedAt });
+      await expect(
+        database
+          .prepare("SELECT COUNT(*) AS count FROM dkim_selector_snapshot_history_drift")
+          .first(),
+      ).resolves.toEqual({ count: 0 });
+      const recordUpdateRowsRead = measured.costs[0]?.rowsRead ?? -1;
+      const snapshotUpdateRowsRead = measured.costs[1]?.rowsRead ?? -1;
+      expect(recordUpdateRowsRead).toBeGreaterThan(0);
+      expect(snapshotUpdateRowsRead).toBeGreaterThan(0);
+      return { recordUpdateRowsRead, snapshotUpdateRowsRead };
+    };
+
+    await seedDomain(database, "update-neighbour-small.example.invalid", 12, updateTenant);
+    const smallNeighbour = await measureUpdates(
+      "rotated-1",
+      "common-0",
+      "2026-12-10T00:00:00.000Z",
+    );
+
+    await seedDomain(database, "update-neighbour-large.example.invalid", 48, updateTenant);
+    const largeNeighbour = await measureUpdates(
+      "rotated-2",
+      "rotated-1",
+      "2026-12-11T00:00:00.000Z",
+    );
+
+    // Target owns 2 snapshots; neighbour history grows from 12 to 60 snapshots (~500 -> ~2,500
+    // DKIM TXT records). Both update triggers must read only target's snapshots and records.
+    expect(largeNeighbour.recordUpdateRowsRead).toBeLessThanOrEqual(
+      smallNeighbour.recordUpdateRowsRead * 1.5,
+    );
+    expect(largeNeighbour.recordUpdateRowsRead).toBeLessThanOrEqual(600);
+    expect(largeNeighbour.snapshotUpdateRowsRead).toBeLessThanOrEqual(
+      smallNeighbour.snapshotUpdateRowsRead * 1.5,
+    );
+    expect(largeNeighbour.snapshotUpdateRowsRead).toBeLessThanOrEqual(1200);
   });
 });
 
@@ -102,14 +239,26 @@ async function removeAndMeasure(label: string, snapshotCount: number) {
   };
 }
 
-async function seedDomain(database: D1Database, domain: string, snapshotCount: number) {
+async function ensureTenant(database: D1Database, scopedTenantId: string, name: string) {
+  await database
+    .prepare("INSERT OR IGNORE INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+    .bind(scopedTenantId, name, createdAt)
+    .run();
+}
+
+async function seedDomain(
+  database: D1Database,
+  domain: string,
+  snapshotCount: number,
+  scopedTenantId = tenantId,
+) {
   await database
     .prepare(
       `INSERT INTO monitored_domain
         (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
        VALUES (?, ?, ?, 'central', ?, 1)`,
     )
-    .bind(tenantId, domain, createdAt, `${tenantId}-${domain}`)
+    .bind(scopedTenantId, domain, createdAt, `${scopedTenantId}-${domain}`)
     .run();
   await database.batch([
     database
@@ -120,7 +269,7 @@ async function seedDomain(database: D1Database, domain: string, snapshotCount: n
                 strftime('%Y-%m-%dT%H:%M:%fZ', '2026-01-01', '+' || n || ' hours'), 'scheduled'
          FROM ordinal`,
       )
-      .bind(tenantId, domain, snapshotCount),
+      .bind(scopedTenantId, domain, snapshotCount),
     // Common selectors, a selector unique to each snapshot and one seen every third snapshot.
     database
       .prepare(
@@ -146,7 +295,7 @@ async function seedDomain(database: D1Database, domain: string, snapshotCount: n
          ORDER BY snapshot.observed_at, snapshot.id`,
       )
       .bind(
-        tenantId,
+        scopedTenantId,
         domain,
         Math.max(commonSelectors, otherRecords, observations),
         commonSelectors,
@@ -163,7 +312,7 @@ async function seedDomain(database: D1Database, domain: string, snapshotCount: n
          CROSS JOIN ordinal
          WHERE snapshot.tenant_id = ?1 AND snapshot.domain = ?2`,
       )
-      .bind(tenantId, domain, otherRecords),
+      .bind(scopedTenantId, domain, otherRecords),
     database
       .prepare(
         `WITH RECURSIVE ordinal(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM ordinal WHERE n < ?3 - 1)
@@ -177,7 +326,7 @@ async function seedDomain(database: D1Database, domain: string, snapshotCount: n
          CROSS JOIN ordinal
          WHERE snapshot.tenant_id = ?1 AND snapshot.domain = ?2`,
       )
-      .bind(tenantId, domain, observations),
+      .bind(scopedTenantId, domain, observations),
   ]);
 }
 
@@ -226,10 +375,15 @@ function measuringDatabase(database: D1Database) {
   return { database: wrappedDatabase, costs };
 }
 
-async function countRows(database: D1Database, table: string, domain: string): Promise<number> {
+async function countRows(
+  database: D1Database,
+  table: string,
+  domain: string,
+  scopedTenantId = tenantId,
+): Promise<number> {
   const row = await database
     .prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE tenant_id = ? AND domain = ?`)
-    .bind(tenantId, domain)
+    .bind(scopedTenantId, domain)
     .first<{ count: number }>();
   return row?.count ?? -1;
 }

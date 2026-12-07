@@ -114,6 +114,103 @@ describe("bounded selector history deletes", () => {
       ).toBeGreaterThan(0);
     });
   });
+
+  it("keeps the drift view empty across record and observed_at updates with neighbour history", () => {
+    withDatabase((database) => {
+      seed(database, "scope.invalid", 30);
+      seed(database, "other.invalid", 30);
+
+      // Rename a selector inside the newest twelve so the older 13th snapshot is re-admitted.
+      database
+        .prepare(
+          `UPDATE domain_dns_snapshot_record
+           SET selector_key = 'rotated', lookup_name = 'rotated._domainkey'
+           WHERE tenant_id = 'tenant-a' AND snapshot_id = 'scope.invalid-0029'
+             AND record_kind = 'dkim' AND record_type = 'TXT' AND selector_key = 'common-0'`,
+        )
+        .run();
+      assertHealthy(database);
+      expect(selectorSnapshots(database, "common-0")).toContain(snapshotId(17));
+      expect(selectorSnapshots(database, "rotated")).toEqual(["scope.invalid-0029"]);
+
+      // Demote a DKIM TXT record to CNAME and promote it back to TXT.
+      database
+        .prepare(
+          `UPDATE domain_dns_snapshot_record
+           SET record_type = 'CNAME'
+           WHERE tenant_id = 'tenant-a' AND snapshot_id = 'scope.invalid-0028'
+             AND record_kind = 'dkim' AND record_type = 'TXT' AND selector_key = 'common-0'`,
+        )
+        .run();
+      assertHealthy(database);
+      expect(selectorSnapshots(database, "common-0")).toContain(snapshotId(16));
+
+      database
+        .prepare(
+          `UPDATE domain_dns_snapshot_record
+           SET record_type = 'TXT'
+           WHERE tenant_id = 'tenant-a' AND snapshot_id = 'scope.invalid-0028'
+             AND record_kind = 'dkim' AND record_type = 'CNAME' AND selector_key = 'common-0'`,
+        )
+        .run();
+      assertHealthy(database);
+
+      // Promote an old snapshot past the newest twelve, then move a newer snapshot behind it.
+      database
+        .prepare(
+          `UPDATE domain_dns_snapshot
+           SET observed_at = '2026-09-01T00:00:00.000Z'
+           WHERE tenant_id = 'tenant-a' AND id = 'scope.invalid-0001'`,
+        )
+        .run();
+      assertHealthy(database);
+      expect(selectorSnapshots(database, "common-0")[0]).toBe("scope.invalid-0001");
+
+      database
+        .prepare(
+          `UPDATE domain_dns_snapshot
+           SET observed_at = '2026-07-01T00:00:00.000Z'
+           WHERE tenant_id = 'tenant-a' AND id = 'scope.invalid-0027'`,
+        )
+        .run();
+      assertHealthy(database);
+    });
+  });
+
+  it("cascades monitored_domain deletes cleanly into dkim_key_observation without dropping immutability", () => {
+    withDatabase((database) => {
+      seed(database, "scope.invalid", 15);
+      seed(database, "other.invalid", 15);
+
+      expect(() =>
+        database
+          .prepare(
+            "UPDATE dkim_key_observation SET key_fingerprint = 'changed' WHERE tenant_id = 'tenant-a' AND domain = 'scope.invalid'",
+          )
+          .run(),
+      ).toThrow(/immutable/u);
+
+      database.exec(
+        "DELETE FROM monitored_domain WHERE tenant_id = 'tenant-a' AND domain = 'scope.invalid'",
+      );
+      assertHealthy(database);
+
+      expect(
+        database
+          .prepare(
+            "SELECT count(*) AS count FROM dkim_key_observation WHERE tenant_id = 'tenant-a' AND domain = 'scope.invalid'",
+          )
+          .get().count,
+      ).toBe(0);
+      expect(
+        database
+          .prepare(
+            "SELECT count(*) AS count FROM dkim_key_observation WHERE tenant_id = 'tenant-a' AND domain = 'other.invalid'",
+          )
+          .get().count,
+      ).toBe(15);
+    });
+  });
 });
 
 function withDatabase(check) {
