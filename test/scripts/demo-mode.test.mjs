@@ -61,8 +61,15 @@ describe("demo dataset", () => {
         ["tenant_id", "tenant_id", "CASCADE"],
         ["channel_id", "channel_id", "CASCADE"],
       ]);
+      const insertHint = database.prepare(`INSERT INTO inbound_original_receipt
+        (tenant_id, receipt_id, received_at_ms, observation_hmac) VALUES (?, ?, ?, ?)`);
+      insertHint.run("demo", "synthetic-receipt", 0, "a".repeat(64));
+      insertHint.run("operator", "synthetic-receipt", 0, "b".repeat(64));
       database.exec(teardown);
       expect(Object.values(allDemoCounts(database)).every((count) => count === 0)).toBe(true);
+      expect(database.prepare("SELECT tenant_id FROM inbound_original_receipt").all()).toEqual([
+        { tenant_id: "operator" },
+      ]);
       expect(
         database.prepare("SELECT COUNT(*) AS count FROM tenant WHERE tenant_id != 'demo'").get(),
       ).toEqual(preexistingTenants);

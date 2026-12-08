@@ -8,6 +8,7 @@ import {
   observeInboundExtractionBodyBytes,
   observeInboundExtractionLine,
 } from "./extraction-diagnostic";
+import { MAX_INBOUND_MESSAGE_ID_LENGTH } from "./original-message";
 import { parseHeaderFromIdentity } from "./sender-evidence";
 import {
   type BoundedInboundHeaders,
@@ -50,6 +51,7 @@ const extractedSenderIdentities = new WeakMap<
   ExtractedInboundCopy,
   { readonly outer: InboundSenderIdentity | null; readonly embedded: InboundSenderIdentity | null }
 >();
+const extractedMessageIds = new WeakMap<ExtractedInboundCopy, string>();
 const captureStructureOutcomes = new WeakMap<
   ExtractedInboundCopy,
   InboundCaptureStructureOutcome
@@ -77,6 +79,13 @@ export function takeExtractedInboundSender(
   const identities = extractedSenderIdentities.get(extracted);
   extractedSenderIdentities.delete(extracted);
   return identities?.embedded ?? identities?.outer ?? null;
+}
+
+/** One-shot ingest-only handoff for HMAC derivation, never for capture or Queue. */
+export function takeExtractedInboundMessageId(extracted: ExtractedInboundCopy): string | null {
+  const messageId = extractedMessageIds.get(extracted) ?? null;
+  extractedMessageIds.delete(extracted);
+  return messageId;
 }
 
 /** One-shot capture-only handoff; it is never part of the Queue message. */
@@ -108,6 +117,8 @@ interface MutableHeaders {
   arcAuthenticationResults: string[];
   arcSeals: string[];
   listIds: string[];
+  /** Undefined before the first field; null once ambiguous or oversized. */
+  messageId: string | null | undefined;
 }
 
 function emptyHeaders(): MutableHeaders {
@@ -120,6 +131,7 @@ function emptyHeaders(): MutableHeaders {
     arcAuthenticationResults: [],
     arcSeals: [],
     listIds: [],
+    messageId: undefined,
   };
 }
 
@@ -137,6 +149,7 @@ function domains(values: readonly string[]): string[] {
 function freezeHeaders(headers: MutableHeaders): {
   readonly bounded: BoundedInboundHeaders;
   readonly sender: ReturnType<typeof parseHeaderFromIdentity>;
+  readonly messageId: string | null;
 } {
   const sender = headers.from.length === 1 ? parseHeaderFromIdentity(headers.from[0]) : null;
   return {
@@ -150,6 +163,7 @@ function freezeHeaders(headers: MutableHeaders): {
       listIdDomains: listIdDomains(headers.listIds),
     },
     sender,
+    messageId: headers.messageId ?? null,
   };
 }
 
@@ -190,6 +204,21 @@ function headerValues(headers: MutableHeaders, name: string): string[] | null {
 }
 
 function append(headers: MutableHeaders, name: string, value: string, continuation = false): void {
+  if (name === "message-id") {
+    const previous = headers.messageId;
+    if (previous === null) return;
+    if (
+      (!continuation && previous !== undefined) ||
+      value.length + (previous?.length ?? 0) > MAX_INBOUND_MESSAGE_ID_LENGTH
+    ) {
+      headers.messageId = null;
+    } else {
+      // Continuation lines already start with whitespace. Do not trim non-ASCII
+      // characters or remove whitespace inside the identifier to make it eligible.
+      headers.messageId = continuation ? `${previous ?? ""}${value}` : value;
+    }
+    return;
+  }
   const target = headerValues(headers, name);
   if (target === null) return;
   const normalized = value.trim();
@@ -327,6 +356,9 @@ export async function extractInboundHeaders(
       outer: outerHeaders.sender,
       embedded: embeddedHeaders?.sender ?? null,
     });
+    // Do not substitute the wrapper ID when an embedded original has no usable ID.
+    const messageId = (embeddedHeaders ?? outerHeaders).messageId;
+    if (messageId !== null) extractedMessageIds.set(extracted, messageId);
     if (discardedBytes > 0) discardedByteCounts.set(extracted, discardedBytes);
     if (options.captureStructure) {
       captureStructureOutcomes.set(
@@ -452,7 +484,7 @@ export async function extractInboundHeaders(
     if (state === "outer" && lastName === "content-type") {
       updateOuterContentType(rawLine.slice(separator + 1), false);
     }
-    append(current, lastName, rawLine.slice(separator + 1).trim());
+    append(current, lastName, rawLine.slice(separator + 1));
     return null;
   };
 

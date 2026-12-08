@@ -156,6 +156,11 @@ discard of outbound copies does not reduce provider-side copying or SMTP transit
    then enable the rule.
 5. Send a controlled inbound message. Keep the state unverified until the product observes receipt.
 
+A mail-flow rule that sends an extra copy to an external address makes a Global journal rule
+produce a separate journal report for each copy. The service counts those reports once when their
+original ID and retained observations match within the
+[deduplication window](../operators/inbound-analysis.md#equivalent-copies-and-historical-counts).
+
 Journal reports for originals whose sender publishes `p=reject` are rejected by the receiving
 service on DMARC before they reach this application, and each one bounces to the journal
 undeliverable address. This route observes only non-enforcing senders. See

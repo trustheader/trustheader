@@ -4,6 +4,7 @@ import {
   parseAuthenticationEvidence,
   plainAuthenticationResultsDialect,
 } from "./authentication-results";
+import { INBOUND_ORIGINAL_WINDOW_MS } from "./original-message";
 import { isInboundSenderHmac } from "./sender-evidence";
 import type { InboundCopyMessage, ParsedInboundVerdict } from "./types";
 import type { InboundQualityAssessment } from "../../features/inbound/verdict-quality";
@@ -49,6 +50,24 @@ export async function writeInboundEvidence(
   });
   const persistedVerdicts = JSON.stringify(verdicts);
   await database.batch([
+    // Claim within the same write transaction as evidence and correspondent
+    // accounting. Pending and duplicate receipts cannot shadow another copy.
+    database
+      .prepare(`UPDATE inbound_original_receipt AS incoming SET disposition = 'duplicate'
+      WHERE incoming.tenant_id = ? AND incoming.receipt_id = ? AND incoming.disposition = 'pending'
+        AND EXISTS (
+          SELECT 1 FROM inbound_original_receipt AS canonical
+          WHERE canonical.tenant_id = incoming.tenant_id
+            AND canonical.observation_hmac = incoming.observation_hmac
+            AND canonical.disposition = 'canonical'
+            AND canonical.received_at_ms BETWEEN incoming.received_at_ms - ? AND incoming.received_at_ms + ?
+        )`)
+      .bind(
+        message.tenantId,
+        message.receiptId,
+        INBOUND_ORIGINAL_WINDOW_MS,
+        INBOUND_ORIGINAL_WINDOW_MS,
+      ),
     database
       .prepare(`INSERT INTO correspondent (
         tenant_id, sender_domain, first_seen_at, last_seen_at, observed_count,
@@ -57,7 +76,7 @@ export async function writeInboundEvidence(
         WHERE NOT EXISTS (
           SELECT 1 FROM inbound_evidence
            WHERE tenant_id = ? AND evidence_id = ?
-        )
+        ) AND ${unsettledOriginalReceipt}
       ON CONFLICT (tenant_id, sender_domain) DO UPDATE SET
         last_seen_at = excluded.last_seen_at,
         observed_count = correspondent.observed_count + 1,
@@ -72,17 +91,20 @@ export async function writeInboundEvidence(
         headerFromHmac,
         message.tenantId,
         message.receiptId,
+        message.tenantId,
+        message.receiptId,
       ),
     database
       .prepare(`INSERT INTO inbound_evidence (
         tenant_id, evidence_id, correspondent_sender_domain, received_at,
         classification, dimensions_json, verdicts_json, verdict_provenance
         , envelope_sender_hmac, header_from_hmac, display_name_mismatch, receiving_channel_id, first_contact
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         CASE WHEN ? IS NULL THEN 0 ELSE NOT EXISTS (
           SELECT 1 FROM inbound_evidence
            WHERE tenant_id = ? AND header_from_hmac = ?
-        ) END)
+        ) END
+      WHERE ${unsettledOriginalReceipt}
       ON CONFLICT (tenant_id, evidence_id) DO NOTHING`)
       .bind(
         message.tenantId,
@@ -100,8 +122,33 @@ export async function writeInboundEvidence(
         headerFromHmac,
         message.tenantId,
         headerFromHmac,
+        message.tenantId,
+        message.receiptId,
       ),
+    // Keep canonical and duplicate dispositions until the Queue replay horizon,
+    // independently of how soon the evidence itself is expired.
+    database
+      .prepare(`UPDATE inbound_original_receipt SET disposition = 'canonical'
+      WHERE tenant_id = ? AND receipt_id = ? AND disposition = 'pending'`)
+      .bind(message.tenantId, message.receiptId),
   ]);
+}
+
+const unsettledOriginalReceipt = `NOT EXISTS (
+  SELECT 1 FROM inbound_original_receipt
+  WHERE tenant_id = ? AND receipt_id = ? AND disposition != 'pending'
+)`;
+
+/** Resume downstream analysis only for a receipt that still has its own evidence row. */
+export async function hasInboundEvidence(
+  database: Pick<InboundEvidenceDatabase, "prepare">,
+  message: Pick<InboundCopyMessage, "tenantId" | "receiptId">,
+): Promise<boolean> {
+  const retained = await database
+    .prepare("SELECT 1 AS present FROM inbound_evidence WHERE tenant_id = ? AND evidence_id = ?")
+    .bind(message.tenantId, message.receiptId)
+    .first<{ present: number }>();
+  return retained?.present === 1;
 }
 
 export async function writeInboundEvidenceQuality(

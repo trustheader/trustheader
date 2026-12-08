@@ -44,6 +44,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "inbound_evidence",
   "inbound_extraction_discard_bucket",
   "inbound_extraction_rejection_bucket",
+  "inbound_original_receipt",
   "inbound_receiving_route_v2",
   "inbound_signal",
   "ingest_address",
@@ -142,7 +143,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(94);
+      ).toBe(95);
     } finally {
       closeAndProveTeardown(database);
     }

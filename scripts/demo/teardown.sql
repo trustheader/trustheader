@@ -49,6 +49,7 @@ DELETE FROM inbound_capture WHERE tenant_id = 'demo';
 DELETE FROM inbound_capture_window WHERE tenant_id = 'demo';
 DELETE FROM correspondent_posture WHERE tenant_id = 'demo';
 DELETE FROM inbound_evidence WHERE tenant_id = 'demo';
+DELETE FROM inbound_original_receipt WHERE tenant_id = 'demo';
 DELETE FROM correspondent WHERE tenant_id = 'demo';
 DELETE FROM correspondent_assessment_budget WHERE tenant_id = 'demo';
 DELETE FROM inbound_assessability WHERE tenant_id = 'demo';

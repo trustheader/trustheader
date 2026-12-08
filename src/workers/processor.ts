@@ -84,8 +84,8 @@ import {
   parseInboundAuthenticationEvidence,
   persistInboundCopyMessage,
 } from "../ingest/inbound/queue";
+import { hasInboundEvidence, writeInboundEvidenceQuality } from "../ingest/inbound/repository";
 import type { InboundCopyMessage } from "../ingest/inbound/types";
-import { writeInboundEvidenceQuality } from "../ingest/inbound/repository";
 import { createD1ChatSecurityEventStore } from "../integrations/chat";
 import {
   auditRetentionDays,
@@ -1920,14 +1920,17 @@ async function persistInboundMessageAnalysis(
   message: InboundCopyMessage,
   rdap: Pick<RdapClient, "lookup">,
 ): Promise<void> {
-  const parsedAuthentication = parseInboundAuthenticationEvidence(message);
   await persistInboundCopyMessage(
     database,
     message,
     createD1InboundChannelStore(database),
     createD1InboundCaptureStore(database),
   );
+  // Receipt verification and optional capture describe delivery. Quality and
+  // signals describe retained evidence and must not count a suppressed copy.
+  if (!(await hasInboundEvidence(database, message))) return;
 
+  const parsedAuthentication = parseInboundAuthenticationEvidence(message);
   const trustedMxObservation = await resolveTrustedInboundMxObservation(
     message.tenantId,
     message.receivingChannelId,

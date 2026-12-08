@@ -146,6 +146,19 @@ and 3 at depth 6. Of the wrapped copies, 10 had no ARC chain and 4 had depth 2. 
 two mechanism shapes among stored copies; they do not measure losses, and contain no domains,
 addresses, subjects, message identifiers, receipt identifiers, header values, or tenant identifiers.
 
+### Equivalent copies and historical counts
+
+Starting with the first release whose [release notes](../../CHANGELOG.md) include “collapse
+equivalent inbound copies”, the service counts equivalent copies of an original once when they
+arrive within 30 minutes. Counts recorded by earlier releases are inflated by one per extra copy.
+Historical rows and their counts are not corrected: they do not contain the original Message-ID.
+
+The comparison uses the original Message-ID, not the journal report's ID, together with the
+receiving channel, sender identities and retained observations. Different observations remain
+separate, as do copies with no usable ID. This is not sender authentication or a comparison of
+message bodies. The original ID is never stored in clear; only a short-lived tenant-keyed
+correlation value is kept outside the evidence record.
+
 ### Controlled provider-side measurement
 
 Cloudflare Email Routing provides a separate, per-event routing feed in the

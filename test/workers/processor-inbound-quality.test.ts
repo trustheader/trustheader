@@ -8,6 +8,7 @@ import {
 import { createD1InboundChannelStore } from "../../src/features/inbound/channel";
 import { assessInboundEvidence } from "../../src/features/inbound/verdict-quality";
 import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
+import { rememberInboundOriginal } from "../../src/ingest/inbound/original-message";
 import type { InboundCopyMessage } from "../../src/ingest/inbound/types";
 import { buildPublicSuffixIndex } from "../../src/assessment/checks/dmarc/public-suffix";
 import type { VersionedR2Bucket } from "../../src/reference-data/versioned-r2";
@@ -296,6 +297,82 @@ describe("processor cold PSL registration wiring", () => {
       db.close();
     }
   });
+});
+
+it("suppresses equivalent signals on both queues and resumes a canonical delivery after failure", async () => {
+  const { db, env } = registrationFixture();
+  const base = copy(A, "first-original", ["synthetic.mail.protection.outlook.com; dmarc=pass"]);
+  const original: InboundCopyMessage = {
+    ...base,
+    correspondent: {
+      senderDomain: "child.source.invalid",
+      envelopeSenderHmac: "a".repeat(64),
+      headerFromHmac: "b".repeat(64),
+    },
+    headers: { ...base.headers, senderDomain: "child.source.invalid" },
+  };
+  const equivalent = { ...original, receiptId: "equivalent-original" };
+  const distinct = { ...original, receiptId: "distinct-original" };
+  const secret = async () => "synthetic-test-key";
+  const handler = createProcessorHandler();
+  async function deliver(body: InboundCopyMessage, queue = "ingest", shouldRetry = false) {
+    const ack = vi.fn();
+    const retry = vi.fn();
+    await handler.queue(
+      {
+        queue,
+        messages: [{ id: body.receiptId, timestamp: new Date(T), body, attempts: 1, ack, retry }],
+        ackAll: vi.fn(),
+        retryAll: vi.fn(),
+      } as never,
+      env,
+    );
+    if (shouldRetry) {
+      expect(ack).not.toHaveBeenCalled();
+      expect(retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 30 });
+    } else {
+      expect(ack).toHaveBeenCalledOnce();
+      expect(retry).not.toHaveBeenCalled();
+    }
+  }
+  try {
+    await rememberInboundOriginal(env.DB, original, "<same@source.invalid>", secret);
+    await rememberInboundOriginal(env.DB, equivalent, "<same@source.invalid>", secret);
+    await rememberInboundOriginal(env.DB, distinct, "<different@source.invalid>", secret);
+    db.exec(`CREATE TRIGGER reject_synthetic_signal BEFORE INSERT ON inbound_signal
+      BEGIN SELECT RAISE(ABORT, 'synthetic signal write failure'); END;`);
+    await deliver(original, "ingest", true);
+    expect(db.prepare("SELECT evidence_id FROM inbound_evidence").all()).toEqual([
+      { evidence_id: "first-original" },
+    ]);
+    expect(db.prepare("SELECT signal_id FROM inbound_signal").all()).toEqual([]);
+    db.exec("DROP TRIGGER reject_synthetic_signal");
+    await deliver(equivalent);
+    await deliver(equivalent, "ingest-dlq");
+    expect(db.prepare("SELECT signal_id FROM inbound_signal").all()).toEqual([]);
+    await deliver(original, "ingest-dlq");
+    await deliver(distinct);
+    expect(
+      db
+        .prepare(`SELECT evidence_id, quality_status FROM inbound_evidence
+      WHERE tenant_id = 'tenant-a' ORDER BY evidence_id`)
+        .all(),
+    ).toEqual([
+      { evidence_id: "distinct-original", quality_status: "assessable" },
+      { evidence_id: "first-original", quality_status: "assessable" },
+    ]);
+    expect(
+      db
+        .prepare(`SELECT signal_id FROM inbound_signal
+      WHERE tenant_id = 'tenant-a' AND kind = 'newly-registered' ORDER BY signal_id`)
+        .all(),
+    ).toEqual([
+      { signal_id: "distinct-original:newly-registered:child.source.invalid" },
+      { signal_id: "first-original:newly-registered:child.source.invalid" },
+    ]);
+  } finally {
+    db.close();
+  }
 });
 
 describe("processor per-channel Queue quality", () => {

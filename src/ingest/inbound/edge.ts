@@ -25,15 +25,18 @@ import {
 } from "./extraction-diagnostic";
 import {
   extractInboundHeaders,
+  takeExtractedInboundMessageId,
   takeExtractedInboundSender,
   takeInboundCaptureStructureOutcome,
   takeInboundDiscardedBytes,
 } from "./headers";
+import { rememberInboundOriginal } from "./original-message";
 import { classifyDisplayNameMismatch, inboundSenderHmac } from "./sender-evidence";
 import {
   INBOUND_COPY_KIND,
   INBOUND_NOT_ASSESSABLE_KIND,
   type InboundAuthenticationEvidencePolicy,
+  type InboundCopyMessage,
   type InboundQueueMessage,
 } from "./types";
 
@@ -245,7 +248,7 @@ export async function handleInboundCopyAtEdge(input: {
       ? undefined
       : await pairedSenderHmacs(envelopeSender, headerSender.address, input.env);
 
-  await input.env.INGEST_QUEUE.send({
+  const queuedMessage: InboundCopyMessage = {
     kind: INBOUND_COPY_KIND,
     receiptId,
     tenantId: resolution.tenantId,
@@ -261,7 +264,15 @@ export async function handleInboundCopyAtEdge(input: {
     authenticationEvidencePolicy: authenticationEvidencePolicyFor(classified.classification),
     ...(capture === undefined ? {} : { capture }),
     verdictProvenance: classified.verdictProvenance,
-  });
+  };
+  // The hint must be visible before the existing receipt can reach the consumer.
+  await rememberInboundOriginal(
+    database,
+    queuedMessage,
+    takeExtractedInboundMessageId(extracted),
+    () => inboundSenderHmacSecret(input.env),
+  );
+  await input.env.INGEST_QUEUE.send(queuedMessage);
   return true;
 }
 

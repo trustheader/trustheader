@@ -1,3 +1,5 @@
+import { expireInboundOriginalReceipts } from "../ingest/inbound/original-message";
+
 export const DEFAULT_INBOUND_EVIDENCE_RETENTION_DAYS = 30;
 export const MAX_INBOUND_EVIDENCE_RETENTION_TARGETS_PER_RUN = 128;
 
@@ -11,6 +13,7 @@ export interface InboundEvidenceRetentionMutation {
 }
 
 export interface InboundEvidenceRetentionDatabase {
+  expireOriginalReceipts?(now: Date): Promise<void>;
   all<T>(command: InboundEvidenceRetentionSqlCommand): Promise<readonly T[]>;
   batch(
     commands: readonly InboundEvidenceRetentionSqlCommand[],
@@ -50,6 +53,7 @@ export function createD1InboundEvidenceRetentionDatabase(
   database: D1Database,
 ): InboundEvidenceRetentionDatabase {
   return {
+    expireOriginalReceipts: (now) => expireInboundOriginalReceipts(database, now),
     async all<T>(command: InboundEvidenceRetentionSqlCommand): Promise<readonly T[]> {
       const result = await database
         .prepare(command.sql)
@@ -128,6 +132,7 @@ export async function runInboundEvidenceRetention(input: {
     database: input.database,
     cutoffAt,
   });
+  await input.database.expireOriginalReceipts?.(input.now);
 
   return {
     retentionDays,
