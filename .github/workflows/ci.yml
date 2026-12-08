@@ -100,8 +100,8 @@ jobs:
       - run: just setup
       - name: Install component-browser test runtime
         run: npx playwright install --with-deps chromium
-      - name: Install RFC schema validator
-        run: sudo apt-get update && sudo apt-get install --yes libxml2-utils
+      - name: Install RFC schema validator and restore-boundary test tools
+        run: sudo apt-get update && sudo apt-get install --yes libxml2-utils jq sqlite3
       - run: just test
       - run: just build
       - name: Validate D1 migrations

@@ -329,35 +329,76 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          find migrations -maxdepth 1 -type f -name '*.sql' -print0 \
-            | sort -zV | xargs -0 sha256sum > "$RUNNER_TEMP/migration-inventory.sha256"
-          npx wrangler d1 migrations list DB --remote --cwd "$RUNNER_TEMP" \
+          set -euo pipefail
+          umask 077
+
+          # Child diagnostics can include provider output or SQL from the snapshot.
+          # Only fixed phase names, exit status and elapsed time reach the log.
+          boundary_phase() {
+            local phase="$1" started="$SECONDS" status=0
+            shift
+            printf 'restore-boundary phase=%s event=start\n' "$phase" >&2
+            "$@" 2>/dev/null || status=$?
+            printf 'restore-boundary phase=%s event=finish exit=%d elapsed_seconds=%d\n' \
+              "$phase" "$status" "$((SECONDS - started))" >&2
+            return "$status"
+          }
+
+          migration_inventory() {
+            find migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -zV | xargs -0 sha256sum
+          }
+
+          restore_db="$RUNNER_TEMP/restore-proof.sqlite"
+          restore_dump="$RUNNER_TEMP/production-before.sql"
+          import_restore() {
+            [[ -s "$restore_dump" && ! -e "$restore_db" && ! -L "$restore_db" ]] || return 1
+            # Skip per-commit sync only for this disposable local connection.
+            # Stream the original SQL, with its own transaction boundaries, into a fresh file.
+            sqlite3 -batch -bail -init /dev/null -cmd 'PRAGMA synchronous=OFF;' \
+              "$restore_db" < "$restore_dump" > /dev/null
+          }
+          restore_query() {
+            sqlite3 -batch -bail -init /dev/null -readonly "$restore_db" "$1"
+          }
+          check_restore() {
+            local result
+            result="$(restore_query "$1")" || return $?
+            [[ "$result" == "$2" ]]
+          }
+          restore_count() {
+            local exists count
+            exists="$(restore_query "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='$1'")" || return $?
+            case "$exists" in
+              0) count=0 ;;
+              1) count="$(restore_query "SELECT count(*) FROM $1")" || return $? ;;
+              *) return 1 ;;
+            esac
+            [[ "$count" =~ ^[0-9]+$ ]] || return 1
+            printf '%s\n' "$count"
+          }
+
+          boundary_phase migration-inventory migration_inventory > "$RUNNER_TEMP/migration-inventory.sha256"
+          boundary_phase pending-list npx wrangler d1 migrations list DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
             > "$RUNNER_TEMP/pending-before.txt"
-          npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
+          boundary_phase remote-quick-check npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
             --command 'PRAGMA quick_check' --json > "$RUNNER_TEMP/quick-check-before.json"
-          jq -e 'all(.[]; .success == true and .results[0].quick_check == "ok")' \
+          boundary_phase remote-quick-check-result jq -e 'all(.[]; .success == true and .results[0].quick_check == "ok")' \
             "$RUNNER_TEMP/quick-check-before.json" > /dev/null
-          npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
+          boundary_phase remote-foreign-key-check npx wrangler d1 execute DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
             --command 'PRAGMA foreign_key_check' --json > "$RUNNER_TEMP/foreign-keys-before.json"
-          jq -e 'all(.[]; .success == true and (.results | length) == 0)' \
+          boundary_phase remote-foreign-key-check-result jq -e 'all(.[]; .success == true and (.results | length) == 0)' \
             "$RUNNER_TEMP/foreign-keys-before.json" > /dev/null
-          npx wrangler d1 export DB --remote --cwd "$RUNNER_TEMP" \
+          boundary_phase export npx wrangler d1 export DB --remote --cwd "$RUNNER_TEMP" \
             --config "$RUNNER_TEMP/wrangler.production.json" --env processor \
-            --output "$RUNNER_TEMP/production-before.sql" --skip-confirmation
-          sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" < "$RUNNER_TEMP/production-before.sql"
-          [[ "$(sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" 'PRAGMA integrity_check')" == "ok" ]]
-          [[ -z "$(sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" 'PRAGMA foreign_key_check')" ]]
-          pre_reports=0
-          pre_assessments=0
-          if [[ "$(sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='report'")" == "1" ]]; then
-            pre_reports="$(sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" 'SELECT count(*) FROM report')"
-          fi
-          if [[ "$(sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='assessment_run'")" == "1" ]]; then
-            pre_assessments="$(sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" 'SELECT count(*) FROM assessment_run')"
-          fi
+            --output "$restore_dump" --skip-confirmation > /dev/null
+          boundary_phase local-import import_restore
+          boundary_phase local-integrity-check check_restore 'PRAGMA integrity_check' ok
+          boundary_phase local-foreign-key-check check_restore 'PRAGMA foreign_key_check' ''
+          pre_reports="$(boundary_phase local-report-count restore_count report)"
+          pre_assessments="$(boundary_phase local-assessment-count restore_count assessment_run)"
           printf '%s %s\n' "$pre_reports" "$pre_assessments" > "$RUNNER_TEMP/pre-migration-counts"
       - name: Rehearse pending migrations against a disposable copy of the production snapshot
         run: >-

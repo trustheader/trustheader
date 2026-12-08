@@ -103,8 +103,12 @@ describe("release-only production mutation policy", () => {
 
     expect(releaseWorkflow.match(/--command 'PRAGMA quick_check'/gu)).toHaveLength(2);
     expect(releaseWorkflow).not.toContain("--command 'PRAGMA integrity_check'");
+    expect(releaseWorkflow).toContain('restore_db="$RUNNER_TEMP/restore-proof.sqlite"');
     expect(releaseWorkflow).toContain(
-      `sqlite3 "$RUNNER_TEMP/restore-proof.sqlite" 'PRAGMA integrity_check'`,
+      'sqlite3 -batch -bail -init /dev/null -readonly "$restore_db" "$1"',
+    );
+    expect(releaseWorkflow).toContain(
+      "boundary_phase local-integrity-check check_restore 'PRAGMA integrity_check' ok",
     );
   });
 
