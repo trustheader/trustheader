@@ -188,18 +188,17 @@ export function detectInboundSignalSet(input: InboundSignalInput): InboundSignal
   const signals: InboundSignal[] = [];
   const monitoredDomains = boundedDomains(input.monitoredDomains, MAX_MONITORED_DOMAINS);
   const highVolumeDomains = boundedHighVolumeDomains(input.highVolumeCorrespondents);
-  const failureMethods = failingRegisteredMethods(input.authentication);
   const senderDomain = normalizedDomain(input.headers.senderDomain);
   if (
     senderDomain === subjectDomain &&
     monitoredDomains.includes(senderDomain) &&
-    failureMethods.length > 0
+    reportsDmarcFailureForFrom(input.authentication, senderDomain)
   ) {
     signals.push(
       signal(input, "self-spoof", subjectDomain, {
         fromDomain: subjectDomain,
         monitoredDomain: subjectDomain,
-        failingMethods: failureMethods,
+        failingMethods: ["dmarc"],
         verdictProvenance: "unverified-channel",
         receiverObservations,
       }),
@@ -333,23 +332,34 @@ export function receiverEnrichmentObservations(
   return Object.freeze(observations);
 }
 
-function failingRegisteredMethods(
+function reportsDmarcFailureForFrom(
   evidence: ParsedAuthenticationEvidence | null | undefined,
-): readonly string[] {
-  if (evidence === undefined || evidence === null) return Object.freeze([]);
-  const methods = new Set<string>();
-  for (const observation of evidence.observations) {
+  fromDomain: string,
+): boolean {
+  let reportedFailure = false;
+  for (const observation of evidence?.observations ?? []) {
     if (
-      observation.resultClass === "registered" &&
-      observation.result === "fail" &&
-      (observation.method === "dmarc" ||
-        observation.method === "dkim" ||
-        observation.method === "spf")
+      observation.sourceHeader !== "authentication-results" ||
+      observation.resultClass !== "registered" ||
+      observation.method !== "dmarc"
     ) {
-      methods.add(observation.method);
+      continue;
     }
+    const fromIdentities = observation.identityProperties.filter(
+      ({ ptype, property }) => ptype === "header" && property === "from",
+    );
+    if (
+      fromIdentities.length === 0 ||
+      !fromIdentities.every(({ identityDomain }) => normalizedDomain(identityDomain) === fromDomain)
+    ) {
+      continue;
+    }
+    // An individual SPF or DKIM failure does not establish failure for the
+    // visible From domain. Nor can contradictory DMARC reports do so.
+    if (observation.result !== "fail") return false;
+    reportedFailure = true;
   }
-  return Object.freeze([...methods].sort());
+  return reportedFailure;
 }
 
 function lookalikeEvidence(

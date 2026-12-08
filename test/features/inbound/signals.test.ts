@@ -46,7 +46,7 @@ function observation(
 }
 
 describe("inbound header-only signals", () => {
-  it("detects self-spoof from a monitored From domain and a registered failure", () => {
+  it("detects self-spoof from a monitored From domain and its reported DMARC failure", () => {
     const quality = assessInboundEvidence({
       mxObservation: directMx,
       headers: {
@@ -61,7 +61,13 @@ describe("inbound header-only signals", () => {
       monitoredDomains: ["tenant.invalid"],
       headers: { senderDomain: "tenant.invalid" },
       authentication: authentication([
-        observation({ method: "dmarc", result: "fail" }),
+        observation({
+          result: "fail",
+          identityDomain: "tenant.invalid",
+          identityProperties: [
+            { ptype: "header", property: "from", identityDomain: "tenant.invalid" },
+          ],
+        }),
         observation({ method: "compauth", result: "pass", resultClass: "receiver-extension" }),
       ]),
       quality,
