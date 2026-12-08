@@ -1,7 +1,9 @@
 import { ReceiptIngestBudget } from "../budget";
+import { OpaquePartLine } from "./discard-line";
 import {
   attachInboundExtractionDiagnostic,
   diagnosticForError,
+  type InboundDiscardSubReason,
   initialInboundExtractionDiagnosticState,
   observeInboundExtractionBodyBytes,
   observeInboundExtractionLine,
@@ -240,52 +242,21 @@ export async function extractInboundHeaders(
   const initialBomBytes = (): number =>
     firstLine && lineBuffer[0] === 0xef && lineBuffer[1] === 0xbb && lineBuffer[2] === 0xbf ? 3 : 0;
   let lineLength = 0;
-  let canonicalLineBytes = 0;
-  let continuationBytes = 0;
-  let scalarBytes = 0;
-  let continuationMin = 0x80;
-  let continuationMax = 0xbf;
-  // Count non-fatal UTF-8 decoding followed by encoding, without constructing
-  // a scalar, string, or retained body buffer. An invalid prefix emits one
-  // replacement, then its offending byte is processed again as a new lead.
-  const countBodyByte = (byte: number): void => {
-    if (continuationBytes > 0) {
-      if (byte >= continuationMin && byte <= continuationMax) {
-        continuationMin = 0x80;
-        continuationMax = 0xbf;
-        if (--continuationBytes === 0) canonicalLineBytes += scalarBytes;
-        return;
-      }
-      canonicalLineBytes += 3;
-      continuationBytes = 0;
-    }
-    continuationMin = 0x80;
-    continuationMax = 0xbf;
-    if (byte < 0x80) canonicalLineBytes += 1;
-    else if (byte >= 0xc2 && byte <= 0xdf) {
-      continuationBytes = 1;
-      scalarBytes = 2;
-    } else if (byte >= 0xe0 && byte <= 0xef) {
-      continuationBytes = 2;
-      scalarBytes = 3;
-      if (byte === 0xe0) continuationMin = 0xa0;
-      if (byte === 0xed) continuationMax = 0x9f;
-    } else if (byte >= 0xf0 && byte <= 0xf4) {
-      continuationBytes = 3;
-      scalarBytes = 4;
-      if (byte === 0xf0) continuationMin = 0x90;
-      if (byte === 0xf4) continuationMax = 0x8f;
-    } else canonicalLineBytes += 3;
-  };
-  let lastByte = -1;
-  let boundaryMatches = true;
+  const bodyLine = new OpaquePartLine();
   let boundaryBytes: Uint8Array = new Uint8Array();
   let discardedBytes = 0;
   let lineDiscardedBytes = 0;
   let discardedLines = 0;
   let discardReads = 0;
   let discardDeadline: number | null = null;
-  let discarding = false;
+  let discardSubReason: InboundDiscardSubReason | undefined;
+  const discardFailure = (
+    subReason: InboundDiscardSubReason,
+    reason = "inbound-non-message-part-too-large",
+  ): Error => {
+    discardSubReason = subReason;
+    return new Error(reason);
+  };
   let cancelStarted = false;
   const cancel = (): void => {
     if (cancelStarted) return;
@@ -295,7 +266,7 @@ export async function extractInboundHeaders(
   };
   const checkDeadline = (): void => {
     if (discardDeadline !== null && performance.now() >= discardDeadline) {
-      throw new Error("inbound-non-message-part-too-large");
+      throw discardFailure("deadline-exceeded");
     }
   };
   let headerBytes = 0;
@@ -309,6 +280,15 @@ export async function extractInboundHeaders(
   let outerContentType: string | null = null;
   let nonMessagePartBytes = 0;
   let extractionDiagnostic = initialInboundExtractionDiagnosticState();
+  let observedBodyBytes = 0;
+  const flushBodyObservation = (): void => {
+    if (observedBodyBytes === 0) return;
+    extractionDiagnostic = observeInboundExtractionBodyBytes(
+      extractionDiagnostic,
+      observedBodyBytes,
+    );
+    observedBodyBytes = 0;
+  };
   const outerHeaderNames: string[] = [];
   let embeddedHeaderNames: string[] | null = null;
   let captureStructureComplete = true;
@@ -376,9 +356,7 @@ export async function extractInboundHeaders(
     const excess =
       Math.max(0, nonMessagePartBytes + budgetBytes - MAX_NON_MESSAGE_PART_BYTES) - previous;
     if (excess > 0) {
-      discarding = true;
       discardDeadline ??= performance.now() + MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS;
-      // One decoded replacement can cross by several budget bytes at once.
       // The closed metric uses cap + 1 as a saturated over-cap sentinel.
       discardedBytes = Math.min(
         discardedBytes + excess - lineDiscardedBytes,
@@ -386,8 +364,7 @@ export async function extractInboundHeaders(
       );
       lineDiscardedBytes = excess;
       if (discardedBytes > MAX_CUMULATIVE_DISCARDED_BYTES)
-        throw new Error("inbound-discard-bytes-exceeded");
-      checkDeadline();
+        throw discardFailure("byte-limit-exceeded", "inbound-discard-bytes-exceeded");
     }
   };
   const countNonMessageBytes = (budgetBytes: number): void => {
@@ -396,23 +373,17 @@ export async function extractInboundHeaders(
     if (lineDiscardedBytes > 0) {
       discardedLines += 1;
       if (discardedLines > MAX_CUMULATIVE_DISCARDED_LINES)
-        throw new Error("inbound-non-message-part-too-large");
+        throw discardFailure("line-limit-exceeded");
     }
   };
 
-  const consumeLine = (
-    rawLine: string,
-    byteLength: number,
-    budgetBytes: number,
-    isBody: boolean,
-  ): ExtractedInboundCopy | null => {
-    extractionDiagnostic = isBody
-      ? observeInboundExtractionBodyBytes(extractionDiagnostic, budgetBytes)
-      : observeInboundExtractionLine(extractionDiagnostic, rawLine, {
-          phase: state,
-          boundary: multipartBoundary,
-          byteLength,
-        });
+  const consumeLine = (rawLine: string, byteLength: number): ExtractedInboundCopy | null => {
+    flushBodyObservation();
+    extractionDiagnostic = observeInboundExtractionLine(extractionDiagnostic, rawLine, {
+      phase: state,
+      boundary: multipartBoundary,
+      byteLength,
+    });
     if (byteLength > MAX_LINE_BYTES) {
       throw new Error("inbound-header-line-too-large");
     }
@@ -424,17 +395,14 @@ export async function extractInboundHeaders(
           state = "part-headers";
           partIsMessage = false;
           nonMessagePartBytes = 0;
-          discarding = false;
           discardDeadline = null;
           return null;
         }
         if (rawLine === `${boundaryLine}--`) {
-          discarding = false;
           discardDeadline = null;
           return result(outer ?? freezeHeaders(emptyHeaders()), null);
         }
       }
-      countNonMessageBytes(budgetBytes);
       return null;
     }
     if (state === "part-headers") {
@@ -488,116 +456,134 @@ export async function extractInboundHeaders(
     return null;
   };
 
-  const finishLine = (newlineBytes: number): ExtractedInboundCopy | null => {
-    const byteLength = lineLength - (lastByte === 13 ? 1 : 0);
-    const isBoundary =
-      state === "parts" &&
-      boundaryMatches &&
-      (byteLength === boundaryBytes.length || byteLength === boundaryBytes.length + 2);
-    const isBody = state === "parts" && !isBoundary;
-    const canonicalBytes =
-      canonicalLineBytes + (continuationBytes > 0 ? 3 : 0) - (lastByte === 13 ? 1 : 0);
-    // Body bytes are never decoded, retained, or passed to the line observer.
-    const raw = isBody
-      ? ""
-      : isBoundary
-        ? `--${multipartBoundary}${byteLength === boundaryBytes.length + 2 ? "--" : ""}`
-        : decoder.decode(lineBuffer.subarray(initialBomBytes(), byteLength));
+  const finishHeaderLine = (): ExtractedInboundCopy | null => {
+    const byteLength = lineLength - (lineBuffer[lineLength - 1] === 13 ? 1 : 0);
+    const rawLine = decoder.decode(lineBuffer.subarray(initialBomBytes(), byteLength));
     firstLine = false;
-    const output = consumeLine(
-      raw,
-      isBody ? canonicalBytes : utf8Encoder.encode(raw).byteLength,
-      isBody ? canonicalBytes + 2 : lineLength + newlineBytes,
-      isBody,
-    );
     lineLength = 0;
-    canonicalLineBytes = 0;
-    continuationBytes = 0;
+    return consumeLine(rawLine, utf8Encoder.encode(rawLine).byteLength);
+  };
+
+  const finishBodyLine = (): ExtractedInboundCopy | null => {
+    const wireBytes = bodyLine.wireBytes;
+    const closing = wireBytes === boundaryBytes.length + 2;
+    if (bodyLine.canBeBoundary && (closing || wireBytes === boundaryBytes.length)) {
+      // An expired part must not succeed just because the next span is a delimiter.
+      checkDeadline();
+      bodyLine.reset();
+      lineDiscardedBytes = 0;
+      return consumeLine(`--${multipartBoundary}${closing ? "--" : ""}`, wireBytes);
+    }
+    const canonicalBytes = bodyLine.completedCanonicalBytes;
+    if (canonicalBytes > MAX_LINE_BYTES)
+      throw discardFailure("line-bytes-exceeded", "inbound-header-line-too-large");
+    // Count-only observation is batched until the next delimiter or rejection.
+    const budgetBytes = canonicalBytes + 2;
+    observedBodyBytes += budgetBytes;
+    countNonMessageBytes(budgetBytes);
+    bodyLine.reset();
     lineDiscardedBytes = 0;
-    lastByte = -1;
-    boundaryMatches = true;
-    return output;
+    return null;
+  };
+
+  const remainingReadTime = (): number =>
+    discardDeadline === null
+      ? MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS
+      : Math.max(1, discardDeadline - performance.now());
+
+  const scan = (bytes: Uint8Array): ExtractedInboundCopy | null => {
+    let view: DataView | undefined;
+    let offset = 0;
+    while (offset < bytes.length) {
+      if (readingBody()) {
+        const lf = bytes.indexOf(10, offset);
+        // Allow a trailing CR and inspect at most the first byte beyond that allowance.
+        const end = Math.min(
+          lf === -1 ? bytes.length : lf,
+          offset + MAX_LINE_BYTES + 2 - bodyLine.length,
+        );
+        if (end > offset) {
+          view ??= new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          bodyLine.append(bytes, view, offset, end, boundaryBytes);
+        }
+        if (bodyLine.wireBytes > MAX_LINE_BYTES || bodyLine.canonicalBytes > MAX_LINE_BYTES)
+          throw discardFailure("line-bytes-exceeded", "inbound-header-line-too-large");
+        if (lf === -1) {
+          // Partial lines also spend the discard budget, except while they can still be delimiters.
+          if (!bodyLine.canBeBoundary) countPendingDiscard(bodyLine.canonicalBytes);
+          return null;
+        }
+        const output = finishBodyLine();
+        if (output !== null) return output;
+        offset = lf + 1;
+      } else {
+        const byte = bytes[offset++] ?? 0;
+        if (byte === 10) {
+          const output = finishHeaderLine();
+          if (output !== null) return output;
+        } else {
+          lineBuffer[lineLength++] = byte;
+          if (lineLength - initialBomBytes() > MAX_LINE_BYTES + (byte === 13 ? 1 : 0))
+            throw new Error("inbound-header-line-too-large");
+        }
+      }
+    }
+    return null;
   };
 
   try {
     while (true) {
       checkDeadline();
-      // Empty ready chunks spend work without advancing byte/line counters.
-      // This bound does not depend on clocks advancing during CPU-only work.
-      if (discardDeadline !== null && ++discardReads > MAX_DISCARD_READS)
-        throw new Error("inbound-non-message-part-too-large");
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      const inDiscard = discardDeadline !== null;
+      if (inDiscard && ++discardReads > MAX_DISCARD_READS)
+        throw discardFailure("read-limit-exceeded");
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        cancel();
+      }, remainingReadTime());
       let next: ReadableStreamReadResult<Uint8Array>;
-      if (discardDeadline === null) {
+      try {
+        // Scan and cancel in the read's own continuation. A race or async wrapper
+        // gives the stream time to pull again before we can stop at the header boundary.
         next = await reader.read();
-      } else {
-        try {
-          next = await Promise.race([
-            reader.read(),
-            new Promise<never>((_, reject) => {
-              timer = setTimeout(
-                () => reject(new Error("inbound-non-message-part-too-large")),
-                Math.max(1, (discardDeadline ?? 0) - performance.now()),
-              );
-            }),
-          ]);
-        } finally {
-          if (timer !== undefined) clearTimeout(timer);
-        }
+      } finally {
+        clearTimeout(timer);
       }
+      // Cancellation settles the pending read independently of source cleanup.
+      if (timedOut) throw discardFailure(inDiscard ? "deadline-exceeded" : "read-timeout");
+      checkDeadline();
       if (next.done) break;
-      for (const byte of next.value) {
+      const bytes = next.value;
+      // Empty chunks can spend work without advancing the byte or line ceilings.
+      if (!inDiscard && bytes.length === 0 && ++discardReads > MAX_DISCARD_READS)
+        throw discardFailure("read-limit-exceeded");
+      // Bound native LF searches and the interval between clock checks even
+      // when a single read supplies a very large chunk.
+      for (let offset = 0; offset < bytes.length; offset += MAX_LINE_BYTES) {
         checkDeadline();
-        if (byte === 10) {
-          const output = finishLine(1);
-          if (output !== null) {
-            cancel();
-            return output;
-          }
-          continue;
-        }
-        if (readingBody()) {
-          countBodyByte(byte);
-          const expected = boundaryBytes[lineLength];
-          const suffixPosition = lineLength - boundaryBytes.length;
-          boundaryMatches &&=
-            expected !== undefined
-              ? byte === expected
-              : suffixPosition === 0
-                ? byte === 45 || byte === 13
-                : suffixPosition === 1
-                  ? byte === 45 && lastByte === 45
-                  : suffixPosition === 2 && byte === 13;
-        } else {
-          lineBuffer[lineLength] = byte;
-        }
-        lineLength += 1;
-        lastByte = byte;
-        if (lineLength - initialBomBytes() > MAX_LINE_BYTES + (byte === 13 ? 1 : 0))
-          throw new Error("inbound-header-line-too-large");
-        const canonicalBytes = canonicalLineBytes - (byte === 13 ? 1 : 0);
-        if (readingBody() && canonicalBytes > MAX_LINE_BYTES)
-          throw new Error("inbound-header-line-too-large");
-        if (
-          readingBody() &&
-          !boundaryMatches &&
-          nonMessagePartBytes + canonicalBytes > MAX_NON_MESSAGE_PART_BYTES
-        ) {
-          countPendingDiscard(canonicalBytes);
-        }
+        const output = scan(bytes.subarray(offset, offset + MAX_LINE_BYTES));
+        if (output !== null) return output;
       }
     }
-    if (lineLength > 0) {
-      const output = finishLine(0);
-      if (output !== null) return output;
+    let output: ExtractedInboundCopy | null = null;
+    if (readingBody()) {
+      if (bodyLine.length > 0) output = finishBodyLine();
+    } else if (lineLength > 0) {
+      output = finishHeaderLine();
     }
-    if (discarding) throw new Error("inbound-non-message-part-too-large");
+    if (output !== null) return output;
+    if (outer !== null && multipartBoundary !== null) throw discardFailure("unclosed-boundary");
     return result(outer ?? freezeHeaders(current), null);
   } catch (error) {
     cancel();
     if (discardedBytes > 0 && error !== null && typeof error === "object")
       discardedByteCounts.set(error, discardedBytes);
-    attachInboundExtractionDiagnostic(error, diagnosticForError(error, extractionDiagnostic));
+    flushBodyObservation();
+    attachInboundExtractionDiagnostic(
+      error,
+      diagnosticForError(error, extractionDiagnostic, discardSubReason),
+    );
     throw error;
   } finally {
     // cancel settles pending reads even if the source cancellation never settles.

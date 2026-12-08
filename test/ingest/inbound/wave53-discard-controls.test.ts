@@ -1,6 +1,7 @@
 import { gzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
+import { readInboundExtractionDiagnostic } from "../../../src/ingest/inbound/extraction-diagnostic";
 import {
   extractInboundHeaders,
   MAX_CUMULATIVE_DISCARDED_BYTES,
@@ -92,9 +93,11 @@ describe("wave 53 bounded non-message discard", () => {
     ];
     const input = finiteStream(chunks);
 
-    await expect(extractInboundHeaders(input.stream)).rejects.toMatchObject({
-      message: NON_MESSAGE_PART_REASON,
-    });
+    const pending = extractInboundHeaders(input.stream);
+    await expect(pending).rejects.toMatchObject({ message: NON_MESSAGE_PART_REASON });
+    expect(
+      readInboundExtractionDiagnostic(await pending.catch((error: unknown) => error)),
+    ).toMatchObject({ discardSubReason: "unclosed-boundary" });
     expect(input.pulls()).toBe(chunks.length + 1);
   });
 
@@ -110,9 +113,11 @@ describe("wave 53 bounded non-message discard", () => {
         return line;
       });
 
-      await expect(extractInboundHeaders(input.stream)).rejects.toMatchObject({
-        message: CUMULATIVE_DISCARD_REASON,
-      });
+      const pending = extractInboundHeaders(input.stream);
+      await expect(pending).rejects.toMatchObject({ message: CUMULATIVE_DISCARD_REASON });
+      expect(
+        readInboundExtractionDiagnostic(await pending.catch((error: unknown) => error)),
+      ).toMatchObject({ discardSubReason: "byte-limit-exceeded" });
       expect(input.cancelCalls()).toBe(1);
       expect(input.pulls()).toBeLessThanOrEqual(
         Math.ceil(
@@ -157,9 +162,11 @@ describe("wave 53 bounded non-message discard", () => {
         ) + 2;
       const input = finiteStream([multipartPrefix() + chunk, ...Array(chunkCount).fill(chunk)]);
 
-      await expect(extractInboundHeaders(input.stream)).rejects.toMatchObject({
-        message: NON_MESSAGE_PART_REASON,
-      });
+      const pending = extractInboundHeaders(input.stream);
+      await expect(pending).rejects.toMatchObject({ message: NON_MESSAGE_PART_REASON });
+      expect(
+        readInboundExtractionDiagnostic(await pending.catch((error: unknown) => error)),
+      ).toMatchObject({ discardSubReason: "line-limit-exceeded" });
       expect(input.cancelCalls()).toBe(1);
       expect(input.pulls()).toBeLessThan(MAX_DISCARD_READS);
       expect(input.pulls()).toBeGreaterThan(Math.ceil(MAX_NON_MESSAGE_PART_BYTES / chunk.length));
@@ -204,6 +211,9 @@ describe("wave 53 bounded non-message discard", () => {
       kind: "rejected",
       error: { message: NON_MESSAGE_PART_REASON },
     });
+    expect(
+      readInboundExtractionDiagnostic(outcome.kind === "rejected" ? outcome.error : null),
+    ).toMatchObject({ discardSubReason: "deadline-exceeded" });
   });
 
   it("bounds empty-ready discard reads when the monotonic clock does not advance", async () => {
@@ -230,9 +240,11 @@ describe("wave 53 bounded non-message discard", () => {
     });
 
     try {
-      await expect(extractInboundHeaders(stream)).rejects.toMatchObject({
-        message: NON_MESSAGE_PART_REASON,
-      });
+      const pending = extractInboundHeaders(stream);
+      await expect(pending).rejects.toMatchObject({ message: NON_MESSAGE_PART_REASON });
+      expect(
+        readInboundExtractionDiagnostic(await pending.catch((error: unknown) => error)),
+      ).toMatchObject({ discardSubReason: "read-limit-exceeded" });
       expect(sentinelReached).toBe(false);
       expect(pulls).toBeLessThanOrEqual(MAX_DISCARD_READS + 2);
     } finally {

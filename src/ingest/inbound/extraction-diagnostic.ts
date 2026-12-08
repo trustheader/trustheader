@@ -30,12 +30,22 @@ export type InboundExtractionSizeBucket =
   | "16-64kib"
   | "64kib-plus";
 
-/**
- * Shape-only data attached to an extraction Error. Every property is present so
- * a consumer cannot accidentally turn an absent observation into a claim.
- */
+const discardSubReasons = [
+  "deadline-exceeded",
+  "read-timeout",
+  "read-limit-exceeded",
+  "line-limit-exceeded",
+  "line-bytes-exceeded",
+  "byte-limit-exceeded",
+  "unclosed-boundary",
+] as const;
+
+export type InboundDiscardSubReason = (typeof discardSubReasons)[number];
+
+/** Shape-only data attached to an extraction Error. The sub-reason refines the legacy counter key. */
 export interface InboundExtractionDiagnostic {
   readonly reason: InboundExtractionDiagnosticReason;
+  readonly discardSubReason?: InboundDiscardSubReason;
   readonly partOrdinal: number | null;
   readonly contentTypeClass: InboundExtractionContentTypeClass | null;
   readonly sizeBucket: InboundExtractionSizeBucket | null;
@@ -181,12 +191,14 @@ export function observeInboundExtractionBodyBytes(
 export function diagnosticForError(
   error: unknown,
   state: InboundExtractionDiagnosticState,
+  discardSubReason?: InboundDiscardSubReason,
 ): InboundExtractionDiagnostic | null {
   const reason = extractionReason(error);
   if (reason === null) return null;
   const current = validState(state);
   return Object.freeze({
     reason,
+    ...(discardSubReason === undefined ? {} : { discardSubReason }),
     partOrdinal: safeOrdinal(current.partOrdinal),
     contentTypeClass: current.contentTypeClass,
     sizeBucket: current.sizeBucket,
@@ -249,6 +261,8 @@ function isInboundExtractionDiagnostic(value: unknown): value is InboundExtracti
   const candidate = value as Partial<InboundExtractionDiagnostic>;
   return (
     isInboundExtractionDiagnosticReason(candidate.reason) &&
+    (candidate.discardSubReason === undefined ||
+      discardSubReasons.includes(candidate.discardSubReason)) &&
     nullableSafeOrdinal(candidate.partOrdinal) &&
     nullableContentTypeClass(candidate.contentTypeClass) &&
     nullableSizeBucket(candidate.sizeBucket) &&

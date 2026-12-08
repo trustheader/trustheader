@@ -124,9 +124,12 @@ describe("wave 53 admitted extraction observer control", () => {
       },
     });
 
-    await expect(headers.extractInboundHeaders(stream)).rejects.toMatchObject({
-      message: "inbound-header-line-too-large",
-    });
+    const pending = headers.extractInboundHeaders(stream);
+    await expect(pending).rejects.toMatchObject({ message: "inbound-header-line-too-large" });
+    const { readInboundExtractionDiagnostic } = await import(diagnosticModulePath);
+    expect(
+      readInboundExtractionDiagnostic(await pending.catch((error: unknown) => error)),
+    ).toMatchObject({ discardSubReason: "line-bytes-exceeded" });
     expect(cancelCalls).toBe(1);
     expect(observedBodyBytes).toEqual([]);
     expect(observedLines.some((line) => line.includes(marker))).toBe(false);
