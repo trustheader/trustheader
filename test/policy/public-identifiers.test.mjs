@@ -1,6 +1,6 @@
 /* global process */
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -999,6 +999,7 @@ describe("public identifier policy", () => {
         path: "package-lock.json",
         identifierClass: "domain-or-hostname",
         fingerprint: identifierFingerprint("domain-or-hostname", candidate),
+        historyStatus: "origin-unknown",
       });
     }
     expect(result.findings).toContainEqual({
@@ -1019,6 +1020,73 @@ describe("public identifier policy", () => {
       identifierClass: "domain-or-hostname",
       fingerprint: identifierFingerprint("domain-or-hostname", publicForge),
     });
+  });
+
+  function checkHistoryDiagnostics(root) {
+    writeFileSync(path.join(root, "baseline.json"), JSON.stringify(emptyBaseline()));
+    const result = spawnSync(
+      process.execPath,
+      [identifierCheck, "--root", root, "--baseline", "baseline.json"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).not.toContain("a".repeat(32));
+    expect(result.stderr).not.toContain("b".repeat(32));
+    return result.stderr
+      .split("\n")
+      .filter((line) => line.startsWith("- [history") && line.endsWith(": account-id"))
+      .sort();
+  }
+
+  it("separates pre-existing and new fingerprints at the same historical path", () => {
+    const root = createRepository();
+    git(root, ["mv", "identifier.json", "old-identifier.json"]);
+    commitAll(root, "move the first synthetic identifier within the accepted tree");
+    git(root, ["rm", "old-identifier.json"]);
+    commitAll(root, "remove the first synthetic identifier from the accepted tree");
+    git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    writeFileSync(
+      path.join(root, "identifier.json"),
+      JSON.stringify({ account_id: "b".repeat(32) }),
+    );
+    commitAll(root, "add another synthetic identifier");
+    git(root, ["mv", "identifier.json", "new-identifier.json"]);
+    commitAll(root, "move the second synthetic identifier");
+    git(root, ["rm", "new-identifier.json"]);
+    commitAll(root, "remove the second synthetic identifier from the checkout");
+
+    expect(checkHistoryDiagnostics(root)).toEqual([
+      "- [history: new fingerprint] identifier.json: account-id",
+      "- [history: new fingerprint] new-identifier.json: account-id",
+      "- [history: pre-existing unbaselined fingerprint] identifier.json: account-id",
+      "- [history: pre-existing unbaselined fingerprint] old-identifier.json: account-id",
+    ]);
+  });
+
+  it("keeps a history finding unknown and failing without an accepted ref", () => {
+    expect(checkHistoryDiagnostics(createRepository())).toEqual([
+      "- [history: fingerprint origin unknown] identifier.json: account-id",
+    ]);
+  });
+
+  it("keeps a history finding unknown and failing with a shallow accepted ref", () => {
+    const root = createRepository();
+    git(root, ["rm", "identifier.json"]);
+    commitAll(root, "remove the first synthetic identifier from the accepted tree");
+    writeFileSync(
+      path.join(root, "identifier.json"),
+      JSON.stringify({ account_id: "a".repeat(32) }),
+    );
+    commitAll(root, "restore the first synthetic identifier");
+
+    const shallowRoot = mkdtempSync(path.join(tmpdir(), "dmarc-reporties-identifiers-shallow-"));
+    temporaryRoots.push(shallowRoot);
+    git(root, ["clone", "--depth", "2", `file://${root}`, shallowRoot]);
+    git(shallowRoot, ["update-ref", "refs/remotes/origin/main", "HEAD^"]);
+
+    expect(checkHistoryDiagnostics(shallowRoot)).toEqual([
+      "- [history: fingerprint origin unknown] identifier.json: account-id",
+    ]);
   });
 
   it("keeps CLI failures shape-only", () => {

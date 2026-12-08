@@ -682,11 +682,11 @@ function historicalIdentity(pathnames, object, content) {
   return canonical === null ? object : `package-lock-root-version-neutral:${canonical}`;
 }
 
-function historicalObjectPaths(root, objectLines) {
+function historicalObjectPaths(root, objectLines, revision) {
   const paths = new Map();
   const rawHistory = runGit(root, [
     "log",
-    "HEAD",
+    revision,
     "--root",
     "--raw",
     "--no-renames",
@@ -789,14 +789,18 @@ function headEntries(root) {
     .filter((entry) => entry.type === "blob");
 }
 
-function historicalInventory(root) {
-  // CI checks out only the tested head (shallow by default). Its ancestors, when available,
-  // belong to that same history; unrelated local branches, remote refs and tags do not.
-  const objectLines = runGit(root, ["rev-list", "--objects", "HEAD"])
+function historicalObjectLines(root, revision) {
+  return runGit(root, ["rev-list", "--objects", revision])
     .toString("utf8")
     .split("\n")
     .filter(Boolean);
-  const historyPaths = historicalObjectPaths(root, objectLines);
+}
+
+function historicalInventory(root) {
+  // CI checks out only the tested head (shallow by default). Its ancestors, when available,
+  // belong to that same history; unrelated local branches, remote refs and tags do not.
+  const objectLines = historicalObjectLines(root, "HEAD");
+  const historyPaths = historicalObjectPaths(root, objectLines, "HEAD");
   const objects = [...new Set(objectLines.map((line) => line.split(" ", 1)[0]))];
   return {
     objectLines,
@@ -804,6 +808,56 @@ function historicalInventory(root) {
     objects,
     blobs: historyBlobs(root, objects),
   };
+}
+
+function acceptedHistoryMatches(root, findings, blobContents, options) {
+  try {
+    if (
+      runGit(root, ["rev-parse", "--is-shallow-repository"]).toString("utf8").trim() !== "false"
+    ) {
+      return null;
+    }
+    const revision = runGit(root, ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"])
+      .toString("utf8")
+      .trim();
+    runGit(root, ["merge-base", "--is-ancestor", revision, "HEAD"]);
+
+    // Use the paths that existed in accepted history, not aliases introduced by the change.
+    // Reuse the already inspected HEAD-reachable blobs; this cannot widen the enforcement scan.
+    const historyPaths = historicalObjectPaths(
+      root,
+      historicalObjectLines(root, revision),
+      revision,
+    );
+    const remaining = new Set(findings.map(baselineKey));
+    const matches = new Set();
+    for (const [object, pathnames] of historyPaths) {
+      const content = blobContents.get(object);
+      if (content === undefined) continue;
+      for (const finding of scanDecodedContent(content, optionsForPaths(options, pathnames))) {
+        const key = baselineKey(finding);
+        if (remaining.delete(key)) matches.add(key);
+      }
+      if (remaining.size === 0) break;
+    }
+    return matches;
+  } catch {
+    // Unavailable comparison changes the label, never whether a finding fails the policy.
+    return null;
+  }
+}
+
+function classifyHistoryFindings(root, findings, blobContents, options) {
+  if (findings.length === 0) return;
+  const matches = acceptedHistoryMatches(root, findings, blobContents, options);
+  for (const finding of findings) {
+    finding.historyStatus =
+      matches === null
+        ? "origin-unknown"
+        : matches.has(baselineKey(finding))
+          ? "pre-existing-unbaselined"
+          : "new";
+  }
 }
 
 export function migratePublicIdentifierBaseline(root, legacyBaseline, options = {}) {
@@ -985,6 +1039,8 @@ export async function scanRepository(root, options = {}) {
     }
   }
 
+  classifyHistoryFindings(absoluteRoot, findings, blobContents, options);
+
   const commits = runGit(absoluteRoot, ["rev-list", "HEAD"])
     .toString("utf8")
     .trim()
@@ -1060,6 +1116,17 @@ export function createBaseline(proposed) {
   };
 }
 
+/** Renders a human-readable finding without exposing the value or fingerprint. */
+export function formatIdentifierFinding({ scope, historyStatus, path, identifierClass }) {
+  const historyLabels = {
+    new: "new fingerprint",
+    "pre-existing-unbaselined": "pre-existing unbaselined fingerprint",
+    "origin-unknown": "fingerprint origin unknown",
+  };
+  const label = historyStatus === undefined ? scope : `${scope}: ${historyLabels[historyStatus]}`;
+  return `[${label}] ${path}: ${identifierClass}`;
+}
+
 function parseArguments(args) {
   const result = {
     root: process.cwd(),
@@ -1108,10 +1175,10 @@ async function main() {
     console.error("Public identifier check failed (matched values are intentionally withheld):");
     const reported = new Set();
     for (const finding of result.findings) {
-      const key = `${finding.scope}:${finding.path}:${finding.identifierClass}`;
-      if (reported.has(key)) continue;
-      reported.add(key);
-      console.error(`- [${finding.scope}] ${finding.path}: ${finding.identifierClass}`);
+      const line = formatIdentifierFinding(finding);
+      if (reported.has(line)) continue;
+      reported.add(line);
+      console.error(`- ${line}`);
     }
     process.exitCode = 1;
   }

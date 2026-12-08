@@ -15,7 +15,10 @@ import { validateDatasetLicences } from "./dataset-licences.mjs";
 import { validateDocsNavigation } from "./docs-nav.mjs";
 import { validateProductionDeployInvocations } from "./production-deploy.mjs";
 import { validateProtectedConfigLogging } from "./protected-config-logging.mjs";
-import { scanRepository as scanPublicIdentifiers } from "./public-identifiers.mjs";
+import {
+  formatIdentifierFinding,
+  scanRepository as scanPublicIdentifiers,
+} from "./public-identifiers.mjs";
 import { validateUnusedDeclarations } from "./unused-declarations.mjs";
 
 const root = path.resolve(process.argv[2] ?? process.cwd());
@@ -675,9 +678,7 @@ async function main() {
   try {
     const identifierResult = await scanPublicIdentifiers(root);
     for (const finding of identifierResult.findings) {
-      failures.push(
-        `Public identifier policy: [${finding.scope}] ${finding.path}: ${finding.identifierClass}.`,
-      );
+      failures.push(`Public identifier policy: ${formatIdentifierFinding(finding)}.`);
     }
   } catch (error) {
     failures.push(`Public identifier policy: ${error.message}`);
