@@ -180,6 +180,12 @@ clean:
 selector-history-headroom output:
     node scripts/ci/selector-history-headroom.mjs --output {{ quote(output) }}
 
+# apply and read back the operational alerts and dashboard in the TrustHeader Grafana folder
+[confirm('apply and enable the TrustHeader Grafana rules using the configured contact point?')]
+[group('release')]
+grafana-provision:
+    node scripts/ops/provision-grafana.mjs
+
 # verify post-release RDAP observations from an independently verified private manifest;
 # needs RDAP_VERIFY_GRAFANA_ORIGIN (https origin) and RDAP_VERIFY_TOKEN_FILE (absolute path)
 [group('release')]

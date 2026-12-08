@@ -169,35 +169,43 @@ codes and the corresponding HTTP status observed at its call sites across `src/a
 Every response envelope is `{"apiVersion": "v1", "status": "error", "error": {"code", "message"}}` —
 the `code` field is what a caller should branch on; the `message` is not guaranteed stable text.
 
-## Dashboard and alert definitions carried as code
+## Apply the Grafana alerts and dashboard
 
-`src/observability/dashboard.ts` and `src/observability/alerts.ts` define one ingest-diagnostics
-dashboard and four alert rules as TypeScript, not as anything applied automatically at deploy time.
+Worker releases do not apply Grafana configuration. After releasing changes to the operational
+[rules](../../src/observability/alerts.ts) or [dashboard](../../src/observability/dashboard.ts),
+re-apply them from the released checkout. The recipe manages the **TrustHeader** top-level folder
+(UID `trustheader`), its **TrustHeader operations** alert group and the **Ingest diagnostics**
+dashboard. Grafana evaluates these operational rules independently of D1 product alerts. The old
+per-domain Grafana no-report template is retired and is not applied.
 
-### `Ingest diagnostics` dashboard
+1. Run `just setup` in the checkout if the locked dependencies are not installed. Verify the
+   intended Grafana stack and API origin privately. Use the API origin itself, not a browser URL
+   that redirects to another host. Provide these variables in the operator's shell through private
+   configuration, with shell tracing off:
 
-UID `dmarc-ingest-diagnostics`, an 11-panel dashboard covering: stat panels for each of the five
-ingest counters; a `Pipeline throughput` timeseries across all five; a `Failures by category`
-timeseries grouped by `stage`; two tables breaking every counter down by `reporter_key` and by
-`domain_key`; a trace-lookup table joining the `receive email`, `publish ingest queue` and `process
-ingest message` spans on a shared correlation ID; and a recent-events log panel scoped to failed and
-unknown outcomes only. The default time range is the last 30 days. Its `folderUid` is `null` in
-source, and the module's own comment records why: dashboard folder placement is account state, not
-something the repository contract freezes — the root integration pass resolves the destination folder
-at publish time.
+   | Variable | Set to |
+   | --- | --- |
+   | `GRAFANA_PROVISION_ORIGIN` | The verified HTTPS API origin, without a path or trailing slash. |
+   | `GRAFANA_PROVISION_TOKEN_FILE` | The absolute path to the protected service-account token file. Use an account that can read the existing contact point and the Loki and Tempo data sources, read the folder and its resources, and create or update the managed rules and dashboard. Folder creation permission is only needed on the first apply if the folder does not exist. Scope writes to this folder where the stack allows. |
+   | `GRAFANA_PROVISION_CONTACT_POINT` | The exact Grafana contact point name for the owner's existing operational notifications. Copy it privately from **Alerting > Contact points**. This is the name, not a recipient address or webhook URL. |
 
-### Alert rules
-
-| Rule                                    | Detects                                                                                                            | Threshold                            | Severity |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------ | -------- |
-| `dmarc-ingest-no-report`                | No `received` counter events for a domain key inside its established reporting interval                            | `< 1` count in that interval         | warning  |
-| `dmarc-ingest-unknown-spike`            | `unknown`-outcome reports as a share of received reports, evaluated over a 5-minute window and held for 15 minutes | `> 0.05` (5 percent)                 | warning  |
-| `dmarc-ingest-dlq-spike`                | Dead-lettered reports as a share of received reports, evaluated over a 5-minute window and held for 15 minutes     | `> 0.01` (1 percent)                 | critical |
-| `dmarc-ingest-dlq-terminal-record-fail` | A DLQ message reached its terminal attempt while D1 recording still failed                                         | `> 0` structured events in 5 minutes | critical |
-
-The no-report rule is a template: `createNoReportAlert` instantiates one concrete alert per monitored
-domain key, deriving the query range from that domain's established reporting interval and requiring
-an opaque domain key as input.
+2. In an interactive terminal run `just grafana-provision`. Approve the confirmation only after
+   verifying the stack and contact point. Do not bypass it. Run only one apply at a time, and do not
+   move or edit these resources during an apply. The recipe verifies the existing contact point and
+   data sources before writing. It does not create or edit contact points or notification policies.
+   The rules are enabled on apply, so Grafana can send normal notifications if a condition is met.
+3. Record the redacted read-back summary. It lists the folder, dashboard and rule UIDs, confirms
+   routing to the configured point and reports the number of writes. A second confirmed apply on
+   the same release should report `"writes":0`. If a write fails partway through, check the reported
+   operation and re-apply after correcting the cause; there is no automatic rollback. If a UID is
+   already used outside the named folder or group, stop and inspect it rather than moving or
+   overwriting the other resource. If a folder with the same name and a different UID already
+   exists, resolve that conflict manually before retrying.
+4. For the first rollout, verify that the rule evaluations are not in error. Separately, open the
+   existing contact point with **Edit**, choose **Test**, and send one predefined test notification
+   without saving any changes. Confirm the owner received it. This proves delivery from Grafana;
+   it does not prove that any particular alert condition fired. Record the outcome without the
+   contact point name or destination. The recipe itself does not send a test.
 
 ## Where to look first when ingest looks wrong
 

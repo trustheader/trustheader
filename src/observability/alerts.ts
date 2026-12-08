@@ -58,23 +58,23 @@ function ratioQueries(
     {
       refId: "numerator",
       datasource: "logs",
-      query: metricCountQuery(numeratorMetric, SPIKE_EVALUATION_RANGE, numeratorFilters),
+      query: `${metricCountQuery(numeratorMetric, SPIKE_EVALUATION_RANGE, numeratorFilters)} or vector(0)`,
     },
     {
       refId: "received",
       datasource: "logs",
-      query: metricCountQuery(INGEST_METRICS.received.name, SPIKE_EVALUATION_RANGE, {
-        stage: "email",
-      }),
+      query: `${metricCountQuery(INGEST_METRICS.received.name, SPIKE_EVALUATION_RANGE, { stage: "email" })} or vector(0)`,
     },
     {
       refId: "ratio",
       datasource: "expression",
-      expression: "$numerator / max($received, 1)",
+      // Counts are non-negative integers. Grafana Math has no scalar max function.
+      expression: "$numerator / ($received + ($received == 0))",
     },
   ];
 }
 
+/** @deprecated Retired. This template must not be provisioned; D1 owns per-domain no-report. */
 export const NO_REPORT_ALERT_TEMPLATE: IngestAlertDefinition = {
   stack: OBSERVABILITY_STACK,
   uid: "dmarc-ingest-no-report",
@@ -246,8 +246,8 @@ export const PRE_RESOLUTION_RETENTION_BACKLOG_ALERT = retentionBacklogAlert({
     "Inspect eligibleBefore, eligibleAfter, oldestEligibleAt, rawDeleted, lifecycleDeleted, batches and hasMore; confirm report and processing-lease vetoes before changing a bound.",
 });
 
+/** Operational rules provisioned in Grafana. Product alerts do not belong here. */
 export const INGEST_ALERT_DEFINITIONS = Object.freeze([
-  NO_REPORT_ALERT_TEMPLATE,
   UNKNOWN_SPIKE_ALERT,
   DLQ_SPIKE_ALERT,
   TERMINAL_DLQ_FAILURE_ALERT,
@@ -284,6 +284,7 @@ function durationForLokiRange(
   return `${seconds}s`;
 }
 
+/** @deprecated Retired along with the no-report template. Do not provision the result. */
 export function createNoReportAlert(input: {
   readonly domainKey: string;
   readonly intervalSeconds: number;

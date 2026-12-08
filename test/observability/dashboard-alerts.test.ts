@@ -71,9 +71,8 @@ describe("m7kni diagnostics dashboard source", () => {
 });
 
 describe("m7kni ingest alerts", () => {
-  it("covers no-report, unknown and dead-letter conditions with real metric names", () => {
+  it("covers unknown and dead-letter conditions without including retired product alerts", () => {
     expect(INGEST_ALERT_DEFINITIONS).toEqual([
-      NO_REPORT_ALERT_TEMPLATE,
       UNKNOWN_SPIKE_ALERT,
       DLQ_SPIKE_ALERT,
       TERMINAL_DLQ_FAILURE_ALERT,
@@ -85,8 +84,11 @@ describe("m7kni ingest alerts", () => {
     expect(alertText).toContain(INGEST_METRICS.received.name);
     expect(alertText).toContain(INGEST_METRICS.unknown.name);
     expect(alertText).toContain(INGEST_METRICS.failed.name);
-    expect(alertText).toContain("${domain_key}");
-    expect(alertText).toContain("${established_interval}");
+    expect(alertText).not.toContain("${domain_key}");
+    expect(alertText).not.toContain("${established_interval}");
+    const retiredTemplate = JSON.stringify(NO_REPORT_ALERT_TEMPLATE);
+    expect(retiredTemplate).toContain("${domain_key}");
+    expect(retiredTemplate).toContain("${established_interval}");
     expect(TERMINAL_DLQ_FAILURE_ALERT.queries[0]?.query).toContain(
       'event="dead-letter-recording-terminal-failure"',
     );

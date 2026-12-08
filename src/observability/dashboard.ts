@@ -48,8 +48,7 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
   stack: OBSERVABILITY_STACK,
   uid: "dmarc-ingest-diagnostics",
   title: "Ingest diagnostics",
-  // Folder placement is account state, not frozen by the repository contract.
-  // The root integration pass must resolve the m7kni folder before publishing.
+  // The provisioning adapter supplies folder placement in the Grafana API envelope.
   folderUid: null,
   datasourceRefs: GRAFANA_DATASOURCE_REFS,
   time: { from: "now-30d", to: "now" },
