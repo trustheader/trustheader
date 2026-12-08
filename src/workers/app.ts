@@ -784,11 +784,27 @@ export async function handleAppRequest(
 
   if (env.ASSETS !== undefined) {
     const response = await env.ASSETS.fetch(request);
+    if (isHashedAssetPath(url.pathname) && isHtmlResponse(response)) {
+      logger.warn("request-rejected", context, {
+        outcome: "rejected",
+        httpStatus: 404,
+      });
+      return new Response("Asset not found", {
+        status: 404,
+        headers: {
+          "cache-control": "no-store",
+          "x-correlation-id": context.correlationId,
+        },
+      });
+    }
     logger.info("request-received", context, {
       outcome: "accepted",
       httpStatus: response.status,
     });
-    return isDemoModeEnabled(env.DEMO_MODE) ? injectDemoModeHint(response) : response;
+    const prepared = isDemoModeEnabled(env.DEMO_MODE)
+      ? await injectDemoModeHint(response)
+      : response;
+    return withVersionSkewVaryHeaders(prepared);
   }
 
   logger.info("request-rejected", context, {
@@ -798,6 +814,41 @@ export async function handleAppRequest(
   return new Response("Not found", {
     status: 404,
     headers: { "x-correlation-id": context.correlationId },
+  });
+}
+
+const VERSION_ROUTING_VARY_HEADERS = [
+  "Cloudflare-Workers-Version-Key",
+  "Cloudflare-Workers-Version-Overrides",
+];
+
+function isHashedAssetPath(pathname: string): boolean {
+  return pathname.startsWith("/assets/");
+}
+
+function isHtmlResponse(response: Response): boolean {
+  return response.headers.get("content-type")?.toLowerCase().includes("text/html") ?? false;
+}
+
+function withVersionSkewVaryHeaders(response: Response): Response {
+  if (!isHtmlResponse(response)) return response;
+  const headers = new Headers(response.headers);
+  const existing = (headers.get("vary") ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  const lower = new Set(existing.map((entry) => entry.toLowerCase()));
+  for (const headerName of VERSION_ROUTING_VARY_HEADERS) {
+    if (!lower.has(headerName.toLowerCase())) {
+      existing.push(headerName);
+      lower.add(headerName.toLowerCase());
+    }
+  }
+  headers.set("vary", existing.join(", "));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
   });
 }
 

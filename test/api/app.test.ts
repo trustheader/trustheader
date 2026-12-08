@@ -70,6 +70,85 @@ describe("application API integration", () => {
     expect(await normal.text()).not.toContain("trustheader-demo-mode");
     expect(await demo.text()).toContain('<meta name="trustheader-demo-mode" content="true">');
     expect(demo.headers.get("content-length")).toBeNull();
+    expect(normal.headers.get("vary")).toContain("Cloudflare-Workers-Version-Key");
+    expect(normal.headers.get("vary")).toContain("Cloudflare-Workers-Version-Overrides");
+  });
+
+  it("returns 404 no-store instead of HTML SPA fallback when a hashed /assets/ file is missing", async () => {
+    const asset = vi.fn((req: Request) => {
+      const { pathname } = new URL(req.url);
+      if (pathname === "/assets/index-present.js") {
+        return Promise.resolve(
+          new Response("console.log('ok');", {
+            status: 200,
+            headers: { "content-type": "application/javascript; charset=utf-8" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response("<!doctype html><html><body>SPA fallback</body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+      );
+    });
+    const env = {
+      ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+      ACCESS_POLICY_AUD: "a".repeat(32),
+      ASSETS: { fetch: asset },
+    };
+    const verification = { verifyToken: () => Promise.resolve({ sub: "operator" }) };
+
+    const missingAsset = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/assets/index-other-version.js", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      env,
+      verification,
+    );
+    expect(missingAsset.status).toBe(404);
+    expect(missingAsset.headers.get("cache-control")).toBe("no-store");
+
+    const presentAsset = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/assets/index-present.js", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      env,
+      verification,
+    );
+    expect(presentAsset.status).toBe(200);
+    expect(presentAsset.headers.get("content-type")).toContain("application/javascript");
+  });
+
+  it("merges version-routing Vary headers into HTML responses without discarding existing Vary values", async () => {
+    const asset = vi.fn(() =>
+      Promise.resolve(
+        new Response("<!doctype html><html><head></head><body></body></html>", {
+          status: 200,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            vary: "Accept-Encoding",
+          },
+        }),
+      ),
+    );
+    const response = await handleAppRequest(
+      new Request("https://dashboard.example.invalid/", {
+        headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+        ACCESS_POLICY_AUD: "a".repeat(32),
+        ASSETS: { fetch: asset },
+      },
+      { verifyToken: () => Promise.resolve({ sub: "operator" }) },
+    );
+
+    expect(response.status).toBe(200);
+    const varyTokens = (response.headers.get("vary") ?? "").split(",").map((entry) => entry.trim());
+    expect(varyTokens).toContain("Accept-Encoding");
+    expect(varyTokens).toContain("Cloudflare-Workers-Version-Key");
+    expect(varyTokens).toContain("Cloudflare-Workers-Version-Overrides");
   });
 
   it.each([

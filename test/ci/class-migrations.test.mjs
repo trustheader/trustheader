@@ -45,7 +45,7 @@ describe("Durable Object class migration release guard", () => {
         config: resolvedProductionConfig(),
         workflowSource: releaseWorkflow,
       }),
-    ).toEqual({ migrationCount: 9, requiredDeployments: ["app:v2", "public:v2"] });
+    ).toEqual({ migrationCount: 9, requiredDeployments: ["public:v2"] });
   });
 
   it("rejects public class deployment with production routes still declared", () => {
@@ -74,6 +74,30 @@ describe("Durable Object class migration release guard", () => {
     expect(() => verifyClassMigrations({ config, workflowSource: releaseWorkflow })).toThrow(
       "ingest:v3 differs from the class migration already applied in production; preserve it and add a new migration tag.",
     );
+
+    const appEdited = resolvedProductionConfig();
+    appEdited.env.app.migrations[1].new_sqlite_classes = ["ReplacementCoordinator"];
+    expect(() =>
+      verifyClassMigrations({ config: appEdited, workflowSource: releaseWorkflow }),
+    ).toThrow(
+      "app:v2 differs from the class migration already applied in production; preserve it and add a new migration tag.",
+    );
+  });
+
+  it("rejects leaving a stale historical class-migration deploy step before staged canary uploads", () => {
+    const staleWorkflow = releaseWorkflow.replace(
+      uploadStep,
+      `      - name: Apply Durable Object class migration app:v2
+        run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --tag "$RELEASE_SHA" --secrets-file "$RUNNER_TEMP/app-secrets.json"
+${uploadStep}`,
+    );
+
+    expect(() =>
+      verifyClassMigrations({
+        config: resolvedProductionConfig(),
+        workflowSource: staleWorkflow,
+      }),
+    ).toThrow(/app:v2 is already applied in production.*remove/u);
   });
 
   it("accepts a new migration only with its named strict deploy before staged uploads", () => {
@@ -88,7 +112,7 @@ ${uploadStep}`,
 
     expect(verifyClassMigrations({ config, workflowSource })).toEqual({
       migrationCount: 10,
-      requiredDeployments: ["app:v2", "ingest:v4", "public:v2"],
+      requiredDeployments: ["ingest:v4", "public:v2"],
     });
   });
 
@@ -151,7 +175,7 @@ ${uploadStep}`,
 ${uploadStep}`,
       );
 
-    expect(() => verifyClassMigrations({ config, workflowSource })).toThrow("app:v2");
+    expect(() => verifyClassMigrations({ config, workflowSource })).toThrow("ingest:v4");
   });
 
   it("runs the guard against the prepared production configuration before any upload", () => {

@@ -447,24 +447,19 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
         run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env smtp_probe --tag "$RELEASE_SHA" --containers-rollout immediate
-      - name: Prepare the app secret file for its class migration
-        env:
-          PRODUCTION_ACCESS_ADMIN_IDENTITIES: ${{ secrets.PRODUCTION_ACCESS_ADMIN_IDENTITIES }}
-          PRODUCTION_MCP_AUTH_TOKEN: ${{ secrets.PRODUCTION_MCP_AUTH_TOKEN }}
-        run: |
-          node scripts/ci/write-production-secret-files.mjs \
-            --app-output "$RUNNER_TEMP/app-secrets.json" \
-            --mcp-output "$RUNNER_TEMP/mcp-secrets.json"
-          rm -f "$RUNNER_TEMP/mcp-secrets.json"
-      - name: Apply Durable Object class migration app:v2
+      # Capture each ordinary Worker's pre-release active version before any
+      # version upload or rollout mutates live deployments, so an automated
+      # canary rollback always restores the prior release's version.
+      - name: Record previous active Worker versions for canary rollback
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
-        run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env app --tag "$RELEASE_SHA" --secrets-file "$RUNNER_TEMP/app-secrets.json"
-      - name: Remove the app class-migration secret file
-        if: always()
-        run: rm -f "$RUNNER_TEMP/app-secrets.json"
+        run: >-
+          node scripts/release/canary-deploy.mjs snapshot
+          --cwd "$RUNNER_TEMP"
+          --config "$RUNNER_TEMP/wrangler.production.json"
+          --workers relay_control,processor,report_auth_dns,ingest,app,mcp,relay
+          --output "$RUNNER_TEMP/previous-versions.json"
       # With no routes declared, Wrangler skips domain publication without detaching domains.
       - name: Apply Durable Object class migration public:v2
         env:
@@ -559,13 +554,23 @@ jobs:
           printf '%s\n' "$mcp_version" > "$RUNNER_TEMP/mcp-version-id"
       - name: Deploy all seven ordinary uploaded versions in dependency order
         env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          for worker_env in relay_control processor report_auth_dns ingest app mcp relay; do
-            version_id="$(<"$RUNNER_TEMP/$worker_env-version-id")"
-            npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
-          done
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
+        run: >-
+          node scripts/release/canary-deploy.mjs ramp
+          --cwd "$RUNNER_TEMP"
+          --config "$RUNNER_TEMP/wrangler.production.json"
+          --workers relay_control,processor,report_auth_dns,ingest,app,mcp,relay
+          --version-dir "$RUNNER_TEMP"
+          --previous-versions "$RUNNER_TEMP/previous-versions.json"
+          --client-index dist/client/index.html
+          --canary-percentage 10
+          --smoke-samples 10
+          --max-error-rate 0
+          --release-sha "$RELEASE_SHA"
       - name: Attach declared custom domains
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

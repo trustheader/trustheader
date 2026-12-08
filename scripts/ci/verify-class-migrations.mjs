@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 const HISTORICAL_MIGRATIONS = new Map(
   [
     ["app:v1", { tag: "v1", new_sqlite_classes: ["AuthenticatedApiRateLimiter"] }],
+    ["app:v2", { tag: "v2", new_sqlite_classes: ["MtaStsPublicationCoordinator"] }],
     ["ingest:v1", { tag: "v1", new_sqlite_classes: ["InboundAdmissionState"] }],
     ["ingest:v2", { tag: "v2", new_sqlite_classes: ["PreQueueDurableInbox"] }],
     ["ingest:v3", { tag: "v3", new_sqlite_classes: ["InboundExtractionCounterState"] }],
@@ -159,11 +160,22 @@ export function verifyClassMigrations({ config, workflowSource }) {
       );
     }
   }
+  const steps = productionDeploySteps(workflowSource);
+  for (const step of steps) {
+    const appliedIdentity =
+      /^Apply Durable Object class migration ([a-z][a-z0-9_]*:[A-Za-z0-9._-]+)$/u.exec(
+        step.name,
+      )?.[1];
+    if (appliedIdentity !== undefined && HISTORICAL_MIGRATIONS.has(appliedIdentity)) {
+      fail(
+        `${appliedIdentity} is already applied in production; remove "${step.name}" so ordinary releases deploy through staged canary uploads instead of a full pre-canary deploy.`,
+      );
+    }
+  }
   if (required.length === 0) {
     return { migrationCount: migrations.length, requiredDeployments: [] };
   }
 
-  const steps = productionDeploySteps(workflowSource);
   const guardCommand =
     'node scripts/ci/verify-class-migrations.mjs --config "$RUNNER_TEMP/wrangler.production.json" --workflow .github/workflows/release.yml';
   const guardIndex = steps.findIndex((step) => unconditionalRunCommand(step) === guardCommand);
