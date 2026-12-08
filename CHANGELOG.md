@@ -1,5 +1,53 @@
 # Changelog
 
+## [0.39.0](https://github.com/m7kni/dmarc-reporties/compare/v0.38.0...v0.39.0) (2026-12-08)
+
+
+### Features
+
+* **alerts:** organise rules and improve editor feedback ([#739](https://github.com/m7kni/dmarc-reporties/issues/739)) ([d1b5039](https://github.com/m7kni/dmarc-reporties/commit/d1b503925673d1a15ef96ac1ecd32e21fee4ffd5))
+* **domains:** suggest sending intent from observed mail ([#781](https://github.com/m7kni/dmarc-reporties/issues/781)) ([741ab1e](https://github.com/m7kni/dmarc-reporties/commit/741ab1e348431049c2b3f6c6f2e81c6e9820cd85))
+* **evidence:** lead with counts and per-domain controls ([#761](https://github.com/m7kni/dmarc-reporties/issues/761)) ([8535fc2](https://github.com/m7kni/dmarc-reporties/commit/8535fc249ddcf873f1bdaa1b7c86a98e33261015))
+* **observability:** alert when operational signals stall ([6ebd9fe](https://github.com/m7kni/dmarc-reporties/commit/6ebd9fe9df2a5b75270f182030e8bc2d232489cf))
+* **observability:** report daily and queue outcomes ([#749](https://github.com/m7kni/dmarc-reporties/issues/749)) ([6fb7e64](https://github.com/m7kni/dmarc-reporties/commit/6fb7e64334f3e308f702e77500b3a4c734007dcd))
+* **overview:** show what changed and what needs attention ([#764](https://github.com/m7kni/dmarc-reporties/issues/764)) ([aee4152](https://github.com/m7kni/dmarc-reporties/commit/aee4152aa937dce9e6dbd1498ddbec15853610e7))
+* **release:** print an offline release recovery plan ([#734](https://github.com/m7kni/dmarc-reporties/issues/734)) ([9157e11](https://github.com/m7kni/dmarc-reporties/commit/9157e1177afd265c701a0e609eb6a12d754a7629))
+* **rollout:** review enforcement one domain at a time ([#742](https://github.com/m7kni/dmarc-reporties/issues/742)) ([cf83165](https://github.com/m7kni/dmarc-reporties/commit/cf83165d7c55db1a9a367c63d20561bbbedb442e))
+
+
+### Bug Fixes
+
+* **assessment:** bound cache waits and disclose failed attempts ([#722](https://github.com/m7kni/dmarc-reporties/issues/722)) ([c69dc10](https://github.com/m7kni/dmarc-reporties/commit/c69dc107b8d93473628214f1d6ecff1d95a4b710))
+* **console:** make dense evidence lists easier to scan ([#779](https://github.com/m7kni/dmarc-reporties/issues/779)) ([627ae87](https://github.com/m7kni/dmarc-reporties/commit/627ae870b3d926f3663b999d810882414dc927ac))
+* **console:** make operator lists fit phone widths ([#788](https://github.com/m7kni/dmarc-reporties/issues/788)) ([5fa0ccf](https://github.com/m7kni/dmarc-reporties/commit/5fa0ccf08bcdb28788166c50d63cf4dbc7f49ae3))
+* **domains:** keep domain navigation and DNS evidence together ([#727](https://github.com/m7kni/dmarc-reporties/issues/727)) ([ed1ff5f](https://github.com/m7kni/dmarc-reporties/commit/ed1ff5f30d75c835aca39b44561fcb488eae4b17))
+* **ingest:** bound inbound attachment discard work ([#707](https://github.com/m7kni/dmarc-reporties/issues/707)) ([b3afc8c](https://github.com/m7kni/dmarc-reporties/commit/b3afc8c1cca49aaa937fdf82382fab27d2126b14))
+* **ingest:** deduplicate evidence from the same journal original ([#756](https://github.com/m7kni/dmarc-reporties/issues/756)) ([3dd2aff](https://github.com/m7kni/dmarc-reporties/commit/3dd2affc29d72ae6bcacda8f93ad9a025ff681cf))
+* **ingest:** report bounded discard diagnostic details ([#755](https://github.com/m7kni/dmarc-reporties/issues/755)) ([8e23cc6](https://github.com/m7kni/dmarc-reporties/commit/8e23cc6c927fef2deb38e4fdd7f46fc4d7d0346f))
+* **observability:** emit ingest outcomes and label production metrics ([#708](https://github.com/m7kni/dmarc-reporties/issues/708)) ([250c81e](https://github.com/m7kni/dmarc-reporties/commit/250c81e0166380dc1d67dffea1913995ca9f1ef6))
+* **observability:** query production ingest diagnostics ([#766](https://github.com/m7kni/dmarc-reporties/issues/766)) ([8bbc43f](https://github.com/m7kni/dmarc-reporties/commit/8bbc43fb63d2516172d0f87eaa3a8c7ce1808d4b))
+* **policy:** label unbaselined history without changing enforcement ([#750](https://github.com/m7kni/dmarc-reporties/issues/750)) ([52f5c41](https://github.com/m7kni/dmarc-reporties/commit/52f5c41bf2bcf7cb0842f79a715a9aabb2c57e24))
+* **processor:** isolate daily jobs with per-job deadlines ([#729](https://github.com/m7kni/dmarc-reporties/issues/729)) ([c4d2bcd](https://github.com/m7kni/dmarc-reporties/commit/c4d2bcd5c80488930a6974e7c88410c3eb521a8b))
+* **rdap:** wake for expiry and dispatch concurrent registration changes ([#774](https://github.com/m7kni/dmarc-reporties/issues/774)) ([55e0ae0](https://github.com/m7kni/dmarc-reporties/commit/55e0ae0066b0b510f7f973c92d9e0cf03ea50be3))
+* **release:** time and fail fast on local database restore ([f77f25b](https://github.com/m7kni/dmarc-reporties/commit/f77f25bf4de203e7aa8a6f730921d48b9592f481))
+* **ui:** make form errors actionable without moving the submit button ([#772](https://github.com/m7kni/dmarc-reporties/issues/772)) ([89bd651](https://github.com/m7kni/dmarc-reporties/commit/89bd651db76a9aa4e20f2e3e4c1b892e390d5790))
+
+
+### Performance
+
+* **retention:** batch archive leases and measure throughput ([#709](https://github.com/m7kni/dmarc-reporties/issues/709)) ([59c5dc1](https://github.com/m7kni/dmarc-reporties/commit/59c5dc1abd71bbb3f2d76912e50ef45165ad173d))
+* **storage:** index global archive ownership lookups ([#762](https://github.com/m7kni/dmarc-reporties/issues/762)) ([84f1ae8](https://github.com/m7kni/dmarc-reporties/commit/84f1ae842e49ce8b471ab3394e96adf0a5a2a931))
+
+
+### Documentation
+
+* **operations:** align inbound and worker exposure guidance ([#725](https://github.com/m7kni/dmarc-reporties/issues/725)) ([671848e](https://github.com/m7kni/dmarc-reporties/commit/671848efcaf35a2ca0f7ee780124df7471ad0329))
+
+
+### Miscellaneous
+
+* **deps:** update dependency rknightion/.github to v1.45.2 ([#783](https://github.com/m7kni/dmarc-reporties/issues/783)) ([06006bd](https://github.com/m7kni/dmarc-reporties/commit/06006bd25f162f25f38765c669050b1456b7f9ad))
+
 ## [0.38.0](https://github.com/m7kni/dmarc-reporties/compare/v0.37.3...v0.38.0) (2026-12-08)
 
 
