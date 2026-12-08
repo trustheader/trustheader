@@ -26,6 +26,59 @@ const fakeDailyBudget = {
 };
 
 describe("inbound edge integration", () => {
+  it("logs a closed discard sub-reason without changing the extraction rejection", async () => {
+    const raw = [
+      "From: fictional-sender@source.invalid",
+      'Content-Type: multipart/mixed; boundary="fictional-delimiter"',
+      "",
+      "--fictional-delimiter",
+      "Content-Type: text/plain",
+      "",
+      "fictional-attachment-content",
+    ].join("\r\n");
+    const send = vi.fn();
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await expect(
+        handleInboundCopyAtEdge({
+          message: {
+            to: `inbound-${token}@reports.invalid`,
+            raw: stream(raw).raw,
+            rawSize: new TextEncoder().encode(raw).byteLength,
+          },
+          env: {
+            DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+            INGEST_QUEUE: { send },
+            ...admissionConfig,
+            INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+            INBOUND_ANALYSIS_ENABLED: "true",
+            REPORTING_DOMAIN: "reports.invalid",
+          },
+          receivedAt,
+        }),
+      ).rejects.toThrow("inbound-non-message-part-too-large");
+      expect(send).not.toHaveBeenCalled();
+      const events = logs.mock.calls
+        .map(([entry]) => JSON.parse(String(entry)) as Record<string, unknown>)
+        .filter((event) => event.event === "inbound-extraction-rejection");
+      expect(events).toEqual([
+        expect.objectContaining({
+          reason: "inbound-non-message-part-too-large",
+          discardSubReason: "unclosed-boundary",
+        }),
+      ]);
+      for (const rawValue of [
+        "fictional-delimiter",
+        "fictional-sender",
+        "fictional-attachment-content",
+      ]) {
+        expect(JSON.stringify(events)).not.toContain(rawValue);
+      }
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
   it("reports a qualifying copy even when structure capture is inactive", async () => {
     const raw = "From: sender@source.invalid\r\nTo: recipient@tenant.invalid\r\n\r\nSynthetic body";
     const queued: InboundQueueMessage[] = [];

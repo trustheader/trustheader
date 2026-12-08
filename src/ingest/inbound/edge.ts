@@ -319,6 +319,7 @@ function emitInboundExtractionDiagnostic(diagnostic: InboundExtractionDiagnostic
     JSON.stringify({
       event: "inbound-extraction-rejection",
       reason: diagnostic.reason,
+      discardSubReason: diagnostic.discardSubReason,
       partOrdinal: diagnostic.partOrdinal,
       contentTypeClass: diagnostic.contentTypeClass,
       sizeBucket: diagnostic.sizeBucket,
