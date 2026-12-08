@@ -90,7 +90,7 @@ describe("post-deploy authenticated smoke", () => {
   it("runs after all production version deployments and loads only the durable secret names", () => {
     const workflow = readFileSync(`${repositoryRoot}/.github/workflows/release.yml`, "utf8");
     const deployStep = workflow.indexOf(
-      "- name: Deploy all eight ordinary uploaded versions in dependency order",
+      "- name: Deploy all seven ordinary uploaded versions in dependency order",
     );
     const smokeStep = workflow.indexOf(
       "- name: Prove authenticated and public production reachability",

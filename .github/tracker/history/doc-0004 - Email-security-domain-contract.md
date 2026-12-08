@@ -445,6 +445,24 @@ transport establishes provenance. ARC evidence is advisory and never upgrades an
 `unverified-channel` verdict. Provenance remains first-class on every persisted verdict and every
 rollup derived from it.
 
+### 3.7 Isolated release ingest proof
+
+The release probe is not a tenant. Migration 0099 adds a named exception to the tenant-table rule:
+`release_ingest_proof` has no tenant key and is queried only by the release proof path. The released
+workflow issues a fresh expiring permit using the resolved shared database. The public Worker reserves
+exactly `POST /v1/tls?release-proof=v1` with `x-release-proof` set to `<proof-id>.<permit>`. An incomplete
+or invalid marker or header fails closed; it never selects the ordinary TLS sink. The shared HTTPS
+admission checks still apply. The permit authorises only the canonical bounded synthetic JSON bytes
+for that proof ID and is burned by the coordinator before any archive or Queue write.
+
+The proof archives under `release-proof/v1/`, outside the ordinary raw and staging namespaces. Its
+`kind: "release-ingest-proof-v1"` Queue envelope carries only the proof identity, deployment attempt,
+body digest and expiry. The processor handles this discriminator before ordinary tenant or dead-letter
+processing. Only the hardened TLS decode and parser result can produce a receipt. The release waits
+for that fresh receipt, not an HTTP acknowledgement. This path does not measure SMTP ingest or tenant
+report writes. Proof authority ends at absolute expiry; the existing five-minute processor schedule
+reclaims a bounded page of expired proof state and independently sweeps the reserved archive prefix.
+
 ## 4. Assessment engine seams
 
 ### 4.1 Check identity
@@ -530,6 +548,7 @@ Environment and binding names are frozen. A lane needing a new one adds it here 
 | `ANALYTICS` | Analytics Engine | Rollups |
 | `INGEST_QUEUE` | Queue producer/consumer | Ingest pointers |
 | `TLSRPT_RATE_LIMITER` | Rate Limiting | Per-client admission for the anonymous HTTPS TLS-report endpoint |
+| `RELEASE_PROOF_STATE` | Durable Object | Public-owned `ReleaseProofState`, bound by public and processor; one-shot permit and expiry, never a public status surface |
 | `CACHE` | KV | DNS and enrichment caches |
 | `EMAIL` | send_email | Outbound alerts and digests |
 | `PENDING_CHANGES_WORKFLOW` | Workflows | Durable approval-gated remediation orchestration in the authenticated `app` Worker; class `PendingChangeWorkflow` |
@@ -603,8 +622,9 @@ The public TLS-report ingress is `POST /v1/tls`. It accepts only `application/tl
 `application/tlsrpt+gzip`, requires an honest positive `Content-Length`, enforces
 `MAX_RAW_REPORT_BYTES` both before and while streaming, and applies `TLSRPT_RATE_LIMITER` to the
 edge-supplied client address before reading the body. It archives immutable bytes to `ARCHIVE` and
-enqueues only the standard pointer message through `INGEST_QUEUE`; HTTPS reports use empty SMTP
-envelope fields and a null message id. No dashboard path exists on this Worker. The processor accepts at most 100 policies and 1,000 total failure details per TLS-RPT report before any report write. The HTTPS channel authenticates no sender, so persisted submissions and analytics are explicitly sender-unverified and may be forged; a submitted count is never described as independently observed delivery proof.
+enqueues only the standard pointer message through `INGEST_QUEUE` for ordinary submissions; HTTPS reports
+use empty SMTP envelope fields and a null message id. Section 3.7 defines the separate release proof
+sink. No dashboard path exists on this Worker. The processor accepts at most 100 policies and 1,000 total failure details per TLS-RPT report before any report write. The HTTPS channel authenticates no sender, so persisted submissions and analytics are explicitly sender-unverified and may be forged; a submitted count is never described as independently observed delivery proof.
 
 JWT verification in `app` is mandatory **regardless** of Access configuration. A Worker is reachable
 at its `workers.dev` subdomain, preview URLs, routes and custom domains simultaneously; a

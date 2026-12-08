@@ -93,6 +93,7 @@ function shellTokens(command) {
 function appliesMigration(step, environment) {
   const command = unconditionalRunCommand(step);
   if (command === null) return false;
+  const config = environment === "public" ? "wrangler.bootstrap.json" : "wrangler.production.json";
   const base = [
     "npx",
     "wrangler",
@@ -101,7 +102,7 @@ function appliesMigration(step, environment) {
     "--cwd",
     '"$RUNNER_TEMP"',
     "--config",
-    '"$RUNNER_TEMP/wrangler.production.json"',
+    `"$RUNNER_TEMP/${config}"`,
     "--env",
     environment,
     "--tag",
@@ -179,8 +180,9 @@ export function verifyClassMigrations({ config, workflowSource }) {
       stepIndex >= uploadIndex ||
       !appliesMigration(steps[stepIndex], environment)
     ) {
+      const config = environment === "public" ? "no-exposure bootstrap" : "resolved production";
       fail(
-        `${identity} has no applying release step; add "${requiredStepName}" after the class-migration guard and before staged Worker uploads, running a strict deploy from the resolved production configuration.`,
+        `${identity} has no applying release step; add "${requiredStepName}" after the class-migration guard and before staged Worker uploads, running a strict deploy from the ${config} configuration.`,
       );
     }
   }

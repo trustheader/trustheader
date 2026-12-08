@@ -57,6 +57,7 @@ export interface ArchiveRawInput extends Omit<ArchiveKeyInput, "extension"> {
   rawSize: number;
   ingestOrigin?: IngestOrigin;
   keyGenerator: (input: ArchiveKeyInput) => string;
+  stagingKey?: string;
   fixedLengthStreamFactory?: FixedLengthStreamFactory;
 }
 
@@ -152,6 +153,7 @@ export async function archiveRaw({
   rawSize,
   ingestOrigin = "smtp",
   keyGenerator,
+  stagingKey: isolatedStagingKey,
   fixedLengthStreamFactory = createRuntimeFixedLengthStream,
 }: ArchiveRawInput): Promise<ArchivedRaw> {
   const r2Key = keyGenerator({ reportType, receivedAt, extension });
@@ -159,7 +161,7 @@ export async function archiveRaw({
   if (filename === undefined) {
     throw new Error("archive key must contain a filename");
   }
-  const stagingKey = `staging/${filename}`;
+  const stagingKey = isolatedStagingKey ?? `staging/${filename}`;
   const hashingStream = createHashingStream(raw);
   const fixedLengthStream = fixedLengthStreamFactory(rawSize);
 

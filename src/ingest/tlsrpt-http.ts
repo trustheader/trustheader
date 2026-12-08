@@ -7,6 +7,13 @@ import {
   createArchiveKeyGenerator,
   type FixedLengthStreamFactory,
 } from "../storage/archive";
+import { acceptReleaseProof, type ReleaseProofIntake } from "./release-proof/intake";
+import {
+  PROOF_CONTENT_TYPE,
+  PROOF_HEADER,
+  PROOF_MAX_BYTES,
+  PROOF_QUERY,
+} from "./release-proof/protocol";
 
 export const TLSRPT_HTTPS_PATH = "/v1/tls" as const;
 
@@ -31,6 +38,7 @@ export interface TlsrptHttpHandlerOptions {
   readonly now?: () => Date;
   readonly keyGenerator?: (input: ArchiveKeyInput) => string;
   readonly fixedLengthStreamFactory?: FixedLengthStreamFactory;
+  readonly releaseProof?: ReleaseProofIntake;
 }
 
 type TlsrptHttpHandler = (
@@ -50,6 +58,7 @@ export function createTlsrptHttpHandler({
   now = () => new Date(),
   keyGenerator = createArchiveKeyGenerator(),
   fixedLengthStreamFactory,
+  releaseProof,
 }: TlsrptHttpHandlerOptions): TlsrptHttpHandler {
   if (!Number.isSafeInteger(maximumRawBytes) || maximumRawBytes < 1) {
     throw new Error("maximumRawBytes must be a positive safe integer");
@@ -63,7 +72,12 @@ export function createTlsrptHttpHandler({
     if (request.method !== "POST") {
       return response(405, { allow: "POST" });
     }
-    if ([...url.searchParams].length !== 0) {
+    const permitHeader = request.headers.get(PROOF_HEADER);
+    const isReleaseProof = url.search === PROOF_QUERY;
+    if (
+      isReleaseProof !== (permitHeader !== null) ||
+      (!isReleaseProof && [...url.searchParams].length !== 0)
+    ) {
       return response(400);
     }
 
@@ -108,6 +122,26 @@ export function createTlsrptHttpHandler({
 
     const receivedAt = now().toISOString();
     try {
+      if (permitHeader !== null) {
+        if (
+          request.headers.get("content-type") !== PROOF_CONTENT_TYPE ||
+          request.headers.has("content-encoding")
+        )
+          return response(415);
+        if (rawSize > PROOF_MAX_BYTES) return response(413);
+        if (releaseProof === undefined) return response(503);
+        return response(
+          await acceptReleaseProof({
+            intake: releaseProof,
+            bucket: environment.ARCHIVE,
+            permitHeader,
+            body: enforceMaximumBytes(requestBody, Math.min(maximumRawBytes, PROOF_MAX_BYTES)),
+            rawSize,
+            receivedAt,
+            fixedLengthStreamFactory,
+          }),
+        );
+      }
       const archived = await archiveRaw({
         bucket: environment.ARCHIVE,
         raw: enforceMaximumBytes(requestBody, maximumRawBytes),

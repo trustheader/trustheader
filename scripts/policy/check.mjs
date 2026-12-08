@@ -422,7 +422,7 @@ function checkResolverBypass(relativePath, source, failures) {
 
 function checkTenantScoping(relativePath, source, failures) {
   const createTable =
-    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*(WITHOUT\s+ROWID\s*)?;/gi;
+    /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*(WITHOUT\s+ROWID\s*)?(STRICT\s*)?;/gi;
   for (const match of source.matchAll(createTable)) {
     if (/^migration_/i.test(match[1])) continue;
     if (match[1] === "pre_resolution_ingest_archive") {
@@ -471,6 +471,36 @@ function checkTenantScoping(relativePath, source, failures) {
       }
       continue;
     }
+    if (match[1].toLowerCase() === "release_ingest_proof") {
+      const expected = [
+        "proof_id text primary key not null",
+        "deployment_run_id text not null unique",
+        "release_sha text not null check (length(release_sha) = 40)",
+        "body_sha256 text not null check (length(body_sha256) = 64)",
+        "permit_sha256 text not null check (length(permit_sha256) = 64)",
+        "expires_at integer not null check (expires_at > 0)",
+        "processed_at integer",
+        "parsed_report_id text",
+        "parsed_policy_count integer",
+        "parsed_success_count integer",
+        "parsed_failure_count integer",
+        "check (processed_at is null or processed_at < expires_at)",
+      ];
+      const definitions = splitTopLevelSqlList(match[2]);
+      if (
+        path.basename(relativePath) !== "0099_release_ingest_proof.sql" ||
+        match[4] === undefined ||
+        definitions.length !== expected.length ||
+        definitions.some(
+          (column, index) => column.replace(/\s+/gu, " ").toLowerCase() !== expected[index],
+        )
+      ) {
+        failures.push(
+          `Domain contract §3.7: ${relativePath} must preserve the exact isolated release proof table.`,
+        );
+      }
+      continue;
+    }
     const hasExplicitTenantNotNull = /\btenant_id\s+(?:TEXT\s+)?NOT\s+NULL\b/iu.test(match[2]);
     const hasWithoutRowidTenantPrimaryKey =
       match[3] !== undefined && /\btenant_id\s+TEXT\s+PRIMARY\s+KEY\b/iu.test(match[2]);
@@ -491,6 +521,11 @@ function checkTenantScoping(relativePath, source, failures) {
     if (!sqlWord(statement[0], "alter") || !sqlWord(statement[1], "table")) continue;
     let target = statement[2];
     if (sqlName(target) && statement[3]?.value === ".") target = statement[4];
+    if (sqlName(target)?.toLowerCase() === "release_ingest_proof") {
+      failures.push(
+        `Domain contract §3.7: ${relativePath} alters the exact isolated release proof table.`,
+      );
+    }
     if (sqlName(target)?.toLowerCase() !== "pre_resolution_ingest_archive") continue;
 
     const addition = statement.filter((token, index) => !(index === 4 && sqlWord(token, "column")));

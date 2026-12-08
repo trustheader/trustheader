@@ -141,6 +141,7 @@ These controls are intentionally absent from `wrangler.jsonc`; the code applies 
 | `INBOUND_ADMISSION_STATE` | Durable Object | Tenant-scoped inbound admission reservations. | `src/workers/ingest.ts` |
 | `DURABLE_INBOX` | Durable Object | Bounded pre-queue durable inbox. | `src/workers/ingest.ts` |
 | `INBOUND_EXTRACTION_COUNTER` | Durable Object | Inbound extraction loss counter. | `src/workers/ingest.ts` |
+| `RELEASE_PROOF_STATE` | Durable Object | Public-owned one-shot permit state shared with the processor. Keeps the release probe out of tenant ingest state. | `src/workers/public.ts`, `src/workers/processor.ts` |
 | `HOSTED_ASSETS` | R2 bucket | Hosted BIMI assets, never report archive or inbound-copy storage. | `src/workers/public.ts` |
 | `PENDING_CHANGES_WORKFLOW` | Workflow | Durable approval-gated pending-change orchestration. | `src/workers/app.ts` |
 | `MTA_STS_PUBLICATION_COORDINATOR` | Durable Object | Serializes MTA-STS publication transitions. | `src/workers/app.ts` |
@@ -162,7 +163,7 @@ remains. It deliberately records source paths, not deployment identifiers or val
 | --- | --- |
 | `DB`, `ARCHIVE`, `INGEST_QUEUE`, `INGEST_RATE_LIMITER`, `INBOUND_ADMISSION_STATE`, `DURABLE_INBOX`, `INBOUND_EXTRACTION_COUNTER` | `src/workers/ingest.ts` |
 | `DURABLE_INBOX_BYTE_CAPACITY`, `DURABLE_INBOX_OBJECT_CAPACITY`, `DURABLE_INBOX_ACTIVE_IDENTITY_CAPACITY` | `src/ingest/durable-inbox/object.ts` |
-| `CACHE`, `REFERENCE_DATA`, `ANALYTICS`, `EMAIL`, `INGEST_DLQ`, `TENANT_COORDINATOR`, `TELEMETRY_SUBJECT_KEY_SECRET_STORE` | `src/workers/processor.ts` |
+| `CACHE`, `REFERENCE_DATA`, `ANALYTICS`, `EMAIL`, `INGEST_DLQ`, `TENANT_COORDINATOR`, `TELEMETRY_SUBJECT_KEY_SECRET_STORE`, `RELEASE_PROOF_STATE` | `src/workers/processor.ts` |
 | `WEBHOOK_SIGNING_SECRET_STORE` | `src/workers/processor.ts` |
 | `ALERT_CHANNEL_APPROVED_HOSTS_STORE` | `src/alerting/channels/approval.ts` |
 | `SMTP_PROBE`, `BLOCKLIST_DQS_KEY_STORE`, `SMTP_PROBE_SIGNING_IDENTITIES_STORE` | `src/coordination/handlers.ts` |

@@ -12,12 +12,23 @@ export default defineConfig(async () => {
   return {
     plugins: [
       cloudflareTest({
+        main: "./test/coordination/processor.worker.ts",
         wrangler: {
           configPath: "./wrangler.jsonc",
           environment: "processor",
         },
         miniflare: {
-          bindings: { TEST_MIGRATIONS: migrations },
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            OTLP_DEPLOYMENT_RUN_ID: "101.1",
+            OTLP_EXPORT_ENDPOINT: "",
+          },
+          durableObjects: {
+            RELEASE_PROOF_STATE: { className: "ReleaseProofState", useSQLite: true },
+          },
+          ratelimits: {
+            TLSRPT_RATE_LIMITER: { namespace_id: "1001", simple: { limit: 100, period: 60 } },
+          },
           serviceBindings: {
             SMTP_PROBE: smtpProbeUnavailable,
           },

@@ -465,13 +465,20 @@ jobs:
       - name: Remove the app class-migration secret file
         if: always()
         run: rm -f "$RUNNER_TEMP/app-secrets.json"
-      - name: Upload the six ordinary Workers without plain upload secrets
+      # With no routes declared, Wrangler skips domain publication without detaching domains.
+      - name: Apply Durable Object class migration public:v2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
+        run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.bootstrap.json" --env public --tag "$RELEASE_SHA"
+      - name: Upload the five ordinary Workers without plain upload secrets
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
         run: |
-          for worker_env in relay_control ingest processor report_auth_dns public relay; do
+          for worker_env in relay_control ingest processor report_auth_dns relay; do
             set +e
             upload_output="$(npx wrangler versions upload --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env" --tag "$RELEASE_SHA" 2>&1)"
             upload_exit=$?
@@ -550,12 +557,12 @@ jobs:
           mcp_version="$(sed -n 's/^Worker Version ID: //p' <<<"$mcp_output" | tail -n 1)"
           [[ "$mcp_version" =~ ^[0-9a-f-]{36}$ ]]
           printf '%s\n' "$mcp_version" > "$RUNNER_TEMP/mcp-version-id"
-      - name: Deploy all eight ordinary uploaded versions in dependency order
+      - name: Deploy all seven ordinary uploaded versions in dependency order
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for worker_env in relay_control processor report_auth_dns ingest public app mcp relay; do
+          for worker_env in relay_control processor report_auth_dns ingest app mcp relay; do
             version_id="$(<"$RUNNER_TEMP/$worker_env-version-id")"
             npx wrangler versions deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env" --version-id "$version_id" --percentage 100 --yes
           done
@@ -569,7 +576,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          for worker_env in smtp_probe ingest processor report_auth_dns app mcp public relay_control relay; do
+          # The public class deploy sets subdomain flags. Only the guarded step above
+          # may publish its domains. The read-back still includes public.
+          for worker_env in smtp_probe ingest processor report_auth_dns app mcp relay_control relay; do
             npx wrangler triggers deploy --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env "$worker_env"
           done
           node scripts/ci/verify-deployed-triggers.mjs \
@@ -596,6 +605,13 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/ci/run-release-browser-smoke.mjs
+      - name: Confirm the released processor handled a synthetic public TLS report
+        timeout-minutes: 4
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_SHA: ${{ needs.immutable-release.outputs.sha }}
+        run: node scripts/ci/release-ingest-proof.mjs --config "$RUNNER_TEMP/wrangler.production.json"
       - name: Publish final-production-deployment-status only after every gate passes
         env:
           GH_TOKEN: ${{ github.token }}

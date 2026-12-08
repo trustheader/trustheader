@@ -3,6 +3,7 @@ import { ChatThreadState as ChatThreadStateBase } from "../coordination/chat-thr
 import { resolveDefaultTenantId, type TenantDatabase } from "../data/tenant";
 import { serveHostedBimiAsset } from "../features/hosted-bimi";
 import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
+import { releaseProofNamespace } from "../ingest/release-proof/state";
 import {
   createTlsrptHttpHandler,
   TLSRPT_HTTPS_PATH,
@@ -28,6 +29,7 @@ import { type OtlpExportEnvironment, observeDirectOtlp } from "../observability"
 import type { SecretStoreBinding } from "../security/access";
 import { createLogger, createOperationContext } from "../shared/logging";
 
+export { ReleaseProofState } from "../ingest/release-proof/state";
 export type { ReportType } from "../shared/types";
 
 const logger = createLogger("public");
@@ -45,6 +47,7 @@ interface PublicEnvironment extends TlsrptHttpEnvironment, OtlpExportEnvironment
   readonly TEAMS_JWT_AUDIENCE?: string;
   readonly MAX_RAW_REPORT_BYTES: string;
   readonly TLSRPT_RATE_LIMITER: RateLimit;
+  readonly RELEASE_PROOF_STATE?: DurableObjectNamespace;
 }
 
 export async function handlePublicRequest(
@@ -92,6 +95,16 @@ export async function handlePublicRequest(
     }
     return createTlsrptHttpHandler({
       maximumRawBytes,
+      ...(env.DB === undefined || env.RELEASE_PROOF_STATE === undefined
+        ? {}
+        : {
+            releaseProof: {
+              database: env.DB as D1Database,
+              coordination: releaseProofNamespace(env.RELEASE_PROOF_STATE),
+              deploymentRunId: env.OTLP_DEPLOYMENT_RUN_ID,
+              queue: env.INGEST_QUEUE as Pick<Queue, "send">,
+            },
+          }),
       admit: async ({ tenantId, clientAddress }) => {
         if (clientAddress === null || clientAddress.trim().length === 0) {
           return false;

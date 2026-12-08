@@ -87,6 +87,12 @@ import {
 } from "../ingest/inbound/queue";
 import { hasInboundEvidence, writeInboundEvidenceQuality } from "../ingest/inbound/repository";
 import type { InboundCopyMessage } from "../ingest/inbound/types";
+import {
+  isReservedProofMessage,
+  processReleaseProof,
+  sweepReleaseProofs,
+} from "../ingest/release-proof/processor";
+import { releaseProofNamespace } from "../ingest/release-proof/state";
 import { createD1ChatSecurityEventStore } from "../integrations/chat";
 import {
   auditRetentionDays,
@@ -103,6 +109,7 @@ import {
   emitTerminalDeadLetterFailure,
   INGEST_SPANS,
   observeDirectOtlp,
+  type OtlpExportEnvironment,
   PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
   REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
   type WorkerTracing,
@@ -710,6 +717,19 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         } catch (error: unknown) {
           logProcessorFailure("pre-resolution-replay-failed", error, startedAt, { cron });
         }
+        if (env.RELEASE_PROOF_STATE !== undefined) {
+          try {
+            await sweepReleaseProofs({
+              database: env.DB,
+              archive: env.ARCHIVE,
+              coordination: releaseProofNamespace(env.RELEASE_PROOF_STATE),
+            });
+          } catch {
+            // No identifiers or storage errors from this isolated path go to the log.
+            logScheduledOutcome("release-ingest-proof-cleanup-failed", cron, {}, "error");
+            firstFailure ??= new Error("Synthetic ingest proof cleanup failed");
+          }
+        }
         const exportFailure = await runAndLogScheduledExportWork(
           env,
           cron,
@@ -1239,6 +1259,40 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       env: Cloudflare.ProcessorEnv,
       executionContext?: { readonly tracing?: WorkerTracing },
     ): Promise<void> {
+      const messages: Message[] = [];
+      const isDeadLetter = batch.queue.endsWith("-dlq");
+      for (const message of batch.messages) {
+        if (!isReservedProofMessage(message.body)) {
+          messages.push(message);
+          continue;
+        }
+        try {
+          if (!isDeadLetter && env.RELEASE_PROOF_STATE !== undefined) {
+            await processReleaseProof({
+              value: message.body,
+              stores: {
+                database: env.DB,
+                archive: env.ARCHIVE,
+                coordination: releaseProofNamespace(env.RELEASE_PROOF_STATE),
+              },
+              deploymentRunId: (env as OtlpExportEnvironment).OTLP_DEPLOYMENT_RUN_ID,
+              maximumRawBytes: requiredPositiveInteger(
+                env.MAX_RAW_REPORT_BYTES,
+                "MAX_RAW_REPORT_BYTES",
+              ),
+              maximumDecompressedBytes: requiredPositiveInteger(
+                env.MAX_DECOMPRESSED_BYTES,
+                "MAX_DECOMPRESSED_BYTES",
+              ),
+            });
+          }
+          message.ack();
+        } catch {
+          message.retry({ delaySeconds: 30 });
+        }
+      }
+      if (messages.length === 0) return;
+
       const secretEnvironment = env as ProcessorSecretEnvironment;
       const telemetry = createIngestTelemetry({
         serviceName: env.TELEMETRY_SERVICE_NAME,
@@ -1252,9 +1306,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         loadPublicSuffixIndex: () => loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
       };
       const inboundRdap = createRdapClient(inboundRdapOptions);
-      if (batch.queue.endsWith("-dlq")) {
+      if (isDeadLetter) {
         const reportDeadLetters: Message[] = [];
-        for (const message of batch.messages) {
+        for (const message of messages) {
           if (isInboundNotAssessableMessage(message.body)) {
             try {
               await persistInboundNotAssessableMessage(
@@ -1478,7 +1532,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         },
       };
       const reportMessages: Message[] = [];
-      for (const message of batch.messages) {
+      for (const message of messages) {
         if (isInboundNotAssessableMessage(message.body)) {
           try {
             await persistInboundNotAssessableMessage(

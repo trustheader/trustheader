@@ -1,0 +1,24 @@
+{
+  "env": {
+    "public": {
+      "name": "synthetic-public",
+      "routes": [{ "pattern": "proof.example.invalid", "custom_domain": true }],
+      "vars": {
+        "PUBLIC_HOSTED_ASSET_ORIGIN": "https://proof.example.invalid",
+        "OTLP_DEPLOYMENT_RUN_ID": "101.1"
+      },
+      "d1_databases": [{ "binding": "DB", "database_id": "00000000-0000-4000-8000-000000000001" }],
+      "r2_buckets": [{ "binding": "ARCHIVE", "bucket_name": "synthetic-archive" }],
+      "queues": { "producers": [{ "binding": "INGEST_QUEUE", "queue": "synthetic-ingest" }] }
+    },
+    "processor": {
+      "vars": { "OTLP_DEPLOYMENT_RUN_ID": "101.1" },
+      "d1_databases": [{ "binding": "DB", "database_id": "00000000-0000-4000-8000-000000000001" }],
+      "r2_buckets": [{ "binding": "ARCHIVE", "bucket_name": "synthetic-archive" }],
+      "queues": {
+        "producers": [{ "binding": "INGEST_QUEUE", "queue": "synthetic-ingest" }],
+        "consumers": [{ "queue": "synthetic-ingest" }]
+      }
+    }
+  }
+}

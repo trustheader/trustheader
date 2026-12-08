@@ -785,6 +785,16 @@ async function decodeDirectArchive(
 ): Promise<readonly DecodedReport[]> {
   const bytes = await readBoundedArchive(body, maxRawBytes);
   const filename = r2Key.split("/").at(-1) ?? null;
+  return decodeDirectArchiveBytes(bytes, filename, maxDecompressedBytes, ingestBudget);
+}
+
+/** Direct HTTPS and upload archives share the same hardened decode path. */
+export async function decodeDirectArchiveBytes(
+  bytes: Uint8Array,
+  filename: string | null,
+  maxDecompressedBytes: number,
+  ingestBudget: ReceiptIngestBudget,
+): Promise<readonly DecodedReport[]> {
   const payloads = await unwrapPayload(bytes, {
     filename,
     maxDecompressedBytes,

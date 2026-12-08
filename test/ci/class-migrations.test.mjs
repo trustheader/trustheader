@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { verifyClassMigrations } from "../../scripts/ci/verify-class-migrations.mjs";
 
 const releaseWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+const uploadStep = "      - name: Upload the five ordinary Workers without plain upload secrets";
 
 function resolvedProductionConfig() {
   return {
@@ -25,7 +26,10 @@ function resolvedProductionConfig() {
         migrations: [{ tag: "v1", new_sqlite_classes: ["TenantCoordinator"] }],
       },
       public: {
-        migrations: [{ tag: "v1", new_sqlite_classes: ["ChatThreadState"] }],
+        migrations: [
+          { tag: "v1", new_sqlite_classes: ["ChatThreadState"] },
+          { tag: "v2", new_sqlite_classes: ["ReleaseProofState"] },
+        ],
       },
       smtp_probe: {
         migrations: [{ tag: "v1", new_sqlite_classes: ["SmtpProbeContainer"] }],
@@ -35,13 +39,23 @@ function resolvedProductionConfig() {
 }
 
 describe("Durable Object class migration release guard", () => {
-  it("accepts historical migrations plus the current explicitly deployed migration", () => {
+  it("accepts historical migrations plus the current explicitly deployed migrations", () => {
     expect(
       verifyClassMigrations({
         config: resolvedProductionConfig(),
         workflowSource: releaseWorkflow,
       }),
-    ).toEqual({ migrationCount: 8, requiredDeployments: ["app:v2"] });
+    ).toEqual({ migrationCount: 9, requiredDeployments: ["app:v2", "public:v2"] });
+  });
+
+  it("rejects public class deployment with production routes still declared", () => {
+    const workflowSource = releaseWorkflow.replace(
+      '"$RUNNER_TEMP/wrangler.bootstrap.json" --env public --tag',
+      '"$RUNNER_TEMP/wrangler.production.json" --env public --tag',
+    );
+    expect(() =>
+      verifyClassMigrations({ config: resolvedProductionConfig(), workflowSource }),
+    ).toThrow(/public:v2 has no applying release step.*no-exposure bootstrap/u);
   });
 
   it("rejects a resolved migration with no explicit release deploy step", () => {
@@ -66,15 +80,15 @@ describe("Durable Object class migration release guard", () => {
     const config = resolvedProductionConfig();
     config.env.ingest.migrations.push({ tag: "v4", new_sqlite_classes: ["FutureState"] });
     const workflowSource = releaseWorkflow.replace(
-      "      - name: Upload the six ordinary Workers without plain upload secrets",
+      uploadStep,
       `      - name: Apply Durable Object class migration ingest:v4
         run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env ingest --tag "$RELEASE_SHA"
-      - name: Upload the six ordinary Workers without plain upload secrets`,
+${uploadStep}`,
     );
 
     expect(verifyClassMigrations({ config, workflowSource })).toEqual({
-      migrationCount: 9,
-      requiredDeployments: ["app:v2", "ingest:v4"],
+      migrationCount: 10,
+      requiredDeployments: ["app:v2", "ingest:v4", "public:v2"],
     });
   });
 
@@ -99,10 +113,10 @@ describe("Durable Object class migration release guard", () => {
     const config = resolvedProductionConfig();
     config.env.ingest.migrations.push({ tag: "v4", new_sqlite_classes: ["FutureState"] });
     const workflowSource = releaseWorkflow.replace(
-      "      - name: Upload the six ordinary Workers without plain upload secrets",
+      uploadStep,
       `      - name: Apply Durable Object class migration ingest:v4
 ${runLine}
-      - name: Upload the six ordinary Workers without plain upload secrets`,
+${uploadStep}`,
     );
 
     expect(() => verifyClassMigrations({ config, workflowSource })).toThrow("ingest:v4");
@@ -112,11 +126,11 @@ ${runLine}
     const config = resolvedProductionConfig();
     config.env.ingest.migrations.push({ tag: "v4", new_sqlite_classes: ["FutureState"] });
     const workflowSource = releaseWorkflow.replace(
-      "      - name: Upload the six ordinary Workers without plain upload secrets",
+      uploadStep,
       `      - name: Apply Durable Object class migration ingest:v4
         if: success()
         run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env ingest --tag "$RELEASE_SHA"
-      - name: Upload the six ordinary Workers without plain upload secrets`,
+${uploadStep}`,
     );
 
     expect(() => verifyClassMigrations({ config, workflowSource })).toThrow("ingest:v4");
@@ -131,10 +145,10 @@ ${runLine}
         "      - name: Verify every Durable Object class migration has an explicit deploy step\n        if: success()",
       )
       .replace(
-        "      - name: Upload the six ordinary Workers without plain upload secrets",
+        uploadStep,
         `      - name: Apply Durable Object class migration ingest:v4
         run: npx wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env ingest --tag "$RELEASE_SHA"
-      - name: Upload the six ordinary Workers without plain upload secrets`,
+${uploadStep}`,
       );
 
     expect(() => verifyClassMigrations({ config, workflowSource })).toThrow("app:v2");
