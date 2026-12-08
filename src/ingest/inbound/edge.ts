@@ -224,20 +224,21 @@ export async function handleInboundCopyAtEdge(input: {
     classified.classification,
   );
   const capture = captureDecision.request;
-  if (captureMode !== null) {
-    console.log(
-      JSON.stringify({
-        event: "inbound-capture-edge-outcome",
-        outcome:
-          capture === undefined
-            ? captureOutcome === "header-name-cardinality-exceeded"
-              ? captureOutcome
-              : captureDecision.outcome
-            : captureDecision.outcome,
-        classification: classified.classification,
-      }),
-    );
-  }
+  const outcome =
+    captureMode === null
+      ? "capture-not-requested"
+      : capture === undefined && captureOutcome === "header-name-cardinality-exceeded"
+        ? captureOutcome
+        : captureDecision.outcome;
+  // An operator must be able to distinguish a qualifying copy from route
+  // silence without enabling temporary structure capture.
+  console.log(
+    JSON.stringify({
+      event: "inbound-capture-edge-outcome",
+      outcome,
+      classification: classified.classification,
+    }),
+  );
   const envelopeSender = input.message.from?.trim();
   const senderHmacs =
     headerSender === null || envelopeSender === undefined || envelopeSender === ""

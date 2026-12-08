@@ -123,7 +123,7 @@ copying one from this repository. Every identifier remains a placeholder.
 | `INBOUND_ANALYSIS_ENABLED` | ingest, app | `false` | Enables inbound-copy analysis only when explicitly set to `true`. | `src/ingest/inbound/edge.ts` |
 | `PUBLIC_HOSTED_ASSET_ORIGIN` | app, public | `<public-host>` HTTPS origin | Origin used when the app renders hosted BIMI asset URLs. | `src/workers/app.ts`, `src/workers/public.ts` |
 | `RELAY_FROM_ADDRESS` | relay | `<relay-sender-address>` | Fixed sender used by the isolated relay Worker; it is never caller-selected. | `src/workers/relay.ts` |
-| `TELEMETRY_SERVICE_NAME` | deployed Workers | `<worker-name>` | Resource service name attached to direct telemetry. | `src/observability/direct-otlp.ts` |
+| `TELEMETRY_SERVICE_NAME` | ingest, processor | Worker-specific fallback | Deployed service name on ingest telemetry and direct OTLP. Other Workers without this binding retain their direct-export names. | `src/observability/otlp.ts` |
 
 ### Optional source-read variables
 

@@ -57,6 +57,8 @@ export interface OtlpOperationEvent {
 }
 
 export interface OtlpExportEnvironment {
+  /** Existing deployed service identity; absent or blank keeps the Worker fallback. */
+  readonly TELEMETRY_SERVICE_NAME?: string;
   readonly OTLP_EXPORT_ENDPOINT?: string;
   readonly OTLP_EXPORT_AUTHORIZATION_STORE?: Pick<SecretsStoreSecret, "get">;
   readonly OTLP_EXPORT_AUTHORIZATION?: string;
@@ -92,6 +94,7 @@ interface OtlpExportConfiguration {
   readonly authorization?: string;
   readonly authorizationStore?: Pick<SecretsStoreSecret, "get">;
   readonly deploymentRunId: string;
+  readonly serviceName?: string;
   readonly environmentName?: TelemetryEnvironmentName;
   readonly logsUrl: string;
   readonly metricsUrl: string;
@@ -115,6 +118,7 @@ function configuredExporter(env: OtlpExportEnvironment): OtlpExportConfiguration
   const authorization = env.OTLP_EXPORT_AUTHORIZATION?.trim();
   const authorizationStore = env.OTLP_EXPORT_AUTHORIZATION_STORE;
   const deploymentRunId = env.OTLP_DEPLOYMENT_RUN_ID?.trim();
+  const serviceName = env.TELEMETRY_SERVICE_NAME?.trim();
   const environmentName = telemetryEnvironmentName(env.DEPLOYMENT_ENVIRONMENT_NAME);
   if (
     endpoint === undefined ||
@@ -142,6 +146,7 @@ function configuredExporter(env: OtlpExportEnvironment): OtlpExportConfiguration
       ...(authorization === undefined || authorization === "" ? {} : { authorization }),
       ...(authorizationStore === undefined ? {} : { authorizationStore }),
       deploymentRunId,
+      ...(serviceName === undefined || serviceName === "" ? {} : { serviceName }),
       ...(environmentName === undefined ? {} : { environmentName }),
       logsUrl: new URL("v1/logs", base).toString(),
       tracesUrl: new URL("v1/traces", base).toString(),
@@ -189,7 +194,7 @@ function timestampNanoseconds(value: Date): string {
   return String(BigInt(value.getTime()) * 1_000_000n);
 }
 
-function serviceName(worker: OtlpWorker): string {
+function fallbackServiceName(worker: OtlpWorker): string {
   if (worker === "report_auth_dns") return "dmarc-reporties-report-authorization-dns";
   if (worker === "smtp_probe") return "dmarc-reporties-smtp-probe";
   return `dmarc-reporties-${worker}`;
@@ -197,13 +202,19 @@ function serviceName(worker: OtlpWorker): string {
 
 function resource(
   worker: OtlpWorker,
-  configuration: Pick<OtlpExportConfiguration, "deploymentRunId" | "environmentName">,
+  configuration: Pick<
+    OtlpExportConfiguration,
+    "deploymentRunId" | "environmentName" | "serviceName"
+  >,
 ): {
   readonly attributes: readonly OtlpAttribute[];
 } {
   return {
     attributes: [
-      { key: "service.name", value: { stringValue: serviceName(worker) } },
+      {
+        key: "service.name",
+        value: { stringValue: configuration.serviceName ?? fallbackServiceName(worker) },
+      },
       { key: "service.namespace", value: { stringValue: "dmarc-reporties" } },
       ...(configuration.environmentName === undefined
         ? []

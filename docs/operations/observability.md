@@ -72,7 +72,8 @@ identifiers, request bodies, response bodies, the endpoint, or either authorizat
    request-path proof only; they do not prove telemetry arrived because export is intentionally
    asynchronous.
 3. Query the configured collector for resource attributes `service.name` equal to the expected
-   Worker script, `telemetry.export.mode` equal to `direct`, and `dmarc.deployment.run_id` equal to
+   direct-export service (see below), `telemetry.export.mode` equal to `direct`, and
+   `dmarc.deployment.run_id` equal to
    the deploying workflow's run id plus attempt, together with the direct-export scope
    `dmarc-reporties.direct-otlp`. The mode and deployment attributes are present on logs, traces and
    metrics and distinguish this deployment's direct path from platform forwarding. Confirm both
@@ -82,6 +83,23 @@ identifiers, request bodies, response bodies, the endpoint, or either authorizat
    requiring either from one operation.
 4. Check the collector's rejected-data and authentication diagnostics if one signal is absent. Do not
    print the authorization value while doing so.
+
+For ingest and processor, direct export uses the deployed `TELEMETRY_SERVICE_NAME` binding, just
+as the ingest telemetry does. Other Workers without this binding keep their existing direct-export
+names. Mimir exposes the operation count as `dmarc_worker_operations_total`; use the `service_name`
+label for the production Workers:
+
+```promql
+sum by (service_name, dmarc_operation) (
+  count_over_time(dmarc_worker_operations_total{service_name=~"prd-trustheader-(ingest|processor)",deployment_environment_name="production"}[1h])
+)
+```
+
+This query counts samples to check arrival, not the number of successful operations. For queries
+that span the service-name cutover, include the historical `dmarc-reporties-ingest` and
+`dmarc-reporties-processor` values and keep `service_name` in the grouping. The OTLP metric names
+have not changed. The edge-outcome marker is a native log; see the
+[inbound capture runbook](../runbooks/inbound-structure-capture.md#check-whether-a-qualifying-copy-reached-the-edge).
 
 The direct signal is operational telemetry, not delivery or request-success proof. A sampled-out log
 or trace is expected; a metric point for every operation remains the availability signal. Logs and

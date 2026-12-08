@@ -34,6 +34,22 @@ route. Leave `INBOUND_ANALYSIS_ENABLED=true`; do not issue, revoke, or reconfigu
    export any raw message, header value, subject, correspondent, address local part, body, or
    identifier.
 
+## Check whether a qualifying copy reached the edge
+
+In Loki, count the edge marker under the production ingest service. Replace `1h` with the interval
+in which the copy was expected:
+
+```logql
+sum(count_over_time({service_name="prd-trustheader-ingest"} |= "inbound-capture-edge-outcome" [1h]))
+```
+
+The marker is a native Worker log and contains only the event name, outcome and classification. It
+is emitted for admitted, assessable copies. `capture-not-requested` means the edge did not observe
+an active window; do not open a window just to check this marker. Even `capture-present` describes
+only the edge decision, not a successful queue write or stored capture. If the marker is absent,
+check `inbound-admission-outcome`, `inbound-extraction-rejection` and ingest log traffic over the
+same interval before concluding the provider route was silent.
+
 ## Derive fixtures
 
 Map a captured route to a reserved synthetic fixture containing only wrapper/direct shape, the two

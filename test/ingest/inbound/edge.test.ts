@@ -26,6 +26,46 @@ const fakeDailyBudget = {
 };
 
 describe("inbound edge integration", () => {
+  it("reports a qualifying copy even when structure capture is inactive", async () => {
+    const raw = "From: sender@source.invalid\r\nTo: recipient@tenant.invalid\r\n\r\nSynthetic body";
+    const queued: InboundQueueMessage[] = [];
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    try {
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(raw).raw,
+          rawSize: new TextEncoder().encode(raw).byteLength,
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+          INGEST_QUEUE: { send: async (message: InboundQueueMessage) => void queued.push(message) },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+      });
+
+      expect(queued).toEqual([expect.objectContaining({ classification: "dual-delivery" })]);
+      expect(queued[0]).not.toHaveProperty("capture");
+      const outcomes = logs.mock.calls
+        .map(([message]) => JSON.parse(String(message)) as Record<string, unknown>)
+        .filter((entry) => entry.event === "inbound-capture-edge-outcome");
+      expect(outcomes).toEqual([
+        {
+          event: "inbound-capture-edge-outcome",
+          outcome: "capture-not-requested",
+          classification: "dual-delivery",
+        },
+      ]);
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
   it("captures a journal wrapper after collapsing consecutive non-approved outer names", async () => {
     const outerFlood = Array.from(
       { length: 110 },
