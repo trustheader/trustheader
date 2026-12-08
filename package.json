@@ -68,6 +68,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.0.5",
+    "miniflare": "5.20261129.0-beta",
     "tailwindcss": "4.3.5",
     "typescript": "^7.0.0",
     "typescript-compiler-api": "npm:typescript@6.0.3",
