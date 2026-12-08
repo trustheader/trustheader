@@ -148,10 +148,10 @@ addresses, subjects, message identifiers, receipt identifiers, header values, or
 
 ### Equivalent copies and historical counts
 
-Starting with the first release whose [release notes](../../CHANGELOG.md) include “collapse
-equivalent inbound copies”, the service counts equivalent copies of an original once when they
-arrive within 30 minutes. Counts recorded by earlier releases are inflated by one per extra copy.
-Historical rows and their counts are not corrected: they do not contain the original Message-ID.
+Starting in [v0.39.0](../../CHANGELOG.md#0390-2026-12-08), the service counts equivalent copies
+of an original once when they arrive within 30 minutes. Counts recorded by earlier releases are
+inflated by one per extra copy. Historical rows and their counts are not corrected: they do not
+contain the original Message-ID.
 
 The comparison uses the original Message-ID, not the journal report's ID, together with the
 receiving channel, sender identities and retained observations. Different observations remain
