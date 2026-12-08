@@ -371,66 +371,69 @@ export async function createGeneratedExportPlan(options: {
   if (snapshot.period.key !== period.key) {
     throw new Error("scheduled export snapshot period does not match claim");
   }
-  const technical = renderTechnicalReport(snapshot);
-  const stakeholder = renderStakeholderSummary(snapshot);
-
-  return {
-    scheduleId: schedule.scheduleId,
-    tenantId: schedule.tenantId,
-    period,
-    snapshot,
-    artifacts: [
+  const formats = {
+    technical: () =>
       staticArtifact(
         schedule,
         period,
         "technical",
         `scheduled-technical-${periodStamp(period)}.md`,
         REPORT_CONTENT_TYPE,
-        () => textStream(technical),
+        () => textStream(renderTechnicalReport(snapshot)),
         options.createdAt,
       ),
+    stakeholder: () =>
       staticArtifact(
         schedule,
         period,
         "stakeholder",
         `scheduled-summary-${periodStamp(period)}.html`,
         HTML_CONTENT_TYPE,
-        () => textStream(stakeholder),
+        () => textStream(renderStakeholderSummary(snapshot)),
         options.createdAt,
       ),
-      {
-        descriptor: descriptor(
-          schedule,
-          period,
-          "csv",
-          `scheduled-data-${periodStamp(period)}.csv`,
-          CSV_CONTENT_TYPE,
-          options.createdAt,
-        ),
-        async open() {
-          return createCsvBundleStream(
-            await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
-            snapshot.reportInclusion,
-          );
-        },
+    csv: () => ({
+      descriptor: descriptor(
+        schedule,
+        period,
+        "csv",
+        `scheduled-data-${periodStamp(period)}.csv`,
+        CSV_CONTENT_TYPE,
+        options.createdAt,
+      ),
+      async open() {
+        return createCsvBundleStream(
+          await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
+          snapshot.reportInclusion,
+        );
       },
-      {
-        descriptor: descriptor(
-          schedule,
-          period,
-          "json",
-          `scheduled-data-${periodStamp(period)}.json`,
-          JSON_CONTENT_TYPE,
-          options.createdAt,
-        ),
-        async open() {
-          return createJsonBundleStream(
-            await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
-            snapshot.reportInclusion,
-          );
-        },
+    }),
+    json: () => ({
+      descriptor: descriptor(
+        schedule,
+        period,
+        "json",
+        `scheduled-data-${periodStamp(period)}.json`,
+        JSON_CONTENT_TYPE,
+        options.createdAt,
+      ),
+      async open() {
+        return createJsonBundleStream(
+          await dataStreams(options.source, schedule.tenantId, schedule.scope, period),
+          snapshot.reportInclusion,
+        );
       },
-    ],
+    }),
+  };
+  return {
+    scheduleId: schedule.scheduleId,
+    tenantId: schedule.tenantId,
+    period,
+    snapshot,
+    artifacts:
+      schedule.outputFormat === undefined
+        ? Object.values(formats).map((plan) => plan())
+        : [formats[schedule.outputFormat]()],
   };
 }
 

@@ -1,9 +1,10 @@
-import type {
-  DueExportPeriod,
-  ExportCadence,
-  ExportPeriod,
-  ExportSchedule,
-  ExportScope,
+import {
+  type DueExportPeriod,
+  type ExportCadence,
+  type ExportPeriod,
+  type ExportSchedule,
+  type ExportScope,
+  isExportArtifactKind,
 } from "./types";
 
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -89,6 +90,10 @@ export function validateExportSchedule(schedule: ExportSchedule): ExportSchedule
   const tenantId = requiredValue(schedule.tenantId, "export schedule tenant ID");
   const scope = validateExportScope(schedule.scope);
   const cadence = validateExportCadence(schedule.cadence);
+  const outputFormat = schedule.outputFormat;
+  if (outputFormat !== undefined && !isExportArtifactKind(outputFormat)) {
+    throw new Error("export output format is invalid");
+  }
   const anchorAt = canonicalUtcInstant(schedule.anchorAt, "export anchorAt");
   const anchorDate = utcDate(anchorAt);
   if (anchorDate.getUTCSeconds() !== 0 || anchorDate.getUTCMilliseconds() !== 0) {
@@ -134,6 +139,7 @@ export function validateExportSchedule(schedule: ExportSchedule): ExportSchedule
     enabled: schedule.enabled,
     lastCompletedPeriodEnd,
     emailChannelId: schedule.emailChannelId,
+    ...(outputFormat === undefined ? {} : { outputFormat }),
   };
 }
 

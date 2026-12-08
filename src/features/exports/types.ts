@@ -23,8 +23,14 @@ import type {
 export type ExportScope = SharedExportScope;
 export type ExportCadenceUnit = SharedExportCadenceUnit;
 export type ExportCadence = SharedExportCadence;
-export type ExportSchedule = SharedExportSchedule;
+/** Omission preserves the historical bundle of every format. */
+export type ExportSchedule = SharedExportSchedule &
+  Readonly<{ outputFormat?: SharedExportArtifactKind }>;
 export type ExportPeriod = SharedExportPeriod;
+
+export function isExportArtifactKind(value: unknown): value is SharedExportArtifactKind {
+  return value === "technical" || value === "stakeholder" || value === "csv" || value === "json";
+}
 
 export type DueExportSchedule = ExportSchedule & Readonly<{ dueAt: string }>;
 

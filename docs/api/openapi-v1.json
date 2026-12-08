@@ -2781,7 +2781,7 @@
       },
       "post": {
         "operationId": "createScheduledExport",
-        "description": "Creates a tenant-scoped export schedule with a configurable cadence and optional existing email channel.",
+        "description": "Creates a tenant-scoped export schedule with a configurable cadence, optional single output format, and optional existing email channel. Omitting the format keeps the full bundle.",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -2795,6 +2795,7 @@
                   "cadence": { "$ref": "#/components/schemas/ExportCadence" },
                   "anchorAt": { "type": "string", "format": "date-time" },
                   "enabled": { "type": "boolean", "default": true },
+                  "outputFormat": { "$ref": "#/components/schemas/ScheduledExportOutputFormat" },
                   "emailChannelId": {
                     "oneOf": [{ "$ref": "#/components/schemas/AlertChannelId" }, { "type": "null" }]
                   }
@@ -4277,6 +4278,11 @@
           }
         ]
       },
+      "ScheduledExportOutputFormat": {
+        "type": "string",
+        "enum": ["technical", "stakeholder", "csv", "json"],
+        "description": "One artifact kind to generate. Omission means all formats. Set only at creation."
+      },
       "ExportSchedule": {
         "type": "object",
         "required": [
@@ -4300,6 +4306,7 @@
             "type": ["string", "null"],
             "format": "date-time"
           },
+          "outputFormat": { "$ref": "#/components/schemas/ScheduledExportOutputFormat" },
           "emailChannelId": {
             "oneOf": [{ "$ref": "#/components/schemas/AlertChannelId" }, { "type": "null" }]
           }
@@ -5318,6 +5325,11 @@
               },
               "message": {
                 "type": "string"
+              },
+              "detail": {
+                "description": "Optional field-level validation messages keyed by request field name.",
+                "type": "object",
+                "additionalProperties": { "type": "string" }
               }
             },
             "additionalProperties": false

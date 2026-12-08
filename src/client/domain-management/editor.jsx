@@ -1,3 +1,4 @@
+import { FieldError, FormError, validationControlClass } from "../form-validation.jsx";
 import { modeDetails } from "./model.js";
 
 const controlClass =
@@ -5,6 +6,15 @@ const controlClass =
 const actionClass =
   "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 const normalizedExampleDomain = (value) => value.trim().toLowerCase() || "your-domain.example";
+const domainHelpId = "monitored-domain-help";
+
+export function domainInputWithoutUrl(value) {
+  const trimmed = value.trim();
+  // Strip only what can unambiguously be a web address around a DNS name.
+  // Keep userinfo, ports and other schemes for the API to reject as before.
+  const match = /^(?:https?:\/\/)?([a-z0-9.-]+)(?:[/?#].*)?$/iu.exec(trimmed);
+  return match?.[1] ?? trimmed;
+}
 export function IngestModeDisclosure({ domain, open, onDismiss }) {
   if (!open) return null;
   const label = normalizedExampleDomain(domain);
@@ -64,31 +74,46 @@ export function DomainAddForm({
   onIngestModeChange,
   onHelpToggle,
   onHelpDismiss,
+  validation,
 }) {
   return (
     <form
       data-v2-editor="domain-add"
+      aria-labelledby="domain-add-heading"
       className="grid min-w-0 gap-5 text-sm text-ink"
+      ref={validation.formRef}
       onSubmit={onSubmit}
     >
-      <div className="border-b border-border pb-4">
-        <h2 className="text-base font-medium">Domain details</h2>
-        <p className="text-ink-muted">Choose how reports reach the platform.</p>
-      </div>
-      <label className="grid gap-1" htmlFor="monitored-domain">
-        <span className="font-medium">Monitored domain</span>
+      <h2 className="border-b border-border pb-4 text-base font-medium" id="domain-add-heading">
+        Domain details
+      </h2>
+      <div className="grid min-w-0 gap-1">
+        <label className="font-medium" htmlFor="monitored-domain">
+          Monitored domain
+        </label>
         <input
-          className={controlClass}
+          {...validation.fieldAttributes("domain", domainHelpId)}
+          className={`${controlClass} ${validationControlClass}`}
           id="monitored-domain"
           name="monitored-domain"
           autoComplete="off"
           placeholder="your-domain.example"
           value={draftDomain}
           onChange={(event) => onDomainChange(event.target.value)}
+          onBlur={(event) => {
+            const value = event.target.value;
+            const domain = domainInputWithoutUrl(value);
+            if (domain !== value) onDomainChange(domain);
+          }}
+          readOnly={busy}
           required
         />
-      </label>
-      <fieldset className="grid gap-3 border-0 p-0">
+        <p id={domainHelpId} className="text-xs text-ink-muted">
+          If you paste a web address, only the domain is kept.
+        </p>
+        <FieldError {...validation.fieldError("domain")} />
+      </div>
+      <fieldset className="grid gap-3 border-0 p-0" disabled={busy}>
         <legend className="font-medium">Ingest mode</legend>
         {Object.entries(modeDetails).map(([value, option]) => (
           <label
@@ -96,7 +121,8 @@ export function DomainAddForm({
             key={value}
           >
             <input
-              className="min-h-0"
+              {...validation.fieldAttributes("ingestMode")}
+              className={`min-h-0 ${validationControlClass}`}
               type="radio"
               name="ingest-mode"
               value={value}
@@ -107,6 +133,7 @@ export function DomainAddForm({
             <small className="col-start-2 text-ink-muted">{option.detail}</small>
           </label>
         ))}
+        <FieldError {...validation.fieldError("ingestMode")} />
       </fieldset>
       <button
         className={actionClass}
@@ -125,6 +152,7 @@ export function DomainAddForm({
       <button className={actionClass} type="submit" disabled={busy}>
         Add domain
       </button>
+      <FormError feedback={validation.feedback} announcement={validation.announcement} />
     </form>
   );
 }

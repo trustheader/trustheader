@@ -37,7 +37,8 @@ for (const theme of themes) {
     await screen.getByRole("combobox", { name: "Domain scope" }).selectOption("all-domains");
     await screen.getByRole("spinbutton", { name: "Every" }).fill("1");
     await screen.getByLabel("UTC time", { exact: true }).last().fill("09:00");
-    await screen.getByLabel("First reporting date").fill("2026-09-10");
+    // Match the form's default weekly cadence on Mondays.
+    await screen.getByLabel("First reporting date").fill("2026-09-07");
     await screen.getByRole("button", { name: "Create schedule", exact: true }).click();
     await expect(
       screen.getByRole("status").filter({ hasText: "Scheduled export created." }),
@@ -87,6 +88,7 @@ async function installFixtures(page) {
     const url = new URL(request.url());
     if (request.method() !== "GET") {
       mutations.push(`${request.method()} ${url.pathname}`);
+      let data = {};
       if (request.method() === "PATCH" && url.pathname.endsWith("/schedule-1")) {
         const body = JSON.parse(request.postData() ?? "{}");
         schedules = schedules.map((item) => ({
@@ -96,14 +98,16 @@ async function installFixtures(page) {
         }));
       }
       if (request.method() === "POST" && url.pathname === "/api/v1/scheduled-exports") {
-        schedules = [...schedules, scheduleFixture(true, "schedule-2")];
+        const schedule = { ...scheduleFixture(true, "schedule-2"), ...request.postDataJSON() };
+        schedules = [...schedules, schedule];
+        data = { schedule };
       }
       if (request.method() === "DELETE" && url.pathname.endsWith("/schedule-1")) {
         schedules = schedules.filter((item) => item.scheduleId !== "schedule-1");
       }
       await route.fulfill({
         contentType: "application/json",
-        body: JSON.stringify({ apiVersion: "v1", status: "ok", data: {} }),
+        body: JSON.stringify({ apiVersion: "v1", status: "ok", data }),
       });
       return;
     }

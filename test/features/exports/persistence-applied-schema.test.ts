@@ -30,6 +30,44 @@ const period = {
 } as const;
 
 describe("scheduled export persistence against the applied schema", () => {
+  it("runs only the format selected at creation and keeps the default bundle for old callers", async () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      applyMigrations(database);
+      const repository = createD1ScheduledExportRepository(
+        sqliteDatabase(database),
+        memoryArchive(),
+      );
+      const legacy = schedule("default", "default-formats");
+      await repository.createSchedule("default", legacy);
+      const jsonOnly = { ...schedule("default", "json-only"), outputFormat: "json" as const };
+      await repository.createSchedule("default", jsonOnly);
+      const scheduleWithFormat = await repository.getSchedule("default", "json-only");
+      expect(scheduleWithFormat).toMatchObject({ outputFormat: "json" });
+      if (scheduleWithFormat === null) throw new Error("A JSON schedule was not persisted");
+      await repository.replaceSchedule("default", { ...scheduleWithFormat, enabled: false });
+      await repository.replaceSchedule("default", { ...scheduleWithFormat, enabled: true });
+      await runDueExportSchedules({
+        tenantId: "default",
+        now: new Date(period.end),
+        schedules: repository,
+        artifacts: repository,
+        source: emptySource(),
+      });
+      if (!repository.list) throw new Error("Artifact list is not mounted");
+      const selected = await repository.list("default", "json-only");
+      expect(selected.map((file) => file.kind)).toEqual(["json"]);
+      const bundled = await repository.list("default", "default-formats");
+      expect(bundled.map((file) => file.kind).sort()).toEqual([
+        "csv",
+        "json",
+        "stakeholder",
+        "technical",
+      ]);
+    } finally {
+      database.close();
+    }
+  });
   it("protects an uploaded key after an interrupted write without exposing a pending artifact", async () => {
     const database = new DatabaseSync(":memory:");
     try {

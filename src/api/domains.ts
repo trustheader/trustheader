@@ -33,7 +33,13 @@ import {
 } from "../security/access";
 import type { Resolver } from "../shared/resolver";
 import type { MonitoredDomainRow } from "../shared/types";
-import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
+import {
+  apiAccessErrorResponse,
+  apiError,
+  apiSuccess,
+  apiValidationError,
+  hasRequestBody,
+} from "./http";
 
 export interface DelegationExitRecordInput {
   readonly dmarcRecord: string;
@@ -480,18 +486,25 @@ async function addDomain(
     return invalidRequest();
   }
   const record = body as { domain: unknown; ingestMode: unknown };
-  if (typeof record.domain !== "string" || typeof record.ingestMode !== "string") {
-    return invalidRequest();
-  }
-  const domain = normalizeMonitoredDomain(record.domain);
+  const domain = typeof record.domain === "string" ? normalizeMonitoredDomain(record.domain) : null;
   const ingestMode = record.ingestMode as IngestMode;
-  if (domain === null || !INGEST_MODES.has(ingestMode)) return invalidRequest();
+  if (domain === null || !INGEST_MODES.has(ingestMode)) {
+    return apiValidationError({
+      ...(domain === null ? { domain: "Enter a domain such as example.invalid." } : {}),
+      ...(!INGEST_MODES.has(ingestMode) ? { ingestMode: "Choose an ingest mode." } : {}),
+    });
+  }
   // Monitoring the reporting namespace itself would make ingest ambiguous.
-  if (domain === reportingDomain) return invalidRequest();
+  if (domain === reportingDomain) {
+    return apiValidationError({ domain: "Choose a domain other than the reporting domain." });
+  }
 
   const existing = await store.find(dependencies.tenantId, domain);
   if (existing !== null) {
-    return apiError(400, "invalid-request", "That domain is already monitored");
+    return apiValidationError(
+      { domain: "That domain is already monitored." },
+      "That domain is already monitored",
+    );
   }
 
   const createToken = dependencies.createReportToken ?? generateReportToken;

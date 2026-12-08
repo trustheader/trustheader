@@ -1,4 +1,5 @@
 import { defaultFetch } from "../../shared/fetcher.ts";
+import { formApiError } from "../form-validation.jsx";
 
 export async function apiRequest(path, options = {}, request = defaultFetch) {
   const response = await request(path, {
@@ -10,7 +11,7 @@ export async function apiRequest(path, options = {}, request = defaultFetch) {
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.status !== "ok")
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
+    throw formApiError(response.status, body, `The request failed with ${response.status}.`);
   return body.data;
 }
 

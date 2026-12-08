@@ -13,7 +13,7 @@ import type {
   ScheduledExportDeliveryAttempt,
   StoredExportArtifact,
 } from "./types";
-import { scheduledExportNotificationId } from "./types";
+import { isExportArtifactKind, scheduledExportNotificationId } from "./types";
 
 export const DEFAULT_EXPORT_CLAIM_TIMEOUT_MS = 15 * 60 * 1_000;
 const MAX_FAILURE_DETAIL_LENGTH = 2_000;
@@ -126,7 +126,7 @@ export function createD1ScheduledExportRepository(
                   tenant_id, schedule_id, scope_kind, policy_domain,
                   cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
                   anchor_at, enabled, last_completed_period_end, email_channel_id,
-                  created_at, updated_at
+                  output_format, created_at, updated_at
                 FROM export_schedule
                 WHERE tenant_id = ?1
                 ORDER BY schedule_id
@@ -137,7 +137,7 @@ export function createD1ScheduledExportRepository(
                   tenant_id, schedule_id, scope_kind, policy_domain,
                   cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
                   anchor_at, enabled, last_completed_period_end, email_channel_id,
-                  created_at, updated_at
+                  output_format, created_at, updated_at
                 FROM export_schedule
                 WHERE tenant_id = ?1 AND schedule_id > ?2
                 ORDER BY schedule_id
@@ -188,7 +188,7 @@ export function createD1ScheduledExportRepository(
           SELECT tenant_id, schedule_id, scope_kind, policy_domain,
                  cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
                  anchor_at, enabled, last_completed_period_end, email_channel_id,
-                 created_at, updated_at
+                 output_format, created_at, updated_at
           FROM due
           ORDER BY COALESCE(run_claimed_at, ''), schedule_id
           LIMIT ?4
@@ -309,7 +309,7 @@ export function createD1ScheduledExportRepository(
           SELECT tenant_id, schedule_id, scope_kind, policy_domain,
                  cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
                  anchor_at, enabled, last_completed_period_end, email_channel_id,
-                 created_at, updated_at, due_at
+                 output_format, created_at, updated_at, due_at
           FROM candidate
           ORDER BY tenant_rank, tenant_served_at, priority_at, tenant_id, schedule_id
           LIMIT ?3
@@ -792,7 +792,7 @@ export function createD1ScheduledExportRepository(
             tenant_id, schedule_id, scope_kind, policy_domain,
             cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
             anchor_at, enabled, last_completed_period_end, email_channel_id,
-            created_at, updated_at
+            output_format, created_at, updated_at
           FROM export_schedule
           WHERE tenant_id = ?1 AND schedule_id = ?2
         `,
@@ -811,17 +811,17 @@ export function createD1ScheduledExportRepository(
             tenant_id, schedule_id, scope_kind, policy_domain,
             cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
             anchor_at, enabled, last_completed_period_end, email_channel_id,
-            created_at, updated_at
+            created_at, updated_at, output_format
           ) VALUES (
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14
+            ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15
           )
           RETURNING tenant_id, schedule_id, scope_kind, policy_domain,
                     cadence_unit, cadence_interval, at_utc, weekday,
                     day_of_month, anchor_at, enabled,
                     last_completed_period_end, email_channel_id,
-                    created_at, updated_at
+                    output_format, created_at, updated_at
         `,
-        params: scheduleParams(tenant, validated, created),
+        params: [...scheduleParams(tenant, validated, created), validated.outputFormat ?? null],
       });
       if (row === null) throw new Error("export schedule was not stored");
       return scheduleFromRow(row, tenant);
@@ -844,7 +844,7 @@ export function createD1ScheduledExportRepository(
                     cadence_unit, cadence_interval, at_utc, weekday,
                     day_of_month, anchor_at, enabled,
                     last_completed_period_end, email_channel_id,
-                    created_at, updated_at
+                    output_format, created_at, updated_at
         `,
         params: replaceScheduleParams(tenant, validated, updated),
       });
@@ -1082,6 +1082,7 @@ function scheduleFromRow(row: Record<string, unknown>, tenant: string): ExportSc
   const enabled = row.enabled;
   const lastCompletedPeriodEnd = row.last_completed_period_end;
   const emailChannelId = row.email_channel_id;
+  const outputFormat = row.output_format;
   if (
     typeof scheduleId !== "string" ||
     (scopeKind !== "all-domains" && scopeKind !== "policy-domain") ||
@@ -1094,6 +1095,7 @@ function scheduleFromRow(row: Record<string, unknown>, tenant: string): ExportSc
     typeof anchorAt !== "string" ||
     (enabled !== 0 && enabled !== 1) ||
     (lastCompletedPeriodEnd !== null && typeof lastCompletedPeriodEnd !== "string") ||
+    (outputFormat !== null && !isExportArtifactKind(outputFormat)) ||
     (emailChannelId !== null &&
       (typeof emailChannelId !== "string" || !CHANNEL_ID.test(emailChannelId)))
   ) {
@@ -1139,6 +1141,7 @@ function scheduleFromRow(row: Record<string, unknown>, tenant: string): ExportSc
     enabled: enabled === 1,
     lastCompletedPeriodEnd,
     emailChannelId,
+    ...(outputFormat === null ? {} : { outputFormat }),
   };
   try {
     return validateExportSchedule(candidate);
@@ -1214,7 +1217,7 @@ function artifactFromRow(row: Record<string, unknown>, tenant: string): StoredEx
     typeof artifactRow.artifact_id !== "string" ||
     typeof artifactRow.schedule_id !== "string" ||
     typeof artifactRow.period_key !== "string" ||
-    !isArtifactKind(artifactRow.kind) ||
+    !isExportArtifactKind(artifactRow.kind) ||
     typeof artifactRow.r2_key !== "string" ||
     typeof artifactRow.filename !== "string" ||
     typeof artifactRow.content_type !== "string" ||
@@ -1342,10 +1345,6 @@ function assertTenantRow(row: Record<string, unknown>, tenant: string, context: 
 
 function isRunState(value: unknown): value is ExportRunState {
   return value === "running" || value === "completed" || value === "failed";
-}
-
-function isArtifactKind(value: unknown): value is "technical" | "stakeholder" | "csv" | "json" {
-  return value === "technical" || value === "stakeholder" || value === "csv" || value === "json";
 }
 
 async function stableArtifactId(

@@ -152,7 +152,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expectAccessMarker(marker, "relay");
     await expectReadableText(screen, "Relay");
     await expectFocusAppearance(
-      editor.getByRole("textbox", { name: "Sending domain", exact: true }),
+      editor.getByRole("combobox", { name: "Sending domain", exact: true }),
       "Relay editor",
     );
     await expectDocumentWithinViewport(page, "Relay");

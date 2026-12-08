@@ -26,6 +26,7 @@ export interface ApiError {
   readonly error: {
     readonly code: ApiErrorCode;
     readonly message: string;
+    readonly detail?: Readonly<Record<string, string>>;
   };
 }
 
@@ -52,6 +53,22 @@ export function apiError(
   message: string,
   additionalHeaders?: HeadersInit,
 ): Response {
+  return apiErrorResponse(status, { code, message }, additionalHeaders);
+}
+
+/** Add field-addressable, safe operator messages without changing the v1 error envelope. */
+export function apiValidationError(
+  detail: Readonly<Record<string, string>>,
+  message = "Request input is invalid",
+): Response {
+  return apiErrorResponse(400, { code: "invalid-request", message, detail });
+}
+
+function apiErrorResponse(
+  status: number,
+  error: ApiError["error"],
+  additionalHeaders?: HeadersInit,
+): Response {
   const headers = new Headers(baseHeaders);
   if (additionalHeaders !== undefined) {
     new Headers(additionalHeaders).forEach((value, name) => {
@@ -62,7 +79,7 @@ export function apiError(
   const body: ApiError = {
     apiVersion: API_VERSION,
     status: "error",
-    error: { code, message },
+    error,
   };
   return new Response(JSON.stringify(body), { status, headers });
 }

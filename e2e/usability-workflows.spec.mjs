@@ -1869,7 +1869,9 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     page.on("request", countCreate);
     await form.getByRole("button", { name: "Create schedule", exact: true }).focus();
     await page.keyboard.press("Enter");
-    await expect(screen.getByRole("alert")).toHaveText("Enter a valid monitored domain.");
+    const invalidDomain = form.getByRole("textbox", { name: "Monitored domain", exact: true });
+    await expect(invalidDomain).toHaveAccessibleDescription("Enter a valid monitored domain.");
+    await expect(invalidDomain).toBeFocused();
     expect(createRequests).toBe(0);
 
     await form.getByLabel("Domain scope").selectOption("all-domains");

@@ -12,7 +12,11 @@ import {
   MtastsPreview,
 } from "./domain-management/detail.jsx";
 import { refreshEnrollmentAuthorization } from "./domain-management/enrollment.js";
-import { DomainAddForm, IngestModeDisclosure } from "./domain-management/editor.jsx";
+import {
+  DomainAddForm,
+  domainInputWithoutUrl,
+  IngestModeDisclosure,
+} from "./domain-management/editor.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
 import { DomainHealthChip, DomainHealthIndicator, DomainList } from "./domain-management/list.jsx";
 import {
@@ -39,6 +43,7 @@ import {
   scheduleDomainRead,
   updateMtastsPolicy,
 } from "./domain-management/requests.js";
+import { useFormValidation } from "./form-validation.jsx";
 
 export { delegationExitHref } from "./domain-management/header.jsx";
 export {
@@ -377,6 +382,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
   const [detailError, setDetailError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draftDomain, setDraftDomain] = useState("");
+  const addValidation = useFormValidation();
   const [ingestMode, setIngestMode] = useState("central");
   const [ingestModeHelpOpen, setIngestModeHelpOpen] = useState(false);
   const [changeDraft, setChangeDraft] = useState(null);
@@ -520,7 +526,10 @@ export default function DomainManagement({ pathname = "/domains" }) {
       cancelled = true;
     };
   }, [mtastsInitialReload]);
-  const run = async (action, reportError = setError) => {
+  const run = async (
+    action,
+    onError = (cause) => setError(errorMessage(cause, "The request failed.")),
+  ) => {
     actionGeneration.current += 1;
     authorizationRefresh.current?.abort();
     mtastsPreparationGeneration.current += 1;
@@ -530,7 +539,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     try {
       await action();
     } catch (cause) {
-      reportError(errorMessage(cause, "The request failed."));
+      onError(cause);
     } finally {
       setBusy(false);
     }
@@ -600,30 +609,43 @@ export default function DomainManagement({ pathname = "/domains" }) {
   };
   const addDomain = (event) => {
     event.preventDefault();
-    void run(async () => {
-      const generation = actionGeneration.current;
-      const origin = selectedDomain.current;
-      const data = await createDomain(draftDomain, ingestMode);
-      if (
-        !mounted.current ||
-        actionGeneration.current !== generation ||
-        selectedDomain.current !== origin
-      )
-        return;
-      setPublication({ domain: data.domain.domain, ...data.authorizationPublication });
-      setDetail(data.domain);
-      setChangeDraft(null);
-      setVerified(null);
-      setMtastsInitial(null);
-      setDraftDomain("");
-      setNotice({
-        tone: "success",
-        text: `${data.domain.domain} is now monitored. Review the domain-managed records below. External report authorisation is managed by the platform.`,
-      });
-      const path = `/domains/${encodeURIComponent(data.domain.domain)}`;
-      globalThis.history?.replaceState?.(null, "", path);
-      setEnrolledPath({ origin: pathname, path });
-    });
+    if (busy) return;
+    addValidation.clear();
+    const domain = domainInputWithoutUrl(draftDomain);
+    setDraftDomain(domain);
+    void run(
+      async () => {
+        const generation = actionGeneration.current;
+        const origin = selectedDomain.current;
+        const data = await createDomain(domain, ingestMode);
+        if (
+          !mounted.current ||
+          actionGeneration.current !== generation ||
+          selectedDomain.current !== origin
+        )
+          return;
+        if (data?.domain?.domain !== domain.toLowerCase().replace(/\.$/u, "")) {
+          throw new Error(
+            "The added domain could not be confirmed. Check the monitored domain list.",
+          );
+        }
+        setPublication({ domain: data.domain.domain, ...data.authorizationPublication });
+        setDetail(data.domain);
+        setChangeDraft(null);
+        setVerified(null);
+        setMtastsInitial(null);
+        setDraftDomain("");
+        setNotice({
+          tone: "success",
+          text: `${data.domain.domain} is now monitored. Review the domain-managed records below. External report authorisation is managed by the platform.`,
+        });
+        const path = `/domains/${encodeURIComponent(data.domain.domain)}`;
+        globalThis.history?.replaceState?.(null, "", path);
+        setEnrolledPath({ origin: pathname, path });
+      },
+      (cause) =>
+        addValidation.showError(cause, ["domain", "ingestMode"], "The domain could not be added."),
+    );
   };
   const verifyDomain = (domain) => {
     setVerifying(true);
@@ -647,7 +669,10 @@ export default function DomainManagement({ pathname = "/domains" }) {
           toast.warning("DNS check complete. Some records could not be checked.");
         }
       },
-      (message) => toast.error(`DNS verification could not finish. ${message}`),
+      (cause) =>
+        toast.error(
+          `DNS verification could not finish. ${errorMessage(cause, "The request failed.")}`,
+        ),
     ).finally(() => setVerifying(false));
   };
   const removeDomain = (domain) =>
@@ -826,9 +851,16 @@ export default function DomainManagement({ pathname = "/domains" }) {
           draftDomain={draftDomain}
           ingestMode={ingestMode}
           ingestModeHelpOpen={ingestModeHelpOpen}
+          validation={addValidation}
           onSubmit={addDomain}
-          onDomainChange={setDraftDomain}
-          onIngestModeChange={setIngestMode}
+          onDomainChange={(value) => {
+            addValidation.clearField("domain");
+            setDraftDomain(value);
+          }}
+          onIngestModeChange={(value) => {
+            addValidation.clearField("ingestMode");
+            setIngestMode(value);
+          }}
           onHelpToggle={() => setIngestModeHelpOpen((open) => !open)}
           onHelpDismiss={() => setIngestModeHelpOpen(false)}
         />

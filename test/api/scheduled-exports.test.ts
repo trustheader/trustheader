@@ -129,6 +129,45 @@ describe("scheduled export API pagination", () => {
   });
 });
 
+describe("scheduled export API creation", () => {
+  it("accepts a selected format and reports an unsupported format without creating a schedule", async () => {
+    const createSchedule = vi.fn((_tenantId: string, input: ExportSchedule) =>
+      Promise.resolve(input),
+    );
+    const store = apiStore({ createSchedule });
+    const create = (outputFormat: string) => {
+      const source = request("/api/v1/scheduled-exports");
+      const body = JSON.stringify({
+        scope: { kind: "all-domains" },
+        cadence: { unit: "day", interval: 1, atUtc: "00:00" },
+        anchorAt: "2026-08-01T00:00:00.000Z",
+        outputFormat,
+      });
+      const headers = new Headers(source.headers);
+      headers.set("content-type", "application/json");
+      // A synthetic Request does not supply the incoming HTTP body's framing.
+      headers.set("content-length", String(new TextEncoder().encode(body).byteLength));
+      return handleScheduledExportsRequest(
+        new Request(source.url, { method: "POST", headers, body }),
+        { ...dependencies(store), id: () => "schedule-3" },
+      );
+    };
+
+    const invalid = await create("spreadsheet");
+    expect(invalid.status).toBe(400);
+    await expect(invalid.json()).resolves.toMatchObject({
+      error: { detail: { outputFormat: "Choose an available format." } },
+    });
+    expect(createSchedule).not.toHaveBeenCalled();
+
+    const created = await create("json");
+    expect(created.status).toBe(201);
+    await expect(created.json()).resolves.toMatchObject({
+      data: { schedule: { scheduleId: "schedule-3", outputFormat: "json" } },
+    });
+  });
+});
+
 describe("scheduled export API updates", () => {
   it("rebases the completed boundary when moving an existing schedule time", async () => {
     const current: ExportSchedule = {

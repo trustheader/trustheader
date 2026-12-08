@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import {
+  FieldError,
+  formApiError,
+  FormError,
+  useFormValidation,
+  validationControlClass,
+} from "./form-validation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 const relayPath = "/api/v1/relay";
@@ -8,6 +15,9 @@ const relayPath = "/api/v1/relay";
 export default function RelayPage({ request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
   const [message, setMessage] = useState(null);
+  const [domainOptions, setDomainOptions] = useState({ status: "loading", domains: [] });
+  const [domainReload, setDomainReload] = useState(0);
+  const validation = useFormValidation();
   const [issuedCredential, setIssuedCredential] = useState(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
@@ -34,6 +44,44 @@ export default function RelayPage({ request = defaultFetch }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setDomainOptions({ status: "loading", domains: [] });
+    void (async () => {
+      try {
+        const response = await request("/api/v1/domains", {
+          headers: { accept: "application/json" },
+          signal: controller.signal,
+        });
+        const body = await response.json();
+        const rows = body?.data?.domains;
+        if (
+          !response.ok ||
+          body?.status !== "ok" ||
+          !Array.isArray(rows) ||
+          rows.some((row) => typeof row?.domain !== "string" || row.domain === "")
+        ) {
+          throw new Error("Monitored domains response was invalid.");
+        }
+        if (!controller.signal.aborted) {
+          setDomainOptions({
+            status: "ready",
+            domains: [...new Set(rows.map((row) => row.domain))].sort(),
+          });
+        }
+      } catch {
+        if (!controller.signal.aborted) setDomainOptions({ status: "error", domains: [] });
+      }
+    })();
+    return () => controller.abort();
+  }, [request, domainReload]);
+
+  const canChooseDomain = domainOptions.status === "ready" && domainOptions.domains.length > 0;
+  const selectedDomain = domainOptions.domains.includes(form.fromDomain) ? form.fromDomain : "";
+  function changeField(field, value) {
+    validation.clearField(field);
+    setForm((current) => ({ ...current, [field]: value }));
+  }
 
   async function revoke(credentialId) {
     if (busy) return;
@@ -60,9 +108,10 @@ export default function RelayPage({ request = defaultFetch }) {
 
   async function issue(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || selectedDomain === "") return;
+    validation.clear();
     setBusy(true);
-    setMessage("Issuing credential…");
+    setMessage(null);
     setIssuedCredential(null);
     try {
       const response = await request(relayPath, {
@@ -70,20 +119,29 @@ export default function RelayPage({ request = defaultFetch }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action: "issue",
-          fromDomain: form.fromDomain,
+          fromDomain: selectedDomain,
           envelopeAllowlist: [form.envelopeRecipient],
           rateLimitPerMinute: Number(form.rateLimitPerMinute),
         }),
       });
       const body = await response.json().catch(() => null);
-      if (!response.ok || body?.status !== "ok" || typeof body.data?.credentialValue !== "string") {
-        throw new Error(body?.error?.message ?? "Credential could not be issued.");
+      if (
+        !response.ok ||
+        body?.status !== "ok" ||
+        typeof body.data?.credentialValue !== "string" ||
+        body.data.credentialValue === ""
+      ) {
+        throw formApiError(response.status, body, "Credential could not be issued.");
       }
       setIssuedCredential(body.data.credentialValue);
       setMessage("Credential issued. It will not be displayed after this page is refreshed.");
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Credential could not be issued.");
+      validation.showError(
+        error,
+        ["fromDomain", "envelopeAllowlist", "rateLimitPerMinute"],
+        "Credential could not be issued.",
+      );
     } finally {
       setBusy(false);
     }
@@ -142,43 +200,78 @@ export default function RelayPage({ request = defaultFetch }) {
         <h2 className="text-sm font-semibold text-ink" id="relay-editor-heading">
           Issue credential
         </h2>
-        <form onSubmit={(event) => void issue(event)}>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="grid min-w-0 gap-1 text-xs text-ink-muted">
-              Sending domain
-              <input
+        <form ref={validation.formRef} onSubmit={(event) => void issue(event)}>
+          <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2" disabled={busy}>
+            <div className={fieldClass}>
+              <label htmlFor="relay-from-domain">Sending domain</label>
+              <select
+                {...validation.fieldAttributes("fromDomain", "relay-domain-status")}
                 className={controlClass}
+                id="relay-from-domain"
                 required
-                value={form.fromDomain}
-                onChange={(event) => setForm({ ...form, fromDomain: event.target.value })}
-              />
-            </label>
-            <label className="grid min-w-0 gap-1 text-xs text-ink-muted">
-              Allowed envelope recipient
+                value={selectedDomain}
+                onChange={(event) => changeField("fromDomain", event.target.value)}
+              >
+                <option value="" disabled>
+                  Choose a monitored domain
+                </option>
+                {domainOptions.domains.map((domain) => (
+                  <option key={domain} value={domain}>
+                    {domain}
+                  </option>
+                ))}
+              </select>
+              <div id="relay-domain-status" role="status">
+                {domainOptions.status === "loading" ? "Loading monitored domains…" : null}
+                {domainOptions.status === "error" ? "Monitored domains could not load." : null}
+                {domainOptions.status === "ready" && !canChooseDomain
+                  ? "Add a monitored domain before issuing a credential."
+                  : null}
+              </div>
+              {domainOptions.status === "error" ? (
+                <Button
+                  intent="outline"
+                  type="button"
+                  onClick={() => setDomainReload((value) => value + 1)}
+                >
+                  Retry loading monitored domains
+                </Button>
+              ) : null}
+              <FieldError {...validation.fieldError("fromDomain")} />
+            </div>
+            <div className={fieldClass}>
+              <label htmlFor="relay-recipient">Allowed envelope recipient</label>
               <input
+                {...validation.fieldAttributes("envelopeAllowlist")}
                 className={controlClass}
+                id="relay-recipient"
                 required
                 type="email"
                 value={form.envelopeRecipient}
-                onChange={(event) => setForm({ ...form, envelopeRecipient: event.target.value })}
+                onChange={(event) => changeField("envelopeRecipient", event.target.value)}
               />
-            </label>
-            <label className="grid min-w-0 gap-1 text-xs text-ink-muted">
-              Sends per minute
+              <FieldError {...validation.fieldError("envelopeAllowlist")} />
+            </div>
+            <div className={fieldClass}>
+              <label htmlFor="relay-rate">Sends per minute</label>
               <input
+                {...validation.fieldAttributes("rateLimitPerMinute")}
                 className={controlClass}
+                id="relay-rate"
                 required
                 min="1"
                 max="60"
                 type="number"
                 value={form.rateLimitPerMinute}
-                onChange={(event) => setForm({ ...form, rateLimitPerMinute: event.target.value })}
+                onChange={(event) => changeField("rateLimitPerMinute", event.target.value)}
               />
-            </label>
-          </div>
-          <Button className="mt-4" disabled={busy} type="submit">
+              <FieldError {...validation.fieldError("rateLimitPerMinute")} />
+            </div>
+          </fieldset>
+          <Button className="mt-4" disabled={busy || !canChooseDomain} type="submit">
             {busy ? "Working…" : "Issue credential"}
           </Button>
+          <FormError feedback={validation.feedback} announcement={validation.announcement} />
         </form>
         {issuedCredential === null ? null : (
           <section
@@ -236,5 +329,5 @@ export default function RelayPage({ request = defaultFetch }) {
   );
 }
 
-const controlClass =
-  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+const fieldClass = "grid min-w-0 content-start gap-1 text-xs text-ink-muted";
+const controlClass = `h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none ${validationControlClass}`;

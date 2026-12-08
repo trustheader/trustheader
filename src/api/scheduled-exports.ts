@@ -5,21 +5,28 @@ import {
 } from "../features/exports/cadence";
 import { createExportDownloadResponse } from "../features/exports/download";
 import type { ScheduledExportRepository } from "../features/exports/persistence";
-import type {
-  ExportArtifactCursor,
-  ExportCadence,
-  ExportRun,
-  ExportRunCursor,
-  ExportSchedule,
-  ExportScope,
-  StoredExportArtifact,
+import {
+  type ExportArtifactCursor,
+  type ExportCadence,
+  type ExportRun,
+  type ExportRunCursor,
+  type ExportSchedule,
+  type ExportScope,
+  isExportArtifactKind,
+  type StoredExportArtifact,
 } from "../features/exports/types";
 import {
   type AccessEnvironment,
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
-import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
+import {
+  apiAccessErrorResponse,
+  apiError,
+  apiSuccess,
+  apiValidationError,
+  hasRequestBody,
+} from "./http";
 
 export const SCHEDULED_EXPORTS_PATH = "/api/v1/scheduled-exports";
 const SCHEDULE_PREFIX = `${SCHEDULED_EXPORTS_PATH}/`;
@@ -204,19 +211,25 @@ async function handleScheduleCollection(
   if (hasQuery(url)) return invalidRequest();
   const input = await parseScheduleInput(request);
   if (input === null) return invalidRequest();
+  if (input instanceof Response) return input;
   const scheduleId = dependencies.id?.() ?? crypto.randomUUID();
   if (!isSafeId(scheduleId)) return configurationError();
   const createdAt = (dependencies.now?.() ?? new Date()).toISOString();
-  const schedule = validateExportSchedule({
-    scheduleId,
-    tenantId,
-    scope: input.scope,
-    cadence: input.cadence,
-    anchorAt: input.anchorAt,
-    enabled: input.enabled,
-    lastCompletedPeriodEnd: null,
-    emailChannelId: input.emailChannelId,
-  });
+  let schedule: ExportSchedule;
+  try {
+    schedule = validateExportSchedule({
+      ...input,
+      scheduleId,
+      tenantId,
+      lastCompletedPeriodEnd: null,
+    });
+  } catch {
+    // Scope, cadence and the other independent fields passed parsing. Only the
+    // UTC anchor and its agreement with the cadence remain to be validated.
+    return apiValidationError({
+      anchorAt: "Choose a first reporting date and time that match the cadence.",
+    });
+  }
   return apiSuccess({ schedule: await store.createSchedule(tenantId, schedule, createdAt) }, 201);
 }
 
@@ -230,10 +243,19 @@ interface ScheduleInput {
 
 type SchedulePatch = Partial<ScheduleInput>;
 
-async function parseScheduleInput(request: Request): Promise<ScheduleInput | null> {
+async function parseScheduleInput(
+  request: Request,
+): Promise<(ScheduleInput & Pick<ExportSchedule, "outputFormat">) | Response | null> {
   const body = await parseJsonRecord(request);
   if (body === null) return null;
-  const allowed = new Set(["scope", "cadence", "anchorAt", "enabled", "emailChannelId"]);
+  const allowed = new Set([
+    "scope",
+    "cadence",
+    "anchorAt",
+    "enabled",
+    "emailChannelId",
+    "outputFormat",
+  ]);
   if (
     Object.keys(body).some((key) => !allowed.has(key)) ||
     !("scope" in body) ||
@@ -242,7 +264,13 @@ async function parseScheduleInput(request: Request): Promise<ScheduleInput | nul
   ) {
     return null;
   }
-  return normalizedScheduleInput(body);
+  const input = normalizedScheduleInput(body);
+  if (input === null) return null;
+  if (!("outputFormat" in body)) return input;
+  if (!isExportArtifactKind(body.outputFormat)) {
+    return apiValidationError({ outputFormat: "Choose an available format." });
+  }
+  return { ...input, outputFormat: body.outputFormat };
 }
 
 async function parseSchedulePatch(request: Request): Promise<SchedulePatch | null> {

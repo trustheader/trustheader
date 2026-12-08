@@ -851,6 +851,37 @@ describe("domain management API", () => {
     );
     expect(response.status).toBe(400);
     expect(domains.insert.mock.calls).toHaveLength(0);
+    await expect(response.json()).resolves.toEqual({
+      apiVersion: "v1",
+      status: "error",
+      error: {
+        code: "invalid-request",
+        message: "That domain is already monitored",
+        detail: { domain: "That domain is already monitored." },
+      },
+    });
+  });
+
+  it("keeps API input rules and reports named errors without echoing the input", async () => {
+    const domains = store();
+    const response = await handleDomainsRequest(
+      request("/api/v1/domains", "POST", {
+        domain: "https://example.invalid/path",
+        ingestMode: "other",
+      }),
+      dependencies({ domains }),
+    );
+    expect(response.status).toBe(400);
+    expect(domains.find).not.toHaveBeenCalled();
+    expect(domains.insert).not.toHaveBeenCalled();
+    await expect(response.json()).resolves.toMatchObject({
+      error: {
+        detail: {
+          domain: "Enter a domain such as example.invalid.",
+          ingestMode: "Choose an ingest mode.",
+        },
+      },
+    });
   });
 
   it.each([

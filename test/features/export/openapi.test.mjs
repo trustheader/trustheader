@@ -169,7 +169,7 @@ describe("OpenAPI v1 artifact", () => {
         method: "POST",
         path: "/api/v1/scheduled-exports",
         required: ["scope", "cadence", "anchorAt"],
-        properties: ["anchorAt", "cadence", "emailChannelId", "enabled", "scope"],
+        properties: ["anchorAt", "cadence", "emailChannelId", "enabled", "outputFormat", "scope"],
         additionalProperties: false,
         alternatives: [],
       },

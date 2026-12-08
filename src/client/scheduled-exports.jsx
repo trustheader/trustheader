@@ -10,6 +10,14 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import {
+  FieldError,
+  formApiError,
+  FormError,
+  FormValidationError,
+  useFormValidation,
+  validationControlClass,
+} from "./form-validation.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -148,7 +156,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   useEffect(() => () => requestCoordinator.invalidate(), [requestCoordinator]);
 
   const runAction = useCallback(
-    async (action, successMessage) => {
+    async (action, successMessage, onError) => {
       setActionState({ busy: true, error: "", notice: "" });
       try {
         await action();
@@ -158,9 +166,14 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
       } catch (error) {
         setActionState({
           busy: false,
-          error: error instanceof Error ? error.message : "The schedule could not be changed.",
+          error: onError
+            ? ""
+            : error instanceof Error
+              ? error.message
+              : "The schedule could not be changed.",
           notice: "",
         });
+        onError?.(error);
         return false;
       }
     },
@@ -262,15 +275,25 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
       <ScheduleCreationForm
         disabled={actionState.busy}
-        onCreate={(input) =>
+        onCreate={(input, onError) =>
           runAction(
-            () =>
-              scheduledExportApiRequest(
+            async () => {
+              const data = await scheduledExportApiRequest(
                 "/api/v1/scheduled-exports",
                 { method: "POST", body: input },
                 request,
-              ),
+              );
+              if (
+                !isSchedule(data?.schedule) ||
+                (data.schedule.outputFormat ?? "all") !== (input.outputFormat ?? "all")
+              ) {
+                throw new Error(
+                  "The schedule could not be confirmed. Refresh before trying again.",
+                );
+              }
+            },
             "Scheduled export created.",
+            onError,
           )
         }
       />
@@ -460,6 +483,12 @@ export function SelectedScheduleActions({
       <p>
         <strong>{scopeLabel(schedule.scope)}</strong> · {cadenceLabel(schedule.cadence)}
       </p>
+      <p>
+        Format:{" "}
+        {schedule.outputFormat === undefined
+          ? "All formats"
+          : artifactFormatLabel(schedule.outputFormat)}
+      </p>
       <p id={removalConsequenceId}>
         Removing this schedule stops its future reports. Already-generated download files will no
         longer be available from this schedule.
@@ -543,18 +572,23 @@ export function SelectedScheduleActions({
   );
 }
 
+function invalidScheduleField(field, message) {
+  return new FormValidationError(message, { [field]: message });
+}
+
 export function buildScheduledExportInput(draft) {
   const interval = Number(draft.interval);
   if (!Number.isSafeInteger(interval) || interval < 1) {
-    throw new Error("Interval must be a whole number of at least 1.");
+    throw invalidScheduleField("interval", "Interval must be a whole number of at least 1.");
   }
   const maximum = draft.unit === "day" ? 31 : 12;
-  if (interval > maximum) throw new Error(`Interval must not exceed ${maximum}.`);
+  if (interval > maximum)
+    throw invalidScheduleField("interval", `Interval must not exceed ${maximum}.`);
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(draft.atUtc)) {
-    throw new Error("Choose a valid UTC time.");
+    throw invalidScheduleField("atUtc", "Choose a valid UTC time.");
   }
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(draft.anchorDate)) {
-    throw new Error("Choose a valid first reporting date.");
+    throw invalidScheduleField("anchorAt", "Choose a valid first reporting date.");
   }
   const anchorAt = `${draft.anchorDate}T${draft.atUtc}:00.000Z`;
   const parsedAnchor = new Date(anchorAt);
@@ -565,7 +599,7 @@ export function buildScheduledExportInput(draft) {
     parsedAnchor.getUTCMonth() + 1 !== month ||
     parsedAnchor.getUTCDate() !== day
   ) {
-    throw new Error("Choose a valid first reporting date.");
+    throw invalidScheduleField("anchorAt", "Choose a valid first reporting date.");
   }
   const scope =
     draft.scopeKind === "all-domains"
@@ -575,13 +609,34 @@ export function buildScheduledExportInput(draft) {
           policyDomain: draft.policyDomain.trim().toLowerCase(),
         };
   if (scope.kind === "policy-domain" && !isPolicyDomain(scope.policyDomain)) {
-    throw new Error("Enter a valid monitored domain.");
+    throw invalidScheduleField("scope", "Enter a valid monitored domain.");
   }
   const cadence = { unit: draft.unit, interval, atUtc: draft.atUtc };
   if (draft.unit === "week") cadence.weekday = Number(draft.weekday);
   if (draft.unit === "month") cadence.dayOfMonth = Number(draft.dayOfMonth);
-  if (!isCadence(cadence)) throw new Error("Choose a valid reporting cadence.");
-  return { scope, cadence, anchorAt, enabled: true, emailChannelId: null };
+  if (!isCadence(cadence))
+    throw invalidScheduleField("cadence", "Choose a valid reporting cadence.");
+  if (cadence.unit === "week" && parsedAnchor.getUTCDay() !== cadence.weekday) {
+    throw invalidScheduleField(
+      "anchorAt",
+      `Choose a ${weekdayNames[cadence.weekday]} for the first reporting date.`,
+    );
+  }
+  if (cadence.unit === "month" && parsedAnchor.getUTCDate() !== cadence.dayOfMonth) {
+    throw invalidScheduleField("anchorAt", `Choose the ${ordinal(cadence.dayOfMonth)} of a month.`);
+  }
+  const outputFormat = draft.outputFormat ?? "all";
+  if (outputFormat !== "all" && !exportFormats.includes(outputFormat)) {
+    throw invalidScheduleField("outputFormat", "Choose an available format.");
+  }
+  return {
+    scope,
+    cadence,
+    anchorAt,
+    enabled: true,
+    emailChannelId: null,
+    ...(outputFormat === "all" ? {} : { outputFormat }),
+  };
 }
 
 export function buildScheduledExportTimePatch(schedule, atUtc) {
@@ -609,7 +664,7 @@ export async function scheduledExportApiRequest(path, options = {}, request = de
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.status !== "ok") {
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
+    throw formApiError(response.status, body, `The request failed with ${response.status}.`);
   }
   return body.data;
 }
@@ -618,11 +673,21 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
   const [expanded, setExpanded] = useState(false);
   const [scopeKind, setScopeKind] = useState("all-domains");
   const [unit, setUnit] = useState("week");
-  const [error, setError] = useState("");
-  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const [anchorDate, setAnchorDate] = useState("");
+  const validation = useFormValidation();
+
+  function showError(error) {
+    validation.showError(
+      error,
+      ["scope", "cadence", "interval", "atUtc", "anchorAt", "outputFormat"],
+      "The schedule could not be created.",
+    );
+  }
 
   function submit(event) {
     event.preventDefault();
+    if (disabled) return;
+    validation.clear();
     const values = new globalThis.FormData(event.currentTarget);
     try {
       const input = buildScheduledExportInput({
@@ -634,19 +699,25 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
         anchorDate: String(values.get("anchorDate") ?? ""),
         weekday: String(values.get("weekday") ?? ""),
         dayOfMonth: String(values.get("dayOfMonth") ?? ""),
+        outputFormat: String(values.get("outputFormat") ?? ""),
       });
-      setError("");
-      void Promise.resolve(onCreate(input)).then((created) => {
+      void Promise.resolve(onCreate(input, showError)).then((created) => {
         if (created) setExpanded(false);
-      });
+      }, showError);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The schedule is invalid.");
+      showError(cause);
     }
   }
 
   if (!expanded) {
     return (
-      <Button disabled={disabled} onClick={() => setExpanded(true)}>
+      <Button
+        disabled={disabled}
+        onClick={() => {
+          setAnchorDate(defaultAnchorDate(unit));
+          setExpanded(true);
+        }}
+      >
         <PlusIcon aria-hidden="true" size={16} />
         Create schedule
       </Button>
@@ -654,52 +725,113 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
   }
 
   return (
-    <Surface as="form" onSubmit={submit} aria-labelledby="create-schedule-title">
+    <Surface
+      as="form"
+      ref={validation.formRef}
+      onSubmit={submit}
+      aria-labelledby="create-schedule-title"
+    >
       <h2 id="create-schedule-title">Create schedule</h2>
-      {error ? <p role="alert">{error}</p> : null}
-      <div className="grid min-w-0 gap-3 md:grid-cols-2">
-        <label>
-          Domain scope
-          <select value={scopeKind} onChange={(event) => setScopeKind(event.target.value)}>
+      <fieldset className="my-4 grid min-w-0 gap-3 md:grid-cols-2" disabled={disabled}>
+        <div className={scheduleFieldClass}>
+          <label htmlFor="schedule-scope">Domain scope</label>
+          <select
+            id="schedule-scope"
+            className={scheduleControlClass}
+            value={scopeKind}
+            {...(scopeKind === "all-domains" ? validation.fieldAttributes("scope") : {})}
+            onChange={(event) => {
+              validation.clearField("scope");
+              setScopeKind(event.target.value);
+            }}
+          >
             <option value="all-domains">All monitored domains</option>
             <option value="policy-domain">One monitored domain</option>
           </select>
-        </label>
+          {scopeKind === "all-domains" ? <FieldError {...validation.fieldError("scope")} /> : null}
+        </div>
         {scopeKind === "policy-domain" ? (
-          <label>
-            Monitored domain
+          <div className={scheduleFieldClass}>
+            <label htmlFor="schedule-domain">Monitored domain</label>
             <input
+              {...validation.fieldAttributes("scope")}
+              className={scheduleControlClass}
+              id="schedule-domain"
               name="policyDomain"
               type="text"
               required
               autoComplete="off"
               placeholder="example.invalid"
+              onChange={() => validation.clearField("scope")}
             />
-          </label>
+            <FieldError {...validation.fieldError("scope")} />
+          </div>
         ) : null}
-        <label>
-          Cadence
-          <select value={unit} onChange={(event) => setUnit(event.target.value)}>
-            <option value="day">Days</option>
-            <option value="week">Weeks</option>
-            <option value="month">Months</option>
+        <div className={scheduleFieldClass}>
+          <label htmlFor="schedule-format">Format</label>
+          <select
+            {...validation.fieldAttributes("outputFormat")}
+            className={scheduleControlClass}
+            id="schedule-format"
+            name="outputFormat"
+            defaultValue="all"
+            onChange={() => validation.clearField("outputFormat")}
+          >
+            <option value="all">All formats</option>
+            {exportFormats.map((kind) => (
+              <option key={kind} value={kind}>
+                {artifactFormatLabel(kind)}
+              </option>
+            ))}
           </select>
-        </label>
-        <label>
-          Every
+          <FieldError {...validation.fieldError("outputFormat")} />
+        </div>
+        <div className={scheduleFieldClass}>
+          <label htmlFor="schedule-cadence">Cadence</label>
+          <select
+            {...validation.fieldAttributes("cadence")}
+            className={scheduleControlClass}
+            id="schedule-cadence"
+            value={unit}
+            onChange={(event) => {
+              validation.clearField("cadence");
+              validation.clearField("anchorAt");
+              validation.clearField("interval");
+              setUnit(event.target.value);
+            }}
+          >
+            <option value="day">Daily</option>
+            <option value="week">Weekly</option>
+            <option value="month">Monthly</option>
+          </select>
+          <FieldError {...validation.fieldError("cadence")} />
+        </div>
+        <div className={scheduleFieldClass}>
+          <label htmlFor="schedule-interval">Every</label>
           <input
+            {...validation.fieldAttributes("interval", "schedule-interval-unit")}
+            className={scheduleControlClass}
+            id="schedule-interval"
             name="interval"
             type="number"
             min="1"
             max={unit === "day" ? "31" : "12"}
             defaultValue="1"
             required
+            onChange={() => validation.clearField("interval")}
           />
-        </label>
+          <p id="schedule-interval-unit">{unit}s</p>
+          <FieldError {...validation.fieldError("interval")} />
+        </div>
         {unit === "week" ? (
-          <label>
+          <label className={scheduleFieldClass}>
             Weekday
-            <select name="weekday" defaultValue="1">
+            <select
+              className={scheduleControlClass}
+              name="weekday"
+              defaultValue="1"
+              onChange={() => validation.clearField("anchorAt")}
+            >
               {weekdayNames.map((name, index) => (
                 <option key={name} value={index}>
                   {name}
@@ -709,20 +841,55 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
           </label>
         ) : null}
         {unit === "month" ? (
-          <label>
+          <label className={scheduleFieldClass}>
             Day of month
-            <input name="dayOfMonth" type="number" min="1" max="28" defaultValue="1" required />
+            <input
+              className={scheduleControlClass}
+              name="dayOfMonth"
+              type="number"
+              min="1"
+              max="28"
+              defaultValue="1"
+              required
+              onChange={() => validation.clearField("anchorAt")}
+            />
           </label>
         ) : null}
-        <label>
-          UTC time
-          <input name="atUtc" type="time" defaultValue="07:00" required />
-        </label>
-        <label>
-          First reporting date
-          <input name="anchorDate" type="date" defaultValue={tomorrow} required />
-        </label>
-      </div>
+        <div className={scheduleFieldClass}>
+          <label htmlFor="schedule-time">UTC time</label>
+          <input
+            {...validation.fieldAttributes("atUtc")}
+            className={scheduleControlClass}
+            id="schedule-time"
+            name="atUtc"
+            type="time"
+            defaultValue="07:00"
+            required
+            onChange={() => validation.clearField("atUtc")}
+          />
+          <FieldError {...validation.fieldError("atUtc")} />
+        </div>
+        <div className={scheduleFieldClass}>
+          <label htmlFor="schedule-date">First reporting date</label>
+          <input
+            {...validation.fieldAttributes("anchorAt", "schedule-date-in-words")}
+            className={scheduleControlClass}
+            id="schedule-date"
+            name="anchorDate"
+            type="date"
+            value={anchorDate}
+            required
+            onChange={(event) => {
+              validation.clearField("anchorAt");
+              setAnchorDate(event.target.value);
+            }}
+          />
+          <p className="min-h-[1lh]" id="schedule-date-in-words">
+            {dateInWords(anchorDate)}
+          </p>
+          <FieldError {...validation.fieldError("anchorAt")} />
+        </div>
+      </fieldset>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={disabled}>
           Create schedule
@@ -732,15 +899,32 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
           intent="secondary"
           disabled={disabled}
           onClick={() => {
-            setError("");
+            validation.clear();
             setExpanded(false);
           }}
         >
           Cancel
         </Button>
       </div>
+      <FormError feedback={validation.feedback} announcement={validation.announcement} />
     </Surface>
   );
+}
+
+const scheduleFieldClass = "grid min-w-0 content-start gap-1 text-sm";
+const scheduleControlClass = `min-w-0 w-full max-w-full rounded-sm border border-strong bg-raised px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-ring ${validationControlClass}`;
+const scheduleDateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
+
+function dateInWords(value) {
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) ? `${scheduleDateFormat.format(date)} UTC` : "";
+}
+
+function defaultAnchorDate(unit) {
+  const date = new Date(Date.now() + 86_400_000);
+  if (unit === "week") date.setUTCDate(date.getUTCDate() + ((8 - date.getUTCDay()) % 7));
+  if (unit === "month" && date.getUTCDate() !== 1) date.setUTCMonth(date.getUTCMonth() + 1, 1);
+  return date.toISOString().slice(0, 10);
 }
 
 export async function loadScheduledExports(request = defaultFetch) {
@@ -901,7 +1085,8 @@ function isSchedule(value) {
     isCadence(value.cadence) &&
     typeof value.anchorAt === "string" &&
     typeof value.enabled === "boolean" &&
-    (value.emailChannelId === null || typeof value.emailChannelId === "string")
+    (value.emailChannelId === null || typeof value.emailChannelId === "string") &&
+    (value.outputFormat === undefined || exportFormats.includes(value.outputFormat))
   );
 }
 
@@ -975,17 +1160,28 @@ function scopeLabel(scope) {
 }
 
 function cadenceLabel(cadence) {
-  const interval = cadence.interval === 1 ? "" : `every ${cadence.interval} `;
-  const unit = cadence.interval === 1 ? cadence.unit : `${cadence.unit}s`;
+  const time = `at ${cadence.atUtc} UTC`;
+  const weekday = weekdayNames[cadence.weekday];
+  if (cadence.interval === 1) {
+    if (cadence.unit === "day") return `Every day ${time}`;
+    if (cadence.unit === "week") return `Every ${weekday} ${time}`;
+    return `Every month on the ${ordinal(cadence.dayOfMonth)} ${time}`;
+  }
   const when =
     cadence.unit === "week"
-      ? ` on ${weekdayNames[cadence.weekday] ?? `weekday ${cadence.weekday}`}`
+      ? ` on ${weekday}`
       : cadence.unit === "month"
-        ? ` on day ${cadence.dayOfMonth}`
+        ? ` on the ${ordinal(cadence.dayOfMonth)}`
         : "";
-  return `${interval}${unit}${when} at ${cadence.atUtc} UTC`;
+  return `every ${cadence.interval} ${cadence.unit}s${when} ${time}`;
 }
 
+function ordinal(day) {
+  if (day >= 11 && day <= 13) return `${day}th`;
+  return `${day}${["th", "st", "nd", "rd"][day % 10] ?? "th"}`;
+}
+
+const exportFormats = ["stakeholder", "technical", "csv", "json"];
 const weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 function formatBytes(value) {
