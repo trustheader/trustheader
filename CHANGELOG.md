@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.39.1](https://github.com/m7kni/dmarc-reporties/compare/v0.39.0...v0.39.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **console:** use plain language for operator decisions ([#795](https://github.com/m7kni/dmarc-reporties/issues/795)) ([14a9e71](https://github.com/m7kni/dmarc-reporties/commit/14a9e7116e9386eb7b87a662ed35fbfef65f8fe7))
+* **observability:** require two daily retention backlog samples ([#790](https://github.com/m7kni/dmarc-reporties/issues/790)) ([406efaf](https://github.com/m7kni/dmarc-reporties/commit/406efaff12f68d5d33908ff77f5d5ed6bfa3e867))
+
+
+### Documentation
+
+* pin inbound copy deduplication to v0.39.0 ([#797](https://github.com/m7kni/dmarc-reporties/issues/797)) ([454f7b3](https://github.com/m7kni/dmarc-reporties/commit/454f7b3e18829b5d7a0ee92ae2d058e885f71d8c))
+
 ## [0.39.0](https://github.com/m7kni/dmarc-reporties/compare/v0.38.0...v0.39.0) (2026-12-08)
 
 
