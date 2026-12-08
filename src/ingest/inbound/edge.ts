@@ -12,7 +12,7 @@ import {
   inboundAdmissionCorrespondentKey,
 } from "./admission";
 import { buildInboundCaptureRequestDecision } from "./capture";
-import { classifyInboundCopy } from "./classify";
+import { classifyInboundCopy, classifyInboundOuterDiscard } from "./classify";
 import { type InboundDiscardMetricReason, recordInboundDiscardFailOpen } from "./discard-counter";
 import {
   createD1InboundExtractionCounter,
@@ -40,6 +40,8 @@ import {
 export interface InboundEdgeEmail {
   readonly from?: string;
   readonly to: string;
+  /** Top-level headers supplied by the email runtime. */
+  readonly headers?: Pick<Headers, "get">;
   readonly raw: ReadableStream<Uint8Array>;
   readonly rawSize: number;
   readonly setReject?: (reason: string) => void;
@@ -93,6 +95,17 @@ export async function handleInboundCopyAtEdge(input: {
     input.message.rawSize > INBOUND_MESSAGE_MAX_BYTES
   ) {
     await rejectAndDiscard(input.message, "inbound admission rejected: invalid-size");
+    return true;
+  }
+
+  const outerDiscard = classifyInboundOuterDiscard(input.message.headers?.get("content-type"));
+  if (outerDiscard !== null) {
+    // Accept and discard: an SMTP rejection can itself generate another bounce.
+    // Do not let a slow or failed stream cancellation change that outcome.
+    void input.message.raw.cancel().catch(() => undefined);
+    // Count via the existing structured rejection log. The D1 extraction
+    // buckets have a schema-enforced reason set that does not include this discard.
+    console.log(JSON.stringify({ event: "inbound-extraction-rejection", reason: outerDiscard }));
     return true;
   }
 

@@ -183,8 +183,13 @@ message is included unaltered as an attachment to the journal report.
    header survival from successful journal delivery: Microsoft does not document whether the
    receiving `Authentication-Results` header survives in the journalled copy.
 
-Monitor journal non-delivery reports. Microsoft documents retries for an unavailable journaling
-mailbox, but a successful provider rule does not guarantee complete evidence in this application.
+Monitor journal non-delivery reports (NDRs). Keep the journaling NDR mailbox outside every route
+that copies mail to the TrustHeader inbound address, including dual-delivery rules. The attached
+message in an NDR describes a failed delivery, not another observation of its sender. Standard
+delivery status notifications that reach an enabled inbound address are dropped before admission.
+Count them in the ingest rejection logs under `inbound-delivery-status-notification`; they are not
+MIME extraction failures in the dashboard's extraction-loss count. Microsoft documents retries for
+an unavailable journaling mailbox, but a successful rule does not guarantee complete evidence.
 
 Expect a steady stream of them. Journal reports are system messages that Exchange Online does not
 DKIM-sign, and tenant mail flow rules do not apply to them. The receiving service rejects every
