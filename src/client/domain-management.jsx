@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
-  DelegationExitLink,
   DomainChangePreviewPanel,
   DomainDetail,
   DomainDetailLoadState,
@@ -13,6 +13,7 @@ import {
 } from "./domain-management/detail.jsx";
 import { refreshEnrollmentAuthorization } from "./domain-management/enrollment.js";
 import { DomainAddForm, IngestModeDisclosure } from "./domain-management/editor.jsx";
+import { DomainHeader } from "./domain-management/header.jsx";
 import { DomainHealthChip, DomainHealthIndicator, DomainList } from "./domain-management/list.jsx";
 import {
   buildDomainMutationBody,
@@ -24,12 +25,26 @@ import {
   isMtastsPreview,
   needsManualVerification,
 } from "./domain-management/model.js";
+import {
+  apiRequest,
+  checkDomainDns,
+  createDomain,
+  deleteDomain,
+  fetchDomain,
+  fetchDomains,
+  fetchDomainSetupJourney,
+  fetchMtastsPolicy,
+  fetchMtastsPreview,
+  patchDomain,
+  scheduleDomainRead,
+  updateMtastsPolicy,
+} from "./domain-management/requests.js";
 
+export { delegationExitHref } from "./domain-management/header.jsx";
 export {
   buildDomainMutationBody,
   canApplyDomainChange,
   copyValueForRecord,
-  DelegationExitLink,
   DomainAddForm,
   DomainChangePreviewPanel,
   DomainDetail,
@@ -47,7 +62,6 @@ export {
   MtastsPreview,
   needsManualVerification,
 };
-export const delegationExitHref = (domain) => `/domains/${encodeURIComponent(domain)}/exit`;
 export const domainSurfaceHref = (surface, domain) =>
   `/${surface}?policyDomain=${encodeURIComponent(domain)}`;
 export function domainManagementView(pathname) {
@@ -63,26 +77,13 @@ export function domainManagementView(pathname) {
 const navigateTo = (path) => globalThis.location?.assign?.(path);
 const headerActionClass =
   "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
-async function apiRequest(path, options = {}, request = defaultFetch) {
-  const response = await request(path, {
-    headers: {
-      accept: "application/json",
-      ...(options.body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    ...options,
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok")
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
-  return body.data;
-}
 export async function loadDomainList(request = defaultFetch) {
-  const data = await apiRequest("/api/v1/domains", {}, request);
+  const data = await fetchDomains(request);
   if (!Array.isArray(data?.domains)) throw new Error("The monitored domains response was invalid.");
   return data.domains;
 }
-export async function loadDomainDetail(domain, request = defaultFetch) {
-  const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {}, request);
+export async function loadDomainDetail(domain, request = defaultFetch, signal) {
+  const data = await fetchDomain(domain, signal, request);
   if (
     data?.domain === null ||
     typeof data?.domain !== "object" ||
@@ -95,11 +96,7 @@ export async function loadDomainDetail(domain, request = defaultFetch) {
 const errorMessage = (cause, fallback) => (cause instanceof Error ? cause.message : fallback);
 export async function loadMtastsInitialState(domain, request = defaultFetch) {
   try {
-    const data = await apiRequest(
-      `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
-      {},
-      request,
-    );
+    const data = await fetchMtastsPolicy(domain, request);
     if (!isMtastsInitialState(data)) {
       throw new Error("The stored MTA-STS response was invalid.");
     }
@@ -119,16 +116,9 @@ export async function confirmMtastsPublished(
   expectedRevision,
   request = defaultFetch,
 ) {
-  const data = await apiRequest(
-    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
-    {
-      method: "PUT",
-      body: JSON.stringify({
-        confirmation: "confirm-testing-policy",
-        expectedPolicyId,
-        expectedRevision,
-      }),
-    },
+  const data = await updateMtastsPolicy(
+    domain,
+    { confirmation: "confirm-testing-policy", expectedPolicyId, expectedRevision },
     request,
   );
   if (
@@ -149,17 +139,9 @@ export async function refreshMtastsTesting(
   maxAge,
   request = defaultFetch,
 ) {
-  const data = await apiRequest(
-    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
-    {
-      method: "PUT",
-      body: JSON.stringify({
-        confirmation: "refresh-testing-policy",
-        expectedPolicyId,
-        expectedRevision,
-        maxAge,
-      }),
-    },
+  const data = await updateMtastsPolicy(
+    domain,
+    { confirmation: "refresh-testing-policy", expectedPolicyId, expectedRevision, maxAge },
     request,
   );
   if (
@@ -184,12 +166,9 @@ async function transitionMtastsPolicy(
   resultKey,
   request = defaultFetch,
 ) {
-  const data = await apiRequest(
-    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
-    {
-      method: "PUT",
-      body: JSON.stringify({ confirmation, expectedPolicyId, expectedRevision }),
-    },
+  const data = await updateMtastsPolicy(
+    domain,
+    { confirmation, expectedPolicyId, expectedRevision },
     request,
   );
   if (
@@ -245,16 +224,13 @@ export async function enforceMtastsBeforeFirstPublication(
   maxAge,
   request = defaultFetch,
 ) {
-  const data = await apiRequest(
-    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+  const data = await updateMtastsPolicy(
+    domain,
     {
-      method: "PUT",
-      body: JSON.stringify({
-        confirmation: "enforce-before-first-publication",
-        expectedPolicyId,
-        expectedRevision,
-        maxAge,
-      }),
+      confirmation: "enforce-before-first-publication",
+      expectedPolicyId,
+      expectedRevision,
+      maxAge,
     },
     request,
   );
@@ -278,15 +254,9 @@ export async function enforceMtastsWithoutReadableIncumbent(
   maxAge,
   request = defaultFetch,
 ) {
-  const data = await apiRequest(
-    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
-    {
-      method: "PUT",
-      body: JSON.stringify({
-        confirmation: "enforce-without-readable-incumbent",
-        maxAge,
-      }),
-    },
+  const data = await updateMtastsPolicy(
+    domain,
+    { confirmation: "enforce-without-readable-incumbent", maxAge },
     request,
   );
   if (
@@ -309,17 +279,9 @@ export async function setMtastsEnforceMaxAge(
   maxAge,
   request = defaultFetch,
 ) {
-  const data = await apiRequest(
-    `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
-    {
-      method: "PUT",
-      body: JSON.stringify({
-        confirmation: "set-enforce-max-age",
-        expectedPolicyId,
-        expectedRevision,
-        maxAge,
-      }),
-    },
+  const data = await updateMtastsPolicy(
+    domain,
+    { confirmation: "set-enforce-max-age", expectedPolicyId, expectedRevision, maxAge },
     request,
   );
   if (
@@ -373,11 +335,11 @@ export async function loadDomainListState(request = defaultFetch) {
     };
   }
 }
-export async function loadDomainDetailState(domain, request = defaultFetch) {
+export async function loadDomainDetailState(domain, request = defaultFetch, signal) {
   try {
     return {
       status: "ready",
-      detail: await loadDomainDetail(domain, request),
+      detail: await loadDomainDetail(domain, request, signal),
       error: "",
     };
   } catch (cause) {
@@ -411,6 +373,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     };
   }, []);
   const [verified, setVerified] = useState(null);
+  const [verifying, setVerifying] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draftDomain, setDraftDomain] = useState("");
@@ -432,9 +395,9 @@ export default function DomainManagement({ pathname = "/domains" }) {
     if (state.status === "ready") setDomains(state.domains);
     else setDomainListError(state.error);
   }, []);
-  const openDomain = useCallback(async (domain) => {
-    const state = await loadDomainDetailState(domain);
-    if (!mounted.current || selectedDomain.current !== domain) return;
+  const openDomain = useCallback(async (domain, signal) => {
+    const state = await loadDomainDetailState(domain, undefined, signal);
+    if (signal?.aborted || !mounted.current || selectedDomain.current !== domain) return;
     if (state.status === "error") throw new Error(state.error);
     setDetail(state.detail);
     setChangeDraft(null);
@@ -446,13 +409,14 @@ export default function DomainManagement({ pathname = "/domains" }) {
     );
   }, []);
   const loadDetail = useCallback(
-    async (domain) => {
+    async (domain, signal) => {
       setDetail(null);
       setDetailError("");
       try {
-        await openDomain(domain);
+        await openDomain(domain, signal);
       } catch (cause) {
-        setDetailError(errorMessage(cause, "The monitored domain could not load."));
+        if (!signal?.aborted)
+          setDetailError(errorMessage(cause, "The monitored domain could not load."));
       }
     },
     [openDomain],
@@ -492,10 +456,11 @@ export default function DomainManagement({ pathname = "/domains" }) {
   }, [refresh, viewKind]);
   useEffect(() => {
     if (
-      viewKind === "detail" &&
-      enrolledPath?.path !== `/domains/${encodeURIComponent(viewDomain)}`
+      viewKind !== "detail" ||
+      enrolledPath?.path === `/domains/${encodeURIComponent(viewDomain)}`
     )
-      void loadDetail(viewDomain);
+      return undefined;
+    return scheduleDomainRead((signal) => loadDetail(viewDomain, signal));
   }, [viewKind, viewDomain, loadDetail, enrolledPath]);
   useEffect(() => {
     const domain = detail?.domain ?? null;
@@ -506,7 +471,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     }
     let cancelled = false;
     setMtastsPreview({ domain, status: "loading" });
-    void apiRequest(`/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`)
+    void fetchMtastsPreview(domain)
       .then((data) => {
         if (!cancelled)
           setMtastsPreview(
@@ -540,9 +505,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
       const state = await loadMtastsInitialState(domain);
       let journey = null;
       try {
-        journey = await apiRequest(
-          `/api/v1/setup-journey?policyDomain=${encodeURIComponent(domain)}`,
-        );
+        journey = await fetchDomainSetupJourney(domain);
       } catch {
         // Unknown MX is not permission to offer a policy action.
       }
@@ -557,7 +520,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
       cancelled = true;
     };
   }, [mtastsInitialReload]);
-  const run = async (action) => {
+  const run = async (action, reportError = setError) => {
     actionGeneration.current += 1;
     authorizationRefresh.current?.abort();
     mtastsPreparationGeneration.current += 1;
@@ -567,7 +530,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     try {
       await action();
     } catch (cause) {
-      setError(errorMessage(cause, "The request failed."));
+      reportError(errorMessage(cause, "The request failed."));
     } finally {
       setBusy(false);
     }
@@ -587,10 +550,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     setBusy(true);
     setError("");
     setNotice(null);
-    void apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`, {
-      method: "PUT",
-      body: JSON.stringify({ confirmation: "prepare-testing-policy" }),
-    })
+    void updateMtastsPolicy(domain, { confirmation: "prepare-testing-policy" })
       .then((data) => {
         if (!isCurrent()) return;
         if (!isMtastsInitialState(data)) {
@@ -643,10 +603,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     void run(async () => {
       const generation = actionGeneration.current;
       const origin = selectedDomain.current;
-      const data = await apiRequest("/api/v1/domains", {
-        method: "POST",
-        body: JSON.stringify({ domain: draftDomain, ingestMode }),
-      });
+      const data = await createDomain(draftDomain, ingestMode);
       if (
         !mounted.current ||
         actionGeneration.current !== generation ||
@@ -668,33 +625,34 @@ export default function DomainManagement({ pathname = "/domains" }) {
       setEnrolledPath({ origin: pathname, path });
     });
   };
-  const verifyDomain = (domain) =>
-    void run(async () => {
-      const generation = actionGeneration.current;
-      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}/verify`, {
-        method: "POST",
-      });
-      if (
-        !mounted.current ||
-        actionGeneration.current !== generation ||
-        (selectedDomain.current !== null && selectedDomain.current !== domain)
-      )
-        return;
-      if (selectedDomain.current === domain) await openDomain(domain);
-      setVerified({ domain, verification: data.verification });
-      setNotice({
-        tone: data.verification.status === "verified" ? "success" : "warning",
-        text:
-          data.verification.status === "verified"
-            ? `${domain} is verified. Reports will arrive on the receivers' own schedule, typically within a day.`
-            : `${domain} is not fully verified yet. The exact records still needed are listed below.`,
-      });
-    });
+  const verifyDomain = (domain) => {
+    setVerifying(true);
+    void run(
+      async () => {
+        const generation = actionGeneration.current;
+        const data = await checkDomainDns(domain);
+        const isCurrent = () =>
+          mounted.current &&
+          actionGeneration.current === generation &&
+          (selectedDomain.current === null || selectedDomain.current === domain);
+        if (!isCurrent()) return;
+        if (selectedDomain.current === domain) await openDomain(domain);
+        if (!isCurrent()) return;
+        setVerified({ domain, verification: data.verification });
+        if (data.verification.status === "verified") {
+          toast.success(<p role="status">{domain} is verified.</p>);
+        } else if (data.verification.status === "incomplete") {
+          toast.warning("DNS check complete. Some records still need attention.");
+        } else {
+          toast.warning("DNS check complete. Some records could not be checked.");
+        }
+      },
+      (message) => toast.error(`DNS verification could not finish. ${message}`),
+    ).finally(() => setVerifying(false));
+  };
   const removeDomain = (domain) =>
     void run(async () => {
-      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
-        method: "DELETE",
-      });
+      const data = await deleteDomain(domain);
       setDetail(null);
       setChangeDraft(null);
       setVerified(null);
@@ -745,10 +703,10 @@ export default function DomainManagement({ pathname = "/domains" }) {
   };
   const previewDomainChange = (domain, requested) =>
     void run(async () => {
-      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
-        method: "PATCH",
-        body: JSON.stringify(buildDomainMutationBody(detail, requested, { preview: true })),
-      });
+      const data = await patchDomain(
+        domain,
+        buildDomainMutationBody(detail, requested, { preview: true }),
+      );
       setChangeConfirmationOpen(false);
       setChangeDraft({
         domain,
@@ -769,14 +727,12 @@ export default function DomainManagement({ pathname = "/domains" }) {
         return;
       const generation = actionGeneration.current;
       const changedMode = requested.ingestMode !== detail.ingestMode;
-      const data = await apiRequest(`/api/v1/domains/${encodeURIComponent(domain)}`, {
-        method: "PATCH",
-        body: JSON.stringify(
-          buildDomainMutationBody(detail, requested, {
-            acknowledgeAddressChange: changedMode,
-          }),
-        ),
-      });
+      const data = await patchDomain(
+        domain,
+        buildDomainMutationBody(detail, requested, {
+          acknowledgeAddressChange: changedMode,
+        }),
+      );
       if (
         !mounted.current ||
         selectedDomain.current !== domain ||
@@ -804,46 +760,48 @@ export default function DomainManagement({ pathname = "/domains" }) {
     });
   return (
     <div data-screen="domains">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
-        <div>
-          <h1 className="text-xl font-medium">
-            {viewKind === "add"
-              ? "Add a domain"
-              : viewKind === "detail"
-                ? viewDomain
-                : "Monitored domains"}
-          </h1>
-          <p className="text-ink-muted">
-            {viewKind === "add"
-              ? "Choose how reports reach the platform."
-              : viewKind === "detail"
-                ? "Review records, evidence, and domain settings."
+      {viewKind === "detail" ? (
+        <DomainHeader
+          domain={viewDomain}
+          health={detail ? (detail.health ?? null) : undefined}
+          healthFailed={Boolean(detailError)}
+        />
+      ) : (
+        <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
+          <div>
+            <h1 className="text-xl font-medium">
+              {viewKind === "add" ? "Add a domain" : "Monitored domains"}
+            </h1>
+            <p className="text-ink-muted">
+              {viewKind === "add"
+                ? "Choose how reports reach the platform."
                 : "Review domain health, then open a domain when it needs attention."}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          {viewKind === "list" ? (
-            <>
-              <button
-                className={headerActionClass}
-                type="button"
-                aria-label="Refresh monitored domains"
-                onClick={() => void run(refresh)}
-                disabled={busy}
-              >
-                Refresh
-              </button>
-              <a className={headerActionClass} href="/domains/new">
-                Add domain
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {viewKind === "list" ? (
+              <>
+                <button
+                  className={headerActionClass}
+                  type="button"
+                  aria-label="Refresh monitored domains"
+                  onClick={() => void run(refresh)}
+                  disabled={busy}
+                >
+                  Refresh
+                </button>
+                <a className={headerActionClass} href="/domains/new">
+                  Add domain
+                </a>
+              </>
+            ) : (
+              <a className={headerActionClass} href="/domains">
+                Back to domains
               </a>
-            </>
-          ) : (
-            <a className={headerActionClass} href="/domains">
-              Back to domains
-            </a>
-          )}
-        </div>
-      </header>
+            )}
+          </div>
+        </header>
+      )}
       {error && (
         <p className="border-s-2 border-fail bg-surface p-3" role="alert">
           {error}
@@ -886,6 +844,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
           }}
           verification={verified?.domain === detail.domain ? verified.verification : null}
           busy={busy}
+          verifying={verifying}
           onVerify={() => verifyDomain(detail.domain)}
           onRemove={() => removeDomain(detail.domain)}
           editDraft={editDraft}

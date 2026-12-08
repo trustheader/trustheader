@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,6 @@ import {
   buildDomainMutationBody,
   canApplyDomainChange,
   copyValueForRecord,
-  DelegationExitLink,
   DomainChangePreviewPanel,
   DomainDetail,
   DomainDetailLoadState,
@@ -25,6 +24,7 @@ import {
   MtastsPreview,
   needsManualVerification,
 } from "../../src/client/domain-management.jsx";
+import { DomainHeader } from "../../src/client/domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "../../src/client/domain-sections.js";
 
 describe("ingest mode disclosure", () => {
@@ -51,16 +51,14 @@ describe("ingest mode disclosure", () => {
 });
 
 describe("delegation exit entry point", () => {
-  it("links the selected domain to its encoded exit route with an explicit label", () => {
+  it("links the selected domain to its encoded exit route from the shared strip", () => {
     const markup = renderToStaticMarkup(
-      createElement(DelegationExitLink, {
-        domain: "customer.example.invalid",
-      }),
+      createElement(DomainHeader, { domain: "customer.example.invalid", section: "exit" }),
     );
 
-    expect(markup).toContain("Exit and portability");
-    expect(markup).toContain('href="/domains/customer.example.invalid/exit"');
-    expect(markup).toContain('aria-label="Open exit and portability for customer.example.invalid"');
+    expect(markup).toContain('href="/domains/customer.example.invalid/exit">Exit and portability');
+    expect(markup).toContain('href="/domains">');
+    expect(markup).toContain("Back to domains");
   });
 
   it("encodes domain labels before constructing the exit path", () => {
@@ -185,10 +183,12 @@ describe("domain loading failure states", () => {
     });
 
     const markup = renderToStaticMarkup(
-      createElement(DomainDetailLoadState, {
-        error: failed.error,
-        onRetry: () => {},
-      }),
+      createElement(
+        Fragment,
+        null,
+        createElement(DomainHeader, { domain: "example.invalid", health: null }),
+        createElement(DomainDetailLoadState, { error: failed.error, onRetry: () => {} }),
+      ),
     );
     expect(markup).toContain('role="alert"');
     expect(markup).toContain("The monitored domain could not load");
@@ -563,13 +563,16 @@ describe("domain records verification route", () => {
     expect(markup).toContain('aria-label="Force DNS check for customer.example.invalid"');
     expect(markup).toContain('id="domain-records-help"');
     expect(markup).toContain("A record that could not be checked is unknown, not missing.");
-    expect(markup).toContain('aria-label="Domain sections"');
-    expect(markup).toContain('aria-current="page"');
-    let previousIndex = markup.indexOf("Records");
+    const navigation = renderToStaticMarkup(
+      createElement(DomainHeader, { domain: detail.domain, health: detail.health }),
+    );
+    expect(navigation).toContain('aria-label="Domain sections"');
+    expect(navigation).toContain('aria-current="page"');
+    let previousIndex = navigation.indexOf("Records");
     for (const section of DOMAIN_SECTIONS) {
-      const index = markup.indexOf(section.label);
+      const index = navigation.indexOf(section.label);
       expect(index).toBeGreaterThan(previousIndex);
-      expect(markup).toContain(`href="/domains/customer.example.invalid/${section.path}"`);
+      expect(navigation).toContain(`href="/domains/customer.example.invalid/${section.path}"`);
       previousIndex = index;
     }
   });

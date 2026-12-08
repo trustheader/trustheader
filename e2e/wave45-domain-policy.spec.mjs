@@ -71,7 +71,7 @@ async function verifyBimi(page, domain) {
   }
   const state = body.data.state;
   expect(["absent", "available", "malformed"]).toContain(state);
-  await visit(page, "/domains/" + encodeURIComponent(domain) + "/bimi", [hosted, reporting]);
+  await visit(page, domain, "bimi", [hosted, reporting]);
   const surface = await surfaceFor(page, "bimi");
   await expect(surface.getByRole("heading", { name: "Hosted BIMI for " + domain })).toBeVisible();
   if (state === "absent") {
@@ -90,7 +90,9 @@ async function verifyBimi(page, domain) {
 
 /** @param {import("@playwright/test").Page} page @param {string} domain */
 async function verifySpf(page, domain) {
-  await visit(page, "/domains/" + encodeURIComponent(domain) + "/hosted-spf", []);
+  await visit(page, domain, "hosted-spf", [
+    `/api/v1/domains/${encodeURIComponent(domain)}/hosted-spf`,
+  ]);
   const surface = await surfaceFor(page, "hosted-spf");
   await expect(
     surface.getByRole("heading", { name: "Hosted SPF is not configured" }),
@@ -112,7 +114,7 @@ async function verifyDependencies(page, domain) {
       : null;
   expect(items, "Dependencies needs a tenant-scoped ready or true-empty response.").not.toBeNull();
   if (items === null) throw new Error("Dependencies response was invalid.");
-  await visit(page, "/domains/" + encodeURIComponent(domain) + "/dependencies", [path]);
+  await visit(page, domain, "dependencies", [path]);
   const surface = await surfaceFor(page, "dependencies");
   if (items.length === 0) {
     await expect(surface.getByRole("heading", { name: "No dependencies observed" })).toBeVisible();
@@ -127,7 +129,7 @@ async function verifyProbe(page, domain) {
   const path = "/api/v1/domains/" + encodeURIComponent(domain) + "/probe";
   const body = await read200(page, path);
   const probe = probePresentation(body);
-  await visit(page, "/domains/" + encodeURIComponent(domain) + "/probe", [path]);
+  await visit(page, domain, "probe", [path]);
   const surface = await surfaceFor(page, "probe");
   if (probe.kind === "unavailable") {
     await expect(surface.getByRole("heading", { name: "Probe is unavailable" })).toBeVisible();
@@ -144,10 +146,18 @@ async function verifyProbe(page, domain) {
 
 /**
  * @param {import("@playwright/test").Page} page
- * @param {string} route
- * @param {readonly string[]} expectedPaths
+ * @param {string} domain
+ * @param {string} section
+ * @param {readonly string[]} sectionPaths
  */
-async function visit(page, route, expectedPaths) {
+async function visit(page, domain, section, sectionPaths) {
+  const domainPath = `/domains/${encodeURIComponent(domain)}`;
+  const route = `${domainPath}/${section}`;
+  const expectedPaths = [
+    `/api/v1${domainPath}`,
+    `/api/v1/assessments?policyDomain=${encodeURIComponent(domain)}&limit=1`,
+    ...sectionPaths,
+  ];
   /** @type {string[]} */
   const requests = [];
   /** @type {{ path: string, status: number }[]} */

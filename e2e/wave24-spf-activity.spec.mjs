@@ -48,7 +48,14 @@ test("an operator previews SPF activity without publishing a DNS change", async 
 
   await expect.poll(() => activityBody).not.toBeNull();
   expect(prunePublishes(activityBody)).toBe(false);
-  expect(authenticatedRequests).toEqual(["GET /api/v1/domains", "GET /api/v1/spf-activity"]);
+  expect(authenticatedRequests.toSorted()).toEqual(
+    [
+      "GET /api/v1/assessments",
+      "GET /api/v1/domains",
+      `GET /api/v1/domains/${encodeURIComponent(policyDomain)}`,
+      "GET /api/v1/spf-activity",
+    ].toSorted(),
+  );
 });
 
 /** @param {unknown} value */

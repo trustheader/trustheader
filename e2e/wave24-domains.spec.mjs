@@ -16,6 +16,7 @@ const domainSectionLabels = [
   "Managed records and rollback",
   "Hosted SPF",
   "Authentication probe",
+  "Exit and portability",
 ];
 
 test.use({ extraHTTPHeaders: accessHeaders });
@@ -23,9 +24,8 @@ test.use({ extraHTTPHeaders: accessHeaders });
 test("an operator moves from a compact domain list to separate detail and add views", async ({
   page,
 }) => {
-  // This workflow adds exactly four product API GETs: the domain list, selected domain detail,
-  // MTA-STS preview, and stored initial-policy state. The add view makes no API request until the
-  // operator submits it.
+  // Count the four existing domain-management GETs. The dedicated domain-detail browser test
+  // also counts the assessment-grade and setup-journey reads.
   /** @type {string[]} */
   const productRequests = [];
   page.on("request", (request) => {
@@ -60,6 +60,11 @@ test("an operator moves from a compact domain list to separate detail and add vi
   const domainLink = firstRow.locator('th[scope="row"] a');
   const domain = (await domainLink.textContent())?.trim() ?? "";
   expect(domain.length).toBeGreaterThan(0);
+  const storedPolicy = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/v1/domains/${encodeURIComponent(domain)}/mta-sts`,
+  );
   await domainLink.click();
   await expect(page).toHaveURL(new RegExp(`/domains/${encodeURIComponent(domain)}$`, "u"));
   await expect(screen.locator('[data-v2-list="domains"]')).toHaveCount(0);
@@ -73,6 +78,7 @@ test("an operator moves from a compact domain list to separate detail and add vi
     "page",
   );
 
+  await storedPolicy;
   await page.goto("/domains/new");
   await expect(screen.getByRole("heading", { name: "Add a domain", exact: true })).toBeVisible();
   await expect(screen.locator('[data-v2-editor="domain-add"]')).toBeVisible();

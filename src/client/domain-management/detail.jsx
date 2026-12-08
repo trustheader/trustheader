@@ -1,13 +1,12 @@
 import { ArrowsClockwiseIcon, CopyIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
-import { DOMAIN_SECTIONS } from "../domain-sections.js";
 import { formatOperatorTimestamp } from "../presentation.jsx";
+import { Button } from "../shell-primitives.jsx";
 import {
   canApplyDomainChange,
   copyValueForRecord,
-  domainHealthState,
-  domainHealthStateCopy,
   externalAuthorizationCopy,
   hasDomainChanges,
   isMtastsInitialState,
@@ -21,20 +20,7 @@ const actionClass =
   "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 const controlClass =
   "min-h-0 w-full border border-border bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
-const textLinkClass =
-  "min-h-0 border-0 bg-transparent p-0 text-sm font-medium text-ink underline decoration-border hover:decoration-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 
-export function DelegationExitLink({ domain }) {
-  return (
-    <a
-      className={textLinkClass}
-      href={`/domains/${encodeURIComponent(domain)}/exit`}
-      aria-label={`Open exit and portability for ${domain}`}
-    >
-      Exit and portability
-    </a>
-  );
-}
 function AlertDialog({ children, ...props }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -46,19 +32,22 @@ function AlertDialog({ children, ...props }) {
     </section>
   );
 }
-function CopyButton({ value, name }) {
+function CopyButton({ value, name, label = `Copy the value for ${name}` }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
       className={`inline-flex items-center gap-1 ${actionClass}`}
-      onClick={() =>
-        void globalThis.navigator?.clipboard
-          ?.writeText(value)
-          .then(() => setCopied(true))
-          .catch(() => setCopied(false))
-      }
-      aria-label={`Copy the value for ${name}`}
+      onClick={async () => {
+        try {
+          await globalThis.navigator.clipboard.writeText(value);
+          setCopied(true);
+        } catch {
+          setCopied(false);
+          toast.error("Could not copy the value. Select and copy it directly instead.");
+        }
+      }}
+      aria-label={label}
     >
       <CopyIcon aria-hidden="true" size={14} />
       {copied ? "Copied" : "Copy value"}
@@ -742,9 +731,6 @@ export function DomainDetailLoadState({ error = "", onRetry = () => {} }) {
         <button className={actionClass} type="button" onClick={onRetry}>
           Try again
         </button>
-        <a className={textLinkClass} href="/domains">
-          Back to domains
-        </a>
       </div>
     </section>
   ) : (
@@ -944,10 +930,110 @@ export function DomainChangePreviewPanel({
     </section>
   );
 }
+function DnsRecordTable({ records, verification }) {
+  const byName = new Map((verification?.records ?? []).map((record) => [record.name, record]));
+  if (records.length === 0) return <p>No DNS records are required for this domain.</p>;
+  return (
+    <div
+      className="min-w-0 overflow-x-auto rounded-md border border-border bg-surface"
+      role="region"
+      aria-label="DNS record comparison, scrollable"
+      tabIndex={0}
+    >
+      <table className="table-fixed">
+        <caption>Required DNS records</caption>
+        <thead>
+          <tr>
+            <th className="w-1/3" scope="col">
+              Record
+            </th>
+            <th className="w-1/3" scope="col">
+              Observed
+            </th>
+            <th className="w-1/3" scope="col">
+              Expected
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {records.map((record) => {
+            const result = byName.get(record.name);
+            const observed = [...new Set(result?.observed ?? [])];
+            const expected = copyValueForRecord(record, result);
+            return (
+              <tr key={record.name}>
+                <th scope="row">
+                  <div className="grid gap-2 font-normal">
+                    <code className="break-all font-medium">{record.name}</code>
+                    <span>
+                      {record.type} ·{" "}
+                      {record.publishedBy === "platform" ? "Platform-managed" : "Customer-managed"}
+                    </span>
+                    <span data-v2-status-word="record" className="font-semibold">
+                      {statusCopy[result?.status] ?? "Not yet checked"}
+                    </span>
+                    <span className="break-words text-ink-muted">
+                      {result?.detail ?? record.rationale}
+                    </span>
+                  </div>
+                </th>
+                <td>
+                  {observed.length > 0 ? (
+                    <ul className="grid gap-3">
+                      {observed.map((value, index) => (
+                        <li className="grid justify-items-start gap-2" key={value}>
+                          <code className="break-all">
+                            {value === "" ? '"" (empty TXT value)' : value}
+                          </code>
+                          <CopyButton
+                            value={value}
+                            label={`Copy observed value ${index + 1} for ${record.name}`}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : result?.status === "unverifiable" ? (
+                    "Lookup unavailable"
+                  ) : result ? (
+                    "No TXT value found"
+                  ) : (
+                    "Not yet checked"
+                  )}
+                </td>
+                <td
+                  className={result?.status === "mismatch" ? "border-s-2 border-warn" : undefined}
+                >
+                  {expected !== null ? (
+                    <div className="grid justify-items-start gap-2">
+                      <code className="break-all">{expected}</code>
+                      <CopyButton
+                        key={expected}
+                        value={expected}
+                        label={`Copy expected value for ${record.name}`}
+                      />
+                    </div>
+                  ) : result?.status === "published" ? (
+                    "Already published. No change needed."
+                  ) : result?.status === "mismatch" ? (
+                    "Correct or consolidate the published DMARC record before copying a merged value."
+                  ) : (
+                    "Verify DNS before preparing a value to publish."
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function DomainDetail({
   detail,
   verification,
   busy,
+  verifying = false,
   onVerify,
   onRemove,
   editDraft,
@@ -972,7 +1058,6 @@ export function DomainDetail({
   onOpenRemoveConfirmation = () => {},
   onCancelRemoveConfirmation = () => {},
 }) {
-  const byName = new Map((verification?.records ?? []).map((record) => [record.name, record]));
   const hasChanges = hasDomainChanges(detail, editDraft);
   const modeChanged = editDraft.ingestMode !== detail.ingestMode;
   const canApply = canApplyDomainChange(
@@ -983,49 +1068,53 @@ export function DomainDetail({
   );
   return (
     <>
-      <nav
-        className="flex max-w-full gap-3 overflow-x-auto border-b border-border pb-2"
-        aria-label="Domain sections"
-      >
-        <a href={`/domains/${encodeURIComponent(detail.domain)}`} aria-current="page">
-          Records
-        </a>
-        {DOMAIN_SECTIONS.map((section) => (
-          <a
-            key={section.path}
-            href={`/domains/${encodeURIComponent(detail.domain)}/${section.path}`}
-          >
-            {section.label}
-          </a>
-        ))}
-      </nav>
       <section
         data-v2-detail="domains"
         className="grid min-w-0 gap-6 text-sm text-ink"
         aria-labelledby="records-heading"
       >
-        <header className="border-b border-border pb-4">
-          <h2 id="records-heading" className="text-base font-medium">
-            DNS records for {detail.domain}
-          </h2>
-          <p>
-            Reports are sent to <code>{detail.reportAddress}</code>.
-          </p>
-          <details id="domain-records-help">
-            <summary>What these records do</summary>
-            <p className="text-ink-muted">
-              These records tell receivers where to send this domain&apos;s reports. Published means
-              the latest DNS check found the expected value. A record that could not be checked is
-              unknown, not missing.
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 id="records-heading" className="break-words text-base font-semibold">
+              DNS records for {detail.domain}
+            </h2>
+            <p>
+              Reports are sent to <code className="break-all">{detail.reportAddress}</code>.
             </p>
-          </details>
-          <div className="mt-3 flex flex-wrap gap-3">
-            <span data-v2-status-word="domain-health">
-              {domainHealthStateCopy[domainHealthState(detail.health ?? null)]}
-            </span>
-            <DelegationExitLink domain={detail.domain} />
+            <details id="domain-records-help">
+              <summary>What these records do</summary>
+              <p className="text-ink-muted">
+                These records tell receivers where to send this domain&apos;s reports. Published
+                means the latest DNS check found the required reporting record. A record that could
+                not be checked is unknown, not missing.
+              </p>
+            </details>
           </div>
+          <Button
+            type="button"
+            aria-label={`Force DNS check for ${detail.domain}`}
+            onClick={onVerify}
+            disabled={busy}
+            aria-busy={verifying}
+          >
+            <ArrowsClockwiseIcon aria-hidden="true" size={14} />
+            {verifying ? "Checking DNS…" : "Verify DNS now"}
+          </Button>
         </header>
+        <div className="grid min-w-0 gap-2">
+          {verification && (
+            <p data-domain-verification={verification.status} role="status">
+              {verificationCopy[verification.status]} · checked{" "}
+              {formatOperatorTimestamp(verification.checkedAt)}
+            </p>
+          )}
+          {detail.requiredRecords.length > 0 && (
+            <p className="text-xs text-ink-muted md:hidden">
+              Scroll the table to compare both values.
+            </p>
+          )}
+          <DnsRecordTable records={detail.requiredRecords} verification={verification} />
+        </div>
         <ExternalAuthorizationNotice
           health={detail.health ?? null}
           requiredRecords={detail.requiredRecords}
@@ -1138,115 +1227,57 @@ export function DomainDetail({
           onEnforceWithoutReadableIncumbent={onEnforceMtastsWithoutReadableIncumbent}
           onSetEnforceMaxAge={onSetMtastsEnforceMaxAge}
         />
-        {verification && (
-          <p data-domain-verification={verification.status} role="status">
-            {verificationCopy[verification.status]} · checked{" "}
-            {formatOperatorTimestamp(verification.checkedAt)}
-          </p>
-        )}
-        <ol className="grid gap-4">
-          {detail.requiredRecords.map((record) => {
-            const result = byName.get(record.name);
-            const copy = copyValueForRecord(record, result);
-            return (
-              <li className="border-t border-border pt-4" key={record.name}>
-                <h3 className="font-medium">{record.name}</h3>
-                {result && <span data-v2-status-word="record">{statusCopy[result.status]}</span>}
-                <p className="text-ink-muted">{record.rationale}</p>
-                <dl className="grid gap-2 sm:grid-cols-2">
-                  <div>
-                    <dt>Type</dt>
-                    <dd>{record.type}</dd>
-                  </div>
-                  <div>
-                    <dt>Name</dt>
-                    <dd>
-                      <code>{record.name}</code>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Value</dt>
-                    <dd>
-                      <code>{record.value}</code>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Published by</dt>
-                    <dd>
-                      {record.publishedBy === "platform"
-                        ? "This platform, automatically"
-                        : "You, in your DNS provider"}
-                    </dd>
-                  </div>
-                </dl>
-                {copy === null && result?.status === "mismatch" ? (
-                  <p className="text-ink-muted">
-                    Correct or consolidate the published DMARC record before copying a merged value.
-                  </p>
-                ) : copy !== null ? (
-                  <CopyButton value={copy} name={record.name} />
-                ) : null}
-                {result?.detail && <p>{result.detail}</p>}
-              </li>
-            );
-          })}
-        </ol>
-        <div className="flex flex-wrap gap-2">
-          <button
+        <section
+          className="grid justify-items-start gap-3 rounded-md border border-fail bg-surface p-4"
+          aria-labelledby="domain-danger-heading"
+        >
+          <h3 id="domain-danger-heading" className="font-semibold text-fail">
+            Remove monitored domain
+          </h3>
+          <p className="text-ink-muted">{detail.removal.summary}</p>
+          <Button
+            intent="destructive"
             type="button"
-            className={`inline-flex items-center gap-1 ${actionClass}`}
-            aria-label={`Force DNS check for ${detail.domain}`}
-            onClick={onVerify}
-            disabled={busy}
-          >
-            <ArrowsClockwiseIcon aria-hidden="true" size={14} />
-            Verify DNS now
-          </button>
-          <button
-            type="button"
-            className={`inline-flex items-center gap-1 ${actionClass}`}
             onClick={onOpenRemoveConfirmation}
             disabled={busy}
           >
             <TrashIcon aria-hidden="true" size={14} />
             Remove domain
-          </button>
-        </div>
-        <p className="text-ink-muted">{detail.removal.summary}</p>
-        {removeConfirmationOpen && (
-          <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
-            <AlertDialog
-              className="w-full max-w-lg border border-border bg-raised p-5"
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby="domain-remove-heading"
-              aria-describedby="domain-remove-consequence"
-            >
-              <h3 id="domain-remove-heading" className="font-medium">
-                Remove monitored domain
-              </h3>
-              <p id="domain-remove-consequence">{detail.removal.summary}</p>
-              <p className="text-ink-muted">
-                Removing this domain stops new attribution. It does not change published DNS
-                records.
-              </p>
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  className={actionClass}
-                  type="button"
-                  onClick={onCancelRemoveConfirmation}
-                  disabled={busy}
-                >
-                  Cancel
-                </button>
-                <button className={actionClass} type="button" onClick={onRemove} disabled={busy}>
-                  Remove domain
-                </button>
-              </div>
-            </AlertDialog>
-          </div>
-        )}
+          </Button>
+        </section>
       </section>
+      {removeConfirmationOpen && (
+        <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
+          <AlertDialog
+            className="w-full max-w-lg border border-border bg-raised p-5"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="domain-remove-heading"
+            aria-describedby="domain-remove-consequence"
+          >
+            <h3 id="domain-remove-heading" className="font-medium">
+              Remove monitored domain
+            </h3>
+            <p id="domain-remove-consequence">{detail.removal.summary}</p>
+            <p className="text-ink-muted">
+              Removing this domain stops new attribution. It does not change published DNS records.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                className={actionClass}
+                type="button"
+                onClick={onCancelRemoveConfirmation}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+              <Button intent="destructive" type="button" onClick={onRemove} disabled={busy}>
+                Remove domain
+              </Button>
+            </div>
+          </AlertDialog>
+        </div>
+      )}
     </>
   );
 }

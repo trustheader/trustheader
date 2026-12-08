@@ -30,6 +30,7 @@ import {
 } from "@phosphor-icons/react";
 import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { DomainHeader } from "./domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
 import { resolveAppRoute } from "./routes";
@@ -437,9 +438,7 @@ export default function AppShell({
           <RouteErrorBoundary key={`${route}:${domainScope.search}`}>
             <Suspense fallback={<RouteLoadingState />}>
               {route === "/" ? <OverviewPage /> : null}
-              {route === "/domains/:domain/exit" ? (
-                <DelegationExitRoute pathname={pathname} />
-              ) : null}
+              {route === "/domains/:domain/exit" ? <DomainExitRoute pathname={pathname} /> : null}
               {route === "/domains" || route === "/domains/new" || route === "/domains/:domain" ? (
                 <DomainManagement key={pathname} pathname={pathname} />
               ) : null}
@@ -509,7 +508,7 @@ function InboundCorrespondentRoute({ pathname }) {
 }
 
 function DomainSectionRoute({ pathname }) {
-  const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname);
+  const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname.replace(/\/+$/, ""));
   if (match === null) return <NotFoundPage />;
   let domain;
   try {
@@ -520,7 +519,31 @@ function DomainSectionRoute({ pathname }) {
   const section = DOMAIN_SECTIONS.find(({ path }) => path === match[2]);
   const Page = section === undefined ? undefined : domainSectionPages.get(section.path);
   if (domain === "" || Page === undefined) return <NotFoundPage />;
-  return <Page domain={domain} pathname={pathname} />;
+  return (
+    <DomainSubpage domain={domain} section={section.path}>
+      <Page domain={domain} pathname={pathname} />
+    </DomainSubpage>
+  );
+}
+
+function DomainExitRoute({ pathname }) {
+  const domain = domainFromExitPath(pathname);
+  return (
+    <DomainSubpage domain={domain} section="exit">
+      <DelegationExitRoute domain={domain} />
+    </DomainSubpage>
+  );
+}
+
+function DomainSubpage({ domain, section, children }) {
+  return (
+    <>
+      {domain === null ? null : <DomainHeader domain={domain} section={section} />}
+      <RouteErrorBoundary key={`${domain}:${section}`}>
+        <Suspense fallback={<RouteLoadingState />}>{children}</Suspense>
+      </RouteErrorBoundary>
+    </>
+  );
 }
 
 export async function loadDelegationExitBundle(domain, request = defaultFetch, signal = undefined) {
@@ -549,8 +572,7 @@ export async function loadDelegationExitBundle(domain, request = defaultFetch, s
   return body.data.bundle;
 }
 
-function DelegationExitRoute({ pathname }) {
-  const domain = domainFromExitPath(pathname);
+function DelegationExitRoute({ domain }) {
   const [state, setState] = useState({ status: "loading" });
   const [retryToken, setRetryToken] = useState(0);
 

@@ -9,6 +9,40 @@ const { accessHeaders } = readHarnessEnvironment();
 
 test.use({ extraHTTPHeaders: accessHeaders });
 
+test("domain detail keeps its section strip on Subdomains and returns to Records (read only)", async ({
+  page,
+}) => {
+  /** @type {string[]} */
+  const unexpectedMethods = [];
+  await page.route("**/api/**", (route) => {
+    const method = route.request().method();
+    if (method === "GET" || method === "HEAD") return route.continue();
+    unexpectedMethods.push(method);
+    return route.abort();
+  });
+  await page.goto("/domains");
+  const domainLink = page.locator('[data-v2-list="domains"] tbody th[scope="row"] a').first();
+  await expect(domainLink).toBeVisible({ timeout: 30_000 });
+  await domainLink.click();
+  const nav = page.getByRole("navigation", { name: "Domain sections", exact: true });
+  await expect(nav.getByRole("link", { name: "Records", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await nav.getByRole("link", { name: "Subdomains", exact: true }).click();
+  const subdomains = page.locator('[data-screen="domain-subdomains"]');
+  await expect(subdomains).toBeVisible({ timeout: 30_000 });
+  // Baseline reaches the real Subdomains page but has no strip there.
+  await expect(nav.locator('a[aria-current="page"]')).toHaveText("Subdomains");
+  await expect(page.getByRole("link", { name: "Back to domains", exact: true })).toBeVisible();
+  await nav.getByRole("link", { name: "Records", exact: true }).click();
+  const table = page.getByRole("table", { name: "Required DNS records", exact: true });
+  await expect(table.locator("tbody tr").first()).toBeVisible({ timeout: 30_000 });
+  await expect(table.getByRole("columnheader", { name: "Observed" })).toBeVisible();
+  await expect(table.getByRole("columnheader", { name: "Expected" })).toBeVisible();
+  expect(unexpectedMethods).toEqual([]);
+});
+
 // Mirrors the deployed queue contract in wrangler.jsonc. A dead-letter row cannot exist until the
 // initial delivery has exhausted all five 30-second retries. The additional allowance covers Queue
 // scheduling, the dead-letter consumer, and the next five-second observation without weakening the
