@@ -58,6 +58,38 @@ policy-check:
     npx knip --no-progress
     node scripts/policy/check.mjs
 
+# typecheck and simulate the Quint durable-inbox formal specification with a deterministic seed
+[group('check')]
+[no-exit-message]
+spec-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    expected="$(node -p 'JSON.parse(require("node:fs").readFileSync("spec/package.json","utf8")).devDependencies["@informalsystems/quint"]')"
+    actual="$(node -e 'try{console.log(JSON.parse(require("node:fs").readFileSync("spec/node_modules/@informalsystems/quint/package.json","utf8")).version)}catch{}')"
+    if [ "$actual" != "$expected" ] || [ ! -x spec/node_modules/.bin/quint ]; then
+      npm install --prefix spec --no-package-lock --no-audit --no-fund --ignore-scripts
+    fi
+    ./spec/node_modules/.bin/quint typecheck spec/durable_inbox.qnt
+    ./spec/node_modules/.bin/quint test spec/durable_inbox.qnt \
+      --backend=typescript \
+      --seed=0x816cafe \
+      --verbosity=1
+    ./spec/node_modules/.bin/quint run spec/durable_inbox.qnt \
+      --backend=typescript \
+      --invariants no_lost_message no_duplicate_commit no_stuck_phase \
+      --seed=0x816cafe \
+      --max-samples=400 \
+      --max-steps=40 \
+      --verbosity=1
+    ./spec/node_modules/.bin/quint run spec/durable_inbox.qnt \
+      --backend=typescript \
+      --no-invariant \
+      --observation=all_claims_recovered \
+      --seed=0x816cafe \
+      --max-samples=500 \
+      --max-steps=40 \
+      --verbosity=1
+
 # regenerate the reviewed identifier baseline after source is committed
 [group('gen')]
 identifiers-baseline:
@@ -99,7 +131,7 @@ smoke-files +files:
 
 # the full local PR gate: everything that needs only the language toolchain
 [group('check')]
-check: fmt-check lint gen-check typecheck policy-check test build
+check: fmt-check lint gen-check typecheck policy-check spec-check test build
 
 # build client assets (vite)
 [group('build')]
