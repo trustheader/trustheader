@@ -336,9 +336,116 @@ const cases = [
   ],
 ];
 
+const day = 24 * hour;
+// Translate the daily slots together with the fixture clock. The controller time is
+// independent of the observation time; retries keep the original slot.
+const currentCycle = Number(evaluationTime / 1_000_000n) - 20 * minute * 1000;
+const cycleTime = (daysAgo) => currentCycle - daysAgo * day * 1000;
+const legacyProcessor = "dmarc-reporties-processor";
+
+for (const path of ["report-detail", "pre-resolution"]) {
+  const kind = `retention-${path}-backlog`;
+  const completed = `${path}-retention-completed`;
+  const backlog = `${path}-retention-backlog`;
+  const measurements = (daysAgo, eligibleAfter, hasMore) => ({
+    scheduledTime: cycleTime(daysAgo),
+    eligibleAfter,
+    hasMore,
+  });
+  const busy = (age, daysAgo, hasMore = true) => [
+    age,
+    completed,
+    measurements(daysAgo, 3, hasMore),
+  ];
+  const drained = (age) => [age, completed, measurements(0, 0, false)];
+  // Both positive observations are still visible when the next slot drains.
+  const old = busy(47 * hour + 30 * minute, 2);
+  const previous = busy(day, 1, false);
+  const paired = [events([old]), events([previous], processor, { sample_release: "second" })];
+  cases.push(
+    [
+      kind,
+      "a single non-draining cycle is not sustained",
+      [
+        events([busy(19 * minute, 0), [18 * minute, backlog, measurements(0, 3, true)]]),
+        events([[18 * minute, backlog, measurements(0, 3, true)]], legacyProcessor),
+      ],
+      {},
+      [],
+    ],
+    [
+      kind,
+      "repeated observations across streams in one slot are not two cycles",
+      [
+        events([busy(19 * minute, 0)]),
+        events([busy(1, 0)], processor, { sample_release: "retry" }),
+      ],
+      {},
+      [],
+    ],
+    [kind, "two distinct consecutive non-draining cycles", paired, { "": 1 }, [""]],
+    [
+      kind,
+      "a replay outside its original slot cannot prove persistence",
+      [events([busy(19 * minute, 1), busy(1, 0)])],
+      {},
+      [],
+    ],
+    [
+      kind,
+      "a missing middle cycle does not connect two non-draining cycles",
+      [events([old, busy(1, 0)])],
+      {},
+      [],
+    ],
+    [
+      kind,
+      "failed, invalid or legacy observations cannot supply a second cycle",
+      [
+        events([
+          previous,
+          [90, `${path}-retention-failed`, measurements(0, 3, true)],
+          [80, "processor-daily-completed", noon],
+          [70, completed, { eligibleAfter: 3, hasMore: true }],
+          [60, completed, { ...measurements(0, 3, true), scheduledTime: "invalid" }],
+          [50, backlog, measurements(0, 3, true)],
+          [40, completed, measurements(0, 0, true)],
+        ]),
+        events([busy(30, 0)], legacyProcessor),
+        events([busy(20, 0)], "sample-test-processor"),
+      ],
+      {},
+      [],
+    ],
+    [kind, "quiet is not an observed drain", [], {}, []],
+    [
+      kind,
+      "two observed clean slots are healthy, not sustained backlog",
+      [events([[day, completed, measurements(1, 0, false)], drained(1)])],
+      { "": 0 },
+      [],
+    ],
+    [
+      kind,
+      "a later drain clears the pair even with a retry of the drained slot",
+      [...paired, events([drained(60), busy(1, 0)], processor, { sample_release: "third" })],
+      { "": 0 },
+      [],
+    ],
+    [
+      kind,
+      "one new busy slot after a drain does not fire",
+      [events([[day, completed, measurements(1, 0, false)], busy(1, 0)])],
+      {},
+      [],
+    ],
+  );
+}
+
 async function verify(origin, index, [kind, name, streams, expected, firing]) {
   const label = `${kind}: ${name}`;
-  const rule = rules.find(({ uid }) => uid === `dmarc-ops-${kind}`);
+  const uid = kind.startsWith("retention-") ? `dmarc-${kind}` : `dmarc-ops-${kind}`;
+  const rule = rules.find((rule) => rule.uid === uid);
   assert.ok(rule, `${label}: expected provisioned rule`);
   const query = rule.queries.find(({ refId }) => refId === rule.condition.refId)?.query;
   assert.ok(query, `${label}: expected a LogQL condition input`);

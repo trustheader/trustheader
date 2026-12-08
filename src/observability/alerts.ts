@@ -18,6 +18,12 @@ export const PRE_RESOLUTION_RETENTION_BACKLOG_EVENT = "pre-resolution-retention-
 export const RETENTION_BACKLOG_EVALUATION_RANGE = "48h" as const;
 export const DOMAIN_KEY_TEMPLATE = "${domain_key}" as const;
 export const NO_REPORT_RANGE_TEMPLATE = "${established_interval}" as const;
+
+// Native processor console logs use the deployed service name. Do not mix staging or direct OTLP
+// operation records into the scheduled-job and queue populations.
+const PROCESSOR_LOGS = '{service_name="prd-trustheader-processor"}';
+const RETENTION_CYCLE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
 export interface AlertQuery {
   readonly refId: string;
   readonly datasource: "logs" | "expression";
@@ -38,7 +44,7 @@ export interface IngestAlertDefinition {
   readonly title: string;
   readonly severity: "warning" | "critical";
   readonly for: string;
-  readonly noDataState: "Alerting" | "OK";
+  readonly noDataState: "Alerting" | "OK" | "KeepLast";
   readonly errorState: "Error";
   readonly queries: readonly AlertQuery[];
   readonly condition: AlertCondition;
@@ -200,10 +206,37 @@ export const DURABLE_INBOX_CAPACITY_SHED_ALERT: IngestAlertDefinition = {
   },
 };
 
+function retentionBacklogQuery(completionEvent: string): string {
+  // Only the daily cron attaches scheduledTime. Keep each slot's observations within its
+  // own day so a late replay cannot outlive a later observed drain in the lookback.
+  const event = JSON.stringify(completionEvent);
+  const observations = [
+    PROCESSOR_LOGS,
+    `|= ${event} | json event, retention_cycle="scheduledTime", eligible_after="eligibleAfter", has_more="hasMore"`,
+    `| event=${event} | retention_cycle=~"[1-9][0-9]{0,14}"`,
+    '| eligible_after=~"0|[1-9][0-9]{0,15}" | eligible_after <= 9007199254740991',
+    '| has_more=~"true|false" | (eligible_after > 0 or has_more="false")',
+    "| label_format cycle_age=`{{ sub (unixEpochMillis __timestamp__) .retention_cycle }}`",
+    `| cycle_age >= 0 and cycle_age < ${RETENTION_CYCLE_INTERVAL_MS}`,
+    // Encode time and state as one exact integer. The low bit gives an explicit drain
+    // precedence over busy repeats of the same cycle, whichever log arrived last.
+    '| label_format cycle_score=`{{ if eq .eligible_after "0" }}{{ add (mul .retention_cycle 2) 1 }}{{ else }}{{ mul .retention_cycle 2 }}{{ end }}`',
+  ].join(" ");
+  const cycles = `max_over_time(${observations} | unwrap cycle_score | __error__="" [${RETENTION_BACKLOG_EVALUATION_RANGE}]) by (retention_cycle)`;
+  const latest = `max(${cycles})`;
+  const adjacentScoreGap = 2 * RETENTION_CYCLE_INTERVAL_MS;
+  // Use the newest two distinct slots. With only one slot the gap is zero. A drain
+  // in the previous slot changes the gap; a latest drain wins the left-biased `or`.
+  const drained = `0 * ((${latest} % 2) == 1)`;
+  const sustained = `((${latest} - min(topk(2, ${cycles}))) == ${adjacentScoreGap}) / ${adjacentScoreGap}`;
+  return `(${drained}) or (${sustained})`;
+}
+
 function retentionBacklogAlert(input: {
   readonly uid: string;
   readonly title: string;
   readonly event: string;
+  readonly completionEvent: string;
   readonly runbook: string;
 }): IngestAlertDefinition {
   return {
@@ -211,21 +244,17 @@ function retentionBacklogAlert(input: {
     uid: input.uid,
     title: input.title,
     severity: "critical",
-    for: "15m",
-    noDataState: "OK",
+    for: "0m",
+    noDataState: "KeepLast",
     errorState: "Error",
     queries: [
-      {
-        refId: "backlog",
-        datasource: "logs",
-        query: `sum(count_over_time(${LOKI_STREAM_SELECTORS.processor} | json | event=${JSON.stringify(input.event)} [${RETENTION_BACKLOG_EVALUATION_RANGE}]))`,
-      },
+      { refId: "backlog", datasource: "logs", query: retentionBacklogQuery(input.completionEvent) },
     ],
     condition: { refId: "backlog", operator: "gt", threshold: 0, unit: "count" },
     labels: { alert_family: "retention", alert_kind: input.event },
     annotations: {
-      summary: `${input.title} remained after a bounded scheduled maintenance cycle.`,
-      runbook: input.runbook,
+      summary: `${input.title} remained after two consecutive daily retention cycles.`,
+      runbook: `${input.runbook} If a cycle is missing, check daily maintenance failures and log export. Do not assume the backlog drained.`,
     },
   };
 }
@@ -234,6 +263,7 @@ export const REPORT_DETAIL_RETENTION_BACKLOG_ALERT = retentionBacklogAlert({
   uid: "dmarc-retention-report-detail-backlog",
   title: "Report-detail retention backlog",
   event: REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
+  completionEvent: "report-detail-retention-completed",
   runbook:
     "Inspect eligibleBefore, eligibleAfter, oldestEligibleAt, deleted counts, batches and hasMore; compare the daily eligible and delete rates before changing a bound.",
 });
@@ -242,13 +272,11 @@ export const PRE_RESOLUTION_RETENTION_BACKLOG_ALERT = retentionBacklogAlert({
   uid: "dmarc-retention-pre-resolution-backlog",
   title: "Pre-resolution retention backlog",
   event: PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+  completionEvent: "pre-resolution-retention-completed",
   runbook:
     "Inspect eligibleBefore, eligibleAfter, oldestEligibleAt, rawDeleted, lifecycleDeleted, batches and hasMore; confirm report and processing-lease vetoes before changing a bound.",
 });
 
-// Native processor console logs use the deployed service name. Do not mix staging or direct OTLP
-// operation records into the scheduled-job and queue populations.
-const PROCESSOR_LOGS = '{service_name="prd-trustheader-processor"}';
 const LIVENESS_RUNBOOK =
   "https://github.com/m7kni/dmarc-reporties/blob/main/docs/runbooks/operational-liveness.md";
 

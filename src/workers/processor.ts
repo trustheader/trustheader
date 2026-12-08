@@ -724,6 +724,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         }
         return;
       }
+      // Other crons can run the same maintenance, but only the noon trigger is daily evidence.
+      const retentionCycle =
+        cron === DAILY_ASSESSMENT_CRON ? { scheduledTime: controller.scheduledTime } : {};
       let firstFailure: unknown;
       let startedAt = Date.now();
       const failures: { job: string; reason: DailyFailureReason }[] = [];
@@ -929,6 +932,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             level: result.hasMore ? "error" : "info",
             event: "report-detail-retention-completed",
             worker: "processor",
+            ...retentionCycle,
             eligibleBefore: before.eligible,
             eligibleAfter: after.eligible,
             oldestEligibleAt: after.oldestEligibleAt,
@@ -943,6 +947,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               level: "error",
               event: REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
               worker: "processor",
+              ...retentionCycle,
               eligibleBefore: before.eligible,
               eligibleAfter: after.eligible,
               oldestEligibleAt: after.oldestEligibleAt,
@@ -1113,6 +1118,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             level: result.hasMore ? "error" : "info",
             event: "pre-resolution-retention-completed",
             worker: "processor",
+            ...retentionCycle,
             eligibleBefore: before.eligible,
             eligibleAfter: after.eligible,
             oldestEligibleAt: after.oldestEligibleAt,
@@ -1130,6 +1136,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               level: "error",
               event: PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
               worker: "processor",
+              ...retentionCycle,
               eligibleBefore: before.eligible,
               eligibleAfter: after.eligible,
               oldestEligibleAt: after.oldestEligibleAt,

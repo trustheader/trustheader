@@ -191,6 +191,22 @@ describe("TrustHeader Grafana provisioning", () => {
           datasourceUid: "__expr__",
           model: { type: "math", expression: `$signal ${comparison}` },
         });
+      } else if (alert.uid.startsWith("dmarc-retention-")) {
+        expect(alert).toMatchObject({
+          noDataState: "KeepLast",
+          execErrState: "Error",
+          for: "0s",
+          labels: { alert_family: "retention", severity: "critical" },
+        });
+        const path = alert.uid.slice("dmarc-retention-".length, -"-backlog".length);
+        expect(alert.data[0]).toMatchObject({
+          refId: "backlog",
+          model: { expr: expect.stringContaining(`event="${path}-retention-completed"`) },
+        });
+        expect(condition).toMatchObject({
+          datasourceUid: "__expr__",
+          model: { type: "math", expression: "$backlog > 0" },
+        });
       } else {
         expect(condition).toMatchObject({
           datasourceUid: "__expr__",

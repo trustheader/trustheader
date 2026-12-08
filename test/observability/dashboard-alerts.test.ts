@@ -109,12 +109,22 @@ describe("m7kni ingest alerts", () => {
       threshold: 0,
       unit: "count",
     });
-    for (const [definition, event] of [
-      [REPORT_DETAIL_RETENTION_BACKLOG_ALERT, REPORT_DETAIL_RETENTION_BACKLOG_EVENT],
-      [PRE_RESOLUTION_RETENTION_BACKLOG_ALERT, PRE_RESOLUTION_RETENTION_BACKLOG_EVENT],
+    for (const [definition, kind, completed] of [
+      [
+        REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
+        REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
+        "report-detail-retention-completed",
+      ],
+      [
+        PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
+        PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+        "pre-resolution-retention-completed",
+      ],
     ] as const) {
-      expect(definition.queries[0]?.query).toContain(`event=${JSON.stringify(event)}`);
-      expect(definition.for).toBe("15m");
+      expect(definition.labels.alert_kind).toBe(kind);
+      expect(definition.queries[0]?.query).toContain(`event=${JSON.stringify(completed)}`);
+      expect(definition.for).toBe("0m");
+      expect(definition.noDataState).toBe("KeepLast");
       expect(definition.condition).toEqual({
         refId: "backlog",
         operator: "gt",
