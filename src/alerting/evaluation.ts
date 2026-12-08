@@ -43,10 +43,15 @@ export interface AlertRuleEvaluationContext {
   readonly now: Date;
 }
 
+export interface AlertRuleEvaluation extends AlertEvaluationSignal {
+  /** An independent event from the same observation and rule evaluation. */
+  readonly additionalSignal?: AlertEvaluationSignal;
+}
+
 export interface AlertRuleEvaluatorV1 {
   readonly ruleType: string;
   readonly scopeKind?: "domain" | "tenant";
-  evaluate(context: AlertRuleEvaluationContext): Promise<AlertEvaluationSignal | null>;
+  evaluate(context: AlertRuleEvaluationContext): Promise<AlertRuleEvaluation | null>;
 }
 
 export interface AlertEvaluationError {
@@ -114,7 +119,7 @@ export class AlertEvaluationEngine {
     let tenantPipelineQuiet = false;
     const pipelineQuietPreflight = new Map<
       number,
-      { readonly signal: AlertEvaluationSignal | null } | { readonly failed: true }
+      { readonly signals: readonly AlertEvaluationSignal[] } | { readonly failed: true }
     >();
 
     if (requestedScopes.includes(null)) {
@@ -128,19 +133,22 @@ export class AlertEvaluationEngine {
           break;
         }
         try {
-          const signal = await evaluator.evaluate({
-            tenantId,
-            policyDomain: null,
-            rule,
-            config: rule.config,
-            now: at,
-          });
-          assertValidSignal(signal);
-          pipelineQuietPreflight.set(rule.ruleId, { signal });
+          const signals = validatedSignals(
+            await evaluator.evaluate({
+              tenantId,
+              policyDomain: null,
+              rule,
+              config: rule.config,
+              now: at,
+            }),
+          );
+          pipelineQuietPreflight.set(rule.ruleId, { signals });
           if (
-            signal !== null &&
-            signal.value >= rule.config.threshold &&
-            isTenantPipelineQuietSignal(null, rule.ruleType, signal.eventType)
+            signals.some(
+              (signal) =>
+                signal.value >= rule.config.threshold &&
+                isTenantPipelineQuietSignal(null, rule.ruleType, signal.eventType),
+            )
           ) {
             tenantPipelineQuiet = true;
           }
@@ -190,7 +198,7 @@ export class AlertEvaluationEngine {
         }
 
         evaluated += 1;
-        let signal: AlertEvaluationSignal | null;
+        let signals: readonly AlertEvaluationSignal[];
         const preflight =
           policyDomain === null ? pipelineQuietPreflight.get(rule.ruleId) : undefined;
         if (preflight !== undefined && "failed" in preflight) {
@@ -198,59 +206,61 @@ export class AlertEvaluationEngine {
           continue;
         }
         try {
-          signal =
-            preflight === undefined
-              ? await evaluator.evaluate({
-                  tenantId,
-                  policyDomain,
-                  rule,
-                  config: rule.config,
-                  now: at,
-                })
-              : preflight.signal;
-          assertValidSignal(signal);
+          signals =
+            preflight?.signals ??
+            validatedSignals(
+              await evaluator.evaluate({
+                tenantId,
+                policyDomain,
+                rule,
+                config: rule.config,
+                now: at,
+              }),
+            );
         } catch (error: unknown) {
           errors.push(evaluationError(rule, policyDomain, "evaluate", error));
           await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
           continue;
         }
         await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
-        if (signal === null || signal.value < rule.config.threshold) continue;
+        for (const signal of signals) {
+          if (signal.value < rule.config.threshold) continue;
 
-        if (isTenantPipelineQuietSignal(policyDomain, rule.ruleType, signal.eventType)) {
-          tenantPipelineQuiet = true;
-        }
-        if (
-          tenantPipelineQuiet &&
-          policyDomain !== null &&
-          rule.ruleType === NO_REPORT_RULE_TYPE &&
-          signal.eventType === NO_REPORT_EVENT_TYPE
-        ) {
-          suppressed += 1;
-          continue;
-        }
+          if (isTenantPipelineQuietSignal(policyDomain, rule.ruleType, signal.eventType)) {
+            tenantPipelineQuiet = true;
+          }
+          if (
+            tenantPipelineQuiet &&
+            policyDomain !== null &&
+            rule.ruleType === NO_REPORT_RULE_TYPE &&
+            signal.eventType === NO_REPORT_EVENT_TYPE
+          ) {
+            suppressed += 1;
+            continue;
+          }
 
-        const dispatch: AlertDispatchRequest = {
-          tenantId,
-          ruleId: rule.ruleId,
-          ruleType: rule.ruleType,
-          eventKey:
-            signal.eventKey === undefined
-              ? `${String(rule.ruleId)}:${policyDomain ?? "tenant"}:${signal.eventType}`
-              : signal.eventKey,
-          policyDomain,
-          eventType: signal.eventType,
-          severity: signal.severity,
-          detail: signal.detail,
-          delivery: rule.config.delivery,
-          channelIds: rule.config.channelIds,
-          dedupeWindowSeconds: rule.config.dedupeWindowSeconds,
-        };
-        try {
-          const result: AlertDispatchResult = await this.#dispatcher.dispatch(dispatch);
-          if (result.state !== "suppressed") dispatched += 1;
-        } catch (error: unknown) {
-          errors.push(evaluationError(rule, policyDomain, "dispatch", error));
+          const dispatch: AlertDispatchRequest = {
+            tenantId,
+            ruleId: rule.ruleId,
+            ruleType: rule.ruleType,
+            eventKey:
+              signal.eventKey === undefined
+                ? `${String(rule.ruleId)}:${policyDomain ?? "tenant"}:${signal.eventType}`
+                : signal.eventKey,
+            policyDomain,
+            eventType: signal.eventType,
+            severity: signal.severity,
+            detail: signal.detail,
+            delivery: rule.config.delivery,
+            channelIds: rule.config.channelIds,
+            dedupeWindowSeconds: rule.config.dedupeWindowSeconds,
+          };
+          try {
+            const result: AlertDispatchResult = await this.#dispatcher.dispatch(dispatch);
+            if (result.state !== "suppressed") dispatched += 1;
+          } catch (error: unknown) {
+            errors.push(evaluationError(rule, policyDomain, "dispatch", error));
+          }
         }
       }
     }
@@ -266,16 +276,25 @@ export class AlertEvaluationEngine {
   }
 }
 
-function assertValidSignal(signal: AlertEvaluationSignal | null): void {
-  if (
-    signal !== null &&
-    (!Number.isFinite(signal.value) ||
+function validatedSignals(
+  evaluation: AlertRuleEvaluation | null,
+): readonly AlertEvaluationSignal[] {
+  if (evaluation === null) return [];
+  const signals =
+    evaluation.additionalSignal === undefined
+      ? [evaluation]
+      : [evaluation, evaluation.additionalSignal];
+  for (const signal of signals) {
+    if (
+      !Number.isFinite(signal.value) ||
       signal.value < 0 ||
       signal.eventType.trim() === "" ||
-      signal.eventKey?.trim() === "")
-  ) {
-    throw new Error("evaluator returned an invalid signal");
+      signal.eventKey?.trim() === ""
+    ) {
+      throw new Error("evaluator returned an invalid signal");
+    }
   }
+  return signals;
 }
 
 function isTenantPipelineQuietSignal(

@@ -1,5 +1,8 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import { type AlertRuleConfigV1, parseAlertRuleConfig } from "../engine";
 import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
+
+const REGISTRATION_SIGNAL_VALUE = 1;
 
 export interface RegistrationChangeProvider {
   load(context: AlertRuleEvaluationContext): Promise<RegistrationChangeObservation | null>;
@@ -55,34 +58,92 @@ export function createRegistrationChangeEvaluator(
         throw new Error("registration-change rule subject does not match its evaluation domain");
       const observation = await provider.load(context);
       if (observation === null) return null;
-      const expiryWarningDays =
-        typeof context.config.parameters.expiryWarningDays === "number"
-          ? context.config.parameters.expiryWarningDays
-          : 30;
-      const expiresAt = observation.expiresAt === null ? null : Date.parse(observation.expiresAt);
-      const expiring =
-        observation.expiryCurrent !== false &&
-        expiresAt !== null &&
-        Number.isFinite(expiresAt) &&
-        expiresAt <= context.now.getTime() + expiryWarningDays * 86_400_000;
+      const warningDays = expiryWarningDays(context.config);
       const changed = observation.changedFields.filter((field) => field !== "initial-observation");
-      if (!expiring && changed.length === 0) return null;
-      return {
-        value: 1,
-        eventType: expiring ? "registration-expiry-approaching" : "registration-change",
+      const common = {
+        value: REGISTRATION_SIGNAL_VALUE,
         severity: context.rule.severity,
-        eventKey: expiring
-          ? `registration-expiry:${context.policyDomain}:${observation.expiresAt}`
-          : `registration-change:${context.policyDomain}:${observation.observedAt}`,
         detail: JSON.stringify({
           observedAt: observation.observedAt,
           expiresAt: observation.expiresAt,
           changedFields: changed,
-          expiryWarningDays,
+          expiryWarningDays: warningDays,
         }),
+      };
+      const transition =
+        changed.length === 0
+          ? null
+          : {
+              ...common,
+              eventType: "registration-change",
+              eventKey: `registration-change:${context.policyDomain}:${observation.observedAt}`,
+            };
+      const expiresAt = observation.expiresAt;
+      if (
+        observation.expiryCurrent === false ||
+        expiresAt === null ||
+        !withinExpiryWindow(expiresAt, warningDays, context.now)
+      ) {
+        return transition;
+      }
+      return {
+        ...common,
+        eventType: "registration-expiry-approaching",
+        eventKey: expiryEventKey(context.policyDomain, expiresAt),
+        ...(transition === null ? {} : { additionalSignal: transition }),
       };
     },
   };
+}
+
+/** Check a successfully refreshed date for a first wake. The normal evaluator still owns dispatch. */
+export async function shouldWakeRegistrationExpiry(
+  database: TenantDatabase,
+  tenantId: string,
+  domain: string,
+  expiresAt: string,
+  now: Date,
+): Promise<boolean> {
+  const rule = (await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT tenant_id, subject_domain, config_json
+     FROM alert_rule
+     WHERE tenant_id = ?1 AND subject_domain = ?2
+       AND rule_type = 'registration-change' AND is_enabled = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM alert_event WHERE tenant_id = ?1 AND event_key = ?3
+       )`,
+    [domain, expiryEventKey(domain, expiresAt)],
+  ).first()) as Record<string, unknown> | null;
+  if (rule === null) return false;
+  if (
+    rule.tenant_id !== tenantId ||
+    rule.subject_domain !== domain ||
+    typeof rule.config_json !== "string"
+  ) {
+    throw new Error("registration expiry wake returned an invalid rule");
+  }
+  const config = parseAlertRuleConfig(rule.config_json, "warn");
+  return (
+    (config.scope === "all" || config.scope.includes(domain)) &&
+    config.threshold <= REGISTRATION_SIGNAL_VALUE &&
+    withinExpiryWindow(expiresAt, expiryWarningDays(config), now)
+  );
+}
+
+function expiryWarningDays(config: AlertRuleConfigV1): number {
+  const days = config.parameters.expiryWarningDays;
+  return typeof days === "number" ? days : 30;
+}
+
+function withinExpiryWindow(expiresAt: string, warningDays: number, now: Date): boolean {
+  const expiry = Date.parse(expiresAt);
+  return Number.isFinite(expiry) && expiry <= now.getTime() + warningDays * 86_400_000;
+}
+
+function expiryEventKey(domain: string, expiresAt: string): string {
+  return `registration-expiry:${domain}:${expiresAt}`;
 }
 
 export const registrationChangeEvaluator = createRegistrationChangeEvaluator({

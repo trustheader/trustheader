@@ -5,6 +5,7 @@ import {
 } from "../alerting/channels";
 import type { AssessmentExecutionContext } from "../assessment/context";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
+import { shouldWakeRegistrationExpiry } from "../alerting/evaluators/registration-change";
 import {
   createD1RegistrationPersistence,
   type RegistrationRefreshOutcome,
@@ -403,6 +404,7 @@ export async function runScheduledPortfolioMonitoring(
   const registration = createD1RegistrationPersistence(env.DB);
   const activeDomainsByTenant = new Map<string, readonly string[]>();
   const attemptedRegistrationDomains = new Map<string, Set<string>>();
+  const failedOutcomeTenants = new Set<string>();
   let outcomePersistenceFailure: unknown = null;
   const rdapOptions = {
     cache: createRdapKvCache(env.CACHE),
@@ -424,6 +426,16 @@ export async function runScheduledPortfolioMonitoring(
     }),
     states: createD1DependencyStateStore(env.DB),
   });
+  async function recordSkippedRegistrations(tenantId: string) {
+    checkBudget?.();
+    const attempted = attemptedRegistrationDomains.get(tenantId);
+    for (const domain of activeDomainsByTenant.get(tenantId) ?? []) {
+      if (attempted?.has(domain)) continue;
+      checkBudget?.();
+      await registration.recordOutcome(tenantId, domain, "skipped", new Date().toISOString());
+    }
+    activeDomainsByTenant.delete(tenantId);
+  }
   const dependencies: PortfolioMonitoringDependencies = {
     async listTenantIds() {
       const result = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
@@ -451,30 +463,41 @@ export async function runScheduledPortfolioMonitoring(
       const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
       attempted.add(domain);
       attemptedRegistrationDomains.set(tenantId, attempted);
-      const recordedAt = new Date().toISOString();
+      const observedAt = new Date();
+      const recordedAt = observedAt.toISOString();
+      let expiresAt: string | null;
       try {
-        const changedFields = await registration.save(
-          tenantId,
-          domain,
-          await rdap.lookup(domain),
-          recordedAt,
-        );
-        return changedFields.some((field) => field !== "initial-observation");
+        const state = await rdap.lookup(domain);
+        const changedFields = await registration.save(tenantId, domain, state, recordedAt);
+        if (changedFields.length > 0)
+          return changedFields.some((field) => field !== "initial-observation");
+        expiresAt = state.expiryAt;
       } catch (error) {
         const outcome = registrationRefreshOutcomeFor(error);
         try {
           await registration.recordOutcome(tenantId, domain, outcome, recordedAt);
         } catch (outcomeError) {
           outcomePersistenceFailure ??= outcomeError;
+          failedOutcomeTenants.add(tenantId);
           throw outcomeError;
         }
         return outcome;
       }
+      checkBudget?.();
+      return (
+        expiresAt !== null &&
+        (await shouldWakeRegistrationExpiry(env.DB, tenantId, domain, expiresAt, observedAt))
+      );
     },
     async checkDependencies(tenantId, domain) {
       return dependencyMonitor.check(tenantId, domain);
     },
     async scheduleAlertEvaluation(tenantId) {
+      // The alarm covers every active domain, not just the selected slice. Record
+      // unavailable and skipped outcomes before it can claim an expiry event.
+      if (failedOutcomeTenants.has(tenantId)) return;
+      await recordSkippedRegistrations(tenantId);
+      checkBudget?.();
       await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
         .getByName(tenantId)
         .scheduleNextRun("alert-evaluation", Date.now());
@@ -482,13 +505,8 @@ export async function runScheduledPortfolioMonitoring(
   };
   const result = await runPortfolioMonitoring(dependencies, checkBudget);
   if (outcomePersistenceFailure !== null) throw outcomePersistenceFailure;
-  for (const [tenantId, domains] of activeDomainsByTenant) {
-    checkBudget?.();
-    const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
-    for (const domain of domains) {
-      if (attempted.has(domain)) continue;
-      await registration.recordOutcome(tenantId, domain, "skipped", new Date().toISOString());
-    }
+  for (const tenantId of activeDomainsByTenant.keys()) {
+    await recordSkippedRegistrations(tenantId);
   }
   return result;
 }
