@@ -110,4 +110,5 @@ export async function unwrapPayload(
   }
 }
 
+/** @public */
 export const decodePayload = unwrapPayload;

@@ -654,7 +654,7 @@ function scheduledSummaryHtml(summary: ScheduledExportSummary | null, surfaceHre
   const omitted =
     summary.attentionItemsOmitted === 0
       ? ""
-      : `<p style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;">${escape(String(summary.attentionItemsOmitted))} additional ${summary.attentionItemsOmitted === 1 ? "item was" : "items were"} omitted. <a href="${attribute(surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">Review all items in the protected dashboard</a>.</p>`;
+      : `<p style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;">${escapeHtml(String(summary.attentionItemsOmitted))} additional ${summary.attentionItemsOmitted === 1 ? "item was" : "items were"} omitted. <a href="${attribute(surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">Review all items in the protected dashboard</a>.</p>`;
   return `${sectionLabel("Posture and activity")}${statRow([
     ["Posture", summary.posture],
     ["Messages", integerOrUnavailable(summary.messageCount)],
@@ -723,7 +723,7 @@ function digestBody(input: DailyDigestEmail): EmailBody {
       : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.domains
           .map(
             (domain, index) =>
-              `<tr><td style="padding:12px 16px;${index + 1 === input.domains.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#11161f;font-weight:bold;"><a href="${attribute(domain.surfaceHref)}" style="color:#11161f;text-decoration:underline;">${escape(domain.policyDomain)}</a></td><td style="padding:12px 16px;${index + 1 === input.domains.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${domainColor(domain.state)};text-align:right;">${escape(domain.summary)}</td></tr>`,
+              `<tr><td style="padding:12px 16px;${index + 1 === input.domains.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#11161f;font-weight:bold;"><a href="${attribute(domain.surfaceHref)}" style="color:#11161f;text-decoration:underline;">${escapeHtml(domain.policyDomain)}</a></td><td style="padding:12px 16px;${index + 1 === input.domains.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${domainColor(domain.state)};text-align:right;">${escapeHtml(domain.summary)}</td></tr>`,
           )
           .join("")}</table>`;
   const findingRows =
@@ -732,7 +732,7 @@ function digestBody(input: DailyDigestEmail): EmailBody {
       : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.findings
           .map(
             (finding, index) =>
-              `<tr><td style="padding:14px 16px;${index + 1 === input.findings.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(finding.surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escape(finding.title)}</a>${finding.detail === null ? "" : `<br>${escape(finding.detail)}`}</td></tr>`,
+              `<tr><td style="padding:14px 16px;${index + 1 === input.findings.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(finding.surfaceHref)}" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escapeHtml(finding.title)}</a>${finding.detail === null ? "" : `<br>${escapeHtml(finding.detail)}`}</td></tr>`,
           )
           .join("")}</table>`;
   return {
@@ -784,16 +784,16 @@ function incidentBody(
 function htmlDocument(body: EmailBody): string {
   const tone = colors[body.tone];
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(body.subject)}</title><!--[if mso]><style>table {border-collapse:collapse}.fallback-font{font-family:Arial,sans-serif!important}</style><![endif]--></head>
-<body style="margin:0;padding:0;background-color:#f9f6f2;"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f9f6f2;">${escape(body.preheader)}</div>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escapeHtml(body.subject)}</title><!--[if mso]><style>table {border-collapse:collapse}.fallback-font{font-family:Arial,sans-serif!important}</style><![endif]--></head>
+<body style="margin:0;padding:0;background-color:#f9f6f2;"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f9f6f2;">${escapeHtml(body.preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f6f2;"><tr><td align="center" style="padding:32px 16px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#ffffff;border:1px solid #e0ded9;border-radius:12px;">
 <tr><td style="padding:28px 40px 20px;border-bottom:1px solid #e0ded9;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:28px;height:28px;background-color:#ece2ff;border-radius:7px;text-align:center;vertical-align:middle;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#7b50b9;">L</td><td style="padding-left:10px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#11161f;">TrustHeader</td></tr></table></td></tr>
-<tr><td style="padding:32px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:${tone.background};color:${tone.foreground};border-radius:999px;padding:4px 12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;">${escape(body.category)}</td></tr></table><h1 style="margin:16px 0 12px;font-family:Arial,Helvetica,sans-serif;font-size:21px;line-height:1.35;color:#11161f;">${escape(body.heading)}</h1><p style="margin:0 0 20px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#343b45;">${escape(body.introduction)}</p></td></tr>
+<tr><td style="padding:32px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:${tone.background};color:${tone.foreground};border-radius:999px;padding:4px 12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;">${escapeHtml(body.category)}</td></tr></table><h1 style="margin:16px 0 12px;font-family:Arial,Helvetica,sans-serif;font-size:21px;line-height:1.35;color:#11161f;">${escapeHtml(body.heading)}</h1><p style="margin:0 0 20px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#343b45;">${escapeHtml(body.introduction)}</p></td></tr>
 <tr><td style="padding:0 40px 4px;">${body.evidenceHtml}</td></tr>
-<tr><td style="padding:20px 40px 4px;"><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#6c727b;">${escape(body.reassurance)}</p></td></tr>
-<tr><td style="padding:24px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#00764d" style="background-color:#00764d;border-radius:8px;"><a href="${attribute(body.actionHref)}" target="_blank" style="display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#fff;text-decoration:none;border-radius:8px;">${escape(body.actionLabel)} &rarr;</a></td></tr></table></td></tr>
-<tr><td style="padding:28px 40px 32px;border-top:1px solid #e0ded9;"><p style="margin:20px 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#6c727b;">${escape(body.subscriptionReason)}</p><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;"><a href="${attribute(body.settingsHref)}" style="color:#00764d;text-decoration:underline;">Manage alert settings</a></p></td></tr>
+<tr><td style="padding:20px 40px 4px;"><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#6c727b;">${escapeHtml(body.reassurance)}</p></td></tr>
+<tr><td style="padding:24px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#00764d" style="background-color:#00764d;border-radius:8px;"><a href="${attribute(body.actionHref)}" target="_blank" style="display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#fff;text-decoration:none;border-radius:8px;">${escapeHtml(body.actionLabel)} &rarr;</a></td></tr></table></td></tr>
+<tr><td style="padding:28px 40px 32px;border-top:1px solid #e0ded9;"><p style="margin:20px 0 8px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;color:#6c727b;">${escapeHtml(body.subscriptionReason)}</p><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.6;"><a href="${attribute(body.settingsHref)}" style="color:#00764d;text-decoration:underline;">Manage alert settings</a></p></td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -820,7 +820,7 @@ function statRow(values: readonly (readonly [string, string])[]): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f6f2;border-radius:10px;"><tr>${values
     .map(
       ([label, value], index) =>
-        `<td width="${String(Math.floor(100 / values.length))}%" align="center" style="padding:18px 8px;${index === 0 ? "" : "border-left:1px solid #e0ded9;"}"><div style="font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:bold;color:#343b45;">${escape(value)}</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#6c727b;margin-top:4px;">${escape(label)}</div></td>`,
+        `<td width="${String(Math.floor(100 / values.length))}%" align="center" style="padding:18px 8px;${index === 0 ? "" : "border-left:1px solid #e0ded9;"}"><div style="font-family:'Courier New',Courier,monospace;font-size:20px;font-weight:bold;color:#343b45;">${escapeHtml(value)}</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:11px;color:#6c727b;margin-top:4px;">${escapeHtml(label)}</div></td>`,
     )
     .join("")}</tr></table>`;
 }
@@ -829,7 +829,7 @@ function detailList(values: readonly (readonly [string, string])[]): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${values
     .map(
       ([label, value], index) =>
-        `<tr><td style="padding:14px 16px;${index + 1 === values.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><strong>${escape(label)}:</strong><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escape(value)}</span></td></tr>`,
+        `<tr><td style="padding:14px 16px;${index + 1 === values.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><strong>${escapeHtml(label)}:</strong><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escapeHtml(value)}</span></td></tr>`,
     )
     .join("")}</table>`;
 }
@@ -844,13 +844,13 @@ function scheduledDownloadList(downloads: readonly ScheduledExportDownload[] | n
   return `${sectionLabel("Downloads")}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${downloads
     .map(
       (download, index) =>
-        `<tr><td style="padding:14px 16px;${index + 1 === downloads.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(download.href)}" target="_blank" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escape(download.label)}</a><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escape(download.filename)}</span></td></tr>`,
+        `<tr><td style="padding:14px 16px;${index + 1 === downloads.length ? "" : "border-bottom:1px solid #e0ded9;"}font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#343b45;"><a href="${attribute(download.href)}" target="_blank" style="color:#00764d;text-decoration:underline;font-weight:bold;">${escapeHtml(download.label)}</a><br><span style="font-family:'Courier New',Courier,monospace;color:#11161f;font-size:12px;">${escapeHtml(download.filename)}</span></td></tr>`,
     )
     .join("")}</table>`;
 }
 
 function sectionLabel(label: string): string {
-  return `<p style="margin:20px 0 10px;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;color:#6c727b;">${escape(label)}</p>`;
+  return `<p style="margin:20px 0 10px;font-family:Arial,Helvetica,sans-serif;font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;color:#6c727b;">${escapeHtml(label)}</p>`;
 }
 
 function percentage(value: number | null): string {
@@ -1216,7 +1216,7 @@ function resolveRelativeHref(base: string, candidate: string): string {
   }
 }
 
-function escape(value: string): string {
+function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -1226,7 +1226,7 @@ function escape(value: string): string {
 }
 
 function attribute(value: string): string {
-  return escape(safeHref(value) ?? "#");
+  return escapeHtml(safeHref(value) ?? "#");
 }
 
 function textHref(value: string): string {

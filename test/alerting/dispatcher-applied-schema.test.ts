@@ -167,7 +167,10 @@ describe("alert dispatcher against the applied schema", () => {
           },
         },
         now: () => now,
-        id: () => `attempt-${String((attemptNumber += 1))}`,
+        id: () => {
+          attemptNumber += 1;
+          return `attempt-${String(attemptNumber)}`;
+        },
       });
 
       await expect(
@@ -270,7 +273,10 @@ describe("alert dispatcher against the applied schema", () => {
           },
         },
         now: () => now,
-        id: () => `attempt-${String((attemptNumber += 1))}`,
+        id: () => {
+          attemptNumber += 1;
+          return `attempt-${String(attemptNumber)}`;
+        },
       });
 
       await expect(

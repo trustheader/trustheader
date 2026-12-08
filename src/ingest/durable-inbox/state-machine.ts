@@ -96,6 +96,7 @@ interface Claim {
   readonly expiresAt: number;
 }
 
+/** @public */
 export function fixedPreQueueDurableInboxId(
   _untrustedCandidate?: unknown,
 ): typeof FIXED_PRE_QUEUE_DURABLE_INBOX_ID {

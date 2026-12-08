@@ -26,6 +26,7 @@ export const MAX_CUMULATIVE_DISCARDED_LINES = 131_072;
 export const MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS = 1_000;
 export const MAX_DISCARD_READS = 131_072;
 // Only the enclosing boundary is traversed. Nested non-message content is opaque.
+/** @public */
 export const MAX_DISCARD_NESTING_DEPTH = 1;
 const MAX_VALUES_PER_HEADER = 16;
 export const MAX_CAPTURE_HEADER_NAMES = 96;

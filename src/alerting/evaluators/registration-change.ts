@@ -146,6 +146,7 @@ function expiryEventKey(domain: string, expiresAt: string): string {
   return `registration-expiry:${domain}:${expiresAt}`;
 }
 
+/** @public */
 export const registrationChangeEvaluator = createRegistrationChangeEvaluator({
   load: async () => null,
 });

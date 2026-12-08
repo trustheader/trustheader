@@ -169,7 +169,10 @@ describe("historical report backfill", () => {
       defaultEnvelopeFrom: "backfill@example.invalid",
       defaultEnvelopeTo: "reports@example.invalid",
       now: () => new Date("2026-08-18T04:00:00.000Z"),
-      keyGenerator: () => `raw/unknown/2026-08-18/${String((key += 1))}.eml`,
+      keyGenerator: () => {
+        key += 1;
+        return `raw/unknown/2026-08-18/${String(key)}.eml`;
+      },
       fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
     };
 

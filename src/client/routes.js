@@ -49,6 +49,7 @@ export function resolveAppRoute(pathname) {
   return "/not-found";
 }
 
+/** @public */
 export function routeLabel(pathname) {
   const route = resolveAppRoute(pathname);
 

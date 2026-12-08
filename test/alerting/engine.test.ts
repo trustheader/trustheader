@@ -275,7 +275,7 @@ it("reads frozen version 1 and legacy rule configuration without rewriting rows"
     parameters,
   });
   expect(Object.hasOwn(frozen.parameters, "__proto__")).toBe(true);
-  expect(frozen.parameters.__proto__).toBe("retained");
+  expect(Object.getOwnPropertyDescriptor(frozen.parameters, "__proto__")?.value).toBe("retained");
 
   expect(
     parseAlertRuleConfig(

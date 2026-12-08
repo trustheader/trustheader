@@ -150,8 +150,7 @@ export function createLineReader(socket) {
     rejectAll(error);
   };
   const flush = () => {
-    let index;
-    while ((index = buffer.indexOf("\r\n")) >= 0) {
+    for (let index = buffer.indexOf("\r\n"); index >= 0; index = buffer.indexOf("\r\n")) {
       if (index > MAX_SMTP_LINE_BYTES) {
         fail(new Error("SMTP reply is too large"));
         return;

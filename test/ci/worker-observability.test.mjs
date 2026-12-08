@@ -1,14 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import ts from "typescript-compiler-api";
 import { describe, expect, it } from "vitest";
 
+import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
+
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
-const config = ts.parseConfigFileTextToJson(
-  path.join(repositoryRoot, "wrangler.jsonc"),
+const config = parseJsonc(
   readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8"),
-).config;
+  "wrangler.jsonc",
+);
 const workerNames = [
   "app",
   "ingest",

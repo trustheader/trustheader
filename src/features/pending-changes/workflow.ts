@@ -26,6 +26,7 @@ export interface PendingChangeWorkflowStep {
  * The app composition root supplies the tenant-scoped service.  The class has
  * no DNS client and cannot bypass the managed-record service's confirmation
  * and verification path.
+ * @public
  */
 export class PendingChangeWorkflow extends WorkflowEntrypoint<
   PendingChangeWorkflowEnvironment,

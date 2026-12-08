@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-import ts from "typescript-compiler-api";
+import { parseJsonc as parseJsoncText } from "../shared/jsonc.mjs";
 
 import { validateProtectedRoutes } from "./protected-routes.mjs";
 
@@ -62,11 +62,11 @@ function parseJson(text, label) {
 }
 
 function parseJsonc(fileName, text) {
-  const result = ts.parseConfigFileTextToJson(fileName, text);
-  if (result.error !== undefined || result.config === undefined) {
+  try {
+    return object(parseJsoncText(text, fileName), "tracked configuration");
+  } catch {
     fail("tracked configuration is invalid JSONC");
   }
-  return object(result.config, "tracked configuration");
 }
 
 function assertNoRetiredPrefix(value, label) {

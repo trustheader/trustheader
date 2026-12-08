@@ -35,7 +35,10 @@ export function createDependencyFailureEvaluator(
   };
 }
 
-/** Root replaces this pre-registered stub with the D1-backed evaluator at composition. */
+/**
+ * Root replaces this pre-registered stub with the D1-backed evaluator at composition.
+ * @public
+ */
 export const dependencyFailureEvaluator: AlertRuleEvaluatorV1 = {
   ruleType: "dependency-failure",
   evaluate: async () => null,

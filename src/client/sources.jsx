@@ -98,11 +98,15 @@ export async function updateSourceEntityDecision(entityKey, decision, request = 
   );
 }
 
-/** Address-level escape-hatch reads retained for unresolved ranges and drilldown tooling. */
+/**
+ * Address-level escape-hatch reads retained for unresolved ranges and drilldown tooling.
+ * @public
+ */
 export async function fetchAddressInventory(request = defaultFetch) {
   return sourceDecisionRequest("/api/v1/sources", { method: "GET" }, request, null);
 }
 
+/** @public */
 export async function fetchAddressOnboardingQueue(request = defaultFetch) {
   return sourceDecisionRequest(
     "/api/v1/sources/onboarding",

@@ -41,6 +41,7 @@ export function createLockdownDriftEvaluator(
   };
 }
 
+/** @public */
 export function lockdownDriftProvider(store: LockdownStateStore): LockdownDriftProvider {
   return { load: (tenantId, policyDomain) => store.load(tenantId, policyDomain) };
 }

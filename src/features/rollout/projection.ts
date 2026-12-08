@@ -298,8 +298,13 @@ function projectSenderRemediations(
             : platform?.guidanceUrl !== null && platform?.guidanceUrl !== undefined
               ? ("guidance-only" as const)
               : ("unavailable" as const);
+        let rank: number | null = null;
+        if (blocking) {
+          activeRank += 1;
+          rank = activeRank;
+        }
         return Object.freeze({
-          rank: blocking ? (activeRank += 1) : null,
+          rank,
           blocking,
           sourceIp,
           sender: source.sender,

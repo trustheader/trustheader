@@ -172,6 +172,7 @@ const MAX_TENANT_ID_LENGTH = 256;
 const DOMAIN_PATTERN =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
 
+/** @public */
 export const INBOUND_MX_OBSERVATION_STALE_AFTER_HOURS = INBOUND_MX_STALE_AFTER_HOURS;
 
 /**
@@ -530,7 +531,10 @@ export function summariseInboundVerdicts(
   });
 }
 
-/** A small predicate for callers building other rates or posture scores. */
+/**
+ * A small predicate for callers building other rates or posture scores.
+ * @public
+ */
 export function isInboundVerdictIncluded(
   assessment: InboundQualityAssessment,
   outcome: InboundVerdictOutcome,

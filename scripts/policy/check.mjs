@@ -5,8 +5,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
-import ts from "typescript-compiler-api";
-
+import { parseAst, stringLiteralValue, unwrapExpression, walkAst } from "../shared/estree.mjs";
+import { parseJsonc } from "../shared/jsonc.mjs";
 import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
 import { validateCapabilityStatus } from "./capability-status.mjs";
@@ -19,7 +19,7 @@ import {
   formatIdentifierFinding,
   scanRepository as scanPublicIdentifiers,
 } from "./public-identifiers.mjs";
-import { validateUnusedDeclarations } from "./unused-declarations.mjs";
+import { validateUnusedBindings } from "./unused-bindings.mjs";
 
 const root = path.resolve(process.argv[2] ?? process.cwd());
 const sourceRoot = path.join(root, "src");
@@ -50,59 +50,6 @@ const REVIEW_CONCERNS = [
   "Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.",
   "Design rule 10: review each failure mode for the correct fail-open (enrichment) or fail-closed (security) policy.",
 ];
-
-/**
- * Parse the JSONC subset used by Wrangler without corrupting comment-like text in string literals.
- */
-function parseJsonc(text, label) {
-  let result = "";
-  let quote = false;
-  let escaped = false;
-
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    const next = text[index + 1];
-
-    if (quote) {
-      result += character;
-      if (escaped) {
-        escaped = false;
-      } else if (character === "\\") {
-        escaped = true;
-      } else if (character === '"') {
-        quote = false;
-      }
-      continue;
-    }
-
-    if (character === '"') {
-      quote = true;
-      result += character;
-      continue;
-    }
-
-    if (character === "/" && next === "/") {
-      index += 1;
-      while (index + 1 < text.length && text[index + 1] !== "\n" && text[index + 1] !== "\r") {
-        index += 1;
-      }
-      continue;
-    }
-
-    if (character === "/" && next === "*") {
-      const closing = text.indexOf("*/", index + 2);
-      if (closing === -1) {
-        throw new Error(`${label} contains an unterminated block comment`);
-      }
-      index = closing + 1;
-      continue;
-    }
-
-    result += character;
-  }
-
-  return JSON.parse(result.replace(/,(\s*[}\]])/g, "$1"));
-}
 
 async function fileExists(candidate) {
   try {
@@ -226,48 +173,58 @@ function checkDetachedGlobalFetch(relativePath, source, failures) {
       `Design rule 14: ${relativePath} falls back to the bare global fetch. Import defaultFetch from shared/fetcher; a detached fetch throws Illegal invocation at runtime.`,
     );
   }
-  const sourceFile = ts.createSourceFile(relativePath, source, ts.ScriptTarget.Latest, true);
+  const program = parseAst(relativePath, source);
   let stored = false;
-  const bindsFetch = (name) =>
-    ts.isIdentifier(name)
-      ? name.text === "fetch"
-      : name.elements.some((element) => ts.isBindingElement(element) && bindsFetch(element.name));
-  const isGlobalFetch = (node) => {
-    for (let scope = node.parent; scope; scope = scope.parent) {
+  const bindsFetch = (pattern) => {
+    if (pattern === null || pattern === undefined) return false;
+    if (pattern.type === "Identifier") return pattern.name === "fetch";
+    if (pattern.type === "AssignmentPattern") return bindsFetch(pattern.left);
+    if (pattern.type === "RestElement") return bindsFetch(pattern.argument);
+    if (pattern.type === "ObjectPattern") {
+      return pattern.properties.some((property) =>
+        property.type === "RestElement"
+          ? bindsFetch(property.argument)
+          : bindsFetch(property.value),
+      );
+    }
+    if (pattern.type === "ArrayPattern") {
+      return pattern.elements.some((element) => element !== null && bindsFetch(element));
+    }
+    return false;
+  };
+  const isGlobalFetch = (ancestors) => {
+    for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+      const scope = ancestors[index];
       if (
-        ts.isFunctionLike(scope) &&
-        scope.parameters.some((parameter) => bindsFetch(parameter.name))
+        (scope.type === "FunctionDeclaration" ||
+          scope.type === "FunctionExpression" ||
+          scope.type === "ArrowFunctionExpression") &&
+        scope.params.some((parameter) => bindsFetch(parameter))
       ) {
         return false;
       }
-      if (
-        ts.isCatchClause(scope) &&
-        scope.variableDeclaration &&
-        bindsFetch(scope.variableDeclaration.name)
-      ) {
+      if (scope.type === "CatchClause" && scope.param !== null && bindsFetch(scope.param)) {
         return false;
       }
-      if (ts.isBlock(scope) || ts.isSourceFile(scope)) {
-        for (const statement of scope.statements) {
+      if (scope.type === "BlockStatement" || scope.type === "Program") {
+        for (const rawStatement of scope.body) {
+          const statement =
+            rawStatement.type === "ExportNamedDeclaration" && rawStatement.declaration !== null
+              ? rawStatement.declaration
+              : rawStatement;
           if (
-            ts.isVariableStatement(statement) &&
-            statement.declarationList.declarations.some((declaration) =>
-              bindsFetch(declaration.name),
-            )
+            statement.type === "VariableDeclaration" &&
+            statement.declarations.some((declaration) => bindsFetch(declaration.id))
           ) {
             return false;
           }
-          if (ts.isFunctionDeclaration(statement) && statement.name?.text === "fetch") {
+          if (statement.type === "FunctionDeclaration" && statement.id?.name === "fetch") {
             return false;
           }
           if (
-            ts.isSourceFile(scope) &&
-            ts.isImportDeclaration(statement) &&
-            statement.importClause &&
-            (statement.importClause.name?.text === "fetch" ||
-              statement.importClause.namedBindings?.elements?.some(
-                (element) => element.name.text === "fetch",
-              ))
+            scope.type === "Program" &&
+            statement.type === "ImportDeclaration" &&
+            statement.specifiers.some((specifier) => specifier.local?.name === "fetch")
           ) {
             return false;
           }
@@ -276,30 +233,28 @@ function checkDetachedGlobalFetch(relativePath, source, failures) {
     }
     return true;
   };
-  const isBareFetch = (node) => {
-    if (node === undefined) return false;
-    const candidate = unwrapped(node);
-    return ts.isIdentifier(candidate) && candidate.text === "fetch" && isGlobalFetch(candidate);
+  const isBareFetch = (node, ancestors) => {
+    if (node === null || node === undefined) return false;
+    const candidate = unwrapExpression(node);
+    return (
+      candidate?.type === "Identifier" && candidate.name === "fetch" && isGlobalFetch(ancestors)
+    );
   };
-  const visit = (node) => {
+  walkAst(program, (node, ancestors) => {
+    if (stored) return false;
     if (
-      (ts.isParameter(node) && isBareFetch(node.initializer)) ||
-      (ts.isVariableDeclaration(node) && isBareFetch(node.initializer)) ||
-      (ts.isPropertyDeclaration(node) && isBareFetch(node.initializer)) ||
-      (ts.isPropertyAssignment(node) && isBareFetch(node.initializer)) ||
-      (ts.isShorthandPropertyAssignment(node) &&
-        node.name.text === "fetch" &&
-        isGlobalFetch(node.name)) ||
-      (ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        isBareFetch(node.right))
+      (node.type === "AssignmentPattern" && isBareFetch(node.right, ancestors)) ||
+      (node.type === "VariableDeclarator" && isBareFetch(node.init, ancestors)) ||
+      (node.type === "PropertyDefinition" && isBareFetch(node.value, ancestors)) ||
+      (node.type === "Property" && node.kind === "init" && isBareFetch(node.value, ancestors)) ||
+      (node.type === "AssignmentExpression" &&
+        node.operator === "=" &&
+        isBareFetch(node.right, ancestors))
     ) {
       stored = true;
-      return;
+      return false;
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  });
   if (stored) {
     failures.push(
       `Design rule 14: ${relativePath} stores the bare global fetch. Import defaultFetch from shared/fetcher instead.`,
@@ -307,60 +262,45 @@ function checkDetachedGlobalFetch(relativePath, source, failures) {
   }
 }
 
-function unwrapped(expression) {
-  if (
-    ts.isParenthesizedExpression(expression) ||
-    ts.isAsExpression(expression) ||
-    ts.isTypeAssertionExpression(expression) ||
-    ts.isNonNullExpression(expression)
-  ) {
-    return unwrapped(expression.expression);
-  }
-  return expression;
-}
-
 function isResolverUrl(value) {
   return /^https?:\/\/[^\s"']*(?:dns-query|\/resolve)(?:[/?#]|$)/i.test(value);
 }
 
 function resolverVariableName(expression) {
-  const candidate = unwrapped(expression);
-  if (ts.isPropertyAccessExpression(candidate)) {
-    return candidate.name.text.startsWith("DNS_RESOLVER_");
-  }
-  if (
-    ts.isElementAccessExpression(candidate) &&
-    candidate.argumentExpression !== undefined &&
-    ts.isStringLiteral(candidate.argumentExpression)
-  ) {
-    return candidate.argumentExpression.text.startsWith("DNS_RESOLVER_");
+  const candidate = unwrapExpression(expression);
+  if (candidate?.type === "MemberExpression") {
+    if (!candidate.computed && candidate.property?.type === "Identifier") {
+      return candidate.property.name.startsWith("DNS_RESOLVER_");
+    }
+    if (candidate.computed) {
+      const key = stringLiteralValue(candidate.property);
+      return key !== null && key.startsWith("DNS_RESOLVER_");
+    }
   }
   return false;
 }
 
 function isResolverExpression(expression, aliases) {
-  const candidate = unwrapped(expression);
+  const candidate = unwrapExpression(expression);
+  if (candidate === null || candidate === undefined) return false;
+  const literal = stringLiteralValue(candidate);
   if (
     resolverVariableName(candidate) ||
-    (ts.isStringLiteral(candidate) && isResolverUrl(candidate.text)) ||
-    (ts.isNoSubstitutionTemplateLiteral(candidate) && isResolverUrl(candidate.text)) ||
-    (ts.isIdentifier(candidate) && aliases.has(candidate.text))
+    (literal !== null && isResolverUrl(literal)) ||
+    (candidate.type === "Identifier" && aliases.has(candidate.name))
   ) {
     return true;
   }
-  if (ts.isNewExpression(candidate)) {
-    return candidate.arguments?.some((argument) => isResolverExpression(argument, aliases));
+  if (candidate.type === "NewExpression") {
+    return candidate.arguments.some((argument) => isResolverExpression(argument, aliases));
   }
-  if (ts.isTemplateExpression(candidate)) {
+  if (candidate.type === "TemplateLiteral") {
     return (
-      isResolverUrl(candidate.head.text) ||
-      candidate.templateSpans.some(
-        (span) =>
-          isResolverExpression(span.expression, aliases) || isResolverUrl(span.literal.text),
-      )
+      candidate.quasis.some((quasi) => isResolverUrl(quasi.value.cooked ?? "")) ||
+      candidate.expressions.some((item) => isResolverExpression(item, aliases))
     );
   }
-  if (ts.isBinaryExpression(candidate)) {
+  if (candidate.type === "BinaryExpression") {
     return (
       isResolverExpression(candidate.left, aliases) ||
       isResolverExpression(candidate.right, aliases)
@@ -369,51 +309,48 @@ function isResolverExpression(expression, aliases) {
   return false;
 }
 
-function resolverAliases(sourceFile) {
+function resolverAliases(program) {
   const aliases = new Set();
   let changed = true;
   while (changed) {
     changed = false;
-    const visit = (node) => {
+    walkAst(program, (node) => {
       if (
-        ts.isVariableDeclaration(node) &&
-        ts.isIdentifier(node.name) &&
-        node.initializer !== undefined &&
-        isResolverExpression(node.initializer, aliases) &&
-        !aliases.has(node.name.text)
+        node.type === "VariableDeclarator" &&
+        node.id?.type === "Identifier" &&
+        node.init !== null &&
+        isResolverExpression(node.init, aliases) &&
+        !aliases.has(node.id.name)
       ) {
-        aliases.add(node.name.text);
+        aliases.add(node.id.name);
         changed = true;
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(sourceFile);
+    });
   }
   return aliases;
 }
 
 function isFetchCall(node) {
-  return ts.isIdentifier(node.expression) && node.expression.text === "fetch";
+  return node.callee?.type === "Identifier" && node.callee.name === "fetch";
 }
 
 function checkResolverBypass(relativePath, source, failures) {
   if (relativePath === "src/shared/resolver.ts" || relativePath.startsWith("src/shared/resolver/"))
     return;
-  const sourceFile = ts.createSourceFile(relativePath, source, ts.ScriptTarget.Latest, true);
-  const aliases = resolverAliases(sourceFile);
+  const program = parseAst(relativePath, source);
+  const aliases = resolverAliases(program);
   let bypassed = false;
-  const visit = (node) => {
+  walkAst(program, (node) => {
     if (
-      ts.isCallExpression(node) &&
+      node.type === "CallExpression" &&
       isFetchCall(node) &&
       node.arguments[0] !== undefined &&
       isResolverExpression(node.arguments[0], aliases)
     ) {
       bypassed = true;
+      return false;
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  });
   if (!bypassed) return;
   failures.push(
     `Domain contract §4.2 / design rule 3: ${relativePath} fetches a DNS resolver outside src/shared/resolver.ts. Route all DNS through the resolver module.`,
@@ -729,9 +666,9 @@ async function main() {
     checkAppAssetAuthentication(config, failures);
     checkWorkersDevExposure(config, failures);
     try {
-      failures.push(...(await validateUnusedDeclarations(root, config)));
+      failures.push(...(await validateUnusedBindings(root, config)));
     } catch (error) {
-      failures.push(`Unused declarations: ${error.message}`);
+      failures.push(`Unused bindings: ${error.message}`);
     }
   }
 

@@ -9,7 +9,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript-compiler-api";
+import { parseJsonc as parseJsoncText } from "../shared/jsonc.mjs";
 
 const WORKER_DEPLOY_ORDER = [
   "smtp_probe",
@@ -114,16 +114,16 @@ Re-run the same command after any failure.`;
 }
 
 function parseJsonc(fileName, source) {
-  const result = ts.parseConfigFileTextToJson(fileName, source);
-  if (result.error !== undefined) {
-    fail(
-      `unable to parse configuration: ${ts.flattenDiagnosticMessageText(result.error.messageText, " ")}`,
-    );
+  let parsed;
+  try {
+    parsed = parseJsoncText(source, fileName);
+  } catch (error) {
+    fail(`unable to parse configuration: ${error.message}`);
   }
-  if (result.config === null || typeof result.config !== "object") {
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     fail("configuration must contain a JSONC object");
   }
-  return result.config;
+  return parsed;
 }
 
 function asArray(value) {

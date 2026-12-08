@@ -4,7 +4,7 @@ import { observeDirectOtlp } from "../../src/observability";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import ts from "typescript-compiler-api";
+import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
 
 import {
   D1_BINDINGS,
@@ -335,14 +335,14 @@ describe("in-code CLIENT spans", () => {
 
   it("instruments exactly the D1, KV and Durable Object bindings wrangler.jsonc declares", () => {
     const root = path.resolve(import.meta.dirname, "../..");
-    const config = ts.parseConfigFileTextToJson(
-      path.join(root, "wrangler.jsonc"),
+    const config = parseJsonc(
       readFileSync(path.join(root, "wrangler.jsonc"), "utf8"),
-    ).config;
+      "wrangler.jsonc",
+    ) as { env: Record<string, WranglerWorker> };
     const d1 = new Set<string>();
     const kv = new Set<string>();
     const durableObjects = new Set<string>();
-    for (const worker of Object.values(config.env) as WranglerWorker[]) {
+    for (const worker of Object.values(config.env)) {
       for (const binding of worker.d1_databases ?? []) d1.add(binding.binding);
       for (const binding of worker.kv_namespaces ?? []) kv.add(binding.binding);
       for (const binding of worker.durable_objects?.bindings ?? [])

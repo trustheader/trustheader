@@ -412,7 +412,9 @@ function parseFeedbackFields(body: string, state: FeedbackState): ParsedFailureF
   const values: Record<string, string[]> = {};
   for (const field of fields) {
     const key = field.name.toLowerCase();
-    (values[key] ??= []).push(field.value);
+    const existing = values[key] ?? [];
+    existing.push(field.value);
+    values[key] = existing;
   }
 
   for (const fieldName of ONCE_FIELDS) {

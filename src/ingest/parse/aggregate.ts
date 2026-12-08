@@ -212,7 +212,7 @@ function pathOf(stack: Frame[]): string {
   return stack.map((frame) => frame.local).join("/");
 }
 
-function valueOf(frame: Frame): string | null {
+function frameValue(frame: Frame): string | null {
   const value = frame.text.trim();
   return value.length > 0 ? value : null;
 }
@@ -499,7 +499,7 @@ function onCloseTag(state: MutableState, tagName: string): void {
   const frame = state.stack.pop();
   if (!frame) return;
   const parent = state.stack.at(-1);
-  const value = valueOf(frame);
+  const value = frameValue(frame);
   const path = frame.path;
   const closingLocal = tagName.split(":").at(-1) ?? tagName;
   if (frame.local !== closingLocal && closingLocal.length > 0)

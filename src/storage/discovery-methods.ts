@@ -20,6 +20,7 @@ export interface ReceiverDiscoveryMethodSummary {
   readonly total: number;
 }
 
+/** @public */
 export function createD1DiscoveryMethodDatabase(database: D1Database): DiscoveryMethodDatabase {
   return {
     async all(query) {

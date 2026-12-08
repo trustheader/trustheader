@@ -13,10 +13,7 @@ import {
   PROGRAMMATIC_ONLY_ROUTES,
   validateApiRouteAccounting,
 } from "../../scripts/policy/api-route-accounting.mjs";
-import {
-  UNIMPORTED_MODULE_EXCEPTIONS,
-  validateUnusedDeclarations,
-} from "../../scripts/policy/unused-declarations.mjs";
+import { validateUnusedBindings } from "../../scripts/policy/unused-bindings.mjs";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const policyCheck = path.join(repositoryRoot, "scripts/policy/check.mjs");
@@ -73,11 +70,6 @@ function createFixture(options = {}) {
     options.clientSource ??
       `export async function load(request) { return request("/api/v1/example"); }\n`,
   );
-  for (const exception of UNIMPORTED_MODULE_EXCEPTIONS) {
-    const exceptionPath = path.join(root, exception.path);
-    mkdirSync(path.dirname(exceptionPath), { recursive: true });
-    writeFileSync(exceptionPath, "export {};\n");
-  }
   const additionalImports = (options.additionalSources ?? []).map((source, index) => {
     const name = `policy-case-${index}.ts`;
     writeFileSync(path.join(root, "src", name), source);
@@ -285,18 +277,8 @@ describe("Workers policy check", () => {
       },
     ];
 
-    await expect(validateUnusedDeclarations(root, config)).resolves.toContain(
+    await expect(validateUnusedBindings(root, config)).resolves.toContain(
       "Unused binding declaration: app binding UNUSED_FIXTURE_LIMITER is never read under src/.",
-    );
-  });
-
-  it("rejects a source module that no shipping source imports", async () => {
-    const root = createFixture();
-    const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
-    writeFileSync(path.join(root, "src/unimported.ts"), "export const unused = true;\n");
-
-    await expect(validateUnusedDeclarations(root, config)).resolves.toContain(
-      "Unimported source module: src/unimported.ts has no importer under src/.",
     );
   });
 
@@ -304,26 +286,21 @@ describe("Workers policy check", () => {
     const root = createFixture();
     rmSync(path.join(root, "src"), { recursive: true });
 
-    expect(runPolicy(root)).toContain("Unused declarations: required input is missing: src/");
+    expect(runPolicy(root)).toContain("Unused bindings: required input is missing: src/");
   });
 
-  it("rejects token reasons and stale exact-path declaration exceptions", async () => {
+  it("rejects token reasons and stale exact-path binding exceptions", async () => {
     const root = createFixture();
     const config = JSON.parse(await readFileSync(path.join(root, "wrangler.jsonc"), "utf8"));
 
     await expect(
-      validateUnusedDeclarations(
-        root,
-        config,
-        [{ environment: "app", name: "REMOVED_BINDING", reason: "legacy" }],
-        [{ path: "src/removed.ts", reason: "legacy" }],
-      ),
+      validateUnusedBindings(root, config, [
+        { environment: "app", name: "REMOVED_BINDING", reason: "legacy" },
+      ]),
     ).resolves.toEqual(
       expect.arrayContaining([
         "Unused binding declaration: exception needs a substantive reason: app:REMOVED_BINDING.",
         "Unused binding declaration: exception is stale: app:REMOVED_BINDING.",
-        "Unimported source module: exception needs a substantive reason: src/removed.ts.",
-        "Unimported source module: exception is stale: src/removed.ts.",
       ]),
     );
   });

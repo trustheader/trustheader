@@ -44,10 +44,12 @@ export interface Nsec3Data {
   readonly salt: Uint8Array;
 }
 
+/** @public */
 export function jsonRecords(message: DohJsonMessage, type: number): readonly DohJsonRecord[] {
   return (message.Answer ?? []).filter((record) => record.type === type);
 }
 
+/** @public */
 export function jsonStatus(message: DohJsonMessage): number {
   return message.Status;
 }

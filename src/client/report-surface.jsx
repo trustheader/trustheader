@@ -105,13 +105,16 @@ export function ReportSurfacePage({ search = "", onDomainScope = undefined }) {
       if (scopedPolicyDomain === null || importBusyRef.current) return;
       const files = [...selectedFiles];
       if (files.length === 0) return;
-      const entries = files.map((file) => ({
-        id: `report-import-${String((importSequence.current += 1))}`,
-        policyDomain: scopedPolicyDomain,
-        fileName: file.name,
-        file,
-        state: "pending",
-      }));
+      const entries = files.map((file) => {
+        importSequence.current += 1;
+        return {
+          id: `report-import-${String(importSequence.current)}`,
+          policyDomain: scopedPolicyDomain,
+          fileName: file.name,
+          file,
+          state: "pending",
+        };
+      });
       setImportOutcomes((current) => [...entries, ...current]);
       importBusyRef.current = true;
       setImportBusy(true);

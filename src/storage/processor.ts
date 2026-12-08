@@ -84,6 +84,7 @@ function isReportType(value: unknown): value is IngestMessage["reportTypeHint"] 
   );
 }
 
+/** @public */
 export function createProcessorHandler<Env>(
   createStore: (env: Env) => IngestStore,
   logger: ReturnType<typeof createLogger> = defaultLogger,

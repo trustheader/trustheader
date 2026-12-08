@@ -1,7 +1,13 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
-import ts from "typescript-compiler-api";
+import {
+  parseAst,
+  propertyKeyName,
+  stringLiteralValue,
+  unwrapExpression,
+  walkAst,
+} from "../shared/estree.mjs";
 
 export const PROGRAMMATIC_ONLY_ROUTES = [
   {
@@ -119,28 +125,21 @@ async function resolveModuleSpecifier(fromPath, specifier) {
   throw new Error(`unable to resolve local import ${specifier} from ${fromPath}.`);
 }
 
-function localModuleSpecifiers(sourceFile) {
+function localModuleSpecifiers(program) {
   const specifiers = new Set();
-  const visit = (node) => {
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) {
-      const specifier = textOf(node.moduleSpecifier);
-      if (specifier !== null) specifiers.add(specifier);
-    }
-    if (ts.isImportDeclaration(node)) {
-      const specifier = textOf(node.moduleSpecifier);
-      if (specifier !== null) specifiers.add(specifier);
-    }
+  walkAst(program, (node) => {
     if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments[0] !== undefined
+      (node.type === "ExportNamedDeclaration" ||
+        node.type === "ExportAllDeclaration" ||
+        node.type === "ImportDeclaration" ||
+        node.type === "ImportExpression") &&
+      node.source !== null &&
+      node.source !== undefined
     ) {
-      const specifier = textOf(node.arguments[0]);
+      const specifier = stringLiteralValue(node.source);
       if (specifier !== null) specifiers.add(specifier);
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  });
   return specifiers;
 }
 
@@ -157,14 +156,8 @@ async function mountedClientSources(root) {
     if (mounted.has(sourcePath)) continue;
     mounted.add(sourcePath);
     const source = await readFile(sourcePath, "utf8");
-    const sourceFile = ts.createSourceFile(
-      sourcePath,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JSX,
-    );
-    for (const specifier of localModuleSpecifiers(sourceFile)) {
+    const program = parseAst(sourcePath, source);
+    for (const specifier of localModuleSpecifiers(program)) {
       const dependency = await resolveModuleSpecifier(sourcePath, specifier);
       if (dependency !== null) pending.push(dependency);
     }
@@ -173,9 +166,7 @@ async function mountedClientSources(root) {
 }
 
 function textOf(node) {
-  if (node === undefined) return null;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  return null;
+  return stringLiteralValue(node);
 }
 
 function routeKey(route) {
@@ -184,13 +175,9 @@ function routeKey(route) {
 
 function propertyValue(object, name) {
   for (const property of object.properties) {
-    if (!ts.isPropertyAssignment(property)) continue;
-    const propertyName = property.name;
-    if (
-      (ts.isIdentifier(propertyName) || ts.isStringLiteral(propertyName)) &&
-      propertyName.text === name
-    ) {
-      return property.initializer;
+    if (property.type !== "Property" || property.kind !== "init") continue;
+    if (propertyKeyName(property.key, property.computed) === name) {
+      return property.value;
     }
   }
   return undefined;
@@ -202,45 +189,42 @@ function canonicalRoutes(
   importedRoutes = new Map(),
   declarationName = "API_V1_ROUTES",
 ) {
-  const sourceFile = ts.createSourceFile(label, source, ts.ScriptTarget.Latest, true);
+  const program = parseAst(label, source);
   let declaration;
-  const visit = (node) => {
+  walkAst(program, (node) => {
     if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.name.text === declarationName
+      node.type === "VariableDeclarator" &&
+      node.id?.type === "Identifier" &&
+      node.id.name === declarationName
     ) {
       declaration = node;
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  });
 
-  const initializer = declaration?.initializer;
-  const array =
-    initializer !== undefined && ts.isAsExpression(initializer)
-      ? initializer.expression
-      : initializer;
-  if (array === undefined || !ts.isArrayLiteralExpression(array)) {
+  const array = unwrapExpression(declaration?.init);
+  if (array === undefined || array === null || array.type !== "ArrayExpression") {
     throw new Error(`${label} must export ${declarationName} as an array literal.`);
   }
 
   const routes = [];
   for (const entry of array.elements) {
+    if (entry === null) continue;
     if (
-      ts.isSpreadElement(entry) &&
-      ts.isPropertyAccessExpression(entry.expression) &&
-      ts.isIdentifier(entry.expression.expression) &&
-      entry.expression.name.text === "routes"
+      entry.type === "SpreadElement" &&
+      entry.argument?.type === "MemberExpression" &&
+      !entry.argument.computed &&
+      entry.argument.object?.type === "Identifier" &&
+      entry.argument.property?.type === "Identifier" &&
+      entry.argument.property.name === "routes"
     ) {
-      const imported = importedRoutes.get(entry.expression.expression.text);
+      const imported = importedRoutes.get(entry.argument.object.name);
       if (imported === undefined) {
         throw new Error(`${label} has an unresolved route-module spread.`);
       }
       routes.push(...imported);
       continue;
     }
-    if (!ts.isObjectLiteralExpression(entry)) {
+    if (entry.type !== "ObjectExpression") {
       throw new Error(`${label} API_V1_ROUTES entries must be object literals.`);
     }
     const method = textOf(propertyValue(entry, "method"));
@@ -263,18 +247,20 @@ function canonicalRoutes(
 }
 
 async function importedApiRouteModules(routePath, source) {
-  const sourceFile = ts.createSourceFile(routePath, source, ts.ScriptTarget.Latest, true);
+  const program = parseAst(routePath, source);
   const imported = new Map();
-  for (const statement of sourceFile.statements) {
-    if (!ts.isImportDeclaration(statement) || statement.importClause === undefined) continue;
-    const namespace = statement.importClause.namedBindings;
-    if (!ts.isNamespaceImport(namespace)) continue;
-    const specifier = textOf(statement.moduleSpecifier);
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration") continue;
+    const namespace = statement.specifiers.find(
+      (specifier) => specifier.type === "ImportNamespaceSpecifier",
+    );
+    if (namespace === undefined) continue;
+    const specifier = textOf(statement.source);
     if (specifier === null || !specifier.startsWith("./modules/")) continue;
     const modulePath = await resolveModuleSpecifier(routePath, specifier);
     if (modulePath === null) continue;
     imported.set(
-      namespace.name.text,
+      namespace.local.name,
       canonicalRoutes(
         await readFile(modulePath, "utf8"),
         path.relative(path.dirname(routePath), modulePath),
@@ -286,75 +272,76 @@ async function importedApiRouteModules(routePath, source) {
   return imported;
 }
 
-function functionDeclarations(sourceFile) {
+function functionDeclarations(program) {
   const declarations = new Map();
-  const visit = (node) => {
-    if (ts.isFunctionDeclaration(node) && node.name !== undefined) {
-      declarations.set(node.name.text, node);
+  walkAst(program, (node) => {
+    if (node.type === "FunctionDeclaration" && node.id !== null) {
+      declarations.set(node.id.name, node);
     }
     if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer !== undefined &&
-      (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+      node.type === "VariableDeclarator" &&
+      node.id?.type === "Identifier" &&
+      node.init !== null &&
+      (node.init.type === "ArrowFunctionExpression" || node.init.type === "FunctionExpression")
     ) {
-      declarations.set(node.name.text, node.initializer);
+      declarations.set(node.id.name, node.init);
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  });
   return declarations;
 }
 
-function localPathBindings(sourceFile, resolve) {
+function localPathBindings(program, resolve) {
   const bindings = new Map();
-  const visit = (node) => {
+  walkAst(program, (node) => {
     if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer !== undefined
+      node.type === "VariableDeclarator" &&
+      node.id?.type === "Identifier" &&
+      node.init !== null
     ) {
-      const shapes = resolve(node.initializer);
+      const shapes = resolve(node.init);
       if (shapes.size > 0) {
-        bindings.set(node.name.text, new Set([...(bindings.get(node.name.text) ?? []), ...shapes]));
+        bindings.set(node.id.name, new Set([...(bindings.get(node.id.name) ?? []), ...shapes]));
       }
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  });
   return bindings;
 }
 
-function pathShapesForSource(sourceFile) {
-  const functionBodies = functionDeclarations(sourceFile);
+function pathShapesForSource(program) {
+  const functionBodies = functionDeclarations(program);
   const functionShapes = new Map();
   let bindings = new Map();
 
   const resolve = (expression) => {
-    if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) {
-      return normalisePathShapes([expression.text]);
+    if (expression === null || expression === undefined) return new Set();
+    const literal = stringLiteralValue(expression);
+    if (literal !== null) {
+      return normalisePathShapes([literal]);
     }
-    if (ts.isTemplateExpression(expression)) {
-      let shapes = [expression.head.text];
-      for (const span of expression.templateSpans) {
-        const resolved = [...resolve(span.expression)];
+    if (expression.type === "TemplateLiteral") {
+      let shapes = [expression.quasis[0]?.value?.cooked ?? ""];
+      for (let index = 0; index < expression.expressions.length; index += 1) {
+        const resolved = [...resolve(expression.expressions[index])];
         const substitutions = resolved.length === 0 ? [":parameter"] : resolved;
+        const suffix = expression.quasis[index + 1]?.value?.cooked ?? "";
         shapes = shapes.flatMap((prefix) =>
-          substitutions.map((substitution) => prefix + substitution + span.literal.text),
+          substitutions.map((substitution) => prefix + substitution + suffix),
         );
       }
       return normalisePathShapes(shapes);
     }
-    if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression)) {
+    if (
+      expression.type === "ParenthesizedExpression" ||
+      expression.type === "TSAsExpression" ||
+      expression.type === "TSTypeAssertion" ||
+      expression.type === "TSSatisfiesExpression"
+    ) {
       return resolve(expression.expression);
     }
-    if (ts.isConditionalExpression(expression)) {
-      return new Set([...resolve(expression.whenTrue), ...resolve(expression.whenFalse)]);
+    if (expression.type === "ConditionalExpression") {
+      return new Set([...resolve(expression.consequent), ...resolve(expression.alternate)]);
     }
-    if (
-      ts.isBinaryExpression(expression) &&
-      expression.operatorToken.kind === ts.SyntaxKind.PlusToken
-    ) {
+    if (expression.type === "BinaryExpression" && expression.operator === "+") {
       const left = resolve(expression.left);
       const right = resolve(expression.right);
       if (left.size === 0 || right.size === 0) return new Set();
@@ -362,14 +349,11 @@ function pathShapesForSource(sourceFile) {
         [...left].flatMap((prefix) => [...right].map((suffix) => prefix + suffix)),
       );
     }
-    if (ts.isIdentifier(expression)) return bindings.get(expression.text) ?? new Set();
-    if (ts.isCallExpression(expression)) {
-      if (
-        ts.isIdentifier(expression.expression) &&
-        functionShapes.has(expression.expression.text)
-      ) {
+    if (expression.type === "Identifier") return bindings.get(expression.name) ?? new Set();
+    if (expression.type === "CallExpression") {
+      if (expression.callee?.type === "Identifier" && functionShapes.has(expression.callee.name)) {
         return new Set([
-          ...functionShapes.get(expression.expression.text),
+          ...functionShapes.get(expression.callee.name),
           ...expression.arguments.flatMap((argument) => [...resolve(argument)]),
         ]);
       }
@@ -379,16 +363,18 @@ function pathShapesForSource(sourceFile) {
   };
 
   for (let pass = 0; pass < 3; pass += 1) {
-    bindings = localPathBindings(sourceFile, resolve);
+    bindings = localPathBindings(program, resolve);
     for (const [name, declaration] of functionBodies) {
       const shapes = new Set();
-      const visit = (node) => {
-        if (ts.isReturnStatement(node) && node.expression !== undefined) {
-          for (const shape of resolve(node.expression)) shapes.add(shape);
-        }
-        ts.forEachChild(node, visit);
-      };
-      visit(declaration.body);
+      if (declaration.body.type !== "BlockStatement") {
+        for (const shape of resolve(declaration.body)) shapes.add(shape);
+      } else {
+        walkAst(declaration.body, (node) => {
+          if (node.type === "ReturnStatement" && node.argument !== null) {
+            for (const shape of resolve(node.argument)) shapes.add(shape);
+          }
+        });
+      }
       if (shapes.size > 0) functionShapes.set(name, shapes);
     }
   }
@@ -404,8 +390,17 @@ function normalisePathShapes(values) {
   return result;
 }
 
-function requestFunctionArguments(sourceFile) {
-  const declarations = functionDeclarations(sourceFile);
+function parameterNames(declaration) {
+  return new Map(
+    declaration.params.flatMap((parameter, index) => {
+      const identifier = parameter.type === "AssignmentPattern" ? parameter.left : parameter;
+      return identifier?.type === "Identifier" ? [[identifier.name, index]] : [];
+    }),
+  );
+}
+
+function requestFunctionArguments(program) {
+  const declarations = functionDeclarations(program);
   const known = new Map([
     ["request", new Set([0])],
     ["defaultFetch", new Set([0])],
@@ -414,42 +409,25 @@ function requestFunctionArguments(sourceFile) {
   while (changed) {
     changed = false;
     for (const [name, declaration] of declarations) {
-      const parameters = new Map(
-        declaration.parameters.flatMap((parameter, index) =>
-          ts.isIdentifier(parameter.name) ? [[parameter.name.text, index]] : [],
-        ),
-      );
+      const parameters = parameterNames(declaration);
       const existing = known.get(name) ?? new Set();
       const forwarded = new Set(existing);
-      const visit = (node) => {
-        if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) {
-          ts.forEachChild(node, visit);
-          return;
-        }
-        const caller = node.expression.text;
+      walkAst(declaration.body, (node) => {
+        if (node.type !== "CallExpression" || node.callee?.type !== "Identifier") return;
+        const caller = node.callee.name;
         if (parameters.has(caller)) {
           const candidate = node.arguments[0];
-          if (
-            candidate !== undefined &&
-            ts.isIdentifier(candidate) &&
-            parameters.has(candidate.text)
-          ) {
-            forwarded.add(parameters.get(candidate.text));
+          if (candidate?.type === "Identifier" && parameters.has(candidate.name)) {
+            forwarded.add(parameters.get(candidate.name));
           }
         }
         for (const argumentIndex of known.get(caller) ?? []) {
           const candidate = node.arguments[argumentIndex];
-          if (
-            candidate !== undefined &&
-            ts.isIdentifier(candidate) &&
-            parameters.has(candidate.text)
-          ) {
-            forwarded.add(parameters.get(candidate.text));
+          if (candidate?.type === "Identifier" && parameters.has(candidate.name)) {
+            forwarded.add(parameters.get(candidate.name));
           }
         }
-        ts.forEachChild(node, visit);
-      };
-      visit(declaration.body);
+      });
       if (forwarded.size !== existing.size) {
         known.set(name, forwarded);
         changed = true;
@@ -461,77 +439,65 @@ function requestFunctionArguments(sourceFile) {
 
 function requestMethods(node) {
   const methodsFromInit = (init) => {
-    if (init === undefined) return new Set(["GET"]);
-    if (ts.isConditionalExpression(init)) {
-      return new Set([...methodsFromInit(init.whenTrue), ...methodsFromInit(init.whenFalse)]);
+    if (init === undefined || init === null) return new Set(["GET"]);
+    if (init.type === "ConditionalExpression") {
+      return new Set([...methodsFromInit(init.consequent), ...methodsFromInit(init.alternate)]);
     }
-    if (!ts.isObjectLiteralExpression(init)) return new Set(["GET"]);
+    if (init.type !== "ObjectExpression") return new Set(["GET"]);
     const method = textOf(propertyValue(init, "method"));
     return new Set([method === null ? "GET" : method.toUpperCase()]);
   };
   return methodsFromInit(node.arguments[1]);
 }
 
-function requestOptionArguments(sourceFile) {
-  const declarations = functionDeclarations(sourceFile);
+function requestOptionArguments(program) {
+  const declarations = functionDeclarations(program);
   const options = new Map();
   for (const [name, declaration] of declarations) {
-    const parameters = new Map(
-      declaration.parameters.flatMap((parameter, index) =>
-        ts.isIdentifier(parameter.name) ? [[parameter.name.text, index]] : [],
-      ),
-    );
-    const visit = (node) => {
+    const parameters = parameterNames(declaration);
+    walkAst(declaration.body, (node) => {
       if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        parameters.has(node.expression.text)
+        node.type === "CallExpression" &&
+        node.callee?.type === "Identifier" &&
+        parameters.has(node.callee.name)
       ) {
         const init = node.arguments[1];
-        if (init !== undefined && ts.isIdentifier(init) && parameters.has(init.text)) {
-          options.set(name, parameters.get(init.text));
+        if (init?.type === "Identifier" && parameters.has(init.name)) {
+          options.set(name, parameters.get(init.name));
         }
-        if (init !== undefined && ts.isObjectLiteralExpression(init)) {
+        if (init?.type === "ObjectExpression") {
           for (const property of init.properties) {
             if (
-              ts.isSpreadAssignment(property) &&
-              ts.isIdentifier(property.expression) &&
-              parameters.has(property.expression.text)
+              property.type === "SpreadElement" &&
+              property.argument?.type === "Identifier" &&
+              parameters.has(property.argument.name)
             ) {
-              options.set(name, parameters.get(property.expression.text));
+              options.set(name, parameters.get(property.argument.name));
             }
           }
         }
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(declaration.body);
+    });
   }
   return options;
 }
 
 function clientCallers(source, label) {
-  const sourceFile = ts.createSourceFile(
-    label,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JSX,
-  );
-  const resolve = pathShapesForSource(sourceFile);
-  const knownRequestFunctions = requestFunctionArguments(sourceFile);
-  const knownRequestOptions = requestOptionArguments(sourceFile);
+  const program = parseAst(label, source);
+  const resolve = pathShapesForSource(program);
+  const knownRequestFunctions = requestFunctionArguments(program);
+  const knownRequestOptions = requestOptionArguments(program);
   const callers = [];
-  const visit = (node) => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      if (node.expression.text === "useSurface") {
+  walkAst(program, (node) => {
+    if (node.type === "CallExpression" && node.callee?.type === "Identifier") {
+      if (node.callee.name === "useSurface") {
         for (const routePath of resolve(node.arguments[0])) {
           callers.push({ method: "GET", path: routePath, label });
         }
       }
-      for (const argumentIndex of knownRequestFunctions.get(node.expression.text) ?? []) {
+      for (const argumentIndex of knownRequestFunctions.get(node.callee.name) ?? []) {
         for (const routePath of resolve(node.arguments[argumentIndex])) {
-          const optionIndex = knownRequestOptions.get(node.expression.text);
+          const optionIndex = knownRequestOptions.get(node.callee.name);
           const methodNode =
             optionIndex === undefined
               ? node
@@ -541,18 +507,24 @@ function clientCallers(source, label) {
         }
       }
     }
-    if (ts.isJsxAttribute(node) && node.name.text === "href" && node.initializer !== undefined) {
-      const expression = ts.isJsxExpression(node.initializer)
-        ? node.initializer.expression
-        : node.initializer;
-      if (expression !== undefined) {
+    if (
+      node.type === "JSXAttribute" &&
+      node.name?.type === "JSXIdentifier" &&
+      node.name.name === "href" &&
+      node.value !== null
+    ) {
+      const expression =
+        node.value.type === "JSXExpressionContainer" ? node.value.expression : node.value;
+      if (
+        expression !== undefined &&
+        expression !== null &&
+        expression.type !== "JSXEmptyExpression"
+      ) {
         for (const routePath of resolve(expression))
           callers.push({ method: "GET", path: routePath, label });
       }
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+  });
   return callers;
 }
 

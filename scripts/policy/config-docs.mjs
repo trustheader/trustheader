@@ -1,14 +1,15 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import ts from "typescript-compiler-api";
+import { parseAst, stringLiteralValue, unwrapExpression, walkAst } from "../shared/estree.mjs";
+import { parseJsonc } from "../shared/jsonc.mjs";
 
 // Every deployed declaration is operator-facing. The empty list is deliberate: there
 // are currently no generated, internal-only bindings that can be safely undocumented.
 export const CONFIG_DOCUMENTATION_SKIP_LIST = [];
 export const OPTIONAL_SOURCE_CONFIGURATION = ["DEMO_MODE", "RAW_ARCHIVE_RETENTION_DAYS"];
 
-const BINDING_COLLECTIONS = [
+export const BINDING_COLLECTIONS = [
   ["analytics_engine_datasets", "binding"],
   ["d1_databases", "binding"],
   ["dispatch_namespaces", "binding"],
@@ -23,41 +24,6 @@ const BINDING_COLLECTIONS = [
   ["vectorize", "binding"],
   ["workflows", "binding"],
 ];
-
-function parseJsonc(text, label) {
-  let result = "";
-  let quoted = false;
-  let escaped = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    const next = text[index + 1];
-    if (quoted) {
-      result += character;
-      if (escaped) escaped = false;
-      else if (character === "\\") escaped = true;
-      else if (character === '"') quoted = false;
-      continue;
-    }
-    if (character === '"') {
-      quoted = true;
-      result += character;
-      continue;
-    }
-    if (character === "/" && next === "/") {
-      index += 1;
-      while (index + 1 < text.length && !"\r\n".includes(text[index + 1])) index += 1;
-      continue;
-    }
-    if (character === "/" && next === "*") {
-      const closing = text.indexOf("*/", index + 2);
-      if (closing === -1) throw new Error(`${label} contains an unterminated block comment.`);
-      index = closing + 1;
-      continue;
-    }
-    result += character;
-  }
-  return JSON.parse(result.replace(/,(\s*[}\]])/gu, "$1"));
-}
 
 function declarations(config) {
   const names = new Set();
@@ -90,7 +56,7 @@ function declarations(config) {
   return names;
 }
 
-async function sourceFilesBelow(directory) {
+export async function sourceFilesBelow(directory) {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const candidate = path.join(directory, entry.name);
@@ -107,35 +73,36 @@ async function sourceFilesBelow(directory) {
 
 function sourceReads(source, label) {
   const reads = new Set();
-  const sourceFile = ts.createSourceFile(label, source, ts.ScriptTarget.Latest, true);
+  const program = parseAst(label, source);
   const isEnv = (node) => {
-    while (
-      ts.isAsExpression(node) ||
-      ts.isParenthesizedExpression(node) ||
-      ts.isNonNullExpression(node)
-    )
-      node = node.expression;
+    const target = unwrapExpression(node);
     return (
-      (ts.isIdentifier(node) && node.text === "env") ||
-      (ts.isPropertyAccessExpression(node) && node.name.text === "env")
+      (target?.type === "Identifier" && target.name === "env") ||
+      (target?.type === "MemberExpression" &&
+        !target.computed &&
+        target.property?.type === "Identifier" &&
+        target.property.name === "env")
     );
   };
-  const visit = (node) => {
-    if (ts.isPropertyAccessExpression(node) && isEnv(node.expression)) reads.add(node.name.text);
-    if (ts.isPropertyAccessExpression(node) && /^[A-Z][A-Z0-9_]+$/u.test(node.name.text))
-      reads.add(node.name.text);
-    if (
-      ts.isElementAccessExpression(node) &&
-      isEnv(node.expression) &&
-      node.argumentExpression !== undefined &&
-      ts.isStringLiteral(node.argumentExpression)
-    ) {
-      reads.add(node.argumentExpression.text);
+  walkAst(program, (node) => {
+    if (node.type === "MemberExpression") {
+      if (!node.computed && node.property?.type === "Identifier") {
+        if (isEnv(node.object) || /^[A-Z][A-Z0-9_]+$/u.test(node.property.name)) {
+          reads.add(node.property.name);
+        }
+      } else if (node.computed && isEnv(node.object)) {
+        const key = stringLiteralValue(node.property);
+        if (key !== null) reads.add(key);
+      }
     }
-    if (ts.isStringLiteral(node) && /^[A-Z][A-Z0-9_]+$/u.test(node.text)) reads.add(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(sourceFile);
+    if (
+      node.type === "Literal" &&
+      typeof node.value === "string" &&
+      /^[A-Z][A-Z0-9_]+$/u.test(node.value)
+    ) {
+      reads.add(node.value);
+    }
+  });
   return reads;
 }
 

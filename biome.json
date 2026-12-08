@@ -35,20 +35,15 @@
       "preset": "recommended",
       "a11y": {
         "noNoninteractiveTabindex": "off",
-        "noStaticElementInteractions": "off",
         "useAriaPropsSupportedByRole": "off",
-        "useKeyWithClickEvents": "off",
         "useSemanticElements": "off"
       },
       "complexity": {
         "noImportantStyles": "off",
-        "noUselessFragments": "off",
-        "noUselessSwitchCase": "off",
         "useLiteralKeys": "off",
         "useOptionalChain": "off"
       },
       "correctness": {
-        "noEmptyCharacterClassInRegex": "off",
         "useExhaustiveDependencies": "off"
       },
       "style": {
@@ -57,10 +52,7 @@
       },
       "suspicious": {
         "noArrayIndexKey": "off",
-        "noAssignInExpressions": "off",
         "noImplicitAnyLet": "off",
-        "noProto": "off",
-        "noShadowRestrictedNames": "off",
         "noTemplateCurlyInString": "off"
       }
     }

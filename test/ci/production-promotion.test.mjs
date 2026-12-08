@@ -2,12 +2,12 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import ts from "typescript-compiler-api";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { prepareProductionConfigs } from "../../scripts/ci/prepare-production-config.mjs";
 import { verifyReleaseAuthority } from "../../scripts/ci/verify-production-authority.mjs";
 import { writeProductionSecretFiles } from "../../scripts/ci/write-production-secret-files.mjs";
+import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const temporaryPaths = [];
@@ -21,7 +21,7 @@ function temporaryDirectory() {
 
 function trackedConfig() {
   const fileName = path.join(repositoryRoot, "wrangler.jsonc");
-  return ts.parseConfigFileTextToJson(fileName, readFileSync(fileName, "utf8")).config;
+  return parseJsonc(readFileSync(fileName, "utf8"), fileName);
 }
 
 function productionFixture() {

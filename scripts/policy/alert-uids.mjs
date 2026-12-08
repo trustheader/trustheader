@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import ts from "typescript-compiler-api";
+import { parseAst, propertyKeyName, stringLiteralValue, walkAst } from "../shared/estree.mjs";
 
 // Grafana's ProvisionedAlertRule schema caps uid at maxLength 40 and applies
 // pattern ^[a-zA-Z0-9-_]+$. Keep both constraints here so source-only alert
@@ -10,65 +10,62 @@ export const MAX_ALERT_UID_LENGTH = 40;
 export const ALERT_UID_PATTERN_SOURCE = "^[a-zA-Z0-9-_]+$";
 const ALERT_UID_PATTERN = new RegExp(ALERT_UID_PATTERN_SOURCE, "u");
 
-function propertyName(node) {
-  return ts.isIdentifier(node) || ts.isStringLiteral(node) ? node.text : undefined;
-}
-
-function staticAlertUids(sourceFile) {
+function staticAlertUids(program) {
   const result = [];
-  function visit(node) {
+  walkAst(program, (node) => {
     if (
-      ts.isPropertyAssignment(node) &&
-      propertyName(node.name) === "uid" &&
-      ts.isStringLiteral(node.initializer)
+      node.type === "Property" &&
+      node.kind === "init" &&
+      propertyKeyName(node.key, node.computed) === "uid"
     ) {
-      result.push(node.initializer.text);
+      const uid = stringLiteralValue(node.value);
+      if (uid !== null) result.push(uid);
     }
-    ts.forEachChild(node, visit);
-  }
-  visit(sourceFile);
+  });
   return result;
 }
 
-function namedStringProperty(sourceFile, variableName, property) {
-  for (const statement of sourceFile.statements) {
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      if (!ts.isIdentifier(declaration.name) || declaration.name.text !== variableName) continue;
-      if (!declaration.initializer || !ts.isObjectLiteralExpression(declaration.initializer)) {
-        return undefined;
-      }
-      for (const member of declaration.initializer.properties) {
-        if (
-          ts.isPropertyAssignment(member) &&
-          propertyName(member.name) === property &&
-          ts.isStringLiteral(member.initializer)
-        ) {
-          return member.initializer.text;
-        }
+function topLevelDeclarators(program) {
+  const declarators = [];
+  for (const statement of program.body) {
+    const declaration =
+      statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+    if (declaration?.type !== "VariableDeclaration") continue;
+    declarators.push(...declaration.declarations);
+  }
+  return declarators;
+}
+
+function namedStringProperty(program, variableName, property) {
+  for (const declaration of topLevelDeclarators(program)) {
+    if (declaration.id?.type !== "Identifier" || declaration.id.name !== variableName) continue;
+    if (declaration.init?.type !== "ObjectExpression") {
+      return undefined;
+    }
+    for (const member of declaration.init.properties) {
+      if (member.type === "Property" && propertyKeyName(member.key, member.computed) === property) {
+        const value = stringLiteralValue(member.value);
+        if (value !== null) return value;
       }
     }
   }
   return undefined;
 }
 
-function fixedSubjectKeyLength(sourceFile) {
-  for (const statement of sourceFile.statements) {
-    if (!ts.isVariableStatement(statement)) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      if (
-        !ts.isIdentifier(declaration.name) ||
-        declaration.name.text !== "SUBJECT_KEY_PATTERN" ||
-        !declaration.initializer ||
-        !ts.isRegularExpressionLiteral(declaration.initializer)
-      ) {
-        continue;
-      }
-      const match = /^\/\^\[[^\]]+\]\{(\d+)\}\$\/[a-z]*$/u.exec(
-        declaration.initializer.getText(sourceFile),
-      );
-      return match === null ? undefined : Number(match[1]);
+function fixedSubjectKeyLength(program) {
+  for (const declaration of topLevelDeclarators(program)) {
+    if (
+      declaration.id?.type !== "Identifier" ||
+      declaration.id.name !== "SUBJECT_KEY_PATTERN" ||
+      declaration.init?.type !== "Literal" ||
+      declaration.init.regex === undefined
+    ) {
+      continue;
     }
+    const raw =
+      declaration.init.raw ?? `/${declaration.init.regex.pattern}/${declaration.init.regex.flags}`;
+    const match = /^\/\^\[[^\]]+\]\{(\d+)\}\$\/[a-z]*$/u.exec(raw);
+    return match === null ? undefined : Number(match[1]);
   }
   return undefined;
 }
@@ -80,20 +77,8 @@ export async function validateAlertUids(root) {
     readFile(alertsPath, "utf8"),
     readFile(telemetryPath, "utf8"),
   ]);
-  const alertsFile = ts.createSourceFile(
-    alertsPath,
-    alertsSource,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
-  const telemetryFile = ts.createSourceFile(
-    telemetryPath,
-    telemetrySource,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
+  const alertsFile = parseAst(alertsPath, alertsSource);
+  const telemetryFile = parseAst(telemetryPath, telemetrySource);
   const failures = [];
   const uids = staticAlertUids(alertsFile);
 

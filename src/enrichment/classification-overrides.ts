@@ -106,7 +106,10 @@ export function createSourceClassificationOverrideRepository(
   };
 }
 
-/** Production adapter over a Cloudflare D1 binding. */
+/**
+ * Production adapter over a Cloudflare D1 binding.
+ * @public
+ */
 export function createD1SourceClassificationOverrideRepository(
   database: D1Database,
 ): SourceClassificationOverrideRepository {

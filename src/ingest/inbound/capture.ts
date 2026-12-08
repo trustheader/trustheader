@@ -204,7 +204,10 @@ export async function expireInboundCaptureRecords(
   return deleteExpired(database, now);
 }
 
-/** Root-only operational hook for immediate teardown. */
+/**
+ * Root-only operational hook for immediate teardown.
+ * @public
+ */
 export async function teardownInboundCaptureRecords(
   database: InboundCaptureDatabase,
   tenantId: string,

@@ -13,8 +13,9 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import ts from "typescript-compiler-api";
 import { afterEach, describe, expect, it } from "vitest";
+
+import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const resolverScript = path.join(repositoryRoot, "scripts/ci/resolve-config.mjs");
@@ -306,8 +307,7 @@ describe("deployment configuration resolution", () => {
     expect(resolved.env.processor.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-processor");
     for (const workerName of ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"]) {
       expect(resolved.env[workerName].secrets.required).toEqual(
-        ts.parseConfigFileTextToJson(input, readFileSync(input, "utf8")).config.env[workerName]
-          .secrets.required,
+        parseJsonc(readFileSync(input, "utf8"), input).env[workerName].secrets.required,
       );
     }
     expect(resolved.env.app.routes[0].pattern).toBe(productionValues.hostnames.routes.app[0]);
@@ -369,7 +369,7 @@ describe("deployment configuration resolution", () => {
       preflightOutput,
     ]);
     const resolvedPreflight = JSON.parse(readFileSync(preflightOutput, "utf8"));
-    const tracked = ts.parseConfigFileTextToJson(input, readFileSync(input, "utf8")).config;
+    const tracked = parseJsonc(readFileSync(input, "utf8"), input);
 
     expect(preflight).toMatchObject({ error: "", output: "", status: 0 });
     expect(resolvedPreflight.env.public.routes).toEqual(tracked.env.public.routes);

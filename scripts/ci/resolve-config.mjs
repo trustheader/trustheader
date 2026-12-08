@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
-import ts from "typescript-compiler-api";
+import { parseJsonc as parseJsoncText } from "../shared/jsonc.mjs";
 
 import { applyProtectedRoutes } from "./protected-routes.mjs";
 
@@ -85,15 +85,16 @@ function parseJson(text, label) {
 }
 
 function parseJsonc(fileName, text) {
-  const result = ts.parseConfigFileTextToJson(fileName, text);
-  if (result.error !== undefined) {
-    fail(
-      `unable to parse tracked configuration: ${ts.flattenDiagnosticMessageText(result.error.messageText, " ")}`,
-    );
+  let parsed;
+  try {
+    parsed = parseJsoncText(text, fileName);
+  } catch (error) {
+    fail(`unable to parse tracked configuration: ${error.message}`);
   }
-  if (result.config === undefined || typeof result.config !== "object")
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     fail("tracked configuration must be a JSONC object");
-  return result.config;
+  }
+  return parsed;
 }
 
 function isOutside(parent, candidate) {

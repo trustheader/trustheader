@@ -49,10 +49,11 @@ gen:
 gen-check:
     npm run types:check
 
-# reference-data and dataset policy compliance (licence, redistribution rules)
+# reference-data, dead-code, and dataset policy compliance (licence, redistribution rules)
 [group('check')]
 [no-exit-message]
 policy-check:
+    npx knip --no-progress
     node scripts/policy/check.mjs
 
 # regenerate the reviewed identifier baseline after source is committed

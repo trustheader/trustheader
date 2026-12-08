@@ -6,7 +6,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import ts from "typescript-compiler-api";
+import { parseAst, unwrapExpression, walkAst } from "../shared/estree.mjs";
 
 const ACQUISITION_MODES = new Set([
   "not-acquired",
@@ -70,26 +70,29 @@ function metadataDigest(entry) {
 }
 
 function literalLeafCount(node) {
-  if (ts.isParenthesizedExpression(node)) return literalLeafCount(node.expression);
-  if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
-    return literalLeafCount(node.expression);
-  }
+  const candidate = unwrapExpression(node);
+  if (candidate === null || candidate === undefined) return 0;
   if (
-    ts.isStringLiteralLike(node) ||
-    ts.isNumericLiteral(node) ||
-    node.kind === ts.SyntaxKind.TrueKeyword ||
-    node.kind === ts.SyntaxKind.FalseKeyword ||
-    node.kind === ts.SyntaxKind.NullKeyword
+    candidate.type === "Literal" &&
+    candidate.regex === undefined &&
+    (typeof candidate.value === "string" ||
+      typeof candidate.value === "number" ||
+      typeof candidate.value === "boolean" ||
+      candidate.value === null)
   ) {
     return 1;
   }
-  if (ts.isArrayLiteralExpression(node)) {
-    return node.elements.reduce((count, element) => count + literalLeafCount(element), 0);
+  if (candidate.type === "TemplateLiteral" && candidate.expressions.length === 0) {
+    return 1;
   }
-  if (ts.isObjectLiteralExpression(node)) {
-    return node.properties.reduce((count, property) => {
-      if (ts.isPropertyAssignment(property)) return count + literalLeafCount(property.initializer);
-      if (ts.isShorthandPropertyAssignment(property)) return count;
+  if (candidate.type === "ArrayExpression") {
+    return candidate.elements.reduce((count, element) => count + literalLeafCount(element), 0);
+  }
+  if (candidate.type === "ObjectExpression") {
+    return candidate.properties.reduce((count, property) => {
+      if (property.type === "Property" && !property.shorthand) {
+        return count + literalLeafCount(property.value);
+      }
       return count;
     }, 0);
   }
@@ -97,24 +100,26 @@ function literalLeafCount(node) {
 }
 
 function containsEmbeddedDatasetCandidate(sourceText, fileName) {
-  const source = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, false);
+  const program = parseAst(fileName, sourceText);
   let found = false;
-  function visit(node) {
-    if (found) return;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const leafCount = literalLeafCount(node.initializer);
+  walkAst(program, (node) => {
+    if (found) return false;
+    if (
+      node.type === "VariableDeclarator" &&
+      node.id?.type === "Identifier" &&
+      node.init !== null
+    ) {
+      const leafCount = literalLeafCount(node.init);
       if (
-        DATASET_IDENTIFIER.test(node.name.text) &&
+        DATASET_IDENTIFIER.test(node.id.name) &&
         (leafCount >= EMBEDDED_DATASET_LITERAL_FLOOR ||
-          (leafCount > 0 && EXPLICIT_DATASET_IDENTIFIER.test(node.name.text)))
+          (leafCount > 0 && EXPLICIT_DATASET_IDENTIFIER.test(node.id.name)))
       ) {
         found = true;
-        return;
+        return false;
       }
     }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
+  });
   return found;
 }
 

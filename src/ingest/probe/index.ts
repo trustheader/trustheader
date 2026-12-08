@@ -108,8 +108,7 @@ export async function readProbeAuthenticationHeaders(
       bytes += item.value.byteLength;
       if (bytes > MAX_PROBE_HEADER_BYTES) throw new Error("probe-header-bytes-exceeded");
       source += decoder.decode(item.value, { stream: true });
-      let newline: number;
-      while ((newline = source.indexOf("\n")) >= 0) {
+      for (let newline = source.indexOf("\n"); newline >= 0; newline = source.indexOf("\n")) {
         const line = source.slice(0, newline).replace(/\r$/u, "");
         source = source.slice(newline + 1);
         lines += 1;

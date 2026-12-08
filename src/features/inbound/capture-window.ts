@@ -183,6 +183,7 @@ export function createD1InboundCaptureWindowStore(database: D1Database): Inbound
   });
 }
 
+/** @public */
 export function createD1InboundCaptureWindowDatabase(
   database: D1Database,
 ): InboundCaptureWindowDatabase {

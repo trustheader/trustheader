@@ -80,10 +80,16 @@ export interface SampledMessageCount extends SampledCount {
   messageCount: number;
 }
 
-/** SQL expression for an exact sampled-event count. */
+/**
+ * SQL expression for an exact sampled-event count.
+ * @public
+ */
 export const weightedCountSql = "SUM(_sample_interval)";
 
-/** SQL expression for the first double field, which is message_count by contract. */
+/**
+ * SQL expression for the first double field, which is message_count by contract.
+ * @public
+ */
 export const weightedMessageSumSql = "SUM(_sample_interval * double1)";
 
 export function weightedCount(rows: readonly SampledCount[]): number {
