@@ -1,9 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { installAccessHeaders } from "./app-ready.mjs";
+import { test } from "./release-smoke-fixture.mjs";
 
-test("running application visibly offers its AGPL source", async ({ page }) => {
-  await installAccessHeaders(page);
+test("running application visibly offers its AGPL source", async ({ smokePage: page }) => {
   const response = await page.goto("/source", {
     waitUntil: "domcontentloaded",
   });

@@ -49,6 +49,30 @@ describe("retired staging workflows and production release workflow", () => {
     expect(releaseWorkflow).not.toContain("--staging-");
   });
 
+  it("requires the read-only browser smoke after reachability and freshness and before production success", () => {
+    const production = releaseWorkflow.split("\n  production-deploy:\n")[1] ?? "";
+    const reachability = production.indexOf(
+      "run: |\n          node scripts/ci/authenticated-smoke.mjs",
+    );
+    const freshness = production.indexOf("run: node scripts/ci/await-deployed-assets.mjs");
+    const smoke = production.indexOf("- name: Prove read-only production browser smoke");
+    const finalStatus = production.indexOf(
+      "- name: Publish final-production-deployment-status only after every gate passes",
+    );
+
+    expect(smoke, "required read-only production browser smoke step is absent").toBeGreaterThan(-1);
+    expect(reachability).toBeGreaterThan(-1);
+    expect(freshness).toBeGreaterThan(reachability);
+    expect(smoke).toBeGreaterThan(freshness);
+    expect(finalStatus).toBeGreaterThan(smoke);
+
+    const requiredStep = production.slice(smoke, finalStatus);
+    expect(requiredStep).toContain("run: node scripts/ci/run-release-browser-smoke.mjs");
+    expect(requiredStep).not.toMatch(/^\s*(?:if|continue-on-error):/mu);
+    const statusStep = production.slice(finalStatus).split("\n      - ")[0];
+    expect(statusStep).not.toMatch(/^\s*(?:if|continue-on-error):/mu);
+  });
+
   it("rehearses pending migrations against the production snapshot before remote migrations and deploys all nine Workers", () => {
     const boundary = releaseWorkflow.indexOf(
       "- name: Record and prove a restorable pre-migration database boundary",

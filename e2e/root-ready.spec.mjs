@@ -1,18 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 
-import { navigateToAppReadyState } from "./app-ready.mjs";
+import { navigateToAppReadyState, renderAppReadyState } from "./app-ready.mjs";
 import { readHarnessEnvironment } from "./harness-environment.mjs";
+import { test } from "./release-smoke-fixture.mjs";
 
 test("authenticated application root reaches its browser-observed ready state", async ({
-  page,
+  smokePage,
 }) => {
-  const response = await navigateToAppReadyState(page);
+  const response = await renderAppReadyState(smokePage);
 
   expect(response).not.toBeNull();
   expect(response?.ok()).toBe(true);
 });
 
-test("every mounted authenticated route reaches its named live-data screen", async ({ page }) => {
+test("every mounted authenticated route reaches its named live-data screen", async ({
+  page,
+  releaseReadOnly,
+}) => {
+  if (releaseReadOnly) throw new Error("The live route sweep is not a release smoke test.");
   test.setTimeout(120_000);
   const policyDomain = await firstMonitoredDomain(page);
   const surfaces = [

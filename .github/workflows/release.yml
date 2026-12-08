@@ -549,6 +549,12 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node scripts/ci/await-deployed-assets.mjs
+      - name: Prove read-only production browser smoke
+        timeout-minutes: 2
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/ci/run-release-browser-smoke.mjs
       - name: Publish final-production-deployment-status only after every gate passes
         env:
           GH_TOKEN: ${{ github.token }}

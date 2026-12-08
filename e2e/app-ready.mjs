@@ -24,6 +24,11 @@ export async function installAccessHeaders(page) {
 /** @param {import('@playwright/test').Page} page */
 export async function navigateToAppReadyState(page, path = "/") {
   await installAccessHeaders(page);
+  return renderAppReadyState(page, path);
+}
+
+/** @param {import('@playwright/test').Page} page */
+export async function renderAppReadyState(page, path = "/") {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
 
   await expect(page.locator("#root")).toBeVisible();
