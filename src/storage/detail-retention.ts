@@ -97,7 +97,7 @@ export async function expireReportDetails(input: {
     params: [cutoff, cutoff, MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1],
   });
   const targets = rows.slice(0, MAX_DETAIL_RETENTION_TARGETS_PER_RUN).map(detailRetentionTarget);
-  const commands = targets.flatMap(deletionCommands);
+  const commands = deletionCommands(targets);
   if (commands.length > 0) await input.database.batch(commands);
 
   return {
@@ -173,37 +173,46 @@ export async function drainReportDetails(input: {
   return { dmarcRowsDeleted, tlsrptPoliciesDeleted, batches, hasMore };
 }
 
-function deletionCommands(target: DetailRetentionTargetRow): readonly SqlCommand[] {
-  if (target.kind === "tlsrpt") {
-    return [
-      {
-        sql: "DELETE FROM tlsrpt_failure WHERE tenant_id = ? AND tlsrpt_policy_id = ?",
-        params: [target.tenant_id, target.detail_id],
-      },
-      {
-        sql: "DELETE FROM tlsrpt_policy WHERE tenant_id = ? AND id = ?",
-        params: [target.tenant_id, target.detail_id],
-      },
-    ];
+const detailDeleteOrder = {
+  dmarc: [
+    ["dmarc_auth_dkim", "dmarc_row_id"],
+    ["dmarc_auth_spf", "dmarc_row_id"],
+    ["dmarc_override", "dmarc_row_id"],
+    ["dmarc_row", "id"],
+  ],
+  tlsrpt: [
+    ["tlsrpt_failure", "tlsrpt_policy_id"],
+    ["tlsrpt_policy", "id"],
+  ],
+} as const;
+
+function deletionCommands(targets: readonly DetailRetentionTargetRow[]): readonly SqlCommand[] {
+  const groups = {
+    dmarc: new Map<string, number[]>(),
+    tlsrpt: new Map<string, number[]>(),
+  };
+  for (const target of targets) {
+    const tenants = groups[target.kind];
+    const ids = tenants.get(target.tenant_id);
+    if (ids === undefined) tenants.set(target.tenant_id, [target.detail_id]);
+    else ids.push(target.detail_id);
   }
-  return [
-    {
-      sql: "DELETE FROM dmarc_auth_dkim WHERE tenant_id = ? AND dmarc_row_id = ?",
-      params: [target.tenant_id, target.detail_id],
-    },
-    {
-      sql: "DELETE FROM dmarc_auth_spf WHERE tenant_id = ? AND dmarc_row_id = ?",
-      params: [target.tenant_id, target.detail_id],
-    },
-    {
-      sql: "DELETE FROM dmarc_override WHERE tenant_id = ? AND dmarc_row_id = ?",
-      params: [target.tenant_id, target.detail_id],
-    },
-    {
-      sql: "DELETE FROM dmarc_row WHERE tenant_id = ? AND id = ?",
-      params: [target.tenant_id, target.detail_id],
-    },
-  ];
+
+  // Keep tenant-exact predicates, dependent-first order and the existing atomic
+  // D1 page. A statement binds one tenant and at most 32 selected identities.
+  const commands: SqlCommand[] = [];
+  for (const kind of ["dmarc", "tlsrpt"] as const) {
+    for (const [tenantId, ids] of groups[kind]) {
+      const placeholders = ids.map(() => "?").join(", ");
+      for (const [table, column] of detailDeleteOrder[kind]) {
+        commands.push({
+          sql: `DELETE FROM ${table} WHERE tenant_id = ? AND ${column} IN (${placeholders})`,
+          params: [tenantId, ...ids],
+        });
+      }
+    }
+  }
+  return commands;
 }
 
 function detailRetentionTarget(row: DetailRetentionTargetRow): DetailRetentionTargetRow {

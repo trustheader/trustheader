@@ -165,13 +165,12 @@ describe("pre-resolution archive lifecycle", () => {
     );
     const commands: PreResolutionSqlCommand[] = [];
     const database = stubDatabase({
+      onClaim(command) {
+        commands.push(command);
+      },
       all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
         commands.push(command);
         return Promise.resolve(targets as T[]);
-      },
-      run(command) {
-        commands.push(command);
-        return Promise.resolve({ changes: 1 });
       },
       batch(batch) {
         commands.push(...batch);
@@ -208,9 +207,11 @@ describe("pre-resolution archive lifecycle", () => {
       Date.parse("2026-08-01T00:00:00.000Z"),
       33,
     ]);
-    expect(
-      commands.filter((command) => command.sql.includes("'retention'")).length,
-    ).toBeGreaterThan(32);
+    const claims = commands.filter((command) => isRetentionClaim(command));
+    expect(claims).toHaveLength(1);
+    expect(claims[0]?.params.slice(3, -3)).toEqual(
+      targets.slice(0, 32).map(({ r2_key }) => r2_key),
+    );
   });
 
   it("drains more than the reference daily expiry volume with bulk R2 and D1 work", async () => {
@@ -415,8 +416,17 @@ describe("pre-resolution archive lifecycle", () => {
   });
 });
 
+function isRetentionClaim(command: PreResolutionSqlCommand): boolean {
+  return (
+    command.sql.startsWith("INSERT INTO pre_resolution_processing_lease") &&
+    command.sql.includes("RETURNING r2_key")
+  );
+}
+
 function stubDatabase(
-  overrides: Partial<PreResolutionArchiveDatabase>,
+  overrides: Partial<PreResolutionArchiveDatabase> & {
+    onClaim?(command: PreResolutionSqlCommand): void;
+  },
 ): PreResolutionArchiveDatabase {
   return {
     run:
@@ -425,7 +435,13 @@ function stubDatabase(
         Promise.resolve({
           changes: command.sql.includes("INSERT INTO pre_resolution_processing_lease") ? 1 : 0,
         })),
-    all: overrides.all ?? (() => Promise.resolve([])),
+    all<T>(command: PreResolutionSqlCommand): Promise<readonly T[]> {
+      if (isRetentionClaim(command)) {
+        overrides.onClaim?.(command);
+        return Promise.resolve(command.params.slice(3, -3).map((r2_key) => ({ r2_key })) as T[]);
+      }
+      return overrides.all?.<T>(command) ?? Promise.resolve([]);
+    },
     batch: overrides.batch ?? (() => Promise.resolve()),
   };
 }

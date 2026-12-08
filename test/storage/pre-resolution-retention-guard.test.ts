@@ -76,15 +76,13 @@ it("rechecks committed report ownership after claiming and before deleting from 
       if (command.sql.includes("WITH claimed_retention")) {
         return (committed ? [] : [{ r2_key: retainedKey }]) as T[];
       }
+      if (command.sql.includes("RETURNING r2_key")) {
+        committed = true;
+        return [{ r2_key: retainedKey }] as T[];
+      }
       throw new Error(`unexpected all command: ${command.sql}`);
     },
-    async run(command) {
-      if (command.sql.includes("'retention'")) {
-        committed = true;
-        return { changes: 1 };
-      }
-      throw new Error(`unexpected run command: ${command.sql}`);
-    },
+    run: () => Promise.reject(new Error("unexpected run command")),
     async batch(commands) {
       expect(commands).toHaveLength(1);
       expect(commands[0]?.sql).toContain("DELETE FROM pre_resolution_processing_lease");
@@ -170,6 +168,11 @@ function raceDatabase(initialLease: TestLease | null = null) {
         const token = String(command.params[0]);
         const expiresAt = Number(command.params[2]);
         const now = Number(command.params.at(-1));
+        if (command.sql.includes("RETURNING r2_key")) {
+          if (lease !== null && lease.expiresAt > now) return [];
+          lease = { token, kind: "retention", expiresAt };
+          return [{ r2_key: retainedKey }] as T[];
+        }
         if (lease !== null && (lease.expiresAt > now || lease.kind === "retention")) return [];
         lease = { token, kind: "processing", expiresAt };
         return [{ claim_token: token, expires_at: expiresAt }] as T[];
@@ -179,15 +182,7 @@ function raceDatabase(initialLease: TestLease | null = null) {
       }
       throw new Error(`unexpected all command: ${command.sql}`);
     },
-    run(command) {
-      if (!command.sql.includes("'retention'")) return Promise.resolve({ changes: 0 });
-      const token = String(command.params[0]);
-      const expiresAt = Number(command.params[2]);
-      const now = Number(command.params.at(-1));
-      if (lease !== null && lease.expiresAt > now) return Promise.resolve({ changes: 0 });
-      lease = { token, kind: "retention", expiresAt };
-      return Promise.resolve({ changes: 1 });
-    },
+    run: () => Promise.reject(new Error("unexpected run command")),
     async batch(commands) {
       for (const command of commands) {
         if (

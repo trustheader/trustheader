@@ -393,40 +393,13 @@ export async function maintainPreResolutionArchives(input: {
   });
 
   const selected = rows.slice(0, MAX_PRE_RESOLUTION_PURGE_TARGETS_PER_RUN).map(retentionTarget);
-  const claimed: ClaimedRetentionTarget[] = [];
-  for (const target of selected) {
-    const claimToken = `retention:${crypto.randomUUID()}`;
-    const result = await input.database.run({
-      sql: `INSERT INTO pre_resolution_processing_lease
-        (r2_key, claim_token, claim_kind, claimed_at, expires_at)
-        SELECT lifecycle.r2_key, ?, 'retention', ?, ?
-        FROM pre_resolution_ingest_archive AS lifecycle
-        WHERE lifecycle.r2_key = ?
-          AND (
-            lifecycle.received_at <= ?
-            OR (lifecycle.raw_deleted_at IS NULL AND lifecycle.received_at <= ?)
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM report WHERE report.r2_key = lifecycle.r2_key
-          )
-        ON CONFLICT (r2_key) DO UPDATE SET
-          claim_token = excluded.claim_token,
-          claim_kind = excluded.claim_kind,
-          claimed_at = excluded.claimed_at,
-          expires_at = excluded.expires_at
-        WHERE pre_resolution_processing_lease.expires_at <= ?`,
-      params: [
-        claimToken,
-        now,
-        now + PRE_RESOLUTION_RETENTION_LEASE_MS,
-        target.r2_key,
-        lifecycleCutoff,
-        rawCutoff,
-        now,
-      ],
-    });
-    if (result.changes === 1) claimed.push({ ...target, claimToken });
-  }
+  const claimed = await claimRetentionTargets(
+    input.database,
+    selected,
+    now,
+    rawCutoff,
+    lifecycleCutoff,
+  );
   const retained = await revalidateRetentionClaims(input.database, claimed);
   const rejected = claimed.filter((target) => !retained.includes(target));
   await releasePreResolutionRetentionClaims(input.database, rejected);
@@ -539,6 +512,54 @@ export async function measurePreResolutionRetentionBacklog(input: {
     throw new Error("pre-resolution retention backlog measurement is invalid");
   }
   return { eligible: row.eligible_count, oldestEligibleAt: row.oldest_received_at };
+}
+
+async function claimRetentionTargets(
+  database: PreResolutionArchiveDatabase,
+  targets: readonly RetentionTargetRow[],
+  now: number,
+  rawCutoff: string,
+  lifecycleCutoff: string,
+): Promise<readonly ClaimedRetentionTarget[]> {
+  if (targets.length === 0) return [];
+  // Every lease is still fenced by its exact key and token. Use one token for
+  // this page so acquiring up to 32 leases needs one D1 binding call, not 32.
+  const claimToken = `retention:${crypto.randomUUID()}`;
+  const keys = targets.map((target) => target.r2_key);
+  const rows = await database.all<{ readonly r2_key: string }>({
+    sql: `INSERT INTO pre_resolution_processing_lease
+      (r2_key, claim_token, claim_kind, claimed_at, expires_at)
+      SELECT lifecycle.r2_key, ?, 'retention', ?, ?
+      FROM pre_resolution_ingest_archive AS lifecycle
+      WHERE lifecycle.r2_key IN (${keys.map(() => "?").join(", ")})
+        AND (
+          lifecycle.received_at <= ?
+          OR (lifecycle.raw_deleted_at IS NULL AND lifecycle.received_at <= ?)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM report WHERE report.r2_key = lifecycle.r2_key
+        )
+      ON CONFLICT (r2_key) DO UPDATE SET
+        claim_token = excluded.claim_token,
+        claim_kind = excluded.claim_kind,
+        claimed_at = excluded.claimed_at,
+        expires_at = excluded.expires_at
+      WHERE pre_resolution_processing_lease.expires_at <= ?
+      RETURNING r2_key`,
+    params: [
+      claimToken,
+      now,
+      now + PRE_RESOLUTION_RETENTION_LEASE_MS,
+      ...keys,
+      lifecycleCutoff,
+      rawCutoff,
+      now,
+    ],
+  });
+  const claimed = new Set(rows.map((row) => row.r2_key));
+  return targets
+    .filter((target) => claimed.has(target.r2_key))
+    .map((target) => ({ ...target, claimToken }));
 }
 
 async function revalidateRetentionClaims(

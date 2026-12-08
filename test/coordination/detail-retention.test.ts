@@ -148,7 +148,7 @@ describe("report-detail retention", () => {
     expect(await count(tenantId, "tlsrpt_failure")).toBe(1);
   });
 
-  it("caps one page at 32 top-level rows and 128 dependent-first deletes", async () => {
+  it("caps one page at 32 top-level rows with tenant-exact dependent-first deletes", async () => {
     const targets = Array.from(
       { length: MAX_DETAIL_RETENTION_TARGETS_PER_RUN + 1 },
       (_, index) => ({
@@ -173,8 +173,15 @@ describe("report-detail retention", () => {
     ).resolves.toEqual({ dmarcRowsDeleted: 32, tlsrptPoliciesDeleted: 0, hasMore: true });
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls[0]?.[0]).toHaveLength(128);
-    expect(batch.mock.calls[0]?.[0].some((command) => command.params.includes(33))).toBe(false);
+    const commands = batch.mock.calls[0]?.[0] ?? [];
+    expect(commands).toHaveLength(4);
+    const tables = ["dmarc_auth_dkim", "dmarc_auth_spf", "dmarc_override", "dmarc_row"];
+    const page = targets.slice(0, 32).map((target) => target.detail_id);
+    for (const [index, command] of commands.entries()) {
+      expect(command.sql).toContain(`DELETE FROM ${tables[index]} WHERE tenant_id = ?`);
+      expect(command.params).toEqual(["tenant-bounded-retention", ...page]);
+    }
+    expect(commands.some((command) => command.params.includes(33))).toBe(false);
   });
 
   it("drains applied D1 detail rows for multiple tenants without crossing their ownership", async () => {
@@ -228,7 +235,7 @@ describe("report-detail retention", () => {
         );
       },
       batch: (commands) => {
-        remaining -= commands.length / 4;
+        remaining -= deletedDmarcIds(commands).length;
         return Promise.resolve();
       },
     };
@@ -264,7 +271,7 @@ describe("report-detail retention", () => {
         );
       },
       batch: (commands) => {
-        remaining -= commands.length / 4;
+        remaining -= deletedDmarcIds(commands).length;
         return Promise.resolve();
       },
     };
@@ -303,7 +310,7 @@ describe("report-detail retention", () => {
       batch: (commands) => {
         attempts += 1;
         if (attempts === 1) return Promise.reject(new Error("temporary D1 failure"));
-        remaining -= commands.length / 4;
+        remaining -= deletedDmarcIds(commands).length;
         return Promise.resolve();
       },
     };
@@ -344,11 +351,7 @@ describe("report-detail retention", () => {
         ),
       batch: (commands) => {
         batches += 1;
-        for (const command of commands.filter((entry) =>
-          entry.sql.startsWith("DELETE FROM dmarc_row"),
-        )) {
-          remaining.delete(Number(command.params[1]));
-        }
+        for (const id of deletedDmarcIds(commands)) remaining.delete(id);
         if (batches === 1) remaining.add(concurrentId);
         return Promise.resolve();
       },
@@ -369,6 +372,12 @@ describe("report-detail retention", () => {
     expect(remaining).toEqual(new Set());
   });
 });
+
+function deletedDmarcIds(commands: readonly SqlCommand[]): number[] {
+  return commands
+    .filter(({ sql }) => sql.startsWith("DELETE FROM dmarc_row WHERE "))
+    .flatMap(({ params }) => params.slice(1).map(Number));
+}
 
 async function insertReport(
   tenantId: string,
