@@ -190,12 +190,12 @@ ${additionalImports.join("\n")}
     path.join(root, "wrangler.jsonc"),
     JSON.stringify({
       env: {
-        ingest: worker,
-        processor: worker,
-        report_auth_dns: worker,
-        app,
-        mcp: worker,
-        public: worker,
+        ingest: { ...worker, workers_dev: false },
+        processor: { ...worker, workers_dev: false },
+        report_auth_dns: { ...worker, workers_dev: false },
+        app: { ...app, workers_dev: false },
+        mcp: { ...worker, workers_dev: true },
+        public: { ...worker, workers_dev: false },
       },
     }),
   );
@@ -220,6 +220,41 @@ afterEach(() => {
 describe("Workers policy check", () => {
   it("accepts the required signal shape and tenant-scoped migration", () => {
     expect(runPolicy(createFixture())).not.toContain("API route accounting:");
+  });
+
+  it("allows exactly the MCP Worker on workers.dev", () => {
+    expect(runPolicy(createFixture())).not.toContain("workers.dev exposure:");
+  });
+
+  it.each([
+    ["public", true, false],
+    ["new_worker", true, false],
+    ["new_worker", undefined, false],
+    ["mcp", false, true],
+  ])("rejects %s with workers_dev=%s", (workerName, value, required) => {
+    const root = createFixture();
+    const configPath = path.join(root, "wrangler.jsonc");
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    config.env[workerName] = {
+      ...(config.env[workerName] ?? config.env.public),
+      workers_dev: value,
+    };
+    writeFileSync(configPath, JSON.stringify(config));
+
+    expect(runPolicy(root)).toContain(
+      `workers.dev exposure: ${workerName} must set workers_dev to ${required}.`,
+    );
+  });
+
+  it("rejects top-level workers_dev exposure", () => {
+    const root = createFixture();
+    const configPath = path.join(root, "wrangler.jsonc");
+    const config = JSON.parse(readFileSync(configPath, "utf8"));
+    writeFileSync(configPath, JSON.stringify({ ...config, workers_dev: true }));
+
+    expect(runPolicy(root)).toContain(
+      "workers.dev exposure: top-level Worker must set workers_dev to false.",
+    );
   });
 
   it("rejects a newly canonical route without a client caller", async () => {

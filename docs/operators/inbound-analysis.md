@@ -1,22 +1,33 @@
 # Inbound mail analysis
 
-Inbound analysis is an opt-in ingest path for authentication results and sender-domain posture observed
-in mail received by your organisation. The current release extracts and persists a bounded,
-metadata-only correspondent record; it does not yet expose an admin-facing inbound inventory or score.
-Any future read or scoring surface must preserve the trust and not-assessable boundaries below.
+Inbound analysis is an opt-in way to see authentication results and sender-domain posture from
+copies of mail your organisation receives. The authenticated app exposes these views:
+
+- **Inventory and evidence:** open [Inbound analysis](../../src/client/inbound.jsx) (`/inbound`)
+  for the correspondent inventory. Select a sender domain to open its
+  [header-derived evidence](../../src/client/inbound-correspondent.jsx).
+- **Posture:** read the DNS posture summaries through the authenticated
+  [inbound posture endpoint](../../src/api/modules/inbound-posture.ts) (`GET /api/v1/inbound/posture`).
+  These summaries are separate from the inbound verdict-quality score.
+- **Signals:** open the [inbound signals view](../../src/client/inbound-signals.jsx)
+  (`/inbound/signals`) for observed signals with receiving-channel and evidence-quality labels.
+- **Verdict-quality score:** see **Verdict quality** in the inventory or a correspondent's detail.
+  It shows channel states, exclusions, the eligible-observation rate and the tenant score when
+  available. See [how the score is calculated](#when-inbound-verdicts-are-not-assessable).
 
 It is not a mail filter. It does not inspect message content, inject banners, move or delete mail,
 write to mailboxes, or take a pre-delivery or post-delivery action. It does not prove who controls an
 observed sender domain. A correspondent is a domain seen in inbound flow, not an authenticated
 identity or an ownership claim.
 
-The capability defaults off. Keep `INBOUND_ANALYSIS_ENABLED` false until the installed release:
-
-- exposes a tenant-specific address shaped like
-  `inbound-<token>@<reporting-domain>`;
-- publishes and enforces its per-tenant message, rate and correspondent-cardinality budgets; and
-- exposes a read or scoring surface that can classify a controlled test copy as assessable or explicitly
-  not assessable, without treating missing evidence as a pass.
+Ingest requires `INBOUND_ANALYSIS_ENABLED` and an enabled channel. Before enabling a channel in
+**Inbound setup** (`/inbound/setup`), review the [privacy boundary](#privacy-boundary), the
+[published admission limits](../operations/limits.md#inbound-copy-admission) and the
+[channel setup guide](../data-sources/inbound-channel-setup.md). Use the tokened address shown in
+setup for a small provider test scope. Configure the receiving route for that channel, then use
+setup to confirm receipt of a controlled copy. Check its evidence in the inventory, its signals
+when present and the channel's verdict-quality state before widening the provider rule. Receipt
+alone does not make a copy assessable.
 
 The address token is a routing capability, not sender authentication. Do not publish it. An unknown,
 inactive or ambiguous token is never attributed to a tenant by inference.
@@ -46,22 +57,24 @@ That provenance means:
 `provider-api` is reserved for a future authenticated provider API whose transport establishes the
 provenance of the evidence. It is not assigned to SMTP copies.
 
-### When an inbound result must remain not assessable
+### When inbound verdicts are not assessable
 
-The current release produces no inbound score. If a future read or scoring surface displays a verdict,
-it must report **not assessable**, rather than pass or fail, whenever it cannot establish that the
-displayed verdict describes the original receiving hop. This includes:
+The [quality check](../../src/features/inbound/verdict-quality.ts) marks a copy **not assessable**
+when it has only wrapper evidence, has forwarding or ARC evidence, lacks expected authentication
+headers, indicates an unapproved gateway, or has no evaluable authentication result. The check is
+**unavailable** without a usable, current MX observation. Channel quality is also unavailable
+without a current trusted receiving route and a channel assessment for that route. Neither state
+is a pass or a fail. Channel status includes a reason and guidance when available.
 
-- the expected authentication-result headers are absent;
-- a gateway or forwarding hop caused a downstream re-evaluation and the original receiver's result
-  cannot be identified;
-- the tenant's MX and gateway configuration do not match the receiving path represented by the
-  result;
-- the copy shape or provider dialect cannot be parsed within the supported header bounds; or
-- capture is incomplete, ambiguous, or has only an ARC assertion with no usable receiving verdict.
-
-A missing or unassessable result must be excluded from any scoring denominator. It must never be treated
-as a pass.
+The [score](../../src/features/inbound/read-model-quality.ts) uses only recorded DMARC pass or fail
+observations that were assessable at receipt and are still on an enabled, assessable channel's
+current route. Forwarding and mailing-list evidence, missing or invalid scoring metadata, and
+unattributed observations do not count. The eligible-observation rate is eligible passes divided
+by eligible passes plus eligible failures. With no eligible observations the rate is unavailable,
+not zero. If only some enabled channels are assessable, coverage is partial: the eligible rate can
+still appear, but the tenant score is unavailable. The tenant score is shown only when all enabled
+channels are assessable and the eligible rate exists. It describes the eligible copies, not all
+received mail, and does not change the provenance of their verdicts.
 
 ## Privacy boundary
 
@@ -222,14 +235,14 @@ more reliable.
 
 | Boundary | Published behaviour | Operator consequence |
 | --- | --- | --- |
-| Enablement | Off by default; tenant opt-in through `INBOUND_ANALYSIS_ENABLED` | No inbound copy is admitted until explicitly enabled. |
+| Enablement | The deployment flag and channel opt-in must both be enabled | No inbound copy is admitted without both. |
 | SMTP message size | 25 MiB maximum at Cloudflare Email Routing | Larger messages are rejected before the Worker can analyse them. This upstream ceiling is not an application quota. |
 | Raw inbound body retention | 0 bytes, no retention period | Bodies are discarded before any Queue, archive, database, analytics, log or failure-path write. |
 | Stored identity detail | Sender domains and bounded header-derived dimensions only | Subjects, message bodies and address local parts are not retained. |
 | Tenant attribution | Exact active token match | Unknown, inactive and ambiguous tokens are not guessed or assigned. |
 | Verdict provenance | Anonymous SMTP is always `unverified-channel` | Syntax validity does not become independent verification. |
 | Scoring denominator | Assessable evidence only | Missing and skipped evidence is excluded; it cannot inflate the score. |
-| Per-tenant volume, rate and cardinality | No supported value is published until the ingest implementation enforces one | Keep the feature disabled on a release that does not display these enforced values. Do not estimate capacity from the 25 MiB transport ceiling. |
+| Per-tenant admission | [Published rate, daily message and byte limits](../operations/limits.md#inbound-copy-admission) | These are admission limits, not a published end-to-end throughput or coverage guarantee. Do not infer capacity from the transport ceiling. |
 
 The 25 MiB limit is the current Email Routing inbound-message ceiling, not a promise that every
 message below it will produce evidence. Provider routing, SMTP delivery, hostile-input rejection,

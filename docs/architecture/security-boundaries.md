@@ -6,11 +6,10 @@ the authenticated API is rate limited.
 
 ## The two-Worker separation
 
-TrustHeader deploys five Cloudflare Workers from one `wrangler.jsonc`. Two of them carry HTTP
-surfaces that a third party can reach without any credential: `public` (the SMTP TLS report endpoint
-and hosted MTA-STS policy responses) and `ingest` (the email handler, reached through Email Routing
-rather than HTTP). The dashboard and `/api/v1` live on a separate Worker, `app`, gated by Cloudflare
-Access.
+TrustHeader separates mail infrastructure from the dashboard. The `public` Worker serves the SMTP
+TLS report endpoint and hosted MTA-STS policies without credentials. The `ingest` Worker receives
+mail through Email Routing, not HTTP. The dashboard and `/api/v1` live on a separate Worker, `app`,
+gated by Cloudflare Access.
 
 These are separate deployables so that mixing an anonymous route into the authenticated Worker, or a
 dashboard route into the anonymous one, is impossible rather than merely discouraged.
@@ -30,14 +29,20 @@ dashboard's custom domain does not, by itself, stop a request that arrives at th
 
 Two layers close this:
 
-- `wrangler.jsonc` sets `"workers_dev": false` and `"preview_urls": false` on every one of the five
-  environments (`ingest`, `processor`, `app`, `public`, `report_auth_dns`) — confirmed directly in the
-  configuration file, not assumed. This removes the reachable-but-unpoliced addresses rather than
-  relying on Access to cover them.
+- `wrangler.jsonc` disables preview URLs and disables `workers.dev` for every Worker except `mcp`.
+  The app has neither alternate address, so it does not rely on Access to cover them.
 - In-code JWT verification in the `app` Worker is mandatory regardless of how Access is configured.
   Even with `workers_dev` and preview URLs disabled, the in-code check is what actually decides
   whether a request is admitted; Access is deployment configuration sitting in front of it, not the
   enforcement point itself.
+
+### The `workers.dev` exception: MCP
+
+The read-only `mcp` Worker serves `/mcp` on its dedicated `workers.dev` hostname, not on the
+app or public Worker hostname. It checks `Authorization: Bearer <token>` in code before routing,
+using the MCP deployment's secret rather than a Cloudflare Access JWT. Missing or incorrect tokens
+are rejected, and missing or unreadable token configuration fails closed. Preview URLs remain
+disabled. See [Read-only MCP access](../operators/mcp.md) for client setup and secret handling.
 
 ## The verification itself
 

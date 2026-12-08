@@ -953,3 +953,26 @@ Run every wrangler command in a Codex session as
 Wave 70 found and used this fix; Wave 78 did not reuse it and parked the staging recreate on the
 symptom. Reproduced on 2026-09-22: setting `XDG_CONFIG_HOME` alone reproduces the error, and the same
 command without it lists queues and D1 databases non-interactively.
+
+## 2026-12-07 addendum: inbound copy evidence and journal scope
+
+Section 11.1 records two separate historical production captures. The retained fixtures contain
+header names and order only. They describe copies that arrived, not all attempts on either route.
+
+- [Microsoft 365 journaling](../../../test/fixtures/ingest/inbound/microsoft-journal-wrapper.json)
+  (Loop 105): the outer multipart journal envelope contained a `message/rfc822` part. The embedded
+  original was the selected boundary. It contained plain `Authentication-Results` and `Received-SPF`,
+  but neither `ARC-Authentication-Results` nor `ARC-Seal`. The outer envelope had all four.
+  Outer ARC is not evidence about the embedded original. The capture did not establish the outer
+  multipart subtype, byte-for-byte attachment intactness or the presence of unrecorded headers.
+- [Google Workspace dual delivery](../../../test/fixtures/ingest/inbound/google-dual-delivery.json)
+  (Loop 99): the selected boundary was the outer headers of a direct copy, with no embedded
+  wrapper. Plain `Authentication-Results` and `ARC-Authentication-Results` were present, along with
+  three `ARC-Seal` headers. This does not establish which hop produced a trustworthy verdict.
+
+The self-spoof scope rule in section 11.1 is setup guidance, not an observation from either capture.
+Exchange can classify an anonymous SMTP message as internal when its `MAIL FROM` uses an accepted
+domain. An External-only journal rule can therefore miss that case. The expected configuration is
+Global scope with downstream outbound filtering. The historical captures did not compare scope
+behaviour for a controlled self-spoof under External and Global rules. The empirical scope question
+remains open.

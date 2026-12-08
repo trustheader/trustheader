@@ -182,6 +182,26 @@ function checkAppAssetAuthentication(config, failures) {
   }
 }
 
+function checkWorkersDevExposure(config, failures) {
+  if (
+    (config.main !== undefined ||
+      config.assets !== undefined ||
+      config.workers_dev !== undefined) &&
+    config.workers_dev !== false
+  ) {
+    failures.push("workers.dev exposure: top-level Worker must set workers_dev to false.");
+  }
+  if (config.env?.mcp?.workers_dev !== true) {
+    failures.push("workers.dev exposure: mcp must set workers_dev to true.");
+  }
+  // Check every environment, not only the known production Worker names.
+  for (const [name, worker] of Object.entries(config.env ?? {})) {
+    if (name !== "mcp" && worker?.workers_dev !== false) {
+      failures.push(`workers.dev exposure: ${name} must set workers_dev to false.`);
+    }
+  }
+}
+
 function checkUnboundedIo(relativePath, source, failures) {
   const promiseAllWithMap = /Promise\.all\s*\(\s*[\s\S]{0,500}?\.map\s*\(/g;
   if (promiseAllWithMap.test(source)) {
@@ -671,6 +691,7 @@ async function main() {
   if (config) {
     checkObservability(config, failures);
     checkAppAssetAuthentication(config, failures);
+    checkWorkersDevExposure(config, failures);
     try {
       failures.push(...(await validateUnusedDeclarations(root, config)));
     } catch (error) {
