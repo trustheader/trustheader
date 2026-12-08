@@ -6,7 +6,7 @@ import type { DohJsonMessage, Resolver } from "../../../../src/shared/resolver";
 describe("MTA-STS assessment", () => {
   it("passes a valid enforced policy that covers the actual MX hosts", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=policy2026;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=policy2026;")]),
       "example.invalid|MX": message([
         answer(15, "10 mx1.mail.invalid."),
         answer(15, "20 mx2.mail.invalid."),
@@ -42,8 +42,8 @@ describe("MTA-STS assessment", () => {
   it("fails multiple MTA-STS discovery records without fetching", async () => {
     const resolver = mappedResolver({
       "_mta-sts.example.invalid|TXT": message([
-        answer(16, '"v=STSv1; id=first;"'),
-        answer(16, '"v=STSv1; id=second;"'),
+        answer(16, "v=STSv1; id=first;"),
+        answer(16, "v=STSv1; id=second;"),
       ]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -69,7 +69,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails a discovery record whose policy id is not alphanumeric", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=bad-id;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=bad-id;")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
@@ -94,7 +94,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails redirects at the policy path without following them", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=redirected;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=redirected;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -133,7 +133,7 @@ describe("MTA-STS assessment", () => {
 
   it("reports an HTTPS rejection as a possible policy-host certificate failure", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=tlscheck;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=tlscheck;")]),
     });
     const fetcher = vi.fn<typeof fetch>(() => Promise.reject(new TypeError("fetch failed")));
 
@@ -150,7 +150,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails the half-configured state where TXT exists but the policy is missing", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=missingpolicy;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=missingpolicy;")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
@@ -176,7 +176,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails a policy served with a non-plain media type", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=wrongmedia;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=wrongmedia;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -202,7 +202,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails a policy body above the bounded read limit", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=oversized;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=oversized;")]),
     });
     const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(policyResponse("x".repeat(65_537))));
 
@@ -218,7 +218,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails a policy missing the required STSv1 version field", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=noversion;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=noversion;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -239,7 +239,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails when a policy MX pattern has no corresponding published MX host", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=stalemx;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=stalemx;")]),
       "example.invalid|MX": message([answer(15, "10 live.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -269,7 +269,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails when a published MX host is absent from the policy", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=uncoveredmx;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=uncoveredmx;")]),
       "example.invalid|MX": message([
         answer(15, "10 mx1.example.invalid."),
         answer(15, "20 mx2.example.invalid."),
@@ -298,7 +298,7 @@ describe("MTA-STS assessment", () => {
 
   it("warns that testing mode provides no delivery protection", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=testingmode;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=testingmode;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -324,7 +324,7 @@ describe("MTA-STS assessment", () => {
 
   it("warns when max_age is shorter than the RFC range of weeks or greater", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=shortage;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=shortage;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -350,7 +350,7 @@ describe("MTA-STS assessment", () => {
 
   it("fails max_age above the RFC maximum", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=overlongage;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=overlongage;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>
@@ -376,7 +376,7 @@ describe("MTA-STS assessment", () => {
 
   it("reports none mode as an intentional no-protection transition", async () => {
     const resolver = mappedResolver({
-      "_mta-sts.example.invalid|TXT": message([answer(16, '"v=STSv1; id=removalstep;"')]),
+      "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=removalstep;")]),
       "example.invalid|MX": message([answer(15, "10 mx.example.invalid.")]),
     });
     const fetcher = vi.fn<typeof fetch>(() =>

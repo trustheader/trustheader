@@ -45,7 +45,7 @@ describe("global platform source-intelligence refresh", () => {
     );
     const query = vi.fn<Resolver["query"]>((name, type) =>
       Promise.resolve(
-        type === "TXT" ? response(name, ['"v=spf1 ip4:192.0.2.0/24 -all"']) : response(name, []),
+        type === "TXT" ? response(name, ["v=spf1 ip4:192.0.2.0/24 -all"]) : response(name, []),
       ),
     );
 
@@ -87,7 +87,7 @@ describe("global platform source-intelligence refresh", () => {
     const cache = new VersionedDatasetCache<PlatformSpfDataset>();
     const query = vi.fn<Resolver["query"]>((name, type) =>
       Promise.resolve(
-        type === "TXT" ? response(name, ['"v=spf1 ip4:192.0.2.0/24 -all"']) : response(name, []),
+        type === "TXT" ? response(name, ["v=spf1 ip4:192.0.2.0/24 -all"]) : response(name, []),
       ),
     );
 
@@ -132,7 +132,7 @@ describe("global platform source-intelligence refresh", () => {
       query: vi.fn<Resolver["query"]>((name, type) => {
         if (!online) return Promise.reject(new Error("resolver offline"));
         return Promise.resolve(
-          type === "TXT" ? response(name, ['"v=spf1 ip4:192.0.2.0/24 -all"']) : response(name, []),
+          type === "TXT" ? response(name, ["v=spf1 ip4:192.0.2.0/24 -all"]) : response(name, []),
         );
       }),
     };
@@ -171,7 +171,7 @@ describe("global platform source-intelligence refresh", () => {
     const resolver: Resolver = {
       query: vi.fn<Resolver["query"]>((name, type) =>
         Promise.resolve(
-          type === "TXT" ? response(name, [`"v=spf1 ip4:${cidr} -all"`]) : response(name, []),
+          type === "TXT" ? response(name, [`v=spf1 ip4:${cidr} -all`]) : response(name, []),
         ),
       ),
     };
@@ -228,7 +228,7 @@ describe("global platform source-intelligence refresh", () => {
     let address = "192.0.2.10";
     const query = vi.fn<Resolver["query"]>((name, type) => {
       if (type === "TXT") {
-        return Promise.resolve(response(name, ['"v=spf1 a -all"']));
+        return Promise.resolve(response(name, ["v=spf1 a -all"]));
       }
       if (type === "A") return Promise.resolve(response(name, [address], 1));
       return Promise.resolve(response(name, []));
@@ -273,7 +273,7 @@ describe("global platform source-intelligence refresh", () => {
     const resolver: Resolver = {
       query: vi.fn<Resolver["query"]>((name, type) =>
         Promise.resolve(
-          type === "TXT" ? response(name, ['"v=spf1 ip4:192.0.2.0/24 -all"']) : response(name, []),
+          type === "TXT" ? response(name, ["v=spf1 ip4:192.0.2.0/24 -all"]) : response(name, []),
         ),
       ),
     };
@@ -328,7 +328,7 @@ describe("global platform source-intelligence refresh", () => {
         query: (name, type) =>
           Promise.resolve(
             type === "TXT"
-              ? response(name, ['"v=spf1 ip4:198.51.100.0/24 -all"'])
+              ? response(name, ["v=spf1 ip4:198.51.100.0/24 -all"])
               : response(name, []),
           ),
       },

@@ -5,6 +5,7 @@ import {
   type SpfTreeTerm,
 } from "../../assessment/checks/spf/analyzer";
 import type { SpfMechanism } from "../../assessment/checks/spf/parser";
+import { readTxtAnswer } from "../../assessment/checks/txt";
 import type { DnsResponse, RecordType, ResolveOpts, Resolver } from "../../shared/resolver";
 import type { SpfSourceObservation } from "./repository";
 
@@ -291,7 +292,7 @@ class RootRecordResolver implements Resolver {
         resolver: "primary",
         message: {
           Status: 0,
-          Answer: [{ name: `${normalized}.`, type: 16, TTL: 0, data: JSON.stringify(this.source) }],
+          Answer: [{ name: `${normalized}.`, type: 16, TTL: 0, data: this.source }],
         },
       });
     }
@@ -310,7 +311,9 @@ class TrackingResolver implements Resolver {
   async query(name: string, type: RecordType, opts?: ResolveOpts): Promise<DnsResponse> {
     try {
       const response = await this.resolver.query(name, type, opts);
-      if (response.transport !== "json" || ![0, 3].includes(response.message.Status)) {
+      if (type === "TXT") {
+        readTxtAnswer(response);
+      } else if (response.transport !== "json" || ![0, 3].includes(response.message.Status)) {
         this.failed = true;
       }
       return response;

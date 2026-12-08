@@ -1,5 +1,5 @@
 import type { Resolver } from "../../../shared/resolver";
-import { decodeTxtPresentation } from "../txt";
+import { readTxtAnswer } from "../txt";
 
 export interface TxtLookup {
   readonly name: string;
@@ -12,30 +12,8 @@ export async function lookupTxt(resolver: Resolver, name: string): Promise<TxtLo
   if (normalized === null) {
     throw new Error("DNS TXT lookup name is invalid.");
   }
-  const response = await resolver.query(normalized, "TXT");
-  if (response.transport !== "json") {
-    throw new Error("DMARC checks require structured DNS responses.");
-  }
-  if (response.message.Status !== 0 && response.message.Status !== 3) {
-    throw new Error(`DNS TXT lookup returned response code ${String(response.message.Status)}.`);
-  }
-  return Object.freeze({
-    name: normalized,
-    records: Object.freeze(
-      (response.message.Answer ?? [])
-        .filter((answer) => answer.type === 16)
-        .map(({ data }) => {
-          const decoded = decodeTxtPresentation(data, {
-            allowUnquoted: true,
-          });
-          if (decoded === null) {
-            throw new Error("DNS TXT response contains malformed character strings.");
-          }
-          return decoded;
-        }),
-    ),
-    responseCode: response.message.Status,
-  });
+  const { records, responseCode } = readTxtAnswer(await resolver.query(normalized, "TXT"));
+  return Object.freeze({ name: normalized, records: Object.freeze(records), responseCode });
 }
 
 export function normalizeDnsQueryName(name: string): string | null {

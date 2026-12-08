@@ -1,6 +1,6 @@
 import { defineCheck } from "../../registry";
 import { narrowAssessmentContext } from "../../context";
-import { decodeTxtPresentation } from "../txt";
+import { readTxtAnswer } from "../txt";
 import type { Finding } from "../../../shared/types";
 
 const NO_EXTERNAL_AUTHORISATION =
@@ -115,24 +115,9 @@ export default defineCheck({
 
     let records: readonly string[];
     try {
-      const response = await context.resolver.query(`_smtp._tls.${context.domain}`, "TXT");
-      if (
-        response.transport !== "json" ||
-        (response.message.Status !== 0 && response.message.Status !== 3)
-      ) {
-        throw new Error("The TXT response is not conclusive.");
-      }
-      records = (response.message.Answer ?? [])
-        .filter(({ type }) => type === 16)
-        .map(({ data }) => {
-          const decoded = decodeTxtPresentation(data, {
-            allowUnquoted: true,
-          });
-          if (decoded === null) {
-            throw new Error("The TXT presentation is malformed.");
-          }
-          return decoded;
-        });
+      records = readTxtAnswer(
+        await context.resolver.query(`_smtp._tls.${context.domain}`, "TXT"),
+      ).records;
     } catch {
       return finding(
         "error",

@@ -1,14 +1,14 @@
 const textRecords = new Map([
   [
     "example.invalid",
-    '"v=spf1 ip4:192.0.2.54 include:_spf.used.example.invalid include:_spf.unused.example.invalid -all"',
+    "v=spf1 ip4:192.0.2.54 include:_spf.used.example.invalid include:_spf.unused.example.invalid -all",
   ],
-  ["_spf.used.example.invalid", '"v=spf1 ip4:192.0.2.54 -all"'],
-  ["_spf.unused.example.invalid", '"v=spf1 ip4:192.0.2.55 -all"'],
-  ["_dmarc.example.invalid", '"v=DMARC1; p=reject; rua=mailto:reports@example.invalid"'],
-  ["_dmarc.billing.example.invalid", '"v=DMARC1; p=reject"'],
-  ["_dmarc.archive.example.invalid", '"v=DMARC1; p=reject"'],
-  ["archive.example.invalid", '"v=spf1 -all"'],
+  ["_spf.used.example.invalid", "v=spf1 ip4:192.0.2.54 -all"],
+  ["_spf.unused.example.invalid", "v=spf1 ip4:192.0.2.55 -all"],
+  ["_dmarc.example.invalid", "v=DMARC1; p=reject; rua=mailto:reports@example.invalid"],
+  ["_dmarc.billing.example.invalid", "v=DMARC1; p=reject"],
+  ["_dmarc.archive.example.invalid", "v=DMARC1; p=reject"],
+  ["archive.example.invalid", "v=spf1 -all"],
 ]);
 
 export function localSeedResolverResponse(input: RequestInfo | URL): Response | null {

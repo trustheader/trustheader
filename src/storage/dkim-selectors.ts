@@ -1,5 +1,4 @@
 import { parseDkimRecord } from "../assessment/checks/dkim/record";
-import { decodeTxtPresentation } from "../assessment/checks/txt";
 import type { DomainDnsSnapshot, DomainDnsSnapshotRecord } from "../domains/snapshot";
 import type { ReportInclusionOrigin } from "../shared/types";
 
@@ -323,11 +322,9 @@ function ambiguousObservation(
   };
 }
 
-async function fingerprintDkimKey(presentation: string): Promise<string> {
-  const decoded =
-    decodeTxtPresentation(presentation, { allowUnquoted: true }) ?? presentation.trim();
-  const parsed = parseDkimRecord(decoded);
-  const material = parsed.valid ? `${parsed.tags.k}\u0000${parsed.tags.p}` : decoded;
+async function fingerprintDkimKey(value: string): Promise<string> {
+  const parsed = parseDkimRecord(value);
+  const material = parsed.valid ? `${parsed.tags.k}\u0000${parsed.tags.p}` : value;
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material)),
   );

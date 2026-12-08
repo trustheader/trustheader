@@ -13,6 +13,7 @@ import secondaryLimitsPlugin, {
   exceedsSecondaryLimits,
 } from "../../../../src/assessment/checks/spf/secondary-limits";
 import type { DnsResponse, RecordType, Resolver } from "../../../../src/shared/resolver";
+import { withWireTxt } from "../../../fixtures/dns/txt";
 
 const typeCodes: Readonly<Record<RecordType, number>> = {
   A: 1,
@@ -71,7 +72,7 @@ class FixtureResolver implements Resolver {
 }
 
 function txt(...chunks: readonly string[]): string {
-  return chunks.map((chunk) => JSON.stringify(chunk)).join(" ");
+  return chunks.join("");
 }
 
 function context(
@@ -92,35 +93,54 @@ const overlongSpfRecord = [
 ].join(" ");
 
 const txtDecodingCases = [
+  { name: "a JSON single string", source: "v=spf1 -all", chunks: null, expectedState: "valid" },
   {
-    name: "unquoted single string",
-    rdata: "v=spf1 -all",
+    name: "a wire single string",
+    source: "v=spf1 -all",
+    chunks: ["v=spf1 -all"],
     expectedState: "valid",
-    expectedSource: "v=spf1 -all",
   },
   {
-    name: "quoted single string",
-    rdata: txt("v=spf1 -all"),
+    name: "wire strings split within a CIDR",
+    source: "v=spf1 ip4:192.0.2.0/24 -all",
+    chunks: ["v=spf1 ip4:192.0.2.", "0/24 -all"],
     expectedState: "valid",
-    expectedSource: "v=spf1 -all",
   },
   {
-    name: "quoted multi-string requiring concatenation",
-    rdata: txt("v=spf1 ip4:192.0.2.", "0/24 -all"),
+    name: "a wire record longer than 255 bytes split across strings",
+    source: overlongSpfRecord,
+    chunks: [overlongSpfRecord.slice(0, 255), overlongSpfRecord.slice(255)],
     expectedState: "valid",
-    expectedSource: "v=spf1 ip4:192.0.2.0/24 -all",
   },
   {
-    name: "record longer than 255 bytes split across strings",
-    rdata: txt(overlongSpfRecord.slice(0, 255), overlongSpfRecord.slice(255)),
-    expectedState: "valid",
-    expectedSource: overlongSpfRecord,
-  },
-  {
-    name: "unquoted malformed SPF grammar",
-    rdata: "v=spf1 include",
+    name: "malformed SPF grammar",
+    source: "v=spf1 include",
+    chunks: null,
     expectedState: "malformed",
-    expectedSource: undefined,
+  },
+  {
+    name: "literal surrounding quotes in JSON",
+    source: '"v=spf1 -all"',
+    chunks: null,
+    expectedState: "absent",
+  },
+  {
+    name: "literal surrounding quotes on wire",
+    source: '"v=spf1 -all"',
+    chunks: ['"v=spf1 -all"'],
+    expectedState: "absent",
+  },
+  {
+    name: "a literal BOM in JSON",
+    source: "\uFEFFv=spf1 -all",
+    chunks: null,
+    expectedState: "absent",
+  },
+  {
+    name: "a literal BOM on wire",
+    source: "\uFEFFv=spf1 -all",
+    chunks: ["\uFEFFv=spf1 -all"],
+    expectedState: "absent",
   },
 ] as const;
 
@@ -179,15 +199,14 @@ describe("SPF record parsing and retrieval", () => {
     expect(parseSpfRecord(record).ok).toBe(false);
   });
 
-  it.each(txtDecodingCases)("decodes $name", async ({ rdata, expectedState, expectedSource }) => {
-    const analysis = await analyzeSpf(
-      context({
-        "sender.test|TXT": { data: [rdata] },
-      }),
-    );
+  it.each(txtDecodingCases)("decodes $name", async ({ source, chunks, expectedState }) => {
+    const input = context({ "sender.test|TXT": { data: [source] } });
+    const resolver =
+      chunks === null ? input.resolver : withWireTxt(input.resolver, "sender.test", chunks);
+    const analysis = await analyzeSpf({ ...input, resolver });
 
     expect(analysis.recordState).toBe(expectedState);
-    expect(analysis.root?.record?.source).toBe(expectedSource);
+    expect(analysis.root?.record?.source).toBe(expectedState === "valid" ? source : undefined);
   });
 
   it("keeps the overlong fixture split into DNS character-strings", () => {

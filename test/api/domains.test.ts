@@ -83,7 +83,7 @@ function txtResolver(answers: Record<string, string[]>): Resolver {
             name,
             type: 16,
             TTL: 60,
-            data: `"${data}"`,
+            data,
           })),
         },
       }),
@@ -133,7 +133,7 @@ function verifiedSnapshot(trigger: DomainDnsSnapshot["trigger"] = "scheduled"): 
         selectorKey: "",
         answerIndex: 0,
         state: "present",
-        value: `"v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}"`,
+        value: `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
         preference: null,
         errorCode: null,
       },
@@ -144,7 +144,7 @@ function verifiedSnapshot(trigger: DomainDnsSnapshot["trigger"] = "scheduled"): 
         selectorKey: "",
         answerIndex: 0,
         state: "present",
-        value: '"v=DMARC1;"',
+        value: "v=DMARC1;",
         preference: null,
         errorCode: null,
       },
@@ -238,6 +238,44 @@ describe("domain management API", () => {
         health: null,
       },
     ]);
+  });
+
+  it("exposes a literal quote in stored DMARC as an actionable Records and list verdict", async () => {
+    const value = '"v=DMARC1; p=reject",mailto:other@other.invalid;';
+    const stored = verifiedSnapshot();
+    const deps = dependencies({
+      domains: store([row()]),
+      snapshots: snapshots({
+        ...stored,
+        records: stored.records.map((record) =>
+          record.recordKind === "dmarc" ? { ...record, value } : record,
+        ),
+      }),
+    });
+
+    const detail = await handleDomainsRequest(request("/api/v1/domains/other.invalid"), deps);
+    const list = await handleDomainsRequest(request("/api/v1/domains"), deps);
+
+    expect(detail.status).toBe(200);
+    await expect(dataOf(detail)).resolves.toMatchObject({
+      domain: {
+        verification: {
+          records: [
+            { kind: "dmarc-policy", status: "mismatch", observed: [value], suggestedValue: null },
+            { kind: "external-authorization", status: "published" },
+          ],
+        },
+      },
+    });
+    expect(list.status).toBe(200);
+    await expect(dataOf(list)).resolves.toMatchObject({
+      domains: [
+        {
+          domain: "other.invalid",
+          health: { status: "incomplete", actionNeededCount: 1, uncheckedCount: 0 },
+        },
+      ],
+    });
   });
 
   it("returns the stored delegation exit bundle for a monitored domain", async () => {
@@ -918,16 +956,23 @@ describe("domain management API", () => {
     ).resolves.toMatchObject({ status: 200 });
   });
 
-  it("treats an undecodable present TXT value as unverifiable, not missing", async () => {
-    const malformed = verifiedSnapshot();
-    const records = malformed.records.map((record) =>
-      record.recordKind === "dmarc" ? { ...record, value: '"unterminated' } : record,
+  it("treats an inconclusive stored TXT response as unverifiable, not missing", async () => {
+    const snapshot = verifiedSnapshot();
+    const records = snapshot.records.map((record) =>
+      record.recordKind === "dmarc"
+        ? {
+            ...record,
+            state: "unresolved" as const,
+            value: null,
+            errorCode: "inconclusive-response",
+          }
+        : record,
     );
     const response = await handleDomainsRequest(
       request("/api/v1/domains/other.invalid"),
       dependencies({
         domains: store([row()]),
-        snapshots: snapshots({ ...malformed, records }),
+        snapshots: snapshots({ ...snapshot, records }),
       }),
     );
     const data = (await dataOf(response)) as { domain: DetailShape };

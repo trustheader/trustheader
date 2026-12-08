@@ -187,7 +187,7 @@ function mappedResolver(records: Readonly<Record<string, readonly string[]>>): R
             name,
             type: 16,
             TTL: 300,
-            data: `"${data}"`,
+            data,
           })),
         },
       }),

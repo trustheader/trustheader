@@ -1,6 +1,6 @@
 import type { DnsResponse, RecordType, Resolver } from "../../../shared/resolver";
 import type { AssessmentExecutionContext } from "../../context";
-import { decodeTxtPresentation } from "../txt";
+import { decodeTxtPresentation, readTxtAnswer } from "../txt";
 import {
   type ParsedSpfRecord,
   parseIpv4,
@@ -607,21 +607,7 @@ async function loadRecord(resolver: Resolver, domain: string): Promise<LoadedRec
     const decoded = decodeTxtRdata(data);
     return decoded.ok && isSpfVersionRecord(decoded.value);
   });
-  const candidates: string[] = [];
-  for (const data of txt.data) {
-    const decoded = decodeTxtRdata(data);
-    if (!decoded.ok) {
-      if (/v=spf1/i.test(data)) {
-        return {
-          state: "malformed",
-          error: "SPF TXT character-string encoding is malformed.",
-          legacy: legacySpfRr,
-        };
-      }
-      continue;
-    }
-    if (isSpfVersionRecord(decoded.value)) candidates.push(decoded.value);
-  }
+  const candidates = txt.data.filter(isSpfVersionRecord);
 
   if (candidates.length === 0) {
     return { state: "absent", error: null, legacy: legacySpfRr };
@@ -660,6 +646,10 @@ async function queryData(
   let response: DnsResponse;
   try {
     response = await resolver.query(name, type);
+    if (type === "TXT") {
+      const { records } = readTxtAnswer(response);
+      return { state: records.length === 0 ? "void" : "answer", data: [...records] };
+    }
   } catch {
     return { state: "error", data: [] };
   }

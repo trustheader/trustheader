@@ -61,7 +61,7 @@ function txtResponse(record: string): DnsResponse {
           name: "default._bimi.example.test.",
           type: 16,
           TTL: 300,
-          data: `"${record}"`,
+          data: record,
         },
       ],
     },

@@ -36,6 +36,18 @@ describe("DMARC external destination authorization", () => {
     ]);
   });
 
+  it("does not accept literal surrounding quotes as external authorisation", async () => {
+    const record = parseDmarcRecord("v=DMARC1; p=reject; rua=mailto:a@reports.external.test");
+    const name = "policy.example.test._report._dmarc.reports.external.test";
+    const result = await assessExternalDestinations(
+      "policy.example.test",
+      "example.test",
+      record,
+      mappedResolver({ [name]: ['"v=DMARC1;"'] }),
+    );
+    expect(result.destinations[0]?.status).toBe("unauthorized");
+  });
+
   it("does not accept a record published in the reverse direction", async () => {
     const record = parseDmarcRecord("v=DMARC1; p=reject; rua=mailto:a@reports.external.test");
     const reversed = "reports.external.test._report._dmarc.policy.example.test";
@@ -290,7 +302,7 @@ function mappedResolver(
             name,
             type: 16,
             TTL: 300,
-            data: `"${record}"`,
+            data: record,
           })),
         },
       });

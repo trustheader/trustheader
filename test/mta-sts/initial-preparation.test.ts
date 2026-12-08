@@ -1089,7 +1089,7 @@ describe("initial MTA-STS preparation service", () => {
         name: `_mta-sts.${domain}.`,
         type: 16,
         TTL: 300,
-        data: `"v=STSv1; id=${current.document.policyId}; future=value;"`,
+        data: `v=STSv1; id=${current.document.policyId}; future=value;`,
       },
     ]);
     const service = createMtaStsInitialPreparationService({
@@ -1145,7 +1145,7 @@ describe("initial MTA-STS preparation service", () => {
             name: `_mta-sts.${domain}.`,
             type: 16,
             TTL: 300,
-            data: `"v=STSv1; id=${current.document.policyId}"`,
+            data: `v=STSv1; id=${current.document.policyId}`,
           },
         ]),
       now: () => new Date("2026-09-14T12:30:00.000Z"),
@@ -1182,7 +1182,7 @@ describe("initial MTA-STS preparation service", () => {
         name: `_mta-sts.${domain}.`,
         type: 16,
         TTL: 300,
-        data: `"v=STSv1; id=${current.document.policyId}"`,
+        data: `v=STSv1; id=${current.document.policyId}`,
       },
     ]);
     const service = createMtaStsInitialPreparationService({
@@ -1263,7 +1263,7 @@ describe("initial MTA-STS preparation service", () => {
                     name: `${target}.`,
                     type: 16,
                     TTL: 300,
-                    data: `"v=STSv1; id=${current.document.policyId}"`,
+                    data: `v=STSv1; id=${current.document.policyId}`,
                   },
                 ],
         },
@@ -1305,7 +1305,7 @@ describe("initial MTA-STS preparation service", () => {
             name: `_mta-sts.${domain}.`,
             type: 16,
             TTL: 300,
-            data: `"v=STSv1; id=${current.document.policyId}; id=Ignored2"`,
+            data: `v=STSv1; id=${current.document.policyId}; id=Ignored2`,
           },
         ]),
     });
@@ -1339,7 +1339,7 @@ describe("initial MTA-STS preparation service", () => {
             name: `_mta-sts.${domain}.`,
             type: 16,
             TTL: 300,
-            data: `"v=STSv1 \t; \tid=${current.document.policyId}"`,
+            data: `v=STSv1 \t; \tid=${current.document.policyId}`,
           },
         ]),
     });
@@ -1350,9 +1350,10 @@ describe("initial MTA-STS preparation service", () => {
   });
 
   it.each([
-    ["newline field whitespace", (id: string) => `"v=STSv1;\nid=${id}"`],
-    ["control extension value", (id: string) => `"v=STSv1; id=${id}; future=\u0000"`],
-    ["non-ASCII extension value", (id: string) => `"v=STSv1; id=${id}; future=é"`],
+    ["newline field whitespace", (id: string) => `v=STSv1;\nid=${id}`],
+    ["control extension value", (id: string) => `v=STSv1; id=${id}; future=\u0000`],
+    ["non-ASCII extension value", (id: string) => `v=STSv1; id=${id}; future=é`],
+    ["literal surrounding quotes", (id: string) => `"v=STSv1; id=${id}"`],
   ])("rejects %s in discovery syntax", async (_name, recordForId) => {
     const template = existingVersion({});
     const current = {
@@ -1447,7 +1448,7 @@ describe("initial MTA-STS preparation service", () => {
         ...response.message,
         Answer: response.message.Answer.map((record) => ({
           ...record,
-          data: `"v=STSv1; id=${current.document.policyId}"`,
+          data: `v=STSv1; id=${current.document.policyId}`,
         })),
       },
     };

@@ -7,6 +7,7 @@ import {
   refreshPlatformSpf,
 } from "../../src/enrichment/sending-platforms";
 import type { Resolver } from "../../src/shared/resolver";
+import { withWireTxt } from "../fixtures/dns/txt";
 
 describe("sending-platform SPF expansion", () => {
   it("detects a platform prefix from unquoted resolver TXT rdata", async () => {
@@ -30,11 +31,11 @@ describe("sending-platform SPF expansion", () => {
   });
 
   it("concatenates split TXT character-strings without inserting a space", async () => {
-    const resolver: Resolver = {
-      query: vi.fn<Resolver["query"]>(() =>
-        Promise.resolve(response(['"v=spf1 ip4:192.0." "2.0/24 -all"'])),
-      ),
-    };
+    const resolver = withWireTxt(
+      { query: () => Promise.resolve(response([])) },
+      "mail.example.invalid",
+      ["v=spf1 ip4:192.0.", "2.0/24 -all"],
+    );
 
     const result = await expandPlatformSpf(seed("mail.example.invalid"), {
       resolver,
@@ -54,8 +55,8 @@ describe("sending-platform SPF expansion", () => {
       query: vi.fn<Resolver["query"]>((name) =>
         Promise.resolve(
           name === "2.0.0.192.oracle.example.invalid"
-            ? response(['"v=spf1 ip4:192.0.2.0/24 -all"'])
-            : response(['"v=spf1 include:%{ir}.oracle.example.invalid -all"']),
+            ? response(["v=spf1 ip4:192.0.2.0/24 -all"])
+            : response(["v=spf1 include:%{ir}.oracle.example.invalid -all"]),
         ),
       ),
     };
@@ -82,8 +83,8 @@ describe("sending-platform SPF expansion", () => {
       const query = vi.fn<Resolver["query"]>((name) =>
         Promise.resolve(
           name === expectedName
-            ? response(['"v=spf1 ip4:192.0.2.0/24 -all"'])
-            : response([`"v=spf1 include:${macro}.oracle.example.invalid -all"`]),
+            ? response(["v=spf1 ip4:192.0.2.0/24 -all"])
+            : response([`v=spf1 include:${macro}.oracle.example.invalid -all`]),
         ),
       );
       const resolver: Resolver = {
@@ -106,8 +107,8 @@ describe("sending-platform SPF expansion", () => {
     const query = vi.fn<Resolver["query"]>((name) =>
       Promise.resolve(
         name === expectedName
-          ? response(['"v=spf1 ip6:2001:db8::/32 -all"'])
-          : response(['"v=spf1 include:%{ir}.oracle.example.invalid -all"']),
+          ? response(["v=spf1 ip6:2001:db8::/32 -all"])
+          : response(["v=spf1 include:%{ir}.oracle.example.invalid -all"]),
       ),
     );
     const resolver: Resolver = {
@@ -127,7 +128,7 @@ describe("sending-platform SPF expansion", () => {
   it("rejects a zero-valued i-macro part transformer without querying it", async () => {
     const query = vi
       .fn<Resolver["query"]>()
-      .mockResolvedValueOnce(response(['"v=spf1 include:%{i0}.oracle.example.invalid -all"']))
+      .mockResolvedValueOnce(response(["v=spf1 include:%{i0}.oracle.example.invalid -all"]))
       .mockRejectedValue(new Error("Unexpected transformed lookup"));
     const resolver: Resolver = { query };
 
@@ -146,8 +147,8 @@ describe("sending-platform SPF expansion", () => {
         Promise.resolve(
           response([
             name === "first.example.invalid"
-              ? '"v=spf1 include:second.example.invalid -all"'
-              : '"v=spf1 include:first.example.invalid -all"',
+              ? "v=spf1 include:second.example.invalid -all"
+              : "v=spf1 include:first.example.invalid -all",
           ]),
         ),
       ),
@@ -209,7 +210,7 @@ describe("sending-platform SPF expansion", () => {
     });
     const invalid = await expandPlatformSpf(seed("mail.example.invalid"), {
       resolver: {
-        query: vi.fn(() => Promise.resolve(response(['"v=spf1 ip4:not-an-ip -all"']))),
+        query: vi.fn(() => Promise.resolve(response(["v=spf1 ip4:not-an-ip -all"]))),
       },
     });
 
@@ -222,8 +223,8 @@ describe("sending-platform SPF expansion", () => {
       Promise.resolve(
         response([
           name === "mail.example.invalid"
-            ? '"v=spf1 -all redirect=ranges.example.invalid"'
-            : '"v=spf1 ip4:192.0.2.0/24 -all"',
+            ? "v=spf1 -all redirect=ranges.example.invalid"
+            : "v=spf1 ip4:192.0.2.0/24 -all",
         ]),
       ),
     );
@@ -339,7 +340,7 @@ describe("sending-platform SPF expansion", () => {
 
     const result = await refreshPlatformSpf(seed("mail.example.invalid"), store, {
       resolver: {
-        query: vi.fn(() => Promise.resolve(response(['"v=spf1 -all"']))),
+        query: vi.fn(() => Promise.resolve(response(["v=spf1 -all"]))),
       },
     });
 

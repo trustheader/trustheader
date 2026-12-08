@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withWireTxt } from "../../../fixtures/dns/txt";
 
 import hygiene from "../../../../src/assessment/checks/mx/hygiene";
 import nullMx from "../../../../src/assessment/checks/mx/null";
@@ -67,25 +68,11 @@ describe("MX checks", () => {
   });
 
   it("concatenates split TXT character strings for no-mail posture", async () => {
-    const resolver = jsonResolver((name, type) => {
-      if (name === "example.invalid" && type === "MX") {
-        return message([{ name, type: 15, TTL: 60, data: "0 ." }]);
-      }
-      if (name === "example.invalid" && type === "TXT") {
-        return message([{ name, type: 16, TTL: 60, data: '"v=spf1 " "-all"' }]);
-      }
-      if (name === "_dmarc.example.invalid" && type === "TXT") {
-        return message([
-          {
-            name,
-            type: 16,
-            TTL: 60,
-            data: '"v=DMARC1; " "p=reject"',
-          },
-        ]);
-      }
-      return message([]);
-    });
+    const fallback = jsonResolver((name, type) =>
+      type === "MX" ? message([{ name, type: 15, TTL: 60, data: "0 ." }]) : message([]),
+    );
+    const spf = withWireTxt(fallback, "example.invalid", ["v=spf", "1 -all"]);
+    const resolver = withWireTxt(spf, "_dmarc.example.invalid", ["v=DMARC1; ", "p=reject"]);
 
     await expect(
       nullMx.check.run({

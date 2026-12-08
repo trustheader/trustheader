@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withWireTxt } from "../../../fixtures/dns/txt";
 import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
 import recordCheck, {
   assessDmarcRecords,
@@ -240,8 +241,10 @@ describe("DMARC record parsing", () => {
 
 describe("DMARC policy check plugin", () => {
   it("uses the permanent check ID and canonical resolver", async () => {
-    const resolver = resolverWith([
-      '"v=DMARC1; p=reject; " "sp=reject; np=reject; rua=mailto:a@reports.example"',
+    const fallback = resolverWith([]);
+    const resolver = withWireTxt(fallback, "_dmarc.mail.example", [
+      "v=DMARC1; p=reject; ",
+      "sp=reject; np=reject; rua=mailto:a@reports.example",
     ]);
 
     const finding = await recordCheck.check.run({
@@ -251,12 +254,12 @@ describe("DMARC policy check plugin", () => {
 
     expect(recordCheck.check.id).toBe("dmarc-policy");
     expect(recordCheck.prerequisites).toEqual([]);
-    expect(resolver.queries).toEqual(["_dmarc.mail.example"]);
+    expect(fallback.queries).toEqual([]);
     expect(finding.status).toBe("pass");
   });
 
   it("never passes when aggregate reporting is absent", async () => {
-    const resolver = resolverWith(['"v=DMARC1; p=reject; sp=reject"']);
+    const resolver = resolverWith(["v=DMARC1; p=reject; sp=reject"]);
 
     const finding = await recordCheck.check.run({
       domain: "mail.example",
@@ -270,12 +273,12 @@ describe("DMARC policy check plugin", () => {
   it("passes a strong common-generation policy but warns for current test mode", async () => {
     const common = await recordCheck.check.run({
       domain: "mail.example",
-      resolver: resolverWith(['"v=DMARC1; p=reject; sp=reject; rua=mailto:a@reports.example"']),
+      resolver: resolverWith(["v=DMARC1; p=reject; sp=reject; rua=mailto:a@reports.example"]),
     });
     const testing = await recordCheck.check.run({
       domain: "mail.example",
       resolver: resolverWith([
-        '"v=DMARC1; p=reject; sp=reject; np=reject; t=y; rua=mailto:a@reports.example"',
+        "v=DMARC1; p=reject; sp=reject; np=reject; t=y; rua=mailto:a@reports.example",
       ]),
     });
 
@@ -288,7 +291,7 @@ describe("DMARC policy check plugin", () => {
     const finding = await recordCheck.check.run({
       domain: "mail.example",
       resolver: resolverWith([
-        '"v=DMARC1; p=reject; sp=reject; rua=mailto:aggregate@reports.example"',
+        "v=DMARC1; p=reject; sp=reject; rua=mailto:aggregate@reports.example",
       ]),
     });
 

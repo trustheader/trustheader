@@ -175,7 +175,7 @@ function dnsResponse(...records: string[]): DnsResponse {
         name: "rotating-2026._domainkey.example.invalid.",
         type: 16,
         TTL: 300,
-        data: `"${data}"`,
+        data,
       })),
     },
   };

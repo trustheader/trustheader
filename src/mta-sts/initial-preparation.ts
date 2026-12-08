@@ -1,5 +1,4 @@
 import { parseMxRecord } from "../assessment/checks/mx/dns";
-import { decodeTxtPresentation } from "../assessment/checks/txt";
 import type { MonitoredDomainStore } from "../data/domains";
 import { normalizeMonitoredDomain } from "../domains/records";
 import { defaultFetch } from "../shared/fetcher";
@@ -735,15 +734,7 @@ async function lookupLinkedDiscoveryRecords(
     const cnames = owned.filter((answer) => answer.type === 5);
     if (txt.length > 0) {
       if (cnames.length > 0) throw new MtaStsInitialDiscoveryUnavailableError();
-      return txt
-        .map((answer) => {
-          const decoded = decodeTxtPresentation(answer.data, {
-            allowUnquoted: true,
-          });
-          if (decoded === null) throw new MtaStsInitialDiscoveryUnavailableError();
-          return decoded;
-        })
-        .filter((record) => /^v=STSv1[\t ]*;/u.test(record));
+      return txt.map(({ data }) => data).filter((record) => /^v=STSv1[\t ]*;/u.test(record));
     }
     if (cnames.length === 0) return [];
     if (cnames.length !== 1) throw new MtaStsInitialDiscoveryUnavailableError();

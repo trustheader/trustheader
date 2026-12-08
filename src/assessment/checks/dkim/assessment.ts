@@ -1,6 +1,6 @@
 import type { Resolver } from "../../../shared/resolver";
 import type { DkimSelectorObservation } from "../../../storage/dkim-selectors";
-import { decodeTxtPresentation } from "../txt";
+import { readTxtAnswer } from "../txt";
 import { inspectDkimPublicKey, type DkimKeyInspection } from "./key";
 import { parseDkimRecord, type ParsedDkimRecord } from "./record";
 
@@ -87,10 +87,10 @@ async function assessGroupedSelectors(
       );
       continue;
     }
-    if (
-      response.transport !== "json" ||
-      (response.message.Status !== 0 && response.message.Status !== 3)
-    ) {
+    let txtRecords: readonly string[];
+    try {
+      txtRecords = readTxtAnswer(response).records;
+    } catch {
       assessments.push(
         result(
           observation,
@@ -105,8 +105,7 @@ async function assessGroupedSelectors(
       );
       continue;
     }
-    const txtRecords = (response.message.Answer ?? []).filter(({ type }) => type === 16);
-    if (response.message.Status === 3 || txtRecords.length === 0) {
+    if (txtRecords.length === 0) {
       assessments.push(
         result(
           observation,
@@ -136,25 +135,7 @@ async function assessGroupedSelectors(
       );
       continue;
     }
-    const rawRecord = decodeTxtPresentation(txtRecords[0]?.data ?? "", {
-      allowUnquoted: true,
-    });
-    if (rawRecord === null) {
-      assessments.push(
-        result(
-          observation,
-          dnsName,
-          "invalid",
-          null,
-          null,
-          stale,
-          "The DKIM TXT presentation is malformed.",
-          ROTATION_REMEDIATION,
-        ),
-      );
-      continue;
-    }
-    const record = parseDkimRecord(rawRecord);
+    const record = parseDkimRecord(txtRecords[0] ?? "");
     const key = await inspectDkimPublicKey(record, options.subtle ?? crypto.subtle);
     if (key.status === "revoked") {
       assessments.push(

@@ -70,7 +70,7 @@ function dependencies(all: SourceDatabase["all"]): ApiHandlerDependencies {
           Status: 0,
           Answer:
             name === "example.invalid" && type === "TXT"
-              ? [{ name, type: 16, TTL: 300, data: '"v=spf1 -all"' }]
+              ? [{ name, type: 16, TTL: 300, data: "v=spf1 -all" }]
               : [],
         },
       });

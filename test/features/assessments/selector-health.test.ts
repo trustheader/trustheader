@@ -22,10 +22,10 @@ describe("selector snapshot evidence", () => {
     });
   });
 
-  it("concatenates character strings within one TXT RR before parsing", () => {
+  it("projects flags from one complete TXT record stored in the snapshot", () => {
     const [selector] = projectSelectorSnapshotEvidence([
       snapshot("mail", "2026-08-18T00:00:00.000Z", "present", [
-        '"v=DKIM1; k=rsa; p=MAkCAQM" "CAQE=; t=y"',
+        "v=DKIM1; k=rsa; p=MAkCAQMCAQE=; t=y",
       ]),
     ]);
 
@@ -37,6 +37,19 @@ describe("selector snapshot evidence", () => {
       isRevoked: false,
       isTestMode: true,
       flags: ["y"],
+    });
+  });
+
+  it("does not infer a valid key or flags from a literal quoted TXT value", () => {
+    const [selector] = projectSelectorSnapshotEvidence([
+      snapshot("mail", "2026-08-18T00:00:00.000Z", "present", ['"v=DKIM1; p=QUJD; t=y"']),
+    ]);
+
+    expect(selector).toMatchObject({
+      state: "present",
+      answerCount: 1,
+      keyType: "unknown",
+      isTestMode: null,
     });
   });
 

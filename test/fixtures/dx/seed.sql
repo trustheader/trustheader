@@ -488,9 +488,9 @@ INSERT INTO domain_dns_snapshot_record (
 )
 VALUES
   ('default', 'seed-snapshot-current', 'dmarc', '_dmarc.example.invalid', 'TXT', '', 0, 'present',
-   '"v=DMARC1; p=reject; rua=mailto:reports@example.invalid"', NULL, NULL),
+   'v=DMARC1; p=reject; rua=mailto:reports@example.invalid', NULL, NULL),
   ('default', 'seed-snapshot-current', 'spf', 'example.invalid', 'TXT', '', 0, 'present',
-   '"v=spf1 ip4:192.0.2.54 include:_spf.used.example.invalid include:_spf.unused.example.invalid -all"', NULL, NULL),
+   'v=spf1 ip4:192.0.2.54 include:_spf.used.example.invalid include:_spf.unused.example.invalid -all', NULL, NULL),
   ('default', 'seed-snapshot-unavailable', 'dmarc', '_dmarc.unavailable.example.invalid', 'TXT', '', 0, 'unresolved', NULL, NULL, 'dns-error')
 ON CONFLICT (tenant_id, snapshot_id, record_kind, lookup_name, record_type, selector_key, answer_index)
 DO UPDATE SET state = excluded.state, value = excluded.value, error_code = excluded.error_code;

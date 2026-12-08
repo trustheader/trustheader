@@ -169,7 +169,7 @@ describe("DKIM key observation persistence", () => {
           selectorKey: "selector-a",
           answerIndex: 0,
           state: "present",
-          value: '"v=DKIM1; p=b25l"',
+          value: "v=DKIM1; p=b25l",
           preference: null,
           errorCode: null,
         },
@@ -239,7 +239,7 @@ describe("DKIM key observation persistence", () => {
           recordType: "TXT",
           selectorKey: "direct",
           state: "present",
-          value: '"v=DKIM1; k=rsa; p=b25l"',
+          value: "v=DKIM1; k=rsa; p=b25l",
         },
         {
           ...base,

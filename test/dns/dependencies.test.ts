@@ -165,7 +165,7 @@ function txt(value: string): DnsResponse {
     resolver: "primary",
     message: {
       Status: 0,
-      Answer: [{ name: "example.invalid", type: 16, TTL: 300, data: `"${value}"` }],
+      Answer: [{ name: "example.invalid", type: 16, TTL: 300, data: value }],
     },
   };
 }

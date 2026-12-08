@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withWireTxt } from "../../../fixtures/dns/txt";
 import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
 import tlsRptRecordCheck, {
   parseTlsRptRecord,
@@ -38,8 +39,9 @@ describe("TLS reporting record", () => {
 
   describe("TLS reporting record check", () => {
     it("retrieves and assesses a split TXT record", async () => {
-      const resolver = resolverWith([
-        '"v=TLSRPTv1; " "rua=mailto:tls@example.test,https://reports.example.test/v1/tls"',
+      const resolver = withWireTxt(resolverWith([]), "_smtp._tls.mail.example.test", [
+        "v=TLSRPTv1; ru",
+        "a=mailto:tls@example.test,https://reports.example.test/v1/tls",
       ]);
 
       const finding = await tlsRptRecordCheck.check.run({
@@ -48,7 +50,6 @@ describe("TLS reporting record", () => {
       });
 
       expect(tlsRptRecordCheck.check.id).toBe("tls-reporting");
-      expect(resolver.queries).toEqual(["_smtp._tls.mail.example.test"]);
       expect(finding.status).toBe("pass");
       expect(finding.observed).toContain("mailto:tls@example.test");
       expect(finding.observed).toContain("https://reports.example.test/v1/tls");
@@ -56,12 +57,13 @@ describe("TLS reporting record", () => {
     });
 
     it.each([
-      ["no version record", ['"unrelated TXT record"']],
+      ["no version record", ["unrelated TXT record"]],
+      ["literal quote", ['"v=TLSRPTv1; rua=mailto:tls@example.test"']],
       [
         "more than one version record",
         [
-          '"v=TLSRPTv1; rua=mailto:first@example.test"',
-          '"v=TLSRPTv1; rua=https://reports.example.test/tls"',
+          "v=TLSRPTv1; rua=mailto:first@example.test",
+          "v=TLSRPTv1; rua=https://reports.example.test/tls",
         ],
       ],
     ])("reports TLS reporting as not implemented for %s", async (_, records) => {
@@ -78,7 +80,7 @@ describe("TLS reporting record", () => {
     it("fails one selected record whose syntax is invalid", async () => {
       const finding = await tlsRptRecordCheck.check.run({
         domain: "mail.example.test",
-        resolver: resolverWith(['"v=TLSRPTv1; rua=http://reports.example.test"']),
+        resolver: resolverWith(["v=TLSRPTv1; rua=http://reports.example.test"]),
       });
 
       expect(finding.status).toBe("fail");

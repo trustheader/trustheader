@@ -264,8 +264,8 @@ function resolver(failures: Partial<Record<"MX" | "TXT", Error>>): Resolver {
                 type: 16,
                 TTL: 60,
                 data: name.startsWith("_dmarc.")
-                  ? '"v=DMARC1; p=reject; sp=reject; np=reject; rua=mailto:aggregate@reports.example.invalid"'
-                  : '"v=spf1 -all"',
+                  ? "v=DMARC1; p=reject; sp=reject; np=reject; rua=mailto:aggregate@reports.example.invalid"
+                  : "v=spf1 -all",
               },
             ];
       return {

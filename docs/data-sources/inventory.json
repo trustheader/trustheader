@@ -127,7 +127,7 @@
       "reviewedInputs": [
         {
           "path": "src/assessment/checks/bimi/record.ts",
-          "sha256": "ad40872e3c3e3202fd77cda5664f4784b872f2e9fb75cddfb9c6ccee7af24124"
+          "sha256": "fddbb1d694fd9decf7a55ce8808954d3fd5ea3cd282c6384539b6c1c9b0c2a6a"
         }
       ]
     },

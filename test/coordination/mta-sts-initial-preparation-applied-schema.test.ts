@@ -775,7 +775,7 @@ function resolverForTxt(recordDomain: string, policyId: string) {
               name: `_mta-sts.${recordDomain}.`,
               type: 16,
               TTL: 300,
-              data: `"v=STSv1; id=${policyId}"`,
+              data: `v=STSv1; id=${policyId}`,
             },
           ],
         },

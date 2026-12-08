@@ -222,6 +222,17 @@ describe("report ARC authentication", () => {
     ).toEqual(unavailable());
   });
 
+  it("does not turn a literal quoted DNS key into evidence for an ARC pass", async () => {
+    const result = await verifyReportArcAuthentication(
+      bytes(await signedMessage()),
+      "receiver.example.invalid",
+      "2026-08-20T00:00:00.000Z",
+      resolver(`"${publicKeyRecord}"`),
+    );
+
+    expect(result).toEqual(unavailable());
+  });
+
   it("rejects a DKIM key whose version tag is not first", async () => {
     const result = await verifyReportArcAuthentication(
       bytes(await signedMessage()),

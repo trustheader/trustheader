@@ -1,11 +1,9 @@
-import { decodeTxtPresentation } from "../assessment/checks/txt";
 import type { DomainDnsSnapshot } from "./snapshot";
 import {
   summarizeVerification,
   verifyRecord,
   type DomainVerification,
   type RequiredDnsRecord,
-  type RecordVerification,
   type RecordStatus,
   type VerificationStatus,
 } from "./records";
@@ -37,25 +35,16 @@ export function verificationFromSnapshot(
     const rows = snapshot.records.filter(
       (item) => item.recordKind === kind && item.lookupName === record.name,
     );
-    let unresolved =
+    const unresolved =
       rows.length === 0 ||
       rows.some(
         (item) => item.state === "unresolved" || (item.state === "present" && item.value === null),
       );
-    const observed: string[] = [];
-    for (const item of rows) {
-      if (item.state !== "present" || item.value === null) continue;
-      const decoded = decodeTxtPresentation(item.value, {
-        allowUnquoted: true,
-      });
-      if (decoded === null) {
-        unresolved = true;
-      } else {
-        observed.push(decoded);
-      }
-    }
+    const observed = rows.flatMap(({ state, value }) =>
+      state === "present" && value !== null ? [value] : [],
+    );
     results.push(
-      verifySnapshotRecord(record, {
+      verifyRecord(record, {
         name: record.name,
         records: observed,
         unresolved,
@@ -85,26 +74,6 @@ export function domainHealthFromSnapshot(
       .length,
     externalAuthorization: externalAuthorizationHealth(required, verification),
   };
-}
-
-function verifySnapshotRecord(
-  required: RequiredDnsRecord,
-  observed: Parameters<typeof verifyRecord>[1],
-): RecordVerification {
-  const verification = verifyRecord(required, observed);
-  if (
-    required.kind === "external-authorization" &&
-    verification.status === "missing" &&
-    !observed.unresolved &&
-    observed.records.length > 0
-  ) {
-    return Object.freeze({
-      ...verification,
-      status: "mismatch" as const,
-      detail: `A TXT record exists at ${required.name}, but its value does not authorise this reporting destination.`,
-    });
-  }
-  return verification;
 }
 
 function externalAuthorizationHealth(

@@ -316,7 +316,7 @@ function dnsResponse(...records: string[]): DnsResponse {
         name: "selector._domainkey.example.invalid.",
         type: 16,
         TTL: 300,
-        data: `"${data}"`,
+        data,
       })),
     },
   };

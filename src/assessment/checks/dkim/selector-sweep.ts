@@ -1,7 +1,7 @@
 import type { Resolver } from "../../../shared/resolver";
 import { isDkimSelectorObservation, narrowAssessmentContext } from "../../context";
 import { defineCheck } from "../../registry";
-import { decodeTxtPresentation } from "../txt";
+import { readTxtAnswer } from "../txt";
 import { parseDkimRecord } from "./record";
 import type { Finding } from "../../../shared/types";
 import selectorCatalogueData from "../../data/dkim/selector-catalogue.json" with { type: "json" };
@@ -202,7 +202,10 @@ export async function sweepDkimSelectors(
       );
       continue;
     }
-    if (response.transport !== "json") {
+    let records: readonly string[];
+    try {
+      records = readTxtAnswer(response).records;
+    } catch {
       failures.push(
         Object.freeze({
           selector: candidate.selector,
@@ -212,22 +215,7 @@ export async function sweepDkimSelectors(
       );
       continue;
     }
-    if (response.message.Status === 3) continue;
-    if (response.message.Status !== 0) {
-      failures.push(
-        Object.freeze({
-          selector: candidate.selector,
-          dnsName,
-          reason: "inconclusive-response" as const,
-        }),
-      );
-      continue;
-    }
-    const dkimRecordCount = (response.message.Answer ?? []).filter(({ type, data }) => {
-      if (type !== 16) return false;
-      const raw = decodeTxtPresentation(data, { allowUnquoted: true });
-      return raw !== null && parseDkimRecord(raw).valid;
-    }).length;
+    const dkimRecordCount = records.filter((record) => parseDkimRecord(record).valid).length;
     if (dkimRecordCount === 0) continue;
     hits.push(Object.freeze({ ...candidate, dnsName, dkimRecordCount }));
   }

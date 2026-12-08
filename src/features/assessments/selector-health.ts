@@ -1,3 +1,5 @@
+import { parseDkimRecord } from "../../assessment/checks/dkim/record";
+
 export type SelectorEvidenceState = "present" | "absent" | "unresolved" | "ambiguous";
 
 export type SelectorEvidenceProvenance = "catalogue" | "operator" | "observed-in-report";
@@ -160,52 +162,23 @@ function currentEvidence(
     };
   }
   const record = parseDkimRecord(snapshot.answers[0] ?? "");
+  const type = record.tags.k;
   return {
     state: "present",
     answerCount: 1,
     observedAt: snapshot.observedAt,
-    keyType: record.keyType,
-    keyBits: record.keyType === "ed25519" || record.key === null ? null : keyBits(record.key),
-    isRevoked: record.key === "",
-    isTestMode: record.flags.includes("y"),
-    flags: Object.freeze(record.flags),
+    keyType: record.valid && (type === "rsa" || type === "ed25519") ? type : "unknown",
+    keyBits: record.valid && type !== "ed25519" ? keyBits(record.tags.p) : null,
+    isRevoked: record.valid ? record.revoked : null,
+    isTestMode: record.valid ? record.tags.t.includes("y") : null,
+    flags: record.valid ? record.tags.t : Object.freeze([]),
   };
 }
 
 function selectorMaterial(snapshot: SelectorSnapshotInput): string | null {
   if (snapshot.state !== "present" || snapshot.answers.length !== 1) return null;
   const record = parseDkimRecord(snapshot.answers[0] ?? "");
-  return `${record.keyType ?? "unknown"}:${record.key ?? ""}`;
-}
-
-function parseDkimRecord(value: string): {
-  readonly keyType: "rsa" | "ed25519" | "unknown" | null;
-  readonly key: string | null;
-  readonly flags: readonly string[];
-} {
-  const joined = joinTxtCharacterStrings(value);
-  const tags = new Map<string, string>();
-  for (const segment of joined.split(";")) {
-    const [name, ...rest] = segment.split("=");
-    if (name === undefined || rest.length === 0) continue;
-    tags.set(name.trim().toLowerCase(), rest.join("=").trim());
-  }
-  const keyType = tags.get("k")?.toLowerCase() ?? "rsa";
-  const flags = (tags.get("t") ?? "")
-    .split(":")
-    .map((flag) => flag.trim().toLowerCase())
-    .filter((flag) => flag !== "");
-  return {
-    keyType: keyType === "rsa" || keyType === "ed25519" ? keyType : "unknown",
-    key: tags.get("p") ?? null,
-    flags,
-  };
-}
-
-function joinTxtCharacterStrings(value: string): string {
-  const quoted = [...value.matchAll(/"((?:[^"\\]|\\.)*)"/gu)];
-  if (quoted.length === 0) return value.trim();
-  return quoted.map((match) => (match[1] ?? "").replace(/\\(.)/gu, "$1")).join("");
+  return record.valid ? `${record.tags.k}:${record.tags.p}` : null;
 }
 
 function keyBits(key: string): number | null {

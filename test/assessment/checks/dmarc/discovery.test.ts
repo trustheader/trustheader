@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { withWireTxt, wireTxtAnswer } from "../../../fixtures/dns/txt";
 import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
 import organisationalDomainCheck, {
   compareDiscoveryWithPsl,
@@ -121,28 +122,17 @@ describe("RFC 9989 DMARC tree walk", () => {
     expect(result.queryNames).toEqual(["_dmarc.mail.example.test", "_dmarc.example.test"]);
   });
 
-  it("treats an out-of-range TXT decimal escape as an inconclusive lookup", async () => {
-    const resolver: Resolver = {
-      query: (name) =>
-        Promise.resolve({
-          transport: "json",
-          resolver: "primary",
-          message: {
-            Status: 0,
-            Answer:
-              name === "_dmarc.example.test"
-                ? [
-                    {
-                      name,
-                      type: 16,
-                      TTL: 300,
-                      data: '"\\999=DMARC1; p=reject"',
-                    },
-                  ]
-                : [],
-          },
-        }),
-    };
+  it("treats an out-of-range wire TXT length as an inconclusive lookup", async () => {
+    const resolver = withWireTxt(
+      mappedResolver({}),
+      "_dmarc.example.test",
+      ["v=DMARC1; p=reject"],
+      async (query, chunks) => {
+        const bytes = await wireTxtAnswer(query, chunks).arrayBuffer();
+        new Uint8Array(bytes)[query.byteLength + 12] = 255;
+        return new Response(bytes);
+      },
+    );
 
     const result = await walkDmarcTree("example.test", resolver);
 
@@ -284,7 +274,7 @@ function mappedResolver(
             name,
             type: 16,
             TTL: 300,
-            data: `"${record}"`,
+            data: record,
           })),
         },
       });

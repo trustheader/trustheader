@@ -2,7 +2,8 @@ import {
   DKIM_SELECTOR_CATALOGUE,
   expandDkimSelectorCatalogue,
 } from "../assessment/checks/dkim/selector-sweep";
-import type { RecordType, Resolver } from "../shared/resolver";
+import { readTxtAnswer } from "../assessment/checks/txt";
+import type { Resolver } from "../shared/resolver";
 
 export type SnapshotTrigger = "onboarding" | "scheduled" | "on-demand";
 export type SnapshotRecordState = "present" | "absent" | "unresolved";
@@ -22,6 +23,7 @@ export interface DomainDnsSnapshotRecord {
   readonly selectorKey: string;
   readonly answerIndex: number;
   readonly state: SnapshotRecordState;
+  /** Literal DNS content for TXT. Quotes in the value are published characters. */
   readonly value: string | null;
   readonly preference: number | null;
   readonly errorCode: string | null;
@@ -178,12 +180,29 @@ async function captureLookup(
 ): Promise<readonly DomainDnsSnapshotRecord[]> {
   try {
     const response = await resolver.query(lookup.lookupName, lookup.recordType);
+    if (lookup.recordType === "TXT") {
+      try {
+        const { records } = readTxtAnswer(response);
+        if (records.length === 0) return [absent(lookup)];
+        return records.map((value, answerIndex) =>
+          Object.freeze({
+            ...lookup,
+            answerIndex,
+            state: "present" as const,
+            value,
+            preference: null,
+            errorCode: null,
+          }),
+        );
+      } catch {
+        return [unresolved(lookup, "inconclusive-response")];
+      }
+    }
     if (response.transport !== "json") return [unresolved(lookup, "inconclusive-response")];
     if (response.message.Status === 3) return [absent(lookup)];
     if (response.message.Status !== 0) return [unresolved(lookup, "inconclusive-response")];
-    const answers = (response.message.Answer ?? []).filter(
-      (answer) => answer.type === recordTypeCode(lookup.recordType),
-    );
+    const typeCode = lookup.recordType === "MX" ? 15 : 5;
+    const answers = (response.message.Answer ?? []).filter((answer) => answer.type === typeCode);
     if (answers.length === 0) return [absent(lookup)];
     return answers.map((answer, answerIndex) => {
       const preference = lookup.recordType === "MX" ? mxPreference(answer.data) : null;
@@ -251,12 +270,6 @@ function dkimSelectors(
 
 function validSelector(value: string): boolean {
   return value.length > 0 && value.length <= 63 && /^[a-z0-9_-]+$/u.test(value);
-}
-
-function recordTypeCode(type: RecordType): number {
-  if (type === "TXT") return 16;
-  if (type === "MX") return 15;
-  return 5;
 }
 
 function mxPreference(value: string): number | null {

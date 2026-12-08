@@ -2,7 +2,6 @@ import { walkDmarcTree } from "../assessment/checks/dmarc/discovery";
 import { lookupTxt } from "../assessment/checks/dmarc/dns";
 import { assessExternalDestinations } from "../assessment/checks/dmarc/external-destinations";
 import { type ParsedSpfRecord, parseSpfRecord } from "../assessment/checks/spf/parser";
-import { decodeTxtPresentation } from "../assessment/checks/txt";
 import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import { defaultFetch } from "../shared/fetcher";
 import type { Resolver } from "../shared/resolver";
@@ -236,22 +235,9 @@ async function singleSpfRecord(
   record: ParsedSpfRecord | null;
 }> {
   try {
-    const response = await resolver.query(name, "TXT");
-    if (
-      response.transport !== "json" ||
-      (response.message.Status !== 0 && response.message.Status !== 3)
-    )
-      return {
-        status: "transient-unreachable",
-        detail: "DNS response was inconclusive.",
-        record: null,
-      };
-    const records = (response.message.Answer ?? [])
-      .filter((answer) => answer.type === 16)
-      .map((answer) => decodeTxtPresentation(answer.data, { allowUnquoted: true }))
-      .filter((value): value is string => value !== null)
-      .filter((value) => /^v=spf1(?:\s|$)/iu.test(value));
-    if (response.message.Status === 3 || records.length === 0)
+    const lookup = await lookupTxt(resolver, name);
+    const records = lookup.records.filter((value) => /^v=spf1(?:\s|$)/iu.test(value));
+    if (records.length === 0)
       return {
         status: "hard-failure",
         detail: "No SPF record was published at the referenced target.",

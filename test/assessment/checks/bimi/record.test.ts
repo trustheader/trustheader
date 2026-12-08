@@ -14,7 +14,7 @@ function txtResponse(...records: string[]): DnsResponse {
         name: "example.test.",
         type: 16,
         TTL: 300,
-        data: `"${data}"`,
+        data,
       })),
     },
   };
@@ -131,7 +131,7 @@ describe("BIMI record and logo check", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("decodes decimal escapes in TXT character strings", async () => {
+  it("does not turn a literal backslash escape in TXT into a valid BIMI version", async () => {
     const fetcher = vi.fn<typeof fetch>();
     const query = vi.fn<Resolver["query"]>((name) =>
       Promise.resolve(
@@ -146,8 +146,8 @@ describe("BIMI record and logo check", () => {
         fetcher,
       }),
     ).resolves.toMatchObject({
-      status: "pass",
-      observed: "Valid explicit no-logo declaration at the default selector",
+      status: "info",
+      observed: "No BIMI assertion at the default selector",
     });
     expect(fetcher).not.toHaveBeenCalled();
   });

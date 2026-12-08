@@ -13,7 +13,7 @@ function txtResponse(...records: string[]): DnsResponse {
         name: "example.test.",
         type: 16,
         TTL: 300,
-        data: `"${data}"`,
+        data,
       })),
     },
   };

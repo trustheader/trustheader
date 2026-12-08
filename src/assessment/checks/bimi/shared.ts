@@ -1,5 +1,5 @@
 import type { DnsResponse } from "../../../shared/resolver";
-import { decodeTxtPresentation } from "../txt";
+import { readTxtAnswer } from "../txt";
 
 export interface BimiAssertion {
   readonly raw: string;
@@ -55,15 +55,12 @@ export function parseBimiAssertion(record: string): BimiAssertion | null {
   });
 }
 
-export function txtRecords(response: DnsResponse): string[] {
-  if (response.transport !== "json" || response.message.Status !== 0) {
+export function txtRecords(response: DnsResponse): readonly string[] {
+  try {
+    return readTxtAnswer(response).records;
+  } catch {
     return [];
   }
-
-  return (response.message.Answer ?? [])
-    .filter(({ type }) => type === 16)
-    .map(({ data }) => decodeTxtPresentation(data, { allowUnquoted: true }))
-    .filter((record): record is string => record !== null);
 }
 
 export function tagValues(record: string): Map<string, string> | null {

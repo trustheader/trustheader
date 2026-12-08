@@ -4,7 +4,7 @@ import { defineCheck } from "../../registry";
 import { lookupTxt } from "../dmarc/dns";
 import { assessDmarcRecords } from "../dmarc/record";
 import { fetchAndValidateLogo } from "./media";
-import { parseBimiAssertion, txtRecords } from "./shared";
+import { parseBimiAssertion } from "./shared";
 
 const CHECK_ID = "bimi-record-logo";
 
@@ -18,17 +18,7 @@ const plugin = defineCheck(
     remediation: "Publish a valid BIMI assertion only after DMARC is fully enforced.",
     async run(value) {
       const context = narrowAssessmentContext(value);
-      const bimiResponse = await context.resolver.query(`default._bimi.${context.domain}`, "TXT");
-      if (bimiResponse.transport !== "json") {
-        throw new Error("BIMI checks require structured DNS responses.");
-      }
-      if (bimiResponse.message.Status !== 0 && bimiResponse.message.Status !== 3) {
-        throw new Error(
-          `BIMI TXT lookup returned response code ${String(bimiResponse.message.Status)}.`,
-        );
-      }
-
-      const records = txtRecords(bimiResponse);
+      const { records } = await lookupTxt(context.resolver, `default._bimi.${context.domain}`);
       const attemptedAssertions = records.filter((record) => /^\s*v\s*=\s*BIMI/i.test(record));
       if (attemptedAssertions.length === 0) {
         return {

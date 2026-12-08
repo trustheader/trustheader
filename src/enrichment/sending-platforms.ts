@@ -1,5 +1,5 @@
 import { parseSpfRecord, type SpfMechanism } from "../assessment/checks/spf/parser";
-import { decodeTxtPresentation } from "../assessment/checks/txt";
+import { readTxtAnswer } from "../assessment/checks/txt";
 import { formatIpv6, parseIpv4, parseIpv6 } from "../shared/ip";
 import type { Resolver } from "../shared/resolver";
 
@@ -288,10 +288,7 @@ async function mxHosts(domain: string, state: ExpansionState): Promise<readonly 
 async function txtRecord(domain: string, state: ExpansionState): Promise<string | null> {
   const records = await queryRecords(domain, "TXT", state);
   if (records === null) return null;
-  const candidates = records
-    .map((record) => decodeTxtPresentation(record, { allowUnquoted: true }))
-    .filter((record): record is string => record !== null)
-    .filter((record) => /^v=spf1(?:\s|$)/iu.test(record));
+  const candidates = records.filter((record) => /^v=spf1(?:\s|$)/iu.test(record));
   if (candidates.length === 0) {
     state.truncated.add("no-record");
     return null;
@@ -315,11 +312,17 @@ async function queryRecords(
   state.lookups += 1;
   try {
     const response = await state.resolver.query(name, type);
+    if (type === "TXT") {
+      const { records, responseCode } = readTxtAnswer(response);
+      if (responseCode === 0) return records;
+      state.truncated.add("dns-error");
+      return null;
+    }
     if (response.transport !== "json" || response.message.Status !== 0) {
       state.truncated.add("dns-error");
       return null;
     }
-    const typeCode = type === "A" ? 1 : type === "AAAA" ? 28 : type === "MX" ? 15 : 16;
+    const typeCode = type === "A" ? 1 : type === "AAAA" ? 28 : 15;
     return (response.message.Answer ?? [])
       .filter((answer) => answer.type === typeCode)
       .map((answer) => answer.data);

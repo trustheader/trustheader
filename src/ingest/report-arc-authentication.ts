@@ -1,4 +1,4 @@
-import { decodeTxtPresentation } from "../assessment/checks/txt";
+import { readTxtAnswer } from "../assessment/checks/txt";
 import type { Resolver } from "../shared/resolver";
 import { Sha256 } from "../storage/archive";
 import type { TrustedAuthenticationEvidence } from "./authenticity-provenance";
@@ -267,13 +267,11 @@ async function loadArcKey(
 ): Promise<ArrayBuffer | null> {
   const selector = requiredTag(tags, "s");
   if (!/^[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?$/iu.test(selector)) return null;
-  const response = await resolver.query(`${selector}._domainkey.${TRUSTED_ARC_DOMAIN}`, "TXT");
-  if (response.transport !== "json" || response.message.Status !== 0) return null;
-  const records = (response.message.Answer ?? []).filter(({ type }) => type === 16);
+  const { records } = readTxtAnswer(
+    await resolver.query(`${selector}._domainkey.${TRUSTED_ARC_DOMAIN}`, "TXT"),
+  );
   if (records.length !== 1 || records[0] === undefined) return null;
-  const decoded = decodeTxtPresentation(records[0].data, { allowUnquoted: true });
-  if (decoded === null) return null;
-  const keyTags = parseTags(decoded);
+  const keyTags = parseTags(records[0]);
   const version = keyTags.get("v");
   if (version !== undefined && (version !== "DKIM1" || keyTags.keys().next().value !== "v"))
     return null;

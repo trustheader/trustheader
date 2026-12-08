@@ -62,10 +62,10 @@ class CorpusResolver implements Resolver {
 }
 
 function txt(...chunks: readonly string[]): string {
-  return chunks.map((chunk) => JSON.stringify(chunk)).join(" ");
+  return chunks.join("");
 }
 
-const CONTROL_CHARACTER_POLICY = '"v=spf1 a:ctrl.example.com\u000bptr -all"';
+const CONTROL_CHARACTER_POLICY = "v=spf1 a:ctrl.example.com\u000bptr -all";
 
 function context(
   domain: string,

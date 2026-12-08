@@ -300,7 +300,11 @@ export function assessDmarcRecords(rawRecords: readonly string[]): DmarcRecordAs
     return Object.freeze({
       records: Object.freeze([]),
       status: "missing" as const,
-      findings: Object.freeze(["No DMARC policy record was found."]),
+      findings: Object.freeze([
+        rawRecords.length === 0
+          ? "No DMARC policy record was found."
+          : "TXT records were found, but none starts with v=DMARC1.",
+      ]),
     });
   }
 

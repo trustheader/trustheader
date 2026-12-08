@@ -127,7 +127,7 @@ export async function createReportArcAuthenticationFixture(): Promise<ReportArcA
                 name: "test._domainkey.cloudflare-email.net",
                 type: 16,
                 TTL: 300,
-                data: JSON.stringify(keyRecord),
+                data: keyRecord,
               },
             ],
           },

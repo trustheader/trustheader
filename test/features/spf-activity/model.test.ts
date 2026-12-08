@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildSpfActivity } from "../../../src/features/spf-activity/model";
 import type { DnsResponse, RecordType, Resolver } from "../../../src/shared/resolver";
+import { withWireTxt } from "../../fixtures/dns/txt";
 
 const typeCodes: Readonly<Record<RecordType, number>> = {
   A: 1,
@@ -66,13 +67,16 @@ describe("SPF include activity", () => {
           messageCount: 2,
         },
       ],
-      resolver: new FixtureResolver({
-        "example.invalid|TXT": [
-          '"v=spf1 include:active.invalid include:quiet.invalid ip4:198.51.100.0/24 -all"',
-        ],
-        "active.invalid|TXT": ['"v=spf1 ip4:192.0.2.0/24 -all"'],
-        "quiet.invalid|TXT": ['"v=spf1 ip4:203.0.113.0/24 -all"'],
-      }),
+      resolver: withWireTxt(
+        new FixtureResolver({
+          "example.invalid|TXT": [
+            "v=spf1 include:active.invalid include:quiet.invalid ip4:198.51.100.0/24 -all",
+          ],
+          "quiet.invalid|TXT": ["v=spf1 ip4:203.0.113.0/24 -all"],
+        }),
+        "active.invalid",
+        ["v=spf1 ip4:192.0.2.", "0/24 -all"],
+      ),
     });
 
     expect(activity.terms).toEqual(
@@ -111,7 +115,7 @@ describe("SPF include activity", () => {
       rangeDays: 7,
       observations: [],
       resolver: new FixtureResolver({
-        "example.invalid|TXT": ['"v=spf1 exists:%{i}.dynamic.invalid -all"'],
+        "example.invalid|TXT": ["v=spf1 exists:%{i}.dynamic.invalid -all"],
       }),
     });
 
@@ -132,7 +136,7 @@ describe("SPF include activity", () => {
       rangeDays: 30,
       observations: [],
       resolver: new FixtureResolver({
-        "example.invalid|TXT": ['"v=spf1 include:unavailable.invalid -all"'],
+        "example.invalid|TXT": ["v=spf1 include:unavailable.invalid -all"],
         "unavailable.invalid|TXT": "error",
       }),
     });

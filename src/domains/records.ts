@@ -140,17 +140,19 @@ export function verifyRecord(
   }
 
   const candidates = observed.records.filter((record) =>
-    /^\s*[vV]\s*=\s*DMARC1\s*;?/u.test(record),
+    /^\s*[vV]\s*=\s*DMARC1\s*(?:;|$)/u.test(record),
   );
 
   if (candidates.length === 0) {
     return Object.freeze({
       ...base,
-      status: "missing" as const,
+      status: observed.records.length === 0 ? ("missing" as const) : ("mismatch" as const),
       detail:
         observed.records.length === 0
           ? `No TXT record exists at ${required.name}.`
-          : `A TXT record exists at ${required.name} but none of them start with v=DMARC1.`,
+          : required.kind === "external-authorization"
+            ? `A TXT record exists at ${required.name}, but its value does not authorise this reporting destination.`
+            : `A TXT record exists at ${required.name} but none of them start with v=DMARC1.`,
       suggestedValue: null,
     });
   }
