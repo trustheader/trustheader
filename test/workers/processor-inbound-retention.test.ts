@@ -44,13 +44,24 @@ describe("scheduled inbound evidence retention", () => {
     }
   });
 
+  const privateDetail = 'synthetic subject and body\n"probe@example.invalid"';
   it.each([
-    [new Error('D1 mutation invalid\n"detail"'), 'D1 mutation invalid\n"detail"'],
-    [new Error("x".repeat(300)), "x".repeat(240)],
-    [{ body: "not an Error; do not serialize" }, "unknown"],
+    [
+      "named Error",
+      Object.assign(new Error(privateDetail), { name: "SyntheticSubject" }),
+      "Error",
+      "Unexpected processor error.",
+    ],
+    [
+      "long Error",
+      new TypeError(privateDetail.repeat(30)),
+      "TypeError",
+      "Unexpected processor error.",
+    ],
+    ["non-Error", { body: privateDetail }, "Unknown", "Non-Error value thrown."],
   ])(
-    "logs bounded JSON error detail without serializing the thrown object",
-    async (failure, message) => {
+    "logs bounded diagnostics without serialising a %s",
+    async (_case, failure, errorClass, errorMessage) => {
       retention.mockRejectedValue(failure);
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
       const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -59,8 +70,11 @@ describe("scheduled inbound evidence retention", () => {
         const event = error.mock.calls
           .map(([value]) => JSON.parse(String(value)) as Record<string, unknown>)
           .find((value) => value.event === "inbound-evidence-retention-failed");
-        expect(event?.error).toBe(message);
+        expect(event).toMatchObject({ errorClass, errorMessage, elapsedMs: expect.any(Number) });
         expect(event).not.toHaveProperty("body");
+        expect(JSON.stringify([...log.mock.calls, ...error.mock.calls])).not.toMatch(
+          /synthetic subject|probe@example\.invalid|SyntheticSubject/u,
+        );
       } finally {
         log.mockRestore();
         error.mockRestore();

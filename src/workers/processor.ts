@@ -104,6 +104,7 @@ import {
   REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
   type WorkerTracing,
 } from "../observability";
+import { logProcessorFailure } from "../observability/processor-failure";
 import {
   createSendingPlatformCatalogueAccessor,
   promoteSendingPlatformCatalogue,
@@ -252,6 +253,7 @@ async function runAndLogScheduledExportWork(
   cron: string,
   run: (env: Cloudflare.ProcessorEnv) => Promise<ScheduledExportProcessorResult>,
 ): Promise<unknown | undefined> {
+  const startedAt = Date.now();
   try {
     const result = await run(env);
     const failedRuns = Object.values(result.results).reduce(
@@ -275,15 +277,7 @@ async function runAndLogScheduledExportWork(
       ? undefined
       : new Error(`Scheduled export work failed for ${String(failedRuns)} run(s).`);
   } catch (error: unknown) {
-    console.error(
-      JSON.stringify({
-        timestamp: new Date().toISOString(),
-        level: "error",
-        event: "scheduled-exports-failed",
-        worker: "processor",
-        cron,
-      }),
-    );
+    logProcessorFailure("scheduled-exports-failed", error, startedAt, { cron });
     return error;
   }
 }
@@ -517,8 +511,10 @@ function promotedPlatformKey(address: string, dataset: PlatformSpfDataset | null
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
     async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
-      if (controller.cron === RETAINED_RECONCILIATION_CRON) {
+      const cron = controller.cron;
+      if (cron === RETAINED_RECONCILIATION_CRON) {
         let firstFailure: unknown;
+        let startedAt = Date.now();
         try {
           const deleted = await expireInboundCaptureRecords(env.DB);
           if (deleted > 0) {
@@ -532,17 +528,11 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               }),
             );
           }
-        } catch {
+        } catch (error: unknown) {
           firstFailure = new Error("inbound capture expiry failed");
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "error",
-              event: "inbound-capture-expiry-failed",
-              worker: "processor",
-            }),
-          );
+          logProcessorFailure("inbound-capture-expiry-failed", error, startedAt, { cron });
         }
+        startedAt = Date.now();
         try {
           const retention = await runInboundEvidenceRetention({
             database: createD1InboundEvidenceRetentionDatabase(env.DB),
@@ -565,16 +555,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           );
         } catch (error: unknown) {
           firstFailure ??= new Error("inbound evidence retention failed");
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              event: "inbound-evidence-retention-failed",
-              level: "error",
-              worker: "processor",
-              error: error instanceof Error ? error.message.slice(0, 240) : "unknown",
-            }),
-          );
+          logProcessorFailure("inbound-evidence-retention-failed", error, startedAt, { cron });
         }
+        startedAt = Date.now();
         try {
           const result = await runRetainedReconciliation(env);
           console.log(
@@ -593,15 +576,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           }
         } catch (error: unknown) {
           firstFailure ??= error;
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "error",
-              event: "retained-reconciliation-failed",
-              worker: "processor",
-            }),
-          );
+          logProcessorFailure("retained-reconciliation-failed", error, startedAt, { cron });
         }
+        startedAt = Date.now();
         try {
           const replay = await replayPreResolutionArchives({
             database: createD1PreResolutionArchiveDatabase(env.DB),
@@ -616,17 +593,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               ...replay,
             }),
           );
-        } catch {
-          console.error(
-            JSON.stringify({
-              event: "pre-resolution-replay-failed",
-              worker: "processor",
-            }),
-          );
+        } catch (error: unknown) {
+          logProcessorFailure("pre-resolution-replay-failed", error, startedAt, { cron });
         }
         const exportFailure = await runAndLogScheduledExportWork(
           env,
-          controller.cron,
+          cron,
           options.scheduledExportWork ?? runScheduledExportWork,
         );
         firstFailure ??= exportFailure;
@@ -638,6 +610,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         return;
       }
       let firstFailure: unknown;
+      let startedAt = Date.now();
       try {
         const result = await sweepUnreachableExportPayloads({
           archive: env.ARCHIVE,
@@ -653,37 +626,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
-      } catch {
+      } catch (error: unknown) {
         // Export payload cleanup cannot prevent the rest of daily maintenance.
-        console.error(
-          JSON.stringify({
-            event: "export-payload-sweep-failed",
-            worker: "processor",
-            level: "error",
-          }),
-        );
+        logProcessorFailure("export-payload-sweep-failed", error, startedAt, { cron });
       }
-      if (
-        assessmentScheduleDue(
-          (env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE,
-          controller.cron,
-        )
-      ) {
+      if (assessmentScheduleDue((env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE, cron)) {
+        startedAt = Date.now();
         try {
           await enqueueScheduledAssessments(env);
         } catch (error: unknown) {
           firstFailure = error;
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "error",
-              event: "assessment-scheduling-failed",
-              worker: "processor",
-              cron: controller.cron,
-            }),
-          );
+          logProcessorFailure("assessment-scheduling-failed", error, startedAt, { cron });
         }
       }
+      startedAt = Date.now();
       try {
         const result = await runScheduledPortfolioMonitoring(env);
         console.log(
@@ -703,16 +659,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "portfolio-monitoring-failed",
-            worker: "processor",
-            cron: controller.cron,
-          }),
-        );
+        logProcessorFailure("portfolio-monitoring-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         const result = await runScheduledCorrespondentPosture(env);
         console.log(
@@ -727,22 +676,15 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "correspondent-posture-failed",
-            worker: "processor",
-            cron: controller.cron,
-          }),
-        );
+        logProcessorFailure("correspondent-posture-failed", error, startedAt, { cron });
       }
       const exportFailure = await runAndLogScheduledExportWork(
         env,
-        controller.cron,
+        cron,
         options.scheduledExportWork ?? runScheduledExportWork,
       );
       firstFailure ??= exportFailure;
+      startedAt = Date.now();
       try {
         const result = await runScheduledLookalikeMonitoring(env);
         if (result.enabled) {
@@ -759,44 +701,23 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         }
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "lookalike-monitoring-failed",
-            worker: "processor",
-            cron: controller.cron,
-          }),
-        );
+        logProcessorFailure("lookalike-monitoring-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         await drainScheduledAuthenticityReplays(env);
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "authenticity-replay-drain-failed",
-            worker: "processor",
-            cron: controller.cron,
-          }),
-        );
+        logProcessorFailure("authenticity-replay-drain-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         await expireScheduledFailureReports(env, new Date());
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "failure-report-retention-failed",
-            worker: "processor",
-            cron: controller.cron,
-          }),
-        );
+        logProcessorFailure("failure-report-retention-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         const now = new Date();
         const database = createD1DetailRetentionDatabase(env.DB);
@@ -848,15 +769,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         }
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "report-detail-retention-failed",
-            worker: "processor",
-          }),
-        );
+        logProcessorFailure("report-detail-retention-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         const result = await maintainRawArchives({
           database: createD1RawArchiveRetentionDatabase(env.DB),
@@ -882,15 +797,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "raw-archive-retention-failed",
-            worker: "processor",
-          }),
-        );
+        logProcessorFailure("raw-archive-retention-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         const result = await maintainResolvedNonReportArchives({
           database: createD1ResolvedArchiveRetentionDatabase(env.DB),
@@ -910,29 +819,17 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "resolved-non-report-retention-failed",
-            worker: "processor",
-          }),
-        );
+        logProcessorFailure("resolved-non-report-retention-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         await expireReceiptEvents(env.DB, new Date());
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "receipt-event-retention-failed",
-            worker: "processor",
-          }),
-        );
+        logProcessorFailure("receipt-event-retention-failed", error, startedAt, { cron });
       }
       let auditRetentionDays: number | undefined;
+      startedAt = Date.now();
       try {
         const result = await maintainAuditRetention({
           database: createD1AuditRetentionDatabase(env.DB),
@@ -955,16 +852,10 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         auditRetentionDays = result.retentionDays;
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "audit-retention-failed",
-            worker: "processor",
-          }),
-        );
+        logProcessorFailure("audit-retention-failed", error, startedAt, { cron });
       }
       if (auditRetentionDays !== undefined) {
+        startedAt = Date.now();
         try {
           const cutoff = new Date();
           cutoff.setUTCDate(cutoff.getUTCDate() - auditRetentionDays);
@@ -983,16 +874,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           );
         } catch (error: unknown) {
           firstFailure ??= error;
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "error",
-              event: "inbound-capture-window-retention-failed",
-              worker: "processor",
-            }),
-          );
+          logProcessorFailure("inbound-capture-window-retention-failed", error, startedAt, {
+            cron,
+          });
         }
       }
+      startedAt = Date.now();
       try {
         const result = await runScheduledChatSecurityRetention(env.DB, new Date());
         console.log(
@@ -1006,15 +893,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "chat-security-retention-failed",
-            worker: "processor",
-          }),
-        );
+        logProcessorFailure("chat-security-retention-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         const now = new Date();
         const database = createD1PreResolutionArchiveDatabase(env.DB);
@@ -1067,50 +948,50 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         }
       } catch (error: unknown) {
         firstFailure ??= error;
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "pre-resolution-retention-failed",
-            worker: "processor",
-          }),
-        );
+        logProcessorFailure("pre-resolution-retention-failed", error, startedAt, { cron });
       }
+      startedAt = Date.now();
       try {
         const result = await refreshAsnIndex({ bucket: env.REFERENCE_DATA });
-        logReferenceDataRefresh("info", "iptoasn", controller.cron, result);
+        logReferenceDataRefresh("iptoasn", cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
-        logReferenceDataRefresh("error", "iptoasn", controller.cron, {
-          status: "unavailable",
+        logProcessorFailure("reference-data-refreshed", error, startedAt, {
+          dataset: "iptoasn",
+          cron,
         });
       }
+      startedAt = Date.now();
       try {
         const result = await refreshPublicSuffixIndex({
           bucket: env.REFERENCE_DATA,
         });
-        logReferenceDataRefresh("info", "public-suffix-list", controller.cron, result);
+        logReferenceDataRefresh("public-suffix-list", cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
-        logReferenceDataRefresh("error", "public-suffix-list", controller.cron, {
-          status: "unavailable",
+        logProcessorFailure("reference-data-refreshed", error, startedAt, {
+          dataset: "public-suffix-list",
+          cron,
         });
       }
+      startedAt = Date.now();
       try {
         const result = await promoteSendingPlatformCatalogue({
           bucket: env.REFERENCE_DATA,
           refreshedAt: new Date().toISOString(),
         });
-        logReferenceDataRefresh("info", "sending-platform-catalogue", controller.cron, {
+        logReferenceDataRefresh("sending-platform-catalogue", cron, {
           status: result.status,
           platformCount: result.snapshot.records.length,
         });
       } catch (error: unknown) {
         firstFailure ??= error;
-        logReferenceDataRefresh("error", "sending-platform-catalogue", controller.cron, {
-          status: "unavailable",
+        logProcessorFailure("reference-data-refreshed", error, startedAt, {
+          dataset: "sending-platform-catalogue",
+          cron,
         });
       }
+      startedAt = Date.now();
       try {
         const result = await refreshPlatformSourceIntelligence({
           bucket: env.REFERENCE_DATA,
@@ -1123,11 +1004,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             concurrency: 6,
           }),
         });
-        logReferenceDataRefresh("info", "sending-platform-spf", controller.cron, result);
+        logReferenceDataRefresh("sending-platform-spf", cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
-        logReferenceDataRefresh("error", "sending-platform-spf", controller.cron, {
-          status: "unavailable",
+        logProcessorFailure("reference-data-refreshed", error, startedAt, {
+          dataset: "sending-platform-spf",
+          cron,
         });
       }
       if (firstFailure !== undefined) {
@@ -1173,17 +1055,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             reportDeadLetters.push(message);
             continue;
           }
+          const startedAt = Date.now();
           try {
             await persistInboundMessageAnalysis(env.DB, message.body, inboundRdap);
             message.ack();
           } catch (error: unknown) {
             if (message.attempts === 6) {
-              console.error({
-                event: "inbound-evidence-dead-letter-terminal-failure",
-                worker: "processor",
-                attempts: message.attempts,
-                error: error instanceof Error ? error.message.slice(0, 240) : "unknown",
-              });
+              logProcessorFailure(
+                "inbound-evidence-dead-letter-terminal-failure",
+                error,
+                startedAt,
+                {
+                  attempts: message.attempts,
+                },
+              );
             }
             message.retry({ delaySeconds: 30 });
           }
@@ -1754,22 +1639,21 @@ async function enqueueScheduledAssessments(env: Cloudflare.ProcessorEnv): Promis
 }
 
 function logReferenceDataRefresh(
-  level: "info" | "error",
   dataset: "iptoasn" | "public-suffix-list" | "sending-platform-catalogue" | "sending-platform-spf",
   cron: string,
   result: object,
 ): void {
-  const record = JSON.stringify({
-    timestamp: new Date().toISOString(),
-    level,
-    event: "reference-data-refreshed",
-    worker: "processor",
-    dataset,
-    cron,
-    ...result,
-  });
-  if (level === "error") console.error(record);
-  else console.log(record);
+  console.log(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level: "info",
+      event: "reference-data-refreshed",
+      worker: "processor",
+      dataset,
+      cron,
+      ...result,
+    }),
+  );
 }
 
 async function recordDeadLetter(
@@ -1998,7 +1882,15 @@ export default {
         environment: env,
         context,
       },
-      (tracedEnv) => processorHandler.scheduled(controller, tracedEnv),
+      async (tracedEnv) => {
+        try {
+          await processorHandler.scheduled(controller, tracedEnv);
+        } catch {
+          // The catch-site events carry the safe diagnostics. Do not let the
+          // platform log the original exception, which can contain report data.
+          throw new Error("Scheduled processor work failed.");
+        }
+      },
     );
   },
   queue(batch, env, context): Promise<void> {
