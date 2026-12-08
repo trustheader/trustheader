@@ -16,7 +16,7 @@ const surfaces = [
     screen: "alerts",
     endpoint: "/api/v1/alerts/rules",
     marker: '[data-v2-list="alerts"]',
-    tableName: "Alert rules",
+    tableName: null,
     emptyHeading: "No alert rules are available",
   },
   {
@@ -220,6 +220,16 @@ async function assertRenderedData({ surface, live, screen }) {
     return;
   }
 
+  if (surface.screen === "alerts" && expectV2) {
+    const groups = screen.getByRole("region", { name: "Rules grouped by type" });
+    await expect(groups).toBeVisible();
+    await expect(groups.locator("summary")).toHaveCount(
+      new Set(rows.map((row) => (isRecord(row) ? row.ruleType : null))).size,
+    );
+    await expect(groups.locator("li[data-rule-type]")).toHaveCount(rows.length);
+    return;
+  }
+
   if (surface.tableName !== null && expectV2) {
     const table = screen.getByRole("table", { name: surface.tableName, exact: true });
     await expect(table).toBeVisible();
@@ -252,7 +262,7 @@ function collectionFor(surface, live) {
 function focusTargetFor(screen) {
   return screen
     .locator(
-      '[role="region"][tabindex="0"], .table-scroll[tabindex="0"], button, a, input, select, textarea',
+      '[role="region"][tabindex="0"], .table-scroll[tabindex="0"], [data-v2-list="alerts"] summary, button, a, input, select, textarea',
     )
     .first();
 }

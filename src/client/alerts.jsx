@@ -14,8 +14,9 @@ import {
   ShieldWarningIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
@@ -176,9 +177,30 @@ const rulePresentation = {
 const ruleScopeKinds = {
   "ingest-pipeline-health": "tenant",
   "ingest-pipeline-quiet": "tenant",
-  "registration-change": "domain",
-  "dependency-failure": "domain",
-  "lockdown-drift": "domain",
+};
+
+const parameterFields = {
+  "compliance-posture-regression": [
+    { key: "minimumDropPercentagePoints", label: "Minimum drop (percentage points)", min: 0 },
+    { key: "minimumComparedMessages", label: "Minimum compared messages", min: 0, integer: true },
+  ],
+  "failure-spike-delivery-health": [
+    { key: "minimumBaselineDays", label: "Minimum baseline (days)", min: 0 },
+    { key: "minimumSpikePercentagePoints", label: "Minimum spike (percentage points)", min: 0 },
+    { key: "minimumComparedMessages", label: "Minimum compared messages", min: 0 },
+  ],
+  "ingest-pipeline-health": [{ key: "spikeMultiplier", label: "Spike multiplier", min: 1 }],
+  "no-report": [
+    {
+      key: "expectedReportIntervalSeconds",
+      label: "Expected DMARC report interval (seconds)",
+      min: 1,
+      max: 31_536_000,
+      integer: true,
+      required: true,
+    },
+  ],
+  "registration-change": [{ key: "expiryWarningDays", label: "Expiry warning (days)" }],
 };
 
 export function buildRulePatch(draft) {
@@ -228,6 +250,17 @@ export async function alertApiRequest(path, options = {}, request = defaultFetch
   return body.data;
 }
 
+async function loadAlertDomains() {
+  const data = await alertApiRequest("/api/v1/domains");
+  if (
+    !Array.isArray(data.domains) ||
+    data.domains.some((item) => typeof item?.domain !== "string")
+  ) {
+    throw new Error("The monitored domain list was invalid.");
+  }
+  return data.domains.map((item) => item.domain);
+}
+
 export default function AlertsPage() {
   const [model, setModel] = useState(null);
   const [error, setError] = useState("");
@@ -262,7 +295,7 @@ export default function AlertsPage() {
     void refresh();
   }, [refresh]);
 
-  async function run(action, successMessage) {
+  async function run(action, successMessage, inline = false) {
     setError("");
     setNotice("");
     try {
@@ -271,6 +304,7 @@ export default function AlertsPage() {
       await refresh();
       return true;
     } catch (cause) {
+      if (inline) throw cause;
       setError(cause instanceof Error ? cause.message : "The action failed.");
       return false;
     }
@@ -289,9 +323,10 @@ export default function AlertsPage() {
         </div>
       </div>
       {error ? <p role="alert">{error}</p> : null}
-      {notice ? <p>{notice}</p> : null}
+      {notice ? <p role="status">{notice}</p> : null}
       <AlertsDashboard
         {...model}
+        loadDomains={loadAlertDomains}
         onSaveRule={(ruleId, patch) =>
           run(
             () =>
@@ -300,6 +335,7 @@ export default function AlertsPage() {
                 body: JSON.stringify(patch),
               }),
             "Alert rule updated.",
+            true,
           )
         }
         onAddChannel={(channel) =>
@@ -310,6 +346,7 @@ export default function AlertsPage() {
                 body: JSON.stringify(channel),
               }),
             "Alert channel added.",
+            true,
           )
         }
         onTestChannel={(channelId) =>
@@ -319,6 +356,7 @@ export default function AlertsPage() {
                 method: "POST",
               }),
             "Test attempt recorded.",
+            true,
           )
         }
         onRemoveChannel={(channelId) =>
@@ -328,6 +366,7 @@ export default function AlertsPage() {
                 method: "DELETE",
               }),
             "Alert channel removed and detached from rules.",
+            true,
           )
         }
         onReplaceHeaders={(channelId, headers) =>
@@ -360,9 +399,13 @@ export function AlertsDashboard({
   onRemoveChannel,
   onReplaceHeaders = () => {},
   sectionErrors = {},
+  loadDomains = loadAlertDomains,
 }) {
   const [activeTab, setActiveTab] = useState("rules");
   const [selectedRuleId, setSelectedRuleId] = useState(null);
+  const [channelAction, setChannelAction] = useState(null);
+  const channelsHeading = useRef(null);
+  const selectedRule = rules.find((rule) => rule.ruleId === selectedRuleId);
   const tabs = [
     { id: "rules", label: "Rules" },
     { id: "channels", label: "Delivery channels" },
@@ -412,92 +455,29 @@ export function AlertsDashboard({
             <p>{sectionErrors.rules}</p>
           </ErrorState>
         )}
-        {rules.length === 0 ? null : (
-          <>
-            <div
-              aria-label="Scrollable alert rules table"
-              className="w-full max-w-full overflow-x-auto"
-              role="region"
-              tabIndex={0}
-            >
-              <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
-                <caption className="sr-only">Alert rules</caption>
-                <thead className="text-left [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-label [&_th]:text-ink-muted [&_th]:uppercase">
-                  <tr className="border-b border-border">
-                    <th className="px-5 py-3.5" scope="col">
-                      Rule
-                    </th>
-                    <th className="px-5 py-3.5" scope="col">
-                      Severity
-                    </th>
-                    <th className="px-5 py-3.5" scope="col">
-                      Scope
-                    </th>
-                    <th className="px-5 py-3.5" scope="col">
-                      Channels
-                    </th>
-                    <th className="px-5 py-3.5" scope="col">
-                      Enabled
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rules.map((rule) => (
-                    <tr
-                      className="border-b border-border last:border-0 hover:bg-hover"
-                      data-rule-type={rule.ruleType}
-                      key={rule.ruleId}
-                    >
-                      <th className="px-5 py-3.5 text-left font-semibold text-ink" scope="row">
-                        <button
-                          className="border-0 bg-transparent p-0 text-left font-semibold text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                          type="button"
-                          onClick={() => setSelectedRuleId(rule.ruleId)}
-                        >
-                          {ruleTitle(rule.ruleType)}
-                        </button>
-                      </th>
-                      <td className="px-5 py-3.5">{severityLabel(rule.severity)}</td>
-                      <td className="px-5 py-3.5">{ruleScopeLabel(rule.config.scope)}</td>
-                      <td className="px-5 py-3.5">
-                        {rule.enabled && rule.config.channelIds.length === 0 ? (
-                          <StatusLabel tone="warn">
-                            No delivery channel — alerts will not be delivered
-                          </StatusLabel>
-                        ) : (
-                          rule.config.channelIds.length
-                        )}
-                      </td>
-                      <td className="px-5 py-3.5">{rule.enabled ? "Enabled" : "Paused"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {selectedRuleId === null
-              ? null
-              : (() => {
-                  const selected = rules.find((rule) => rule.ruleId === selectedRuleId);
-                  return selected === undefined ? null : (
-                    <RuleEditor
-                      channels={channels}
-                      key={selected.ruleId}
-                      onSave={onSaveRule}
-                      rule={selected}
-                    />
-                  );
-                })()}
-          </>
+        {rules.length === 0 ? null : <RuleGroups rules={rules} onEdit={setSelectedRuleId} />}
+        {selectedRule === undefined ? null : (
+          <RuleEditor
+            channels={channels}
+            channelsUnavailable={sectionErrors.channels !== undefined}
+            key={selectedRule.ruleId}
+            loadDomains={loadDomains}
+            onClose={() => setSelectedRuleId(null)}
+            onSave={onSaveRule}
+            rule={selectedRule}
+          />
         )}
       </V2TabPanel>
 
       <V2TabPanel id="channels">
         <div className="grid min-w-0 gap-1 border-b border-border pb-3">
-          <h2>Delivery channels</h2>
+          <h2 ref={channelsHeading} tabIndex={-1}>
+            Delivery channels
+          </h2>
           <p>Channels are added, tested, or removed; they are never edited in place.</p>
         </div>
         <div id="add-alert-channel">
-          <AddChannelForm onAdd={onAddChannel} />
+          <AddChannelForm channels={channels} onAdd={onAddChannel} />
         </div>
         {sectionErrors.channels === undefined ? null : (
           <ErrorState title="Delivery channels could not load">
@@ -508,7 +488,7 @@ export function AlertsDashboard({
           {channels.map((channel) => (
             <Surface key={channel.channelId}>
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0 wrap-anywhere">
                   <h2>{channel.channelId}</h2>
                   <p>
                     {channel.kind} · <code>{channelTargetLabel(channel, "tenant-configured")}</code>
@@ -522,12 +502,20 @@ export function AlertsDashboard({
                   <StatusLabel>Not tested</StatusLabel>
                 )}
               </div>
-              <Button intent="ghost" onClick={() => onTestChannel(channel.channelId)}>
-                Test
-              </Button>{" "}
-              <Button intent="destructive" onClick={() => onRemoveChannel(channel.channelId)}>
-                Remove
-              </Button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  intent="outline"
+                  onClick={() => setChannelAction({ kind: "test", channel })}
+                >
+                  Test
+                </Button>
+                <Button
+                  intent="outline"
+                  onClick={() => setChannelAction({ kind: "remove", channel })}
+                >
+                  Remove
+                </Button>
+              </div>
             </Surface>
           ))}
         </div>
@@ -536,6 +524,14 @@ export function AlertsDashboard({
           error={sectionErrors.channelDeliveries}
           onReplaceHeaders={onReplaceHeaders}
         />
+        {channelAction === null ? null : (
+          <ChannelConfirmation
+            action={channelAction}
+            onClose={() => setChannelAction(null)}
+            onRemoved={() => channelsHeading.current?.focus()}
+            onConfirm={channelAction.kind === "remove" ? onRemoveChannel : onTestChannel}
+          />
+        )}
       </V2TabPanel>
 
       <V2TabPanel id="history">
@@ -894,230 +890,587 @@ function webhookDeliveryTone(state) {
   return "ember";
 }
 
-function RuleEditor({ rule, channels, onSave }) {
+function RuleGroups({ rules, onEdit }) {
+  const groups = new Map();
+  for (const rule of rules) {
+    const group = groups.get(rule.ruleType) ?? [];
+    group.push(rule);
+    groups.set(rule.ruleType, group);
+  }
+  return (
+    <section aria-label="Rules grouped by type" className="grid min-w-0 gap-2">
+      {[...groups].map(([type, group], index) => (
+        <details
+          className="border border-border bg-surface"
+          key={type}
+          open={index === 0 || group.length === 1}
+        >
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink">
+            <span className="ms-1 wrap-anywhere">{ruleTitle(type)}</span>{" "}
+            <span className="text-xs font-normal text-ink-muted">
+              {group.filter((rule) => rule.enabled).length} of {group.length} enabled
+            </span>
+          </summary>
+          <ul className="m-0 list-none divide-y divide-border border-t border-border p-0">
+            {group.map((rule) => (
+              <li
+                className="grid min-w-0 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center"
+                data-rule-type={rule.ruleType}
+                key={rule.ruleId}
+              >
+                <ScopeChips scope={displayScope(rule)} />
+                <div className="grid min-w-0 gap-1 text-sm text-ink-soft">
+                  <span>
+                    {rule.enabled ? "Enabled" : "Paused"} · {severityLabel(rule.severity)}
+                  </span>
+                  {rule.enabled && rule.config.channelIds.length === 0 ? (
+                    <StatusLabel tone="warn">
+                      No delivery channel — alerts will not be delivered
+                    </StatusLabel>
+                  ) : (
+                    <span className="text-xs text-ink-muted">
+                      {rule.config.channelIds.length}{" "}
+                      {rule.config.channelIds.length === 1 ? "channel" : "channels"}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  aria-label={`Edit ${ruleTitle(type)} for ${scopeLabel(displayScope(rule))}`}
+                  className="w-fit"
+                  intent="outline"
+                  onClick={() => onEdit(rule.ruleId)}
+                  type="button"
+                >
+                  Edit rule
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </section>
+  );
+}
+
+function displayScope(rule) {
+  const scope = rule.config.scope;
+  if (rule.subjectDomain && (scope === "all" || scope.includes(rule.subjectDomain))) {
+    return [rule.subjectDomain];
+  }
+  return scope;
+}
+
+function scopeLabel(scope) {
+  return scope === "all" ? "All monitored domains" : scope.join(", ") || "No domains selected";
+}
+
+function ScopeChips({ scope }) {
+  return (
+    <div className="flex min-w-0 flex-wrap gap-1.5">
+      {(scope === "all" || scope.length === 0 ? [scopeLabel(scope)] : scope).map((label) => (
+        <span
+          className="max-w-full wrap-anywhere border border-border bg-canvas px-2 py-1 text-xs text-ink"
+          key={label}
+        >
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function AlertDialog({ labelledBy, describedBy, critical = false, busy, onClose, children }) {
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    (dialog.querySelector("[data-dialog-initial-focus]") ?? dialog).focus();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+  return (
+    <dialog
+      aria-describedby={describedBy}
+      aria-labelledby={labelledBy}
+      aria-modal="true"
+      className={`m-auto w-[calc(100%_-_2rem)] border border-strong bg-raised p-0 text-ink shadow-sm backdrop:bg-inverse/20 ${critical ? "max-w-md" : "max-w-2xl"}`}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) {
+          event.currentTarget.close();
+          onClose();
+        }
+      }}
+      ref={dialogRef}
+      role={critical ? "alertdialog" : undefined}
+      tabIndex={-1}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+function Field({ id, label, error, children }) {
+  return (
+    <div className="grid min-w-0 content-start gap-1">
+      <label className="text-sm font-medium text-ink" htmlFor={id}>
+        {label}
+      </label>
+      {children({
+        id,
+        "aria-describedby": error ? `${id}-error` : undefined,
+        "aria-invalid": error ? true : undefined,
+      })}
+      {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null}
+    </div>
+  );
+}
+
+function FieldError({ id, children }) {
+  return (
+    <p className="m-0 text-sm font-medium text-fail" id={id} role="alert">
+      {children}
+    </p>
+  );
+}
+
+function closeAlertDialog(event, onClose) {
+  event.currentTarget.closest("dialog").close();
+  onClose();
+}
+
+function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose, onSave }) {
   const presentation = rulePresentation[rule.ruleType] ?? {
     Icon: PulseIcon,
     description: "Uses the stored rule configuration and its tenant-scoped evidence.",
   };
   const RuleIcon = presentation.Icon;
   const tenantWide = ruleScopeKinds[rule.ruleType] === "tenant";
+  const fixedDomain = rule.subjectDomain ?? null;
   const noReport = rule.ruleType === "no-report";
   const [enabled, setEnabled] = useState(rule.enabled);
   const [severity, setSeverity] = useState(rule.severity);
   const [delivery, setDelivery] = useState(rule.config.delivery);
-  const [scope, setScope] = useState(
-    rule.config.scope === "all" ? "all" : rule.config.scope.join(", "),
-  );
-  const [channelIds, setChannelIds] = useState([...rule.config.channelIds]);
+  const [allDomains, setAllDomains] = useState(rule.config.scope === "all");
+  const [selectedDomains, setSelectedDomains] = useState(allDomains ? [] : rule.config.scope);
+  const [channelIds, setChannelIds] = useState(rule.config.channelIds);
   const [threshold, setThreshold] = useState(String(rule.config.threshold));
-  const [parameters, setParameters] = useState(JSON.stringify(rule.config.parameters));
-  const [expectedInterval, setExpectedInterval] = useState(
-    noReport ? String(rule.config.parameters.expectedReportIntervalSeconds ?? "") : "",
+  const [draftParameters, setDraftParameters] = useState({});
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  const fields = parameterFields[rule.ruleType] ?? [];
+  const storedParameters = rule.config.parameters;
+  const legacySettings = Object.keys(storedParameters).some(
+    (key) => key !== "severity" && !fields.some((field) => field.key === key),
   );
-  const [formError, setFormError] = useState("");
-  const scopeDescriptionId = `rule-scope-${String(rule.ruleId)}-description`;
 
-  function submit(event) {
+  function parameterValue(key) {
+    const value = draftParameters[key] ?? storedParameters[key];
+    return typeof value === "number" || typeof value === "string" ? String(value) : "";
+  }
+
+  function clearError(key) {
+    setErrors((current) => ({ ...current, [key]: undefined, form: undefined }));
+  }
+
+  async function submit(event) {
     event.preventDefault();
-    setFormError("");
-    const parsedScope = tenantWide
+    if (busy) return;
+    const dialog = event.currentTarget.closest("dialog");
+    const invalid = {};
+    const parameters = { ...storedParameters };
+    for (const field of fields) {
+      if (!Object.hasOwn(draftParameters, field.key) && !field.required) continue;
+      const input = parameterValue(field.key);
+      if (input === "" && !field.required && !Object.hasOwn(storedParameters, field.key)) continue;
+      const value = Number(input);
+      if (
+        input === "" ||
+        !Number.isFinite(value) ||
+        (field.integer && !Number.isSafeInteger(value)) ||
+        (field.min !== undefined && value < field.min) ||
+        (field.max !== undefined && value > field.max)
+      ) {
+        invalid[field.key] =
+          field.max !== undefined
+            ? `Enter a whole number from ${field.min} to ${field.max}.`
+            : field.min !== undefined
+              ? `Enter ${field.integer ? "a whole number" : "a number"} of ${field.min} or more.`
+              : "Enter a number.";
+      } else {
+        parameters[field.key] = value;
+      }
+    }
+    if (threshold.trim() === "" || !Number.isFinite(Number(threshold)) || Number(threshold) < 0) {
+      invalid.threshold = "Enter a threshold of zero or more.";
+    }
+    if (noReport && enabled && channelIds.length === 0) {
+      invalid.channels = "Select a delivery channel before enabling this rule.";
+    }
+    if (noReport && !fixedDomain) invalid.form = "This rule has no monitored domain to save.";
+    setErrors(invalid);
+    if (Object.keys(invalid).length > 0) return;
+    const editableScope = allDomains ? "all" : selectedDomains;
+    const scope = tenantWide
       ? "all"
       : noReport
-        ? [rule.subjectDomain]
-        : scope.trim() === "all"
-          ? "all"
-          : scope
-              .split(",")
-              .map((domain) => domain.trim())
-              .filter(Boolean);
-    let parsedParameters;
+        ? [fixedDomain]
+        : fixedDomain
+          ? rule.config.scope
+          : editableScope;
+    setBusy(true);
     try {
-      parsedParameters = JSON.parse(parameters);
+      const saved = await onSave(
+        rule.ruleId,
+        buildRulePatch({
+          enabled,
+          severity,
+          delivery,
+          scope,
+          channelIds,
+          threshold,
+          parameters,
+        }),
+      );
+      if (saved === false) throw new Error("The rule could not be saved.");
+      dialog.close();
+      onClose();
     } catch {
-      setFormError("Parameters must be valid JSON.");
-      return;
+      setErrors({ form: "The rule could not be saved. Your changes are still here." });
+    } finally {
+      setBusy(false);
     }
-    if (noReport) {
-      const interval = Number(expectedInterval);
-      if (
-        !Number.isSafeInteger(interval) ||
-        interval < 1 ||
-        interval > 31_536_000 ||
-        typeof rule.subjectDomain !== "string" ||
-        rule.subjectDomain === ""
-      ) {
-        setFormError("Expected interval must be a whole number from 1 through 31536000 seconds.");
-        return;
-      }
-      parsedParameters = {
-        ...parsedParameters,
-        expectedReportIntervalSeconds: interval,
-      };
-    }
-    let patch;
-    try {
-      patch = buildRulePatch({
-        enabled,
-        severity,
-        delivery,
-        scope: parsedScope,
-        channelIds,
-        threshold,
-        parameters: parsedParameters,
-      });
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "The rule input is invalid.");
-      return;
-    }
-    void onSave(rule.ruleId, patch);
   }
 
   return (
-    <Surface
-      as="form"
-      onSubmit={submit}
-      className="grid min-w-0 gap-4"
-      data-rule-type={rule.ruleType}
-      data-enabled={String(enabled)}
+    <AlertDialog
+      labelledBy="alert-rule-editor-heading"
+      describedBy="alert-rule-editor-description"
+      busy={busy}
+      onClose={onClose}
     >
-      <fieldset>
-        <legend className="sr-only">{ruleTitle(rule.ruleType)}</legend>
-        {formError === "" ? null : <p role="alert">{formError}</p>}
-        <div className="grid min-w-0 gap-4 md:grid-cols-[auto_minmax(0,1fr)_auto]">
-          <span
-            className="grid size-8 place-items-center border border-border bg-canvas text-ink"
-            aria-hidden="true"
-          >
-            <RuleIcon size={16} />
-          </span>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2>{ruleTitle(rule.ruleType)}</h2>
-              {severity === "critical" ? (
-                <StatusLabel tone="ember">Critical severity</StatusLabel>
-              ) : null}
-            </div>
-            <p>{presentation.description}</p>
-            <div
-              className="mt-2 flex flex-wrap gap-2 text-xs text-ink-muted"
-              role="group"
-              aria-label="Selected channels"
-            >
-              {channelIds.length === 0 ? (
-                <span>No delivery channel selected</span>
-              ) : (
-                channelIds.map((channelId) => <span key={channelId}>{channelId}</span>)
-              )}
-            </div>
+      <form
+        aria-labelledby="alert-rule-editor-heading"
+        className="grid max-h-[calc(100dvh_-_2rem)] min-w-0 grid-rows-[auto_minmax(0,1fr)_auto]"
+        data-enabled={String(enabled)}
+        data-rule-type={rule.ruleType}
+        noValidate
+        onSubmit={submit}
+      >
+        <header className="grid min-w-0 gap-2 border-b border-border px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2">
+            <RuleIcon aria-hidden="true" size={18} />
+            <h2 className="m-0 wrap-anywhere" id="alert-rule-editor-heading">
+              Edit {ruleTitle(rule.ruleType)}
+            </h2>
           </div>
-          <SwitchField label="Enabled" checked={enabled} onChange={setEnabled} />
-        </div>
-        <div className="grid min-w-0 gap-3 md:grid-cols-2">
-          <label>
-            Severity{" "}
-            <select value={severity} onChange={(event) => setSeverity(event.target.value)}>
-              {severities.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Delivery{" "}
-            <select value={delivery} onChange={(event) => setDelivery(event.target.value)}>
-              {deliveryModes.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Scope (`all` or comma-separated policy domains){" "}
-            <input
-              value={
-                tenantWide ? "all (tenant-wide)" : noReport ? (rule.subjectDomain ?? "") : scope
-              }
-              readOnly={tenantWide || noReport}
-              aria-describedby={tenantWide || noReport ? scopeDescriptionId : undefined}
-              onChange={
-                tenantWide || noReport ? undefined : (event) => setScope(event.target.value)
-              }
+          <p className="m-0 text-sm text-ink-soft" id="alert-rule-editor-description">
+            {presentation.description}
+          </p>
+        </header>
+        <div className="grid min-w-0 content-start gap-4 overflow-y-auto px-4 py-4 sm:px-6">
+          <fieldset className="grid min-w-0 gap-4" disabled={busy}>
+            <legend className="sr-only">Rule settings</legend>
+            <SwitchField
+              label="Enabled"
+              checked={enabled}
+              onChange={(value) => {
+                setEnabled(value);
+                clearError("channels");
+              }}
             />
-            {tenantWide || noReport ? (
-              <span id={scopeDescriptionId} className="text-sm text-ink-muted">
-                {tenantWide
-                  ? "Ingest pipeline health always covers every monitored domain."
-                  : "This rule is permanently scoped to its monitored domain."}
-              </span>
-            ) : null}
-          </label>
-          <label>
-            Channels{" "}
-            <select
-              multiple
-              value={channelIds}
-              onChange={(event) =>
-                setChannelIds([...event.target.selectedOptions].map((option) => option.value))
-              }
+            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+              <Field id="alert-rule-severity" label="Severity">
+                {(attributes) => (
+                  <select
+                    {...attributes}
+                    value={severity}
+                    onChange={(event) => setSeverity(event.target.value)}
+                  >
+                    {severities.map((value) => (
+                      <option value={value} key={value}>
+                        {severityLabel(value)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <Field id="alert-rule-delivery" label="Delivery">
+                {(attributes) => (
+                  <select
+                    {...attributes}
+                    value={delivery}
+                    onChange={(event) => setDelivery(event.target.value)}
+                  >
+                    {deliveryModes.map((value) => (
+                      <option value={value} key={value}>
+                        {value === "digest" ? "Daily digest" : "Immediate"}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            </div>
+            <fieldset className="grid min-w-0 gap-2 border-t border-border pt-2">
+              <legend className="px-1 text-sm font-semibold">Domain scope</legend>
+              {tenantWide || fixedDomain ? (
+                <>
+                  <ScopeChips scope={tenantWide ? "all" : displayScope(rule)} />
+                  <p className="m-0 text-sm text-ink-soft">
+                    {tenantWide
+                      ? "This rule always applies tenant-wide."
+                      : "This rule is tied to its monitored domain."}
+                  </p>
+                </>
+              ) : (
+                <RuleScopePicker
+                  allDomains={allDomains}
+                  selected={selectedDomains}
+                  onModeChange={setAllDomains}
+                  onSelect={setSelectedDomains}
+                  loadDomains={loadDomains}
+                />
+              )}
+            </fieldset>
+            <fieldset
+              aria-describedby={errors.channels ? "alert-rule-channels-error" : undefined}
+              className="grid min-w-0 gap-2 border-t border-border pt-2"
             >
-              {channels.map((channel) => (
-                <option key={channel.channelId} value={channel.channelId}>
-                  {channel.channelId}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Threshold{" "}
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={threshold}
-              onChange={(event) => setThreshold(event.target.value)}
-            />
-          </label>
-          {noReport ? (
-            <label>
-              Expected DMARC report interval (seconds){" "}
-              <input
-                type="number"
-                min="1"
-                max="31536000"
-                step="1"
-                value={expectedInterval}
-                onChange={(event) => setExpectedInterval(event.target.value)}
+              <legend className="px-1 text-sm font-semibold">Delivery channels</legend>
+              <CheckChoices
+                values={channelIds}
+                choices={channels.map((channel) => ({
+                  value: channel.channelId,
+                  note: channel.enabled === false ? "Disabled" : undefined,
+                }))}
+                missingLabel={
+                  channelsUnavailable ? "Channel list unavailable" : "Not in the channel list"
+                }
+                onChange={(values) => {
+                  setChannelIds(values);
+                  clearError("channels");
+                }}
               />
-            </label>
-          ) : null}
-          <label className="grid gap-1 md:col-span-2">
-            Parameters (JSON){" "}
-            <textarea value={parameters} onChange={(event) => setParameters(event.target.value)} />
-          </label>
-          <Button type="submit" intent="secondary">
-            Save rule
-          </Button>
+              {channels.length === 0 ? (
+                <p className="m-0 text-sm text-ink-soft">
+                  {channelsUnavailable
+                    ? "Delivery channels could not load."
+                    : "No delivery channels configured."}
+                </p>
+              ) : null}
+              {errors.channels ? (
+                <FieldError id="alert-rule-channels-error">{errors.channels}</FieldError>
+              ) : null}
+            </fieldset>
+            <fieldset className="grid min-w-0 gap-3 border-t border-border pt-2 sm:grid-cols-2">
+              <legend className="px-1 text-sm font-semibold">Trigger settings</legend>
+              <Field id="alert-rule-threshold" label="Threshold" error={errors.threshold}>
+                {(attributes) => (
+                  <input
+                    {...attributes}
+                    min="0"
+                    onChange={(event) => {
+                      setThreshold(event.target.value);
+                      clearError("threshold");
+                    }}
+                    step="any"
+                    type="number"
+                    value={threshold}
+                  />
+                )}
+              </Field>
+              {fields.map((field) => (
+                <Field
+                  id={`alert-rule-${field.key}`}
+                  error={errors[field.key]}
+                  key={field.key}
+                  label={field.label}
+                >
+                  {(attributes) => (
+                    <input
+                      {...attributes}
+                      min={field.min}
+                      max={field.max}
+                      onChange={(event) => {
+                        setDraftParameters({ ...draftParameters, [field.key]: event.target.value });
+                        clearError(field.key);
+                      }}
+                      placeholder={
+                        Object.hasOwn(storedParameters, field.key) || field.required
+                          ? undefined
+                          : "Rule default"
+                      }
+                      required={field.required}
+                      step={field.integer ? "1" : "any"}
+                      type="number"
+                      value={parameterValue(field.key)}
+                    />
+                  )}
+                </Field>
+              ))}
+              {legacySettings ? (
+                <p className="m-0 text-sm text-ink-soft sm:col-span-2">
+                  Other stored settings are kept when you save.
+                </p>
+              ) : null}
+            </fieldset>
+          </fieldset>
         </div>
-      </fieldset>
-    </Surface>
+        <footer className="grid gap-2 border-t border-border px-4 py-3 sm:px-6">
+          {errors.form ? <FieldError>{errors.form}</FieldError> : null}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              disabled={busy}
+              intent="outline"
+              onClick={(event) => closeAlertDialog(event, onClose)}
+              type="button"
+            >
+              Cancel
+            </Button>
+            <Button disabled={busy} type="submit">
+              {busy ? "Saving rule…" : "Save rule"}
+            </Button>
+          </div>
+        </footer>
+      </form>
+    </AlertDialog>
   );
 }
 
-function AddChannelForm({ onAdd }) {
-  const [channelId, setChannelId] = useState("");
+function RuleScopePicker({ allDomains, selected, onModeChange, onSelect, loadDomains }) {
+  const [inventory, setInventory] = useState({ status: "loading", domains: [] });
+  useEffect(() => {
+    let active = true;
+    void loadDomains().then(
+      (domains) => {
+        if (active) setInventory({ status: "ready", domains });
+      },
+      () => {
+        if (active) setInventory({ status: "error", domains: [] });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [loadDomains]);
+  return (
+    <>
+      <Field id="alert-rule-scope" label="Apply to">
+        {(attributes) => (
+          <select
+            {...attributes}
+            value={allDomains ? "all" : "selected"}
+            onChange={(event) => onModeChange(event.target.value === "all")}
+          >
+            <option value="all">All monitored domains</option>
+            <option disabled={allDomains && inventory.status !== "ready"} value="selected">
+              Selected domains
+            </option>
+          </select>
+        )}
+      </Field>
+      {inventory.status === "loading" ? <p role="status">Loading monitored domains…</p> : null}
+      {inventory.status === "error" ? (
+        <p role="status">
+          Monitored domains could not load. Existing scope is kept unless you change it.
+        </p>
+      ) : null}
+      {allDomains ? null : (
+        <>
+          {inventory.status === "ready" && inventory.domains.length === 0 ? (
+            <p>No monitored domains are available.</p>
+          ) : null}
+          <CheckChoices
+            values={selected}
+            choices={[...new Set(inventory.domains)].sort().map((value) => ({ value }))}
+            missingLabel={inventory.status === "ready" ? "Not in the monitored list" : undefined}
+            onChange={onSelect}
+          />
+          {selected.length === 0 ? (
+            <p className="m-0 text-sm text-ink-soft">This rule will not evaluate any domains.</p>
+          ) : null}
+        </>
+      )}
+    </>
+  );
+}
+
+function CheckChoices({ values, choices, missingLabel, onChange }) {
+  const unlisted = values.filter((value) => !choices.some((choice) => choice.value === value));
+  const options = [...choices, ...unlisted.map((value) => ({ value, note: missingLabel }))];
+  if (options.length === 0) return null;
+  return (
+    <div className="grid max-h-40 min-w-0 gap-1 overflow-y-auto border border-border bg-canvas px-2 py-1">
+      {options.map(({ value, note }) => (
+        <label className="flex min-h-8 min-w-0 items-center gap-2 text-sm text-ink" key={value}>
+          <input
+            checked={values.includes(value)}
+            className="size-4 shrink-0 accent-accent"
+            onChange={(event) =>
+              onChange(
+                event.target.checked ? [...values, value] : values.filter((item) => item !== value),
+              )
+            }
+            type="checkbox"
+          />
+          <span className="wrap-anywhere">
+            {value}
+            {note ? <small className="ml-2 text-ink-muted">{note}</small> : null}
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function channelIdFromName(name) {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-|-$/gu, "");
+}
+
+function AddChannelForm({ channels, onAdd }) {
+  const [name, setName] = useState("");
   const [kind, setKind] = useState("webhook");
   const [target, setTarget] = useState("");
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+  const channelId = channelIdFromName(name);
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
-    void Promise.resolve(onAdd({ channelId, kind, target })).then((succeeded) => {
-      if (succeeded !== false) {
-        setChannelId("");
-        setTarget("");
-      }
-    });
+    if (busy) return;
+    const invalid = {};
+    if (channelId === "") invalid.name = "Enter a name with at least one letter (A to Z) or digit.";
+    else if (channelId.length > 64)
+      invalid.name = "Shorten the name so its channel ID is at most 64 characters.";
+    else if (channels.some((channel) => channel.channelId === channelId))
+      invalid.name = "That channel ID is already in use. Choose a different name.";
+    if (!isValidAlertChannelTarget(kind, target)) {
+      invalid.target =
+        kind === "email"
+          ? "Enter a valid email address."
+          : "Enter a valid HTTPS endpoint on a public hostname.";
+    }
+    setErrors(invalid);
+    if (Object.keys(invalid).length > 0) return;
+    setBusy(true);
+    try {
+      if ((await onAdd({ channelId, kind, target })) === false)
+        throw new Error("The channel could not be added.");
+      setName("");
+      setTarget("");
+    } catch {
+      setErrors({
+        form: "The channel could not be added. Check that its destination is approved and that the channel ID is still available.",
+      });
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -1125,44 +1478,155 @@ function AddChannelForm({ onAdd }) {
       as="form"
       aria-labelledby="add-channel-heading"
       onSubmit={submit}
+      noValidate
       className="grid min-w-0 gap-3"
     >
-      <h2 id="add-channel-heading">Add a delivery channel</h2>
-      <p>
-        Add an allowlisted email address or an HTTPS endpoint. Chat channels can be configured where
-        their delivery integration is available.
-      </p>
-      <div className="grid min-w-0 gap-3 md:grid-cols-4 md:items-end">
-        <label>
-          Channel ID{" "}
-          <input
-            required
-            value={channelId}
-            onChange={(event) => setChannelId(event.target.value)}
-          />
-        </label>{" "}
-        <label>
-          Kind{" "}
-          <select value={kind} onChange={(event) => setKind(event.target.value)}>
-            {channelKinds.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>{" "}
-        <label>
-          Target{" "}
-          <input
-            required
-            type={kind === "email" ? "email" : "url"}
-            value={target}
-            onChange={(event) => setTarget(event.target.value)}
-          />
-        </label>{" "}
-        <Button type="submit">Add channel</Button>
+      <div className="grid gap-1">
+        <h2 id="add-channel-heading">Add a delivery channel</h2>
+        <p className="m-0 text-sm text-ink-soft">
+          Use an approved email address or HTTPS endpoint. Chat requires a configured integration.
+        </p>
       </div>
+      <fieldset className="grid min-w-0 gap-3 md:grid-cols-2" disabled={busy}>
+        <legend className="sr-only">New channel details</legend>
+        <Field id="alert-channel-name" label="Channel name" error={errors.name}>
+          {(attributes) => (
+            <input
+              {...attributes}
+              autoComplete="off"
+              onChange={(event) => {
+                setName(event.target.value);
+                setErrors((current) => ({ ...current, name: undefined, form: undefined }));
+              }}
+              required
+              value={name}
+            />
+          )}
+        </Field>
+        <Field id="alert-channel-id" label="Channel ID">
+          {(attributes) => (
+            <input
+              {...attributes}
+              aria-describedby="alert-channel-id-help"
+              className="font-mono"
+              readOnly
+              value={channelId}
+            />
+          )}
+        </Field>
+        <p className="m-0 text-xs text-ink-muted md:col-span-2" id="alert-channel-id-help">
+          The ID is made from the name. It is what rules and history will show.
+        </p>
+        <Field id="alert-channel-kind" label="Kind">
+          {(attributes) => (
+            <select
+              {...attributes}
+              onChange={(event) => {
+                setKind(event.target.value);
+                setTarget("");
+                setErrors((current) => ({ ...current, target: undefined, form: undefined }));
+              }}
+              value={kind}
+            >
+              {channelKinds.map((value) => (
+                <option value={value} key={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field id="alert-channel-target" label="Target" error={errors.target}>
+          {(attributes) => (
+            <input
+              {...attributes}
+              autoComplete={kind === "email" ? "off" : "new-password"}
+              onChange={(event) => {
+                setTarget(event.target.value);
+                setErrors((current) => ({ ...current, target: undefined, form: undefined }));
+              }}
+              required
+              type={kind === "email" ? "email" : "password"}
+              value={target}
+            />
+          )}
+        </Field>
+      </fieldset>
+      {errors.form ? <FieldError>{errors.form}</FieldError> : null}
+      <Button className="w-fit" disabled={busy} type="submit">
+        {busy ? "Adding channel…" : "Add channel"}
+      </Button>
     </Surface>
+  );
+}
+
+function ChannelConfirmation({ action, onClose, onRemoved, onConfirm }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const remove = action.kind === "remove";
+  async function confirm(event) {
+    if (busy) return;
+    const dialog = event.currentTarget.closest("dialog");
+    setBusy(true);
+    setFailed(false);
+    try {
+      if ((await onConfirm(action.channel.channelId)) === false)
+        throw new Error("The channel action failed.");
+      dialog.close();
+      onClose();
+      if (remove) onRemoved();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <AlertDialog
+      labelledBy="alert-channel-confirm-heading"
+      describedBy="alert-channel-confirm-description"
+      critical
+      busy={busy}
+      onClose={onClose}
+    >
+      <div className="grid gap-3 p-4 sm:p-5">
+        <h2 id="alert-channel-confirm-heading">
+          {remove ? "Remove delivery channel?" : "Send a test notification?"}
+        </h2>
+        <p className="m-0 wrap-anywhere font-medium">{action.channel.channelId}</p>
+        <p className="m-0 text-sm text-ink-soft" id="alert-channel-confirm-description">
+          {remove
+            ? "This detaches the channel from its rules. Rules with no other channel will stop delivering alerts. Delivery history is retained."
+            : "This sends a real test notification to the configured destination and records the delivery attempt."}
+        </p>
+        {failed ? (
+          <FieldError>
+            {remove
+              ? "The channel could not be removed. Check whether an enabled no-report rule still needs it."
+              : "A test attempt could not be recorded. Check the channel before trying again."}
+          </FieldError>
+        ) : null}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            data-dialog-initial-focus
+            disabled={busy}
+            intent="outline"
+            onClick={(event) => closeAlertDialog(event, onClose)}
+            type="button"
+          >
+            Cancel
+          </Button>
+          <Button
+            disabled={busy}
+            intent={remove ? "destructive" : "primary"}
+            onClick={confirm}
+            type="button"
+          >
+            {busy ? "Working…" : remove ? "Remove channel" : "Send test"}
+          </Button>
+        </div>
+      </div>
+    </AlertDialog>
   );
 }
 
@@ -1176,10 +1640,6 @@ function severityLabel(severity) {
   if (severity === "critical") return "Critical";
   if (severity === "warn") return "Warn";
   return "Info";
-}
-
-function ruleScopeLabel(scope) {
-  return scope === "all" ? "All monitored domains" : scope.join(", ");
 }
 
 function deliveryStateTone(state) {

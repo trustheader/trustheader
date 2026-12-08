@@ -361,6 +361,34 @@ describe("alerts dashboard", () => {
 });
 
 describe("alerts v2 list contract", () => {
+  it("groups independently editable domain rules under one disclosure per type", () => {
+    const rule = (ruleId, ruleType, domain) => ({
+      ruleId,
+      ruleType,
+      subjectDomain: domain,
+      enabled: false,
+      severity: "warn",
+      config: { scope: [domain], channelIds: [] },
+    });
+    const markup = renderToStaticMarkup(
+      createElement(AlertsDashboard, {
+        rules: [
+          rule(11, "registration-change", "first.example.invalid"),
+          rule(12, "dependency-failure", "first.example.invalid"),
+          rule(13, "registration-change", "second.example.invalid"),
+        ],
+        channels: [],
+        events: [],
+        digests: [],
+      }),
+    );
+    expect(markup).toContain('aria-label="Rules grouped by type"');
+    expect(markup.match(/<summary\b/gu)).toHaveLength(2);
+    expect(markup).toContain('aria-label="Edit Registration change for first.example.invalid"');
+    expect(markup).toContain('aria-label="Edit Registration change for second.example.invalid"');
+    expect(markup).not.toContain("<dialog");
+  });
+
   it("marks the rules list and keeps the editor closed until a row is selected", () => {
     const markup = renderToStaticMarkup(
       createElement(AlertsDashboard, {

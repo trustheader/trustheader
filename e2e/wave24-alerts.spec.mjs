@@ -56,7 +56,9 @@ test("an operator keeps provisioned rules visible when digest history cannot loa
 
   // Population first: old clients receive a successful rules response but replace it with an empty
   // model when the digest request fails, so this fails before any empty-state assertion can pass.
-  const ruleCards = screen.locator("tr[data-rule-type]");
+  const ruleCards = screen
+    .getByRole("region", { name: "Rules grouped by type" })
+    .locator("li[data-rule-type]");
   await expect.poll(() => ruleCards.count()).toBeGreaterThan(0);
   await expect(screen.getByRole("tabpanel", { name: "Rules", exact: true })).toBeVisible();
   await expect(screen.getByText("The shipped rule catalogue could not be loaded.")).toHaveCount(0);

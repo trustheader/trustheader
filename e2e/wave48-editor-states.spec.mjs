@@ -17,18 +17,21 @@ for (const theme of themes) {
     const screen = page.locator('[data-screen="alerts"]');
     await expect(screen.locator('[data-v2-list="alerts"]')).toBeVisible();
     const ruleTriggers = screen
-      .getByRole("table", { name: "Alert rules", exact: true })
-      .locator("tbody th button");
+      .getByRole("region", { name: "Rules grouped by type" })
+      .getByRole("button", { name: /^Edit /u });
     await expect(
       ruleTriggers,
       "A populated alert rule is required to prove the Rule Editor journey.",
     ).not.toHaveCount(0);
 
     await ruleTriggers.first().click();
-    const editor = screen.locator("form[data-rule-type]");
-    await expect(editor).toBeVisible();
-    await expect(editor.getByRole("button", { name: "Save rule", exact: true })).toBeVisible();
-    expect(mutations, "Opening an alert editor must not save a rule.").toEqual([]);
+    const editor = screen.getByRole("dialog", { name: /^Edit /u });
+    await expect(editor).toBeInViewport();
+    await expect(editor.getByRole("button", { name: "Save rule", exact: true })).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(editor).toHaveCount(0);
+    await expect(ruleTriggers.first()).toBeFocused();
+    expect(mutations, "Opening and closing an alert editor must not save a rule.").toEqual([]);
   });
 
   test(`Scheduled export editor opens and cancels removal in ${theme}`, async ({ page }) => {

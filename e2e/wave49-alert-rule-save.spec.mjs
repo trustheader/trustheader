@@ -48,6 +48,11 @@ for (const theme of themes) {
       }
 
       switch (path) {
+        case "/api/v1/domains":
+          await fulfill(route, {
+            domains: [{ policyDomain: "synthetic.invalid" }, { policyDomain: "other.invalid" }],
+          });
+          return;
         case "/api/v1/alerts/rules":
           refreshedRule ||= rule.config.threshold === 9;
           await fulfill(route, { rules: [rule] });
@@ -71,11 +76,20 @@ for (const theme of themes) {
 
     await page.goto("/alerts", { waitUntil: "domcontentloaded" });
     const screen = page.locator('[data-screen="alerts"]');
-    const table = screen.getByRole("table", { name: "Alert rules", exact: true });
-    await expect(table).toBeVisible();
-    await table.getByRole("button", { name: "New sender detected", exact: true }).click();
+    const groups = screen.getByRole("region", { name: "Rules grouped by type" });
+    await expect(groups).toBeVisible();
+    const edit = groups.getByRole("button", {
+      name: "Edit New sender detected for synthetic.invalid",
+      exact: true,
+    });
+    await edit.click();
 
-    const editor = screen.locator('form[data-rule-type="new-sender"]');
+    const editor = screen.getByRole("dialog", { name: "Edit New sender detected", exact: true });
+    await expect(
+      editor.getByRole("checkbox", { name: "synthetic.invalid", exact: true }),
+    ).toBeChecked();
+    await editor.getByRole("checkbox", { name: "other.invalid", exact: true }).check();
+    await editor.getByRole("checkbox", { name: "synthetic.invalid", exact: true }).uncheck();
     const threshold = editor.getByRole("spinbutton", { name: "Threshold" });
     await expect(threshold).toHaveValue("3");
     await threshold.fill("9");
@@ -87,7 +101,16 @@ for (const theme of themes) {
     ]);
     await expect(screen.getByText("Alert rule updated.", { exact: true })).toBeVisible();
     await expect.poll(() => refreshedRule).toBe(true);
+    await expect(editor).toHaveCount(0);
+    await groups
+      .getByRole("button", { name: "Edit New sender detected for other.invalid", exact: true })
+      .click();
     await expect(threshold).toHaveValue("9");
+    await expect(
+      editor.getByRole("checkbox", { name: "other.invalid", exact: true }),
+    ).toBeChecked();
+    expect(rule.config.parameters).toEqual({ consecutiveRuns: 2 });
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
     await assertContrast(screen);
     test.info().annotations.push({
       type: "renderer-only",

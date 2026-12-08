@@ -36,18 +36,42 @@ for (const theme of themes) {
     ).toContainText("event:4901:channel:synthetic-webhook");
 
     const addChannel = screen.getByRole("form", { name: "Add a delivery channel", exact: true });
-    await addChannel.getByLabel("Channel ID", { exact: true }).fill("added-webhook");
-    await addChannel.getByLabel("Target", { exact: true }).fill("https://alerts.invalid/new");
-    await addChannel.getByRole("button", { name: "Add channel", exact: true }).click();
+    const name = addChannel.getByLabel("Channel name", { exact: true });
+    const target = addChannel.getByLabel("Target", { exact: true });
+    const submit = addChannel.getByRole("button", { name: "Add channel", exact: true });
+    await name.fill("Synthetic Webhook");
+    await submit.click();
+    await expect(name).toHaveAccessibleDescription(
+      "That channel ID is already in use. Choose a different name.",
+    );
+    await expect(target).toHaveAccessibleDescription(
+      "Enter a valid HTTPS endpoint on a public hostname.",
+    );
+    expect(mutations).toEqual([]);
+    await name.fill("Added Webhook");
+    await expect(addChannel.getByLabel("Channel ID", { exact: true })).toHaveValue("added-webhook");
+    await target.fill("https://example.com/synthetic");
+    await submit.click();
     await expect(screen.getByText("Alert channel added.", { exact: true })).toBeVisible();
 
     const added = channelCard(screen, "added-webhook");
     await expect(added).toBeVisible();
     await added.getByRole("button", { name: "Test", exact: true }).click();
+    const testDialog = page.getByRole("alertdialog", { name: "Send a test notification?" });
+    const cancel = testDialog.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    expect(mutations).toEqual(["POST /api/v1/alerts/channels"]);
+    await added.getByRole("button", { name: "Test", exact: true }).click();
+    await testDialog.getByRole("button", { name: "Send test", exact: true }).click();
     await expect(screen.getByText("Test attempt recorded.", { exact: true })).toBeVisible();
     await expect(added).toContainText("delivered");
 
     await added.getByRole("button", { name: "Remove", exact: true }).click();
+    await page
+      .getByRole("alertdialog", { name: "Remove delivery channel?" })
+      .getByRole("button", { name: "Remove channel", exact: true })
+      .click();
     await expect(
       screen.getByText("Alert channel removed and detached from rules.", { exact: true }),
     ).toBeVisible();
