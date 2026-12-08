@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/m7kni/dmarc-reporties/compare/v0.39.2...v0.40.0) (2026-12-08)
+
+
+### Features
+
+* **release:** require a processed synthetic ingest receipt ([#805](https://github.com/m7kni/dmarc-reporties/issues/805)) ([1bdce1b](https://github.com/m7kni/dmarc-reporties/commit/1bdce1b6d76c44d8e0770df360e852ab39b38930))
+
 ## [0.39.2](https://github.com/m7kni/dmarc-reporties/compare/v0.39.1...v0.39.2) (2026-12-08)
 
 
