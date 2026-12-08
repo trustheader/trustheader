@@ -491,6 +491,59 @@ describe("public identifier policy", () => {
     );
   });
 
+  it("reports an untracked directory link's text and scans the target file at its own path", async () => {
+    const root = createRepository();
+    const directory = "link-target@policy-sweep.invalid";
+    const targetFile = `${directory}/report.txt`;
+    const targetAddress = "target-content@policy-sweep.invalid";
+    mkdirSync(path.join(root, directory));
+    writeFileSync(path.join(root, targetFile), `mailto:${targetAddress}\n`);
+    symlinkSync(directory, path.join(root, "directory-link"));
+
+    const { findings } = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+
+    expect(findings.filter(({ path }) => path === "directory-link")).toEqual([
+      {
+        scope: "current",
+        path: "directory-link",
+        identifierClass: "report-address",
+        fingerprint: identifierFingerprint("report-address", directory),
+      },
+    ]);
+    const targetFingerprint = identifierFingerprint("report-address", targetAddress);
+    expect(findings.filter(({ fingerprint }) => fingerprint === targetFingerprint)).toEqual([
+      {
+        scope: "current",
+        path: targetFile,
+        identifierClass: "report-address",
+        fingerprint: targetFingerprint,
+      },
+    ]);
+  });
+
+  it("reports an untracked dangling link's text", async () => {
+    const root = createRepository();
+    const missingTarget = "missing-target@policy-sweep.invalid";
+    symlinkSync(missingTarget, path.join(root, "dangling-link"));
+
+    const { findings } = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+
+    expect(findings.filter(({ path }) => path === "dangling-link")).toEqual([
+      {
+        scope: "current",
+        path: "dangling-link",
+        identifierClass: "report-address",
+        fingerprint: identifierFingerprint("report-address", missingTarget),
+      },
+    ]);
+  });
+
   it("allows only the exact historical objects and fails an overlay reintroduction", async () => {
     const root = createRepository();
     const firstPass = await scanRepository(root, {

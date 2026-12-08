@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, readFile, readlink, stat, writeFile } from "node:fs/promises";
+import { lstat, readFile, readlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
@@ -591,7 +591,7 @@ function optionsForPaths(options, paths) {
 
 async function exists(candidate) {
   try {
-    await stat(candidate);
+    await lstat(candidate);
     return true;
   } catch (error) {
     if (error && typeof error === "object" && error.code === "ENOENT") return false;
@@ -614,8 +614,8 @@ async function currentPaths(root) {
   return present.filter((candidate) => candidate !== undefined);
 }
 
-// A symbolic link (the contributor kit links `.claude/skills/<name>` to a directory) is scanned as
-// its link text, which is what Git stores; its target is scanned under its own path.
+// Scan the link text that Git stores without following the link. Only in-repo targets are scanned
+// independently under their own paths, if included in the current path list.
 async function currentContent(absolutePath) {
   const info = await lstat(absolutePath);
   return info.isSymbolicLink() ? Buffer.from(await readlink(absolutePath)) : readFile(absolutePath);
