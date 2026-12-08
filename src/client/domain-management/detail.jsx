@@ -15,6 +15,7 @@ import {
   statusCopy,
   verificationCopy,
 } from "./model.js";
+import { SendingIntentConfirmation, SendingIntentSuggestion } from "./intent.jsx";
 
 const actionClass =
   "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
@@ -739,8 +740,9 @@ export function DomainDetailLoadState({ error = "", onRetry = () => {} }) {
     </p>
   );
 }
-export function DomainRecommendation({ recommendation }) {
+export function DomainRecommendation({ recommendation, intentionallyNonSending }) {
   if (recommendation == null) return null;
+  const sendingGuidance = intentionallyNonSending === false && !recommendation.complete;
   const seen = new Set();
   const unique = (value) => {
     const text = typeof value === "string" ? value.replace(/\s+/gu, " ").trim() : "";
@@ -762,8 +764,26 @@ export function DomainRecommendation({ recommendation }) {
       <h3 id="domain-recommendation-heading" className="font-medium">
         Policy recommendation
       </h3>
-      <h4>{recommendation.group.title}</h4>
-      {unique(recommendation.group.reason) && <p>{recommendation.group.reason}</p>}
+      {sendingGuidance ? (
+        <div className="grid justify-items-start gap-2">
+          <h4 className="font-semibold">Sending-domain policy guidance</h4>
+          <p>
+            Review your sending sources and DMARC rollout readiness before changing DNS. The saved
+            sending intent is not enough to recommend exact records.
+          </p>
+          <a
+            className="font-medium underline decoration-border hover:decoration-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            href="/rollout"
+          >
+            Review rollout readiness
+          </a>
+        </div>
+      ) : (
+        <>
+          <h4>{recommendation.group.title}</h4>
+          {unique(recommendation.group.reason) && <p>{recommendation.group.reason}</p>}
+        </>
+      )}
       {evidence && <p data-v2-status-word="evidence">{evidence}</p>}
       <p data-v2-status-word="recommendation">
         {recommendation.complete
@@ -1040,6 +1060,8 @@ export function DomainDetail({
   onEditChange,
   onPreviewChange,
   onApplyChange,
+  sendingIntentEvidence,
+  onReviewSendingIntent,
   mtastsPreview,
   mtastsInitial = null,
   onPrepareMtasts = () => {},
@@ -1060,6 +1082,12 @@ export function DomainDetail({
 }) {
   const hasChanges = hasDomainChanges(detail, editDraft);
   const modeChanged = editDraft.ingestMode !== detail.ingestMode;
+  const intentSelect = useRef(null);
+  const intentOnlyPreview =
+    editDraft.preview != null &&
+    !modeChanged &&
+    editDraft.isActive === detail.isActive &&
+    editDraft.intentionallyNonSending !== detail.intentionallyNonSending;
   const canApply = canApplyDomainChange(
     detail,
     editDraft,
@@ -1161,12 +1189,21 @@ export function DomainDetail({
               published report address.
             </span>
           </label>
+          {!hasChanges && !editDraft.preview && (
+            <SendingIntentSuggestion
+              detail={detail}
+              evidence={sendingIntentEvidence}
+              busy={busy}
+              onReview={onReviewSendingIntent}
+            />
+          )}
           <label htmlFor="edit-sending-intent">Sending intent</label>
           <select
             className={controlClass}
+            ref={intentSelect}
             id="edit-sending-intent"
             value={
-              editDraft.intentionallyNonSending === null
+              editDraft.intentionallyNonSending == null
                 ? "unknown"
                 : editDraft.intentionallyNonSending
                   ? "non-sending"
@@ -1187,29 +1224,47 @@ export function DomainDetail({
           <p className="text-ink-muted">
             This is an operator assertion. Unknown never means that the domain sends mail.
           </p>
-          <button
-            className={actionClass}
-            type="button"
-            onClick={onPreviewChange}
-            disabled={busy || !hasChanges}
-          >
-            Preview changes
-          </button>
-          {editDraft.preview && (
-            <DomainChangePreviewPanel
+          {!intentOnlyPreview && (
+            <button
+              className={actionClass}
+              type="button"
+              onClick={onPreviewChange}
+              disabled={busy || !hasChanges}
+            >
+              Preview changes
+            </button>
+          )}
+          {intentOnlyPreview ? (
+            <SendingIntentConfirmation
               preview={editDraft.preview}
-              modeChanged={modeChanged}
               busy={busy}
               canApply={canApply}
-              onAcknowledge={onAcknowledge}
               onApply={onApplyChange}
-              confirmationOpen={changeConfirmationOpen}
-              onOpenConfirmation={onOpenChangeConfirmation}
-              onCancelConfirmation={onCancelChangeConfirmation}
+              onCancel={() => {
+                onEditChange("intentionallyNonSending", detail.intentionallyNonSending);
+                intentSelect.current?.focus();
+              }}
             />
+          ) : (
+            editDraft.preview && (
+              <DomainChangePreviewPanel
+                preview={editDraft.preview}
+                modeChanged={modeChanged}
+                busy={busy}
+                canApply={canApply}
+                onAcknowledge={onAcknowledge}
+                onApply={onApplyChange}
+                confirmationOpen={changeConfirmationOpen}
+                onOpenConfirmation={onOpenChangeConfirmation}
+                onCancelConfirmation={onCancelChangeConfirmation}
+              />
+            )
           )}
         </section>
-        <DomainRecommendation recommendation={detail.recommendation} />
+        <DomainRecommendation
+          recommendation={detail.recommendation}
+          intentionallyNonSending={detail.intentionallyNonSending}
+        />
         {!["no-mx", "null-mx"].includes(mtastsInitial?.applicability) && (
           <MtastsPreview key={detail.domain} state={mtastsPreview} />
         )}

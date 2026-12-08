@@ -520,6 +520,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
           ...state,
           applicability: journey?.mtaStsApplicability ?? "unavailable",
           observedMessageCount: journey?.observedMessageCount ?? null,
+          journeyReadKey: journey?.policyDomain === domain ? mtastsInitialReload : null,
         });
     })();
     return () => {
@@ -728,10 +729,17 @@ export default function DomainManagement({ pathname = "/domains" }) {
   };
   const previewDomainChange = (domain, requested) =>
     void run(async () => {
+      const generation = actionGeneration.current;
       const data = await patchDomain(
         domain,
         buildDomainMutationBody(detail, requested, { preview: true }),
       );
+      if (
+        !mounted.current ||
+        selectedDomain.current !== domain ||
+        actionGeneration.current !== generation
+      )
+        return;
       setChangeConfirmationOpen(false);
       setChangeDraft({
         domain,
@@ -777,9 +785,11 @@ export default function DomainManagement({ pathname = "/domains" }) {
         tone: "success",
         text: changedMode
           ? `${domain} was updated. The report address changed; publish the DNS changes shown in the preview.`
-          : requested.isActive
-            ? `${domain} is active again. New reports will be attributed from now on.`
-            : `${domain} is inactive. Existing history is retained; deactivation changes attribution here only and does not change DNS.`,
+          : requested.isActive !== detail.isActive
+            ? requested.isActive
+              ? `${domain} is active again. New reports will be attributed from now on.`
+              : `${domain} is inactive. Existing history is retained; deactivation changes attribution here only and does not change DNS.`
+            : "Sending intent saved. No DNS records changed.",
       });
       await refresh();
     });
@@ -883,6 +893,14 @@ export default function DomainManagement({ pathname = "/domains" }) {
           onEditChange={updateEditDraft}
           onPreviewChange={() => previewDomainChange(detail.domain, editDraft)}
           onApplyChange={() => applyDomainChange(detail.domain, editDraft)}
+          sendingIntentEvidence={
+            mtastsInitial?.journeyReadKey === mtastsInitialReload ? mtastsInitial : null
+          }
+          onReviewSendingIntent={(intentionallyNonSending) => {
+            if (!busy && !hasDomainChanges(detail, editDraft)) {
+              previewDomainChange(detail.domain, { ...editDraft, intentionallyNonSending });
+            }
+          }}
           mtastsPreview={mtastsPreview?.domain === detail.domain ? mtastsPreview : null}
           mtastsInitial={mtastsInitial?.domain === detail.domain ? mtastsInitial : null}
           onPrepareMtasts={() => prepareMtasts(detail.domain)}
