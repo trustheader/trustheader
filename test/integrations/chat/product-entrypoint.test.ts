@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PendingChangeService } from "../../../src/features/pending-changes";
 import { createD1ChatProductCapabilities } from "../../../src/integrations/chat/product-entrypoint";
+import { chatResultText } from "../../../src/integrations/chat/responses";
 import { databaseThrough, sqliteTenantDatabase } from "./sqlite";
 
 const firstTime = new Date("2026-09-03T10:00:00.000Z");
@@ -45,6 +46,61 @@ describe("chat product entrypoint capability", () => {
           actor: "operator@example.invalid",
         }),
       ).resolves.toEqual({ status: "not-found" });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("shows the latest scored posture and separately discloses a newer failed attempt", async () => {
+    const sqlite = productDatabase();
+    try {
+      sqlite.exec(`
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('tenant-a', 'failed-only.invalid', '2026-09-03', 'mailto', 'posture-test-a', 1);
+        INSERT INTO assessment_run
+          (tenant_id, domain, started_at, finished_at, score, grade, outcome)
+        VALUES
+          ('tenant-a', 'example.invalid', '2026-09-04T08:00:00.000Z', '2026-09-04T09:00:00.000Z', NULL, NULL, 'partial'),
+          ('tenant-a', 'example.invalid', '2026-09-05T08:00:00.000Z', '2026-09-05T09:00:00.000Z', NULL, NULL, 'failed'),
+          ('tenant-a', 'failed-only.invalid', '2026-09-05T08:00:00.000Z', '2026-09-05T09:00:00.000Z', NULL, NULL, 'failed'),
+          ('tenant-b', 'example.invalid', '2026-09-06T08:00:00.000Z', '2026-09-06T09:00:00.000Z', 100, 'A', 'complete');
+      `);
+      const product = createD1ChatProductCapabilities({
+        database: sqliteTenantDatabase(sqlite),
+        tenantId: "tenant-a",
+      });
+      const request = {
+        tenantId: "tenant-a",
+        policyDomain: "example.invalid",
+        actor: "operator@example.invalid",
+      };
+      const result = await product.queryPosture(request);
+      expect(result).toMatchObject({
+        status: "ok",
+        detail: {
+          score: 92,
+          grade: "A",
+          latestAttemptFailedAt: "2026-09-05T09:00:00.000Z",
+        },
+      });
+      const rendered = chatResultText(
+        { kind: "query-posture", policyDomain: request.policyDomain },
+        result,
+      );
+      expect(rendered).toContain("92/100");
+      expect(rendered).toContain("Latest attempt failed");
+      expect(
+        await product.queryPosture({ ...request, policyDomain: "failed-only.invalid" }),
+      ).toMatchObject({
+        status: "ok",
+        detail: {
+          score: null,
+          grade: null,
+          outcome: "failed",
+          latestAttemptFailedAt: "2026-09-05T09:00:00.000Z",
+        },
+      });
     } finally {
       sqlite.close();
     }

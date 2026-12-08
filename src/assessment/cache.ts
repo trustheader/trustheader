@@ -22,6 +22,7 @@ export interface CachedResolverConfig {
   cache: DnsResponseCacheStore;
   policy: DnsResponseCachePolicy;
   now?: () => number;
+  signal?: AbortSignal;
 }
 
 export interface CachedResolver extends Resolver {
@@ -32,6 +33,10 @@ export interface CachedResolver extends Resolver {
 type CacheKind = "positive" | "negative";
 
 const MINIMUM_PERSISTED_EXPIRATION_TTL_SECONDS = 60;
+const CACHE_OPERATION_TIMEOUT_MS = 250;
+// KV does not expose cancellation. Leave at least two of the six connection slots available for
+// other work if every pending KV operation stalls.
+const MAX_PENDING_CACHE_OPERATIONS = 4;
 
 interface CachedResponse {
   expiresAt: number;
@@ -56,6 +61,8 @@ export function createCachedResolver(config: CachedResolverConfig): CachedResolv
 class DnsResponseCache implements CachedResolver {
   private readonly now: () => number;
   private readonly inFlight = new Map<string, Promise<DnsResponse>>();
+  private pendingCacheOperations = 0;
+  private cacheTimedOut = false;
 
   constructor(private readonly config: CachedResolverConfig) {
     this.now = config.now ?? Date.now;
@@ -98,27 +105,55 @@ class DnsResponseCache implements CachedResolver {
     opts: ResolveOpts,
     bypassCache: boolean,
   ): Promise<DnsResponse> {
+    this.config.signal?.throwIfAborted();
     if (!bypassCache) {
       const cached = await this.read(queryKey);
+      this.config.signal?.throwIfAborted();
       if (cached !== null) {
         return cached;
       }
     }
 
     const response = await this.config.resolver.query(name, type, opts);
+    this.config.signal?.throwIfAborted();
     await this.write(queryKey, response);
+    this.config.signal?.throwIfAborted();
     return response;
+  }
+
+  private async cacheOperation<T>(operation: () => Promise<T>): Promise<T> {
+    this.config.signal?.throwIfAborted();
+    if (this.cacheTimedOut || this.pendingCacheOperations >= MAX_PENDING_CACHE_OPERATIONS) {
+      throw new Error("DNS cache is unavailable for this lookup.");
+    }
+    this.pendingCacheOperations += 1;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          // Late operations cannot block resolution or start further cache traffic.
+          this.cacheTimedOut = true;
+          reject(new Error("DNS cache operation timed out."));
+        }, CACHE_OPERATION_TIMEOUT_MS);
+      });
+      return await Promise.race([timeout, operation()]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      this.pendingCacheOperations -= 1;
+    }
   }
 
   private async read(queryKey: string): Promise<DnsResponse | null> {
     try {
-      const pointer = parsePointer(await this.config.cache.get(pointerKey(queryKey)));
+      const pointer = parsePointer(
+        await this.cacheOperation(() => this.config.cache.get(pointerKey(queryKey))),
+      );
       if (pointer === null || pointer.expiresAt <= this.now()) {
         return null;
       }
 
       const cached = parseCachedResponse(
-        await this.config.cache.get(responseKey(pointer.kind, queryKey)),
+        await this.cacheOperation(() => this.config.cache.get(responseKey(pointer.kind, queryKey))),
       );
       if (cached === null || cached.expiresAt <= this.now()) {
         return null;
@@ -140,15 +175,19 @@ class DnsResponseCache implements CachedResolver {
       expirationTtl: Math.max(cacheable.ttlSeconds, MINIMUM_PERSISTED_EXPIRATION_TTL_SECONDS),
     };
     try {
-      await this.config.cache.put(
-        responseKey(cacheable.kind, queryKey),
-        JSON.stringify({ expiresAt, response }),
-        options,
+      await this.cacheOperation(() =>
+        this.config.cache.put(
+          responseKey(cacheable.kind, queryKey),
+          JSON.stringify({ expiresAt, response }),
+          options,
+        ),
       );
-      await this.config.cache.put(
-        pointerKey(queryKey),
-        JSON.stringify({ expiresAt, kind: cacheable.kind }),
-        options,
+      await this.cacheOperation(() =>
+        this.config.cache.put(
+          pointerKey(queryKey),
+          JSON.stringify({ expiresAt, kind: cacheable.kind }),
+          options,
+        ),
       );
     } catch {
       // The resolver answer remains useful when the optional cache is down.

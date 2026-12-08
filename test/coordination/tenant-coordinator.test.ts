@@ -7,6 +7,7 @@ import {
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { channelCeilingKey } from "../../src/alerting/channels/channel-ceiling";
+import { ASSESSMENT_D1_BUDGET_MS } from "../../src/coordination/assessment-failure";
 import { createLeaseKindHandlerRegistry } from "../../src/coordination/handlers";
 import {
   assessmentScheduleDue,
@@ -416,7 +417,8 @@ describe("TenantCoordinator dispatch invariants", () => {
         signal?.addEventListener("abort", onAbort, { once: true });
       });
     });
-    const deadlineAt = Date.now() + 1_500;
+    const expectedStoppedBy = Date.now() + 1_500;
+    const deadlineAt = expectedStoppedBy + ASSESSMENT_D1_BUDGET_MS - 1_000;
     const infoSpy = vi.spyOn(console, "info").mockImplementation(() => undefined);
 
     try {
@@ -439,9 +441,12 @@ describe("TenantCoordinator dispatch invariants", () => {
           cursor: "deadline.invalid",
           deadlineAt,
         }),
-      ).rejects.toThrow("Assessment execution was aborted.");
+      ).rejects.toMatchObject({
+        name: "AssessmentDeadlineError",
+        message: "Assessment execution was aborted.",
+      });
 
-      expect(Date.now()).toBeLessThan(deadlineAt);
+      expect(Date.now()).toBeLessThan(expectedStoppedBy);
       expect(abortedRequests).toBeGreaterThan(0);
       const runs = await required(env.DB)
         .prepare("SELECT id FROM assessment_run WHERE tenant_id = ? AND domain = ?")
@@ -466,6 +471,51 @@ describe("TenantCoordinator dispatch invariants", () => {
       fetchSpy.mockRestore();
     }
   }, 15_000);
+
+  it.each([
+    ["storage timeout", "AssessmentD1TimeoutError"],
+    ["no such table", "Error"],
+  ])(
+    "classifies a D1 batch rejection caused by %s",
+    async (cause, expectedName) => {
+      const database = required(env.DB);
+      const original = new Error("D1_ERROR: " + cause, { cause: new Error(cause) });
+      const batch = vi.fn<D1Database["batch"]>(async () => {
+        throw original;
+      });
+      const fetchSpy = mockEmptyDnsResponses();
+      try {
+        await expect(
+          createLeaseKindHandlerRegistry({
+            DB: new Proxy(database, {
+              get(target, property) {
+                if (property === "batch") return batch;
+                const value: unknown = Reflect.get(target, property);
+                return typeof value === "function" ? value.bind(target) : value;
+              },
+            }),
+            CACHE: required(env.CACHE),
+            REFERENCE_DATA: required(env.REFERENCE_DATA),
+            DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
+            DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
+            REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+            APPLICATION_BASE_URL: "https://app.example.invalid",
+            EMAIL: required(env.EMAIL),
+            TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
+          }).assessment.runChunk({
+            tenantId: "default",
+            leaseId: crypto.randomUUID(),
+            cursor: "persistence.invalid",
+            deadlineAt: Date.now() + ASSESSMENT_D1_BUDGET_MS + 4_000,
+          }),
+        ).rejects.toMatchObject({ name: expectedName });
+        expect(batch).toHaveBeenCalledOnce();
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    },
+    15_000,
+  );
 
   it("assesses stored selector evidence and only included source addresses", async () => {
     const database = required(env.DB);
@@ -536,7 +586,7 @@ describe("TenantCoordinator dispatch invariants", () => {
         tenantId: "default",
         leaseId: crypto.randomUUID(),
         cursor: "stored.invalid",
-        deadlineAt: Date.now() + 5_000,
+        deadlineAt: Date.now() + ASSESSMENT_D1_BUDGET_MS + 4_000,
       });
 
       const findings = await database
@@ -643,7 +693,7 @@ describe("TenantCoordinator dispatch invariants", () => {
         tenantId: "default",
         leaseId: crypto.randomUUID(),
         cursor: "bounded.invalid",
-        deadlineAt: Date.now() + 10_000,
+        deadlineAt: Date.now() + ASSESSMENT_D1_BUDGET_MS + 9_000,
       });
 
       const finding = await database
@@ -713,7 +763,7 @@ describe("TenantCoordinator dispatch invariants", () => {
         tenantId: "default",
         leaseId: crypto.randomUUID(),
         cursor: "scheduled.invalid",
-        deadlineAt: Date.now() + 10_000,
+        deadlineAt: Date.now() + ASSESSMENT_D1_BUDGET_MS + 9_000,
       });
 
       const snapshots = await database
@@ -794,6 +844,41 @@ describe("TenantCoordinator dispatch invariants", () => {
         await state.storage.deleteAlarm();
       }
     });
+  });
+
+  it("persists an expired assessment budget as a failed attempt with a distinct code", async () => {
+    const stub = coordinator("default");
+    await seedAlarm(stub, "assessment", ["budget.invalid"]);
+    await runInDurableObject(stub, async (instance, state) => {
+      const coordinatorInstance = instance as TenantCoordinator;
+      const acquireLease = coordinatorInstance.acquireLease.bind(coordinatorInstance);
+      const acquire = vi
+        .spyOn(coordinatorInstance, "acquireLease")
+        .mockImplementation(async (...args) => ({
+          ...(await acquireLease(...args)),
+          expiresAt: Date.now() + 500,
+        }));
+      try {
+        await coordinatorInstance.alarm();
+        await expect(coordinatorInstance.getRunState("assessment")).resolves.toMatchObject({
+          leaseHolder: null,
+          lastOutcome: "failed",
+          lastErrorCode: "deadline-exceeded",
+        });
+      } finally {
+        acquire.mockRestore();
+        state.storage.sql.exec("DELETE FROM schedule");
+        state.storage.sql.exec("DELETE FROM pending_subject");
+        await state.storage.deleteAlarm();
+      }
+    });
+    const failed = await required(env.DB)
+      .prepare(
+        `SELECT outcome, error_code, score FROM assessment_run WHERE tenant_id = ? AND domain = ?`,
+      )
+      .bind("default", "budget.invalid")
+      .first();
+    expect(failed).toEqual({ outcome: "failed", error_code: "deadline-exceeded", score: null });
   });
 
   it("records a post-dequeue throw as a failed run and continues remaining kinds", async () => {

@@ -63,6 +63,7 @@ import { requiresExternalAuthorization } from "../domains/records";
 import { captureDomainDnsSnapshot } from "../domains/snapshot";
 import { createExternalAuthorizationRecord } from "../ingest/addressing";
 import { resolveStoreFirstSecret, type SecretStoreBinding } from "../security/access";
+import { resolveBeforeAbort } from "../shared/abort";
 import { defaultFetch } from "../shared/fetcher";
 import { createResolver } from "../shared/resolver";
 import type { ChunkResult, LeaseKind, LeaseKindHandler } from "../shared/types";
@@ -72,11 +73,14 @@ import {
   persistDkimKeyObservations,
 } from "../storage/dkim-selectors";
 import { createD1TriageDatabase } from "../storage/triage";
+import {
+  ASSESSMENT_D1_BUDGET_MS,
+  AssessmentDeadlineError,
+  fromAssessmentD1,
+} from "./assessment-failure";
 import type { TenantCoordinator } from "./tenant-coordinator";
 
 export type LeaseKindHandlerRegistry = Record<LeaseKind, LeaseKindHandler>;
-
-const ASSESSMENT_PERSISTENCE_BUDGET_MS = 1_000;
 
 export interface LeaseHandlerEnvironment {
   readonly DB: D1Database;
@@ -299,7 +303,8 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
   return {
     kind: "assessment",
     async runChunk(ctx): Promise<ChunkResult> {
-      if (ctx.cursor === null) {
+      const domain = ctx.cursor;
+      if (domain === null) {
         throw new Error("No assessment subject was dequeued.");
       }
 
@@ -315,39 +320,34 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             fetch: fetcher,
           }),
           cache: env.CACHE,
+          signal: deadline.signal,
           policy: {
             ttlFloorSeconds: 60 * 60,
             ttlCeilingSeconds: 24 * 60 * 60,
             negativeTtlSeconds: 5 * 60,
           },
         });
-        let assessmentInputs: StoredAssessmentInputs = {};
-        try {
-          assessmentInputs = await settleBeforeAbort(
-            loadStoredAssessmentInputs(env, ctx.tenantId, ctx.cursor),
-            deadline.signal,
-          );
-        } catch (error: unknown) {
-          if (!deadline.signal.aborted) throw error;
-          throw new Error("Assessment execution was aborted.", {
-            cause: error,
-          });
-        }
-        const monitoredDomain = await createD1MonitoredDomainStore(env.DB).find(
-          ctx.tenantId,
-          ctx.cursor,
+        const assessmentInputs = await resolveBeforeAbort(
+          () => loadStoredAssessmentInputs(env, ctx.tenantId, domain),
+          deadline.signal,
+        );
+        const monitoredDomain = await resolveBeforeAbort(
+          () =>
+            fromAssessmentD1(() => createD1MonitoredDomainStore(env.DB).find(ctx.tenantId, domain)),
+          deadline.signal,
         );
         if (monitoredDomain !== null) {
           timing.step("dns-snapshot");
           const externalAuthorizationNames =
             monitoredDomain.ingest_mode === "central" &&
-            requiresExternalAuthorization(ctx.cursor, env.REPORTING_DOMAIN)
-              ? [createExternalAuthorizationRecord(ctx.cursor, env.REPORTING_DOMAIN).name]
+            requiresExternalAuthorization(domain, env.REPORTING_DOMAIN)
+              ? [createExternalAuthorizationRecord(domain, env.REPORTING_DOMAIN).name]
               : [];
           const snapshot = await captureDomainDnsSnapshot({
             tenantId: ctx.tenantId,
-            domain: ctx.cursor,
+            domain,
             trigger: "scheduled",
+            signal: deadline.signal,
             observedAt: new Date().toISOString(),
             resolver,
             reportingDomain: env.REPORTING_DOMAIN,
@@ -356,18 +356,21 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             ),
             externalAuthorizationNames,
           });
-          if (deadline.signal.aborted) {
-            throw new Error("Assessment execution was aborted.");
-          }
+          deadline.signal.throwIfAborted();
           timing.step("snapshot-store");
-          await createD1DomainSnapshotStore(env.DB).persist(snapshot);
-          await persistDkimKeyObservations(env.DB, snapshot);
+          // Do not race D1 writes against abort. They cannot be cancelled and a late commit
+          // must not race the next assessment. Check the cutoff before starting each batch.
+          await fromAssessmentD1(() => createD1DomainSnapshotStore(env.DB).persist(snapshot));
+          deadline.signal.throwIfAborted();
+          await fromAssessmentD1(() => persistDkimKeyObservations(env.DB, snapshot));
         }
         timing.step("check-setup");
-        const blocklistKey = await resolveStoreFirstSecret(
-          env.BLOCKLIST_DQS_KEY_STORE,
-          env.BLOCKLIST_DQS_KEY,
-          { secretName: "BLOCKLIST_DQS_KEY" },
+        const blocklistKey = await resolveBeforeAbort(
+          () =>
+            resolveStoreFirstSecret(env.BLOCKLIST_DQS_KEY_STORE, env.BLOCKLIST_DQS_KEY, {
+              secretName: "BLOCKLIST_DQS_KEY",
+            }),
+          deadline.signal,
         );
         const blocklistEnabled = isEnabledConfig(env.BLOCKLIST_ENABLED);
         const runtimeAssessmentRegistry = createAssessmentRegistry({
@@ -388,7 +391,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             timing.step(checkId),
           ),
         ).runScheduled({
-          domain: ctx.cursor,
+          domain,
           tenantId: ctx.tenantId,
           resolver,
           fetcher,
@@ -400,9 +403,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           ...(blocklistKey === undefined ? {} : { blocklistKey }),
           ...assessmentInputs,
         });
-        if (deadline.signal.aborted) {
-          throw new Error("Assessment execution was aborted.");
-        }
+        deadline.signal.throwIfAborted();
         const checksById = new Map(
           runtimeAssessmentRegistry.checks.map((check) => [check.id, check]),
         );
@@ -430,29 +431,32 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           score.grade,
           outcome,
         );
-        await env.DB.batch([
-          runInsert,
-          ...weightedFindings.map(({ finding, severity }) =>
-            env.DB.prepare(
-              `INSERT INTO assessment_finding
+        deadline.signal.throwIfAborted();
+        await fromAssessmentD1(() =>
+          env.DB.batch([
+            runInsert,
+            ...weightedFindings.map(({ finding, severity }) =>
+              env.DB.prepare(
+                `INSERT INTO assessment_finding
                  (tenant_id, assessment_run_id, check_id, status, severity, observed, expected, detail)
                SELECT ?, id, ?, ?, ?, ?, ?, ?
                FROM assessment_run
                WHERE tenant_id = ?
                ORDER BY id DESC
                LIMIT 1`,
-            ).bind(
-              ctx.tenantId,
-              finding.checkId,
-              finding.status,
-              severity,
-              finding.observed,
-              finding.expected,
-              finding.detail,
-              ctx.tenantId,
+              ).bind(
+                ctx.tenantId,
+                finding.checkId,
+                finding.status,
+                severity,
+                finding.observed,
+                finding.expected,
+                finding.detail,
+                ctx.tenantId,
+              ),
             ),
-          ),
-        ]);
+          ]),
+        );
 
         completed = true;
         return { outcome, cursor: null, errorCode: null };
@@ -515,8 +519,10 @@ async function loadStoredAssessmentInputs(
   domain: string,
 ): Promise<StoredAssessmentInputs> {
   const [dkimSelectorObservations, observedSources, publicSuffixIndex] = await Promise.all([
-    listDkimSelectorObservations(createD1DkimSelectorDatabase(env.DB), tenantId, domain),
-    loadObservedSourceIps(env.DB, tenantId, domain),
+    fromAssessmentD1(() =>
+      listDkimSelectorObservations(createD1DkimSelectorDatabase(env.DB), tenantId, domain),
+    ),
+    fromAssessmentD1(() => loadObservedSourceIps(env.DB, tenantId, domain)),
     loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }).catch(() => undefined),
   ]);
   return {
@@ -561,30 +567,6 @@ async function loadObservedSourceIps(
       rows.results.slice(0, MAX_OBSERVED_SOURCE_IPS).map((row) => row.source_ip),
     ),
     complete,
-  });
-}
-
-function settleBeforeAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) {
-    return Promise.reject(new Error("Assessment execution was aborted."));
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => {
-      reject(new Error("Assessment execution was aborted."));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    void operation.then(
-      (result) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(result);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(
-          error instanceof Error ? error : new Error("Stored assessment input loading failed."),
-        );
-      },
-    );
   });
 }
 
@@ -648,16 +630,13 @@ function createAssessmentDeadline(deadlineAt: number): {
   cancel(): void;
 } {
   const controller = new AbortController();
-  const delayMs = Math.max(
-    0,
-    Math.trunc(deadlineAt - Date.now() - ASSESSMENT_PERSISTENCE_BUDGET_MS),
-  );
+  const delayMs = Math.max(0, Math.trunc(deadlineAt - Date.now() - ASSESSMENT_D1_BUDGET_MS));
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (delayMs === 0) {
-    controller.abort();
+    controller.abort(new AssessmentDeadlineError());
   } else {
     timer = setTimeout(() => {
-      controller.abort();
+      controller.abort(new AssessmentDeadlineError());
     }, delayMs);
   }
   return {

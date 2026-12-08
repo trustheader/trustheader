@@ -68,6 +68,7 @@ export type ChatProductDetail =
       readonly grade: string | null;
       readonly outcome: "complete" | "partial" | "failed" | "unknown";
       readonly finishedAt: string | null;
+      readonly latestAttemptFailedAt?: string;
     }
   | {
       readonly kind: "alert-acknowledgement";

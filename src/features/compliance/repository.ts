@@ -15,7 +15,7 @@ const snapshotSql = `
     SELECT tenant_id, domain
     FROM monitored_domain
     WHERE tenant_id = ? AND is_active = 1
-  )
+  ), chosen_point AS (SELECT ? AS at)
   SELECT
     domain.tenant_id,
     domain.domain,
@@ -25,6 +25,7 @@ const snapshotSql = `
     run.score,
     run.grade,
     run.outcome,
+    CASE WHEN attempt.outcome = 'failed' THEN attempt.finished_at ELSE NULL END AS latest_attempt_failed_at,
     finding.check_id,
     finding.status,
     finding.severity,
@@ -32,14 +33,29 @@ const snapshotSql = `
     finding.expected,
     finding.detail
   FROM scoped_domains AS domain
+  CROSS JOIN chosen_point AS point
+  LEFT JOIN assessment_run AS attempt
+    ON attempt.id = (
+      SELECT candidate.id
+      FROM assessment_run AS candidate
+      WHERE candidate.tenant_id = domain.tenant_id
+        AND candidate.domain = domain.domain
+        AND candidate.started_at <= point.at
+        AND candidate.finished_at <= point.at
+      ORDER BY candidate.started_at DESC, candidate.id DESC
+      LIMIT 1
+    )
+    AND attempt.tenant_id = domain.tenant_id
   LEFT JOIN assessment_run AS run
     ON run.id = (
       SELECT candidate.id
       FROM assessment_run AS candidate
       WHERE candidate.tenant_id = domain.tenant_id
         AND candidate.domain = domain.domain
-        AND candidate.started_at <= ?
-        AND candidate.finished_at <= ?
+        AND candidate.started_at <= point.at
+        AND candidate.finished_at <= point.at
+        AND candidate.score IS NOT NULL
+        AND (candidate.outcome IN ('complete', 'partial') OR candidate.outcome IS NULL)
       ORDER BY candidate.started_at DESC, candidate.id DESC
       LIMIT 1
     )
@@ -60,7 +76,6 @@ export function createD1ComplianceEvidenceRepository(
       }
       const result = await prepareTenantScoped(database, tenantId, snapshotSql, [
         chosenAt.toISOString(),
-        chosenAt.toISOString(),
       ]).all();
       return snapshotFromRows(result.results, tenantId);
     },
@@ -68,7 +83,14 @@ export function createD1ComplianceEvidenceRepository(
 }
 
 function snapshotFromRows(rows: readonly unknown[], tenantId: string): ComplianceEvidenceSnapshot {
-  const domains = new Map<string, { policyDomain: string; assessment: MutableAssessment | null }>();
+  const domains = new Map<
+    string,
+    {
+      policyDomain: string;
+      assessment: MutableAssessment | null;
+      latestAttemptFailedAt?: string;
+    }
+  >();
   for (const value of rows) {
     const row = requiredRow(value, tenantId);
     let domain = domains.get(row.domain);
@@ -76,6 +98,9 @@ function snapshotFromRows(rows: readonly unknown[], tenantId: string): Complianc
       domain = {
         policyDomain: row.domain,
         assessment: row.run_id === null ? null : assessmentFromRow(row),
+        ...(row.latest_attempt_failed_at === null
+          ? {}
+          : { latestAttemptFailedAt: row.latest_attempt_failed_at }),
       };
       domains.set(row.domain, domain);
     }
@@ -88,7 +113,7 @@ function snapshotFromRows(rows: readonly unknown[], tenantId: string): Complianc
   }
   return {
     domains: [...domains.values()].map((domain) => ({
-      policyDomain: domain.policyDomain,
+      ...domain,
       assessment:
         domain.assessment === null
           ? null
@@ -110,6 +135,7 @@ interface SnapshotRow extends Record<string, unknown> {
   score: number | null;
   grade: string | null;
   outcome: RunOutcome | null;
+  latest_attempt_failed_at: string | null;
   check_id: string | null;
   status: FindingStatus | null;
   severity: "critical" | "warn" | "info" | null;
@@ -129,6 +155,7 @@ function requiredRow(value: unknown, tenantId: string): SnapshotRow {
     !isNullableNumber(value.score) ||
     !isNullableString(value.grade) ||
     !isNullableRunOutcome(value.outcome) ||
+    !isNullableString(value.latest_attempt_failed_at) ||
     !isNullableString(value.check_id) ||
     !isNullableFindingStatus(value.status) ||
     !isNullableSeverity(value.severity) ||

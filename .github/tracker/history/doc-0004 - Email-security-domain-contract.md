@@ -2720,3 +2720,11 @@ Storage (next free migration number after 0087; additive only; no change to 0080
 API (frozen names): GET signals and correspondent responses carry `quality: { status: 'assessable' | 'partial' | 'unavailable', channels: [{ channelId, status, assessedAt, reason, remediation, exclusion }], eligiblePass, eligibleFail, excludedCount, eligibleObservationRate, tenantScore }`. Each signal carries `receivingChannelId: string | null` and `qualityState`. `passRate = eligiblePass / (eligiblePass + eligibleFail)`, null on a zero denominator. `tenantScore` is null whenever `status` is not `assessable`. `CorrespondentPosture.score` (DNS posture) is unrelated and never repurposed. Existing `coverage` and `extractionLoss` disclosures are unchanged.
 
 Release order: migration, then processor (dual-write), then app. No old or new response marks a legacy row assessable. Production changes only through a release.
+
+## Assessment failure codes (2026-12-07)
+
+Additive to sections 10.3 and 10.5. A thrown assessment handler records `deadline-exceeded` when
+its work budget expires, `d1-timeout` when a D1 operation rejects with a timeout, or `handler-threw`
+for other exceptions. A failed assessment has no score, grade or findings. If writing the history
+row itself fails, `RunState.lastErrorCode` remains `history-write-failed`; the structured handler
+error retains the original code. No rewrite of historical rows or change to the write targets.

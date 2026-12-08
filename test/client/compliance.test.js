@@ -75,6 +75,15 @@ describe("compliance evidence client", () => {
     expect(markup).not.toContain("data-wave24-stub");
   });
 
+  it("labels older evidence when the latest assessment attempt failed", () => {
+    const stalePack = structuredClone(pack);
+    stalePack.mappings[0].domains[0].latestAttemptFailedAt = "2026-08-24T19:01:00.000Z";
+    const markup = renderToStaticMarkup(createElement(ComplianceEvidenceView, { pack: stalePack }));
+    expect(markup).toContain("Latest assessment attempt failed");
+    expect(markup).toContain('dateTime="2026-08-24T19:01:00.000Z"');
+    expect(markup).toContain('dateTime="2026-08-24T18:01:00.000Z"');
+  });
+
   it("requests the exact chosen point and rejects a partial envelope", async () => {
     const request = async (url, init) => {
       expect(url).toBe("/api/v1/compliance-evidence?at=2026-08-24T19%3A30%3A00.000Z");

@@ -31,6 +31,7 @@ interface PostureRow {
   readonly grade: unknown;
   readonly outcome: unknown;
   readonly finished_at: unknown;
+  readonly latest_attempt_failed_at: unknown;
 }
 
 interface AcknowledgementRow {
@@ -116,18 +117,30 @@ export function createD1ChatProductCapabilities(input: {
         input.database,
         tenantId,
         `SELECT
-           assessment_run.tenant_id, assessment_run.domain, assessment_run.score,
-           assessment_run.grade, assessment_run.outcome, assessment_run.finished_at
-         FROM assessment_run
-         INNER JOIN monitored_domain
-           ON monitored_domain.tenant_id = assessment_run.tenant_id
-          AND monitored_domain.domain = assessment_run.domain
-         WHERE assessment_run.tenant_id = ?
-           AND assessment_run.domain = ?
-           AND monitored_domain.is_active = 1
-         ORDER BY COALESCE(assessment_run.finished_at, assessment_run.started_at) DESC,
-                  assessment_run.id DESC
-         LIMIT 1`,
+           monitored_domain.tenant_id, monitored_domain.domain, scored.score, scored.grade,
+           CASE WHEN scored.id IS NULL THEN attempt.outcome ELSE scored.outcome END AS outcome,
+           COALESCE(scored.finished_at, attempt.finished_at) AS finished_at,
+           CASE WHEN attempt.outcome = 'failed' THEN COALESCE(attempt.finished_at, attempt.started_at) END AS latest_attempt_failed_at
+         FROM monitored_domain
+         INNER JOIN assessment_run AS attempt
+           ON attempt.id = (
+             SELECT candidate.id FROM assessment_run AS candidate
+             WHERE candidate.tenant_id = monitored_domain.tenant_id
+               AND candidate.domain = monitored_domain.domain
+             ORDER BY COALESCE(candidate.finished_at, candidate.started_at) DESC, candidate.id DESC
+             LIMIT 1
+           ) AND attempt.tenant_id = monitored_domain.tenant_id
+         LEFT JOIN assessment_run AS scored
+           ON scored.id = (
+             SELECT candidate.id FROM assessment_run AS candidate
+             WHERE candidate.tenant_id = monitored_domain.tenant_id
+               AND candidate.domain = monitored_domain.domain
+               AND candidate.finished_at IS NOT NULL AND candidate.score IS NOT NULL
+               AND (candidate.outcome IN ('complete', 'partial') OR candidate.outcome IS NULL)
+             ORDER BY candidate.finished_at DESC, candidate.id DESC
+             LIMIT 1
+           ) AND scored.tenant_id = monitored_domain.tenant_id
+         WHERE monitored_domain.tenant_id = ? AND monitored_domain.domain = ? AND monitored_domain.is_active = 1`,
         [policyDomain],
       ).first()) as PostureRow | null;
       return row === null ? { status: "not-found" } : postureResult(row, tenantId, policyDomain);
@@ -198,8 +211,9 @@ function postureResult(row: PostureRow, tenantId: string, policyDomain: string):
   if (row.tenant_id !== tenantId || row.domain !== policyDomain) return { status: "unavailable" };
   const score = row.score;
   const grade = row.grade;
-  const outcome = row.outcome;
+  const outcome = row.outcome === null ? "unknown" : row.outcome;
   const finishedAt = row.finished_at;
+  const latestAttemptFailedAt = row.latest_attempt_failed_at;
   if (
     (score !== null && (typeof score !== "number" || !Number.isFinite(score))) ||
     (grade !== null && (typeof grade !== "string" || grade.length > 32)) ||
@@ -207,13 +221,23 @@ function postureResult(row: PostureRow, tenantId: string, policyDomain: string):
       outcome !== "partial" &&
       outcome !== "failed" &&
       outcome !== "unknown") ||
-    (finishedAt !== null && (typeof finishedAt !== "string" || finishedAt.length > 64))
+    (finishedAt !== null && (typeof finishedAt !== "string" || finishedAt.length > 64)) ||
+    (latestAttemptFailedAt !== null &&
+      (typeof latestAttemptFailedAt !== "string" || latestAttemptFailedAt.length > 64))
   ) {
     return { status: "unavailable" };
   }
   return {
     status: "ok",
-    detail: { kind: "posture", policyDomain, score, grade, outcome, finishedAt },
+    detail: {
+      kind: "posture",
+      policyDomain,
+      score,
+      grade,
+      outcome,
+      finishedAt,
+      ...(latestAttemptFailedAt === null ? {} : { latestAttemptFailedAt }),
+    },
   };
 }
 

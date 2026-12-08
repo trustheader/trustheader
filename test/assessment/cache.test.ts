@@ -59,6 +59,34 @@ function resolverWith(result: DnsResponse): {
 }
 
 describe("DNS response cache", () => {
+  it.each(["read", "write"])("returns the resolver answer when a cache %s hangs", async (stage) => {
+    vi.useFakeTimers();
+    try {
+      const never = new Promise<never>(() => {});
+      const cache = {
+        get: vi.fn(() => (stage === "read" ? never : Promise.resolve(null))),
+        put: vi.fn(() => (stage === "write" ? never : Promise.resolve())),
+      };
+      const cached = createCachedResolver({
+        resolver: resolverWith(response()).resolver,
+        cache,
+        policy,
+      });
+      const settled = vi.fn();
+      const first = cached.query("example.invalid", "TXT").then(settled);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).toHaveBeenCalledWith(response());
+      await first;
+
+      // A timeout cannot cancel KV I/O. Stop sending work to it for the rest of this sweep.
+      const cacheCalls = cache.get.mock.calls.length + cache.put.mock.calls.length;
+      await expect(cached.query("next.invalid", "TXT")).resolves.toEqual(response());
+      expect(cache.get.mock.calls.length + cache.put.mock.calls.length).toBe(cacheCalls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keys fresh JSON answers by name, type, resolver, and response flags", async () => {
     let now = 1_000_000;
     const cache = new MemoryCache();

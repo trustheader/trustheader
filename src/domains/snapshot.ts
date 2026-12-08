@@ -3,6 +3,7 @@ import {
   expandDkimSelectorCatalogue,
 } from "../assessment/checks/dkim/selector-sweep";
 import { readTxtAnswer } from "../assessment/checks/txt";
+import { resolveBeforeAbort } from "../shared/abort";
 import type { Resolver } from "../shared/resolver";
 
 export type SnapshotTrigger = "onboarding" | "scheduled" | "on-demand";
@@ -48,6 +49,7 @@ export interface CaptureDomainDnsSnapshotOptions {
   readonly dkimSelectors?: readonly string[];
   readonly externalAuthorizationNames?: readonly string[];
   readonly id?: string;
+  readonly signal?: AbortSignal;
 }
 
 const MAX_DKIM_SELECTORS = 128;
@@ -63,6 +65,7 @@ const SNAPSHOT_LOOKUP_WINDOW = 4;
 export async function captureDomainDnsSnapshot(
   options: CaptureDomainDnsSnapshotOptions,
 ): Promise<DomainDnsSnapshot> {
+  options.signal?.throwIfAborted();
   const domain = normalizedDomain(options.domain);
   normalizedDomain(options.reportingDomain);
   const observedAt = options.observedAt ?? new Date().toISOString();
@@ -129,7 +132,11 @@ export async function captureDomainDnsSnapshot(
     });
   }
 
-  const records = await captureLookups(options.resolver, lookups);
+  const records = await resolveBeforeAbort(
+    () => captureLookups(options.resolver, lookups, options.signal),
+    options.signal,
+  );
+  options.signal?.throwIfAborted();
 
   return Object.freeze({
     id: options.id ?? crypto.randomUUID(),
@@ -144,6 +151,7 @@ export async function captureDomainDnsSnapshot(
 async function captureLookups(
   resolver: Resolver,
   lookups: readonly SnapshotLookup[],
+  signal?: AbortSignal,
 ): Promise<DomainDnsSnapshotRecord[]> {
   const captured = Array.from(
     { length: lookups.length },
@@ -152,6 +160,7 @@ async function captureLookups(
   let nextIndex = 0;
   async function worker(): Promise<void> {
     while (nextIndex < lookups.length) {
+      signal?.throwIfAborted();
       const index = nextIndex;
       nextIndex += 1;
       const lookup = lookups[index];

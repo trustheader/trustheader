@@ -20,6 +20,12 @@ export function chatResultText(operation: ChatOperation, result: ChatProductResu
     const score = result.detail.score === null ? "score unavailable" : `${result.detail.score}/100`;
     const grade = result.detail.grade === null ? "" : `, grade ${result.detail.grade}`;
     text = `${result.detail.policyDomain}: ${score}${grade}, ${result.detail.outcome}.`;
+    if (result.detail.latestAttemptFailedAt !== undefined) {
+      text += ` Latest attempt failed at ${result.detail.latestAttemptFailedAt}.`;
+      if (result.detail.score !== null && result.detail.finishedAt !== null) {
+        text += ` Score from ${result.detail.finishedAt}.`;
+      }
+    }
   } else if (result.detail?.kind === "alert-acknowledgement") {
     text = result.detail.firstAcknowledgement
       ? `Alert ${result.detail.alertId} acknowledged.`

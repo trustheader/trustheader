@@ -10,6 +10,7 @@ import type {
   RunOutcome,
   RunState,
 } from "../shared/types";
+import { ASSESSMENT_D1_BUDGET_MS, assessmentFailureCode } from "./assessment-failure";
 import { createLeaseKindHandlerRegistry, type LeaseKindHandlerRegistry } from "./handlers";
 
 export const CLAIM_GRACE_MS = 60_000;
@@ -407,7 +408,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         tenantId,
         leaseId: lease.leaseId,
         cursor: subject,
-        deadlineAt: lease.expiresAt - HANDLER_DEADLINE_SAFETY_MS,
+        // An assessment can still need to write its failure row after a handler rejects.
+        deadlineAt:
+          lease.expiresAt -
+          (kind === "assessment" ? ASSESSMENT_D1_BUDGET_MS : HANDLER_DEADLINE_SAFETY_MS),
       });
       if (subject !== null) this.#clearAttempts(kind, subject);
       const nextSubject = this.#peekSubject(kind);
@@ -417,14 +421,15 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         await this.scheduleNextRun(kind, Date.now());
       }
     } catch (error: unknown) {
+      let errorCode = kind === "assessment" ? assessmentFailureCode(error) : "handler-threw";
       logCoordinatorError("coordinator-handler-failed", {
         tenantId,
         kind,
+        errorCode,
         errorName: error instanceof Error ? error.name : typeof error,
         errorMessage: boundedErrorMessage(error),
         elapsedMs: Date.now() - startedAt,
       });
-      let errorCode = "handler-threw";
       try {
         if (subject !== null && kind === "assessment") {
           await this.#writeFailedAssessmentRun(tenantId, subject, startedAt, errorCode);

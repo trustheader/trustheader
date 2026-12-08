@@ -120,8 +120,8 @@ export default function CompliancePage({ request = defaultFetch }) {
         </p>
         <h1 className="text-lg font-semibold text-ink">Compliance evidence</h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Choose a point in time to reproduce the latest completed assessment then available for
-          each monitored domain. This evidence pack does not certify compliance.
+          Choose a point in time to reproduce the latest scored assessment then available for each
+          monitored domain. This evidence pack does not certify compliance.
         </p>
       </header>
       <form
@@ -297,6 +297,21 @@ export function ComplianceEvidenceView({ pack }) {
                     <li key={`${mapping.id}-${domain.policyDomain}`}>
                       <strong className="font-medium text-ink">{domain.policyDomain}</strong>:{" "}
                       {statusLabel(domain.evidenceStatus)}
+                      {domain.latestAttemptFailedAt === undefined ? null : (
+                        <p className="mt-1 text-ink-soft">
+                          Latest assessment attempt failed at{" "}
+                          <Timestamp value={domain.latestAttemptFailedAt} />.
+                          {domain.assessedAt === null ? (
+                            " No scored assessment is available."
+                          ) : (
+                            <>
+                              {" "}
+                              Evidence is from the assessment at{" "}
+                              <Timestamp value={domain.assessedAt} />.
+                            </>
+                          )}
+                        </p>
+                      )}
                       <ul className="mt-2 grid gap-1 pl-5">
                         {domain.findings.map((finding) => (
                           <li key={`${mapping.id}-${domain.policyDomain}-${finding.checkId}`}>
@@ -385,6 +400,9 @@ function isMapping(mapping) {
         domain !== null &&
         typeof domain === "object" &&
         typeof domain.policyDomain === "string" &&
+        (domain.latestAttemptFailedAt === undefined ||
+          (typeof domain.latestAttemptFailedAt === "string" &&
+            (domain.assessedAt === null || typeof domain.assessedAt === "string"))) &&
         isStatus(domain.evidenceStatus) &&
         Array.isArray(domain.findings) &&
         domain.findings.every(

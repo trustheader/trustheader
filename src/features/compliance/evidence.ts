@@ -23,6 +23,7 @@ export interface ComplianceEvidenceSnapshot {
   readonly domains: readonly {
     readonly policyDomain: string;
     readonly assessment: ComplianceEvidenceAssessment | null;
+    readonly latestAttemptFailedAt?: string;
   }[];
 }
 
@@ -37,6 +38,7 @@ export interface ComplianceEvidenceDomainMapping {
   readonly policyDomain: string;
   readonly assessmentRunId: number | null;
   readonly assessedAt: string | null;
+  readonly latestAttemptFailedAt?: string;
   readonly evidenceStatus: FindingStatus;
   readonly findings: readonly ComplianceEvidenceFinding[];
 }
@@ -251,7 +253,7 @@ function domainMapping(
         expected: null,
         detail:
           domain.assessment === null
-            ? "Skipped because no completed assessment existed at the chosen point in time."
+            ? "Skipped because no scored assessment existed at the chosen point in time."
             : "Skipped because this check was not present in the selected assessment.",
       },
   );
@@ -259,6 +261,9 @@ function domainMapping(
     policyDomain: domain.policyDomain,
     assessmentRunId: domain.assessment?.runId ?? null,
     assessedAt: domain.assessment?.finishedAt ?? null,
+    ...(domain.latestAttemptFailedAt === undefined
+      ? {}
+      : { latestAttemptFailedAt: domain.latestAttemptFailedAt }),
     evidenceStatus: aggregateStatuses(findings.map((finding) => finding.status)),
     findings,
   };

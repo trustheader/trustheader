@@ -19,6 +19,44 @@ function response(status: number, answers: readonly { type: number; data: string
 }
 
 describe("domain DNS snapshot capture", () => {
+  it("rejects without publishing a partial snapshot or starting later lookups on abort", async () => {
+    const controller = new AbortController();
+    const reason = new Error("Test snapshot deadline");
+    let release!: (value: ReturnType<typeof response>) => void;
+    const pending = new Promise<ReturnType<typeof response>>((resolve) => {
+      release = resolve;
+    });
+    const resolver = { query: vi.fn<Resolver["query"]>(() => pending) };
+    // Spread keeps this test runnable on the base, which does not yet accept signal.
+    const deadline = { signal: controller.signal };
+    const capture = captureDomainDnsSnapshot({
+      ...deadline,
+      tenantId: "tenant-a",
+      domain: "example.invalid",
+      trigger: "scheduled",
+      reportingDomain: "reports.example.invalid",
+      resolver,
+    });
+    const state = vi.fn();
+    void capture.then(
+      (value) => state(value),
+      (error: unknown) => state(error),
+    );
+    await Promise.resolve();
+    const started = resolver.query.mock.calls.length;
+    try {
+      expect(started).toBeGreaterThan(0);
+      controller.abort(reason);
+      // A hung lookup is still pending when the caller sees the abort.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state).toHaveBeenCalledWith(reason);
+    } finally {
+      release(response(0, []));
+      await capture.catch(() => undefined);
+    }
+    expect(resolver.query).toHaveBeenCalledTimes(started);
+  });
+
   it("reserves the expanded rotation catalogue for scheduled capture", async () => {
     const onboardingQuery = vi.fn(() => Promise.resolve(response(0, [])));
     const scheduledQuery = vi.fn(() => Promise.resolve(response(0, [])));
