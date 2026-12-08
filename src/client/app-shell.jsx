@@ -204,6 +204,7 @@ export default function AppShell({
     Object.fromEntries(navigation.map((group) => [group.label, true])),
   );
   const [demoMode, setDemoMode] = useState(false);
+  const [overviewViewer, setOverviewViewer] = useState(null);
   const sidebarRef = useRef(null);
   const navigationTriggerRef = useRef(null);
   const sidebarWasOpen = useRef(false);
@@ -366,13 +367,33 @@ export default function AppShell({
             </div>
           ))}
         </nav>
-        <div className="sidebar-footer">
-          <Avatar name="Operator" />
-          <div>
-            <strong>Operator</strong>
-            <span>Signed in via Access</span>
+        {route === "/" ? (
+          <div className="sidebar-footer">
+            <Avatar name={overviewViewer?.identity ?? "Access"} />
+            <div className="min-w-0 wrap-anywhere">
+              {overviewViewer === null ? (
+                <span>Identity unavailable</span>
+              ) : (
+                <>
+                  <strong className="font-mono" data-sidebar-identity="true">
+                    {overviewViewer.identity}
+                  </strong>
+                  <span className="capitalize" data-sidebar-role="true">
+                    {overviewViewer.role}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="sidebar-footer">
+            <Avatar name="Operator" />
+            <div>
+              <strong>Operator</strong>
+              <span>Signed in via Access</span>
+            </div>
+          </div>
+        )}
       </aside>
 
       {sidebarOpen ? (
@@ -437,7 +458,7 @@ export default function AppShell({
         <main id="main-content" className="main-content" tabIndex="-1">
           <RouteErrorBoundary key={`${route}:${domainScope.search}`}>
             <Suspense fallback={<RouteLoadingState />}>
-              {route === "/" ? <OverviewPage /> : null}
+              {route === "/" ? <OverviewPage onViewer={setOverviewViewer} /> : null}
               {route === "/domains/:domain/exit" ? <DomainExitRoute pathname={pathname} /> : null}
               {route === "/domains" || route === "/domains/new" || route === "/domains/:domain" ? (
                 <DomainManagement key={pathname} pathname={pathname} />

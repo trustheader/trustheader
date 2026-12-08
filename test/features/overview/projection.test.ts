@@ -195,6 +195,38 @@ describe("overview projection", () => {
     expect(overview.recentActivity.every((item) => item.href.length > 0)).toBe(true);
   });
 
+  it("prioritises report and alert events over one complete daily assessment summary", () => {
+    const additionalEvidence = {
+      ...input,
+      reports: [
+        {
+          reportId: 17,
+          reportType: "dmarc-aggregate",
+          policyDomain: "healthy.example",
+          receivedAt: "2026-08-18T07:30:00Z",
+        },
+      ],
+      assessmentDays: [
+        { day: "2026-08-19", total: 13, partial: 2, failed: 1, unknown: 1 },
+        { day: "2026-08-18", total: 2, partial: 0, failed: 0, unknown: 0 },
+      ],
+    };
+    expect(projectOverview(additionalEvidence)).toMatchObject({
+      activityFeed: [
+        { id: "alert-7", kind: "alert" },
+        { id: "report-17", kind: "report", href: "/reports?policyDomain=healthy.example" },
+        {
+          id: "assessments-2026-08-19",
+          kind: "assessment",
+          title: "13 assessments finished",
+          detail: "9 complete · 2 partial · 1 failed · 1 outcome unknown",
+          href: "/assessments",
+        },
+        { id: "assessments-2026-08-18", kind: "assessment", title: "2 assessments finished" },
+      ],
+    });
+  });
+
   it("sorts activity by timestamp rather than timestamp string representation", () => {
     const alert = input.alerts[0];
     if (alert === undefined) throw new Error("alert fixture missing");
@@ -254,7 +286,9 @@ describe("overview projection", () => {
 
   it("does not expose any resolver or assessment callback", () => {
     expect(Object.keys(projectOverview(input)).sort()).toEqual([
+      "activityFeed",
       "alignedPassRate",
+      "alignmentTrend",
       "attention",
       "authenticityOrigins",
       "messageVolume",

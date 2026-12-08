@@ -2,11 +2,14 @@ import type {
   OverviewActivityItem,
   OverviewAlertActivityInput,
   OverviewAssessmentActivityInput,
+  OverviewAssessmentDayInput,
   OverviewAttentionItem,
+  OverviewFeedItem,
   OverviewAuthenticityOrigins,
   OverviewDomainInput,
   OverviewInput,
   OverviewModel,
+  OverviewReportActivityInput,
   OverviewRollupInput,
   OverviewTrafficPopulation,
 } from "./model";
@@ -18,6 +21,9 @@ export function projectOverview(input: OverviewInput): OverviewModel {
   if (!Number.isSafeInteger(undeliverableAlertRules) || undeliverableAlertRules < 0) {
     throw new Error("overview undeliverable alert rule count is invalid");
   }
+  const alerts = input.alerts.map(alertActivity).sort(newestFirst);
+  const reportEvents = (input.reports ?? []).map(reportActivity).sort(newestFirst);
+  const dailyAssessments = (input.assessmentDays ?? []).map(assessmentDay).sort(newestFirst);
   return Object.freeze({
     undeliverableAlertRules,
     monitoredDomains: input.domains.filter((domain) => domain.isActive).length,
@@ -32,14 +38,13 @@ export function projectOverview(input: OverviewInput): OverviewModel {
         .sort(compareAttention),
     ),
     recentActivity: Object.freeze(
-      [...input.alerts.map(alertActivity), ...input.assessments.flatMap(assessmentActivity)]
-        .sort(
-          (left, right) =>
-            timestampMillis(right.occurredAt, "overview activity") -
-            timestampMillis(left.occurredAt, "overview activity"),
-        )
-        .slice(0, 10),
+      [...alerts, ...input.assessments.flatMap(assessmentActivity)].sort(newestFirst).slice(0, 10),
     ),
+    alignmentTrend: Object.freeze([...(input.alignmentTrend ?? [])]),
+    activityFeed: Object.freeze([
+      ...[...alerts.slice(0, 3), ...reportEvents.slice(0, 3)].sort(newestFirst),
+      ...dailyAssessments.slice(0, 4),
+    ]),
   });
 }
 
@@ -164,6 +169,7 @@ function attentionItem(domain: OverviewDomainInput): readonly OverviewAttentionI
         observedAt: null,
         actionNeededCount: 0,
         uncheckedCount: 0,
+        recordsToReview: domain.recordsToReview ?? [],
         href,
       }),
     ];
@@ -195,6 +201,7 @@ function attentionItem(domain: OverviewDomainInput): readonly OverviewAttentionI
       observedAt: health.observedAt,
       actionNeededCount: health.actionNeededCount,
       uncheckedCount: health.uncheckedCount,
+      recordsToReview: domain.recordsToReview ?? [],
       href,
     }),
   ];
@@ -225,6 +232,53 @@ function alertActivity(alert: OverviewAlertActivityInput): OverviewActivityItem 
     occurredAt: alert.createdAt,
     href: "/alerts",
     tone: alert.severity,
+  });
+}
+
+function newestFirst(left: OverviewFeedItem, right: OverviewFeedItem): number {
+  return (
+    timestampMillis(right.occurredAt, "overview activity") -
+    timestampMillis(left.occurredAt, "overview activity")
+  );
+}
+
+function reportActivity(report: OverviewReportActivityInput): OverviewFeedItem {
+  timestampMillis(report.receivedAt, "overview activity");
+  const title =
+    report.reportType === "dmarc-aggregate"
+      ? "DMARC aggregate report received"
+      : report.reportType === "dmarc-failure"
+        ? "DMARC failure report received"
+        : report.reportType === "tlsrpt"
+          ? "TLS report received"
+          : "Report received";
+  return Object.freeze({
+    id: `report-${String(report.reportId)}`,
+    kind: "report",
+    title,
+    detail: report.policyDomain,
+    occurredAt: report.receivedAt,
+    href: `/reports?policyDomain=${encodeURIComponent(report.policyDomain)}`,
+    tone: "info",
+  });
+}
+
+function assessmentDay(assessment: OverviewAssessmentDayInput): OverviewFeedItem {
+  const { day, total, partial, failed, unknown } = assessment;
+  const complete = total - partial - failed - unknown;
+  if (total < 1 || complete < 0) throw new Error("overview assessment summary is invalid");
+  const counts = [`${complete} complete`];
+  if (partial > 0) counts.push(`${partial} partial`);
+  if (failed > 0) counts.push(`${failed} failed`);
+  if (unknown > 0) counts.push(`${unknown} outcome unknown`);
+  return Object.freeze({
+    id: `assessments-${day}`,
+    kind: "assessment",
+    title: `${total} ${total === 1 ? "assessment" : "assessments"} finished`,
+    detail: counts.join(" · "),
+    occurredAt: `${day}T00:00:00.000Z`,
+    href: "/assessments",
+    tone: failed > 0 || partial > 0 ? "warn" : "neutral",
   });
 }
 

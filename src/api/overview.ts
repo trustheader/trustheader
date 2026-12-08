@@ -5,6 +5,11 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
 } from "../security/access";
+import {
+  identityKeyFromAccessPayload,
+  resolveAccessAuthorization,
+  roleResolutionEnvironment,
+} from "../security/roles";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const OVERVIEW_PATH = "/api/v1/overview";
@@ -20,8 +25,9 @@ export async function handleOverviewRequest(
   request: Request,
   dependencies: OverviewHandlerDependencies,
 ): Promise<Response> {
+  let payload: Awaited<ReturnType<typeof authenticateAccessRequest>>;
   try {
-    await authenticateAccessRequest(
+    payload = await authenticateAccessRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
@@ -42,7 +48,17 @@ export async function handleOverviewRequest(
   }
   try {
     const input = await dependencies.overview.load(requiredTenant(dependencies.tenantId));
-    return apiSuccess({ overview: projectOverview(input) });
+    const roles = roleResolutionEnvironment(dependencies.accessEnvironment);
+    const authorization =
+      roles === null || identityKeyFromAccessPayload(payload) === null
+        ? null
+        : await resolveAccessAuthorization(payload, roles).catch(() => null);
+    return apiSuccess({
+      overview: projectOverview(input),
+      ...(authorization === null
+        ? {}
+        : { viewer: { identity: authorization.identityKey, role: authorization.role } }),
+    });
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }

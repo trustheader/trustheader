@@ -1,7 +1,14 @@
 import { Button, StatStrip, StatusWord } from "@m7kni/ui";
-import { ActivityIcon, ClockIcon, ShieldWarningIcon, WarningIcon } from "@phosphor-icons/react";
+import {
+  ActivityIcon,
+  ClockIcon,
+  FileTextIcon,
+  ShieldWarningIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
+import AlignmentTrendPanel from "./alignment-trend.jsx";
 
 const attentionPresentation = {
   "action-needed": {
@@ -61,6 +68,19 @@ export default function Overview({ overview }) {
         stats={primaryStats(overview)}
       />
 
+      <section aria-label="Overview activity" className="grid items-start gap-6 lg:grid-cols-2">
+        <AttentionPanel items={overview.attention} />
+        <ActivityPanel
+          items={overview.activityFeed ?? overview.recentActivity}
+          daily={overview.activityFeed !== undefined}
+        />
+      </section>
+
+      <AlignmentTrendPanel
+        days={overview.alignmentTrend}
+        alignedPassRate={overview.alignedPassRate}
+      />
+
       <section aria-label="Report inclusion origin" className="grid gap-3">
         <div>
           <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
@@ -76,13 +96,6 @@ export default function Overview({ overview }) {
           stats={inclusionStats(overview.authenticityOrigins)}
         />
       </section>
-
-      <section aria-label="Overview activity" className="grid items-start gap-6 lg:grid-cols-2">
-        <AttentionPanel items={overview.attention} />
-        <ActivityPanel items={overview.recentActivity} />
-      </section>
-
-      <AlignmentTrendPanel alignedPassRate={overview.alignedPassRate} />
     </div>
   );
 }
@@ -241,7 +254,10 @@ export function FirstRunOverview() {
 
 function AttentionPanel({ items }) {
   return (
-    <section className="border-y border-border bg-surface" aria-labelledby="attention-heading">
+    <section
+      className="min-w-0 border-y border-border bg-surface"
+      aria-labelledby="attention-heading"
+    >
       <div className="border-b border-border px-6 py-3">
         <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
           Review queue
@@ -270,15 +286,34 @@ function AttentionRow({ item }) {
   const presentation = attentionPresentation[item.state] ?? unknownAttentionPresentation;
   const Icon = presentation.Icon;
   return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-6 py-3">
-      <Icon aria-hidden="true" className="size-4 text-ink-muted" />
-      <a className="min-w-0" href={item.href}>
-        <strong className="block font-mono text-sm font-medium text-ink">
+    <li className="grid gap-2 px-6 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Icon aria-hidden="true" className="size-4 text-ink-muted" />
+        <a
+          className="min-w-0 font-mono text-sm font-medium break-all text-ink underline"
+          href={item.href}
+        >
           {item.policyDomain}
-        </strong>
-        <span className="block text-xs text-ink-muted">{attentionDetail(item)}</span>
-      </a>
-      <AttentionStatus presentation={presentation} state={item.state} />
+        </a>
+        <AttentionStatus presentation={presentation} state={item.state} />
+      </div>
+      {item.recordsToReview?.length > 0 ? (
+        <ul className="grid gap-2 text-xs text-ink-soft" aria-label="DNS records to review">
+          {item.recordsToReview.map((record) => (
+            <li key={record.name}>
+              <code className="break-all text-ink">{record.name}</code> TXT
+              <span className="block">{recordNextStep(record, item.stale)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-ink-muted">{attentionDetail(item)}</p>
+      )}
+      {item.stale && item.observedAt !== null && item.recordsToReview?.length > 0 ? (
+        <p className="text-xs text-ink-muted">
+          Last checked <Timestamp value={item.observedAt} />
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -303,9 +338,26 @@ function AttentionStatus({ presentation, state }) {
   );
 }
 
-function ActivityPanel({ items }) {
+function recordNextStep(record, stale) {
+  if (stale) return "Verify DNS again before making changes; this result is out of date.";
+  if (record.status === "not-checked") return "Open the domain and verify this record.";
+  if (record.status === "unverifiable") return "Retry the DNS check before changing this record.";
+  if (record.kind === "external-authorization") {
+    return record.status === "missing"
+      ? "Publish the required authorisation TXT in the reporting zone."
+      : "Correct the authorisation TXT in the reporting zone to match the domain setup.";
+  }
+  if (record.status === "missing")
+    return "Review the required DMARC TXT record and publish it in your DNS.";
+  return "Review the required reporting address and correct the existing DMARC record without weakening its policy.";
+}
+
+function ActivityPanel({ items, daily }) {
   return (
-    <section className="border-y border-border bg-surface" aria-labelledby="activity-heading">
+    <section
+      className="min-w-0 border-y border-border bg-surface"
+      aria-labelledby="activity-heading"
+    >
       <div className="border-b border-border px-6 py-3">
         <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
           Stored events
@@ -316,23 +368,39 @@ function ActivityPanel({ items }) {
       </div>
       {items.length === 0 ? (
         <EmptyRegion title="No persisted activity yet">
-          Assessments and alert events will appear here after they are stored.
+          Reports, alerts and daily assessment summaries appear after they are stored.
         </EmptyRegion>
       ) : (
         <ul className="divide-y divide-border">
           {items.map((item) => {
-            const Icon = item.kind === "assessment" ? ShieldWarningIcon : ActivityIcon;
+            const Icon =
+              item.kind === "assessment"
+                ? ShieldWarningIcon
+                : item.kind === "report"
+                  ? FileTextIcon
+                  : ActivityIcon;
+            const isDailySummary = daily && item.kind === "assessment";
+            const day = item.occurredAt.slice(0, 10);
             return (
               <li
-                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-6 py-3"
+                className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-6 py-3 xl:grid-cols-[auto_minmax(0,1fr)_auto]"
                 key={item.id}
+                data-overview-activity-kind={item.kind}
               >
                 <Icon aria-hidden="true" className="size-4 text-ink-muted" />
                 <a className="min-w-0" href={item.href}>
                   <strong className="block text-sm font-medium text-ink">{item.title}</strong>
-                  <span className="block truncate text-xs text-ink-muted">{item.detail}</span>
+                  <span className="block wrap-anywhere text-xs text-ink-muted">{item.detail}</span>
                 </a>
-                <Timestamp value={item.occurredAt} />
+                <div className="col-start-2 text-xs xl:col-start-3">
+                  {isDailySummary ? (
+                    <time dateTime={day} className="font-mono text-ink-muted">
+                      {day} UTC
+                    </time>
+                  ) : (
+                    <Timestamp value={item.occurredAt} />
+                  )}
+                </div>
               </li>
             );
           })}
@@ -348,78 +416,6 @@ function EmptyRegion({ title, children }) {
       <h3 className="text-sm font-semibold text-ink">{title}</h3>
       <p className="mt-1 text-sm text-ink-soft">{children}</p>
     </div>
-  );
-}
-
-function AlignmentTrendPanel({ alignedPassRate }) {
-  const rate = alignedPassRate === null ? null : formatPercent(alignedPassRate);
-  const position = alignedPassRate === null ? null : clampPercent(alignedPassRate);
-
-  return (
-    <section
-      className="border-y border-border bg-surface px-6 py-5"
-      aria-labelledby="overview-trend-heading"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <div>
-          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-            Alignment trend
-          </p>
-          <h2 id="overview-trend-heading" className="text-md font-semibold text-ink">
-            Aligned pass rate, all domains
-          </h2>
-          <p className="text-xs text-ink-muted">Last 30 days · count-weighted</p>
-        </div>
-        <span className="font-mono text-xl font-semibold tabular-nums text-ink">
-          {rate === null ? "Unavailable" : `${rate}%`}
-        </span>
-      </div>
-
-      {rate === null ? (
-        <div
-          className="mt-5 border border-dashed border-border px-4 py-3 text-sm text-ink-muted"
-          role="note"
-        >
-          No evaluated messages were available for the current 30-day window, so an aligned pass
-          rate cannot be calculated.
-        </div>
-      ) : (
-        <div
-          aria-label={`Current aligned pass rate: ${rate}%. Historical daily series is unavailable.`}
-          className="mt-5"
-          role="img"
-        >
-          <div className="relative h-2 bg-[color-mix(in_oklab,var(--color-fg-default)_14%,var(--color-bg-surface))]">
-            <span className="block h-full bg-accent" style={{ width: `${position}%` }} />
-            <span
-              aria-hidden="true"
-              className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 border-2 border-surface bg-accent"
-              style={{ left: `${position}%` }}
-            />
-          </div>
-          <div
-            aria-hidden="true"
-            className="mt-2 flex justify-between font-mono text-2xs text-ink-muted"
-          >
-            <span>0%</span>
-            <span>{rate}% current aggregate</span>
-            <span>100%</span>
-          </div>
-          <p className="mt-3 text-xs text-ink-muted">
-            Historical daily points are not included in the overview response; this is a current
-            30-day aggregate preview.
-          </p>
-        </div>
-      )}
-
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-ink-muted">
-        <span className="inline-flex items-center gap-2">
-          <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
-          <span>Aligned pass rate</span>
-        </span>
-        <span>{rate === null ? "Unavailable" : `${rate}% current 30-day aggregate`}</span>
-      </div>
-    </section>
   );
 }
 
@@ -450,10 +446,6 @@ function formatInteger(value) {
 
 function formatPercent(value) {
   return Number(value).toLocaleString("en-GB", { maximumFractionDigits: 1 });
-}
-
-function clampPercent(value) {
-  return Math.min(100, Math.max(0, Number(value)));
 }
 
 const onboardingSteps = [

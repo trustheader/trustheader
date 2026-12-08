@@ -28,7 +28,7 @@ for (const [theme, width] of appearances) {
     const overview = page.locator('[data-screen="overview"]');
     await expect(overview.locator('[data-v2-stat-strip="overview-primary"]')).toBeVisible();
     await readable(page, overview);
-    const guidance = overview.locator("summary");
+    const guidance = overview.locator('summary[aria-controls="overview-guidance-content"]');
     await guidance.focus();
     await expect(guidance).toBeFocused();
     await expect

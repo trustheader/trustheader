@@ -616,6 +616,16 @@
                           "properties": {
                             "overview": {
                               "$ref": "#/components/schemas/Overview"
+                            },
+                            "viewer": {
+                              "type": "object",
+                              "description": "The verified caller only, when the role can be resolved.",
+                              "required": ["identity", "role"],
+                              "properties": {
+                                "identity": { "type": "string", "minLength": 1 },
+                                "role": { "enum": ["admin", "operator", "viewer"] }
+                              },
+                              "additionalProperties": false
                             }
                           },
                           "additionalProperties": false
@@ -4725,6 +4735,32 @@
             "type": "array",
             "maxItems": 10,
             "items": { "$ref": "#/components/schemas/OverviewActivityItem" }
+          },
+          "alignmentTrend": {
+            "type": "array",
+            "description": "Daily alignment by UTC report period start. A missing evaluated population is a null rate, not 0%.",
+            "maxItems": 30,
+            "items": {
+              "type": "object",
+              "required": ["day", "evaluatedMessages", "alignedPassRate"],
+              "properties": {
+                "day": { "type": "string", "format": "date" },
+                "evaluatedMessages": { "type": "integer", "minimum": 0 },
+                "alignedPassRate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "activityFeed": {
+            "type": "array",
+            "description": "Reports and alerts first, followed by UTC daily assessment summaries.",
+            "maxItems": 10,
+            "items": {
+              "oneOf": [
+                { "$ref": "#/components/schemas/OverviewActivityItem" },
+                { "$ref": "#/components/schemas/OverviewReportActivityItem" }
+              ]
+            }
           }
         },
         "additionalProperties": false
@@ -4755,6 +4791,21 @@
           "observedAt": { "type": ["string", "null"], "format": "date-time" },
           "actionNeededCount": { "type": "integer", "minimum": 0 },
           "uncheckedCount": { "type": "integer", "minimum": 0 },
+          "recordsToReview": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "name", "status"],
+              "properties": {
+                "kind": { "enum": ["dmarc-policy", "external-authorization"] },
+                "name": { "type": "string", "minLength": 1 },
+                "status": {
+                  "enum": ["published", "missing", "mismatch", "unverifiable", "not-checked"]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
           "href": { "type": "string", "minLength": 1 }
         },
         "additionalProperties": false
@@ -4773,6 +4824,20 @@
             "type": "string",
             "enum": ["critical", "warn", "info", "neutral"]
           }
+        },
+        "additionalProperties": false
+      },
+      "OverviewReportActivityItem": {
+        "type": "object",
+        "required": ["id", "kind", "title", "detail", "occurredAt", "href", "tone"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "kind": { "const": "report" },
+          "title": { "type": "string", "minLength": 1 },
+          "detail": { "type": "string" },
+          "occurredAt": { "type": "string", "format": "date-time" },
+          "href": { "type": "string", "minLength": 1 },
+          "tone": { "const": "info" }
         },
         "additionalProperties": false
       },

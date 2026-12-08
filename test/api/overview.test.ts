@@ -20,6 +20,30 @@ describe("overview API", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it("returns only the current caller identity and resolved role in a non-cacheable overview", async () => {
+    const load = vi.fn<OverviewRepository["load"]>(async () => ({
+      domains: [],
+      rollups: [],
+      alerts: [],
+      assessments: [],
+    }));
+    const response = await handleOverviewRequest(
+      authenticatedRequest("/api/v1/overview"),
+      dependencies(load, true),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({
+      apiVersion: "v1",
+      status: "ok",
+      data: {
+        overview: expect.any(Object),
+        viewer: { identity: "reader@example.invalid", role: "operator" },
+      },
+    });
+  });
+
   it("returns the projected stored overview without accepting query input", async () => {
     const load = vi.fn<OverviewRepository["load"]>(() =>
       Promise.resolve({
@@ -80,11 +104,32 @@ function authenticatedRequest(path: string): Request {
   });
 }
 
-function dependencies(load: OverviewRepository["load"]): OverviewHandlerDependencies {
+function dependencies(
+  load: OverviewRepository["load"],
+  withRole = false,
+): OverviewHandlerDependencies {
   return {
-    accessEnvironment,
+    accessEnvironment: withRole
+      ? {
+          ...accessEnvironment,
+          ACCESS_ADMIN_IDENTITIES: "administrator@example.invalid",
+          DEFAULT_TENANT_ID: "tenant-a",
+          DB: {
+            prepare: () => ({
+              bind() {
+                return this;
+              },
+              first: async () => ({ role: "operator", assignment_count: 1 }),
+              all: async () => ({ results: [] }),
+              run: async () => undefined,
+            }),
+          },
+        }
+      : accessEnvironment,
     accessVerification: {
-      verifyToken: vi.fn(() => Promise.resolve({ sub: "operator" })),
+      verifyToken: vi.fn(() =>
+        Promise.resolve({ sub: "operator", email: "reader@example.invalid" }),
+      ),
     },
     tenantId: "tenant-a",
     overview: { load },

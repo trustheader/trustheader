@@ -1,3 +1,4 @@
+import type { RecordKind, RecordStatus } from "../../domains/records";
 import type { AlertSeverity } from "../../shared/types";
 
 export type DomainVerificationStatus = "verified" | "incomplete" | "unverifiable";
@@ -15,6 +16,14 @@ export interface OverviewDomainInput {
   readonly domain: string;
   readonly isActive: boolean;
   readonly health: OverviewDomainHealth | null;
+  readonly recordsToReview?: readonly OverviewRecordReview[];
+}
+
+/** Stored record identity and state, without record values or reporting addresses. */
+export interface OverviewRecordReview {
+  readonly kind: RecordKind;
+  readonly name: string;
+  readonly status: RecordStatus | "not-checked";
 }
 
 export interface OverviewRollupInput {
@@ -58,6 +67,27 @@ export interface OverviewAssessmentActivityInput {
   readonly finishedAt: string | null;
 }
 
+export interface OverviewAlignmentDay {
+  readonly day: string;
+  readonly evaluatedMessages: number;
+  readonly alignedPassRate: number | null;
+}
+
+export interface OverviewReportActivityInput {
+  readonly reportId: number;
+  readonly reportType: string;
+  readonly policyDomain: string;
+  readonly receivedAt: string;
+}
+
+export interface OverviewAssessmentDayInput {
+  readonly day: string;
+  readonly total: number;
+  readonly partial: number;
+  readonly failed: number;
+  readonly unknown: number;
+}
+
 export interface OverviewInput {
   readonly undeliverableAlertRules?: number;
   readonly domains: readonly OverviewDomainInput[];
@@ -65,6 +95,9 @@ export interface OverviewInput {
   readonly rollups: readonly OverviewRollupInput[];
   readonly alerts: readonly OverviewAlertActivityInput[];
   readonly assessments: readonly OverviewAssessmentActivityInput[];
+  readonly alignmentTrend?: readonly OverviewAlignmentDay[];
+  readonly reports?: readonly OverviewReportActivityInput[];
+  readonly assessmentDays?: readonly OverviewAssessmentDayInput[];
 }
 
 export type OverviewAttentionState = "action-needed" | "could-not-check" | "stale" | "unchecked";
@@ -77,6 +110,7 @@ export interface OverviewAttentionItem {
   readonly observedAt: string | null;
   readonly actionNeededCount: number;
   readonly uncheckedCount: number;
+  readonly recordsToReview: readonly OverviewRecordReview[];
   readonly href: string;
 }
 
@@ -90,6 +124,10 @@ export interface OverviewActivityItem {
   readonly tone: "critical" | "warn" | "info" | "neutral";
 }
 
+export interface OverviewFeedItem extends Omit<OverviewActivityItem, "kind"> {
+  readonly kind: OverviewActivityItem["kind"] | "report";
+}
+
 export interface OverviewModel {
   readonly undeliverableAlertRules: number;
   readonly monitoredDomains: number;
@@ -99,4 +137,6 @@ export interface OverviewModel {
   readonly authenticityOrigins: OverviewAuthenticityOrigins;
   readonly attention: readonly OverviewAttentionItem[];
   readonly recentActivity: readonly OverviewActivityItem[];
+  readonly alignmentTrend: readonly OverviewAlignmentDay[];
+  readonly activityFeed: readonly OverviewFeedItem[];
 }

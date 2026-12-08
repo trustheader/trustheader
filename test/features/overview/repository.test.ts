@@ -4,8 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
+import { createD1MonitoredDomainStore } from "../../../src/data/domains";
 import type { TenantDatabase } from "../../../src/data/tenant";
-import { createD1OverviewRepository } from "../../../src/features/overview";
+import { createD1OverviewRepository, projectOverview } from "../../../src/features/overview";
 
 describe("overview repository", () => {
   it("separates an active operator include from authentically included rollups", async () => {
@@ -138,7 +139,7 @@ describe("overview repository", () => {
 
     await expect(repository.load("tenant-a")).rejects.toThrow("overview rollup row limit exceeded");
   });
-  it("classifies rollups by inclusion origin against the applied schema", async () => {
+  it("projects dated alignment, received reports and DNS review from stored evidence", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
       const migrations = fileURLToPath(new URL("../../../migrations", import.meta.url));
@@ -153,7 +154,7 @@ describe("overview repository", () => {
         ON CONFLICT (tenant_id) DO NOTHING;
         INSERT INTO monitored_domain
           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
-        VALUES ('tenant-a', 'example.com', '2026-08-01T00:00:00.000Z', 'central', 'token', 1);
+        VALUES ('tenant-a', 'example.com', '2026-08-01T00:00:00.000Z', 'central', printf('%048x', 42), 1);
       `);
       const period = Math.floor(Date.parse("2026-08-18T00:00:00.000Z") / 1_000);
       const insertReport = sqlite.prepare(
@@ -176,11 +177,11 @@ describe("overview repository", () => {
         `INSERT INTO dmarc_row
            (tenant_id, report_id, source_ip, count, disposition, dkim_evaluated,
             spf_evaluated, header_from)
-         VALUES ('tenant-a', ?, '192.0.2.1', ?, 'none', 'pass', 'pass', 'example.com')`,
+         VALUES ('tenant-a', ?, '192.0.2.1', ?, 'none', ?, 'fail', 'example.com')`,
       );
-      for (const [externalId, disposition, count] of [
-        ["authentic", "include", 5],
-        ["unassessed", null, 7],
+      for (const [externalId, disposition, count, dkim] of [
+        ["authentic", "include", 5, "pass"],
+        ["unassessed", null, 7, "fail"],
       ] as const) {
         const report = insertReport.run(
           externalId,
@@ -189,8 +190,12 @@ describe("overview repository", () => {
           `raw/${externalId}`,
           disposition,
         );
-        insertRow.run(Number(report.lastInsertRowid), count);
+        insertRow.run(Number(report.lastInsertRowid), count, dkim);
       }
+      const assessment = sqlite.prepare(`INSERT INTO assessment_run
+        (tenant_id, domain, started_at, finished_at, outcome)
+        VALUES ('tenant-a', 'example.com', '2026-08-19T06:00:00Z', '2026-08-19T06:05:00Z', ?)`);
+      for (let index = 0; index < 12; index++) assessment.run(index > 0 ? "complete" : "failed");
       const database: TenantDatabase = {
         prepare(sql) {
           let values: unknown[] = [];
@@ -210,8 +215,20 @@ describe("overview repository", () => {
       };
       const repository = createD1OverviewRepository({
         database,
-        domains: { list: vi.fn(() => Promise.resolve([])) } as never,
-        snapshots: {} as never,
+        domains: createD1MonitoredDomainStore(database),
+        snapshots: {
+          latest: async () => ({
+            observedAt: "2026-08-19T10:00:00Z",
+            records: [
+              { recordKind: "dmarc", lookupName: "_dmarc.example.com", state: "unresolved" },
+              {
+                recordKind: "external-authorization",
+                lookupName: "example.com._report._dmarc.reports.example.invalid",
+                state: "absent",
+              },
+            ],
+          }),
+        } as never,
         alerts: {
           listRules: vi.fn(() => Promise.resolve([])),
           listHistory: vi.fn(() => Promise.resolve([])),
@@ -228,9 +245,40 @@ describe("overview repository", () => {
           inclusionOrigin,
         })),
       ).toEqual([
-        { messageCount: 5, inclusionOrigin: "authentically-included" },
         { messageCount: 7, inclusionOrigin: "unassessed" },
+        { messageCount: 5, inclusionOrigin: "authentically-included" },
       ]);
+      expect(projectOverview(result)).toMatchObject({
+        alignmentTrend: [
+          ...Array.from({ length: 28 }, () =>
+            expect.objectContaining({ alignedPassRate: null, evaluatedMessages: 0 }),
+          ),
+          { day: "2026-08-18", alignedPassRate: 41.67, evaluatedMessages: 12 },
+          { day: "2026-08-19", alignedPassRate: null, evaluatedMessages: 0 },
+        ],
+        activityFeed: [
+          { kind: "report", href: "/reports?policyDomain=example.com" },
+          { kind: "report", href: "/reports?policyDomain=example.com" },
+          {
+            kind: "assessment",
+            title: "12 assessments finished",
+            detail: "11 complete · 1 failed",
+          },
+        ],
+        attention: [
+          {
+            policyDomain: "example.com",
+            recordsToReview: [
+              { name: "_dmarc.example.com", kind: "dmarc-policy", status: "unverifiable" },
+              {
+                name: "example.com._report._dmarc.reports.example.invalid",
+                kind: "external-authorization",
+                status: "missing",
+              },
+            ],
+          },
+        ],
+      });
     } finally {
       sqlite.close();
     }

@@ -40,6 +40,9 @@ const overview = {
       observedAt: "2026-08-19T12:00:00.000Z",
       actionNeededCount: 0,
       uncheckedCount: 1,
+      recordsToReview: [
+        { kind: "dmarc-policy", name: "_dmarc.example.com", status: "unverifiable" },
+      ],
       href: "/domains/example.com",
     },
   ],
@@ -168,13 +171,22 @@ describe("overview client", () => {
     expect(html).toContain("100");
     expect(html).toContain("Could not check");
     expect(html).toContain('href="/domains/example.com"');
+    expect(html).toContain("_dmarc.example.com");
+    expect(html).toContain("Retry the DNS check before changing this record.");
     expect(html).toContain('href="/alerts"');
     expect(html).toContain('data-presentation="timestamp"');
     expect(html).toContain("19 Aug 2026, 12:00 UTC");
   });
 
-  it("renders the populated TrustHeader overview structure and an honest trend preview", () => {
-    const html = renderToStaticMarkup(createElement(Overview, { overview }));
+  it("renders the populated TrustHeader overview and dated alignment values without filling gaps", () => {
+    const alignmentTrend = Array.from({ length: 30 }, (_, index) => ({
+      day: new Date(Date.UTC(2026, 7, index + 1)).toISOString().slice(0, 10),
+      evaluatedMessages: index === 1 || index === 3 ? 10 : 0,
+      alignedPassRate: index === 1 ? 0 : index === 3 ? 90 : null,
+    }));
+    const html = renderToStaticMarkup(
+      createElement(Overview, { overview: { ...overview, alignmentTrend } }),
+    );
 
     expect(html).toContain('data-v2-dashboard="overview"');
     expect(html).toContain('data-v2-stat-strip="overview-primary"');
@@ -186,9 +198,13 @@ describe("overview client", () => {
     expect(html).toContain("Domains needing attention");
     expect(html).toContain("Recent activity");
     expect(html).toContain("Aligned pass rate, all domains");
-    expect(html).toContain("Last 30 days · count-weighted");
-    expect(html).toContain("98.4% current 30-day aggregate");
-    expect(html).toContain("Historical daily points are not included in the overview response");
+    expect(html).toContain('data-overview-alignment-trend="daily"');
+    expect(html).toContain('data-overview-alignment-day="2026-08-02"');
+    expect(html).toContain('data-overview-alignment-day="2026-08-04"');
+    expect(html).not.toContain('data-overview-alignment-day="2026-08-03"');
+    expect(html).toContain('aria-label="Daily alignment data"');
+    expect(html).toContain("No data");
+    expect(html).not.toContain("Historical daily points are not included in the overview response");
     expect(html).not.toContain("92%");
     expect(html).not.toContain("97.8%");
   });

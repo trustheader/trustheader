@@ -6,7 +6,7 @@ import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export function OverviewGuidance() {
   return (
-    <details className="max-w-[42rem] border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
+    <details className="border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
       <summary
         aria-controls="overview-guidance-content"
         className="w-fit cursor-pointer font-semibold text-primary underline decoration-dotted underline-offset-[0.2em] hover:decoration-solid focus-visible:outline-3 focus-visible:outline-ring focus-visible:outline-offset-3"
@@ -15,7 +15,7 @@ export function OverviewGuidance() {
       </summary>
       <div
         id="overview-guidance-content"
-        className="mt-2 grid gap-3 border-l-3 border-border-strong bg-canvas px-4 py-3 [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+        className="mt-2 grid gap-3 border-l-3 border-border-strong bg-canvas px-4 py-3 [&>p]:max-w-prose [&>:first-child]:mt-0 [&>:last-child]:mb-0"
         aria-live="polite"
       >
         <p>
@@ -44,9 +44,11 @@ export async function loadOverview(request = defaultFetch) {
   if (!response.ok || body?.status !== "ok" || !isOverview(body.data?.overview)) {
     throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
   }
+  const { overview, viewer } = body.data;
   return {
-    ...body.data.overview,
-    recentActivity: collapseConsecutiveAssessmentActivity(body.data.overview.recentActivity),
+    ...overview,
+    recentActivity: collapseConsecutiveAssessmentActivity(overview.recentActivity),
+    ...(isViewer(viewer) ? { viewer } : {}),
   };
 }
 
@@ -71,19 +73,22 @@ export function collapseConsecutiveAssessmentActivity(items) {
   );
 }
 
-export default function OverviewPage() {
+export default function OverviewPage({ onViewer } = {}) {
   const [state, setState] = useState({ status: "loading" });
   const refresh = useCallback(async () => {
     setState({ status: "loading" });
     try {
-      setState({ status: "ready", overview: await loadOverview() });
+      const overview = await loadOverview();
+      onViewer?.(overview.viewer ?? null);
+      setState({ status: "ready", overview });
     } catch (error) {
+      onViewer?.(null);
       setState({
         status: "error",
         message: error instanceof Error ? error.message : "Overview could not load.",
       });
     }
-  }, []);
+  }, [onViewer]);
   useEffect(() => void refresh(), [refresh]);
   if (state.status === "loading") {
     return (
@@ -112,6 +117,16 @@ export default function OverviewPage() {
   );
 }
 
+function isViewer(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.identity === "string" &&
+    value.identity.trim() !== "" &&
+    ["admin", "operator", "viewer"].includes(value.role)
+  );
+}
+
 function isOverview(value) {
   return (
     value !== null &&
@@ -133,7 +148,10 @@ function isOverview(value) {
     Array.isArray(value.attention) &&
     value.attention.every(isAttentionItem) &&
     Array.isArray(value.recentActivity) &&
-    value.recentActivity.every(isActivityItem)
+    value.recentActivity.every(isActivityItem) &&
+    (value.activityFeed === undefined ||
+      (Array.isArray(value.activityFeed) && value.activityFeed.every(isActivityItem))) &&
+    (value.alignmentTrend === undefined || isAlignmentTrend(value.alignmentTrend))
   );
 }
 
@@ -164,7 +182,9 @@ function isTrafficPopulation(value) {
 
 const attentionStates = new Set(["action-needed", "could-not-check", "stale", "unchecked"]);
 const domainStatuses = new Set(["verified", "incomplete", "unverifiable", "unchecked"]);
-const activityKinds = new Set(["alert", "assessment"]);
+const activityKinds = new Set(["alert", "assessment", "report"]);
+const recordKinds = new Set(["dmarc-policy", "external-authorization"]);
+const recordStatuses = new Set(["published", "missing", "mismatch", "unverifiable", "not-checked"]);
 const activityTones = new Set(["critical", "warn", "info", "neutral"]);
 
 function isAttentionItem(value) {
@@ -181,6 +201,17 @@ function isAttentionItem(value) {
     value.actionNeededCount >= 0 &&
     Number.isSafeInteger(value.uncheckedCount) &&
     value.uncheckedCount >= 0 &&
+    (value.recordsToReview === undefined ||
+      (Array.isArray(value.recordsToReview) &&
+        value.recordsToReview.every(
+          (record) =>
+            record !== null &&
+            typeof record === "object" &&
+            recordKinds.has(record.kind) &&
+            recordStatuses.has(record.status) &&
+            typeof record.name === "string" &&
+            record.name.trim() !== "",
+        ))) &&
     typeof value.href === "string" &&
     value.href.length > 0
   );
@@ -199,6 +230,30 @@ function isActivityItem(value) {
     typeof value.href === "string" &&
     value.href.length > 0 &&
     activityTones.has(value.tone)
+  );
+}
+
+function isAlignmentTrend(days) {
+  return (
+    Array.isArray(days) &&
+    (days.length === 0 || days.length === 30) &&
+    days.every((point, index) => {
+      if (point === null || typeof point !== "object") return false;
+      if (typeof point.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(point.day)) return false;
+      const stamp = Date.parse(point.day);
+      return (
+        Number.isFinite(stamp) &&
+        new Date(stamp).toISOString().slice(0, 10) === point.day &&
+        (index === 0 || stamp - Date.parse(days[index - 1].day) === 86_400_000) &&
+        Number.isSafeInteger(point.evaluatedMessages) &&
+        point.evaluatedMessages >= 0 &&
+        (point.evaluatedMessages === 0
+          ? point.alignedPassRate === null
+          : typeof point.alignedPassRate === "number" &&
+            point.alignedPassRate >= 0 &&
+            point.alignedPassRate <= 100)
+      );
+    })
   );
 }
 

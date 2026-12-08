@@ -3,11 +3,19 @@ import type { DomainDnsSnapshotStore } from "../../data/domain-snapshots";
 import type { MonitoredDomainStore } from "../../data/domains";
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { requiredRecordsFor } from "../../domains/records";
-import { domainHealthFromSnapshot } from "../../domains/verification";
+import { domainHealthFromSnapshot, verificationFromSnapshot } from "../../domains/verification";
 import type { IngestMode } from "../../ingest/addressing";
-import type { OverviewAssessmentActivityInput, OverviewInput, OverviewRollupInput } from "./model";
+import type {
+  OverviewAlignmentDay,
+  OverviewAssessmentActivityInput,
+  OverviewAssessmentDayInput,
+  OverviewInput,
+  OverviewReportActivityInput,
+  OverviewRollupInput,
+} from "./model";
 
 const RANGE_DAYS = 30;
+const DAY_SECONDS = 86_400;
 
 export interface OverviewRepository {
   load(tenantId: string): Promise<OverviewInput>;
@@ -42,14 +50,24 @@ export function createD1OverviewRepository(options: {
           reportingDomain,
         );
         const snapshot = await options.snapshots.latest(tenant, row.domain);
+        const health = domainHealthFromSnapshot(required, snapshot, now);
+        const recordsToReview =
+          health === null
+            ? required.map(({ kind, name }) => ({ kind, name, status: "not-checked" as const }))
+            : health.status === "verified" && !health.isStale
+              ? []
+              : (verificationFromSnapshot(required, snapshot)?.records ?? [])
+                  .filter(({ status }) => health.isStale || status !== "published")
+                  .map(({ kind, name, status }) => ({ kind, name, status }));
         domains.push({
           domain: row.domain,
           isActive: row.is_active === 1,
-          health: domainHealthFromSnapshot(required, snapshot, now),
+          health,
+          recordsToReview,
         });
       }
 
-      const since = Math.floor(now.getTime() / 1_000) - RANGE_DAYS * 86_400;
+      const since = Math.floor(now.getTime() / 1_000) - RANGE_DAYS * DAY_SECONDS;
       const until = Math.floor(now.getTime() / 1_000);
       const rollupRows = await prepareTenantScoped(
         options.database,
@@ -114,8 +132,15 @@ export function createD1OverviewRepository(options: {
          ORDER BY COALESCE(finished_at, started_at) DESC, id DESC
          LIMIT 10`,
       ).all();
+      const firstDay = (Math.floor(until / DAY_SECONDS) - (RANGE_DAYS - 1)) * DAY_SECONDS;
+      const alignmentTrend = await loadAlignmentTrend(options.database, tenant, firstDay, until);
+      const reports = await loadRecentReports(options.database, tenant);
+      const assessmentDays = await loadAssessmentDays(options.database, tenant, firstDay, until);
       return {
         undeliverableAlertRules,
+        alignmentTrend,
+        reports,
+        assessmentDays,
         domains,
         rollups,
         alerts: history.map((event) => ({
@@ -130,6 +155,125 @@ export function createD1OverviewRepository(options: {
       };
     },
   };
+}
+
+async function loadAlignmentTrend(
+  database: TenantDatabase,
+  tenant: string,
+  firstDay: number,
+  until: number,
+): Promise<readonly OverviewAlignmentDay[]> {
+  const { results } = await prepareTenantScoped(
+    database,
+    tenant,
+    `WITH evaluated AS (
+       SELECT report.tenant_id, date(report.period_start, 'unixepoch') AS day, row.count,
+              lower(trim(row.dkim_evaluated)) AS dkim, lower(trim(row.spf_evaluated)) AS spf
+       FROM monitored_domain AS domain
+       JOIN report
+         ON report.tenant_id = domain.tenant_id AND domain.domain = report.policy_domain
+       JOIN dmarc_row AS row
+         ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+       WHERE domain.tenant_id = ? AND domain.is_active = 1
+         AND report.report_type = 'dmarc-aggregate'
+         AND report.period_end >= ? AND report.period_start >= ? AND report.period_start < ?
+         AND (report.authenticity_effective_disposition IS NULL
+           OR report.authenticity_effective_disposition = 'include')
+     )
+     SELECT tenant_id, day,
+            SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0 END) AS aligned,
+            SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' OR (dkim = 'fail' AND spf = 'fail')
+                THEN count ELSE 0 END) AS evaluated
+     FROM evaluated
+     GROUP BY tenant_id, day ORDER BY day LIMIT 31`,
+    [firstDay, firstDay, until],
+  ).all();
+  const days = new Map<string, OverviewAlignmentDay>();
+  for (const value of results) {
+    const row = tenantRow(value, tenant, "overview alignment day");
+    const day = calendarDay(row.day);
+    const evaluatedMessages = nonnegativeInteger(row.evaluated, "evaluated messages");
+    const aligned = nonnegativeInteger(row.aligned, "aligned messages");
+    if (aligned > evaluatedMessages || day < dayAt(firstDay) || day > dayAt(until)) {
+      throw new Error("overview alignment day is invalid");
+    }
+    days.set(day, {
+      day,
+      evaluatedMessages,
+      alignedPassRate:
+        evaluatedMessages === 0 ? null : Math.round((aligned / evaluatedMessages) * 10_000) / 100,
+    });
+  }
+  return Array.from({ length: RANGE_DAYS }, (_, index) => {
+    const day = dayAt(firstDay + index * DAY_SECONDS);
+    return days.get(day) ?? { day, alignedPassRate: null, evaluatedMessages: 0 };
+  });
+}
+
+async function loadRecentReports(
+  database: TenantDatabase,
+  tenant: string,
+): Promise<readonly OverviewReportActivityInput[]> {
+  const { results } = await prepareTenantScoped(
+    database,
+    tenant,
+    `SELECT report.tenant_id, report.id, report.report_type, report.policy_domain, report.received_at
+     FROM report
+     JOIN monitored_domain AS domain
+       ON domain.tenant_id = report.tenant_id AND domain.domain = report.policy_domain
+     WHERE report.tenant_id = ? AND domain.is_active = 1
+     ORDER BY report.received_at DESC, report.id DESC LIMIT 3`,
+  ).all();
+  return results.map((value) => {
+    const row = tenantRow(value, tenant, "overview report activity");
+    return {
+      reportId: positiveInteger(row.id, "report ID"),
+      reportType: nonemptyString(row.report_type, "report type"),
+      policyDomain: nonemptyString(row.policy_domain, "report domain"),
+      receivedAt: nonemptyString(row.received_at, "report received time"),
+    };
+  });
+}
+
+async function loadAssessmentDays(
+  database: TenantDatabase,
+  tenant: string,
+  firstDay: number,
+  until: number,
+): Promise<readonly OverviewAssessmentDayInput[]> {
+  const { results } = await prepareTenantScoped(
+    database,
+    tenant,
+    `SELECT tenant_id, date(finished_at) AS day, COUNT(*) AS total,
+            SUM(CASE WHEN outcome = 'partial' THEN 1 ELSE 0 END) AS partial,
+            SUM(CASE WHEN outcome = 'failed' THEN 1 ELSE 0 END) AS failed,
+            SUM(CASE WHEN outcome IN ('complete', 'partial', 'failed') THEN 0 ELSE 1 END) AS unknown
+     FROM assessment_run
+     WHERE tenant_id = ? AND date(finished_at) BETWEEN ? AND ?
+     GROUP BY tenant_id, day ORDER BY day DESC LIMIT 4`,
+    [dayAt(firstDay), dayAt(until)],
+  ).all();
+  return results.map((value) => {
+    const row = tenantRow(value, tenant, "overview assessment day");
+    return {
+      day: calendarDay(row.day),
+      total: positiveInteger(row.total, "assessment total"),
+      partial: nonnegativeInteger(row.partial, "partial assessments"),
+      failed: nonnegativeInteger(row.failed, "failed assessments"),
+      unknown: nonnegativeInteger(row.unknown, "unknown assessments"),
+    };
+  });
+}
+
+function dayAt(epochSeconds: number): string {
+  return new Date(epochSeconds * 1_000).toISOString().slice(0, 10);
+}
+
+function calendarDay(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
+    throw new Error("overview day is invalid");
+  }
+  return value;
 }
 
 function rollupFromRow(value: unknown, tenantId: string): OverviewRollupInput {
