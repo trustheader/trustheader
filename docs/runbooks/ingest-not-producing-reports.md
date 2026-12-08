@@ -4,6 +4,9 @@ Use this page when reports for a monitored domain have stopped arriving, or when
 domain has never produced one. It works outward from the cheapest check to the most expensive, and
 every step below is a read — nothing in this page changes state.
 
+If this started with a cron, queue age or Worker exception alert, take the corresponding first
+check in the [operational liveness runbook](operational-liveness.md).
+
 ## The honest limit, first
 
 DMARC aggregate reports, DMARC failure reports and SMTP TLS reports are **observations volunteered

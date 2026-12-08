@@ -70,6 +70,17 @@ describe("m7kni ingest alerts", () => {
       DURABLE_INBOX_CAPACITY_SHED_ALERT,
       REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
       PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
+      expect.objectContaining({ uid: "dmarc-ops-five-minute-cron-missed" }),
+      expect.objectContaining({ uid: "dmarc-ops-daily-cron-incomplete" }),
+      expect.objectContaining({
+        uid: "dmarc-ops-ingest-queue-age",
+        condition: { refId: "signal", operator: "gt", threshold: 900, unit: "seconds" },
+      }),
+      expect.objectContaining({ uid: "dmarc-ops-assessment-completion-stale" }),
+      expect.objectContaining({
+        uid: "dmarc-ops-worker-exception-rate",
+        condition: { refId: "signal", operator: "gt", threshold: 0.1, unit: "ratio" },
+      }),
     ]);
     const alertText = JSON.stringify(INGEST_ALERT_DEFINITIONS);
     expect(alertText).toContain(INGEST_METRICS.received.name);

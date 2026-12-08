@@ -29,7 +29,7 @@ export interface AlertCondition {
   readonly refId: string;
   readonly operator: "lt" | "gt";
   readonly threshold: number;
-  readonly unit: "count" | "ratio";
+  readonly unit: "count" | "ratio" | "seconds";
 }
 
 export interface IngestAlertDefinition {
@@ -246,7 +246,119 @@ export const PRE_RESOLUTION_RETENTION_BACKLOG_ALERT = retentionBacklogAlert({
     "Inspect eligibleBefore, eligibleAfter, oldestEligibleAt, rawDeleted, lifecycleDeleted, batches and hasMore; confirm report and processing-lease vetoes before changing a bound.",
 });
 
-/** Operational rules provisioned in Grafana. Product alerts do not belong here. */
+// Native processor console logs use the deployed service name. Do not mix staging or direct OTLP
+// operation records into the scheduled-job and queue populations.
+const PROCESSOR_LOGS = '{service_name="prd-trustheader-processor"}';
+const LIVENESS_RUNBOOK =
+  "https://github.com/m7kni/dmarc-reporties/blob/main/docs/runbooks/operational-liveness.md";
+
+function livenessAlert(input: {
+  readonly kind: string;
+  readonly title: string;
+  readonly query: string;
+  readonly condition: Omit<AlertCondition, "refId">;
+  readonly summary: string;
+  readonly noDataState: IngestAlertDefinition["noDataState"];
+  readonly hold?: string;
+}): IngestAlertDefinition {
+  return {
+    stack: OBSERVABILITY_STACK,
+    uid: `dmarc-ops-${input.kind}`,
+    title: input.title,
+    severity: "warning",
+    for: input.hold ?? "0m",
+    noDataState: input.noDataState,
+    errorState: "Error",
+    queries: [{ refId: "signal", datasource: "logs", query: input.query }],
+    condition: { ...input.condition, refId: "signal" },
+    labels: { alert_family: "liveness", alert_kind: input.kind },
+    annotations: { summary: input.summary, runbook_url: `${LIVENESS_RUNBOOK}#${input.kind}` },
+  };
+}
+
+function processorSilence(input: {
+  readonly kind: string;
+  readonly title: string;
+  readonly filter: string;
+  readonly window: "10m" | "26h" | "36h";
+  readonly summary: string;
+}): IngestAlertDefinition {
+  return livenessAlert({
+    ...input,
+    query: `sum(count_over_time(${PROCESSOR_LOGS} ${input.filter} | __error__="" [${input.window}])) or vector(0)`,
+    condition: { operator: "lt", threshold: 1, unit: "count" },
+    noDataState: "Alerting",
+  });
+}
+
+const FIVE_MINUTE_CRON_ALERT = processorSilence({
+  kind: "five-minute-cron-missed",
+  title: "Processor five-minute cron missed",
+  filter:
+    '|= "inbound-evidence-retention-" | json event | event=~"inbound-evidence-retention-(completed|failed)"',
+  window: "10m",
+  summary: "Neither a completion nor a failure marked the five-minute cron in 10 minutes.",
+});
+
+const DAILY_CRON_ALERT = processorSilence({
+  kind: "daily-cron-incomplete",
+  title: "Processor daily maintenance did not complete",
+  filter:
+    '|= "processor-daily-completed" | json event, cron | event="processor-daily-completed" | cron="0 12 * * *"',
+  window: "26h",
+  summary: "No successful daily cycle in 26 hours (24 hours plus two hours of grace).",
+});
+
+// Match the producer's whole-second age and non-negative safe integer count. A zero count must
+// have zero age; a positive count can also have zero age before the first second has elapsed.
+const QUEUE_OBSERVATIONS = [
+  PROCESSOR_LOGS,
+  '|= "ingest-queue-backlog-observed"',
+  '| json event, cron, queue_count="backlogCount", queue_age_seconds="oldestAgeSeconds"',
+  '| event="ingest-queue-backlog-observed" | cron="*/5 * * * *"',
+  '| queue_count=~"0|[1-9][0-9]{0,15}" | queue_count <= 9007199254740991',
+  '| queue_age_seconds=~"0|[1-9][0-9]{0,12}" | queue_age_seconds <= 8640000000000',
+  '| (queue_count!="0" or queue_age_seconds="0")',
+].join(" ");
+const INGEST_QUEUE_AGE_ALERT = livenessAlert({
+  kind: "ingest-queue-age",
+  title: "Ingest queue age over limit or unavailable",
+  query: `last_over_time(${QUEUE_OBSERVATIONS} | unwrap queue_age_seconds | __error__="" [10m]) by ()`,
+  condition: { operator: "gt", threshold: 900, unit: "seconds" },
+  noDataState: "Alerting",
+  summary:
+    "The last valid poll in 10 minutes reports an age over 15 minutes, or no valid poll is available.",
+});
+
+const ASSESSMENT_COMPLETION_ALERT = processorSilence({
+  kind: "assessment-completion-stale",
+  title: "No recent assessment completion",
+  filter:
+    '|= "assessment-chunk-timing" | json event, completed | event="assessment-chunk-timing" | completed="true"',
+  window: "36h",
+  summary: "No assessment result was committed in the last 36 hours.",
+});
+
+// Select only the configured production direct-export services: ingest and processor have
+// explicit names, the other exporters use their fallback names. Never join native invocation
+// logs or count HTTP statuses as exceptions. Loki normalises dots in OTLP names to underscores.
+const DIRECT_OPERATION_LOGS =
+  '{service_namespace="dmarc-reporties", deployment_environment_name="production", service_name=~"prd-trustheader-(ingest|processor)|dmarc-reporties-(app|public|mcp|report-authorization-dns|smtp-probe)"} | telemetry_export_mode="direct"';
+const WORKER_OPERATIONS = `sum by (service_name) (count_over_time(${DIRECT_OPERATION_LOGS} | dmarc_outcome=~"success|error" [1h]))`;
+const WORKER_EXCEPTIONS = `sum by (service_name) (count_over_time(${DIRECT_OPERATION_LOGS} | dmarc_outcome="error" [1h]))`;
+const WORKER_EXCEPTION_RATE_ALERT = livenessAlert({
+  kind: "worker-exception-rate",
+  title: "Sampled Worker operation exception rate above 10 percent",
+  // Zero-fill only Workers with a denominator. An idle Worker has no exception-rate sample.
+  query: `(${WORKER_EXCEPTIONS} or (0 * ${WORKER_OPERATIONS})) / ${WORKER_OPERATIONS}`,
+  condition: { operator: "gt", threshold: 0.1, unit: "ratio" },
+  noDataState: "OK",
+  hold: "10m",
+  summary:
+    "More than 10 percent of the last hour's sampled operations threw on one Worker, for 10 minutes.",
+});
+
+/** Operational rules for confirmed Grafana provisioning. Product alerts do not belong here. */
 export const INGEST_ALERT_DEFINITIONS = Object.freeze([
   UNKNOWN_SPIKE_ALERT,
   DLQ_SPIKE_ALERT,
@@ -254,6 +366,11 @@ export const INGEST_ALERT_DEFINITIONS = Object.freeze([
   DURABLE_INBOX_CAPACITY_SHED_ALERT,
   REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
   PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
+  FIVE_MINUTE_CRON_ALERT,
+  DAILY_CRON_ALERT,
+  INGEST_QUEUE_AGE_ALERT,
+  ASSESSMENT_COMPLETION_ALERT,
+  WORKER_EXCEPTION_RATE_ALERT,
 ] as const);
 
 function durationForLokiRange(

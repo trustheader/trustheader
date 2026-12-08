@@ -123,6 +123,7 @@ Operations = [
 [[site.nav]]
 Runbooks = [
     { "Ingest is not producing reports" = "runbooks/ingest-not-producing-reports.md" },
+    { "Operational liveness" = "runbooks/operational-liveness.md" },
     { "The dead-letter queue is filling" = "runbooks/dead-letter-queue.md" },
     { "Reprocess a stored report" = "runbooks/reprocess-a-report.md" },
     { "Rotate a deployment credential" = "runbooks/rotate-a-deployment-credential.md" },

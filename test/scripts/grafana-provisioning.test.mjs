@@ -12,6 +12,7 @@ const CONTACT = "Fictional operations contact";
 const FOLDER = { uid: "trustheader", title: "TrustHeader" };
 const RULES = "/api/v1/provisioning/alert-rules";
 const DASHBOARD_UID = "dmarc-ingest-diagnostics";
+const EXISTING_RULE_COLLISION_UID = "dmarc-retention-pre-resolution-backlog";
 const ALERT_UIDS = [
   "dmarc-ingest-unknown-spike",
   "dmarc-ingest-dlq-spike",
@@ -19,7 +20,19 @@ const ALERT_UIDS = [
   "dmarc-ingest-inbox-capacity-shed",
   "dmarc-retention-report-detail-backlog",
   "dmarc-retention-pre-resolution-backlog",
+  "dmarc-ops-five-minute-cron-missed",
+  "dmarc-ops-daily-cron-incomplete",
+  "dmarc-ops-ingest-queue-age",
+  "dmarc-ops-assessment-completion-stale",
+  "dmarc-ops-worker-exception-rate",
 ];
+const LIVENESS_CONDITIONS = {
+  "five-minute-cron-missed": ["< 1", "Alerting", "0s"],
+  "daily-cron-incomplete": ["< 1", "Alerting", "0s"],
+  "ingest-queue-age": ["> 900", "Alerting", "0s"],
+  "assessment-completion-stale": ["< 1", "Alerting", "0s"],
+  "worker-exception-rate": ["> 0.1", "OK", "10m"],
+};
 const UNRELATED = {
   uid: "sample-unmanaged",
   folderUID: FOLDER.uid,
@@ -160,10 +173,30 @@ describe("TrustHeader Grafana provisioning", () => {
         datasourceUid: "grafanacloud-logs",
         model: { datasource: { type: "loki", uid: "grafanacloud-logs" }, queryType: "instant" },
       });
-      expect(alert.data.find((query) => query.refId === alert.condition)).toMatchObject({
-        datasourceUid: "__expr__",
-        model: { type: "math", expression: expect.stringMatching(/^\$\w+ > \d/u) },
-      });
+      const condition = alert.data.find((query) => query.refId === alert.condition);
+      if (alert.uid.startsWith("dmarc-ops-")) {
+        const kind = alert.uid.slice("dmarc-ops-".length);
+        const [comparison, noDataState, duration] = LIVENESS_CONDITIONS[kind];
+        expect(alert).toMatchObject({
+          noDataState,
+          execErrState: "Error",
+          for: duration,
+          annotations: {
+            runbook_url: expect.stringMatching(
+              new RegExp(`/operational-liveness\\.md#${kind}$`, "u"),
+            ),
+          },
+        });
+        expect(condition).toMatchObject({
+          datasourceUid: "__expr__",
+          model: { type: "math", expression: `$signal ${comparison}` },
+        });
+      } else {
+        expect(condition).toMatchObject({
+          datasourceUid: "__expr__",
+          model: { type: "math", expression: expect.stringMatching(/^\$\w+ > \d/u) },
+        });
+      }
     }
     expect(alerts[0].data.find(({ refId }) => refId === "ratio").model.expression).toBe(
       "$numerator / ($received + ($received == 0))",
@@ -281,8 +314,8 @@ describe("TrustHeader Grafana provisioning", () => {
     ],
     [
       "rule UID collision",
-      `${RULES}/${ALERT_UIDS.at(-1)}`,
-      { uid: ALERT_UIDS.at(-1), folderUID: "another-folder" },
+      `${RULES}/${EXISTING_RULE_COLLISION_UID}`,
+      { uid: EXISTING_RULE_COLLISION_UID, folderUID: "another-folder" },
       /rule UID already exists outside/u,
     ],
   ])("does not write anything on %s", async (_label, path, value, diagnostic) => {

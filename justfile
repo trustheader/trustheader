@@ -78,6 +78,11 @@ test filter="":
 test-files +files:
     npx vitest run "$@"
 
+# evaluate the operational alert queries against synthetic logs in an isolated Loki container
+[group('check')]
+test-operational-alert-queries:
+    node test/observability/liveness-queries.mjs
+
 # run selected deployed browser workflows using the configured Access environment
 [group('release')]
 [positional-arguments]
