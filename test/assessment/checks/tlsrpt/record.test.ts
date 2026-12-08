@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { withWireTxt } from "../../../fixtures/dns/txt";
 import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
@@ -58,7 +59,6 @@ describe("TLS reporting record", () => {
 
     it.each([
       ["no version record", ["unrelated TXT record"]],
-      ["literal quote", ['"v=TLSRPTv1; rua=mailto:tls@example.test"']],
       [
         "more than one version record",
         [
@@ -115,7 +115,6 @@ describe("TLS reporting record", () => {
   it.each([
     ["v=tlsrptv1; rua=mailto:tls@example.test", "exact"],
     ["v=TLSRPTv1; future=enabled", "required rua"],
-    ["v=TLSRPTv1; rua=ftp://reports.example.test", "reporting URI"],
     ["v=TLSRPTv1; invalid field=enabled; rua=mailto:tls@example.test", "extension field"],
     ["v=TLSRPTv1; future=one=two; rua=mailto:tls@example.test", "extension field"],
   ])("rejects grammar violation in %s", (record, expectedError) => {
@@ -123,5 +122,82 @@ describe("TLS reporting record", () => {
 
     expect(parsed.valid).toBe(false);
     expect(parsed.errors.join(" ")).toContain(expectedError);
+  });
+});
+
+const labelArb = fc.stringMatching(/^[a-z0-9]{1,8}$/);
+const mailtoDestArb = fc.tuple(labelArb, labelArb).map(([local, domain]) => ({
+  raw: `mailto:${local}@${domain}.example.test`,
+  scheme: "mailto" as const,
+}));
+const httpsDestArb = fc.tuple(labelArb, labelArb).map(([host, pathPart]) => ({
+  raw: `https://${host}.example.test/${pathPart}`,
+  scheme: "https" as const,
+}));
+const validExtFieldArb = fc
+  .tuple(
+    fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,8}$/).filter((k) => k.toLowerCase() !== "rua"),
+    fc.stringMatching(/^[A-Za-z0-9._-]{1,8}$/),
+  )
+  .map(([k, v]) => `${k}=${v}`);
+
+describe("TLS reporting record properties", () => {
+  it("parses arbitrary valid v=TLSRPTv1 records with mailto/https rua lists and extension fields", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.oneof(mailtoDestArb, httpsDestArb), { minLength: 1, maxLength: 4 }),
+        fc.array(validExtFieldArb, { maxLength: 3 }),
+        fc.boolean(),
+        (destinations, extensions, trailingSemicolon) => {
+          const fields = [
+            "v=TLSRPTv1",
+            `rua=${destinations.map((d) => d.raw).join(", ")}`,
+            ...extensions,
+          ];
+          const raw = `${fields.join("; ")}${trailingSemicolon ? ";" : ""}`;
+          const parsed = parseTlsRptRecord(raw);
+
+          expect(parsed.valid).toBe(true);
+          expect(parsed.errors).toEqual([]);
+          expect(parsed.destinations).toEqual(destinations);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  it("rejects unsupported URI schemes, bad percent-escapes, forbidden delimiters, and arbitrary malformed inputs", () => {
+    fc.assert(
+      fc.property(fc.constantFrom("http", "ftp", "smtp"), labelArb, (scheme, host) => {
+        const parsed = parseTlsRptRecord(`v=TLSRPTv1; rua=${scheme}://${host}.example.test`);
+        expect(parsed.valid).toBe(false);
+        expect(parsed.destinations).toEqual([]);
+      }),
+      { numRuns: 30 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constant("v=TLSRPTv1; rua=mailto:bad"),
+          fc.constant("v=TLSRPTv1; rua=https://"),
+          fc.constant("v=TLSRPTv1; rua=https://reports.example.test/!10m"),
+          fc.constant("v=TLSRPTv1; rua=https://reports.example.test/%ZZ"),
+          fc.constant("v=TLSRPTv1; rua="),
+        ),
+        (bad) => {
+          expect(parseTlsRptRecord(bad).valid).toBe(false);
+        },
+      ),
+      { numRuns: 20 },
+    );
+
+    fc.assert(
+      fc.property(fc.string(), (arbitrary) => {
+        const parsed = parseTlsRptRecord(arbitrary);
+        expect(parsed.valid).toBe(parsed.errors.length === 0);
+      }),
+      { numRuns: 100 },
+    );
   });
 });

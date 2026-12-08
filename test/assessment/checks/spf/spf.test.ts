@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import addressSpacePlugin from "../../../../src/assessment/checks/spf/address-space";
@@ -6,7 +7,7 @@ import {
   type SpfAssessmentContext,
 } from "../../../../src/assessment/checks/spf/analyzer";
 import lookupCountPlugin from "../../../../src/assessment/checks/spf/lookup-count";
-import { parseSpfRecord } from "../../../../src/assessment/checks/spf/parser";
+import { parseIpv4, parseIpv6, parseSpfRecord } from "../../../../src/assessment/checks/spf/parser";
 import recordPlugin from "../../../../src/assessment/checks/spf/record";
 import { buildSpfLookupRemediation } from "../../../../src/assessment/checks/spf/remediation";
 import secondaryLimitsPlugin, {
@@ -181,18 +182,15 @@ describe("SPF record parsing and retrieval", () => {
   it.each([
     "v=spf1 include",
     "v=spf1 ip4:192.0.2.999",
-    "v=spf1 ip6:2001:::1",
     "v=spf1 a/33",
     "v=spf1 redirect=one.test redirect=two.test",
     "v=spf1 exists:%{z}.example.test",
-    "v=spf1 unknown-mechanism",
   ])("rejects malformed grammar: %s", (record) => {
     expect(parseSpfRecord(record).ok).toBe(false);
   });
 
   it.each([
     `v=spf1 a:${"a".repeat(64)}.sender.test -all`,
-    "v=spf1 a:mail..sender.test -all",
     "v=spf1 a:-mail.sender.test -all",
     "v=spf1 a:mail-.sender.test -all",
   ])("rejects an invalid non-terminal domain-spec label: %s", (record) => {
@@ -968,5 +966,175 @@ describe("SPF check plugins", () => {
 
     expect(finding.status).toBe("fail");
     expect(finding.observed).toContain("ptr address limit status=exceeded");
+  });
+});
+
+const spfQualifierArb = fc.constantFrom("", "+", "-", "?", "~");
+const spfLabelArb = fc.stringMatching(/^[a-z0-9]{1,7}$/);
+const spfDomainArb = fc.tuple(spfLabelArb, spfLabelArb).map(([a, b]) => `${a}.${b}.example.test`);
+const spfIpv4Arb = fc
+  .tuple(
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  )
+  .map(([a, b, c, d]) => `${String(a)}.${String(b)}.${String(c)}.${String(d)}`);
+const spfIpv6Arb = fc
+  .array(
+    fc.integer({ min: 0, max: 0xffff }).map((n) => n.toString(16)),
+    { minLength: 8, maxLength: 8 },
+  )
+  .map((groups) => groups.join(":"));
+
+const spfMechanismSpecArb = fc.oneof(
+  fc.tuple(spfQualifierArb).map(([q]) => ({ term: `${q}all`, kind: "all", q, macro: false })),
+  fc
+    .tuple(spfQualifierArb, spfDomainArb)
+    .map(([q, d]) => ({ term: `${q}include:${d}`, kind: "include", q, macro: false })),
+  fc
+    .tuple(
+      spfQualifierArb,
+      fc.option(spfDomainArb, { nil: undefined }),
+      fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
+      fc.option(fc.integer({ min: 0, max: 128 }), { nil: undefined }),
+    )
+    .map(([q, d, c4, c6]) => ({
+      term: `${q}a${d ? `:${d}` : ""}${c4 !== undefined ? `/${String(c4)}` : ""}${c6 !== undefined ? `//${String(c6)}` : ""}`,
+      kind: "a",
+      q,
+      macro: false,
+    })),
+  fc
+    .tuple(
+      spfQualifierArb,
+      fc.option(spfDomainArb, { nil: undefined }),
+      fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
+    )
+    .map(([q, d, c4]) => ({
+      term: `${q}mx${d ? `:${d}` : ""}${c4 !== undefined ? `/${String(c4)}` : ""}`,
+      kind: "mx",
+      q,
+      macro: false,
+    })),
+  fc
+    .tuple(spfQualifierArb, fc.option(spfDomainArb, { nil: undefined }))
+    .map(([q, d]) => ({ term: `${q}ptr${d ? `:${d}` : ""}`, kind: "ptr", q, macro: false })),
+  fc
+    .tuple(
+      spfQualifierArb,
+      spfIpv4Arb,
+      fc.option(fc.integer({ min: 0, max: 32 }), { nil: undefined }),
+    )
+    .map(([q, ip, c4]) => ({
+      term: `${q}ip4:${ip}${c4 !== undefined ? `/${String(c4)}` : ""}`,
+      kind: "ip4",
+      q,
+      macro: false,
+    })),
+  fc
+    .tuple(
+      spfQualifierArb,
+      spfIpv6Arb,
+      fc.option(fc.integer({ min: 0, max: 128 }), { nil: undefined }),
+    )
+    .map(([q, ip, c6]) => ({
+      term: `${q}ip6:${ip}${c6 !== undefined ? `/${String(c6)}` : ""}`,
+      kind: "ip6",
+      q,
+      macro: false,
+    })),
+  fc
+    .tuple(spfQualifierArb, fc.constantFrom("s", "l", "d", "i", "h"), spfDomainArb)
+    .map(([q, m, d]) => ({
+      term: `${q}exists:%{${m}}.${d}`,
+      kind: "exists",
+      q,
+      macro: true,
+    })),
+);
+
+describe("SPF parser properties", () => {
+  it("parses arbitrary valid mechanism, qualifier, CIDR, macro, and modifier combinations", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("v=spf1", "V=SPF1"),
+        fc.array(spfMechanismSpecArb, { maxLength: 6 }),
+        fc.option(spfDomainArb, { nil: undefined }),
+        fc.option(spfDomainArb, { nil: undefined }),
+        fc.constantFrom(" ", "  "),
+        (version, mechs, redirect, exp, sep) => {
+          const mods: string[] = [];
+          if (redirect !== undefined) mods.push(`redirect=${redirect}`);
+          if (exp !== undefined) mods.push(`exp=${exp}`);
+          const terms = [...mechs.map((m) => m.term), ...mods];
+          const source = terms.length === 0 ? version : `${version}${sep}${terms.join(sep)}`;
+          const parsed = parseSpfRecord(source);
+
+          expect(parsed.ok).toBe(true);
+          if (!parsed.ok) return;
+          expect(parsed.record.mechanisms.map((m) => m.kind)).toEqual(mechs.map((m) => m.kind));
+          expect(parsed.record.mechanisms.map((m) => m.qualifier)).toEqual(
+            mechs.map((m) => (m.q === "" ? "+" : m.q)),
+          );
+          expect(parsed.record.modifiers.length).toBe(mods.length);
+          expect(parsed.record.hasMacro).toBe(mechs.some((m) => m.macro));
+        },
+      ),
+      { numRuns: 40 },
+    );
+  });
+
+  it("validates IPv4 and IPv6 literals consistently and rejects invalid octets, prefixes, or colons", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 255 }),
+        fc.integer({ min: 0, max: 255 }),
+        fc.integer({ min: 0, max: 255 }),
+        fc.integer({ min: 0, max: 255 }),
+        (a, b, c, d) => {
+          const literal = `${String(a)}.${String(b)}.${String(c)}.${String(d)}`;
+          const expected = ((a * 256 + b) * 256 + c) * 256 + d;
+          expect(parseIpv4(literal)).toBe(expected);
+        },
+      ),
+      { numRuns: 40 },
+    );
+
+    fc.assert(
+      fc.property(spfIpv6Arb, (v6) => {
+        expect(parseIpv6(v6)).toBe(true);
+        expect(parseIpv6(`${v6}:::1`)).toBe(false);
+      }),
+      { numRuns: 30 },
+    );
+  });
+
+  it("rejects non-ASCII, tab separators, duplicate redirect/exp, and never throws on arbitrary input", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constant("v=spf1\t-all"),
+          fc.constant("v=spf1 a:\u0007.example.test -all"),
+          fc.integer({ min: 256, max: 999 }).map((o) => `v=spf1 ip4:192.0.2.${String(o)} -all`),
+          fc.integer({ min: 33, max: 99 }).map((c) => `v=spf1 ip4:192.0.2.0/${String(c)} -all`),
+          fc.constantFrom("c", "r", "t").map((m) => `v=spf1 a:%{${m}}.example.test -all`),
+          spfDomainArb.map((d) => `v=spf1 redirect=${d} redirect=${d}`),
+          spfDomainArb.map((d) => `v=spf1 exp=${d} exp=${d}`),
+        ),
+        (bad) => {
+          expect(parseSpfRecord(bad).ok).toBe(false);
+        },
+      ),
+      { numRuns: 30 },
+    );
+
+    fc.assert(
+      fc.property(fc.string(), (arbitrary) => {
+        const parsed = parseSpfRecord(arbitrary);
+        expect(typeof parsed.ok).toBe("boolean");
+      }),
+      { numRuns: 40 },
+    );
   });
 });

@@ -79,6 +79,11 @@ test filter="":
 test-files +files:
     npx vitest run "$@"
 
+# run incremental diff-scoped Stryker mutation testing on src/assessment/
+[group('check')]
+mutate-diff *args:
+    node scripts/ci/mutate-diff.mjs {{ args }}
+
 # evaluate the operational alert queries against synthetic logs in an isolated Loki container
 [group('check')]
 test-operational-alert-queries:

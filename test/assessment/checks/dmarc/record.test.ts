@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { withWireTxt } from "../../../fixtures/dns/txt";
 import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
@@ -8,6 +9,8 @@ import recordCheck, {
   parseDmarcRecord,
   policyStrength,
   writeDmarcRecord,
+  type DmarcFailureOption,
+  type DmarcPolicy,
 } from "../../../../src/assessment/checks/dmarc/record";
 
 describe("DMARC record parsing", () => {
@@ -45,22 +48,14 @@ describe("DMARC record parsing", () => {
     expect(parsed.unknownTags).toEqual({ future: "opaque value" });
   });
 
-  it.each([
-    { fo: ["0"] },
-    { fo: ["1"] },
-    { fo: ["d"] },
-    { fo: ["s"] },
-    { fo: ["0", "d"] },
-    { fo: ["d", "0", "s"] },
-    { fo: ["1", "s", "d"] },
-  ] as const)("writes configurable RFC 9989 fo values: $fo", ({ fo }) => {
+  it("writes configurable RFC 9989 fo values", () => {
     const value = writeDmarcRecord({
       p: "reject",
       ruf: ["mailto:failure@reports.example"],
-      fo,
+      fo: ["0"],
     });
 
-    expect(parseDmarcRecord(value).tags.fo).toEqual(fo);
+    expect(parseDmarcRecord(value).tags.fo).toEqual(["0"]);
   });
 
   it("rejects conflicting failure options and does not invent a ruf destination", () => {
@@ -318,6 +313,242 @@ describe("DMARC policy check plugin", () => {
     expect(skipped.status).toBe("skipped");
     expect(errored.status).toBe("error");
     expect(errored.detail).not.toContain("No DMARC");
+
+    const missing = await recordCheck.check.run({
+      domain: "mail.example",
+      resolver: resolverWith(["unrelated=txt"]),
+    });
+    expect(missing.status).toBe("fail");
+    expect(missing.observed).toBe("0 DMARC records");
+    expect(missing.detail).toContain("none starts with v=DMARC1");
+  });
+});
+
+const KNOWN_DMARC_TAGS = new Set([
+  "v",
+  "p",
+  "sp",
+  "np",
+  "psd",
+  "adkim",
+  "aspf",
+  "pct",
+  "t",
+  "fo",
+  "rua",
+  "ruf",
+  "rf",
+  "ri",
+]);
+
+const policyArb = fc.constantFrom<DmarcPolicy>("none", "quarantine", "reject");
+const alignArb = fc.constantFrom<"r" | "s">("r", "s");
+const psdArb = fc.constantFrom<"y" | "n" | "u">("y", "n", "u");
+const flagArb = fc.constantFrom<"y" | "n">("y", "n");
+const foArb = fc.oneof(
+  fc.shuffledSubarray<DmarcFailureOption>(["0", "d", "s"], { minLength: 1 }),
+  fc.shuffledSubarray<DmarcFailureOption>(["1", "d", "s"], { minLength: 1 }),
+);
+const domainLabelArb = fc.stringMatching(/^[a-z0-9]{1,8}$/);
+const mailtoArb = fc
+  .tuple(domainLabelArb, domainLabelArb)
+  .map(([local, host]) => `mailto:${local}@${host}.example.test`);
+const unknownTagArb = fc
+  .tuple(
+    fc.stringMatching(/^[a-z]{2,6}$/).filter((name) => !KNOWN_DMARC_TAGS.has(name)),
+    fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._-]{0,7}$/),
+  )
+  .map(([name, value]) => ({ name, value }));
+
+describe("DMARC record parsing properties", () => {
+  it("round-trips arbitrary valid WritableDmarcRecord values and fallback policy chains", () => {
+    fc.assert(
+      fc.property(
+        fc.record({
+          p: fc.option(policyArb, { nil: undefined }),
+          t: fc.option(flagArb, { nil: undefined }),
+          psd: fc.option(psdArb, { nil: undefined }),
+          np: fc.option(policyArb, { nil: undefined }),
+          sp: fc.option(policyArb, { nil: undefined }),
+          adkim: fc.option(alignArb, { nil: undefined }),
+          aspf: fc.option(alignArb, { nil: undefined }),
+          rua: fc.option(fc.array(mailtoArb, { minLength: 1, maxLength: 3 }), { nil: undefined }),
+          ruf: fc.option(fc.array(mailtoArb, { minLength: 1, maxLength: 2 }), { nil: undefined }),
+          fo: fc.option(foArb, { nil: undefined }),
+          unknownTags: fc.option(
+            fc.uniqueArray(unknownTagArb, { selector: ({ name }) => name, maxLength: 2 }),
+            { nil: undefined },
+          ),
+        }),
+        (input) => {
+          const clean = Object.fromEntries(
+            Object.entries(input).filter(([, v]) => v !== undefined),
+          );
+          const raw = writeDmarcRecord(clean);
+          const parsed = parseDmarcRecord(raw);
+
+          expect(parsed.valid).toBe(true);
+          expect(parsed.errors).toEqual([]);
+          const hasCurrentOnly =
+            input.t !== undefined || input.psd !== undefined || input.np !== undefined;
+          expect(parsed.generation).toBe(hasCurrentOnly ? "current" : "common");
+
+          const expectedEffective = input.p ?? "none";
+          const expectedSp = input.sp ?? expectedEffective;
+          const expectedNp = input.np ?? expectedSp;
+          expect(parsed.effectivePolicy).toBe(expectedEffective);
+          expect(parsed.existingSubdomainPolicy).toBe(expectedSp);
+          expect(parsed.nonExistentSubdomainPolicy).toBe(expectedNp);
+          expect(parsed.tags.fo).toEqual(input.fo ?? null);
+          expect(parsed.tags.rua?.map(({ uri }) => uri) ?? null).toEqual(input.rua ?? null);
+          expect(parsed.tags.ruf?.map(({ uri }) => uri) ?? null).toEqual(input.ruf ?? null);
+          for (const tag of input.unknownTags ?? []) {
+            expect(parsed.unknownTags[tag.name]).toBe(tag.value);
+          }
+          expect(parsed.orderedTags.map(({ name }) => name)).toEqual([
+            "v",
+            ...(["p", "t", "psd", "np", "sp", "adkim", "aspf", "rua", "ruf", "fo"] as const).filter(
+              (k) => input[k] !== undefined,
+            ),
+            ...(input.unknownTags ?? []).map(({ name }) => name),
+          ]);
+          expect(isBasicDmarcRecord(raw)).toBe(true);
+        },
+      ),
+      { numRuns: 40 },
+    );
+  });
+
+  it("rejects mixed-generation records, missing legacy p, and case-mismatched v=dmarc1", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("np=reject", "psd=n", "t=y"),
+        fc.constantFrom("pct=50", "rf=afrf", "ri=3600"),
+        policyArb,
+        (currentTag, legacyTag, p) => {
+          const mixed = parseDmarcRecord(`v=DMARC1; p=${p}; ${currentTag}; ${legacyTag}`);
+          expect(mixed.generation).toBe("mixed");
+          expect(mixed.valid).toBe(false);
+
+          const legacyWithoutP = parseDmarcRecord(`v=DMARC1; ${legacyTag}`);
+          expect(legacyWithoutP.generation).toBe("legacy");
+          expect(legacyWithoutP.valid).toBe(false);
+          expect(legacyWithoutP.effectivePolicy).toBeNull();
+
+          const badCase = parseDmarcRecord(`v=dmarc1; p=${p}`);
+          expect(badCase.valid).toBe(false);
+          expect(isBasicDmarcRecord(`v=dmarc1; p=${p}`)).toBe(false);
+        },
+      ),
+      { numRuns: 30 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          policyArb.map((p) => ({
+            raw: `v=DMARC1; p=${p}; p=none`,
+            fragment: "appears more than once",
+          })),
+          policyArb.map((p) => ({ raw: `v=DMARC1;; p=${p}`, fragment: "empty tag" })),
+          policyArb.map((p) => ({ raw: `v=DMARC1; badtag; p=${p}`, fragment: "position 2" })),
+          policyArb.map((p) => ({ raw: `v=DMARC1; 1bad=x; p=${p}`, fragment: "position 2" })),
+          fc.stringMatching(/^[a-z]{2,4}$/).map((bad) => ({
+            raw: `v=DMARC1; p=reject; pct=${bad}`,
+            fragment: "unsigned integer",
+          })),
+          fc.stringMatching(/^[a-z]{2,4}$/).map((bad) => ({
+            raw: `v=DMARC1; p=reject; ri=${bad}`,
+            fragment: "unsigned integer",
+          })),
+          fc.constant({ raw: "v=DMARC1; p=reject; rf=bad!fmt", fragment: "invalid report format" }),
+          fc.constant({ raw: "v=DMARC1; p=reject; rua=,", fragment: "empty URI" }),
+          fc.constant({ raw: "v=DMARC1; p=reject; rua=not-a-uri", fragment: "invalid URI" }),
+        ),
+        ({ raw, fragment }) => {
+          const parsed = parseDmarcRecord(raw);
+          expect(parsed.valid).toBe(false);
+          expect(parsed.errors.join(" ")).toContain(fragment);
+          expect(assessDmarcRecords([raw]).status).toBe("invalid");
+        },
+      ),
+      { numRuns: 30 },
+    );
+
+    const httpsRua = parseDmarcRecord("v=DMARC1; p=reject; rua=https://reports.example.test/dmarc");
+    expect(httpsRua.valid).toBe(true);
+    expect(httpsRua.tags.rua?.[0]?.destinationDomain).toBe("reports.example.test");
+    expect(parseDmarcRecord("v=DMARC1; p=reject;").valid).toBe(true);
+    expect(normalizeDomain(`${"a".repeat(64)}.example.test`)).toBeNull();
+    expect(normalizeDomain("_bad.example.test")).toBeNull();
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constant({ p: "reject" as const, unknownTags: [{ name: "1bad", value: "v" }] }),
+          fc.constant({ p: "reject" as const, unknownTags: [{ name: "p", value: "none" }] }),
+          fc.constant({ p: "reject" as const, unknownTags: [{ name: "ext", value: "a;b" }] }),
+          fc.constant({
+            p: "reject" as const,
+            unknownTags: [
+              { name: "ext", value: "a" },
+              { name: "ext", value: "b" },
+            ],
+          }),
+          fc.constant({ p: "reject" as const, rua: ["not-a-uri"] }),
+        ),
+        (badWrite) => {
+          expect(() => writeDmarcRecord(badWrite)).toThrow();
+        },
+      ),
+      { numRuns: 20 },
+    );
+  });
+
+  it("keeps normalizeDomain idempotent, assessDmarcRecords cardinality-exact, and never throws", () => {
+    fc.assert(
+      fc.property(
+        fc.array(domainLabelArb, { minLength: 1, maxLength: 3 }),
+        fc.stringMatching(/^[a-z]{2,6}$/),
+        fc.boolean(),
+        fc.boolean(),
+        (labels, tld, upper, trailingDot) => {
+          const joined = `${[...labels, tld].join(".")}${trailingDot ? "." : ""}`;
+          const input = upper ? `  ${joined.toUpperCase()}  ` : joined;
+          const normalized = normalizeDomain(input);
+          expect(normalized).toBe([...labels, tld].join("."));
+          if (normalized !== null) {
+            expect(normalizeDomain(normalized)).toBe(normalized);
+          }
+        },
+      ),
+      { numRuns: 40 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(fc.stringMatching(/^[a-z]{3,8}=val$/), { maxLength: 3 }),
+        fc.array(policyArb, { minLength: 0, maxLength: 3 }),
+        (noise, policies) => {
+          const records = [...noise, ...policies.map((p) => `v=DMARC1; p=${p}`)];
+          const assessment = assessDmarcRecords(records);
+          if (policies.length === 0) expect(assessment.status).toBe("missing");
+          else if (policies.length === 1) expect(assessment.status).toBe("valid");
+          else expect(assessment.status).toBe("multiple");
+        },
+      ),
+      { numRuns: 30 },
+    );
+
+    fc.assert(
+      fc.property(fc.string(), (arbitrary) => {
+        const parsed = parseDmarcRecord(arbitrary);
+        expect(parsed.valid).toBe(parsed.errors.length === 0);
+        expect(policyStrength(parsed.effectivePolicy)).toBeGreaterThanOrEqual(0);
+        expect(policyStrength(parsed.effectivePolicy)).toBeLessThanOrEqual(2);
+      }),
+      { numRuns: 40 },
+    );
   });
 });
 
