@@ -1,11 +1,10 @@
+import { groupedMetricCountQuery, metricCountQuery, metricNamesLogPipeline } from "./queries";
 import {
   INGEST_METRIC_EVENT,
   INGEST_METRICS,
-  INGEST_SPANS,
   OBSERVABILITY_STACK,
   WORKER_SCRIPT_NAMES,
 } from "./telemetry";
-import { groupedMetricCountQuery, metricCountQuery, metricNamesLogPipeline } from "./queries";
 
 export const GRAFANA_DATASOURCE_REFS = {
   logs: "grafanacloud-logs",
@@ -34,14 +33,30 @@ export interface DiagnosticsDashboardDefinition {
   readonly panels: readonly DiagnosticsPanel[];
 }
 
-const telemetryScripts = `${WORKER_SCRIPT_NAMES.ingest}|${WORKER_SCRIPT_NAMES.processor}`;
+// The production TELEMETRY_SERVICE_NAME values in wrangler.jsonc. Dashboard scope only.
+const productionServices = {
+  ingest: "prd-trustheader-ingest",
+  processor: "prd-trustheader-processor",
+};
+
+// The structured ingest.metric event has the same fields on both sides of the cutover.
+const ingestMetricServices = `${productionServices.ingest}|${WORKER_SCRIPT_NAMES.ingest}`;
+const processorMetricServices = `${productionServices.processor}|${WORKER_SCRIPT_NAMES.processor}`;
+
+function metricStream(services: string): string {
+  return `{service_name=~${JSON.stringify(services)}}`;
+}
+
+const ingestMetricFilters = { streamSelector: metricStream(ingestMetricServices) };
+const processorMetricFilters = { streamSelector: metricStream(processorMetricServices) };
 
 function pipelineMetricQuery(
   range: "$__interval" | "$__range",
   subject?: "reporter_key" | "domain_key",
 ): string {
   const groups = subject === undefined ? "metric_name" : `metric_name, ${subject}`;
-  return `sum by (${groups}) (count_over_time({service_name=~${JSON.stringify(telemetryScripts)}} | json | event=${JSON.stringify(INGEST_METRIC_EVENT)} [${range}]))`;
+  const stream = metricStream(`${ingestMetricServices}|${processorMetricServices}`);
+  return `sum by (${groups}) (count_over_time(${stream} | json | event=${JSON.stringify(INGEST_METRIC_EVENT)} [${range}]))`;
 }
 
 export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
@@ -58,7 +73,7 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: "Reports received",
       type: "stat",
       datasource: "logs",
-      query: metricCountQuery(INGEST_METRICS.received.name, "$__range"),
+      query: metricCountQuery(INGEST_METRICS.received.name, "$__range", ingestMetricFilters),
       unit: "{report}",
       description: "All reports accepted at the email receipt boundary.",
     },
@@ -67,7 +82,7 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: "Reports parsed",
       type: "stat",
       datasource: "logs",
-      query: metricCountQuery(INGEST_METRICS.parsed.name, "$__range"),
+      query: metricCountQuery(INGEST_METRICS.parsed.name, "$__range", processorMetricFilters),
       unit: "{report}",
       description: "Reports successfully parsed by the queue consumer.",
     },
@@ -76,7 +91,7 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: "Unknown format",
       type: "stat",
       datasource: "logs",
-      query: metricCountQuery(INGEST_METRICS.unknown.name, "$__range"),
+      query: metricCountQuery(INGEST_METRICS.unknown.name, "$__range", processorMetricFilters),
       unit: "{report}",
       description: "Unknown or unclassified reports; empty is healthy.",
     },
@@ -85,7 +100,7 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: "Failed reports",
       type: "stat",
       datasource: "logs",
-      query: metricCountQuery(INGEST_METRICS.failed.name, "$__range"),
+      query: metricCountQuery(INGEST_METRICS.failed.name, "$__range", processorMetricFilters),
       unit: "{report}",
       description: "Final processing failures, including dead-letter records.",
     },
@@ -94,7 +109,7 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: "Reports deduped",
       type: "stat",
       datasource: "logs",
-      query: metricCountQuery(INGEST_METRICS.deduped.name, "$__range"),
+      query: metricCountQuery(INGEST_METRICS.deduped.name, "$__range", processorMetricFilters),
       unit: "{report}",
       description: "Reports already stored and safely acknowledged as duplicates.",
     },
@@ -112,7 +127,12 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
       title: "Failures by category",
       type: "timeseries",
       datasource: "logs",
-      query: groupedMetricCountQuery(INGEST_METRICS.failed.name, "stage", "$__interval"),
+      query: groupedMetricCountQuery(
+        INGEST_METRICS.failed.name,
+        "stage",
+        "$__interval",
+        processorMetricFilters,
+      ),
       unit: "{report}",
       description: "Final failures split by the bounded processing stage.",
     },
@@ -138,22 +158,36 @@ export const INGEST_DIAGNOSTICS_DASHBOARD: DiagnosticsDashboardDefinition = {
     },
     {
       id: 10,
-      title: "Receipt-to-storage traces",
+      title: "Production ingest Worker traces",
       type: "table",
       datasource: "traces",
-      query: `{ (resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)} || resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}) && span.ingest.correlation_id != nil && (name = ${JSON.stringify(INGEST_SPANS.emailReceipt)} || name = ${JSON.stringify(INGEST_SPANS.queuePublish)} || name = ${JSON.stringify(INGEST_SPANS.queueProcess)}) }`,
+      query: `{ resource.service.name = ${JSON.stringify(productionServices.ingest)} || resource.service.name = ${JSON.stringify(productionServices.processor)} }`,
       unit: "none",
       description:
-        "TraceQL lookup for the same opaque correlation ID across email receipt, queue publish and queue-consumer spans.",
+        "Traces from the production ingest and processor Workers. This is not a receipt-to-storage trace for a single report.",
     },
     {
       id: 11,
       title: "Recent ingest events",
       type: "logs",
       datasource: "logs",
-      query: metricNamesLogPipeline([INGEST_METRICS.failed.name, INGEST_METRICS.unknown.name]),
+      query: metricNamesLogPipeline(
+        [INGEST_METRICS.failed.name, INGEST_METRICS.unknown.name],
+        "processor",
+        processorMetricFilters.streamSelector,
+      ),
       unit: "none",
       description: "Recent failed and unknown events with bounded fields only.",
+    },
+    {
+      id: 12,
+      title: "Inbound capture edge outcomes",
+      type: "logs",
+      datasource: "logs",
+      query: `{service_name=${JSON.stringify(productionServices.ingest)}} |= "inbound-capture-edge-outcome"`,
+      unit: "none",
+      description:
+        "Capture decisions for admitted, assessable inbound copies. A decision does not prove a queue write or stored capture.",
     },
   ],
 };

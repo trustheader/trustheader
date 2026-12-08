@@ -7,7 +7,7 @@ import {
   type IngestStage,
 } from "./telemetry";
 
-/** Exact deployed script names; a project-wide selector is not a valid query. */
+/** Fallback script selectors for callers that do not supply a deployment scope. */
 export const LOKI_STREAM_SELECTORS = Object.freeze({
   ingest: `{service_name=${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)}}`,
   processor: `{service_name=${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}}`,
@@ -37,6 +37,7 @@ export interface MetricQueryFilters {
   readonly domainKey?: string;
   readonly reporterKey?: string;
   readonly worker?: "ingest" | "processor";
+  readonly streamSelector?: string;
 }
 
 function quoted(value: string): string {
@@ -61,19 +62,21 @@ export function metricLogPipeline(
   const filtersText = filterParts(filters)
     .map((filter) => ` | ${filter}`)
     .join("");
-  return `${LOKI_STREAM_SELECTORS[worker]} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=${quoted(metricName)}${filtersText}`;
+  const stream = filters.streamSelector ?? LOKI_STREAM_SELECTORS[worker];
+  return `${stream} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=${quoted(metricName)}${filtersText}`;
 }
 
 export function metricNamesLogPipeline(
   metricNames: readonly IngestMetricName[],
   worker: "ingest" | "processor" = "processor",
+  streamSelector: string = LOKI_STREAM_SELECTORS[worker],
 ): string {
   if (metricNames.length === 0) {
     throw new Error("metric log pipeline requires at least one metric name");
   }
   const names = [...new Set(metricNames)];
   const pattern = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|");
-  return `${LOKI_STREAM_SELECTORS[worker]} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=~${quoted(`^(?:${pattern})$`)}`;
+  return `${streamSelector} | json | event=${quoted(INGEST_METRIC_EVENT)} | metric_name=~${quoted(`^(?:${pattern})$`)}`;
 }
 
 export function metricCountQuery(

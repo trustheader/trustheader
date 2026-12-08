@@ -129,7 +129,7 @@ describe("TrustHeader Grafana provisioning", () => {
       dashboard: { uid: DASHBOARD_UID },
     });
     const panels = dashboard.dashboard.panels;
-    expect(panels).toHaveLength(11);
+    expect(panels).toHaveLength(12);
     for (const panel of panels) {
       const trace = panel.id === 10;
       const datasource = trace
@@ -140,7 +140,7 @@ describe("TrustHeader Grafana provisioning", () => {
         expect.objectContaining({
           datasource,
           ...(trace
-            ? { queryType: "traceql", query: expect.stringContaining("ingest.correlation_id") }
+            ? { queryType: "traceql", query: expect.any(String) }
             : { expr: expect.any(String) }),
         }),
       ]);
@@ -169,6 +169,60 @@ describe("TrustHeader Grafana provisioning", () => {
       "$numerator / ($received + ($received == 0))",
     );
     expect(alerts[0].data[0].model.expr).toContain("or vector(0)");
+  });
+
+  it("queries both production and historical streams for the same ingest counters", async () => {
+    const server = fakeGrafana();
+    await provisionGrafana(env, server.fetcher);
+    const { dashboard } = server.resources.get(`/api/dashboards/uid/${DASHBOARD_UID}`);
+    const ingest = "prd-trustheader-ingest|dmarc-reporties-ingest";
+    const processor = "prd-trustheader-processor|dmarc-reporties-processor";
+    for (const [id, services] of [
+      [1, ingest],
+      [2, processor],
+      [3, processor],
+      [4, processor],
+      [5, processor],
+      [6, `${ingest}|${processor}`],
+      [7, processor],
+      [8, `${ingest}|${processor}`],
+      [9, `${ingest}|${processor}`],
+      [11, processor],
+    ]) {
+      const panel = dashboard.panels.find((candidate) => candidate.id === id);
+      expect(panel?.targets[0]?.expr, `panel ${id}`).toContain(
+        `{service_name=~"${services}"} | json | event="ingest.metric"`,
+      );
+    }
+  });
+
+  it("searches for production Worker traces without requiring the legacy correlation span schema", async () => {
+    const server = fakeGrafana();
+    await provisionGrafana(env, server.fetcher);
+    const { dashboard } = server.resources.get(`/api/dashboards/uid/${DASHBOARD_UID}`);
+    expect(dashboard.panels.find(({ id }) => id === 10)?.targets).toEqual([
+      expect.objectContaining({
+        queryType: "traceql",
+        query:
+          '{ resource.service.name = "prd-trustheader-ingest" || resource.service.name = "prd-trustheader-processor" }',
+      }),
+    ]);
+  });
+
+  it("shows capture edge outcomes from the production ingest stream only", async () => {
+    const server = fakeGrafana();
+    await provisionGrafana(env, server.fetcher);
+    const { dashboard } = server.resources.get(`/api/dashboards/uid/${DASHBOARD_UID}`);
+    expect(dashboard.panels.find(({ id }) => id === 12)).toMatchObject({
+      type: "logs",
+      datasource: { type: "loki", uid: "grafanacloud-logs" },
+      targets: [
+        {
+          queryType: "range",
+          expr: '{service_name="prd-trustheader-ingest"} |= "inbound-capture-edge-outcome"',
+        },
+      ],
+    });
   });
 
   it("does not rewrite matching objects and repairs drift by UID without replacing the rule group", async () => {

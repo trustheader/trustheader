@@ -20,7 +20,6 @@ import {
   TEMPO_WORKER_QUERIES,
   TERMINAL_DLQ_FAILURE_ALERT,
   UNKNOWN_SPIKE_ALERT,
-  WORKER_SCRIPT_NAMES,
 } from "../../src/observability";
 
 const TEST_SUBJECT_KEY_SECRET = "fictional-test-only-subject-key-secret";
@@ -52,19 +51,11 @@ describe("m7kni diagnostics dashboard source", () => {
     for (const definition of Object.values(INGEST_METRICS)) {
       expect(dashboardText).toContain(definition.name);
     }
-    expect(dashboardText).toContain("ingest.correlation_id");
     const tracePanel = INGEST_DIAGNOSTICS_DASHBOARD.panels.find(
       (panel) => panel.datasource === "traces",
     );
-    expect(tracePanel?.query).toContain(
-      `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.ingest)}`,
-    );
-    expect(tracePanel?.query).toContain(
-      `resource.service.name = ${JSON.stringify(WORKER_SCRIPT_NAMES.processor)}`,
-    );
-    expect(tracePanel?.description).toBe(
-      "TraceQL lookup for the same opaque correlation ID across email receipt, queue publish and queue-consumer spans.",
-    );
+    expect(tracePanel?.query).not.toContain("ingest.correlation_id");
+    expect(tracePanel?.description).toContain("not a receipt-to-storage trace");
     expect(dashboardText).toContain("reporter_key");
     expect(dashboardText).toContain("domain_key");
   });

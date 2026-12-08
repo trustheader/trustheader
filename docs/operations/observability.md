@@ -155,9 +155,10 @@ A caller cannot introduce a new label value outside these sets — every emissio
 | `store report`           | Storage write             |
 | `record dead letter`     | Dead-letter recording     |
 
-Every span and metric carries an `ingest.correlation_id` (validated as a ULID or UUID, or replaced
-with a fresh one), so a single report's path from receipt through storage can be traced across the
-`ingest` and `processor` Workers by that one opaque ID.
+When the native tracing provider is supplied, these named spans carry `ingest.correlation_id`,
+an opaque key that can link matching spans for the same report. The direct exporter emits different
+operation and client spans. Its operation correlation ID is not the named-span schema and does not
+establish a receipt-to-storage trace.
 
 ### Reporter and domain pseudonymisation
 
@@ -227,10 +228,21 @@ per-domain Grafana no-report template is retired and is not applied.
 
 ## Where to look first when ingest looks wrong
 
-Start with the ingest-diagnostics dashboard's five stat panels to see which stage is absorbing
-reports, then the pipeline-throughput and failures-by-category timeseries to see when it started. The
-correlation-ID trace table lets you follow one specific report from `receive email` through
-`process ingest message`. For the step-by-step triage procedure, see
+In **Ingest diagnostics**, start with the report stats, then use the throughput and failure panels
+to see when a change began. The Loki panels select the production ingest and processor services
+for `ingest.metric`. They also include the fallback names for this same event schema so that a lookback
+across the cutover retains those counts. Do not treat historic matches as proof of current traffic.
+
+**Production ingest Worker traces** searches Tempo by the production `resource.service.name`
+values. Use it to inspect spans from either Worker, not to follow a report from receipt to storage.
+Do not add the legacy service names as a fallback for this view or use the old named-span filters
+for direct OTLP operation spans.
+
+For an inbound copy, use **Inbound capture edge outcomes** and the
+[inbound capture runbook](../runbooks/inbound-structure-capture.md#check-whether-a-qualifying-copy-reached-the-edge).
+For operation-counter arrival use the [Mimir query above](#verify-arrival) in the configured metrics
+data source. The dashboard's report counts are from Loki and do not substitute for that check.
+For report triage in the application, see
 [ingest-not-producing-reports](../runbooks/ingest-not-producing-reports.md).
 
 ## Cross-references

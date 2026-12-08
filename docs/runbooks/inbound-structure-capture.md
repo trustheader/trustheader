@@ -36,8 +36,9 @@ route. Leave `INBOUND_ANALYSIS_ENABLED=true`; do not issue, revoke, or reconfigu
 
 ## Check whether a qualifying copy reached the edge
 
-In Loki, count the edge marker under the production ingest service. Replace `1h` with the interval
-in which the copy was expected:
+Open **Ingest diagnostics > Inbound capture edge outcomes** and set the time range to when the
+copy was expected. To verify arrival by count without reading log lines, query Loki under the
+production ingest service and replace `1h` with that interval:
 
 ```logql
 sum(count_over_time({service_name="prd-trustheader-ingest"} |= "inbound-capture-edge-outcome" [1h]))
