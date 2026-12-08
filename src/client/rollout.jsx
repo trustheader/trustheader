@@ -2,6 +2,7 @@ import { StatusWord, Button as UiButton } from "@m7kni/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { rolloutRecordCopy } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -648,6 +649,15 @@ function BlockerReviews({ assessment, groups }) {
             : "Sender decisions"}
         </h3>
       )}
+      {assessment.senderRemediations.some(needsSenderRecord) ? (
+        <section
+          aria-label={rolloutRecordCopy.heading}
+          className={calloutClass({ density: "compact", className: "text-sm text-ink-soft" })}
+        >
+          <h3 className="font-semibold text-ink">{rolloutRecordCopy.heading}</h3>
+          <p>{rolloutRecordCopy.explanation}</p>
+        </section>
+      ) : null}
       {[...sources].map(([key, source], index) => (
         <SourceReview key={key} source={source} headingId={`rollout-source-${String(index)}`} />
       ))}
@@ -734,6 +744,10 @@ export function sourceRemediationHref(sourceIp) {
   return `/sources/${encodeURIComponent(sourceIp)}#platform-remediation`;
 }
 
+function needsSenderRecord({ blocking, progress, exactRecords }) {
+  return blocking && progress !== "dismissed-illegitimate" && exactRecords.length === 0;
+}
+
 function SenderRemediation({ remediation }) {
   const progress = progressPresentation(remediation.progress);
   const sourceHref = sourceRemediationHref(remediation.sourceIp);
@@ -755,7 +769,9 @@ function SenderRemediation({ remediation }) {
               .map((kind) => kind.replaceAll("-", " "))
               .join(", ")}.`}
       </p>
-      <p>{remediation.detail}</p>
+      {rolloutRecordCopy.repeatedDetails.includes(remediation.detail) ? null : (
+        <p>{remediation.detail}</p>
+      )}
 
       {remediation.progress === "dismissed-illegitimate" ? (
         <p
@@ -771,7 +787,9 @@ function SenderRemediation({ remediation }) {
         </p>
       ) : !remediation.blocking ? (
         <p>No authentication remediation is currently blocking rollout for this address.</p>
-      ) : remediation.exactRecords.length > 0 ? (
+      ) : needsSenderRecord(remediation) ? (
+        <p className="text-sm font-medium text-ink-soft">{rolloutRecordCopy.status}</p>
+      ) : (
         <div className="grid min-w-0 gap-3">
           {remediation.exactRecords.map((record) => (
             <div
@@ -792,18 +810,6 @@ function SenderRemediation({ remediation }) {
             </div>
           ))}
         </div>
-      ) : (
-        <p
-          className={calloutClass({
-            surface: "canvas",
-            density: "compact",
-            className: "text-sm text-ink-soft",
-          })}
-          role="note"
-        >
-          Exact SPF or DKIM record unavailable. Obtain the value from the sender owner; TrustHeader
-          will not infer one from a platform label.
-        </p>
       )}
 
       <div className="flex flex-wrap items-start justify-between gap-3">

@@ -199,6 +199,16 @@ it("puts a named source's evidence and one Decision control in the same 390px ca
     await page.keyboard.press("Tab");
     await browserExpect(decision).toBeFocused();
     await expectCard(page, row, 1, "Named source card with expanded evidence");
+    await browserExpect(inventory.locator("tbody tr")).toHaveCount(2);
+    await browserExpect(row.getByText("Unassessed:", { exact: true })).toHaveCount(2);
+    const legend = page.getByRole("region", { name: "How reports were included", exact: true });
+    await browserExpect(legend).toBeVisible();
+    await browserExpect(legend).toHaveCount(1);
+    await browserExpect(legend).toContainText("this does not verify the receipt");
+    await browserExpect(inventory).not.toContainText("does not make their receipt authentic");
+    await browserExpect(inventory).not.toContainText("report inclusion origin", {
+      ignoreCase: true,
+    });
   });
 }, 30_000);
 

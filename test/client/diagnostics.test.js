@@ -73,7 +73,11 @@ const reviewCategories = [
     "standards-shaped-parser-routing-gap",
   ],
   ["Unavailable", "activeUnresolvedByProvenance", "unavailable"],
-  ["Standards-shaped, no stored child", "retainedPayloadClasses", "standardsShapedNoStoredChild"],
+  [
+    "Looked like a report, but none was stored",
+    "retainedPayloadClasses",
+    "standardsShapedNoStoredChild",
+  ],
   ["Explicit hardening rejection", "retainedPayloadClasses", "explicitHardeningRejections"],
   ["Opaque retry or unavailable", "retainedPayloadClasses", "opaqueRetryOrUnavailable"],
   ["Dead-lettered payloads", "lifecycleAnnotations", "deadLetteredPayloads"],
@@ -85,6 +89,14 @@ const reviewCategories = [
 ];
 
 describe("diagnostics client surface", () => {
+  it("distinguishes received items, individual reports and items that only looked like reports", () => {
+    const markup = renderToStaticMarkup(createElement(DiagnosticsView, { diagnostics }));
+    expect(markup).not.toMatch(/accepted report children|standards-shaped, no stored child/iu);
+    expect(markup).toMatch(/Received items with at least one stored report[\s\S]{0,200}?>5</u);
+    expect(markup).toMatch(/Individual reports stored[\s\S]{0,200}?>7</u);
+    expect(markup).toMatch(/Looked like a report, but none was stored[\s\S]{0,200}?>44</u);
+  });
+
   it.each(reviewCategories)(
     "renders %s with zero neutral, positive review and unknown distinct",
     (title, group, key) => {
@@ -140,7 +152,7 @@ describe("diagnostics client surface", () => {
 
     expect(markup).toContain("Received items matched to monitored domains (30d)");
     expect(markup).toContain("Authorization bootstrap warning");
-    expect(markup).toContain("Payloads with accepted report children");
+    expect(markup).toContain("Received items with at least one stored report");
     expect(markup).toContain(">0<");
     expect(markup).toContain("Unavailable");
     expect(markup).toContain("Recent pipeline alert deliveries");
@@ -152,12 +164,12 @@ describe("diagnostics client surface", () => {
     expect(markup).toContain("Expected absence");
     expect(markup).toContain("no reports are expected yet");
     expect(markup).toContain("What the pipeline totals mean");
-    expect(markup).toContain("counted once even when several lifecycle rows exist");
+    expect(markup).toContain("counted once, even if it has several records");
     expect(markup).toContain("Campaign or operator");
     expect(markup).toContain("Structurally invalid or non-report");
     expect(markup).toContain("Standards-shaped parser or routing gap");
-    expect(markup).toContain("Standards-shaped, no stored child");
-    expect(markup).toContain("Accepted-child lifecycle history");
+    expect(markup).toContain("Looked like a report, but none was stored");
+    expect(markup).toContain("Past processing records for stored reports");
     expect(markup).toContain("Explicit hardening rejection");
     expect(markup).toContain("Attachment-free or non-report");
     expect(markup).toContain("Opaque retry or unavailable");

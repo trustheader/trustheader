@@ -290,16 +290,21 @@ function alertRuleTitle(ruleType) {
   const titles = {
     "new-sender": "New sender detected",
     "compliance-posture-regression": "Compliance regression",
-    "dns-drift-policy-downgrade": "DNS drift & policy downgrade",
-    "failure-spike-delivery-health": "Failure spike & TLS delivery",
-    "ingest-pipeline-health": "Ingest pipeline health",
-    "ingest-pipeline-quiet": "Ingest pipeline quiet",
+    "assessment-regression": "Assessment score dropped",
+    "dns-drift-policy-downgrade": "DNS records changed or policy weakened",
+    "failure-spike-delivery-health": "Authentication failures or TLS delivery problems",
+    "ingest-pipeline-health": "Unexpected report formats or errors",
+    "ingest-pipeline-quiet": "Incoming reports stopped",
     "no-report": "No DMARC aggregate report",
     "registration-change": "Registration change",
     "dependency-failure": "Dependency failure",
-    "lockdown-drift": "Non-sending lockdown drift",
+    "lockdown-drift": "Non-sending DNS protection changed",
+    "inbound-spoof-observed": "Possible impersonation of your domain",
+    "correspondent-posture-regression": "Sender’s email security weakened",
+    "lookalike-correspondent-observed": "Lookalike sender domain detected",
+    "first-contact-surge": "Spike in mail from new senders",
   };
-  return titles[ruleType] ?? ruleType;
+  return titles[ruleType] ?? "Unrecognised alert rule";
 }
 
 function readV2Expectation() {

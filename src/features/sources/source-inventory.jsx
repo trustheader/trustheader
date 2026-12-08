@@ -2,6 +2,8 @@ import { Button, Checkbox, Meter, StatusWord } from "@m7kni/ui";
 
 import * as PhoneTable from "../../client/phone-table.jsx";
 import { formatOperatorTimestamp } from "../../client/presentation.jsx";
+import { sourceInclusionCopy } from "../../shared/operator-copy.ts";
+import { SourceInclusionLegend } from "./source-inclusion-legend.jsx";
 import { availableAsnFilters, groupSourcesByAsn } from "./model";
 
 const controlClass =
@@ -38,6 +40,7 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
         </p>
       </header>
 
+      <SourceInclusionLegend />
       <div
         aria-label="Scrollable sending sources"
         className="phone-list relative w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
@@ -53,7 +56,7 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                 "Addresses",
                 "Compliance",
                 "Volume",
-                "Report inclusion origin",
+                sourceInclusionCopy.label,
                 "Status",
                 "Decision",
               ].map((label) => (
@@ -263,6 +266,7 @@ export default function SourceInventory({
         </section>
       ) : (
         <>
+          <SourceInclusionLegend />
           {onBulkDecision === undefined ? null : (
             <div
               aria-label="Bulk source actions"
@@ -331,7 +335,7 @@ function NetworkGroup({ group, busy, selectedSourceIps, onSelectionChange }) {
                   Select
                 </th>
               )}
-              {["Source", "PTR", "Observed", "Volume", "Report inclusion origin", "Status"].map(
+              {["Source", "PTR", "Observed", "Volume", sourceInclusionCopy.label, "Status"].map(
                 (heading) => (
                   <th className={tableHeadClass} key={heading} scope="col">
                     {heading}
@@ -462,19 +466,19 @@ function InclusionOriginSummary({ origins, subject, compact = false }) {
   if (!isInclusionOriginCounts(origins)) {
     return (
       <>
-        {compact ? null : <PhoneTable.Label>Report inclusion origin</PhoneTable.Label>}
+        {compact ? null : <PhoneTable.Label>{sourceInclusionCopy.label}</PhoneTable.Label>}
         <span className="text-xs text-ink-muted">Unavailable</span>
       </>
     );
   }
   return (
     <div
-      aria-label={`${subject} report inclusion origin`}
+      aria-label={`${subject} ${sourceInclusionCopy.label.toLowerCase()}`}
       className="grid gap-1 text-xs text-ink-muted"
       data-report-inclusion-origins=""
     >
       {compact ? null : (
-        <strong className="font-medium text-ink-soft">Report inclusion origin</strong>
+        <strong className="font-medium text-ink-soft">{sourceInclusionCopy.label}</strong>
       )}
       <dl className="grid gap-1">
         <div>
@@ -494,10 +498,6 @@ function InclusionOriginSummary({ origins, subject, compact = false }) {
           <dd className="inline font-mono tabular-nums">{messageLabel(origins.unassessed)}</dd>
         </div>
       </dl>
-      <p>
-        Operator-included reports were admitted after review; this does not make their receipt
-        authentic. Unassessed reports have no recorded receipt disposition.
-      </p>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { Button, Skeleton, StatusWord } from "@m7kni/ui";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { alertRuleDisplayName } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
 import { SurfaceError } from "./surface-shared.jsx";
@@ -202,7 +203,7 @@ export function LockdownGuide({ guide, busy, onVerify }) {
             className="font-medium text-ink underline decoration-border hover:decoration-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             href="/alerts"
           >
-            non-sending lockdown drift rule
+            {alertRuleDisplayName("lockdown-drift")}
           </a>{" "}
           is created disabled by default. Enable it after the first successful verification to
           receive continuous drift alerts.

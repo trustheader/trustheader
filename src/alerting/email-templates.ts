@@ -1,3 +1,4 @@
+import { channelTestCopy } from "../shared/operator-copy";
 import type { AlertDispatchRequest } from "./engine";
 import type { FrozenAlertDigest } from "./maintenance";
 
@@ -347,6 +348,23 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
 }
 
 function genericAlertBody(input: GenericAlertEmail): EmailBody {
+  if (input.eventType === "channel-test") {
+    return {
+      subject: channelTestCopy.subject,
+      preheader: channelTestCopy.message,
+      category: "Test message",
+      tone: "info",
+      heading: channelTestCopy.heading,
+      introduction: channelTestCopy.message,
+      evidenceHtml: "",
+      evidenceText: [],
+      reassurance: "This message contains no report evidence.",
+      actionLabel: "View alert settings",
+      actionHref: input.surfaceHref,
+      subscriptionReason: "You received this message because an operator requested a channel test.",
+      settingsHref: input.settingsHref,
+    };
+  }
   const scope = input.policyDomain ?? "All monitored domains";
   const finding = humanEventType(input.eventType);
   return {

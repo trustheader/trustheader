@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { diagnosticsCopy } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -131,9 +132,9 @@ export function DiagnosticsView({ diagnostics }) {
             value={displayCount(diagnostics.totals.tenantAttributedReceivedPayloads)}
           />
           <StatCard
-            label="Payloads with accepted report children"
+            label={diagnosticsCopy.itemsWithStoredReports}
             value={displayCount(diagnostics.totals.payloadsWithAcceptedReportChildren)}
-            trend={`${diagnostics.totals.payloadAcceptanceRate.toFixed(1)}% of tenant-attributed payloads`}
+            trend={`${diagnostics.totals.payloadAcceptanceRate.toFixed(1)}% of received items matched to monitored domains`}
           />
           <StatCard
             label="Active unresolved payloads"
@@ -144,7 +145,7 @@ export function DiagnosticsView({ diagnostics }) {
             }
           />
           <StatCard
-            label="Accepted report children"
+            label={diagnosticsCopy.reportsStored}
             value={displayCount(diagnostics.totals.acceptedReportChildren)}
           />
           <StatCard
@@ -154,12 +155,10 @@ export function DiagnosticsView({ diagnostics }) {
         </div>
         <Explanation id="pipeline-totals-explanation" summary="What the pipeline totals mean">
           <p>
-            A tenant-attributed received payload is one distinct retained receipt identity. A
-            payload with accepted report children produced at least one stored report child;
-            accepted report children counts those children separately. Active unresolved payloads
-            have at least one unresolved classification and are counted once even when several
-            lifecycle rows exist. Resolved classification records are retained history and never
-            inflate the active total.
+            Each received item is counted once. One item can contain several reports, so the number
+            of individual reports stored can exceed the number of items that produced them. An item
+            with an open issue is counted once, even if it has several records. Past resolutions are
+            kept for reference and do not count as open issues.
           </p>
           <p>Receipt-boundary events are retained for 90 days.</p>
         </Explanation>
@@ -250,12 +249,12 @@ export function DiagnosticsView({ diagnostics }) {
         </div>
         <div className="grid min-w-0 grid-cols-1 border-b border-border sm:grid-cols-2 xl:grid-cols-5">
           <CountCategory
-            title="Standards-shaped, no stored child"
+            title={diagnosticsCopy.noStoredReport}
             value={diagnostics.retainedPayloadClasses.standardsShapedNoStoredChild}
             tone="warn"
           />
           <CountCategory
-            title="Accepted-child lifecycle history"
+            title="Past processing records for stored reports"
             value={diagnostics.retainedPayloadClasses.acceptedChildLifecycleHistory}
           />
           <CountCategory

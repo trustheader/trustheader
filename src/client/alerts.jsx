@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { alertRuleDisplayName } from "../shared/operator-copy.ts";
 import { Timestamp } from "./presentation.jsx";
 import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -584,7 +585,7 @@ export function AlertsDashboard({
                           {severityLabel(event.severity)}
                         </StatusLabel>
                       </td>
-                      <td className="px-5 py-3.5">{ruleTitle(event.ruleType)}</td>
+                      <td className="px-5 py-3.5">{alertRuleDisplayName(event.ruleType)}</td>
                       <td className="px-5 py-3.5">
                         {event.policyDomain ?? "All monitored domains"}
                       </td>
@@ -906,7 +907,7 @@ function RuleGroups({ rules, onEdit }) {
           open={index === 0 || group.length === 1}
         >
           <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-ink">
-            <span className="ms-1 wrap-anywhere">{ruleTitle(type)}</span>{" "}
+            <span className="ms-1 wrap-anywhere">{alertRuleDisplayName(type)}</span>{" "}
             <span className="text-xs font-normal text-ink-muted">
               {group.filter((rule) => rule.enabled).length} of {group.length} enabled
             </span>
@@ -935,7 +936,7 @@ function RuleGroups({ rules, onEdit }) {
                   )}
                 </div>
                 <Button
-                  aria-label={`Edit ${ruleTitle(type)} for ${scopeLabel(displayScope(rule))}`}
+                  aria-label={`Edit ${alertRuleDisplayName(type)} for ${scopeLabel(displayScope(rule))}`}
                   className="w-fit"
                   intent="outline"
                   onClick={() => onEdit(rule.ruleId)}
@@ -1043,7 +1044,7 @@ function closeAlertDialog(event, onClose) {
 function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose, onSave }) {
   const presentation = rulePresentation[rule.ruleType] ?? {
     Icon: PulseIcon,
-    description: "Uses the stored rule configuration and its tenant-scoped evidence.",
+    description: "Choose the alert severity and where to send notifications.",
   };
   const RuleIcon = presentation.Icon;
   const tenantWide = ruleScopeKinds[rule.ruleType] === "tenant";
@@ -1162,7 +1163,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
           <div className="flex items-center gap-2">
             <RuleIcon aria-hidden="true" size={18} />
             <h2 className="m-0 wrap-anywhere" id="alert-rule-editor-heading">
-              Edit {ruleTitle(rule.ruleType)}
+              Edit {alertRuleDisplayName(rule.ruleType)}
             </h2>
           </div>
           <p className="m-0 text-sm text-ink-soft" id="alert-rule-editor-description">
@@ -1652,22 +1653,6 @@ function attemptTone(outcome) {
   if (outcome === "delivered") return "success";
   if (outcome === "retryable-failure") return "warn";
   return "ember";
-}
-
-function ruleTitle(ruleType) {
-  const titles = {
-    "new-sender": "New sender detected",
-    "compliance-posture-regression": "Compliance regression",
-    "dns-drift-policy-downgrade": "DNS drift & policy downgrade",
-    "failure-spike-delivery-health": "Failure spike & TLS delivery",
-    "ingest-pipeline-health": "Ingest pipeline health",
-    "ingest-pipeline-quiet": "Ingest pipeline quiet",
-    "no-report": "No DMARC aggregate report",
-    "registration-change": "Registration change",
-    "dependency-failure": "Dependency failure",
-    "lockdown-drift": "Non-sending lockdown drift",
-  };
-  return titles[ruleType] ?? ruleType;
 }
 
 function AttemptList({ attempts }) {

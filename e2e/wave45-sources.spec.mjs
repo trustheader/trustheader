@@ -45,6 +45,9 @@ for (const [theme, viewportName, viewport] of appearances) {
       ? await assertV2Inventory(v2List, candidate, sourceHref)
       : await assertLegacyInventory(screen, v2List, candidate, sourceHref);
     await assertOriginSummary(row, candidate.entity.name, candidate.origins);
+    const legend = page.getByRole("region", { name: "How reports were included", exact: true });
+    await expect(legend).toHaveCount(1);
+    await expect(legend).toContainText("this does not verify the receipt");
 
     const decisionControl = row.getByRole("combobox", { name: "Decision", exact: true });
     await expect(decisionControl).toBeVisible();
@@ -249,7 +252,7 @@ async function assertV2Inventory(v2List, candidate, sourceHref) {
 async function assertOriginSummary(row, subject, origins) {
   // An unresolved entity can have the same name as its address; inspect the entity summary.
   const summary = row
-    .getByLabel(`${subject} report inclusion origin`, { exact: true })
+    .getByLabel(`${subject} report inclusion`, { exact: true })
     .and(
       row.locator("[data-report-inclusion-origins]:not(details [data-report-inclusion-origins])"),
     );
@@ -264,7 +267,7 @@ async function assertOriginSummary(row, subject, origins) {
     await expect(summary).toContainText(label);
     await expect(summary).toContainText(messageLabel(count));
   }
-  await expect(summary).toContainText("does not make their receipt authentic");
+  await expect(summary).not.toContainText("this does not verify the receipt");
 }
 
 /**

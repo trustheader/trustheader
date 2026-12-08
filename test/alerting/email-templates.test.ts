@@ -72,7 +72,7 @@ const inputs: readonly AlertEmailInput[] = [
     kind: "generic-alert",
     severity: "info",
     policyDomain: null,
-    eventType: "channel-test",
+    eventType: "synthetic-event",
     ...links,
   },
   {
@@ -133,12 +133,39 @@ const parityFacts: Readonly<Record<AlertEmailTemplateKind, readonly string[]>> =
   "failure-spike": ["SPF", "3.4×", "11.2%"],
   "tls-delivery": ["certificate-expired", "mx1.example.com", "17"],
   "no-report": ["Quiet since", "2026-08-18T10:00:00.000Z"],
-  "generic-alert": ["channel-test", "All monitored domains"],
+  "generic-alert": ["synthetic-event", "All monitored domains"],
   "scheduled-export": ["summary.html", "2026-08-18T00:00:00.000Z"],
   "daily-digest": ["New sender needs review", "2026-08-18T00:00:00.000Z"],
 };
 
 describe("TrustHeader email templates", () => {
+  it("renders the synthetic channel test as a test in the subject, preview and both bodies", () => {
+    const rendered = renderAlertDispatchEmail(
+      {
+        tenantId: "synthetic",
+        ruleId: 1,
+        ruleType: "channel-test",
+        eventKey: null,
+        policyDomain: null,
+        eventType: "channel-test",
+        severity: "info",
+        detail: "Synthetic TrustHeader channel test.",
+        delivery: "immediate",
+        channelIds: ["synthetic-email"],
+        dedupeWindowSeconds: 0,
+      },
+      links,
+    );
+    expect(rendered.subject).toBe("TrustHeader email channel test");
+    expect(rendered.html.match(/This is a test of your email delivery channel/gu)).toHaveLength(2);
+    for (const body of [rendered.html, rendered.text]) {
+      expect(body).toContain("It is not an alert and no action is needed.");
+      expect(body).not.toContain("Channel test requires review");
+      expect(body).toContain(links.settingsHref);
+      expect(body).toContain(links.surfaceHref);
+    }
+  });
+
   it("enumerates every existing alert, digest, and scheduled-export renderer", () => {
     expect(new Set(inputs.map((input) => input.kind))).toEqual(new Set(expectedTemplateKinds));
   });

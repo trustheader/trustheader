@@ -340,6 +340,30 @@ describe("rollout client surface", () => {
     expect(markup).toContain('href="/sources/192.0.2.11#platform-remediation"');
   });
 
+  it("explains missing sender DNS once while marking each affected address", () => {
+    const missing = {
+      ...assessment.senderRemediations[0],
+      availability: "unavailable",
+      exactRecords: [],
+      detail:
+        "The exact record is unavailable from stored evidence; obtain it from the sender owner rather than guessing.",
+    };
+    const markup = renderDetail({
+      ...assessment,
+      senderRemediations: [
+        missing,
+        { ...missing, sourceIp: "192.0.2.12" },
+        { ...assessment.senderRemediations[0], sourceIp: "192.0.2.13" },
+      ],
+    });
+    expect(markup).toContain("include:_spf.example.invalid");
+    expect(markup).not.toContain("Exact SPF or DKIM record unavailable");
+    expect(markup).not.toContain("obtain it from the sender owner rather than guessing");
+    expect(markup.match(/aria-label="When a DNS value is not available"/gu)).toHaveLength(1);
+    expect(markup.match(/Ask whoever manages the sender/gu)).toHaveLength(1);
+    expect(markup.match(/>DNS value not available</gu)).toHaveLength(2);
+  });
+
   it("keeps seeded blocking-sender links and unavailable remediation explicit", () => {
     const seededBlockingSender = {
       ...assessment.senderRemediations[0],
@@ -374,7 +398,7 @@ describe("rollout client surface", () => {
     expect(markup).toContain('href="/sources/192.0.2.54#platform-remediation"');
     expect(markup).toContain("include:_spf.example.invalid");
     expect(markup).toContain('href="/sources/192.0.2.56#platform-remediation"');
-    expect(markup).toContain("Exact SPF or DKIM record unavailable");
+    expect(markup).toContain("DNS value not available");
     expect(markup).not.toContain("Authenticate Microsoft 365");
   });
 
@@ -414,7 +438,7 @@ describe("rollout client surface", () => {
     };
     const markup = renderDetail({ ...assessment, senderRemediations: [unavailable, dismissed] });
 
-    expect(markup).toContain("Exact SPF or DKIM record unavailable");
+    expect(markup.match(/>DNS value not available</gu)).toHaveLength(1);
     expect(markup).toContain("Dismissed as illegitimate");
     expect(markup).toContain("dismissed from remediation, not counted as fixed");
     expect(markup).toContain('href="/sources/192.0.2.12#platform-remediation"');

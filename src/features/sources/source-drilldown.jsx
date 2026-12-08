@@ -11,6 +11,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
+import { sourceInclusionCopy } from "../../shared/operator-copy.ts";
+import { SourceInclusionLegend } from "./source-inclusion-legend.jsx";
 
 export default function SourceDrilldown({
   data,
@@ -316,11 +318,7 @@ function AuthenticationHistory({
       <h2 className={sectionHeadingClass} id="history-heading">
         Authentication history
       </h2>
-      <p className="text-sm text-ink-soft" role="note">
-        Inclusion origin records how each report row entered analytics: authentic receipt admission,
-        operator review, or an unassessed receipt. Operator-included rows are not authentic receipt
-        proof.
-      </p>
+      <SourceInclusionLegend />
       {data.detailTruncated ? (
         <p className={noteClass} role="note">
           This view shows the newest 100 retained detail rows. Use the filtered export path for a
@@ -341,7 +339,7 @@ function AuthenticationHistory({
                 "Period",
                 "Domain",
                 "Messages",
-                "Report inclusion origin",
+                sourceInclusionCopy.label,
                 "Aligned DKIM",
                 "Aligned SPF",
                 "Raw authentication",

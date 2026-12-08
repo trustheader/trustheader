@@ -1421,9 +1421,9 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
   // page the stub produced.
   const metrics = [
     "Received items matched to monitored domains (30d)",
-    "Payloads with accepted report children",
+    "Received items with at least one stored report",
     "Active unresolved payloads",
-    "Accepted report children",
+    "Individual reports stored",
     "Resolved classification records",
   ];
 
@@ -1471,8 +1471,8 @@ test("diagnostics separates payload totals, provenance and lifecycle annotations
     ),
   ).toBeVisible();
   for (const category of [
-    "Standards-shaped, no stored child",
-    "Accepted-child lifecycle history",
+    "Looked like a report, but none was stored",
+    "Past processing records for stored reports",
     "Explicit hardening rejection",
     "Attachment-free or non-report",
     "Opaque retry or unavailable",

@@ -2,6 +2,7 @@ import { ArrowsClockwiseIcon, CopyIcon, TrashIcon } from "@phosphor-icons/react"
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { recommendationDisplayText, recordsCopy } from "../../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "../presentation.jsx";
 import { Button } from "../shell-primitives.jsx";
 import {
@@ -462,10 +463,7 @@ export function MtastsInitialPreparation({
         <h3 id="mtasts-initial-heading" className="font-medium">
           Stored MTA-STS policy
         </h3>
-        <p className="text-ink-muted">
-          This is the stored policy returned by the preparation service. Its body may already be
-          publicly available wherever the existing MTA-STS hostname is routed.
-        </p>
+        <p className="text-ink-muted">{recordsCopy.storedMtasts}</p>
       </div>
       <p data-v2-status-word="mtasts-discovery">
         {initial.discovery === "pending"
@@ -745,11 +743,15 @@ export function DomainRecommendation({ recommendation, intentionallyNonSending }
   const sendingGuidance = intentionallyNonSending === false && !recommendation.complete;
   const seen = new Set();
   const unique = (value) => {
-    const text = typeof value === "string" ? value.replace(/\s+/gu, " ").trim() : "";
+    const text =
+      typeof value === "string"
+        ? recommendationDisplayText(value.replace(/\s+/gu, " ").trim())
+        : "";
     if (!text || seen.has(text)) return null;
     seen.add(text);
     return text;
   };
+  const groupReason = sendingGuidance ? null : unique(recommendation.group.reason);
   const evidence =
     recommendation.evidenceAvailability === "retention-expired"
       ? "Retention expired for this window"
@@ -781,7 +783,7 @@ export function DomainRecommendation({ recommendation, intentionallyNonSending }
       ) : (
         <>
           <h4>{recommendation.group.title}</h4>
-          {unique(recommendation.group.reason) && <p>{recommendation.group.reason}</p>}
+          {groupReason && <p>{groupReason}</p>}
         </>
       )}
       {evidence && <p data-v2-status-word="evidence">{evidence}</p>}

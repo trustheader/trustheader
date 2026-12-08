@@ -24,6 +24,7 @@ import {
   MtastsPreview,
   needsManualVerification,
 } from "../../src/client/domain-management.jsx";
+import { MtastsInitialPreparation } from "../../src/client/domain-management/detail.jsx";
 import { DomainHeader } from "../../src/client/domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "../../src/client/domain-sections.js";
 
@@ -728,6 +729,69 @@ describe("domain mutation consumer contract", () => {
 });
 
 describe("domain recommendation consumer", () => {
+  it("translates presentation-only recommendation wording without hiding DNS evidence", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainRecommendation, {
+        intentionallyNonSending: null,
+        recommendation: {
+          complete: false,
+          group: {
+            title: "Sending posture evidence unavailable",
+            reason:
+              "The engine cannot select a sending-domain record set or no-mail hardening set until the domain posture is known.",
+            records: [
+              {
+                id: "dmarc",
+                name: "_dmarc.example.invalid",
+                type: "TXT",
+                reason:
+                  "Assessment-backed DMARC policy evidence is not available on this domain detail read.",
+                risk: { level: "high", detail: "Review before publishing." },
+              },
+            ],
+          },
+        },
+      }),
+    );
+    expect(markup).toContain("TXT _dmarc.example.invalid");
+    expect(markup).not.toMatch(
+      /not available on this domain detail read|the engine cannot select/iu,
+    );
+    expect(markup).toContain("No DMARC assessment evidence is available for this domain.");
+    expect(markup).toContain(
+      "Confirm whether this domain sends mail before choosing which DNS records to publish.",
+    );
+  });
+
+  it("describes the saved MTA-STS policy without obscuring its public exposure", () => {
+    const markup = renderToStaticMarkup(
+      createElement(MtastsInitialPreparation, {
+        applicability: "applicable",
+        state: {
+          status: "ready",
+          initial: {
+            domain: "example.invalid",
+            state: "prepared",
+            discovery: "pending",
+            policy: {
+              id: "example1",
+              mode: "testing",
+              mx: ["mx.example.invalid"],
+              maxAge: 86400,
+              body: "version: STSv1",
+              createdAt: "2026-12-01T12:00:00.000Z",
+              publishedAt: null,
+              revision: 1,
+            },
+          },
+        },
+      }),
+    );
+    expect(markup).toContain("version: STSv1");
+    expect(markup).not.toContain("returned by the preparation service");
+    expect(markup).toContain("Its contents may already be public");
+  });
+
   it("does not expose copy actions while recommendation evidence is incomplete", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainRecommendation, {

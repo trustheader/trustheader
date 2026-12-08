@@ -10,6 +10,45 @@ import {
 } from "../../src/client/alerts.jsx";
 
 describe("alerts dashboard", () => {
+  it.each([
+    ["inbound-spoof-observed", "Possible impersonation of your domain"],
+    ["correspondent-posture-regression", "Sender’s email security weakened"],
+    ["lookalike-correspondent-observed", "Lookalike sender domain detected"],
+    ["first-contact-surge", "Spike in mail from new senders"],
+    ["future-rule-id", "Unrecognised alert rule"],
+  ])("does not expose %s as visible or accessible alert copy", (ruleType, name) => {
+    const markup = renderToStaticMarkup(
+      createElement(AlertsDashboard, {
+        rules: [
+          {
+            ruleId: 1,
+            ruleType,
+            enabled: false,
+            severity: "warn",
+            config: { scope: "all", channelIds: [] },
+          },
+        ],
+        channels: [],
+        events: [
+          {
+            eventId: 1,
+            ruleType,
+            policyDomain: null,
+            severity: "warn",
+            deliveryState: "delivered",
+            attempts: [],
+            createdAt: "2026-12-01T12:00:00.000Z",
+          },
+        ],
+        digests: [],
+      }),
+    );
+    expect(markup).toContain(`data-rule-type="${ruleType}"`);
+    expect(markup.replaceAll(`data-rule-type="${ruleType}"`, "")).not.toContain(ruleType);
+    expect(markup).toContain(`>${name}<`);
+    expect(markup).toContain(`aria-label="Edit ${name} for All monitored domains"`);
+  });
+
   it("flags only enabled unassigned rules and offers channel setup", () => {
     const render = (enabled, channelIds, channels = []) =>
       renderToStaticMarkup(
