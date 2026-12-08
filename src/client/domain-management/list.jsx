@@ -1,3 +1,4 @@
+import * as PhoneTable from "../phone-table.jsx";
 import {
   domainHealthGlyph,
   domainHealthState,
@@ -162,51 +163,47 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
         </section>
       ) : (
         <div
-          className="max-w-full overflow-x-auto"
+          className="phone-list max-w-full overflow-x-auto"
           tabIndex={0}
           aria-label="Monitored domains table"
         >
-          <table className="w-full min-w-[46rem] border-collapse">
+          <PhoneTable.Table className="w-full min-w-[46rem] border-collapse">
             <caption className="sr-only">Monitored domains and their DNS health</caption>
-            <thead>
-              <tr className="border-b border-border text-left text-xs text-ink-muted">
-                <th scope="col" className="py-2 pr-4">
-                  Domain
-                </th>
-                <th scope="col" className="py-2 pr-4">
-                  Routing
-                </th>
-                <th scope="col" className="py-2 pr-4">
-                  Status
-                </th>
-                <th scope="col" className="py-2 pr-4">
-                  Health
-                </th>
-                <th scope="col" className="py-2">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+            <PhoneTable.Head>
+              <PhoneTable.Row className="border-b border-border text-left text-xs text-ink-muted">
+                {["Domain", "Routing", "Status", "Health", "Actions"].map((label) => (
+                  <PhoneTable.Heading key={label} scope="col" className="py-2 pr-4 last:pr-0">
+                    {label}
+                  </PhoneTable.Heading>
+                ))}
+              </PhoneTable.Row>
+            </PhoneTable.Head>
+            <PhoneTable.Body>
               {domains.map((domain) => (
-                <tr className="border-b border-border align-top hover:bg-hover" key={domain.domain}>
-                  <th scope="row" className="py-3 pr-4 text-left font-medium">
+                <PhoneTable.Row
+                  className="border-b border-border align-top hover:bg-hover"
+                  key={domain.domain}
+                >
+                  <PhoneTable.Heading scope="row" className="py-3 pr-4 text-left font-medium">
                     <a
                       className={rowLinkClass}
                       href={`/domains/${encodeURIComponent(domain.domain)}`}
                     >
                       {domain.domain}
                     </a>
-                  </th>
-                  <td className="py-3 pr-4 text-ink-muted">
+                  </PhoneTable.Heading>
+                  <PhoneTable.Cell className="phone-list-pair py-3 pr-4 text-ink-muted">
+                    <PhoneTable.Label>Routing</PhoneTable.Label>
                     {domain.ingestMode === "central" ? "Central routing" : "Per-domain routing"}
-                  </td>
-                  <td className="py-3 pr-4">
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className="phone-list-pair py-3 pr-4">
+                    <PhoneTable.Label>Status</PhoneTable.Label>
                     <span data-v2-status-word="domain-active">
                       {domain.isActive ? "Active" : "Inactive"}
                     </span>
-                  </td>
-                  <td className="py-3 pr-4">
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className="py-3 pr-4">
+                    <PhoneTable.Label>Health</PhoneTable.Label>
                     <DomainHealthChip health={domain.health} />
                     <details className="mt-2">
                       <summary>Health details</summary>
@@ -214,9 +211,10 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
                         <DomainHealthIndicator health={domain.health} />
                       </div>
                     </details>
-                  </td>
-                  <td className="py-3">
-                    <div className="flex flex-wrap gap-2">
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className="py-3">
+                    <PhoneTable.Label>Actions</PhoneTable.Label>
+                    <div className="flex flex-wrap gap-2 max-md:items-center">
                       <a
                         className={rowLinkClass}
                         href={`/domains/${encodeURIComponent(domain.domain)}`}
@@ -247,11 +245,11 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
                         </button>
                       ) : null}
                     </div>
-                  </td>
-                </tr>
+                  </PhoneTable.Cell>
+                </PhoneTable.Row>
               ))}
-            </tbody>
-          </table>
+            </PhoneTable.Body>
+          </PhoneTable.Table>
         </div>
       )}
     </section>

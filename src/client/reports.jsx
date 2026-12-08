@@ -21,6 +21,7 @@ import {
   SourceVolumeView,
 } from "../features/reports/views.js";
 import { defaultFetch } from "../shared/fetcher.ts";
+import * as PhoneTable from "./phone-table.jsx";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import ReportCharts from "./report-charts.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
@@ -255,7 +256,7 @@ export default function ReportsPage({
       >
         <div
           aria-label="Report statistics"
-          className="grid divide-x divide-border border-b border-border bg-surface sm:grid-cols-2 xl:grid-cols-5"
+          className="phone-stat-strip grid divide-x divide-border border-b border-border bg-surface sm:grid-cols-2 xl:grid-cols-5"
           data-section="report-stats"
           data-v2-stat-strip="reports"
           role="group"
@@ -591,33 +592,33 @@ export function CompactReportBrowser({
         </p>
       ) : (
         <div
-          className="w-full max-w-full overflow-x-auto"
+          className="phone-list w-full max-w-full overflow-x-auto"
           tabIndex={0}
           role="region"
           aria-label="Scrollable report table"
         >
-          <table className="w-full border-collapse text-sm">
+          <PhoneTable.Table className="w-full border-collapse text-sm">
             <caption className="sr-only">Ingested reports, newest report period first</caption>
-            <thead className="sticky top-0 bg-surface">
-              <tr>
-                <th className={`${tableHeadFirstClass} max-md:pl-2`} scope="col">
-                  Reporter<span className="max-md:sr-only"> and type</span>
-                </th>
-                <th className={tableHeadClass} scope="col" aria-sort="descending">
+            <PhoneTable.Head className="sticky top-0 bg-surface">
+              <PhoneTable.Row>
+                <PhoneTable.Heading className={tableHeadFirstClass} scope="col">
+                  Reporter and type
+                </PhoneTable.Heading>
+                <PhoneTable.Heading className={tableHeadClass} scope="col" aria-sort="descending">
                   Report period
-                </th>
-                <th className={`${tableHeadClass} text-right`} scope="col">
+                </PhoneTable.Heading>
+                <PhoneTable.Heading className={`${tableHeadClass} text-right`} scope="col">
                   Records
-                </th>
-                <th className={tableHeadClass} scope="col">
+                </PhoneTable.Heading>
+                <PhoneTable.Heading className={tableHeadClass} scope="col">
                   Evidence
-                </th>
-                <th className={`${tableHeadLastClass} max-md:pr-2`} scope="col">
-                  <span className="max-md:sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
+                </PhoneTable.Heading>
+                <PhoneTable.Heading className={tableHeadLastClass} scope="col">
+                  Actions
+                </PhoneTable.Heading>
+              </PhoneTable.Row>
+            </PhoneTable.Head>
+            <PhoneTable.Body>
               {reports.map((report) => (
                 <CompactReportRow
                   key={report.id}
@@ -626,8 +627,8 @@ export function CompactReportBrowser({
                   reviewingEvidence={reviewingEvidenceReportId === report.id}
                 />
               ))}
-            </tbody>
-          </table>
+            </PhoneTable.Body>
+          </PhoneTable.Table>
         </div>
       )}
     </section>
@@ -636,20 +637,27 @@ export function CompactReportBrowser({
 
 function CompactReportRow({ report, onReviewEvidence, reviewingEvidence }) {
   return (
-    <tr className="border-b border-border hover:bg-hover" data-report-row={report.id}>
-      <th className={`${tableCellFirstClass} wrap-anywhere py-2 max-md:pl-2`} scope="row">
+    <PhoneTable.Row className="border-b border-border hover:bg-hover" data-report-row={report.id}>
+      <PhoneTable.Heading className={`${tableCellFirstClass} wrap-anywhere py-2`} scope="row">
         <span className="font-medium text-ink">{report.reporterName ?? "Unknown reporter"}</span>
         <span className="block text-xs font-normal text-ink-muted">
           {reportTypeLabel(report.reportType)}
         </span>
-      </th>
-      <td className={`${tableCellClass} font-mono text-xs text-ink-muted`}>
+      </PhoneTable.Heading>
+      <PhoneTable.Cell
+        className={`phone-list-pair ${tableCellClass} font-mono text-xs text-ink-muted`}
+      >
+        <PhoneTable.Label>Report period</PhoneTable.Label>
         {compactReportRange(report.periodStart, report.periodEnd)}
-      </td>
-      <td className={`${tableCellClass} text-right font-mono tabular-nums`}>
-        {new Intl.NumberFormat("en-GB").format(report.recordCount)}
-      </td>
-      <td className={tableCellClass}>
+      </PhoneTable.Cell>
+      <PhoneTable.Cell
+        className={`phone-list-pair ${tableCellClass} text-right font-mono tabular-nums`}
+      >
+        <PhoneTable.Label>Records</PhoneTable.Label>
+        <span>{new Intl.NumberFormat("en-GB").format(report.recordCount)}</span>
+      </PhoneTable.Cell>
+      <PhoneTable.Cell className={tableCellClass}>
+        <PhoneTable.Label>Evidence</PhoneTable.Label>
         {report.reportType === "tlsrpt" ? (
           <span className="text-xs text-ink-muted">
             {warningSummary(report.warnings)} · {archiveSummary(report.archive)}
@@ -657,23 +665,22 @@ function CompactReportRow({ report, onReviewEvidence, reviewingEvidence }) {
         ) : (
           <ReportRowStatus presentation={reportRowStatus(report)} />
         )}
-      </td>
-      <td className={`${tableCellLastClass} max-md:pr-2`}>
+      </PhoneTable.Cell>
+      <PhoneTable.Cell className={tableCellLastClass}>
         {typeof onReviewEvidence === "function" ? (
           <Button
             intent="secondary"
-            className="max-md:size-8 max-md:p-0"
             aria-controls="report-evidence-detail"
             aria-expanded={reviewingEvidence}
             title="Receipt evidence"
             onClick={(event) => onReviewEvidence(report, event.currentTarget)}
           >
             <FileTextIcon aria-hidden="true" />
-            <span className="max-md:sr-only">Receipt evidence</span>
+            <span>Receipt evidence</span>
           </Button>
         ) : null}
-      </td>
-    </tr>
+      </PhoneTable.Cell>
+    </PhoneTable.Row>
   );
 }
 
@@ -1909,7 +1916,7 @@ export function RawDownloadLink({ reportId }) {
   );
 }
 
-const reportExplorerClass = "grid gap-6 text-ink";
+const reportExplorerClass = "grid gap-6 text-ink max-md:min-w-0 max-md:wrap-anywhere";
 const reportViewRegionClass =
   "px-6 py-5 [&_h2]:text-md [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:text-ink [&_h5]:mt-3 [&_h5]:font-mono [&_h5]:text-xs [&_h5]:font-medium [&_h5]:text-ink-muted [&_p]:mt-1 [&_p]:text-sm [&_p]:text-ink-soft [&_table]:mt-4 [&_table]:w-full [&_table]:border-collapse [&_caption]:sr-only [&_thead]:sticky [&_thead]:top-0 [&_thead]:bg-surface [&_tbody_tr]:border-b [&_tbody_tr]:border-border [&_th]:h-8 [&_th]:px-2 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-ink-muted [&_td]:h-9 [&_td]:px-2 [&_td]:text-sm [&_td]:text-ink [&_ol]:mt-3 [&_ol]:grid [&_ol]:gap-3 [&_ul]:mt-3 [&_ul]:grid [&_ul]:gap-2";
 const filterControlClass =

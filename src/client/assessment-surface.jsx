@@ -143,7 +143,7 @@ export function DomainScopeSelector({
       className="domain-scope-selector flex flex-wrap items-end gap-3 border-y border-border bg-surface px-6 py-2"
       data-domain-scope="compact"
     >
-      <form action={path} className="flex flex-wrap items-end gap-2" method="get">
+      <form action={path} className="flex flex-wrap items-end gap-2 max-md:min-w-0" method="get">
         <label
           className="grid gap-1 font-mono text-2xs font-medium tracking-label text-ink-muted uppercase"
           htmlFor={`${path.slice(1)}-policy-domain`}

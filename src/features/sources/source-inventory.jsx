@@ -1,5 +1,6 @@
 import { Button, Checkbox, Meter, StatusWord } from "@m7kni/ui";
 
+import * as PhoneTable from "../../client/phone-table.jsx";
 import { formatOperatorTimestamp } from "../../client/presentation.jsx";
 import { availableAsnFilters, groupSourcesByAsn } from "./model";
 
@@ -39,14 +40,14 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
 
       <div
         aria-label="Scrollable sending sources"
-        className="relative w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        className="phone-list relative w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
         data-v2-list="sources"
         role="region"
         tabIndex={0}
       >
-        <table aria-label="Named sending sources" className={tableClass}>
-          <thead className="sticky top-0 bg-surface">
-            <tr>
+        <PhoneTable.Table aria-label="Named sending sources" className={tableClass}>
+          <PhoneTable.Head className="sticky top-0 bg-surface">
+            <PhoneTable.Row>
               {[
                 "Source",
                 "Addresses",
@@ -56,18 +57,18 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                 "Status",
                 "Decision",
               ].map((label) => (
-                <th className={tableHeadClass} key={label} scope="col">
+                <PhoneTable.Heading className={tableHeadClass} key={label} scope="col">
                   {label}
-                </th>
+                </PhoneTable.Heading>
               ))}
-            </tr>
-          </thead>
-          <tbody>
+            </PhoneTable.Row>
+          </PhoneTable.Head>
+          <PhoneTable.Body>
             {entities.map((entity) => {
               const status = entityStatus(entity);
               return (
-                <tr className="hover:bg-hover" key={entity.key}>
-                  <td className={`${tableCellClass} pl-6`}>
+                <PhoneTable.Row className="hover:bg-hover" key={entity.key}>
+                  <PhoneTable.Cell className={`${tableCellClass} pl-6`}>
                     <strong className="font-semibold text-ink">{entity.name}</strong>
                     <span className="mt-1 block text-xs text-ink-muted">
                       {attributionLabel(entity)}
@@ -82,17 +83,23 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                         System proposal: forwarder. Review or override this proposal.
                       </span>
                     ) : null}
-                  </td>
-                  <td className={tableCellClass}>
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className={tableCellClass}>
                     <AddressEvidence entity={entity} />
-                  </td>
-                  <td className={`${tableCellClass} font-mono tabular-nums`}>
-                    {entity.compliancePercent === null
-                      ? "No messages"
-                      : `${entity.compliancePercent}%`}
-                  </td>
-                  <td className={tableCellClass}>
-                    <span className="inline-flex items-center gap-2">
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell
+                    className={`phone-list-pair ${tableCellClass} font-mono tabular-nums`}
+                  >
+                    <PhoneTable.Label>Compliance</PhoneTable.Label>
+                    <span>
+                      {entity.compliancePercent === null
+                        ? "No messages"
+                        : `${entity.compliancePercent}%`}
+                    </span>
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className={`phone-list-pair ${tableCellClass}`}>
+                    <PhoneTable.Label>Volume</PhoneTable.Label>
+                    <span className="inline-flex items-center gap-2 max-md:flex-wrap">
                       <Meter
                         aria-hidden="true"
                         className="[&>span:last-child]:sr-only"
@@ -104,21 +111,22 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                         {messageLabel(entity.messageCount)}
                       </span>
                     </span>
-                  </td>
-                  <td className={tableCellClass}>
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className={tableCellClass}>
                     <InclusionOriginSummary
                       origins={entity.authenticityOrigins}
                       subject={entity.name}
                     />
-                  </td>
-                  <td className={tableCellClass}>
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className={tableCellClass}>
+                    <PhoneTable.Label>Status</PhoneTable.Label>
                     <StatusWord
                       data-v2-status-word="source"
                       note={status.note}
                       status={status.status}
                     />
-                  </td>
-                  <td className={`${tableCellClass} pr-6`}>
+                  </PhoneTable.Cell>
+                  <PhoneTable.Cell className={`${tableCellClass} pr-6`}>
                     <label className="grid gap-1 text-xs text-ink-muted">
                       <span>Decision</span>
                       <select
@@ -135,12 +143,12 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                         <option value="suspicious">Suspicious</option>
                       </select>
                     </label>
-                  </td>
-                </tr>
+                  </PhoneTable.Cell>
+                </PhoneTable.Row>
               );
             })}
-          </tbody>
-        </table>
+          </PhoneTable.Body>
+        </PhoneTable.Table>
       </div>
     </section>
   );
@@ -452,7 +460,12 @@ function attributionLabel(entity) {
 
 function InclusionOriginSummary({ origins, subject, compact = false }) {
   if (!isInclusionOriginCounts(origins)) {
-    return <span className="text-xs text-ink-muted">Unavailable</span>;
+    return (
+      <>
+        {compact ? null : <PhoneTable.Label>Report inclusion origin</PhoneTable.Label>}
+        <span className="text-xs text-ink-muted">Unavailable</span>
+      </>
+    );
   }
   return (
     <div

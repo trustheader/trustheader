@@ -697,6 +697,71 @@ a {
   }
 }
 
+.phone-list-label {
+  display: none;
+}
+
+/* Keep one semantic table and one set of controls. Only the row layout changes. */
+@media (width < 768px) {
+  .phone-list {
+    overflow-x: visible;
+  }
+  .phone-list > table {
+    display: block;
+    min-width: 0;
+  }
+  .phone-list > table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .phone-list > table > tbody {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .phone-list > table > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--color-border-default);
+    background: var(--color-bg-surface);
+  }
+  .phone-list > table > tbody > tr > :is(th, td) {
+    grid-column: 1 / -1;
+    height: auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .phone-list > table > tbody > tr > .phone-list-pair {
+    grid-column: auto;
+  }
+  .phone-list-label {
+    display: block;
+    margin-bottom: var(--space-1);
+    color: var(--color-fg-muted);
+    font: var(--font-weight-medium) var(--font-size-xs) / 1.5 var(--font-family-sans);
+  }
+  .phone-stat-strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .phone-stat-strip > * {
+    min-width: 0;
+    border-inline-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .phone-stat-strip > * + * {
+    border-top: 1px solid var(--color-border-default);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
