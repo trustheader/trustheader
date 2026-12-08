@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.38.0](https://github.com/m7kni/dmarc-reporties/compare/v0.37.3...v0.38.0) (2026-12-08)
+
+
+### Features
+
+* **observability:** provision TrustHeader in Grafana ([#698](https://github.com/m7kni/dmarc-reporties/issues/698)) ([52290aa](https://github.com/m7kni/dmarc-reporties/commit/52290aab6e3b207aa035435a899b43f2a1327c9c))
+
+
+### Bug Fixes
+
+* **ingest:** discard delivery status notifications before admission ([#711](https://github.com/m7kni/dmarc-reporties/issues/711)) ([0faa764](https://github.com/m7kni/dmarc-reporties/commit/0faa764e7825c483461e2afcb13a3eb484444ef3))
+* **observability:** classify and redact processor failures ([#700](https://github.com/m7kni/dmarc-reporties/issues/700)) ([0cf7073](https://github.com/m7kni/dmarc-reporties/commit/0cf7073a682238e671c24cc9f7fdd0ac9c4a8afa))
+* **policy:** scan dangling symbolic link text ([#712](https://github.com/m7kni/dmarc-reporties/issues/712)) ([46d659a](https://github.com/m7kni/dmarc-reporties/commit/46d659ab75caf72fb565fbc836f7d43aa4d5304c))
+* **release:** retry transient post-create read-back ([#710](https://github.com/m7kni/dmarc-reporties/issues/710)) ([9a35146](https://github.com/m7kni/dmarc-reporties/commit/9a351463ead4d09f27403940d7b1b94225ca5d74))
+
+
+### Performance
+
+* **db:** bound monitored-domain delete cascades ([#699](https://github.com/m7kni/dmarc-reporties/issues/699)) ([82a9e06](https://github.com/m7kni/dmarc-reporties/commit/82a9e06d33ff4d83cef431047c353550bcd41988))
+
+
+### Build & CI
+
+* **ci:** declare miniflare as a direct dev dependency ([#721](https://github.com/m7kni/dmarc-reporties/issues/721)) ([888e5b3](https://github.com/m7kni/dmarc-reporties/commit/888e5b379c4e18118c2814a0e4be404e1fa8a5aa))
+* gate production success on the read-only browser smoke ([#720](https://github.com/m7kni/dmarc-reporties/issues/720)) ([f90db13](https://github.com/m7kni/dmarc-reporties/commit/f90db13955c7b3bc9e93c3ee3d6f730e0b351f0e))
+
+
+### Miscellaneous
+
+* **deps:** update non-major dependency updates ([#655](https://github.com/m7kni/dmarc-reporties/issues/655)) ([6c5fb25](https://github.com/m7kni/dmarc-reporties/commit/6c5fb25a800ea59eac56ba02858457b898dbe800))
+
 ## [0.37.3](https://github.com/m7kni/dmarc-reporties/compare/v0.37.2...v0.37.3) (2026-12-07)
 
 
