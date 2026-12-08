@@ -36,17 +36,17 @@ test("an operator reviews changed DNS values and an explicit managed restore bou
   await expect(unmanaged).toBeVisible({ timeout: 30_000 });
   await expect(unmanaged.getByRole("heading", { name: "Previous verified value" })).toBeVisible();
   await expect(unmanaged.getByRole("heading", { name: "Current observed value" })).toBeVisible();
-  const copyableValues = unmanaged.locator("[data-copy-value]");
-  expect(
-    await copyableValues.count(),
-    "the previous RRset must contain a copyable value",
-  ).toBeGreaterThan(0);
-  for (const value of await copyableValues.allTextContents()) expect(value.trim()).not.toBe("");
-  await expect(
-    unmanaged
-      .getByRole("region", { name: "Current observed value", exact: true })
-      .locator("[data-copy-value]"),
-  ).toHaveCount(0);
+  for (const name of ["Previous verified value", "Current observed value"]) {
+    const side = unmanaged.getByRole("region", { name, exact: true });
+    const values = side.locator("[data-copy-value]");
+    expect(await values.count(), `${name} must contain a copyable value`).toBeGreaterThan(0);
+    for (const value of await values.allTextContents()) {
+      expect(value.trim()).not.toBe("");
+      await expect(
+        side.getByRole("button", { name: `Copy ${name.toLowerCase()}: ${value}`, exact: true }),
+      ).toBeVisible();
+    }
+  }
   await expect(unmanaged.getByRole("button", { name: "Restore known-good value" })).toHaveCount(0);
 
   const managed = recordRow(screen, fixture.restorableManagedKey);
@@ -93,10 +93,14 @@ async function monitoredDomainWithManagedRestoreBoundary(page) {
     const unmanaged = records.find(
       (record) =>
         record?.management === "unmanaged" &&
-        Array.isArray(record.previous?.values) &&
-        record.previous.values.some(
-          /** @param {unknown} value */
-          (value) => typeof value === "string" && value.trim() !== "",
+        [record.previous, record.current].every(
+          (side) =>
+            side?.state === "present" &&
+            Array.isArray(side.values) &&
+            side.values.some(
+              /** @param {unknown} value */
+              (value) => typeof value === "string" && value.trim() !== "",
+            ),
         ),
     );
     const restorableManaged = records.find(

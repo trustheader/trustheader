@@ -75,6 +75,29 @@ describe("TrustHeader reports screen", () => {
     expect(markup).not.toMatch(/<summary[^>]*>[^<]*A field was absent/gu);
   });
 
+  it("keeps TLS warnings and exact counts without grading DMARC receipt authenticity", () => {
+    const report = {
+      ...reportForStats("tlsrpt", 4312, 7),
+      warnings: {
+        state: "recorded",
+        items: [{ code: "missing-field", message: "A field was absent.", path: null }],
+      },
+      authenticity: { state: "unknown", label: "Not evaluated" },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(CompactReportBrowser, {
+        filters: { policyDomain: "example.invalid" },
+        reports: [report, { ...report, id: 8, warnings: { state: "none", items: [] } }],
+        onReviewEvidence: () => {},
+      }),
+    );
+    expect(markup).toContain("4,312");
+    expect(markup).toContain("1 parse warning");
+    expect(markup).not.toContain("Not evaluated");
+    expect(markup).not.toContain("UNKNOWN");
+    expect(markup.match(/<tr[ >]/gu)).toHaveLength(3); // header and two reports
+  });
+
   it("rolls report evidence into one status word without hiding its component states", () => {
     const base = {
       ...reportForStats("dmarc-aggregate", 12, 1),

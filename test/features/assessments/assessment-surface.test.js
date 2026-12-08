@@ -14,6 +14,38 @@ import {
 } from "../../../src/features/assessments/projection";
 
 describe("assessment product surface", () => {
+  it("makes large address counts readable without discarding the measured integer", () => {
+    const observed = "256 IPv4 and 1208925819614629174706176 IPv6 addresses statically enumerable";
+    const detail = projectAssessmentDetail(
+      {
+        id: 1,
+        policyDomain: "sender.test",
+        outcome: "complete",
+        findings: [
+          {
+            checkId: "spf-address-space",
+            severity: "warn",
+            status: "warn",
+            observed,
+            expected: null,
+            detail: null,
+          },
+        ],
+      },
+      [
+        {
+          ...lookupCountPlugin.check,
+          id: "spf-address-space",
+          whatItInspects: "SPF address space",
+          severityJustification: "Large address range",
+        },
+      ],
+    );
+    const markup = renderToStaticMarkup(createElement(AssessmentResults, { detail }));
+    expect(markup).toContain("256 IPv4 and ≈1.21 × 10^24 IPv6 addresses statically enumerable");
+    expect(markup).toContain(`Exact address counts</summary><code>${observed}</code>`);
+  });
+
   it("renders persisted legacy SPF detail without exposing its JSON", () => {
     const row = {
       term: "include:<script>evil</script>",

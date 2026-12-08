@@ -413,6 +413,44 @@ function readableFindingDetail(finding) {
   }
 }
 
+const scientificAddressCount = new Intl.NumberFormat("en-GB", {
+  notation: "scientific",
+  maximumSignificantDigits: 3,
+});
+const exactAddressCount = new Intl.NumberFormat("en-GB");
+
+function readableAddressCount(digits) {
+  const count = BigInt(digits);
+  if (count < 1_000_000n) return exactAddressCount.format(count);
+  const [mantissa, exponent] = scientificAddressCount.format(count).split("E");
+  return `≈${mantissa} × 10^${exponent}`;
+}
+
+function FindingObservation({ finding }) {
+  const observed = finding.observed;
+  const addressSpace =
+    finding.checkId === "spf-address-space"
+      ? /^(\d{1,39}) IPv4 and (\d{1,39}) IPv6 addresses statically enumerable$/u.exec(observed)
+      : null;
+  const readable =
+    addressSpace === null
+      ? observed
+      : `${readableAddressCount(addressSpace[1])} IPv4 and ${readableAddressCount(addressSpace[2])} IPv6 addresses statically enumerable`;
+  return (
+    <>
+      <code className="block rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-ink-soft [overflow-wrap:anywhere]">
+        {readable}
+      </code>
+      {addressSpace !== null && readable.includes("≈") ? (
+        <details className="mt-1 text-xs text-ink-soft [overflow-wrap:anywhere]">
+          <summary className="w-fit cursor-pointer">Exact address counts</summary>
+          <code>{observed}</code>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
 function AssessmentFinding({ finding }) {
   const outcome = outcomePresentation(finding.status);
   return (
@@ -450,9 +488,7 @@ function AssessmentFinding({ finding }) {
                   Observed
                 </dt>
                 <dd>
-                  <code className="block rounded-md border border-border bg-canvas px-2 py-1 font-mono text-xs text-ink-soft [overflow-wrap:anywhere]">
-                    {finding.observed}
-                  </code>
+                  <FindingObservation finding={finding} />
                 </dd>
               </>
             )}

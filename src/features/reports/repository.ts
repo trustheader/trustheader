@@ -487,7 +487,7 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
         authenticity_effective_disposition
       FROM report
       WHERE ${predicates.join(" AND ")}
-      ORDER BY received_at DESC, id DESC
+      ORDER BY period_end DESC, period_start DESC, id DESC
       LIMIT ?
     `,
     values,

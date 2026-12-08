@@ -2,6 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
 export async function loadRegistrations(request = defaultFetch) {
@@ -180,7 +181,11 @@ export function RegistrationView({ registrations }) {
                 <RegistrationStatus item={item} />
               </td>
               <td className={tableCellClass + " font-mono text-xs"}>
-                {item.expiresAt ?? "Not supplied by registry"}
+                {item.expiresAt == null ? (
+                  "Not supplied by registry"
+                ) : (
+                  <Timestamp value={item.expiresAt} />
+                )}
               </td>
               <td className={tableCellClass}>
                 {item.lockCodes.length

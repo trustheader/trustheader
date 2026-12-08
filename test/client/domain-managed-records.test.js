@@ -27,10 +27,34 @@ describe("managed-record rollback domain section", () => {
     expect(markup).toContain("v=spf1 ~all");
     expect(markup).toContain('data-copy-value="v=spf1 -all"');
     expect(markup).toContain('aria-label="Copy previous verified value: v=spf1 -all"');
-    expect(markup).not.toContain('aria-label="Copy current observed value: v=spf1 ~all"');
-    expect(markup).not.toContain('data-copy-value="v=spf1 ~all"');
+    expect(markup).toContain('aria-label="Copy current observed value: v=spf1 ~all"');
+    expect(markup).toContain('data-copy-value="v=spf1 ~all"');
     expect(markup).toContain('aria-live="polite"');
     expect(markup).not.toContain("Restore known-good value");
+  });
+
+  it("marks changes to an unordered RRset but does not infer additions across unresolved DNS", () => {
+    const changed = record("unmanaged");
+    changed.previous.values = ["removed", "shared"];
+    changed.current.values = ["shared", "added"];
+    const unresolved = record("unmanaged");
+    unresolved.recordKey = "unresolved-record";
+    unresolved.previous = { ...unresolved.previous, state: "unresolved", values: [] };
+
+    const markup = renderToStaticMarkup(
+      createElement(ManagedRecordDrift, {
+        domain: "example.invalid",
+        records: [changed, unresolved],
+        onRestore: () => {},
+        restoringKey: null,
+      }),
+    );
+
+    expect(markup.match(/>Removed: <\/span>/gu)).toHaveLength(1);
+    expect(markup.match(/>Added: <\/span>/gu)).toHaveLength(1);
+    expect(markup).toContain('aria-label="Copy current observed value: added"');
+    expect(markup).toContain('aria-label="Copy previous verified value: removed"');
+    expect(markup).toContain("The two observations cannot be compared");
   });
 
   it("keeps a focusable restore status region mounted outside the confirmation dialog", () => {

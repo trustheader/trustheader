@@ -7,7 +7,12 @@ import {
   TabsTrigger,
   Button as UiButton,
 } from "@m7kni/ui";
-import { DownloadSimpleIcon, UploadSimpleIcon, WarningIcon } from "@phosphor-icons/react";
+import {
+  DownloadSimpleIcon,
+  FileTextIcon,
+  UploadSimpleIcon,
+  WarningIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   AlignmentBreakdownView,
@@ -330,15 +335,10 @@ export default function ReportsPage({
             <CompactReportBrowser
               filters={filters}
               reports={displayedReports}
-              onReprocess={onReprocess}
-              reprocessingReportId={reprocessingReportId}
-              reprocessResults={reprocessResults}
               onReviewEvidence={reviewReportEvidence}
               reviewingEvidenceReportId={
                 reportEvidenceState.state === "idle" ? null : reportEvidenceState.reportId
               }
-              onAuthenticityOverride={applyAuthenticityOverride}
-              authenticityOverrideResults={authenticityOverrideResults}
             />
             <EvidenceAvailabilityNotice availability={evidenceAvailability} />
             {reportEvidenceState.state === "idle" ? null : (
@@ -346,6 +346,19 @@ export default function ReportsPage({
                 ref={reportEvidenceRef}
                 evidenceState={reportEvidenceState}
                 onClose={closeReportEvidence}
+                rowDetails={
+                  <ReportListEvidence
+                    report={displayedReports.find(({ id }) => id === reportEvidenceState.reportId)}
+                    onReprocess={onReprocess}
+                    reprocessingReportId={reprocessingReportId}
+                    reprocessResult={reprocessResults[reportEvidenceState.reportId]}
+                    onAuthenticityOverride={applyAuthenticityOverride}
+                    authenticityOverrideResult={
+                      authenticityOverrideResults[reportEvidenceState.reportId]
+                    }
+                    hasReceiptEvidence={reportEvidenceState.evidence?.evidenceRecorded === true}
+                  />
+                }
               />
             )}
           </Panel>
@@ -488,13 +501,8 @@ export function EvidenceAvailabilityNotice({ availability }) {
 export function CompactReportBrowser({
   filters,
   reports,
-  onReprocess,
   onReviewEvidence,
   reviewingEvidenceReportId = null,
-  onAuthenticityOverride,
-  authenticityOverrideResults = {},
-  reprocessingReportId = null,
-  reprocessResults = {},
 }) {
   return (
     <section
@@ -511,7 +519,9 @@ export function CompactReportBrowser({
           <h2 className="text-md font-semibold text-ink" id="report-browser-heading">
             Report browser
           </h2>
-          <p className="text-xs text-ink-muted">Newest reports matching the selected filters.</p>
+          <p className="text-xs text-ink-muted">
+            Matching reports by newest period end, not by receipt time.
+          </p>
         </div>
         <form
           className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1fr_auto]"
@@ -587,41 +597,33 @@ export function CompactReportBrowser({
           aria-label="Scrollable report table"
         >
           <table className="w-full border-collapse text-sm">
-            <caption className="sr-only">Ingested reports, newest first</caption>
+            <caption className="sr-only">Ingested reports, newest report period first</caption>
             <thead className="sticky top-0 bg-surface">
               <tr>
-                <th className={tableHeadFirstClass} scope="col">
-                  Reporter
+                <th className={`${tableHeadFirstClass} max-md:pl-2`} scope="col">
+                  Reporter<span className="max-md:sr-only"> and type</span>
                 </th>
-                <th className={tableHeadClass} scope="col">
-                  Range
-                </th>
-                <th className={tableHeadClass} scope="col">
-                  Type
+                <th className={tableHeadClass} scope="col" aria-sort="descending">
+                  Report period
                 </th>
                 <th className={`${tableHeadClass} text-right`} scope="col">
                   Records
                 </th>
                 <th className={tableHeadClass} scope="col">
-                  Status
+                  Evidence
                 </th>
-                <th className={tableHeadLastClass} scope="col">
-                  Actions
+                <th className={`${tableHeadLastClass} max-md:pr-2`} scope="col">
+                  <span className="max-md:sr-only">Actions</span>
                 </th>
               </tr>
             </thead>
             <tbody>
               {reports.map((report) => (
-                <CompactReportRows
+                <CompactReportRow
                   key={report.id}
                   report={report}
-                  onReprocess={onReprocess}
                   onReviewEvidence={onReviewEvidence}
                   reviewingEvidence={reviewingEvidenceReportId === report.id}
-                  onAuthenticityOverride={onAuthenticityOverride}
-                  authenticityOverrideResult={authenticityOverrideResults[report.id]}
-                  reprocessingReportId={reprocessingReportId}
-                  reprocessResult={reprocessResults[report.id]}
                 />
               ))}
             </tbody>
@@ -632,124 +634,106 @@ export function CompactReportBrowser({
   );
 }
 
-function CompactReportRows({
+function CompactReportRow({ report, onReviewEvidence, reviewingEvidence }) {
+  return (
+    <tr className="border-b border-border hover:bg-hover" data-report-row={report.id}>
+      <th className={`${tableCellFirstClass} wrap-anywhere py-2 max-md:pl-2`} scope="row">
+        <span className="font-medium text-ink">{report.reporterName ?? "Unknown reporter"}</span>
+        <span className="block text-xs font-normal text-ink-muted">
+          {reportTypeLabel(report.reportType)}
+        </span>
+      </th>
+      <td className={`${tableCellClass} font-mono text-xs text-ink-muted`}>
+        {compactReportRange(report.periodStart, report.periodEnd)}
+      </td>
+      <td className={`${tableCellClass} text-right font-mono tabular-nums`}>
+        {new Intl.NumberFormat("en-GB").format(report.recordCount)}
+      </td>
+      <td className={tableCellClass}>
+        {report.reportType === "tlsrpt" ? (
+          <span className="text-xs text-ink-muted">
+            {warningSummary(report.warnings)} · {archiveSummary(report.archive)}
+          </span>
+        ) : (
+          <ReportRowStatus presentation={reportRowStatus(report)} />
+        )}
+      </td>
+      <td className={`${tableCellLastClass} max-md:pr-2`}>
+        {typeof onReviewEvidence === "function" ? (
+          <Button
+            intent="secondary"
+            className="max-md:size-8 max-md:p-0"
+            aria-controls="report-evidence-detail"
+            aria-expanded={reviewingEvidence}
+            title="Receipt evidence"
+            onClick={(event) => onReviewEvidence(report, event.currentTarget)}
+          >
+            <FileTextIcon aria-hidden="true" />
+            <span className="max-md:sr-only">Receipt evidence</span>
+          </Button>
+        ) : null}
+      </td>
+    </tr>
+  );
+}
+
+function ReportListEvidence({
   report,
   onReprocess,
-  onReviewEvidence,
-  reviewingEvidence,
   onAuthenticityOverride,
   authenticityOverrideResult,
   reprocessingReportId,
   reprocessResult,
+  hasReceiptEvidence,
 }) {
-  const warnings = Array.isArray(report.warnings?.items) ? report.warnings.items : [];
-  const authenticityReasons = Array.isArray(report.authenticity?.reasons)
-    ? report.authenticity.reasons
-    : [];
+  if (report === undefined) return null;
+  const { warnings, authenticity } = report;
+  const reasons = authenticity?.reasons;
   const canReprocess =
     typeof onReprocess === "function" &&
     typeof report.archive?.objectKey === "string" &&
     report.archive.objectKey.length > 0;
-  const rowStatus = reportRowStatus(report);
   return (
-    <>
-      <tr className="border-b border-border hover:bg-hover" data-report-row={report.id}>
-        <th className={tableCellFirstClass} scope="row">
-          <span className="font-mono font-medium text-ink">
-            {report.reporterName ?? "Unknown reporter"}
-          </span>
-        </th>
-        <td className={`${tableCellClass} font-mono text-xs text-ink-muted`}>
-          {compactReportRange(report.periodStart, report.periodEnd)}
-        </td>
-        <td className={tableCellClass}>{reportTypeLabel(report.reportType)}</td>
-        <td className={`${tableCellClass} text-right font-mono tabular-nums`}>
-          {new Intl.NumberFormat("en").format(report.recordCount)}
-        </td>
-        <td className={tableCellClass}>
-          <ReportRowStatus presentation={rowStatus} />
-        </td>
-        <td className={tableCellLastClass}>
-          <div className="flex flex-wrap gap-2">
-            {report.archive?.state === "available" && report.archive.downloadHref !== null ? (
-              <Button as="a" intent="secondary" href={report.archive.downloadHref} download>
-                <DownloadSimpleIcon aria-hidden="true" /> Download
-              </Button>
-            ) : null}
-            {canReprocess ? (
-              <Button
-                intent="secondary"
-                disabled={reprocessingReportId !== null}
-                onClick={() => onReprocess(report)}
-              >
-                {reprocessingReportId === report.id ? "Queueing…" : "Reprocess"}
-              </Button>
-            ) : null}
-            {typeof onReviewEvidence === "function" ? (
-              <Button
-                intent="secondary"
-                aria-controls="report-evidence-detail"
-                aria-expanded={reviewingEvidence}
-                onClick={(event) => onReviewEvidence(report, event.currentTarget)}
-              >
-                Receipt evidence
-              </Button>
-            ) : null}
-          </div>
-        </td>
-      </tr>
-      <tr className="border-b border-border bg-canvas">
-        <td className="p-0" colSpan={6}>
-          <details>
-            <summary className="cursor-pointer px-6 py-2 text-xs font-medium text-ink-soft">
-              {warningSummary(report.warnings)} · report details
-            </summary>
-            <div className="grid gap-5 border-t border-border px-6 py-4 lg:grid-cols-3">
-              <div>
-                <h3>Parse warnings</h3>
-                {warnings.length === 0 ? (
-                  <p>{report.warnings?.detail ?? "No parse warnings were recorded."}</p>
-                ) : (
-                  <ul>
-                    {warnings.map((warning, index) => (
-                      <li key={`${warning.code}:${warning.path ?? ""}:${String(index)}`}>
-                        <strong>{warning.code}: </strong>
-                        {warning.message}
-                        {warning.path === null ? "" : ` (${warning.path})`}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div>
-                <h3>Authenticity</h3>
-                <p>{report.authenticity?.detail ?? "No authenticity detail is available."}</p>
-                {authenticityReasons.length === 0 ? null : (
-                  <ul>
-                    {authenticityReasons.map((reason, index) => (
-                      <li key={`${reason.code}:${String(index)}`}>
-                        <strong>{reason.signal}: </strong>
-                        {reason.detail}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <AuthenticityOverrideDetail
-                  report={report}
-                  onAuthenticityOverride={onAuthenticityOverride}
-                  result={authenticityOverrideResult}
-                />
-              </div>
-              <div>
-                <h3>Archive</h3>
-                <p>{report.archive?.detail ?? "Archive state is unavailable."}</p>
-                <CompactReprocessResult result={reprocessResult} />
-              </div>
-            </div>
-          </details>
-        </td>
-      </tr>
-    </>
+    <div className="grid gap-4 border-t border-border pt-4 text-sm text-ink-soft">
+      {hasReceiptEvidence ? null : (
+        <>
+          {warnings?.state === "unavailable" ? (
+            <p>{warnings.detail ?? "Parse warnings are unavailable."}</p>
+          ) : (
+            <ReportWarnings warnings={warnings?.items} />
+          )}
+          {reasons?.length > 0 ? <ReportAuthenticityReasons reasons={reasons} /> : null}
+        </>
+      )}
+      {authenticity?.detail ? <p>{authenticity.detail}</p> : null}
+      <AuthenticityOverrideDetail
+        report={report}
+        onAuthenticityOverride={onAuthenticityOverride}
+        result={authenticityOverrideResult}
+      />
+      <div>
+        <h4 className="font-semibold text-ink">Archive</h4>
+        <p>{report.archive?.detail ?? "Archive state is unavailable."}</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {report.archive?.state === "available" &&
+          typeof report.archive.downloadHref === "string" ? (
+            <Button as="a" intent="secondary" href={report.archive.downloadHref} download>
+              <DownloadSimpleIcon aria-hidden="true" /> Download
+            </Button>
+          ) : null}
+          {canReprocess ? (
+            <Button
+              intent="secondary"
+              disabled={reprocessingReportId !== null}
+              onClick={() => onReprocess(report)}
+            >
+              {reprocessingReportId === report.id ? "Queueing…" : "Reprocess"}
+            </Button>
+          ) : null}
+        </div>
+        <CompactReprocessResult result={reprocessResult} />
+      </div>
+    </div>
   );
 }
 
@@ -823,7 +807,7 @@ function CompactReprocessResult({ result }) {
 function compactReportRange(periodStart, periodEnd) {
   const start = epochSecondsLabel(periodStart).split(",", 1)[0];
   const end = epochSecondsLabel(periodEnd).split(",", 1)[0];
-  return `${start} - ${end}`;
+  return start === end ? start : `${start} - ${end}`;
 }
 
 function filterDate(value) {
@@ -959,7 +943,7 @@ export function ReportIndexCoverage({ state, onRetry = undefined }) {
   );
 }
 
-export function ReportEvidenceDetail({ ref, evidenceState, onClose }) {
+export function ReportEvidenceDetail({ ref, evidenceState, onClose, rowDetails = null }) {
   const evidence = evidenceState.state === "ready" ? evidenceState.evidence : null;
   const summary = evidenceState.state === "ready" ? (evidenceState.summary ?? null) : null;
   return (
@@ -996,6 +980,7 @@ export function ReportEvidenceDetail({ ref, evidenceState, onClose }) {
           />
         </dl>
       )}
+      {rowDetails}
       <Button intent="ghost" onClick={onClose}>
         Close receipt evidence
       </Button>
@@ -1022,7 +1007,8 @@ export function epochSecondsLabel(value) {
 }
 
 function RecordedReportEvidence({ evidence }) {
-  const authenticity = evidence.authenticity;
+  const { authenticity, warnings } = evidence;
+  const { reasons } = authenticity;
   return (
     <>
       <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1049,40 +1035,47 @@ function RecordedReportEvidence({ evidence }) {
           }
         />
       </dl>
-      {evidence.warnings.length === 0 ? (
-        <p>No parser warnings were recorded.</p>
-      ) : (
-        <ol
-          aria-label="Parser warnings recorded at receipt"
-          className="grid list-decimal gap-2 pl-5 text-sm text-ink-soft"
-        >
-          {evidence.warnings.map((warning, index) => (
-            <li key={`${warning.code}-${String(index)}`}>
-              <strong>{warning.code}: </strong>
-              {warning.message}
-              {warning.path === null ? "" : ` (${warning.path})`}
-            </li>
-          ))}
-        </ol>
-      )}
-      {authenticity.reasons.length === 0 ? (
-        <p>No authenticity reasons were recorded.</p>
-      ) : (
-        <ol
-          aria-label="Authenticity reasons recorded at receipt"
-          className="grid list-decimal gap-2 pl-5 text-sm text-ink-soft"
-        >
-          {authenticity.reasons.map((reason, index) => (
-            <li key={`${reason.code}-${String(index)}`}>
-              <strong>
-                {reason.code} · {reason.signal}:{" "}
-              </strong>
-              {reason.detail}
-            </li>
-          ))}
-        </ol>
-      )}
+      <ReportWarnings warnings={warnings} />
+      <ReportAuthenticityReasons reasons={reasons} />
     </>
+  );
+}
+
+function ReportWarnings({ warnings }) {
+  if (!Array.isArray(warnings)) return null;
+  if (warnings.length === 0) return <p>No parse warnings were recorded.</p>;
+  return (
+    <ol
+      aria-label="Parse warnings recorded at receipt"
+      className="grid list-decimal gap-2 pl-5 text-sm text-ink-soft"
+    >
+      {warnings.map((warning, index) => (
+        <li key={`${warning.code}-${String(index)}`}>
+          <strong>{warning.code}: </strong>
+          {warning.message}
+          {warning.path === null ? "" : ` (${warning.path})`}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ReportAuthenticityReasons({ reasons }) {
+  if (reasons.length === 0) return <p>No authenticity reasons were recorded.</p>;
+  return (
+    <ol
+      aria-label="Authenticity reasons recorded at receipt"
+      className="grid list-decimal gap-2 pl-5 text-sm text-ink-soft"
+    >
+      {reasons.map((reason, index) => (
+        <li key={`${reason.code}-${String(index)}`}>
+          <strong>
+            {reason.code} · {reason.signal}:{" "}
+          </strong>
+          {reason.detail}
+        </li>
+      ))}
+    </ol>
   );
 }
 

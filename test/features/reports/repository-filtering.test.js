@@ -10,7 +10,7 @@ let sqlite;
 afterEach(() => sqlite?.close());
 
 describe("report browser D1 filtering", () => {
-  it("finds an older matching report before applying the page limit", async () => {
+  it("finds an older matching report and bounds interleaved imports by period", async () => {
     sqlite = new DatabaseSync(":memory:");
     sqlite.exec(`
       CREATE TABLE report (
@@ -82,7 +82,16 @@ describe("report browser D1 filtering", () => {
           'raw/dmarc-aggregate/2026-08-17/older.xml', 'rfc9990'),
         (2, 'tenant-a', 'tlsrpt', 'Unrelated receiver',
           'example.invalid', 300, 400, '2026-08-18T00:00:00.000Z', 1,
-          'raw/tlsrpt/2026-08-18/newer.json', 'rfc8460');
+          'raw/tlsrpt/2026-08-18/newer.json', 'rfc8460'),
+        (3, 'tenant-a', 'dmarc-aggregate', 'Backfilled receiver',
+          'example.invalid', 210, 280, '2026-08-19T00:00:00.000Z', 7,
+          'raw/dmarc-aggregate/2026-08-19/backfill.xml', 'rfc9990'),
+        (4, 'tenant-a', 'dmarc-aggregate', 'Current receiver',
+          'example.invalid', 350, 400, '2026-08-20T00:00:00.000Z', 4312,
+          'raw/dmarc-aggregate/2026-08-20/current.xml', 'rfc9990'),
+        (5, 'tenant-a', 'dmarc-aggregate', 'Late archive import',
+          'example.invalid', 50, 90, '2026-08-21T00:00:00.000Z', 2,
+          'raw/dmarc-aggregate/2026-08-21/late-import.xml', 'rfc7489');
     `);
     const repository = createD1ReportsFeatureRepository(database(sqlite));
 
@@ -96,6 +105,17 @@ describe("report browser D1 filtering", () => {
     });
 
     expect(reports.map(({ id }) => id)).toEqual([1]);
+
+    const newestPeriods = await repository.listReportBrowserItems("tenant-a", {
+      policyDomain: "example.invalid",
+      limit: 4,
+    });
+    expect(newestPeriods.map(({ id, recordCount }) => [id, recordCount])).toEqual([
+      [4, 4312],
+      [2, 1],
+      [3, 7],
+      [1, 1],
+    ]);
   });
 });
 

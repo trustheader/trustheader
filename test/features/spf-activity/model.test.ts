@@ -109,6 +109,51 @@ describe("SPF include activity", () => {
     expect(activity.caveats.join(" ")).toMatch(/standby/i);
   });
 
+  it("keeps nested authorising observations but omits include fall-through rows", async () => {
+    const root = "v=spf1 include:relay.invalid ~all";
+    const activity = await buildSpfActivity({
+      policyDomain: "example.invalid",
+      rangeDays: 30,
+      observations: [
+        { ip: "192.0.2.8", entityKey: "relay", entityName: "Relay", messageCount: 1234 },
+      ],
+      resolver: new FixtureResolver({
+        "example.invalid|TXT": [root],
+        "relay.invalid|TXT": ["v=spf1 include:leaf.invalid ~all"],
+        "leaf.invalid|TXT": ["v=spf1 ip4:192.0.2.8 -all"],
+      }),
+    });
+
+    expect(
+      activity.terms.map(({ term, depth, messageCount }) => [term, depth, messageCount]),
+    ).toEqual([
+      ["include:relay.invalid", 0, 1234],
+      ["include:leaf.invalid", 1, 1234],
+      ["ip4:192.0.2.8", 2, 1234],
+      ["~all", 0, 0],
+    ]);
+    expect(activity.sourceRecord).toBe(root);
+    expect(activity.prunePreview).toEqual({ record: root, removedTerms: [], publishes: false });
+  });
+
+  it("keeps a redirect's terminal policy and an include's positive all visible", async () => {
+    const activity = await buildSpfActivity({
+      policyDomain: "example.invalid",
+      rangeDays: 30,
+      observations: [],
+      resolver: new FixtureResolver({
+        "example.invalid|TXT": ["v=spf1 include:relay.invalid redirect=policy.invalid"],
+        "relay.invalid|TXT": ["v=spf1 +all"],
+        "policy.invalid|TXT": ["v=spf1 -all"],
+      }),
+    });
+
+    expect(activity.terms.filter(({ kind }) => kind === "all").map(({ term }) => term)).toEqual([
+      "+all",
+      "-all",
+    ]);
+  });
+
   it("never prunes an unenumerable mechanism or presents it as none observed", async () => {
     const activity = await buildSpfActivity({
       policyDomain: "example.invalid",

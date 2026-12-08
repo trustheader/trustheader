@@ -66,6 +66,7 @@ export async function buildSpfActivity(input: {
     await appendNodeTerms({
       node: analysis.root,
       depth: 0,
+      withinInclude: false,
       path: "root",
       observations: input.observations,
       resolver: input.resolver,
@@ -100,6 +101,7 @@ export async function buildSpfActivity(input: {
 async function appendNodeTerms(input: {
   readonly node: SpfTreeNode;
   readonly depth: number;
+  readonly withinInclude: boolean;
   readonly path: string;
   readonly observations: readonly SpfSourceObservation[];
   readonly resolver: Resolver;
@@ -109,6 +111,8 @@ async function appendNodeTerms(input: {
   for (let index = 0; index < mechanisms.length; index += 1) {
     const mechanism = mechanisms[index];
     if (mechanism === undefined) continue;
+    // A non-pass fallback in an include subtree does not set the caller's policy.
+    if (input.withinInclude && mechanism.kind === "all" && mechanism.qualifier !== "+") continue;
     const treeTerm = input.node.terms[index];
     const id = `${input.path}:${String(index)}`;
     input.terms.push(
@@ -127,6 +131,7 @@ async function appendNodeTerms(input: {
         ...input,
         node: treeTerm.child,
         depth: input.depth + 1,
+        withinInclude: input.withinInclude || mechanism.kind === "include",
         path: `${id}:child`,
       });
     }

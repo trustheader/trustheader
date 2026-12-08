@@ -177,10 +177,7 @@ export function ManagedRecordDrift({
               {record.management === "managed" ? "Managed by this service" : "Unmanaged"}
             </span>
           </p>
-          <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-            <RecordValue title="Previous verified value" observation={record.previous} copyable />
-            <RecordValue title="Current observed value" observation={record.current} />
-          </div>
+          <RecordComparison previous={record.previous} current={record.current} />
           {record.management === "managed" && record.restore.available ? (
             <div className="grid gap-2 border-t border-border pt-4">
               <p className="text-sm text-ink-soft">
@@ -272,7 +269,40 @@ function RestoreConfirmation({ record, onCancel, onConfirm, busy }) {
   );
 }
 
-function RecordValue({ title, observation, copyable = false }) {
+function RecordComparison({ previous, current }) {
+  const comparable = previous.state !== "unresolved" && current.state !== "unresolved";
+  return (
+    <div className="grid min-w-0 gap-3">
+      <p className="text-xs text-ink-soft">
+        {comparable
+          ? "− Previous only · + Current only"
+          : "The two observations cannot be compared because a DNS answer was unresolved."}
+      </p>
+      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+        <RecordValue
+          title="Previous verified value"
+          observation={previous}
+          otherValues={comparable ? new Set(current.values) : null}
+          difference="removed"
+        />
+        <RecordValue
+          title="Current observed value"
+          observation={current}
+          otherValues={comparable ? new Set(previous.values) : null}
+          difference="added"
+        />
+      </div>
+    </div>
+  );
+}
+
+function RecordValue({ title, observation, otherValues, difference }) {
+  const copyable = observation.state === "present";
+  const changes = (value) => otherValues !== null && !otherValues.has(value);
+  const values = [...observation.values].sort(
+    (left, right) =>
+      Number(changes(left)) - Number(changes(right)) || (left < right ? -1 : Number(left > right)),
+  );
   return (
     <section className="min-w-0" aria-label={title}>
       <h4 className="text-sm font-semibold">{title}</h4>
@@ -285,21 +315,37 @@ function RecordValue({ title, observation, copyable = false }) {
         </span>{" "}
         at <Timestamp value={observation.observedAt} />
       </p>
-      {observation.values.length === 0 ? (
-        <p>No value observed.</p>
+      {values.length === 0 ? (
+        <p>{observation.state === "unresolved" ? "Value unavailable." : "No value observed."}</p>
       ) : (
-        <ul className="mt-3 grid gap-2">
-          {observation.values.map((value) => (
-            <li className="grid min-w-0 gap-2 border-t border-border pt-2" key={value}>
-              <code
-                className="break-all text-xs"
-                {...(copyable ? { "data-copy-value": value } : {})}
+        <ul className="mt-3 grid gap-1">
+          {values.map((value) => {
+            const changed = changes(value);
+            const added = difference === "added";
+            const tint = !changed ? "" : added ? "bg-ok/10" : "bg-fail/10";
+            return (
+              <li
+                className={`grid min-w-0 grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-2 border-t border-border px-2 py-2 ${tint}`}
+                key={value}
               >
-                {value}
-              </code>
-              {copyable ? <CopyValueButton label={title.toLowerCase()} value={value} /> : null}
-            </li>
-          ))}
+                <span aria-hidden="true" className="font-mono text-sm font-semibold">
+                  {changed ? (added ? "+" : "−") : ""}
+                </span>
+                <div className="min-w-0">
+                  {changed ? (
+                    <span className="sr-only">{added ? "Added: " : "Removed: "}</span>
+                  ) : null}
+                  <code
+                    className="block whitespace-pre-wrap text-xs [overflow-wrap:anywhere]"
+                    {...(copyable ? { "data-copy-value": value } : {})}
+                  >
+                    {value}
+                  </code>
+                </div>
+                {copyable ? <CopyValueButton label={title.toLowerCase()} value={value} /> : null}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -321,20 +367,20 @@ function CopyValueButton({ label, value }) {
     }
   }
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="contents">
       <Button
-        className="min-h-0 w-fit"
-        size="sm"
+        size="icon-sm"
         variant="outline"
         type="button"
         aria-describedby={statusId}
         aria-label={`Copy ${label}: ${value}`}
+        title={`Copy ${label}`}
         onClick={() => void copy()}
       >
-        <CopyIcon aria-hidden="true" size={14} /> Copy value
+        <CopyIcon aria-hidden="true" size={14} />
       </Button>
       <span
-        className="text-xs text-ink-muted"
+        className={state === "idle" ? "sr-only" : "col-start-2 col-end-4 text-xs text-ink-muted"}
         id={statusId}
         role="status"
         aria-live="polite"

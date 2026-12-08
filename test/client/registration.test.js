@@ -62,6 +62,25 @@ describe("registration portfolio client", () => {
     );
   });
 
+  it("renders known expiry in console UTC rather than the registry's transport format", () => {
+    const markup = renderToStaticMarkup(
+      createElement(RegistrationView, {
+        registrations: [
+          {
+            domain: "example.invalid",
+            refreshOutcome: "not-yet-observed",
+            expiresAt: "2028-11-02T18:45:39+01:00",
+            lockCodes: [],
+            nameservers: [],
+            delegationSigned: null,
+          },
+        ],
+      }),
+    );
+    expect(markup).toContain('dateTime="2028-11-02T18:45:39+01:00"');
+    expect(markup).toContain(">02 Nov 2028, 17:45 UTC</time>");
+  });
+
   it("renders populated registration data as a bounded, focusable list table", () => {
     const markup = renderToStaticMarkup(
       createElement(RegistrationView, {
