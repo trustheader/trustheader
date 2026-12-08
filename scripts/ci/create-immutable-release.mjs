@@ -1,9 +1,11 @@
 import { appendFile, readFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const FULL_SHA = /^[0-9a-f]{40}$/u;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
+const POST_CREATE_READBACK_DELAYS_MS = [250, 500, 1_000, 2_000];
 function object(value, label) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${label} must be a JSON object`);
@@ -93,23 +95,44 @@ async function resolveTagSha(api, tagName, tag) {
   return target.sha;
 }
 
-async function verifyExactReleaseState(api, tagName, expectedSha) {
+function partialReleaseStateError(tagName) {
+  return new Error(`${tagName} has partial release state; refusing to repair it`);
+}
+
+async function verifyExactReleaseState(api, tagName, expectedSha, { afterCreation = false } = {}) {
   const tag = await api.optional(`/git/ref/tags/${tagName}`, `${tagName} tag readback`);
   const release = await api.optional(`/releases/tags/${tagName}`, `${tagName} release readback`);
-  if ((tag === undefined) !== (release === undefined)) {
-    throw new Error(`${tagName} has partial release state; refusing to repair it`);
-  }
-  if (tag === undefined) return { exists: false };
+  const partial = (tag === undefined) !== (release === undefined);
+  if (partial && !afterCreation) throw partialReleaseStateError(tagName);
+  if (tag === undefined && release === undefined) return { exists: false };
 
-  const tagSha = await resolveTagSha(api, tagName, tag);
-  const releaseTarget = release.target_commitish;
-  if (!FULL_SHA.test(releaseTarget ?? "")) {
+  const tagSha = tag === undefined ? undefined : await resolveTagSha(api, tagName, tag);
+  const releaseTarget = release?.target_commitish;
+  if (release !== undefined && !FULL_SHA.test(releaseTarget ?? "")) {
     throw new Error(`${tagName} release target must be a full immutable commit SHA`);
+  }
+  if (partial) {
+    // A 404 is retryable only if the object we can already see points at the tested SHA.
+    return { exists: false, retryablePartial: (tagSha ?? releaseTarget) === expectedSha };
   }
   if (tagSha !== releaseTarget) {
     throw new Error(`${tagName} tag and release target disagree`);
   }
   return { exists: true, matchesExpected: tagSha === expectedSha };
+}
+
+async function verifyCreatedReleaseState(api, tagName, expectedSha) {
+  const read = () => verifyExactReleaseState(api, tagName, expectedSha, { afterCreation: true });
+  let state = await read();
+  for (const delayMs of POST_CREATE_READBACK_DELAYS_MS) {
+    if (!state.retryablePartial) break;
+    await delay(delayMs);
+    state = await read();
+  }
+  if (state.retryablePartial) throw partialReleaseStateError(tagName);
+  if (!state.exists || !state.matchesExpected) {
+    throw new Error(`${tagName} did not resolve to the exact tested SHA after creation`);
+  }
 }
 
 async function releasePullRequest(api, sha, version) {
@@ -309,10 +332,7 @@ export async function createOrVerifyImmutableRelease({
     // This readback is deliberately inside the creation operation. No release
     // output is authorized until both GitHub objects resolve to the immutable
     // workflow_run SHA that was checked out and tested.
-    const created = await verifyExactReleaseState(api, tagName, sha);
-    if (!created.exists || !created.matchesExpected) {
-      throw new Error(`${tagName} did not resolve to the exact tested SHA after creation`);
-    }
+    await verifyCreatedReleaseState(api, tagName, sha);
   }
   await reconcileReleasePullRequestLifecycle(api, pullRequest);
 

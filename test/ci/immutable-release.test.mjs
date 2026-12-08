@@ -2,8 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createOrVerifyImmutableRelease } from "../../scripts/ci/create-immutable-release.mjs";
 
+vi.mock("node:timers/promises", () => ({ setTimeout: async () => {} }));
+
 const sha = "0123456789abcdef0123456789abcdef01234567";
 const repository = "m7kni/dmarc-reporties";
+const tagPath = `/repos/${repository}/git/ref/tags/v1.2.3`;
+const releasePath = `/repos/${repository}/releases/tags/v1.2.3`;
 const files = {
   ".release-please-manifest.json": JSON.stringify({ ".": "1.2.3" }),
   "package.json": JSON.stringify({ version: "1.2.3" }),
@@ -31,12 +35,19 @@ function releaseState({
   existing = false,
   parents = [{ sha: "a".repeat(40) }, { sha: "b".repeat(40) }],
   pendingDeleteStatus = 200,
+  postCreateStatuses = {},
   pullRequestLabels = ["autorelease: tagged"],
   pullRequests,
   tagSha = sha,
   targetSha = sha,
 } = {}) {
-  let created = existing;
+  let created = false;
+  const readIndex = { tag: 0, release: 0 };
+  const readStatus = (kind) => {
+    if (!created) return existing ? 200 : 404;
+    const index = readIndex[kind]++;
+    return postCreateStatuses[kind]?.[index] ?? 200;
+  };
   const calls = [];
   const fetcher = vi.fn(async (url, options = {}) => {
     const path = new URL(url).pathname;
@@ -64,15 +75,15 @@ function releaseState({
         ],
       );
     }
-    if (path.endsWith("/git/ref/tags/v1.2.3")) {
-      return created
-        ? response(200, { object: { sha: tagSha, type: "commit" } })
-        : response(404, { message: "Not Found" });
+    if (path === tagPath) {
+      return response(readStatus("tag"), { object: { sha: tagSha, type: "commit" } });
     }
-    if (path.endsWith("/releases/tags/v1.2.3")) {
-      return created
-        ? response(200, { id: 123, tag_name: "v1.2.3", target_commitish: targetSha })
-        : response(404, { message: "Not Found" });
+    if (path === releasePath) {
+      return response(readStatus("release"), {
+        id: 123,
+        tag_name: "v1.2.3",
+        target_commitish: targetSha,
+      });
     }
     if (path.endsWith(`/repos/${repository}/releases`) && options.method === "POST") {
       created = true;
@@ -141,6 +152,71 @@ describe("immutable GitHub release creation", () => {
       `/repos/${repository}/git/ref/tags/v1.2.3`,
       `/repos/${repository}/releases/tags/v1.2.3`,
     ]);
+  });
+
+  function postCreateCalls(state) {
+    const post = state.calls.findIndex(({ method }) => method === "POST");
+    return state.calls.slice(post).map(({ method, path }) => `${method} ${path}`);
+  }
+
+  const createCall = `POST /repos/${repository}/releases`;
+  const tagRead = `GET ${tagPath}`;
+  const releaseRead = `GET ${releasePath}`;
+
+  it.each(["tag", "release"])("retries a transient post-create %s 404", async (missing) => {
+    const state = releaseState({
+      postCreateStatuses: { [missing]: [404, 404] },
+      pullRequestLabels: ["autorelease: pending"],
+    });
+
+    await expect(
+      createOrVerifyImmutableRelease(options({ fetcher: state.fetcher })),
+    ).resolves.toEqual({ releaseAuthorized: true, releaseCreated: true, sha, tagName: "v1.2.3" });
+    expect(postCreateCalls(state)).toEqual([
+      createCall,
+      tagRead,
+      releaseRead,
+      tagRead,
+      releaseRead,
+      tagRead,
+      releaseRead,
+      `POST /repos/${repository}/issues/26/labels`,
+      `DELETE /repos/${repository}/issues/26/labels/autorelease%3A%20pending`,
+      `GET /repos/${repository}/pulls/26`,
+    ]);
+  });
+
+  it("fails closed when the post-create 404 mismatch outlasts the retry window", async () => {
+    const state = releaseState({ postCreateStatuses: { tag: Array(5).fill(404) } });
+
+    await expect(
+      createOrVerifyImmutableRelease(options({ fetcher: state.fetcher })),
+    ).rejects.toThrow("partial release state; refusing to repair it");
+    expect(postCreateCalls(state)).toEqual([
+      createCall,
+      ...Array.from({ length: 5 }, () => [tagRead, releaseRead]).flat(),
+    ]);
+  });
+
+  const otherSha = "f".repeat(40);
+  it.each([
+    [{ postCreateStatuses: { tag: [404], release: [404] } }, "exact tested SHA"],
+    [{ postCreateStatuses: { release: [503] } }, "release readback failed with HTTP 503"],
+    [{ tagSha: otherSha, targetSha: otherSha }, "exact tested SHA"],
+    [{ tagSha: otherSha }, "tag and release target disagree"],
+    [{ tagSha: otherSha, postCreateStatuses: { release: [404] } }, "exact tested SHA"],
+    [{ targetSha: otherSha, postCreateStatuses: { tag: [404] } }, "exact tested SHA"],
+    [
+      { targetSha: "main", postCreateStatuses: { tag: [404] } },
+      "release target must be a full immutable commit SHA",
+    ],
+  ])("does not retry other post-create states (%j)", async (stateOptions, error) => {
+    const state = releaseState({ ...stateOptions, pullRequestLabels: ["autorelease: pending"] });
+
+    await expect(
+      createOrVerifyImmutableRelease(options({ fetcher: state.fetcher })),
+    ).rejects.toThrow(error);
+    expect(postCreateCalls(state)).toEqual([createCall, tagRead, releaseRead]);
   });
 
   it("releases a squash-merged release pull request, which has one parent", async () => {
@@ -280,17 +356,28 @@ describe("immutable GitHub release creation", () => {
     ).rejects.toThrow("full immutable commit SHA");
   });
 
-  it("rejects a partial existing tag/release state instead of repairing it", async () => {
-    const fetcher = vi.fn(async (url) =>
-      new URL(url).pathname.includes("/git/ref/tags/")
-        ? response(200, { object: { sha, type: "commit" } })
-        : response(404, { message: "Not Found" }),
-    );
+  it.each([tagPath, releasePath])(
+    "rejects a partial existing state immediately (%s)",
+    async (missing) => {
+      const state = releaseState({ existing: true });
+      const fetcher = vi.fn(async (url, request) => {
+        if (new URL(url).pathname === missing && fetcher.mock.calls.length <= 2) {
+          return response(404, { message: "Not Found" });
+        }
+        return state.fetcher(url, request);
+      });
 
-    await expect(createOrVerifyImmutableRelease(options({ fetcher }))).rejects.toThrow(
-      "partial release state",
-    );
-  });
+      await expect(createOrVerifyImmutableRelease(options({ fetcher }))).rejects.toThrow(
+        "partial release state",
+      );
+      expect(
+        fetcher.mock.calls.map(([url, request]) => [new URL(url).pathname, request.method]),
+      ).toEqual([
+        [tagPath, undefined],
+        [releasePath, undefined],
+      ]);
+    },
+  );
 
   it("rejects a manifest/package mismatch before any GitHub mutation", async () => {
     const fetcher = vi.fn();
