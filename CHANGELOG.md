@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.2](https://github.com/m7kni/dmarc-reporties/compare/v0.39.1...v0.39.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **processor:** degrade daily runs with missing lookalike supplements ([#803](https://github.com/m7kni/dmarc-reporties/issues/803)) ([41e521b](https://github.com/m7kni/dmarc-reporties/commit/41e521bb5c57c7167b93ecfc4b6a6730ed0a75fa))
+
+
+### Documentation
+
+* **ci:** calibrate the recorded CI wait budget ([#798](https://github.com/m7kni/dmarc-reporties/issues/798)) ([39055a8](https://github.com/m7kni/dmarc-reporties/commit/39055a8f0a1395771672b3eacda989caae09993c))
+
 ## [0.39.1](https://github.com/m7kni/dmarc-reporties/compare/v0.39.0...v0.39.1) (2026-12-08)
 
 
