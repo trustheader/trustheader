@@ -137,30 +137,30 @@ const assessment = {
   warnings: [],
 };
 
+function renderDetail(selected) {
+  return renderToStaticMarkup(
+    createElement(RolloutView, { assessments: [selected], selectedDomain: selected.policyDomain }),
+  );
+}
+
 describe("rollout client surface", () => {
   it("labels an undecided nonblocking sender honestly and neutrally", () => {
-    const markup = renderToStaticMarkup(
-      createElement(RolloutView, {
-        assessments: [
-          {
-            ...assessment,
-            impacts: [],
-            senderRemediations: [
-              {
-                ...assessment.senderRemediations[0],
-                rank: null,
-                blocking: false,
-                blockerKinds: [],
-                decision: "unreviewed",
-                progress: "needs-review",
-                availability: "unavailable",
-                exactRecords: [],
-              },
-            ],
-          },
-        ],
-      }),
-    );
+    const markup = renderDetail({
+      ...assessment,
+      impacts: [],
+      senderRemediations: [
+        {
+          ...assessment.senderRemediations[0],
+          rank: null,
+          blocking: false,
+          blockerKinds: [],
+          decision: "unreviewed",
+          progress: "needs-review",
+          availability: "unavailable",
+          exactRecords: [],
+        },
+      ],
+    });
     expect(markup).toContain("Decision needed");
     expect(markup).not.toContain("Decision recorded");
     expect(markup).not.toContain("Needs review");
@@ -260,9 +260,9 @@ describe("rollout client surface", () => {
   });
 
   it("renders a conservative hold without presenting missing evidence as zero", () => {
-    const markup = renderToStaticMarkup(createElement(RolloutView, { assessments: [assessment] }));
-
-    expect(markup).toContain("Rollout &amp; enforcement");
+    const summary = renderToStaticMarkup(createElement(RolloutView, { assessments: [assessment] }));
+    expect(summary).toContain("Rollout &amp; enforcement");
+    const markup = renderDetail(assessment);
     expect(markup).toContain("Cannot evaluate");
     expect(markup).toContain("19 of 30 minimum days observed");
     expect(markup).toContain("Impact unavailable");
@@ -298,15 +298,14 @@ describe("rollout client surface", () => {
       senderRemediations: [],
     };
 
-    const markup = renderToStaticMarkup(
-      createElement(RolloutView, { assessments: [entityAssessment] }),
-    );
+    const markup = renderDetail(entityAssessment);
 
     expect(markup).toContain("Not ready · 1 blocker");
-    expect(markup).toContain("Fictional Mail");
+    expect(markup.match(/<h4[^>]*>Fictional Mail<\/h4>/gu)).toHaveLength(1);
+    expect(markup).toContain("Decision needed");
+    expect(markup).not.toContain("FAIL");
     expect(markup).toContain("Review remediation");
     expect(markup).toContain('href="/sources"');
-    expect(markup).toContain("Platform-level blockers are listed below");
   });
 
   it("frames an already-enforcing domain as maintain and verify", () => {
@@ -322,14 +321,14 @@ describe("rollout client surface", () => {
       readiness: { ...assessment.readiness, state: "maintain-and-verify" },
     };
 
-    const markup = renderToStaticMarkup(createElement(RolloutView, { assessments: [enforcing] }));
+    const markup = renderDetail(enforcing);
 
     expect(markup).toContain("Maintain and verify · 1 blocker");
     expect(markup).not.toContain("Not yet");
   });
 
   it("renders volume-ranked exact remediation with platform guidance", () => {
-    const markup = renderToStaticMarkup(createElement(RolloutView, { assessments: [assessment] }));
+    const markup = renderDetail(assessment);
 
     expect(markup).toContain("Blocking sender remediation");
     expect(markup).toContain("Priority 1");
@@ -362,21 +361,15 @@ describe("rollout client surface", () => {
       detail:
         "The exact record is unavailable from stored evidence; obtain it from the sender owner rather than guessing.",
     };
-    const markup = renderToStaticMarkup(
-      createElement(RolloutView, {
-        assessments: [
-          {
-            ...assessment,
-            readiness: {
-              ...assessment.readiness,
-              state: "not-ready",
-              blockingSourceCount: 2,
-            },
-            senderRemediations: [seededBlockingSender, seededUnavailableSender],
-          },
-        ],
-      }),
-    );
+    const markup = renderDetail({
+      ...assessment,
+      readiness: {
+        ...assessment.readiness,
+        state: "not-ready",
+        blockingSourceCount: 2,
+      },
+      senderRemediations: [seededBlockingSender, seededUnavailableSender],
+    });
 
     expect(markup).toContain('href="/sources/192.0.2.54#platform-remediation"');
     expect(markup).toContain("include:_spf.example.invalid");
@@ -390,21 +383,10 @@ describe("rollout client surface", () => {
     expect(sourceRemediationHref(sourceIp)).toBe(
       "/sources/2001%3Adb8%3A%3A11#platform-remediation",
     );
-    const markup = renderToStaticMarkup(
-      createElement(RolloutView, {
-        assessments: [
-          {
-            ...assessment,
-            senderRemediations: [
-              {
-                ...assessment.senderRemediations[0],
-                sourceIp,
-              },
-            ],
-          },
-        ],
-      }),
-    );
+    const markup = renderDetail({
+      ...assessment,
+      senderRemediations: [{ ...assessment.senderRemediations[0], sourceIp }],
+    });
     expect(markup).toContain('href="/sources/2001%3Adb8%3A%3A11#platform-remediation"');
   });
 
@@ -430,11 +412,7 @@ describe("rollout client surface", () => {
       progress: "dismissed-illegitimate",
       detail: "The durable source decision records this sender as unauthorized.",
     };
-    const markup = renderToStaticMarkup(
-      createElement(RolloutView, {
-        assessments: [{ ...assessment, senderRemediations: [unavailable, dismissed] }],
-      }),
-    );
+    const markup = renderDetail({ ...assessment, senderRemediations: [unavailable, dismissed] });
 
     expect(markup).toContain("Exact SPF or DKIM record unavailable");
     expect(markup).toContain("Dismissed as illegitimate");
@@ -445,7 +423,7 @@ describe("rollout client surface", () => {
 
 describe("rollout v2 findings contract", () => {
   it("marks findings while retaining the record handoff without an apply action", () => {
-    const markup = renderToStaticMarkup(createElement(RolloutView, { assessments: [assessment] }));
+    const markup = renderDetail(assessment);
 
     expect(markup).toContain('data-v2-findings="rollout"');
     expect(markup).toContain("This view does not change policy.");

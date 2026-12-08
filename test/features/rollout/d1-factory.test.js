@@ -78,7 +78,12 @@ it("exercises the rollout factory against the applied schema with history and co
       messageCount: 100,
     }),
   ]);
-  const rendered = renderToStaticMarkup(createElement(RolloutView, { assessments: [withReports] }));
+  const rendered = renderToStaticMarkup(
+    createElement(RolloutView, {
+      assessments: [withReports],
+      selectedDomain: withReports.policyDomain,
+    }),
+  );
   expect(rendered).toContain("Decision needed");
   expect(rendered).toContain("37 reported rejected or quarantined");
   expect(rendered).not.toContain("If p=reject had been enforced");
@@ -93,7 +98,10 @@ it("exercises the rollout factory against the applied schema with history and co
   });
   expect(unpublished.readiness.suitableForEnforcement).toBe(false);
   const unpublishedMarkup = renderToStaticMarkup(
-    createElement(RolloutView, { assessments: [unpublished] }),
+    createElement(RolloutView, {
+      assessments: [unpublished],
+      selectedDomain: unpublished.policyDomain,
+    }),
   );
   expect(unpublishedMarkup).toContain("Start monitoring");
   expect(unpublishedMarkup).toContain(`rua=mailto:${"a".repeat(48)}@reports.example.invalid`);

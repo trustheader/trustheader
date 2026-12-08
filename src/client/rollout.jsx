@@ -1,5 +1,5 @@
 import { StatusWord, Button as UiButton } from "@m7kni/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
@@ -44,7 +44,8 @@ function StatusLabel({ tone = "neutral", children }) {
   if (tone === "neutral" || tone === "info") {
     return (
       <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-        ○ {children}
+        <span aria-hidden="true">○ </span>
+        <span>{children}</span>
       </span>
     );
   }
@@ -135,26 +136,61 @@ export async function loadRollout(request = defaultFetch, signal = undefined) {
 
 export default function RolloutPage() {
   const [state, setState] = useState({ status: "loading" });
-  const refresh = useCallback(async (signal) => {
-    setState({ status: "loading" });
-    try {
-      setState({
-        status: "ready",
-        assessments: await loadRollout(defaultFetch, signal),
-      });
-    } catch (error) {
-      if (error?.name === "AbortError") return;
-      setState({
-        status: "error",
-        detail: error instanceof Error ? error.message : "Rollout guidance could not be loaded.",
-      });
-    }
-  }, []);
+  const [attempt, setAttempt] = useState(0);
+  const [selectedDomain, setSelectedDomain] = useState(readRolloutDomain);
+  const heading = useRef(null);
+  const restoreFocus = useRef(false);
+
   useEffect(() => {
     const controller = new globalThis.AbortController();
-    void refresh(controller.signal);
+    void loadRollout(defaultFetch, controller.signal).then(
+      (assessments) => {
+        if (!controller.signal.aborted) setState({ status: "ready", assessments });
+      },
+      (error) => {
+        if (controller.signal.aborted) return;
+        setState({
+          status: "error",
+          detail: error instanceof Error ? error.message : "Rollout guidance could not be loaded.",
+        });
+      },
+    );
     return () => controller.abort();
-  }, [refresh]);
+  }, [attempt]);
+  useEffect(() => {
+    function onPopState() {
+      const domain = readRolloutDomain();
+      if (domain !== selectedDomain) {
+        restoreFocus.current = true;
+        setSelectedDomain(domain);
+      }
+    }
+    globalThis.addEventListener("popstate", onPopState);
+    return () => globalThis.removeEventListener("popstate", onPopState);
+  }, [selectedDomain]);
+  useEffect(() => {
+    if (restoreFocus.current && heading.current !== null) {
+      heading.current.focus({ preventScroll: true });
+      heading.current.closest('[data-screen="rollout"]')?.scrollIntoView({ block: "start" });
+      restoreFocus.current = false;
+    }
+  }, [selectedDomain, state.status]);
+
+  function navigate(event) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    event.preventDefault();
+    globalThis.history.pushState(null, "", event.currentTarget.href);
+    restoreFocus.current = true;
+    setSelectedDomain(readRolloutDomain());
+  }
 
   if (state.status === "loading") {
     return (
@@ -168,75 +204,164 @@ export default function RolloutPage() {
       <div data-screen="rollout">
         <ErrorState
           title="Rollout guidance could not load"
-          action={<Button onClick={() => void refresh()}>Try again</Button>}
+          action={
+            <Button
+              onClick={() => {
+                setState({ status: "loading" });
+                setAttempt((current) => current + 1);
+              }}
+            >
+              Try again
+            </Button>
+          }
         >
           <p>{state.detail}</p>
         </ErrorState>
       </div>
     );
   }
-  return <RolloutView assessments={state.assessments} />;
+  return (
+    <RolloutView
+      assessments={state.assessments}
+      selectedDomain={selectedDomain}
+      onNavigate={navigate}
+      heading={heading}
+    />
+  );
 }
 
-export function RolloutView({ assessments }) {
-  if (assessments.length === 0) {
-    return (
-      <div data-screen="rollout">
-        <PageHeading />
-        <RolloutGuidance />
-        <EmptySurface
-          title="No monitored domains are ready for rollout analysis"
-          action={
-            <Button as="a" href="/domains">
-              Review monitored domains
-            </Button>
-          }
-        >
-          <p>Add and verify a domain before TrustHeader can assess a policy change.</p>
-        </EmptySurface>
-      </div>
-    );
-  }
+function readRolloutDomain() {
+  return new globalThis.URLSearchParams(globalThis.location?.search).get("domain");
+}
 
+export function RolloutView({ assessments, selectedDomain = null, onNavigate, heading }) {
+  const assessment =
+    selectedDomain === null
+      ? undefined
+      : assessments.find(({ policyDomain }) => policyDomain === selectedDomain);
   return (
-    <div className="grid min-w-0 gap-6 text-ink" data-screen="rollout" data-v2-findings="rollout">
-      <PageHeading />
-      <RolloutGuidance />
-      <div className="grid min-w-0 gap-3" role="group" aria-label="Domain rollout summaries">
-        {assessments.map((assessment, index) => {
-          const status = recommendationStatus(assessment);
-          return (
-            <Surface key={assessment.policyDomain}>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2>{assessment.policyDomain}</h2>
-                  <StatusLabel tone={status.tone}>{status.label}</StatusLabel>
-                </div>
-                <Button as="a" intent="secondary" href={`#rollout-assessment-${String(index + 1)}`}>
-                  Review
+    <div className="grid min-w-0 gap-4 text-ink" data-screen="rollout" data-v2-findings="rollout">
+      {selectedDomain !== null ? (
+        <>
+          <a className="inline-link w-fit" href="/rollout" onClick={onNavigate}>
+            <span aria-hidden="true">← </span>All rollout domains
+          </a>
+          {assessment === undefined ? (
+            <>
+              <h1 ref={heading} tabIndex={-1}>
+                Rollout assessment unavailable
+              </h1>
+              <EmptySurface title="No assessment for this domain">
+                <p>Choose a domain from the rollout list to see its stored evidence.</p>
+              </EmptySurface>
+            </>
+          ) : (
+            <RolloutAssessmentSection assessment={assessment} heading={heading} />
+          )}
+        </>
+      ) : (
+        <>
+          <PageHeading heading={heading} />
+          <RolloutGuidance />
+          {assessments.length === 0 ? (
+            <EmptySurface
+              title="No monitored domains are ready for rollout analysis"
+              action={
+                <Button as="a" href="/domains">
+                  Review monitored domains
                 </Button>
-              </div>
-              <p>{assessment.recommendationDetail}</p>
-              <p className="text-sm text-ink-muted">
-                Current stage: {assessment.currentStage.label}
-                {assessment.currentStage.daysInStage === null
-                  ? ""
-                  : ` · ${String(assessment.currentStage.daysInStage)} days in stage`}
-              </p>
-            </Surface>
-          );
-        })}
-      </div>
-
-      {assessments.map((assessment, index) => (
-        <RolloutAssessmentSection
-          assessment={assessment}
-          id={`rollout-assessment-${String(index + 1)}`}
-          key={assessment.policyDomain}
-        />
-      ))}
+              }
+            >
+              <p>Add and verify a domain before TrustHeader can assess a policy change.</p>
+            </EmptySurface>
+          ) : (
+            <RolloutSummary assessments={assessments} onNavigate={onNavigate} />
+          )}
+        </>
+      )}
     </div>
   );
+}
+
+const summaryRow =
+  "min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)_5rem]";
+
+function RolloutSummary({ assessments, onNavigate }) {
+  return (
+    <div
+      className="min-w-0 border border-border bg-surface"
+      role="group"
+      aria-label="Domain rollout summaries"
+      data-rollout-summary=""
+    >
+      <div aria-hidden="true" className={`${summaryRow} hidden text-xs text-ink-muted sm:grid`}>
+        <span>Domain</span>
+        <span>Current stage</span>
+        <span>Next step</span>
+        <span>Blockers</span>
+      </div>
+      <ul className="m-0 list-none p-0">
+        {assessments.map((assessment) => {
+          const count = groupBlockers(assessment).size;
+          const status = recommendationStatus(assessment, count);
+          return (
+            <li
+              className={`${summaryRow} grid border-t border-border max-sm:first:border-t-0`}
+              key={assessment.policyDomain}
+            >
+              <div className="col-span-full min-w-0 sm:col-span-1">
+                <h2 className="text-sm font-semibold">
+                  <a
+                    className="inline-link font-mono [overflow-wrap:anywhere]"
+                    href={`/rollout?domain=${encodeURIComponent(assessment.policyDomain)}`}
+                    onClick={onNavigate}
+                  >
+                    {assessment.policyDomain}
+                    <span aria-hidden="true"> →</span>
+                  </a>
+                </h2>
+                <StatusLabel tone={status.tone}>{status.label}</StatusLabel>
+              </div>
+              <p className="col-span-full text-sm sm:col-span-1">
+                <span className="text-xs text-ink-muted sm:sr-only">Current stage: </span>
+                {assessment.currentStage.label}
+              </p>
+              <p className="text-sm">
+                <span className="text-xs text-ink-muted sm:sr-only">Next step: </span>
+                {nextStepLabel(assessment)}
+              </p>
+              <p className="text-right text-sm sm:text-left">
+                <span className="text-xs text-ink-muted sm:sr-only">Blockers: </span>
+                <span className="font-mono tabular-nums">{count.toLocaleString("en-GB")}</span>
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function canPublishNextRecord({ nextStep, nextAction, recommendation }) {
+  return (
+    nextAction !== null &&
+    !nextAction.blocked &&
+    (nextStep?.kind === "publish-monitoring" || recommendation === "advance")
+  );
+}
+
+function nextStepLabel(assessment) {
+  const { currentStage, nextStep } = assessment;
+  if (nextStep === null) {
+    return currentStage.kind === "reject" ? "Maintain and verify" : "Review current policy";
+  }
+  if (!canPublishNextRecord(assessment)) {
+    return `Review before p=${nextStep.targetPolicy}`;
+  }
+  if (nextStep.kind === "publish-monitoring") return "Publish monitoring policy";
+  if (nextStep.kind === "exit-testing") return `End testing for p=${nextStep.targetPolicy}`;
+  if (nextStep.kind === "replace-legacy-sampling") return "Replace legacy sampling";
+  return `Publish p=${nextStep.targetPolicy}`;
 }
 
 export function RolloutGuidance() {
@@ -256,37 +381,46 @@ export function RolloutGuidance() {
   );
 }
 
-function PageHeading() {
+function PageHeading({ heading }) {
   return (
     <header className="grid min-w-0 gap-1 border-b border-border pb-5">
       <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
         Guided policy rollout
       </p>
-      <h1>Rollout &amp; enforcement</h1>
-      <p>
-        Model what moving to stricter enforcement would have done to real mail, before you do it.
-        Recommendations err conservative: the cost of a wrong yes is lost legitimate mail; the cost
-        of a wrong no is a delayed rollout.
-      </p>
+      <h1 ref={heading} tabIndex={-1}>
+        Rollout &amp; enforcement
+      </h1>
+      <p>Review the evidence before you move to a stricter DMARC policy.</p>
     </header>
   );
 }
 
-function RolloutAssessmentSection({ assessment, id }) {
-  const status = recommendationStatus(assessment);
+function RolloutAssessmentSection({ assessment, heading }) {
+  const groups = groupBlockers(assessment);
+  const count = groups.size;
+  const status = recommendationStatus(assessment, count);
   const stage = assessment.currentStage;
   return (
-    <section className="grid min-w-0 gap-4" id={id} aria-labelledby={`${id}-title`}>
-      <div className="grid min-w-0 gap-1 border-b border-border pb-3">
+    <div className="grid min-w-0 gap-4" data-rollout-detail="">
+      <header className="grid min-w-0 gap-1 border-b border-border pb-3">
         <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
           Enforcement readiness assessment
         </p>
-        <h2 id={`${id}-title`}>{assessment.policyDomain}</h2>
-        <StatusLabel tone={status.tone}>{status.label}</StatusLabel>
-      </div>
+        <h1 className="font-mono [overflow-wrap:anywhere]" ref={heading} tabIndex={-1}>
+          {assessment.policyDomain}
+        </h1>
+        <StatusLabel tone={status.tone}>
+          {status.label}
+          {count === 0 ? "" : ` · ${String(count)} ${count === 1 ? "blocker" : "blockers"}`}
+        </StatusLabel>
+        <p className="text-sm text-ink-soft">{assessment.recommendationDetail}</p>
+      </header>
+
+      <NextRecord assessment={assessment} />
+      <BlockerReviews assessment={assessment} groups={groups} />
 
       <Surface>
-        <h3>Current stage</h3>
+        <h2>Current stage</h2>
         <dl className="grid gap-3 text-sm sm:grid-cols-2">
           <div>
             <dt>Stage</dt>
@@ -361,128 +495,238 @@ function RolloutAssessmentSection({ assessment, id }) {
           </ul>
         </Surface>
       )}
+    </div>
+  );
+}
 
-      <div className="grid min-w-0 gap-1 border-b border-border pb-3">
-        <h2>
-          {assessment.senderRemediations.some(({ blocking }) => blocking) ||
-          assessment.senderRemediations.length === 0
-            ? "Blocking sender remediation"
-            : "Sender decisions"}
-        </h2>
-        <p>
-          Active blockers are ranked by observed message volume. Exact DNS guidance appears only
-          when stored evidence determines it.
+function NextRecord({ assessment }) {
+  const { nextStep, nextAction } = assessment;
+  const publishable = canPublishNextRecord(assessment);
+  return (
+    <Surface
+      className="grid min-w-0 gap-3 border-t-2 border-primary"
+      aria-labelledby="rollout-next-record"
+    >
+      <div>
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Read-only DNS handoff
         </p>
+        <h2 id="rollout-next-record">Next DNS record</h2>
       </div>
-      {assessment.senderRemediations.length === 0 ? (
-        <Surface>
-          {assessment.blockers.some(({ sourceEntityKey }) => sourceEntityKey !== null) ? (
-            <>
-              <StatusLabel
-                tone={
-                  assessment.blockers.every(
-                    ({ kind, severity }) =>
-                      kind === "source-entity-decision" && severity === "warn",
-                  )
-                    ? "neutral"
-                    : "warn"
-                }
-              >
-                {assessment.blockers.every(
-                  ({ kind, severity }) => kind === "source-entity-decision" && severity === "warn",
-                )
-                  ? "Decision needed"
-                  : "Platform review required"}
-              </StatusLabel>
-              <p>Platform-level blockers are listed below; each named source is counted once.</p>
-            </>
-          ) : (
-            <>
-              <StatusLabel tone="success">No sender remediation open</StatusLabel>
-              <p>No observed sender currently blocks this rollout.</p>
-            </>
-          )}
-        </Surface>
+      {nextAction === null ? (
+        <p>{nextStep?.reason ?? "No next record is available for the current policy stage."}</p>
       ) : (
-        <div className="grid min-w-0 gap-3">
-          {assessment.senderRemediations.map((remediation) => (
-            <SenderRemediation remediation={remediation} key={remediation.sourceIp} />
-          ))}
-        </div>
+        <>
+          <p className="font-semibold">
+            {publishable ? nextStepLabel(assessment) : "Wait before publishing"}
+          </p>
+          <p>
+            {publishable
+              ? ""
+              : "This is the proposed record, not a recommendation to publish now. "}
+            {nextAction.mode === "delegated" ? "Delegated publication is configured. " : ""}
+            This view does not change policy.
+          </p>
+          <dl className="grid min-w-0 gap-3 border border-border bg-canvas p-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+            <div className="min-w-0">
+              <dt>DNS name</dt>
+              <dd>
+                <code className="[overflow-wrap:anywhere]">{nextAction.recordName}</code>
+              </dd>
+            </div>
+            <div>
+              <dt>Type</dt>
+              <dd>
+                <code>{nextAction.recordType}</code>
+              </dd>
+            </div>
+            <div className="min-w-0">
+              <dt>Value</dt>
+              <dd>
+                <code className="[overflow-wrap:anywhere]">{nextAction.recordValue}</code>
+              </dd>
+            </div>
+          </dl>
+        </>
       )}
-
-      <div className="grid min-w-0 gap-1 border-b border-border pb-3">
-        <h2>Blockers and prerequisites</h2>
-      </div>
-      {assessment.blockers.length === 0 ? (
-        <Surface>
-          <StatusLabel tone="success">No blockers found</StatusLabel>
-          <p>{assessment.readiness.basis}</p>
-        </Surface>
-      ) : (
-        <div className="grid min-w-0 gap-3">
-          {assessment.blockers.map((blocker) => (
-            <Surface key={blocker.id}>
-              <StatusLabel
-                tone={
-                  blocker.kind === "source-entity-decision" && blocker.severity === "warn"
-                    ? "neutral"
-                    : blocker.severity === "critical"
-                      ? "ember"
-                      : "warn"
-                }
-              >
-                {blocker.kind === "source-entity-decision" && blocker.severity === "warn"
-                  ? "Decision needed"
-                  : blocker.kind.replaceAll("-", " ")}
-              </StatusLabel>
-              <h3>{blocker.detail}</h3>
-              <p>{blocker.remediation}</p>
-              <Button as="a" intent="secondary" href={blocker.remediationHref}>
-                Review remediation
-              </Button>
-            </Surface>
-          ))}
-        </div>
-      )}
-
-      {assessment.nextStep === null ? null : (
-        <Surface className="grid min-w-0 gap-4">
-          <h3>Next step: {assessment.nextStep.targetPolicy}</h3>
-          <p>{assessment.nextStep.reason}</p>
-          {assessment.nextStep.prerequisites.length === 0 ? (
-            <p>No additional prerequisites were reported.</p>
-          ) : (
-            <ul>
-              {assessment.nextStep.prerequisites.map((prerequisite) => (
+      {nextStep === null ? null : (
+        <details className="border-t border-border pt-2">
+          <summary className="cursor-pointer font-medium">Before you publish</summary>
+          <p className="mt-2">{nextStep.reason}</p>
+          {nextStep.prerequisites.length === 0 ? null : (
+            <ul className="list-disc ps-5">
+              {nextStep.prerequisites.map((prerequisite) => (
                 <li key={prerequisite}>{prerequisite}</li>
               ))}
             </ul>
           )}
-          {assessment.nextAction === null ? null : (
-            <div
-              className={calloutClass({
-                surface: "canvas",
-                density: "compact",
-                className: "text-sm text-ink-soft",
-              })}
-              role="note"
-            >
-              <p>
-                This view does not change policy.{" "}
-                {assessment.nextAction.mode === "delegated"
-                  ? "Delegated publication is configured."
-                  : "Publish the exact DNS record through the domain workflow when the blockers are resolved."}
-              </p>
-              <p>
-                <code>{assessment.nextAction.recordName}</code> {assessment.nextAction.recordType}{" "}
-                <code>{assessment.nextAction.recordValue}</code>
-              </p>
-            </div>
-          )}
-        </Surface>
+        </details>
       )}
+    </Surface>
+  );
+}
+
+function remediationSourceKey({ platform, sourceIp }) {
+  return platform === null ? `address:${sourceIp}` : `catalogue:${platform.platformKey}`;
+}
+
+function groupBlockers({ blockers, senderRemediations }) {
+  const remediationsByAddress = blockers.some(
+    ({ sourceIp, sourceEntityKey }) => sourceIp !== null && sourceEntityKey === null,
+  )
+    ? new Map(senderRemediations.map((item) => [item.sourceIp, remediationSourceKey(item)]))
+    : null;
+  const groups = new Map();
+  for (const blocker of blockers) {
+    const address = blocker.sourceIp;
+    const key =
+      blocker.sourceEntityKey ??
+      (address === null
+        ? `prerequisite:${blocker.id}`
+        : (remediationsByAddress?.get(address) ?? `address:${address}`));
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [blocker]);
+    else group.push(blocker);
+  }
+  return groups;
+}
+
+function BlockerReviews({ assessment, groups }) {
+  const sources = new Map();
+  const prerequisites = [];
+  const addressKeys = new Map();
+  for (const [key, blockers] of groups) {
+    if (key.startsWith("prerequisite:")) {
+      prerequisites.push(...blockers);
+    } else {
+      for (const { sourceIp } of blockers) {
+        if (sourceIp !== null) addressKeys.set(sourceIp, key);
+      }
+      const { sourceEntityName, sender, sourceIp } = blockers[0];
+      sources.set(key, {
+        name: sourceEntityName,
+        fallback: sender ?? sourceIp,
+        blockers,
+        addresses: [],
+      });
+    }
+  }
+  for (const remediation of assessment.senderRemediations) {
+    const key = addressKeys.get(remediation.sourceIp) ?? remediationSourceKey(remediation);
+    const { platform, sender, sourceIp } = remediation;
+    let source = sources.get(key);
+    if (source === undefined) {
+      source = {
+        name: platform?.platformName ?? null,
+        fallback: sender ?? sourceIp,
+        blockers: [],
+        addresses: [],
+      };
+      sources.set(key, source);
+    }
+    source.name ??= platform?.platformName ?? null;
+    source.addresses.push(remediation);
+  }
+  return (
+    <section className="grid min-w-0 gap-3" aria-labelledby="rollout-blockers">
+      <h2 id="rollout-blockers">Blockers and prerequisites</h2>
+      {groups.size === 0 ? (
+        <Surface>
+          <StatusLabel tone="success">No blockers found</StatusLabel>
+          <p>{assessment.readiness.basis}</p>
+        </Surface>
+      ) : null}
+      {prerequisites.map((blocker) => (
+        <Surface key={blocker.id}>
+          <BlockerReason blocker={blocker} />
+        </Surface>
+      ))}
+      {sources.size === 0 ? null : (
+        <h3>
+          {assessment.senderRemediations.some(({ blocking }) => blocking)
+            ? "Blocking sender remediation"
+            : "Sender decisions"}
+        </h3>
+      )}
+      {[...sources].map(([key, source], index) => (
+        <SourceReview key={key} source={source} headingId={`rollout-source-${String(index)}`} />
+      ))}
     </section>
+  );
+}
+
+function SourceReview({ source, headingId }) {
+  const { name, fallback, blockers, addresses } = source;
+  const entityReasons = blockers.filter(({ sourceIp }) => sourceIp === null);
+  const addressReasons = blockers.filter(({ sourceIp }) => sourceIp !== null);
+  const hasDecisionBlocker = blockers.some(({ kind }) => isDecisionBlocker(kind));
+  const needsDecision =
+    hasDecisionBlocker || addresses.some(({ decision }) => decision === "unreviewed");
+  return (
+    <Surface className="grid min-w-0 gap-2" aria-labelledby={headingId}>
+      <h4 className="font-semibold [overflow-wrap:anywhere]" id={headingId}>
+        {name ?? fallback}
+      </h4>
+      {needsDecision ? <StatusLabel>Decision needed</StatusLabel> : null}
+      <BlockerReasons blockers={entityReasons} />
+      {addressReasons.length > 0 ? (
+        <details className="min-w-0 border-t border-border pt-2">
+          <summary className="cursor-pointer font-medium">Review address blockers</summary>
+          <BlockerReasons blockers={addressReasons} />
+        </details>
+      ) : null}
+      {addresses.length > 0 ? (
+        <details className="min-w-0 border-t border-border pt-2">
+          <summary className="cursor-pointer font-medium">
+            {`Review ${addresses.length.toLocaleString("en-GB")} ${addresses.length === 1 ? "address" : "addresses"}`}
+          </summary>
+          <ul className="divide-y divide-border">
+            {addresses.map((remediation) => (
+              <li className="py-3" key={remediation.sourceIp}>
+                <SenderRemediation remediation={remediation} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </Surface>
+  );
+}
+
+function isDecisionBlocker(kind) {
+  return kind === "source-entity-decision" || kind === "unidentified-sender";
+}
+
+function BlockerReasons({ blockers }) {
+  if (blockers.length === 0) return null;
+  return (
+    <ul className="grid gap-2">
+      {blockers.map((blocker) => (
+        <li key={blocker.id}>
+          <BlockerReason blocker={blocker} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function BlockerReason({ blocker }) {
+  const domainPrerequisite = blocker.sourceIp === null && blocker.sourceEntityKey === null;
+  return (
+    <div className="grid min-w-0 gap-1">
+      {isDecisionBlocker(blocker.kind) ? null : (
+        <StatusLabel
+          tone={domainPrerequisite && blocker.severity === "critical" ? "ember" : "warn"}
+        >
+          {blocker.kind.replaceAll("-", " ")}
+        </StatusLabel>
+      )}
+      <p className="font-medium [overflow-wrap:anywhere]">{blocker.detail}</p>
+      <p className="[overflow-wrap:anywhere]">{blocker.remediation}</p>
+      <a className="inline-link w-fit" href={blocker.remediationHref}>
+        Review remediation
+      </a>
+    </div>
   );
 }
 
@@ -491,26 +735,18 @@ export function sourceRemediationHref(sourceIp) {
 }
 
 function SenderRemediation({ remediation }) {
-  const progress =
-    !remediation.blocking && remediation.decision === "unreviewed"
-      ? { tone: "neutral", label: "Decision needed" }
-      : progressPresentation(remediation.progress);
+  const progress = progressPresentation(remediation.progress);
   const sourceHref = sourceRemediationHref(remediation.sourceIp);
   return (
-    <Surface>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-            {remediation.decision === "unreviewed" ? "Decision needed" : "Decision recorded"}
-            {remediation.rank === null ? "" : ` · Priority ${String(remediation.rank)}`}
-          </p>
-          <h3>
-            <code>{remediation.sourceIp}</code>
-            {remediation.sender === null ? "" : ` · ${remediation.sender}`}
-          </h3>
-        </div>
+    <div className="grid min-w-0 gap-2">
+      <p className="font-medium [overflow-wrap:anywhere]">
+        <code>{remediation.sourceIp}</code>
+        {remediation.sender === null ? "" : ` · ${remediation.sender}`}
+        {remediation.rank === null ? "" : ` · Priority ${String(remediation.rank)}`}
+      </p>
+      {remediation.decision === "unreviewed" ? null : (
         <StatusLabel tone={progress.tone}>{progress.label}</StatusLabel>
-      </div>
+      )}
       <p>
         {remediation.messageCount.toLocaleString("en-GB")} messages observed.
         {remediation.blockerKinds.length === 0
@@ -534,9 +770,7 @@ function SenderRemediation({ remediation }) {
           dismissed from remediation, not counted as fixed.
         </p>
       ) : !remediation.blocking ? (
-        <p>
-          Review the sender decision; no authentication remediation is currently blocking rollout.
-        </p>
+        <p>No authentication remediation is currently blocking rollout for this address.</p>
       ) : remediation.exactRecords.length > 0 ? (
         <div className="grid min-w-0 gap-3">
           {remediation.exactRecords.map((record) => (
@@ -549,7 +783,7 @@ function SenderRemediation({ remediation }) {
               key={`${record.kind}:${record.recordName}:${record.value}`}
             >
               <p>{record.instruction}</p>
-              <p>
+              <p className="[overflow-wrap:anywhere]">
                 <code>{record.recordName}</code> {record.recordType} <code>{record.value}</code>
               </p>
               <p className="text-sm text-ink-muted">
@@ -573,22 +807,21 @@ function SenderRemediation({ remediation }) {
       )}
 
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <Button as="a" intent="secondary" href={sourceHref}>
+        <a className="inline-link" href={sourceHref}>
           Review source decision
-        </Button>
+        </a>
         {remediation.platform?.guidanceUrl === null || remediation.platform === null ? null : (
-          <Button
-            as="a"
-            intent="ghost"
+          <a
+            className="inline-link [overflow-wrap:anywhere]"
             href={remediation.platform.guidanceUrl}
             target="_blank"
             rel="noreferrer"
           >
             Authentication setup for {remediation.platform.platformName}
-          </Button>
+          </a>
         )}
       </div>
-    </Surface>
+    </div>
   );
 }
 
@@ -602,7 +835,7 @@ function progressPresentation(progress) {
   if (progress === "dismissed-illegitimate") {
     return { tone: "neutral", label: "Dismissed as illegitimate" };
   }
-  return { tone: "ember", label: "Needs review" };
+  return { tone: "neutral", label: "Needs review" };
 }
 
 function formatDate(value) {
@@ -656,7 +889,7 @@ function PolicyImpact({ impact }) {
   );
 }
 
-function recommendationStatus(assessment) {
+function recommendationStatus(assessment, count) {
   if (assessment.nextStep?.kind === "publish-monitoring")
     return { tone: "neutral", label: "Start monitoring" };
   if (assessment.readiness.state === "ready") {
@@ -666,33 +899,9 @@ function recommendationStatus(assessment) {
     return { tone: "neutral", label: "Cannot evaluate" };
   }
   if (assessment.readiness.state === "maintain-and-verify") {
-    const count = assessment.blockers.length;
-    return {
-      tone: count === 0 ? "success" : "warn",
-      label: `Maintain and verify${count === 0 ? "" : ` · ${String(count)} ${count === 1 ? "blocker" : "blockers"}`}`,
-    };
+    return { tone: count === 0 ? "success" : "warn", label: "Maintain and verify" };
   }
-  if (assessment.readiness.state === "not-ready") {
-    const count = assessment.blockers.length;
-    return {
-      tone: "ember",
-      label: `Not ready · ${String(count)} ${count === 1 ? "blocker" : "blockers"}`,
-    };
-  }
-  if (assessment.recommendation === "advance") {
-    return { tone: "success", label: "Likely safe to advance" };
-  }
-  if (assessment.recommendation === "complete") {
-    return { tone: "success", label: "Enforcement complete" };
-  }
-  if (assessment.recommendation === "unavailable") {
-    return { tone: "neutral", label: "Unavailable" };
-  }
-  const count = assessment.blockers.length;
-  return {
-    tone: count === 0 ? "warn" : "ember",
-    label: `Not yet · ${String(count)} ${count === 1 ? "blocker" : "blockers"}`,
-  };
+  return { tone: "neutral", label: "Not ready" };
 }
 
 function mechanismLabel(stage) {
