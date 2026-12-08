@@ -92,7 +92,7 @@ cleaned up by an `EXIT` trap), validates every returned version ID, and only the
 uploaded versions at 100 percent in dependency order. Each version is tagged with the exact released
 commit SHA.
 
-### Authenticated smoke, public readiness and asset freshness
+### Authenticated smoke, public readiness, asset freshness and browser smoke
 
 After deploying all Workers and triggers, `production-deploy` runs:
 
@@ -101,10 +101,15 @@ After deploying all Workers and triggers, `production-deploy` runs:
    (`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`);
 2. `scripts/ci/verify-public-production-readiness.mjs` — control-plane, authoritative/recursive DNS,
    and anonymous HTTPS `/v1/tls` contract checks on the public Worker's custom domain;
-3. `scripts/ci/await-deployed-assets.mjs` — polls the deployed app origin for up to three minutes
-   until every asset path referenced by `dist/client/index.html` is served live.
+3. `scripts/ci/await-deployed-assets.mjs` - polls the deployed app origin for up to three minutes
+   until every asset path referenced by `dist/client/index.html` is served live;
+4. `scripts/ci/run-release-browser-smoke.mjs` - checks that the authenticated app mounts and serves
+   the source offer. The browser blocks writes and intercepts the overview API request instead of
+   sending it upstream. The live API read is the separate authenticated smoke above.
 
-Only after all three pass does the workflow publish `final-production-deployment-status`.
+Only after these gates pass does the workflow publish `final-production-deployment-status`.
+Public readiness checks the TLS endpoint's method contract, not submission or processing. A
+successful release status is not evidence of a new report reaching the queue or processor.
 
 ## What CI deliberately does not do
 
@@ -116,20 +121,43 @@ GitHub Actions. The practical consequence: a first deploy of a fresh Worker thro
 up with its secrets unset, and the application fails closed (for example, the `app` Worker refuses
 every request) until an operator sets them.
 
-## Rollback
+## Production release recovery
 
-The pipeline gives you versioned uploads: every Worker version is tagged with the triggering commit's
-SHA (`--tag "$GITHUB_SHA"`), and `wrangler versions deploy` can in principle redeploy any earlier
-uploaded version by its version ID. Beyond that, the repository does not provide a rollback script or
-a documented rollback procedure — there is no `scripts/ci/rollback.mjs` or equivalent. Recovering a
-previous Worker version means locating its version ID (for example with `wrangler versions list` for
-the affected environment) and redeploying it by hand for each Worker that needs it.
+Fix forward through a pull request and the normal release. If that is not possible, use a reviewed
+revert pull request through the same release path, and only if it is compatible with the state
+already deployed. Do not redeploy stored Worker versions directly. An old version ID identifies
+what ran then; it cannot restore D1, Durable Object classes, bindings, routes or container images.
+Keep applied migrations intact. Repair schema with an additive forward migration.
 
-D1 migrations are strictly forward: `migrations/README.md` states that migration numbers are immutable
-and that the only sanctioned repair path is a new, additive forward migration, or restoring a verified
-backup for a populated database. There is no automated down-migration. Treat a bad release as
-something you roll forward from, not back through, unless you have already taken and verified a D1
-backup.
+For an incident, select a named, known-good immutable release, not necessarily the previous tag.
+Verify its exact commit, Release run and attempt, and successful final production deployment status
+against GitHub. Use deployment history to verify the single version serving 100% for every Worker
+at that successful gate and match each version's release tag to that commit SHA. An uploaded
+version, an intermediate app class-migration deploy or a guessed ID is not evidence. Include the
+SMTP probe Worker; separately check the image and rollout before even considering a revert. If an
+older release cannot be verified, do not build a plan from it.
+
+Keep that evidence in a private file outside the repository. The recovery planner checks its shape
+and consistency with local Git history, but does not authenticate the file or query production.
+Use `schemaVersion: 1`, `tag`, `sourceSha`, `runId` (a decimal string), `runAttempt` (an integer),
+`productionDeploymentId` (a decimal string), `productionStatus: "success"` and a `workers` array.
+Each Worker entry has `environment` (the Wrangler environment key), `versionId`, `sourceSha` (its
+verified SHA annotation) and `trafficPercentage: 100`. No hostnames, resource bindings or
+credentials belong in the file. Do not put the evidence or plan output in a PR or hosted artefact.
+
+From a complete local checkout with both verified release tags:
+
+```sh
+just release-recovery-plan v0.0.1 v0.0.2 "$PRIVATE_RELEASE_EVIDENCE" < /dev/null
+```
+
+The command prints a dry plan only. It reads local evidence and Git, never a live service. It
+refuses missing or inconsistent evidence rather than falling back to a nearby version or a
+partial roster. The named failed release is a source baseline, not a claim about currently live
+versions after a partial deploy. Before a revert, read back the current state and check applied
+D1 and Durable Object migrations, effective bindings and triggers, queued work and the deployed
+SMTP probe image. A change flagged by the planner calls for fix-forward; no flag does not prove
+compatibility. Unknown compatibility also calls for fix-forward.
 
 ## Versioned releases and self-host upgrades
 
@@ -198,10 +226,10 @@ or restore the verified backup, never by editing an applied migration or applyin
 
 ### Rollback boundary
 
-If code is bad but the schema is compatible, redeploy the previously recorded Worker version IDs.
-There is no automated down-migration. If the target release applied a schema change, keep that
-migration applied and repair forward, or restore the verified backup and then deploy a compatible
-version. Do not roll back code across a migration solely because the release tag is older.
+For this repository's production deployment, follow [Production release recovery](#production-release-recovery).
+For an independent self-hosted installation, version IDs are only a code reference. Keep applied
+migrations and repair forward unless you can restore a verified backup and deploy compatible code.
+Do not roll back code across a migration solely because the release tag is older.
 
 ## Cross-references
 

@@ -116,6 +116,12 @@ release-evidence output="release-dependency-evidence.json":
 release-evidence-check evidence="release-dependency-evidence.json":
     npm run release:evidence:check -- --evidence {{ quote(evidence) }}
 
+# print a private, offline recovery comparison; never deploys
+[group('release')]
+[positional-arguments]
+release-recovery-plan known_good failed evidence:
+    node scripts/ci/release-recovery-plan.mjs --dry-run "$1" "$2" "$3"
+
 # run the deployed-environment browser suite (needs E2E_BASE_URL and Access headers)
 [group('release')]
 smoke:
