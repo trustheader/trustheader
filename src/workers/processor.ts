@@ -730,6 +730,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       let firstFailure: unknown;
       let startedAt = Date.now();
       const failures: { job: string; reason: DailyFailureReason }[] = [];
+      const degradedJobs: { job: string; reason: "supplement-unavailable" }[] = [];
       const noteFailure = (job: string, reason: DailyFailureReason) =>
         failures.push({ job, reason });
       function failJob(job: string, error: unknown): void {
@@ -850,14 +851,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           const { failedDomains, unavailableQueries, unavailableSupplements, stoppedByBudget } =
             result;
           const reason =
-            failedDomains > 0 || unavailableQueries > 0 || unavailableSupplements > 0
+            failedDomains > 0 || unavailableQueries > 0
               ? "unavailable"
               : stoppedByBudget
                 ? "incomplete"
                 : undefined;
-          if (reason === undefined) {
-            logScheduledOutcome("lookalike-monitoring-scheduled", cron, { ...result });
-          } else {
+          if (reason !== undefined) {
             noteFailure("lookalike-monitoring", reason);
             logScheduledOutcome(
               "lookalike-monitoring-failed",
@@ -870,6 +869,18 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               },
               "error",
             );
+          } else if (unavailableSupplements > 0) {
+            const degraded = {
+              job: "lookalike-monitoring",
+              reason: "supplement-unavailable",
+            } as const;
+            degradedJobs.push(degraded);
+            logScheduledOutcome("lookalike-monitoring-degraded", cron, {
+              reason: degraded.reason,
+              unavailableSupplements,
+            });
+          } else {
+            logScheduledOutcome("lookalike-monitoring-scheduled", cron, { ...result });
           }
         }
       } catch (error: unknown) {
@@ -1207,11 +1218,14 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       // Preserve the existing dispatch and rejection policy. A fulfilled handler
       // can still have an incomplete job; only the recorded outcomes settle the daily signal.
       if (cron === DAILY_ASSESSMENT_CRON) {
-        const scheduledTime = controller.scheduledTime;
+        const outcome = {
+          scheduledTime: controller.scheduledTime,
+          ...(degradedJobs.length === 0 ? {} : { degradedJobs }),
+        };
         if (failures.length === 0) {
-          logScheduledOutcome("processor-daily-completed", cron, { scheduledTime });
+          logScheduledOutcome("processor-daily-completed", cron, outcome);
         } else {
-          logScheduledOutcome("processor-daily-failed", cron, { scheduledTime, failures }, "error");
+          logScheduledOutcome("processor-daily-failed", cron, { ...outcome, failures }, "error");
         }
       }
       if (firstFailure !== undefined) {

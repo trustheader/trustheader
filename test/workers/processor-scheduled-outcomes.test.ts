@@ -7,11 +7,16 @@ vi.mock("../../src/enrichment/asn-index", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/enrichment/asn-index")>()),
   refreshAsnIndex: async () => ({ status: "unchanged", ipv4Records: 0, ipv6Records: 0 }),
 }));
-vi.mock("../../src/assessment/checks/dmarc/public-suffix", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../src/assessment/checks/dmarc/public-suffix")>()),
-  refreshPublicSuffixIndex: async () => ({ status: "unchanged", ruleCount: 1 }),
-  loadPublicSuffixIndex: async () => ({}),
-}));
+vi.mock("../../src/assessment/checks/dmarc/public-suffix", async (importOriginal) => {
+  const suffix =
+    await importOriginal<typeof import("../../src/assessment/checks/dmarc/public-suffix")>();
+  return {
+    ...suffix,
+    refreshPublicSuffixIndex: async () => ({ status: "unchanged", ruleCount: 1 }),
+    loadPublicSuffixIndex: async () =>
+      suffix.decodePublicSuffixIndex(suffix.buildPublicSuffixIndex("invalid\n")),
+  };
+});
 vi.mock("../../src/reference-data/sending-platform-catalogue", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/reference-data/sending-platform-catalogue")>()),
   promoteSendingPlatformCatalogue: async () => ({ status: "unchanged", snapshot: { records: [] } }),
@@ -26,6 +31,7 @@ const SCHEDULED_AT = Date.UTC(2026, 0, 1, 12);
 const DAILY = "0 12 * * *";
 const FIVE_MINUTES = "*/5 * * * *";
 const FIXTURE_DETAIL = "synthetic-private-detail";
+const COMMUNITY_ENDPOINT = "https://community.example.invalid/";
 
 function fixture(
   overrides: {
@@ -33,10 +39,13 @@ function fixture(
     readonly sweepUnavailable?: boolean;
     readonly failAlertSchedule?: boolean;
     readonly failLookalikeCursor?: boolean;
+    readonly communityEndpoint?: string;
     readonly capturePurgeDeferred?: boolean;
     readonly captureExpiryUnavailable?: boolean;
   } = {},
 ) {
+  const lookalikeEnabled =
+    overrides.failLookalikeCursor || overrides.communityEndpoint !== undefined;
   const prepare = vi.fn((sql: string) => {
     const statement = {
       bind: () => statement,
@@ -47,7 +56,7 @@ function fixture(
         if (sql === "SELECT tenant_id FROM tenant ORDER BY tenant_id") {
           return { results: [{ tenant_id: "tenant-synthetic" }] };
         }
-        if (overrides.failLookalikeCursor && sql.includes("ORDER BY domain LIMIT")) {
+        if (lookalikeEnabled && sql.includes("ORDER BY domain LIMIT")) {
           return { results: [{ domain: "synthetic.example.invalid" }] };
         }
         return { results: [] };
@@ -102,7 +111,9 @@ function fixture(
     ALERT_CHANNEL_APPROVED_HOSTS: "[]",
     MAX_RAW_REPORT_BYTES: "1024",
     MAX_DECOMPRESSED_BYTES: "2048",
-    LOOKALIKE_ENABLED: overrides.failLookalikeCursor ? "true" : "false",
+    LOOKALIKE_ENABLED: lookalikeEnabled ? "true" : "false",
+    LOOKALIKE_CT_QUERY_BUDGET: "1",
+    LOOKALIKE_COMMUNITY_ENDPOINT: overrides.communityEndpoint,
   } as unknown as Cloudflare.ProcessorEnv;
   const lines: unknown[] = [];
   vi.spyOn(console, "log").mockImplementation((line) => {
@@ -126,7 +137,23 @@ function fixture(
   return { run, events, lines, metrics };
 }
 
+function fixtureWithSupplementOutage(primaryStatus: 200 | 400) {
+  vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0]) => {
+    if (input instanceof URL) {
+      if (`${input.origin}${input.pathname}` === COMMUNITY_ENDPOINT) {
+        return new Response(FIXTURE_DETAIL, { status: 503 });
+      }
+      if (input.pathname === "/v1/issuances" && input.searchParams.has("domain")) {
+        return new Response("[]", { status: primaryStatus });
+      }
+    }
+    throw new Error("Unexpected fetch in scheduled outcome fixture.");
+  });
+  return fixture({ communityEndpoint: COMMUNITY_ENDPOINT });
+}
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -211,6 +238,51 @@ describe("native daily processor outcomes", () => {
       expect.objectContaining({ dataset: "sending-platform-spf" }),
     );
     expect(JSON.stringify(lines)).not.toContain(FIXTURE_DETAIL);
+  });
+
+  it("completes the daily cycle as degraded when only the lookalike supplement is unavailable", async () => {
+    const { run, events, lines } = fixtureWithSupplementOutage(200);
+    await run(DAILY);
+    expect(events("lookalike-monitoring-complete")).toEqual([
+      expect.objectContaining({ unavailableQueries: 0, communityStatus: "unavailable" }),
+    ]);
+    expect(events("processor-daily-completed")).toEqual([
+      expect.objectContaining({
+        cron: DAILY,
+        scheduledTime: SCHEDULED_AT,
+        degradedJobs: [{ job: "lookalike-monitoring", reason: "supplement-unavailable" }],
+      }),
+    ]);
+    expect(events("processor-daily-failed")).toEqual([]);
+    expect(events("lookalike-monitoring-failed")).toEqual([]);
+    expect(events("lookalike-monitoring-degraded")).toEqual([
+      expect.objectContaining({ reason: "supplement-unavailable", unavailableSupplements: 1 }),
+    ]);
+    expect(events("lookalike-monitoring-complete")).toEqual([
+      expect.objectContaining({ communityReason: "provider-error" }),
+    ]);
+    expect(JSON.stringify(lines)).not.toContain(FIXTURE_DETAIL);
+  });
+
+  it("fails the daily cycle when a primary lookalike domain query is unavailable", async () => {
+    const { run, events } = fixtureWithSupplementOutage(400);
+    await run(DAILY);
+    expect(events("lookalike-monitoring-failed")).toEqual([
+      expect.objectContaining({
+        reason: "unavailable",
+        failedDomains: 0,
+        unavailableQueries: 1,
+        unavailableSupplements: 1,
+      }),
+    ]);
+    expect(events("processor-daily-failed")).toEqual([
+      expect.objectContaining({
+        cron: DAILY,
+        scheduledTime: SCHEDULED_AT,
+        failures: [{ job: "lookalike-monitoring", reason: "unavailable" }],
+      }),
+    ]);
+    expect(events("processor-daily-completed")).toEqual([]);
   });
 
   it("reports an assessment prerequisite failure, still runs later jobs and rejects safely", async () => {

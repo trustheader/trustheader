@@ -305,6 +305,7 @@ function logLookalikeResult(tenantId: string, domain: string, result: LookalikeC
       nextStartAt: result.nextStartAt,
       exhausted: result.exhausted,
       communityStatus: result.community?.status ?? null,
+      communityReason: result.community?.reason ?? null,
     }),
   );
 }
