@@ -20,6 +20,7 @@ import {
 import { runScheduledLookalikeMonitoring } from "../coordination/lookalike";
 import {
   assessmentScheduleDue,
+  DAILY_ASSESSMENT_CRON,
   TenantCoordinator as TenantCoordinatorBase,
 } from "../coordination/tenant-coordinator";
 import { createD1DomainSnapshotStore, type DomainDnsSnapshotStore } from "../data/domain-snapshots";
@@ -253,7 +254,7 @@ async function runAndLogScheduledExportWork(
   env: Cloudflare.ProcessorEnv,
   cron: string,
   run: (env: Cloudflare.ProcessorEnv) => Promise<ScheduledExportProcessorResult>,
-): Promise<unknown | undefined> {
+): Promise<{ readonly error?: unknown; readonly skippedInvalid?: number }> {
   const startedAt = Date.now();
   try {
     const result = await run(env);
@@ -274,12 +275,15 @@ async function runAndLogScheduledExportWork(
         failedRuns,
       }),
     );
-    return failedRuns === 0
-      ? undefined
-      : new Error(`Scheduled export work failed for ${String(failedRuns)} run(s).`);
+    return {
+      skippedInvalid: result.skippedInvalid,
+      ...(failedRuns === 0
+        ? {}
+        : { error: new Error(`Scheduled export work failed for ${String(failedRuns)} run(s).`) }),
+    };
   } catch (error: unknown) {
     logProcessorFailure("scheduled-exports-failed", error, startedAt, { cron });
-    return error;
+    return { error: error ?? new Error("Scheduled export work failed.") };
   }
 }
 
@@ -360,6 +364,9 @@ export async function runPortfolioMonitoring(
       }
       try {
         const states = await dependencies.checkDependencies(tenantId, domain);
+        if (states?.some(({ status }) => status === "transient-unreachable")) {
+          dependencyUnavailable += 1;
+        }
         alertEvaluationRequired ||=
           states?.some(
             (state) => state.previousStatus !== null && state.previousStatus !== state.status,
@@ -545,26 +552,79 @@ async function runDailyJob<T>(
   }
 }
 
+type DailyFailureReason = "failed" | "unavailable" | "incomplete" | "invalid";
+
+const QUEUE_METRICS_TIMEOUT_MS = 5_000;
+
+function logScheduledOutcome(
+  event: string,
+  cron: string,
+  fields: Readonly<Record<string, unknown>> = {},
+  level: "info" | "error" = "info",
+): void {
+  const line = JSON.stringify({
+    timestamp: new Date().toISOString(),
+    event,
+    worker: "processor",
+    level,
+    cron,
+    ...fields,
+  });
+  if (level === "error") console.error(line);
+  else console.log(line);
+}
+
+async function observeIngestQueueBacklog(
+  env: Cloudflare.ProcessorEnv,
+  cron: string,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let reason: "metrics-unavailable" | "invalid-count" | "invalid-oldest-timestamp" =
+    "metrics-unavailable";
+  try {
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("Queue metrics deadline exceeded.")),
+        QUEUE_METRICS_TIMEOUT_MS,
+      );
+    });
+    const metrics = await Promise.race([deadline, env.INGEST_QUEUE.metrics()]);
+    const { backlogCount } = metrics;
+    reason = "invalid-count";
+    if (Number.isSafeInteger(backlogCount) && backlogCount >= 0) {
+      reason = "invalid-oldest-timestamp";
+      const now = Date.now();
+      // Only a genuinely empty queue has a known age without an oldest timestamp.
+      const timestamp = backlogCount === 0 ? undefined : metrics.oldestMessageTimestamp;
+      const oldest =
+        backlogCount === 0 ? now : timestamp instanceof Date ? timestamp.getTime() : NaN;
+      if (Number.isSafeInteger(oldest) && oldest >= 0 && oldest <= now) {
+        logScheduledOutcome("ingest-queue-backlog-observed", cron, {
+          backlogCount,
+          oldestAgeSeconds: Math.floor((now - oldest) / 1_000),
+        });
+        return;
+      }
+    }
+  } catch {
+    // Do not copy binding errors or retry. The next tick reads a new snapshot.
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  logScheduledOutcome("ingest-queue-backlog-failed", cron, { reason }, "error");
+}
+
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   return {
     async scheduled(controller: ScheduledController, env: Cloudflare.ProcessorEnv): Promise<void> {
       const cron = controller.cron;
       if (cron === RETAINED_RECONCILIATION_CRON) {
+        const backlog = observeIngestQueueBacklog(env, cron);
         let firstFailure: unknown;
         let startedAt = Date.now();
         try {
           const deleted = await expireInboundCaptureRecords(env.DB);
-          if (deleted > 0) {
-            console.log(
-              JSON.stringify({
-                timestamp: new Date().toISOString(),
-                level: "info",
-                event: "inbound-capture-expiry-completed",
-                worker: "processor",
-                deleted,
-              }),
-            );
-          }
+          logScheduledOutcome("inbound-capture-expiry-completed", cron, { deleted });
         } catch (error: unknown) {
           firstFailure = new Error("inbound capture expiry failed");
           logProcessorFailure("inbound-capture-expiry-failed", error, startedAt, { cron });
@@ -623,12 +683,11 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             queue: env.INGEST_QUEUE,
             now: Date.now(),
           });
-          console.log(
-            JSON.stringify({
-              event: "pre-resolution-replay-completed",
-              worker: "processor",
-              ...replay,
-            }),
+          logScheduledOutcome(
+            "pre-resolution-replay-completed",
+            cron,
+            { ...replay },
+            replay.failed > 0 ? "error" : "info",
           );
         } catch (error: unknown) {
           logProcessorFailure("pre-resolution-replay-failed", error, startedAt, { cron });
@@ -638,7 +697,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           cron,
           options.scheduledExportWork ?? runScheduledExportWork,
         );
-        firstFailure ??= exportFailure;
+        firstFailure ??= exportFailure.error;
+        await backlog;
         if (firstFailure !== undefined) {
           throw firstFailure instanceof Error
             ? firstFailure
@@ -648,6 +708,22 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       let firstFailure: unknown;
       let startedAt = Date.now();
+      const failures: { job: string; reason: DailyFailureReason }[] = [];
+      const noteFailure = (job: string, reason: DailyFailureReason) =>
+        failures.push({ job, reason });
+      function failJob(job: string, error: unknown): void {
+        firstFailure ??= error ?? new Error("Scheduled processor job failed.");
+        noteFailure(job, "failed");
+        logProcessorFailure(`${job}-failed`, error, startedAt, { cron });
+      }
+      function failReferenceData(
+        dataset: Parameters<typeof logReferenceDataRefresh>[0],
+        error: unknown,
+      ): void {
+        firstFailure ??= error ?? new Error("Reference refresh failed.");
+        noteFailure(dataset, "unavailable");
+        logProcessorFailure("reference-data-refreshed", error, startedAt, { dataset, cron });
+      }
       try {
         const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
           sweepUnreachableExportPayloads({
@@ -665,20 +741,24 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
+        if (result.failed > 0) noteFailure("export-payload-sweep", "failed");
       } catch (error: unknown) {
-        // Export payload cleanup cannot prevent the rest of daily maintenance.
+        // Report terminal failure without changing the sweep's non-fatal dispatch policy.
+        noteFailure("export-payload-sweep", "failed");
         logProcessorFailure("export-payload-sweep-failed", error, startedAt, { cron });
       }
       if (assessmentScheduleDue((env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE, cron)) {
         startedAt = Date.now();
         try {
-          await runDailyJob(SHORT_DAILY_JOB_MS, (checkBudget) =>
+          const subjects = await runDailyJob(SHORT_DAILY_JOB_MS, (checkBudget) =>
             enqueueScheduledAssessments(env, checkBudget),
           );
+          logScheduledOutcome("assessment-scheduling-completed", cron, { subjects });
         } catch (error: unknown) {
-          firstFailure = error;
-          logProcessorFailure("assessment-scheduling-failed", error, startedAt, { cron });
+          failJob("assessment-scheduling", error);
         }
+      } else {
+        logScheduledOutcome("assessment-scheduling-skipped", cron, { reason: "not-due" });
       }
       startedAt = Date.now();
       try {
@@ -700,9 +780,11 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
+        if (result.registrationUnavailable > 0 || result.dependencyUnavailable > 0) {
+          noteFailure("portfolio-monitoring", "unavailable");
+        }
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("portfolio-monitoring-failed", error, startedAt, { cron });
+        failJob("portfolio-monitoring", error);
       }
       startedAt = Date.now();
       try {
@@ -712,59 +794,84 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
-            level: "info",
+            level: result.unavailable > 0 || result.budgetExhaustedTenants > 0 ? "warn" : "info",
             event: "correspondent-posture-completed",
             worker: "processor",
             cron: controller.cron,
             ...result,
           }),
         );
+        if (result.unavailable > 0) noteFailure("correspondent-posture", "unavailable");
+        else if (result.budgetExhaustedTenants > 0)
+          noteFailure("correspondent-posture", "incomplete");
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("correspondent-posture-failed", error, startedAt, { cron });
+        failJob("correspondent-posture", error);
       }
       const exportFailure = await runAndLogScheduledExportWork(env, cron, (env) =>
         runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
           (options.scheduledExportWork ?? runScheduledExportWork)(env),
         ),
       );
-      firstFailure ??= exportFailure;
+      if (exportFailure.error !== undefined) {
+        firstFailure ??= exportFailure.error;
+        noteFailure("scheduled-exports", "failed");
+      } else if ((exportFailure.skippedInvalid ?? 0) > 0) {
+        noteFailure("scheduled-exports", "invalid");
+      }
       startedAt = Date.now();
       try {
         const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
           runScheduledLookalikeMonitoring(env),
         );
-        if (result.enabled) {
-          console.log(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "info",
-              event: "lookalike-monitoring-scheduled",
-              worker: "processor",
-              cron: controller.cron,
-              ...result,
-            }),
-          );
+        if (!result.enabled) {
+          logScheduledOutcome("lookalike-monitoring-skipped", cron, { reason: "disabled" });
+        } else {
+          const { failedDomains, unavailableQueries, unavailableSupplements, stoppedByBudget } =
+            result;
+          const reason =
+            failedDomains > 0 || unavailableQueries > 0 || unavailableSupplements > 0
+              ? "unavailable"
+              : stoppedByBudget
+                ? "incomplete"
+                : undefined;
+          if (reason === undefined) {
+            logScheduledOutcome("lookalike-monitoring-scheduled", cron, { ...result });
+          } else {
+            noteFailure("lookalike-monitoring", reason);
+            logScheduledOutcome(
+              "lookalike-monitoring-failed",
+              cron,
+              {
+                reason,
+                failedDomains,
+                unavailableQueries,
+                unavailableSupplements,
+              },
+              "error",
+            );
+          }
         }
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("lookalike-monitoring-failed", error, startedAt, { cron });
+        failJob("lookalike-monitoring", error);
       }
       startedAt = Date.now();
       try {
         await runDailyJob(MEDIUM_DAILY_JOB_MS, () => drainScheduledAuthenticityReplays(env));
+        logScheduledOutcome("authenticity-replay-drain-completed", cron);
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("authenticity-replay-drain-failed", error, startedAt, { cron });
+        failJob("authenticity-replay-drain", error);
       }
       startedAt = Date.now();
       try {
         await runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
           expireScheduledFailureReports(env, new Date()),
         );
+        const setting = env.FAILURE_REPORT_RETENTION_DAYS;
+        if (setting !== undefined && String(failureRetentionDays(setting)) !== setting) {
+          noteFailure("failure-report-retention", "invalid");
+        }
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("failure-report-retention-failed", error, startedAt, { cron });
+        failJob("failure-report-retention", error);
       }
       startedAt = Date.now();
       try {
@@ -829,8 +936,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           throw new Error("report-detail retention remained backlogged after the bounded cycle");
         }
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("report-detail-retention-failed", error, startedAt, { cron });
+        failJob("report-detail-retention", error);
       }
       startedAt = Date.now();
       try {
@@ -846,21 +952,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
                 }),
           }),
         );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "info",
-            event: "raw-archive-retention-completed",
-            worker: "processor",
+        if (result.mode === "keep-forever") {
+          logScheduledOutcome("raw-archive-retention-skipped", cron, { reason: "keep-forever" });
+        } else {
+          logScheduledOutcome("raw-archive-retention-completed", cron, {
             mode: result.mode,
             retentionDays: result.retentionDays,
             rawDeleted: result.rawDeleted,
             disposition: result.decision.disposition,
-          }),
-        );
+          });
+          if (result.decision.disposition === "defer")
+            noteFailure("raw-archive-retention", "incomplete");
+        }
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("raw-archive-retention-failed", error, startedAt, { cron });
+        failJob("raw-archive-retention", error);
       }
       startedAt = Date.now();
       try {
@@ -882,16 +987,19 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             disposition: result.decision.disposition,
           }),
         );
+        if (result.decision.disposition === "defer")
+          noteFailure("resolved-non-report-retention", "incomplete");
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("resolved-non-report-retention-failed", error, startedAt, { cron });
+        failJob("resolved-non-report-retention", error);
       }
       startedAt = Date.now();
       try {
-        await runDailyJob(SHORT_DAILY_JOB_MS, () => expireReceiptEvents(env.DB, new Date()));
+        const deleted = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
+          expireReceiptEvents(env.DB, new Date()),
+        );
+        logScheduledOutcome("receipt-event-retention-completed", cron, { deleted });
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("receipt-event-retention-failed", error, startedAt, { cron });
+        failJob("receipt-event-retention", error);
       }
       const auditRetentionSetting = (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS;
       startedAt = Date.now();
@@ -914,9 +1022,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
+        if (result.deferred) noteFailure("audit-retention", "incomplete");
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("audit-retention-failed", error, startedAt, { cron });
+        failJob("audit-retention", error);
       }
       startedAt = Date.now();
       try {
@@ -940,9 +1048,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
+        if (result.deferred) noteFailure("inbound-capture-window-retention", "incomplete");
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("inbound-capture-window-retention-failed", error, startedAt, { cron });
+        failJob("inbound-capture-window-retention", error);
       }
       startedAt = Date.now();
       try {
@@ -958,9 +1066,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
+        if (result.deferred) noteFailure("chat-security-retention", "incomplete");
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("chat-security-retention-failed", error, startedAt, { cron });
+        failJob("chat-security-retention", error);
       }
       startedAt = Date.now();
       try {
@@ -1016,8 +1124,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           throw new Error("pre-resolution retention remained backlogged after the bounded cycle");
         }
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("pre-resolution-retention-failed", error, startedAt, { cron });
+        failJob("pre-resolution-retention", error);
       }
       startedAt = Date.now();
       try {
@@ -1026,11 +1133,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
         logReferenceDataRefresh("iptoasn", cron, result);
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("reference-data-refreshed", error, startedAt, {
-          dataset: "iptoasn",
-          cron,
-        });
+        failReferenceData("iptoasn", error);
       }
       startedAt = Date.now();
       try {
@@ -1039,11 +1142,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
         logReferenceDataRefresh("public-suffix-list", cron, result);
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("reference-data-refreshed", error, startedAt, {
-          dataset: "public-suffix-list",
-          cron,
-        });
+        failReferenceData("public-suffix-list", error);
       }
       startedAt = Date.now();
       try {
@@ -1058,11 +1157,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           platformCount: result.snapshot.records.length,
         });
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("reference-data-refreshed", error, startedAt, {
-          dataset: "sending-platform-catalogue",
-          cron,
-        });
+        failReferenceData("sending-platform-catalogue", error);
       }
       startedAt = Date.now();
       try {
@@ -1080,12 +1175,19 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           }),
         );
         logReferenceDataRefresh("sending-platform-spf", cron, result);
+        if (result.status === "retained") noteFailure("sending-platform-spf", "unavailable");
       } catch (error: unknown) {
-        firstFailure ??= error;
-        logProcessorFailure("reference-data-refreshed", error, startedAt, {
-          dataset: "sending-platform-spf",
-          cron,
-        });
+        failReferenceData("sending-platform-spf", error);
+      }
+      // Preserve the existing dispatch and rejection policy. A fulfilled handler
+      // can still have an incomplete job; only the recorded outcomes settle the daily signal.
+      if (cron === DAILY_ASSESSMENT_CRON) {
+        const scheduledTime = controller.scheduledTime;
+        if (failures.length === 0) {
+          logScheduledOutcome("processor-daily-completed", cron, { scheduledTime });
+        } else {
+          logScheduledOutcome("processor-daily-failed", cron, { scheduledTime, failures }, "error");
+        }
       }
       if (firstFailure !== undefined) {
         throw firstFailure instanceof Error
@@ -1411,6 +1513,7 @@ export async function runScheduledCorrespondentPosture(
   readonly tenants: number;
   readonly considered: number;
   readonly assessed: number;
+  readonly unavailable: number;
   readonly regressions: number;
   readonly budgetExhaustedTenants: number;
 }> {
@@ -1443,6 +1546,7 @@ export async function runScheduledCorrespondentPosture(
   }>();
   let considered = 0;
   let assessed = 0;
+  let unavailable = 0;
   let regressions = 0;
   let budgetExhaustedTenants = 0;
   for (const tenant of tenants.results) {
@@ -1450,6 +1554,7 @@ export async function runScheduledCorrespondentPosture(
     const result = await handler(tenant.tenant_id);
     considered += result.considered;
     assessed += result.assessed;
+    unavailable += result.postures.filter(({ score }) => score === null).length;
     regressions += result.regressionEvents.length;
     if (result.budgetExhausted) budgetExhaustedTenants += 1;
     if (result.regressionEvents.length > 0) {
@@ -1462,6 +1567,7 @@ export async function runScheduledCorrespondentPosture(
     tenants: tenants.results.length,
     considered,
     assessed,
+    unavailable,
     regressions,
     budgetExhaustedTenants,
   };
@@ -1703,7 +1809,7 @@ export async function expireScheduledReportDetails(
 async function enqueueScheduledAssessments(
   env: Cloudflare.ProcessorEnv,
   checkBudget: () => void,
-): Promise<void> {
+): Promise<number> {
   const result = await env.DB.prepare(
     `SELECT domain FROM monitored_domain
      WHERE tenant_id = ? AND is_active = 1
@@ -1720,6 +1826,7 @@ async function enqueueScheduledAssessments(
   }
   checkBudget();
   await coordinator.scheduleNextRun("alert-evaluation", Date.now());
+  return result.results.length;
 }
 
 function logReferenceDataRefresh(

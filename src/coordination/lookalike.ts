@@ -37,6 +37,9 @@ export interface ScheduledLookalikeSummary {
   readonly domainsExamined: number;
   readonly findings: number;
   readonly unavailableQueries: number;
+  readonly unavailableSupplements: number;
+  readonly failedDomains: number;
+  readonly stoppedByBudget: boolean;
   readonly nextDomainCursor: string | null;
 }
 
@@ -71,6 +74,9 @@ export async function runScheduledLookalikeMonitoring(
       domainsExamined: 0,
       findings: 0,
       unavailableQueries: 0,
+      unavailableSupplements: 0,
+      failedDomains: 0,
+      stoppedByBudget: false,
       nextDomainCursor: null,
     };
   }
@@ -101,6 +107,9 @@ export async function runScheduledLookalikeMonitoring(
       domainsExamined: 0,
       findings: 0,
       unavailableQueries: 0,
+      unavailableSupplements: 0,
+      failedDomains: 0,
+      stoppedByBudget: false,
       nextDomainCursor: null,
     };
   }
@@ -117,6 +126,8 @@ export async function runScheduledLookalikeMonitoring(
   const communityEndpoint = env.LOOKALIKE_COMMUNITY_ENDPOINT?.trim() ?? "";
   let findings = 0;
   let unavailableQueries = 0;
+  let unavailableSupplements = 0;
+  let failedDomains = 0;
   let domainsExamined = 0;
   let lastDomain: string | null = null;
   let stoppedByBudget = false;
@@ -160,9 +171,13 @@ export async function runScheduledLookalikeMonitoring(
       await persistCandidateCursor(env.CACHE, cursorKey, result);
       findings += result.findings.length;
       unavailableQueries += result.unavailableQueries;
+      if (result.community !== null && result.community.status !== "fresh") {
+        unavailableSupplements += 1;
+      }
       await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
       logLookalikeResult(tenantId, domain, result);
     } catch (error: unknown) {
+      failedDomains += 1;
       logLookalikeDomainFailure(tenantId, domain, error);
       try {
         await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
@@ -197,6 +212,9 @@ export async function runScheduledLookalikeMonitoring(
     domainsExamined,
     findings,
     unavailableQueries,
+    unavailableSupplements,
+    failedDomains,
+    stoppedByBudget,
     nextDomainCursor,
   };
 }
