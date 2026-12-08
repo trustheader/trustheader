@@ -66,8 +66,22 @@ function errorClass(error: Error): string {
   return "Error";
 }
 
+export class ProcessorJobTimeout extends Error {
+  constructor(readonly timeBudgetMs: number) {
+    super("Daily processor job exceeded its time budget.");
+  }
+}
+
 function failureFields(error: unknown) {
   try {
+    if (error instanceof ProcessorJobTimeout) {
+      return {
+        errorClass: "ProcessorJobTimeout",
+        errorMessage: "Daily processor job exceeded its time budget.",
+        errorCode: "job-timeout",
+        timeBudgetMs: error.timeBudgetMs,
+      };
+    }
     const code = d1Code(error);
     if (code !== undefined) {
       return { errorClass: "D1Error", errorMessage: D1_MESSAGES[code], errorCode: code };

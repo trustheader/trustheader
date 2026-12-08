@@ -77,16 +77,6 @@ vi.mock("../../src/features/exports/processor", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/features/exports/processor")>()),
   runScheduledExports: vi.fn(async () => ({ tenants: 0, results: {}, failures: [] })),
 }));
-vi.mock("../../src/coordination/lookalike", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../src/coordination/lookalike")>()),
-  runScheduledLookalikeMonitoring: vi.fn(async () => ({
-    enabled: false,
-    domainsExamined: 0,
-    findings: 0,
-    unavailableQueries: 0,
-    nextDomainCursor: null,
-  })),
-}));
 vi.mock("../../src/enrichment/asn-index", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/enrichment/asn-index")>()),
   refreshAsnIndex: vi.fn(async () => ({ status: "unchanged", ipv4Records: 0, ipv6Records: 0 })),
@@ -109,8 +99,23 @@ vi.mock("../../src/enrichment/platform-refresh", async (importOriginal) => ({
 
 import { createProcessorHandler } from "../../src/workers/processor";
 
-function database(): D1Database {
+function database(
+  overrides: {
+    readonly assessmentDomains?: () => Promise<never>;
+    readonly tenants?: () => Promise<{ results: readonly { tenant_id: string }[] }>;
+  } = {},
+): D1Database {
   const all = vi.fn(async (sql: string) => {
+    if (
+      sql.startsWith("SELECT domain FROM monitored_domain") &&
+      !sql.includes("LIMIT") &&
+      overrides.assessmentDomains
+    ) {
+      return overrides.assessmentDomains();
+    }
+    if (sql === "SELECT tenant_id FROM tenant ORDER BY tenant_id" && overrides.tenants) {
+      return overrides.tenants();
+    }
     if (sql.includes("COUNT(*)")) {
       return { results: [{ eligible_count: 0, oldest_received_at: null }] };
     }
@@ -153,6 +158,79 @@ function environment(): Cloudflare.ProcessorEnv {
   } as unknown as Cloudflare.ProcessorEnv;
 }
 
+function events(calls: readonly (readonly unknown[])[]): readonly Record<string, unknown>[] {
+  return calls.flatMap(([line]) => {
+    try {
+      return [JSON.parse(String(line)) as Record<string, unknown>];
+    } catch {
+      return [];
+    }
+  });
+}
+
+describe("processor daily job isolation", () => {
+  it("reports an assessment D1 failure and runs lookalike monitoring while portfolio D1 is still pending", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const release = Promise.withResolvers<{ results: readonly { tenant_id: string }[] }>();
+    const tenants = vi.fn(async () => ({ results: [] as readonly { tenant_id: string }[] }));
+    tenants.mockImplementationOnce(() => release.promise);
+    const assessmentDomains = vi.fn(() => Promise.reject(new Error("D1_ERROR: DB is overloaded")));
+    const env = {
+      ...environment(),
+      DB: database({ assessmentDomains, tenants }),
+      LOOKALIKE_ENABLED: "true",
+    };
+    const prepare = vi.spyOn(env.DB, "prepare");
+    // Attach the rejection handler before advancing the clock.
+    const settled = createProcessorHandler()
+      .scheduled({ cron: "0 12 * * *" } as ScheduledController, env)
+      .then(
+        () => "success",
+        () => "failure",
+      );
+    try {
+      await vi.runAllTimersAsync();
+      expect(events(error.mock.calls)).toContainEqual(
+        expect.objectContaining({
+          event: "assessment-scheduling-failed",
+          errorCode: "overloaded",
+        }),
+      );
+      expect(events(log.mock.calls).map(({ event }) => event)).toContain(
+        "lookalike-monitoring-scheduled",
+      );
+      expect(events(error.mock.calls)).toContainEqual(
+        expect.objectContaining({
+          event: "portfolio-monitoring-failed",
+          errorCode: "job-timeout",
+        }),
+      );
+      expect(await settled).toBe("failure");
+      expect(events(log.mock.calls)).toContainEqual(
+        expect.objectContaining({
+          event: "reference-data-refreshed",
+          dataset: "sending-platform-spf",
+        }),
+      );
+      release.resolve({ results: [{ tenant_id: "tenant-synthetic" }] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(prepare).not.toHaveBeenCalledWith(expect.stringContaining("ORDER BY is_active DESC"));
+      expect(events(log.mock.calls).map(({ event }) => event)).not.toContain(
+        "portfolio-monitoring-completed",
+      );
+    } finally {
+      release.resolve({ results: [] });
+      await settled;
+      prepare.mockRestore();
+      log.mockRestore();
+      error.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("processor inbound capture-window retention maintenance", () => {
   it("reports capture-window purge failures separately from audit retention", async () => {
     maintenance.audit.mockResolvedValue({ retentionDays: 365, deleted: 0, deferred: false });
@@ -192,9 +270,10 @@ describe("processor inbound capture-window retention maintenance", () => {
     maintenance.capturePurge.mockClear();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const handler = createProcessorHandler();
+    const env = { ...environment(), AUDIT_RETENTION_DAYS: "14" };
 
     try {
-      await handler.scheduled({ cron: "0 0 * * *" } as ScheduledController, environment());
+      await handler.scheduled({ cron: "0 0 * * *" } as ScheduledController, env);
       expect(maintenance.capturePurge).toHaveBeenCalledOnce();
       expect(maintenance.capturePurge.mock.calls[0]?.[0]).toEqual(
         new Date("2026-08-25T16:00:00.000Z"),

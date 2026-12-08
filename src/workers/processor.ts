@@ -87,6 +87,7 @@ import type { InboundCopyMessage } from "../ingest/inbound/types";
 import { writeInboundEvidenceQuality } from "../ingest/inbound/repository";
 import { createD1ChatSecurityEventStore } from "../integrations/chat";
 import {
+  auditRetentionDays,
   createD1AuditRetentionDatabase,
   maintainAuditRetention,
   maintainChatSecurityRetention,
@@ -104,7 +105,7 @@ import {
   REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
   type WorkerTracing,
 } from "../observability";
-import { logProcessorFailure } from "../observability/processor-failure";
+import { logProcessorFailure, ProcessorJobTimeout } from "../observability/processor-failure";
 import {
   createSendingPlatformCatalogueAccessor,
   promoteSendingPlatformCatalogue,
@@ -316,6 +317,7 @@ export interface PortfolioMonitoringDependencies {
  */
 export async function runPortfolioMonitoring(
   dependencies: PortfolioMonitoringDependencies,
+  checkBudget?: () => void,
 ): Promise<PortfolioMonitoringResult> {
   const tenantIds = await dependencies.listTenantIds();
   let domains = 0;
@@ -324,6 +326,7 @@ export async function runPortfolioMonitoring(
   let dependencyUnavailable = 0;
   let truncatedTenants = 0;
   for (const tenantId of tenantIds) {
+    checkBudget?.();
     let alertEvaluationRequired = false;
     const candidates = [...(await dependencies.listActiveDomains(tenantId))].sort();
     if (candidates.length > MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT) truncatedTenants += 1;
@@ -387,6 +390,7 @@ export async function runPortfolioMonitoring(
 
 export async function runScheduledPortfolioMonitoring(
   env: Cloudflare.ProcessorEnv,
+  checkBudget?: () => void,
 ): Promise<PortfolioMonitoringResult> {
   const monitoredDomains = createD1MonitoredDomainStore(env.DB);
   const registration = createD1RegistrationPersistence(env.DB);
@@ -413,7 +417,7 @@ export async function runScheduledPortfolioMonitoring(
     }),
     states: createD1DependencyStateStore(env.DB),
   });
-  const result = await runPortfolioMonitoring({
+  const dependencies: PortfolioMonitoringDependencies = {
     async listTenantIds() {
       const result = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
         tenant_id: string;
@@ -468,9 +472,11 @@ export async function runScheduledPortfolioMonitoring(
         .getByName(tenantId)
         .scheduleNextRun("alert-evaluation", Date.now());
     },
-  });
+  };
+  const result = await runPortfolioMonitoring(dependencies, checkBudget);
   if (outcomePersistenceFailure !== null) throw outcomePersistenceFailure;
   for (const [tenantId, domains] of activeDomainsByTenant) {
+    checkBudget?.();
     const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
     for (const domain of domains) {
       if (attempted.has(domain)) continue;
@@ -506,6 +512,37 @@ function promotedPlatformKey(address: string, dataset: PlatformSpfDataset | null
           left.entry.key.localeCompare(right.entry.key),
       )[0]?.entry.key ?? null
   );
+}
+
+// The daily schedule has 7 short, 6 medium and 7 long jobs. Their waits
+// total at most 14 minutes, leaving room inside the 15-minute invocation.
+// Start them in order, not as a concurrent burst against shared bindings.
+const SHORT_DAILY_JOB_MS = 15_000;
+const MEDIUM_DAILY_JOB_MS = 35_000;
+const LONG_DAILY_JOB_MS = 75_000;
+
+async function runDailyJob<T>(
+  budgetMs: number,
+  work: (checkBudget: () => void) => Promise<T>,
+): Promise<T> {
+  const end = Date.now() + budgetMs;
+  const timeout = new ProcessorJobTimeout(budgetMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(timeout), budgetMs);
+  });
+  const checkBudget = () => {
+    if (Date.now() >= end) throw timeout;
+  };
+  try {
+    // A binding operation already in flight cannot be cancelled here. Do not
+    // retry it or await its late result; the race also handles late rejection.
+    const result = await Promise.race([deadline, work(checkBudget)]);
+    checkBudget();
+    return result;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
@@ -612,12 +649,14 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       let firstFailure: unknown;
       let startedAt = Date.now();
       try {
-        const result = await sweepUnreachableExportPayloads({
-          archive: env.ARCHIVE,
-          database: env.DB,
-          cache: env.CACHE,
-          now: new Date(),
-        });
+        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
+          sweepUnreachableExportPayloads({
+            archive: env.ARCHIVE,
+            database: env.DB,
+            cache: env.CACHE,
+            now: new Date(),
+          }),
+        );
         console.log(
           JSON.stringify({
             event: "export-payload-sweep-completed",
@@ -633,7 +672,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       if (assessmentScheduleDue((env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE, cron)) {
         startedAt = Date.now();
         try {
-          await enqueueScheduledAssessments(env);
+          await runDailyJob(SHORT_DAILY_JOB_MS, (checkBudget) =>
+            enqueueScheduledAssessments(env, checkBudget),
+          );
         } catch (error: unknown) {
           firstFailure = error;
           logProcessorFailure("assessment-scheduling-failed", error, startedAt, { cron });
@@ -641,7 +682,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await runScheduledPortfolioMonitoring(env);
+        const result = await runDailyJob(LONG_DAILY_JOB_MS, (checkBudget) =>
+          runScheduledPortfolioMonitoring(env, checkBudget),
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -663,7 +706,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await runScheduledCorrespondentPosture(env);
+        const result = await runDailyJob(LONG_DAILY_JOB_MS, (checkBudget) =>
+          runScheduledCorrespondentPosture(env, checkBudget),
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -678,15 +723,17 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         firstFailure ??= error;
         logProcessorFailure("correspondent-posture-failed", error, startedAt, { cron });
       }
-      const exportFailure = await runAndLogScheduledExportWork(
-        env,
-        cron,
-        options.scheduledExportWork ?? runScheduledExportWork,
+      const exportFailure = await runAndLogScheduledExportWork(env, cron, (env) =>
+        runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
+          (options.scheduledExportWork ?? runScheduledExportWork)(env),
+        ),
       );
       firstFailure ??= exportFailure;
       startedAt = Date.now();
       try {
-        const result = await runScheduledLookalikeMonitoring(env);
+        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
+          runScheduledLookalikeMonitoring(env),
+        );
         if (result.enabled) {
           console.log(
             JSON.stringify({
@@ -705,38 +752,52 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        await drainScheduledAuthenticityReplays(env);
+        await runDailyJob(MEDIUM_DAILY_JOB_MS, () => drainScheduledAuthenticityReplays(env));
       } catch (error: unknown) {
         firstFailure ??= error;
         logProcessorFailure("authenticity-replay-drain-failed", error, startedAt, { cron });
       }
       startedAt = Date.now();
       try {
-        await expireScheduledFailureReports(env, new Date());
+        await runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
+          expireScheduledFailureReports(env, new Date()),
+        );
       } catch (error: unknown) {
         firstFailure ??= error;
         logProcessorFailure("failure-report-retention-failed", error, startedAt, { cron });
       }
       startedAt = Date.now();
       try {
-        const now = new Date();
-        const database = createD1DetailRetentionDatabase(env.DB);
-        const retentionDays = detailRetentionDays(env.DETAIL_RETENTION_DAYS);
-        const before = await measureReportDetailRetentionBacklog({
-          database,
-          now,
-          retentionDays,
-        });
-        const result = await drainReportDetails({
-          database,
-          now,
-          retentionDays,
-        });
-        const after = await measureReportDetailRetentionBacklog({
-          database,
-          now,
-          retentionDays,
-        });
+        const { before, result, after } = await runDailyJob(
+          LONG_DAILY_JOB_MS,
+          async (checkBudget) => {
+            const now = new Date();
+            const d1 = createD1DetailRetentionDatabase(env.DB);
+            const database: typeof d1 = {
+              all<T>(command: Parameters<typeof d1.all>[0]) {
+                checkBudget();
+                return d1.all<T>(command);
+              },
+              batch(commands) {
+                checkBudget();
+                return d1.batch(commands);
+              },
+            };
+            const retentionDays = detailRetentionDays(env.DETAIL_RETENTION_DAYS);
+            const before = await measureReportDetailRetentionBacklog({
+              database,
+              now,
+              retentionDays,
+            });
+            const result = await drainReportDetails({ database, now, retentionDays });
+            const after = await measureReportDetailRetentionBacklog({
+              database,
+              now,
+              retentionDays,
+            });
+            return { before, result, after };
+          },
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -773,16 +834,18 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await maintainRawArchives({
-          database: createD1RawArchiveRetentionDatabase(env.DB),
-          archive: env.ARCHIVE,
-          now: new Date(),
-          ...((env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS === undefined
-            ? {}
-            : {
-                retentionDays: (env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS,
-              }),
-        });
+        const result = await runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
+          maintainRawArchives({
+            database: createD1RawArchiveRetentionDatabase(env.DB),
+            archive: env.ARCHIVE,
+            now: new Date(),
+            ...((env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS === undefined
+              ? {}
+              : {
+                  retentionDays: (env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS,
+                }),
+          }),
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -801,11 +864,13 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await maintainResolvedNonReportArchives({
-          database: createD1ResolvedArchiveRetentionDatabase(env.DB),
-          archive: env.ARCHIVE,
-          now: new Date(),
-        });
+        const result = await runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
+          maintainResolvedNonReportArchives({
+            database: createD1ResolvedArchiveRetentionDatabase(env.DB),
+            archive: env.ARCHIVE,
+            now: new Date(),
+          }),
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -823,23 +888,23 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        await expireReceiptEvents(env.DB, new Date());
+        await runDailyJob(SHORT_DAILY_JOB_MS, () => expireReceiptEvents(env.DB, new Date()));
       } catch (error: unknown) {
         firstFailure ??= error;
         logProcessorFailure("receipt-event-retention-failed", error, startedAt, { cron });
       }
-      let auditRetentionDays: number | undefined;
+      const auditRetentionSetting = (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS;
       startedAt = Date.now();
       try {
-        const result = await maintainAuditRetention({
-          database: createD1AuditRetentionDatabase(env.DB),
-          now: new Date(),
-          ...((env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS === undefined
-            ? {}
-            : {
-                retentionDays: (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS,
-              }),
-        });
+        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
+          maintainAuditRetention({
+            database: createD1AuditRetentionDatabase(env.DB),
+            now: new Date(),
+            ...(auditRetentionSetting === undefined
+              ? {}
+              : { retentionDays: auditRetentionSetting }),
+          }),
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -849,39 +914,41 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
-        auditRetentionDays = result.retentionDays;
       } catch (error: unknown) {
         firstFailure ??= error;
         logProcessorFailure("audit-retention-failed", error, startedAt, { cron });
       }
-      if (auditRetentionDays !== undefined) {
-        startedAt = Date.now();
-        try {
+      startedAt = Date.now();
+      try {
+        const { result, retentionDays } = await runDailyJob(SHORT_DAILY_JOB_MS, async () => {
+          // The two ledgers share a setting, not a successful database write.
+          const retentionDays = auditRetentionDays(auditRetentionSetting);
           const cutoff = new Date();
-          cutoff.setUTCDate(cutoff.getUTCDate() - auditRetentionDays);
+          cutoff.setUTCDate(cutoff.getUTCDate() - retentionDays);
           const result = await createD1InboundCaptureWindowStore(env.DB).purgeRetainedBefore(
             cutoff,
           );
-          console.log(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "info",
-              event: "inbound-capture-window-retention-completed",
-              worker: "processor",
-              retentionDays: auditRetentionDays,
-              ...result,
-            }),
-          );
-        } catch (error: unknown) {
-          firstFailure ??= error;
-          logProcessorFailure("inbound-capture-window-retention-failed", error, startedAt, {
-            cron,
-          });
-        }
+          return { result, retentionDays };
+        });
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "info",
+            event: "inbound-capture-window-retention-completed",
+            worker: "processor",
+            retentionDays,
+            ...result,
+          }),
+        );
+      } catch (error: unknown) {
+        firstFailure ??= error;
+        logProcessorFailure("inbound-capture-window-retention-failed", error, startedAt, { cron });
       }
       startedAt = Date.now();
       try {
-        const result = await runScheduledChatSecurityRetention(env.DB, new Date());
+        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
+          runScheduledChatSecurityRetention(env.DB, new Date()),
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -897,21 +964,23 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const now = new Date();
-        const database = createD1PreResolutionArchiveDatabase(env.DB);
-        const before = await measurePreResolutionRetentionBacklog({
-          database,
-          now,
-        });
-        const result = await drainPreResolutionArchives({
-          database,
-          archive: env.ARCHIVE,
-          now,
-        });
-        const after = await measurePreResolutionRetentionBacklog({
-          database,
-          now,
-        });
+        const { before, result, after } = await runDailyJob(
+          MEDIUM_DAILY_JOB_MS,
+          async (checkBudget) => {
+            const now = new Date();
+            const database = createD1PreResolutionArchiveDatabase(env.DB);
+            const before = await measurePreResolutionRetentionBacklog({ database, now });
+            checkBudget();
+            const result = await drainPreResolutionArchives({
+              database,
+              archive: env.ARCHIVE,
+              now,
+            });
+            checkBudget();
+            const after = await measurePreResolutionRetentionBacklog({ database, now });
+            return { before, result, after };
+          },
+        );
         console.log(
           JSON.stringify({
             timestamp: new Date().toISOString(),
@@ -952,7 +1021,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await refreshAsnIndex({ bucket: env.REFERENCE_DATA });
+        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
+          refreshAsnIndex({ bucket: env.REFERENCE_DATA }),
+        );
         logReferenceDataRefresh("iptoasn", cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
@@ -963,9 +1034,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await refreshPublicSuffixIndex({
-          bucket: env.REFERENCE_DATA,
-        });
+        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
+          refreshPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
+        );
         logReferenceDataRefresh("public-suffix-list", cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
@@ -976,10 +1047,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await promoteSendingPlatformCatalogue({
-          bucket: env.REFERENCE_DATA,
-          refreshedAt: new Date().toISOString(),
-        });
+        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
+          promoteSendingPlatformCatalogue({
+            bucket: env.REFERENCE_DATA,
+            refreshedAt: new Date().toISOString(),
+          }),
+        );
         logReferenceDataRefresh("sending-platform-catalogue", cron, {
           status: result.status,
           platformCount: result.snapshot.records.length,
@@ -993,17 +1066,19 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        const result = await refreshPlatformSourceIntelligence({
-          bucket: env.REFERENCE_DATA,
-          catalogue: createSendingPlatformCatalogueAccessor({
+        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
+          refreshPlatformSourceIntelligence({
             bucket: env.REFERENCE_DATA,
+            catalogue: createSendingPlatformCatalogueAccessor({
+              bucket: env.REFERENCE_DATA,
+            }),
+            resolver: createResolver({
+              primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+              secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+              concurrency: 6,
+            }),
           }),
-          resolver: createResolver({
-            primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
-            secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
-            concurrency: 6,
-          }),
-        });
+        );
         logReferenceDataRefresh("sending-platform-spf", cron, result);
       } catch (error: unknown) {
         firstFailure ??= error;
@@ -1329,7 +1404,10 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
   };
 }
 
-export async function runScheduledCorrespondentPosture(env: Cloudflare.ProcessorEnv): Promise<{
+export async function runScheduledCorrespondentPosture(
+  env: Cloudflare.ProcessorEnv,
+  checkBudget?: () => void,
+): Promise<{
   readonly tenants: number;
   readonly considered: number;
   readonly assessed: number;
@@ -1368,6 +1446,7 @@ export async function runScheduledCorrespondentPosture(env: Cloudflare.Processor
   let regressions = 0;
   let budgetExhaustedTenants = 0;
   for (const tenant of tenants.results) {
+    checkBudget?.();
     const result = await handler(tenant.tenant_id);
     considered += result.considered;
     assessed += result.assessed;
@@ -1621,7 +1700,10 @@ export async function expireScheduledReportDetails(
   });
 }
 
-async function enqueueScheduledAssessments(env: Cloudflare.ProcessorEnv): Promise<void> {
+async function enqueueScheduledAssessments(
+  env: Cloudflare.ProcessorEnv,
+  checkBudget: () => void,
+): Promise<void> {
   const result = await env.DB.prepare(
     `SELECT domain FROM monitored_domain
      WHERE tenant_id = ? AND is_active = 1
@@ -1633,8 +1715,10 @@ async function enqueueScheduledAssessments(env: Cloudflare.ProcessorEnv): Promis
     env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>
   ).getByName(env.DEFAULT_TENANT_ID);
   for (const row of result.results) {
+    checkBudget();
     await coordinator.enqueueSubject("assessment", row.domain);
   }
+  checkBudget();
   await coordinator.scheduleNextRun("alert-evaluation", Date.now());
 }
 
