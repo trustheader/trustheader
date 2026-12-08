@@ -69,6 +69,40 @@ describe("inbound read surfaces", () => {
     expect(markup).toContain("cannot calculate a full-flow denominator or loss rate");
   });
 
+  it("keeps the inbound coverage explanation available in a closed disclosure", () => {
+    const markup = renderToStaticMarkup(createElement(InboundPage));
+    const details = markup.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/u);
+
+    expect(details, "expected a native evidence disclosure").not.toBeNull();
+    expect(details?.[1]).not.toMatch(/\bopen(?:\s|=|$)/u);
+    expect(details?.[2]).toContain("cannot calculate a full-flow denominator or loss rate");
+  });
+
+  it("keeps signal channel names separate from the event-time quality", () => {
+    const channelId = "a".repeat(32);
+    const markup = renderToStaticMarkup(
+      createElement(SignalList, {
+        signals: [
+          {
+            id: "synthetic-signal",
+            kind: "not-assessable",
+            subjectCorrespondentDomain: "sender.invalid",
+            receivingChannelId: channelId,
+            qualityState: "not-assessable",
+          },
+        ],
+        channelDirectory: {
+          status: "ready",
+          labels: new Map([[channelId, "Google Workspace dual delivery - mailbox.invalid"]]),
+        },
+      }),
+    );
+
+    expect(markup).toContain("Google Workspace dual delivery - mailbox.invalid");
+    expect(markup).toContain("Event-time quality: not-assessable");
+    expect(markup).not.toContain(channelId);
+  });
+
   it("teaches copy shapes and the re-send rejection and undeliverable boundary in setup", () => {
     const markup = renderToStaticMarkup(createElement(InboundSetupPage));
 
@@ -250,6 +284,7 @@ describe("inbound read surfaces", () => {
     expect(markup).toContain("Tenant score: unavailable");
     expect(markup).toContain("No skipped or unavailable observation counts as a pass");
     expect(markup).not.toContain("All enabled receiving channels are assessable");
+    expect(markup).not.toContain("0 excluded observations");
   });
 
   it("renders a tenant quality banner wherever a verdict count is shown", () => {

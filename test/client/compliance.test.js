@@ -71,7 +71,11 @@ describe("compliance evidence client", () => {
     expect(markup).toContain("2026-08-24T19:30:00.000Z");
     expect(markup).toContain("does not certify compliance");
     expect(markup).toContain("Control mapping");
-    expect(markup).toContain("Findings");
+    const domainRow = [...markup.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gu)].find((match) =>
+      match[1].includes("example.invalid"),
+    );
+    expect(domainRow?.[1]).toContain("DMARC policy");
+    expect(domainRow?.[1]).toContain("Synthetic prerequisite unavailable.");
     expect(markup).not.toContain("data-wave24-stub");
   });
 
@@ -82,6 +86,46 @@ describe("compliance evidence client", () => {
     expect(markup).toContain("Latest assessment attempt failed");
     expect(markup).toContain('dateTime="2026-08-24T19:01:00.000Z"');
     expect(markup).toContain('dateTime="2026-08-24T18:01:00.000Z"');
+  });
+
+  it("puts the failing check, skipped reason and failed attempt on the affected domain row", () => {
+    const withFailure = structuredClone(pack);
+    const mapping = withFailure.mappings[0];
+    const domain = mapping.domains[0];
+    domain.policyDomain = "stale.invalid";
+    domain.latestAttemptFailedAt = "2026-08-24T19:01:00.000Z";
+    domain.evidenceStatus = "fail";
+    domain.findings.push({
+      ...domain.findings[0],
+      checkId: "spf-record",
+      status: "fail",
+      detail: "No SPF record observed.",
+    });
+    mapping.domains.push({
+      ...domain,
+      policyDomain: "unassessed.invalid",
+      assessmentRunId: null,
+      assessedAt: null,
+      evidenceStatus: "skipped",
+      findings: [],
+    });
+    withFailure.summary.domains = 2;
+    const markup = renderToStaticMarkup(
+      createElement(ComplianceEvidenceView, { pack: withFailure }),
+    );
+    const rows = [...markup.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gu)].map((match) => match[1]);
+    const stale = rows.find((row) => row.includes("stale.invalid"));
+    const unassessed = rows.find((row) => row.includes("unassessed.invalid"));
+
+    expect(stale, "expected a matrix row for the affected domain").toBeDefined();
+    expect(stale).toContain("SPF record");
+    expect(stale).toContain("No SPF record observed.");
+    expect(stale).toContain("Synthetic prerequisite unavailable.");
+    expect(stale).toContain('dateTime="2026-08-24T19:01:00.000Z"');
+    expect(stale).toContain('dateTime="2026-08-24T18:01:00.000Z"');
+    expect(unassessed).toContain("Not assessable");
+    expect(unassessed).toContain("There was no scored assessment at the chosen point.");
+    expect(unassessed).not.toContain("Checks passed");
   });
 
   it("requests the exact chosen point and rejects a partial envelope", async () => {

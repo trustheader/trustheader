@@ -1,12 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import {
-  InboundCoverageDisclosure,
-  InboundExtractionLossDisclosure,
-  InboundVerdictQualityBanner,
-  inboundExtractionLoss,
-} from "./inbound-coverage.jsx";
+import { useInboundChannelLabels } from "./inbound-channel-labels.js";
+import { InboundEvidenceNotes, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -68,11 +64,9 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
           Correspondent: <span className="font-mono text-base">{domain}</span>
         </h1>
         <p className="mt-1 text-sm text-ink-soft">
-          This is headers-derived evidence only. It does not retain message content or prove
-          ownership of this domain.
+          Retained header evidence only. Coverage is incomplete and this does not prove ownership.
         </p>
       </header>
-      <InboundCoverageDisclosure />
       <InboundCorrespondentState
         state={state}
         onRetry={() => retryInboundCorrespondent(setState, setRetryToken)}
@@ -82,8 +76,11 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
           correspondent={state.data.correspondent}
           extractionLoss={state.data.extractionLoss}
           quality={state.data.quality}
+          request={request}
         />
-      ) : null}
+      ) : (
+        <InboundEvidenceNotes />
+      )}
     </section>
   );
 }
@@ -107,13 +104,22 @@ export function InboundCorrespondentState({ state, onRetry }) {
   return null;
 }
 
-export function CorrespondentEvidence({ correspondent, extractionLoss, quality }) {
+export function CorrespondentEvidence({
+  correspondent,
+  extractionLoss,
+  quality,
+  request = defaultFetch,
+}) {
   const arcEvidence = Array.isArray(correspondent.arcEvidence) ? correspondent.arcEvidence : [];
+  const channelDirectory = useInboundChannelLabels(request, Boolean(quality?.channels?.length));
   return (
     <div className="grid gap-6">
-      <InboundVerdictQualityBanner quality={quality} />
-      <InboundExtractionLossDisclosure extractionLoss={extractionLoss} />
       <CorrespondentFacts correspondent={correspondent} evidenceCount={arcEvidence.length} />
+      <InboundEvidenceNotes
+        channelDirectory={channelDirectory}
+        extractionLoss={extractionLoss}
+        quality={quality}
+      />
       <section
         aria-label="Correspondent verdict quality"
         className="border-y border-border bg-surface px-6 py-4"

@@ -49,11 +49,12 @@ for (const [theme, viewportName, viewport] of appearances) {
       );
       if (data.correspondents.length === 0) {
         await expect(
-          screen.getByRole("heading", { name: "No inbound correspondence yet", exact: true }),
+          screen.getByRole("heading", { name: "No retained correspondence", exact: true }),
         ).toBeVisible();
         await expect(
-          screen.getByText("Configure a provider route and wait for a received copy."),
+          screen.getByText("This does not show that no mail was received.", { exact: false }),
         ).toBeVisible();
+        await expect(screen.locator("[data-inbound-summary] dd")).toHaveText(["0", "0", "0", "0"]);
       } else {
         const inventory = expectedInboundV2
           ? screen.getByRole("region", {
@@ -78,6 +79,7 @@ for (const [theme, viewportName, viewport] of appearances) {
           exact: true,
         }),
       ).toBeVisible();
+      await expect(screen.locator("[data-inbound-summary]")).toHaveCount(0);
     }
 
     await expectReadableText(screen, "Inbound correspondent dashboard");

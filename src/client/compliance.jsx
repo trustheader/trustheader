@@ -9,8 +9,8 @@ const controlClass =
   "h-10 min-w-0 rounded-sm border border-border bg-raised px-3 py-2 text-sm text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring";
 const primaryButtonClass =
   "inline-flex min-h-10 w-fit items-center justify-center rounded-sm bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50";
-const tableHeadClass = "h-8 px-2 text-left text-xs font-medium text-ink-muted";
-const tableCellClass = "h-9 px-2 text-sm text-ink";
+const tableHeadClass = "px-4 py-2 text-left text-xs font-medium text-ink-muted sm:px-6";
+const tableCellClass = "px-4 py-3 text-left text-sm text-ink wrap-anywhere sm:px-6";
 
 export async function loadComplianceEvidence(chosenAt, request = defaultFetch) {
   const query = new URLSearchParams({ at: chosenAt });
@@ -120,8 +120,7 @@ export default function CompliancePage({ request = defaultFetch }) {
         </p>
         <h1 className="text-lg font-semibold text-ink">Compliance evidence</h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Choose a point in time to reproduce the latest scored assessment then available for each
-          monitored domain. This evidence pack does not certify compliance.
+          Point-in-time assessment evidence, not a compliance certification.
         </p>
       </header>
       <form
@@ -180,6 +179,8 @@ export default function CompliancePage({ request = defaultFetch }) {
 }
 
 export function ComplianceEvidenceView({ pack }) {
+  const [mappingId, setMappingId] = useState("");
+  const mapping = pack.mappings.find((item) => item.id === mappingId) ?? pack.mappings[0];
   return (
     <section
       aria-label="Evidence-pack contents"
@@ -187,148 +188,66 @@ export function ComplianceEvidenceView({ pack }) {
       data-screen="compliance-evidence"
     >
       <section className="border-y border-border bg-surface">
-        <div className="grid gap-4 px-6 py-4">
+        <div className="grid min-w-0 gap-3 px-4 py-3 sm:px-6">
           <div>
-            <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-              Evidence pack
+            <h2 className="text-base font-semibold text-ink">Evidence by domain</h2>
+            <p className="text-xs text-ink-muted">
+              <span className="font-mono">{pack.summary.domains}</span>{" "}
+              {pack.summary.domains === 1 ? "monitored domain" : "monitored domains"} at{" "}
+              <Timestamp className="font-mono" value={pack.chosenAt} />
             </p>
-            <h2 className="mt-1 text-base font-semibold text-ink">Evidence pack</h2>
           </div>
-          <dl className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-                Chosen point
-              </dt>
-              <dd className="mt-1 font-mono text-sm text-ink">
-                <Timestamp value={pack.chosenAt} />
-              </dd>
+          {mapping === undefined ? null : (
+            <div className="grid min-w-0 max-w-xl gap-1 text-xs text-ink-soft">
+              <label htmlFor="compliance-control-mapping">Control mapping</label>
+              <select
+                className={`${controlClass} w-full`}
+                id="compliance-control-mapping"
+                onChange={(event) => setMappingId(event.target.value)}
+                value={mapping.id}
+              >
+                {pack.mappings.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.framework} - {item.requirement}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div>
-              <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-                Schema
-              </dt>
-              <dd className="mt-1 font-mono text-sm text-ink">{pack.schemaVersion}</dd>
-            </div>
-            <div>
-              <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-                Monitored domains
-              </dt>
-              <dd className="mt-1 font-mono text-sm text-ink">{pack.summary.domains}</dd>
-            </div>
-          </dl>
-          <p className="text-sm text-ink-soft">
-            “Mandated” means the named source requires the control when its scope applies.
-            “Supported, not mandated” means this posture is evidence relevant to a broader control
-            that does not name these email-authentication mechanisms. Applicability remains not
-            assessable here; this evidence does not certify compliance.
+          )}
+          {mapping === undefined ? null : (
+            <p className="text-xs text-ink-soft">
+              Applicability: <strong className="font-medium text-ink">Not assessable</strong>. The
+              snapshot does not establish whether this requirement applies.
+            </p>
+          )}
+        </div>
+        {mapping === undefined ? (
+          <p className="px-4 py-3 text-sm text-ink-soft sm:px-6">
+            No control mappings in this pack.
           </p>
-        </div>
-        <div
-          aria-label="Scrollable control mappings"
-          className="w-full max-w-full overflow-x-auto focus-visible:outline-1 focus-visible:outline-ring"
-          role="region"
-          tabIndex={0}
-        >
-          <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
-            <caption className="sr-only">Named control mappings and current evidence</caption>
-            <thead className="text-left text-xs text-ink-muted">
-              <tr className="border-y border-border">
-                <th className={`${tableHeadClass} pl-6`} scope="col">
-                  Framework and requirement
-                </th>
-                <th className={tableHeadClass} scope="col">
-                  Control basis
-                </th>
-                <th className={tableHeadClass} scope="col">
-                  Applicability
-                </th>
-                <th className={`${tableHeadClass} pr-6`} scope="col">
-                  Evidence status
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {pack.mappings.map((mapping) => (
-                <tr
-                  className="border-b border-border last:border-0 hover:bg-hover"
-                  key={mapping.id}
-                >
-                  <th className={`${tableCellClass} pl-6 text-left font-medium`} scope="row">
-                    {mapping.framework} — {mapping.requirement}
-                  </th>
-                  <td className={tableCellClass}>
-                    {mapping.basis === "mandated" ? "Mandated" : "Supported, not mandated"}
-                  </td>
-                  <td className={tableCellClass}>Not assessable</td>
-                  <td className={`${tableCellClass} pr-6`}>
-                    {statusLabel(mapping.evidenceStatus)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      {pack.mappings.map((mapping) => (
-        <section
-          aria-label={`${mapping.framework} ${mapping.requirement}`}
-          className="border-y border-border bg-surface"
-          key={`${mapping.id}-detail`}
-        >
-          <div className="grid gap-4 px-6 py-4">
-            <div>
-              <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-                Control mapping
+        ) : (
+          <>
+            {mapping.domains.length === 0 ? (
+              <p className="border-t border-border px-4 py-3 text-sm text-ink-soft sm:px-6">
+                No active monitored domains existed at the chosen point.
               </p>
-              <h3 className="mt-1 text-base font-semibold text-ink">
-                {mapping.framework} — {mapping.requirement}
+            ) : (
+              <DomainEvidenceMatrix mapping={mapping} />
+            )}
+            <div className="grid gap-1 border-t border-border px-4 py-3 text-sm text-ink-soft sm:px-6">
+              <h3 className="font-semibold text-ink">
+                {mapping.framework} - {mapping.requirement}
               </h3>
+              <p>
+                {mapping.basis === "mandated"
+                  ? "Mandated when applicable"
+                  : "Supported, not mandated"}
+              </p>
+              <p>{mapping.statement} This evidence does not certify compliance.</p>
             </div>
-            <p className="text-sm text-ink-soft">{mapping.statement}</p>
-            <div className="border-t border-border pt-4">
-              <h4 className="text-sm font-semibold text-ink">Findings</h4>
-              {mapping.domains.length === 0 ? (
-                <p className="mt-2 text-sm text-ink-soft">
-                  Skipped: no active monitored domains existed at the chosen point.
-                </p>
-              ) : (
-                <ul className="mt-3 grid gap-3 pl-5 text-sm text-ink-soft">
-                  {mapping.domains.map((domain) => (
-                    <li key={`${mapping.id}-${domain.policyDomain}`}>
-                      <strong className="font-medium text-ink">{domain.policyDomain}</strong>:{" "}
-                      {statusLabel(domain.evidenceStatus)}
-                      {domain.latestAttemptFailedAt === undefined ? null : (
-                        <p className="mt-1 text-ink-soft">
-                          Latest assessment attempt failed at{" "}
-                          <Timestamp value={domain.latestAttemptFailedAt} />.
-                          {domain.assessedAt === null ? (
-                            " No scored assessment is available."
-                          ) : (
-                            <>
-                              {" "}
-                              Evidence is from the assessment at{" "}
-                              <Timestamp value={domain.assessedAt} />.
-                            </>
-                          )}
-                        </p>
-                      )}
-                      <ul className="mt-2 grid gap-1 pl-5">
-                        {domain.findings.map((finding) => (
-                          <li key={`${mapping.id}-${domain.policyDomain}-${finding.checkId}`}>
-                            <code className="font-mono text-xs text-ink">{finding.checkId}</code>:{" "}
-                            {statusLabel(finding.status)}
-                            {finding.detail === null ? "" : ` — ${finding.detail}`}
-                          </li>
-                        ))}
-                      </ul>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </section>
-      ))}
+          </>
+        )}
+      </section>
       <section className="border-y border-border bg-surface">
         <div className="grid gap-4 px-6 py-4">
           <h3 className="text-base font-semibold text-ink">Sources</h3>
@@ -338,13 +257,150 @@ export function ComplianceEvidenceView({ pack }) {
                 <a className="text-primary underline underline-offset-[0.18em]" href={source.url}>
                   {source.title}
                 </a>{" "}
-                — source checked <Timestamp value={source.checkedAt} />
+                - source checked <Timestamp value={source.checkedAt} />
               </li>
             ))}
           </ul>
+          <p className="text-xs text-ink-muted">Export schema: {pack.schemaVersion}</p>
         </div>
       </section>
     </section>
+  );
+}
+
+function DomainEvidenceMatrix({ mapping }) {
+  return (
+    <div
+      aria-label="Scrollable control mappings"
+      className="w-full max-w-full overflow-x-auto focus-visible:outline-1 focus-visible:outline-ring"
+      role="region"
+      tabIndex={0}
+    >
+      <table className="w-full table-fixed border-collapse" data-compliance-domain-matrix="">
+        <caption className="sr-only">Named control mappings and current evidence</caption>
+        <thead>
+          <tr className="border-y border-border bg-raised">
+            <th className={`${tableHeadClass} w-2/5 md:w-1/3`} scope="col">
+              Domain and assessment
+            </th>
+            <th className={tableHeadClass} scope="col">
+              Control evidence and findings
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {mapping.domains.map((domain) => (
+            <tr
+              className="border-b border-border align-top last:border-0"
+              key={domain.policyDomain}
+            >
+              <th className={`${tableCellClass} font-normal`} scope="row">
+                <span className="font-mono font-semibold">{domain.policyDomain}</span>
+                <AssessmentProvenance domain={domain} />
+              </th>
+              <td className={tableCellClass}>
+                <EvidenceStatus
+                  status={domain.assessedAt == null ? "skipped" : domain.evidenceStatus}
+                />
+                <DomainFindings domain={domain} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AssessmentProvenance({ domain }) {
+  return (
+    <>
+      {domain.latestAttemptFailedAt === undefined ? null : (
+        <p className="mt-2 text-xs text-fail">
+          Latest assessment attempt failed at{" "}
+          <Timestamp className="font-mono" value={domain.latestAttemptFailedAt} />.
+        </p>
+      )}
+      {domain.assessedAt == null ? null : (
+        <p className="mt-2 text-xs text-ink-soft">
+          {domain.latestAttemptFailedAt === undefined
+            ? "Assessed at "
+            : "Evidence is from the assessment at "}
+          <Timestamp className="font-mono" value={domain.assessedAt} />.
+        </p>
+      )}
+    </>
+  );
+}
+
+const checkLabels = new Map([
+  ["spf-record", "SPF record"],
+  ["dkim-observed-selector-records", "DKIM records for observed selectors"],
+  ["dmarc-policy", "DMARC policy"],
+  ["hygiene-bulk-sender", "Bulk sender authentication"],
+]);
+
+function DomainFindings({ domain }) {
+  if (domain.assessedAt == null) {
+    return (
+      <p className="mt-1 text-sm text-ink-soft">
+        There was no scored assessment at the chosen point.
+      </p>
+    );
+  }
+  if (domain.findings.length === 0) {
+    return <p className="mt-1 text-sm text-ink-soft">No mapped checks were recorded.</p>;
+  }
+  // Keep the API's statuses. Put failures first, even if an earlier check passed.
+  const findings = [
+    ...domain.findings.filter((finding) => finding.status === "fail"),
+    ...domain.findings.filter((finding) => finding.status !== "fail"),
+  ];
+  return (
+    <ul className="mt-2 grid gap-2">
+      {findings.map((finding) => (
+        <li key={finding.checkId}>
+          <strong className="font-medium">
+            {checkLabels.get(finding.checkId) ?? finding.checkId}
+          </strong>
+          : {statusLabel(finding.status)}
+          <FindingDetail finding={finding} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function FindingDetail({ finding }) {
+  const detail = typeof finding.detail === "string" ? finding.detail.trim() : "";
+  const explanation =
+    detail ||
+    (finding.status === "skipped"
+      ? "This check did not run."
+      : finding.status === "error"
+        ? "This check could not return a result."
+        : null);
+  return explanation === null ? null : <p className="text-xs text-ink-soft">{explanation}</p>;
+}
+
+function EvidenceStatus({ status }) {
+  const [symbol, colour, label] =
+    status === "pass"
+      ? ["■", "text-ok", "Checks passed"]
+      : status === "fail"
+        ? ["●", "text-fail", "Checks failed"]
+        : status === "error"
+          ? ["●", "text-fail", "Evidence unavailable"]
+          : status === "warn"
+            ? ["◆", "text-warn", "Warnings"]
+            : status === "skipped"
+              ? ["○", "text-ink-muted", "Not assessable"]
+              : ["▫", "text-ink-muted", "Informational"];
+  return (
+    <p className={`font-semibold ${colour}`}>
+      <span aria-hidden="true">{symbol} </span>
+      {label}
+    </p>
   );
 }
 

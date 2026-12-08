@@ -1,12 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import {
-  InboundCoverageDisclosure,
-  InboundExtractionLossDisclosure,
-  InboundVerdictQualityBanner,
-  inboundExtractionLoss,
-} from "./inbound-coverage.jsx";
+import { inboundChannelLabel, useInboundChannelLabels } from "./inbound-channel-labels.js";
+import { InboundEvidenceNotes, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -60,6 +56,14 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
       cancelled = true;
     };
   }, [request, retryToken]);
+  const ready = state.status === "ready" ? state : null;
+  const channelDirectory = useInboundChannelLabels(
+    request,
+    Boolean(
+      ready?.quality?.channels?.length ||
+        ready?.signals.some((signal) => signal.receivingChannelId != null),
+    ),
+  );
   return (
     <section
       aria-labelledby="inbound-signals-heading"
@@ -75,18 +79,24 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
           Signals
         </h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Signals are derived from retained header metadata. A signal is not proof of sender intent.
+          Retained header evidence only. Coverage is incomplete and signals do not prove intent.
         </p>
       </header>
-      <InboundCoverageDisclosure />
       <InboundSignalsState
         state={state}
         onRetry={() => retryInboundSignals(setState, setRetryToken)}
       />
-      {state.status === "ready" ? <InboundVerdictQualityBanner quality={state.quality} /> : null}
-      {state.status === "ready" ? (
-        <InboundExtractionLossDisclosure extractionLoss={state.extractionLoss} />
-      ) : null}
+      {ready === null ? null : (
+        <p className="border-y border-border bg-surface px-4 py-3 text-sm text-ink-soft sm:px-6">
+          <strong className="font-mono text-lg text-ink">{ready.signals.length}</strong>{" "}
+          {ready.signals.length === 1 ? "signal" : "signals"} from retained evidence
+        </p>
+      )}
+      <InboundEvidenceNotes
+        channelDirectory={channelDirectory}
+        extractionLoss={ready?.extractionLoss}
+        quality={ready?.quality}
+      />
       {state.status === "ready" && state.signals.length === 0 ? (
         <section className={calloutClass()} role="status">
           <h2 className="text-sm font-semibold text-ink">No inbound signals</h2>
@@ -96,7 +106,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
         </section>
       ) : null}
       {state.status === "ready" && state.signals.length > 0 ? (
-        <SignalList signals={state.signals} />
+        <SignalList channelDirectory={channelDirectory} signals={state.signals} />
       ) : null}
     </section>
   );
@@ -120,7 +130,7 @@ export function InboundSignalsState({ state, onRetry }) {
   return null;
 }
 
-export function SignalList({ signals }) {
+export function SignalList({ signals, channelDirectory }) {
   return (
     <div
       aria-label="Inbound signals"
@@ -169,9 +179,13 @@ export function SignalList({ signals }) {
                   : "Observation time unavailable."}
               </td>
               <td className="px-6 py-3">
-                {" "}
-                Receiving channel: {signal.receivingChannelId ?? "unattributed"}. Event-time
-                quality: {signal.qualityState ?? "unavailable"}.
+                Receiving channel:{" "}
+                {inboundChannelLabel(signal.receivingChannelId, channelDirectory)}.
+                {signal.receivingChannelId != null &&
+                channelDirectory?.labels?.has(signal.receivingChannelId)
+                  ? " Label from current setup."
+                  : ""}{" "}
+                Event-time quality: {signal.qualityState ?? "unavailable"}.
                 {signal.kind === "not-assessable"
                   ? "This evidence is excluded from inbound scores and rates."
                   : signal.kind === "newly-registered"

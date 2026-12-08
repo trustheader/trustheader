@@ -1,4 +1,5 @@
 import { INBOUND_EXTRACTION_REJECTION_REASONS } from "../shared/inbound-extraction-reasons";
+import { inboundChannelLabel } from "./inbound-channel-labels.js";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
 
@@ -39,7 +40,24 @@ export function InboundCoverageDisclosure() {
   );
 }
 
-export function InboundVerdictQualityBanner({ quality }) {
+export function InboundEvidenceNotes({ quality, extractionLoss, channelDirectory }) {
+  return (
+    <details className="min-w-0 border-y border-border bg-surface" data-inbound-evidence-notes="">
+      <summary className="min-h-10 cursor-pointer px-4 py-2 text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:px-6">
+        Coverage and evidence limits
+      </summary>
+      <div className="grid gap-3 border-t border-border p-3">
+        <InboundCoverageDisclosure />
+        {quality == null ? null : (
+          <InboundVerdictQualityBanner channelDirectory={channelDirectory} quality={quality} />
+        )}
+        <InboundExtractionLossDisclosure extractionLoss={extractionLoss} />
+      </div>
+    </details>
+  );
+}
+
+export function InboundVerdictQualityBanner({ quality, channelDirectory }) {
   const status =
     quality?.status === "partial"
       ? "partial"
@@ -64,23 +82,30 @@ export function InboundVerdictQualityBanner({ quality }) {
       </p>
       {typeof quality?.excludedCount === "number" ? (
         <p className="mt-1 text-sm text-ink-soft">
-          {quality.eligiblePass} eligible pass, {quality.eligibleFail} eligible fail;{" "}
-          {quality.excludedCount} excluded observations. Eligible-observation rate:{" "}
-          {quality.eligibleObservationRate === null
-            ? "unavailable"
-            : `${Math.round(quality.eligibleObservationRate * 100)}%`}
-          . Tenant score:{" "}
-          {quality.tenantScore === null
-            ? "unavailable"
-            : `${Math.round(quality.tenantScore * 100)}%`}
-          .
+          {quality.channels?.length === 0 && quality.excludedCount === 0 ? (
+            "No channel observation counts available."
+          ) : (
+            <>
+              {quality.eligiblePass} eligible pass, {quality.eligibleFail} eligible fail;{" "}
+              {quality.excludedCount} excluded observations. Eligible-observation rate:{" "}
+              {formatRate(quality.eligibleObservationRate)}.
+            </>
+          )}{" "}
+          Tenant score: {formatRate(status === "assessable" ? quality.tenantScore : null)}.
         </p>
       ) : null}
-      {Array.isArray(quality?.channels) ? (
+      {quality?.channels?.length ? (
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-soft">
           {quality.channels.map((channel) => (
-            <li key={channel.channelId} data-channel-quality={channel.channelId}>
-              Channel <code>{channel.channelId}</code>: {channel.status};{" "}
+            <li
+              className="wrap-anywhere"
+              key={channel.channelId}
+              data-channel-quality={channel.channelId}
+            >
+              <strong className="font-medium text-ink">
+                {inboundChannelLabel(channel.channelId, channelDirectory)}
+              </strong>
+              : {channel.status};{" "}
               {channel.exclusion?.fromScores
                 ? "excluded from scores and rates"
                 : "eligible observations only"}
@@ -92,6 +117,10 @@ export function InboundVerdictQualityBanner({ quality }) {
       {remediation === null ? null : <p className="mt-1 text-sm text-ink-soft">{remediation}</p>}
     </section>
   );
+}
+
+function formatRate(rate) {
+  return Number.isFinite(rate) ? `${Math.round(rate * 100)}%` : "unavailable";
 }
 
 export function InboundExtractionLossDisclosure({ extractionLoss }) {

@@ -1,12 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import {
-  InboundCoverageDisclosure,
-  InboundExtractionLossDisclosure,
-  InboundVerdictQualityBanner,
-  inboundExtractionLoss,
-} from "./inbound-coverage.jsx";
+import { useInboundChannelLabels } from "./inbound-channel-labels.js";
+import { InboundEvidenceNotes, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -46,6 +42,11 @@ export default function InboundPage({ request = defaultFetch }) {
     };
   }, [request, retryToken]);
 
+  const data = state.status === "ready" ? state.data : null;
+  const channelDirectory = useInboundChannelLabels(
+    request,
+    Boolean(data?.quality.channels?.length),
+  );
   return (
     <section
       aria-labelledby="inbound-correspondents-heading"
@@ -62,10 +63,9 @@ export default function InboundPage({ request = defaultFetch }) {
           Correspondents
         </h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Observed sender domains are not authenticated identities or ownership claims.
+          Retained copies only. Coverage is incomplete and sender domains do not prove identity.
         </p>
       </header>
-      <InboundCoverageDisclosure />
       {state.status === "loading" ? (
         <RouteLoadingState label="Loading inbound correspondents" />
       ) : null}
@@ -84,24 +84,20 @@ export default function InboundPage({ request = defaultFetch }) {
           {state.detail}
         </ErrorState>
       ) : null}
-      {state.status === "ready" ? (
-        <InboundVerdictQualityBanner quality={state.data.quality} />
-      ) : null}
-      {state.status === "ready" ? (
-        <InboundExtractionLossDisclosure extractionLoss={state.data.extractionLoss} />
-      ) : null}
-      {state.status === "ready" && state.data.correspondents.length > 0 ? (
-        <InboundSummary correspondents={state.data.correspondents} />
-      ) : null}
-      {state.status === "ready" && state.data.correspondents.length === 0 ? (
+      {data === null ? null : <InboundSummary correspondents={data.correspondents} />}
+      <InboundEvidenceNotes
+        channelDirectory={channelDirectory}
+        extractionLoss={data?.extractionLoss}
+        quality={data?.quality}
+      />
+      {data === null ? null : data.correspondents.length === 0 ? (
         <WrittenEmptyState
-          detail="Configure a provider route and wait for a received copy. No content is retained while the channel waits."
-          title="No inbound correspondence yet"
+          detail="No sender domains were found in the retained evidence. This does not show that no mail was received."
+          title="No retained correspondence"
         />
-      ) : null}
-      {state.status === "ready" && state.data.correspondents.length > 0 ? (
-        <CorrespondentList correspondents={state.data.correspondents} />
-      ) : null}
+      ) : (
+        <CorrespondentList correspondents={data.correspondents} />
+      )}
     </section>
   );
 }
@@ -124,11 +120,12 @@ export function InboundSummary({ correspondents }) {
 
   return (
     <dl
-      className="grid grid-cols-2 divide-x divide-y divide-border border-y border-border bg-surface lg:grid-cols-4 lg:divide-y-0"
+      aria-label="Retained inbound observations"
+      className="grid grid-cols-2 gap-px border-y border-border bg-border sm:grid-cols-4"
       data-inbound-summary="correspondents"
     >
       {facts.map(([label, value]) => (
-        <div className="min-w-0 px-6 py-3" key={label}>
+        <div className="min-w-0 bg-surface px-4 py-2 sm:px-6 sm:py-3" key={label}>
           <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
             {label}
           </dt>

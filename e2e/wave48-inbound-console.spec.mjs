@@ -28,6 +28,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expect(dashboard).toHaveAttribute("data-v2-dashboard", "inbound");
     await expect(dashboard.locator("[data-inbound-summary]")).toHaveCount(1);
     await expect(dashboard.locator("[data-inbound-summary] dt")).toHaveCount(4);
+    await expectCoverageDisclosure(dashboard);
     await expectReadableAndBounded(page, dashboard, "Inbound dashboard");
     await expectScrollRegionFocus(
       dashboard.getByRole("region", { name: "Inbound correspondent inventory", exact: true }),
@@ -40,6 +41,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expect(
       editor.getByRole("region", { name: "Enable inbound analysis", exact: true }),
     ).toBeVisible();
+    await expect(editor.getByRole("region", { name: "Inbound evidence coverage" })).toBeVisible();
     await expectReadableAndBounded(page, editor, "Inbound setup editor");
 
     await page.goto("/inbound/correspondents/synthetic.invalid", { waitUntil: "domcontentloaded" });
@@ -47,6 +49,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expect(detail).toHaveAttribute("data-v2-detail", "inbound-correspondent");
     await expect(detail.locator("[data-inbound-facts]")).toHaveCount(1);
     await expect(detail.locator("[data-inbound-facts] dt")).toHaveCount(4);
+    await expectCoverageDisclosure(detail);
     await expectReadableAndBounded(page, detail, "Inbound correspondent detail");
     await expectScrollRegionFocus(
       detail.getByRole("region", { name: "Scrollable header-derived evidence", exact: true }),
@@ -56,6 +59,8 @@ for (const [theme, viewportName, viewport] of appearances) {
     await page.goto("/inbound/signals", { waitUntil: "domcontentloaded" });
     const list = page.locator('[data-screen="inbound-signals"]');
     await expect(list).toHaveAttribute("data-v2-list", "inbound-signals");
+    await expect(list.getByRole("region", { name: "Inbound signals", exact: true })).toBeVisible();
+    await expectCoverageDisclosure(list);
     await expectReadableAndBounded(page, list, "Inbound signals list");
     await expectScrollRegionFocus(
       list.getByRole("region", { name: "Inbound signals", exact: true }),
@@ -144,13 +149,22 @@ async function installInboundReadRoutes(page) {
   });
 }
 
+/** @param {import("@playwright/test").Locator} screen */
+async function expectCoverageDisclosure(screen) {
+  const note = screen.locator("details").filter({ hasText: "Coverage and evidence limits" });
+  const coverage = screen.getByRole("region", { name: "Inbound evidence coverage" });
+  await expect(note).not.toHaveAttribute("open", "");
+  await expect(coverage).toBeHidden();
+  await note.locator("summary").click();
+  await expect(coverage).toBeVisible();
+}
+
 /**
  * @param {import("@playwright/test").Page} page
  * @param {import("@playwright/test").Locator} screen
  * @param {string} name
  */
 async function expectReadableAndBounded(page, screen, name) {
-  await expect(screen.getByRole("region", { name: "Inbound evidence coverage" })).toBeVisible();
   const contrasts = await textContrast(screen);
   expect(contrasts.length, `${name} must expose readable text.`).toBeGreaterThan(0);
   for (const contrast of contrasts) {
