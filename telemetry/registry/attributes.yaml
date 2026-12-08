@@ -1,0 +1,216 @@
+groups:
+  - id: registry.dmarc
+    type: attribute_group
+    brief: Custom attributes emitted by dmarc-reporties Cloudflare Workers.
+    attributes:
+      - id: dmarc.deployment.run_id
+        type: string
+        stability: development
+        brief: Release-automation deployment identity shaped as `<workflow-run-id>.<attempt>`.
+        examples: ["123456789.2"]
+      - id: dmarc.worker
+        type:
+          members:
+            - id: ingest
+              value: "ingest"
+              brief: Email receipt Worker.
+              stability: development
+            - id: processor
+              value: "processor"
+              brief: Queue consumer and scheduled maintenance Worker.
+              stability: development
+            - id: app
+              value: "app"
+              brief: Authenticated console and API Worker.
+              stability: development
+            - id: public
+              value: "public"
+              brief: Public hosted policy and TLS report endpoint Worker.
+              stability: development
+            - id: report_auth_dns
+              value: "report_auth_dns"
+              brief: External report authorisation DNS verification Worker.
+              stability: development
+            - id: mcp
+              value: "mcp"
+              brief: Authenticated Model Context Protocol Worker.
+              stability: development
+            - id: smtp_probe
+              value: "smtp_probe"
+              brief: Container-backed SMTP probe Worker.
+              stability: development
+        stability: development
+        brief: Logical Cloudflare Worker role that handled the operation.
+      - id: dmarc.operation
+        type:
+          members:
+            - id: fetch
+              value: "fetch"
+              brief: Inbound HTTP fetch handler invocation.
+              stability: development
+            - id: email
+              value: "email"
+              brief: Inbound Cloudflare Email Routing handler invocation.
+              stability: development
+            - id: queue
+              value: "queue"
+              brief: Cloudflare Queue consumer batch invocation.
+              stability: development
+            - id: scheduled
+              value: "scheduled"
+              brief: Scheduled cron trigger invocation.
+              stability: development
+            - id: rpc
+              value: "rpc"
+              brief: Service-binding or Durable Object RPC invocation.
+              stability: development
+        stability: development
+        brief: Worker entrypoint kind that processed the operation.
+      - id: dmarc.outcome
+        type:
+          members:
+            - id: success
+              value: "success"
+              brief: Worker operation completed without an uncaught exception.
+              stability: development
+            - id: error
+              value: "error"
+              brief: Worker operation threw an uncaught exception.
+              stability: development
+        stability: development
+        brief: Coarse outcome of a direct-OTLP Worker operation.
+      - id: dmarc.correlation_id
+        type: string
+        stability: development
+        brief: Opaque per-operation ULID or UUID for correlating logs and traces; never attached to metrics.
+        examples: ["01K2ABCDEF0123456789ABCDEF"]
+      - id: telemetry.export.mode
+        type:
+          members:
+            - id: direct
+              value: "direct"
+              brief: Direct in-code OTLP/HTTP export from Worker waitUntil.
+              stability: development
+        stability: development
+        brief: Telemetry export path that emitted the signal, distinguishing direct Worker OTLP export from platform forwarding.
+
+  - id: registry.ingest
+    type: attribute_group
+    brief: Custom attributes emitted on ingest pipeline spans and structured ingest counters.
+    attributes:
+      - id: ingest.correlation_id
+        type: string
+        stability: development
+        brief: Opaque ULID or UUID linking ingest spans and structured counter records for one report.
+        examples: ["01K2ABCDEF0123456789ABCDEF"]
+      - id: ingest.stage
+        type:
+          members:
+            - id: email
+              value: "email"
+              brief: Email receipt boundary.
+              stability: development
+            - id: queue
+              value: "queue"
+              brief: Queue hand-off or batch dispatch.
+              stability: development
+            - id: decode
+              value: "decode"
+              brief: MIME and container decoding.
+              stability: development
+            - id: parse
+              value: "parse"
+              brief: Report XML or JSON parsing.
+              stability: development
+            - id: storage
+              value: "storage"
+              brief: Durable D1 and R2 persistence.
+              stability: development
+            - id: dlq
+              value: "dlq"
+              brief: Dead-letter recording.
+              stability: development
+        stability: development
+        brief: Bounded ingest pipeline stage.
+      - id: ingest.outcome
+        type:
+          members:
+            - id: accepted
+              value: "accepted"
+              brief: Payload accepted at the email boundary.
+              stability: development
+            - id: success
+              value: "success"
+              brief: Stage completed normally.
+              stability: development
+            - id: duplicate
+              value: "duplicate"
+              brief: Report was already stored and acknowledged as a duplicate.
+              stability: development
+            - id: failed
+              value: "failed"
+              brief: Stage reached a processing failure.
+              stability: development
+            - id: unknown
+              value: "unknown"
+              brief: Payload could not be classified as a supported report format.
+              stability: development
+            - id: retry
+              value: "retry"
+              brief: Message scheduled for retry.
+              stability: development
+            - id: dead_letter
+              value: "dead-letter"
+              brief: Message exhausted retries and was recorded in the dead-letter queue.
+              stability: development
+        stability: development
+        brief: Bounded outcome of an ingest pipeline stage.
+      - id: ingest.report_type
+        type:
+          members:
+            - id: dmarc_aggregate
+              value: "dmarc-aggregate"
+              brief: DMARC aggregate report (RFC 9990).
+              stability: development
+            - id: dmarc_failure
+              value: "dmarc-failure"
+              brief: DMARC failure report (RFC 9991).
+              stability: development
+            - id: tlsrpt
+              value: "tlsrpt"
+              brief: SMTP TLS reporting payload (RFC 8460).
+              stability: development
+            - id: unknown
+              value: "unknown"
+              brief: Unclassified or unknown report format.
+              stability: development
+        stability: development
+        brief: Classified report format.
+      - id: ingest.reporter_key
+        type: string
+        stability: development
+        brief: 16-hex-character HMAC-SHA-256 pseudonymous key derived from the envelope sender when configured.
+        examples: ["0123456789abcdef"]
+      - id: ingest.domain_key
+        type: string
+        stability: development
+        brief: 16-hex-character HMAC-SHA-256 pseudonymous key derived from the monitored domain when configured.
+        examples: ["fedcba9876543210"]
+
+  - id: resource.dmarc.worker
+    type: attribute_group
+    brief: Resource attributes attached to every direct OTLP log, trace and metric batch emitted by a Cloudflare Worker.
+    attributes:
+      - ref: service.name
+        requirement_level: required
+      - ref: service.namespace
+        requirement_level: required
+      - ref: deployment.environment.name
+        requirement_level:
+          conditionally_required: "when DEPLOYMENT_ENVIRONMENT_NAME is configured as production or test"
+      - ref: cloud.provider
+        requirement_level: required
+      - ref: telemetry.export.mode
+        requirement_level: required
+      - ref: dmarc.deployment.run_id
+        requirement_level: required

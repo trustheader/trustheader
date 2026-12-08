@@ -111,6 +111,7 @@ Operations = [
     { "Configuration reference" = "operations/configuration.md" },
     { Deployment = "operations/deployment.md" },
     { Observability = "operations/observability.md" },
+    { "Telemetry reference" = "telemetry.md" },
     { "Published limits" = "operations/limits.md" },
     { "Email routing" = "operators/email-routing.md" },
     { "Inbound analysis" = "operators/inbound-analysis.md" },

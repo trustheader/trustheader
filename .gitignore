@@ -55,3 +55,6 @@ report-inbox/
 
 # loop-pi (pi-subagents writes .pi/subagents/)
 .pi/
+
+# Temporary output directory used by `just semconv-check`
+/.tools/

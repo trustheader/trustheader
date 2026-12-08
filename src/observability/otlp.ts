@@ -5,6 +5,7 @@ import {
   RequestTracer,
   runWithTracer,
 } from "./client-spans";
+import { SEMCONV_ATTRIBUTE_VALUES, SEMCONV_ATTRIBUTES, SEMCONV_METRICS } from "./semconv.generated";
 
 /**
  * Direct OTLP export deliberately has no module-scoped event buffer. A Worker
@@ -19,22 +20,18 @@ export const OTLP_LOG_TRACE_SAMPLE_RATE = 0.1;
 
 const OTLP_SCOPE_NAME = "dmarc-reporties.direct-otlp";
 const OTLP_SCOPE_VERSION = "1.0.0";
-const OTLP_METRIC_OPERATION_COUNT = "dmarc.worker.operations";
-const OTLP_METRIC_OPERATION_DURATION = "dmarc.worker.operation.duration";
+const OTLP_METRIC_OPERATION_COUNT = SEMCONV_METRICS.dmarcWorkerOperations.name;
+const OTLP_METRIC_OPERATION_DURATION = SEMCONV_METRICS.dmarcWorkerOperationDuration.name;
 const DEPLOYMENT_RUN_ID_PATTERN = /^[1-9][0-9]{0,19}\.[1-9][0-9]{0,9}$/u;
 const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 export type OtlpWorker =
-  | "ingest"
-  | "processor"
-  | "app"
-  | "public"
-  | "report_auth_dns"
-  | "mcp"
-  | "smtp_probe";
-export type OtlpOperation = "fetch" | "email" | "queue" | "scheduled" | "rpc";
-export type OtlpOutcome = "success" | "error";
+  (typeof SEMCONV_ATTRIBUTE_VALUES.dmarcWorker)[keyof typeof SEMCONV_ATTRIBUTE_VALUES.dmarcWorker];
+export type OtlpOperation =
+  (typeof SEMCONV_ATTRIBUTE_VALUES.dmarcOperation)[keyof typeof SEMCONV_ATTRIBUTE_VALUES.dmarcOperation];
+export type OtlpOutcome =
+  (typeof SEMCONV_ATTRIBUTE_VALUES.dmarcOutcome)[keyof typeof SEMCONV_ATTRIBUTE_VALUES.dmarcOutcome];
 
 export interface OtlpOperationEvent {
   readonly worker: OtlpWorker;
@@ -212,22 +209,25 @@ function resource(
   return {
     attributes: [
       {
-        key: "service.name",
+        key: SEMCONV_ATTRIBUTES.serviceName,
         value: { stringValue: configuration.serviceName ?? fallbackServiceName(worker) },
       },
-      { key: "service.namespace", value: { stringValue: "dmarc-reporties" } },
+      { key: SEMCONV_ATTRIBUTES.serviceNamespace, value: { stringValue: "dmarc-reporties" } },
       ...(configuration.environmentName === undefined
         ? []
         : [
             {
-              key: "deployment.environment.name",
+              key: SEMCONV_ATTRIBUTES.deploymentEnvironmentName,
               value: { stringValue: configuration.environmentName },
             },
           ]),
-      { key: "cloud.provider", value: { stringValue: "cloudflare" } },
-      { key: "telemetry.export.mode", value: { stringValue: "direct" } },
+      { key: SEMCONV_ATTRIBUTES.cloudProvider, value: { stringValue: "cloudflare" } },
       {
-        key: "dmarc.deployment.run_id",
+        key: SEMCONV_ATTRIBUTES.telemetryExportMode,
+        value: { stringValue: SEMCONV_ATTRIBUTE_VALUES.telemetryExportMode.direct },
+      },
+      {
+        key: SEMCONV_ATTRIBUTES.dmarcDeploymentRunId,
         value: { stringValue: configuration.deploymentRunId },
       },
     ],
@@ -254,21 +254,21 @@ function attributes(event: OtlpOperationEvent): readonly OtlpAttribute[] {
   const method = boundedHttpMethod(event.httpMethod);
   const status = boundedHttpStatus(event.httpStatus);
   return [
-    { key: "dmarc.worker", value: { stringValue: event.worker } },
-    { key: "dmarc.operation", value: { stringValue: event.operation } },
-    { key: "dmarc.outcome", value: { stringValue: event.outcome } },
+    { key: SEMCONV_ATTRIBUTES.dmarcWorker, value: { stringValue: event.worker } },
+    { key: SEMCONV_ATTRIBUTES.dmarcOperation, value: { stringValue: event.operation } },
+    { key: SEMCONV_ATTRIBUTES.dmarcOutcome, value: { stringValue: event.outcome } },
     {
-      key: "dmarc.correlation_id",
+      key: SEMCONV_ATTRIBUTES.dmarcCorrelationId,
       value: { stringValue: event.correlationId },
     },
     ...(method === undefined
       ? []
-      : [{ key: "http.request.method", value: { stringValue: method } }]),
+      : [{ key: SEMCONV_ATTRIBUTES.httpRequestMethod, value: { stringValue: method } }]),
     ...(status === undefined
       ? []
       : [
           {
-            key: "http.response.status_code",
+            key: SEMCONV_ATTRIBUTES.httpResponseStatusCode,
             value: { intValue: String(status) },
           },
         ]),
@@ -282,7 +282,7 @@ function attributes(event: OtlpOperationEvent): readonly OtlpAttribute[] {
  * are all closed unions or explicitly bounded values.
  */
 function metricAttributes(event: OtlpOperationEvent): readonly OtlpAttribute[] {
-  return attributes(event).filter(({ key }) => key !== "dmarc.correlation_id");
+  return attributes(event).filter(({ key }) => key !== SEMCONV_ATTRIBUTES.dmarcCorrelationId);
 }
 
 interface OtlpMetricGroup {
@@ -476,7 +476,7 @@ function metricsPayload(
             metrics: [
               {
                 name: OTLP_METRIC_OPERATION_COUNT,
-                unit: "{operation}",
+                unit: SEMCONV_METRICS.dmarcWorkerOperations.unit,
                 sum: {
                   dataPoints: groups.map((group) => ({
                     attributes: group.attributes,
@@ -490,7 +490,7 @@ function metricsPayload(
               },
               {
                 name: OTLP_METRIC_OPERATION_DURATION,
-                unit: "ms",
+                unit: SEMCONV_METRICS.dmarcWorkerOperationDuration.unit,
                 gauge: {
                   dataPoints: events.map((event) => ({
                     attributes: metricAttributes(event),

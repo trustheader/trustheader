@@ -1,5 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+import 'semconv.just'
+
 # show the task surface
 default:
     @just --list

@@ -1,0 +1,149 @@
+groups:
+  # --- Direct OTLP Worker metrics (src/observability/otlp.ts) ---
+  - id: metric.dmarc.worker.operations
+    type: metric
+    metric_name: dmarc.worker.operations
+    stability: development
+    brief: "Worker entrypoint invocations exported over direct OTLP."
+    instrument: counter
+    unit: "{operation}"
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: dmarc.operation
+        requirement_level: required
+      - ref: dmarc.outcome
+        requirement_level: required
+      - ref: http.request.method
+        requirement_level:
+          conditionally_required: "when the operation handles an HTTP request with a bounded method"
+      - ref: http.response.status_code
+        requirement_level:
+          conditionally_required: "when the operation produces an HTTP response status code"
+
+  - id: metric.dmarc.worker.operation.duration
+    type: metric
+    metric_name: dmarc.worker.operation.duration
+    stability: development
+    brief: "Wall-clock duration of a Cloudflare Worker entrypoint invocation exported over direct OTLP."
+    instrument: gauge
+    unit: "ms"
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: dmarc.operation
+        requirement_level: required
+      - ref: dmarc.outcome
+        requirement_level: required
+      - ref: http.request.method
+        requirement_level:
+          conditionally_required: "when the operation handles an HTTP request with a bounded method"
+      - ref: http.response.status_code
+        requirement_level:
+          conditionally_required: "when the operation produces an HTTP response status code"
+
+  # --- Structured ingest report counters (src/observability/telemetry.ts) ---
+  - id: metric.dmarc.ingest.reports.received
+    type: metric
+    metric_name: dmarc.ingest.reports.received
+    stability: development
+    brief: "Reports accepted by the email receipt boundary."
+    instrument: counter
+    unit: "{report}"
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: metric.dmarc.ingest.reports.parsed
+    type: metric
+    metric_name: dmarc.ingest.reports.parsed
+    stability: development
+    brief: "Reports successfully parsed by the queue consumer."
+    instrument: counter
+    unit: "{report}"
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: metric.dmarc.ingest.reports.deduped
+    type: metric
+    metric_name: dmarc.ingest.reports.deduped
+    stability: development
+    brief: "Reports identified as already stored."
+    instrument: counter
+    unit: "{report}"
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: metric.dmarc.ingest.reports.failed
+    type: metric
+    metric_name: dmarc.ingest.reports.failed
+    stability: development
+    brief: "Reports that reached a final processing failure."
+    instrument: counter
+    unit: "{report}"
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: metric.dmarc.ingest.reports.unknown
+    type: metric
+    metric_name: dmarc.ingest.reports.unknown
+    stability: development
+    brief: "Reports or payloads that could not be classified."
+    instrument: counter
+    unit: "{report}"
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in

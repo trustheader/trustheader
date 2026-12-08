@@ -1,0 +1,15 @@
+# Weaver Forge config: the telemetry reference in docs/telemetry.md.
+params:
+  service_name: dmarc-reporties
+
+templates:
+  - template: telemetry.md.j2
+    filter: >-
+      {
+        resources: ([.groups[] | select(.id | startswith("resource."))] | sort_by(.id)),
+        metrics: ([.groups[] | select(.type == "metric")] | sort_by(.metric_name)),
+        spans: ([.groups[] | select(.type == "span")] | sort_by(.id)),
+        attributes: ([.groups[] | select(.type == "attribute_group" and (.id | startswith("registry."))) | .attributes[]] | unique_by(.name) | sort_by(.name))
+      }
+    application_mode: single
+    file_name: telemetry.md

@@ -69,6 +69,8 @@ jobs:
       - run: just setup
       - name: Run formatting, lint, typecheck and policy checks
         run: just fmt-check lint gen-check typecheck policy-check
+      - name: Verify Weaver telemetry registry and generated artifacts
+        run: just semconv-check </dev/null
 
   heavy:
     name: Tests and deployment gate

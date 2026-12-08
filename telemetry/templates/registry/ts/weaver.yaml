@@ -1,0 +1,17 @@
+# Weaver Forge config: typed TypeScript semantic convention constants for Cloudflare Workers.
+# Output is formatted with Biome by `just semconv`.
+params:
+  namespace: dmarc
+  service_name: dmarc-reporties
+
+templates:
+  - template: semconv.generated.ts.j2
+    filter: >-
+      def plain_brief: (. // "") | gsub("\\[([^\\]]+)\\]\\([^)]+\\)"; "\\1") | gsub("\\n+"; " ");
+      {
+        attributes: ([.groups[] | (.attributes // [])[]] | unique_by(.name) | sort_by(.name) | map(.brief = (.brief | plain_brief))),
+        enums: ([.groups[] | select(.type == "attribute_group" and (.id | startswith("registry."))) | .attributes[] | select(.type | type == "object")] | unique_by(.name) | sort_by(.name) | map(.brief = (.brief | plain_brief) | .type.members |= map(.brief = (.brief | plain_brief)))),
+        metrics: ([.groups[] | select(.type == "metric")] | sort_by(.metric_name) | map(.brief = (.brief | plain_brief)))
+      }
+    application_mode: single
+    file_name: semconv.generated.ts

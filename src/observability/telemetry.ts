@@ -1,4 +1,5 @@
 import type { ReportType } from "../shared/types";
+import { SEMCONV_ATTRIBUTE_VALUES, SEMCONV_ATTRIBUTES, SEMCONV_METRICS } from "./semconv.generated";
 
 /**
  * This module deliberately targets the m7kni stack only.  The Worker config
@@ -17,38 +18,38 @@ export const WORKER_SCRIPT_NAMES = {
 export type WorkerScriptName = string;
 export const TELEMETRY_SCHEMA = "dmarc-reporties.ingest.telemetry.v1" as const;
 export const INGEST_METRIC_EVENT = "ingest.metric" as const;
-export const INGEST_METRIC_UNIT = "{report}" as const;
+export const INGEST_METRIC_UNIT = SEMCONV_METRICS.dmarcIngestReportsReceived.unit;
 
 export const INGEST_METRICS = {
   received: {
-    name: "dmarc.ingest.reports.received",
-    type: "counter",
-    unit: INGEST_METRIC_UNIT,
-    description: "Reports accepted by the email receipt boundary.",
+    name: SEMCONV_METRICS.dmarcIngestReportsReceived.name,
+    type: SEMCONV_METRICS.dmarcIngestReportsReceived.instrument,
+    unit: SEMCONV_METRICS.dmarcIngestReportsReceived.unit,
+    description: SEMCONV_METRICS.dmarcIngestReportsReceived.description,
   },
   parsed: {
-    name: "dmarc.ingest.reports.parsed",
-    type: "counter",
-    unit: INGEST_METRIC_UNIT,
-    description: "Reports successfully parsed by the queue consumer.",
+    name: SEMCONV_METRICS.dmarcIngestReportsParsed.name,
+    type: SEMCONV_METRICS.dmarcIngestReportsParsed.instrument,
+    unit: SEMCONV_METRICS.dmarcIngestReportsParsed.unit,
+    description: SEMCONV_METRICS.dmarcIngestReportsParsed.description,
   },
   deduped: {
-    name: "dmarc.ingest.reports.deduped",
-    type: "counter",
-    unit: INGEST_METRIC_UNIT,
-    description: "Reports identified as already stored.",
+    name: SEMCONV_METRICS.dmarcIngestReportsDeduped.name,
+    type: SEMCONV_METRICS.dmarcIngestReportsDeduped.instrument,
+    unit: SEMCONV_METRICS.dmarcIngestReportsDeduped.unit,
+    description: SEMCONV_METRICS.dmarcIngestReportsDeduped.description,
   },
   failed: {
-    name: "dmarc.ingest.reports.failed",
-    type: "counter",
-    unit: INGEST_METRIC_UNIT,
-    description: "Reports that reached a final processing failure.",
+    name: SEMCONV_METRICS.dmarcIngestReportsFailed.name,
+    type: SEMCONV_METRICS.dmarcIngestReportsFailed.instrument,
+    unit: SEMCONV_METRICS.dmarcIngestReportsFailed.unit,
+    description: SEMCONV_METRICS.dmarcIngestReportsFailed.description,
   },
   unknown: {
-    name: "dmarc.ingest.reports.unknown",
-    type: "counter",
-    unit: INGEST_METRIC_UNIT,
-    description: "Reports or payloads that could not be classified.",
+    name: SEMCONV_METRICS.dmarcIngestReportsUnknown.name,
+    type: SEMCONV_METRICS.dmarcIngestReportsUnknown.instrument,
+    unit: SEMCONV_METRICS.dmarcIngestReportsUnknown.unit,
+    description: SEMCONV_METRICS.dmarcIngestReportsUnknown.description,
   },
 } as const satisfies Record<
   string,
@@ -64,16 +65,11 @@ export type IngestMetricKey = keyof typeof INGEST_METRICS;
 export type IngestMetricName = (typeof INGEST_METRICS)[IngestMetricKey]["name"];
 
 /** These dimensions are closed so a caller cannot create unbounded labels. */
-export type IngestStage = "email" | "queue" | "decode" | "parse" | "storage" | "dlq";
+export type IngestStage =
+  (typeof SEMCONV_ATTRIBUTE_VALUES.ingestStage)[keyof typeof SEMCONV_ATTRIBUTE_VALUES.ingestStage];
 
 export type IngestOutcome =
-  | "accepted"
-  | "success"
-  | "duplicate"
-  | "failed"
-  | "unknown"
-  | "retry"
-  | "dead-letter";
+  (typeof SEMCONV_ATTRIBUTE_VALUES.ingestOutcome)[keyof typeof SEMCONV_ATTRIBUTE_VALUES.ingestOutcome];
 
 export type IngestWorker = "ingest" | "processor";
 
@@ -189,22 +185,11 @@ export interface IngestTelemetryOptions {
   readonly now?: () => Date;
 }
 
-const REPORT_TYPES: readonly ReportType[] = [
-  "dmarc-aggregate",
-  "dmarc-failure",
-  "tlsrpt",
-  "unknown",
-];
-const STAGES: readonly IngestStage[] = ["email", "queue", "decode", "parse", "storage", "dlq"];
-const OUTCOMES: readonly IngestOutcome[] = [
-  "accepted",
-  "success",
-  "duplicate",
-  "failed",
-  "unknown",
-  "retry",
-  "dead-letter",
-];
+const REPORT_TYPES: readonly ReportType[] = Object.values(
+  SEMCONV_ATTRIBUTE_VALUES.ingestReportType,
+);
+const STAGES: readonly IngestStage[] = Object.values(SEMCONV_ATTRIBUTE_VALUES.ingestStage);
+const OUTCOMES: readonly IngestOutcome[] = Object.values(SEMCONV_ATTRIBUTE_VALUES.ingestOutcome);
 const WORKERS: readonly IngestWorker[] = ["ingest", "processor"];
 const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -366,13 +351,17 @@ function spanAttributes(
 ): Record<string, string> {
   const stage = safeStage(input.stage);
   const attributes: Record<string, string> = {
-    "ingest.correlation_id": safeCorrelationId(input.correlationId),
-    "ingest.stage": stage,
-    "ingest.outcome": safeOutcome(input.outcome ?? "success"),
-    "ingest.report_type": safeReportType(input.reportType),
+    [SEMCONV_ATTRIBUTES.ingestCorrelationId]: safeCorrelationId(input.correlationId),
+    [SEMCONV_ATTRIBUTES.ingestStage]: stage,
+    [SEMCONV_ATTRIBUTES.ingestOutcome]: safeOutcome(input.outcome ?? "success"),
+    [SEMCONV_ATTRIBUTES.ingestReportType]: safeReportType(input.reportType),
   };
-  if (keys.reporterKey !== undefined) attributes["ingest.reporter_key"] = keys.reporterKey;
-  if (keys.domainKey !== undefined) attributes["ingest.domain_key"] = keys.domainKey;
+  if (keys.reporterKey !== undefined) {
+    attributes[SEMCONV_ATTRIBUTES.ingestReporterKey] = keys.reporterKey;
+  }
+  if (keys.domainKey !== undefined) {
+    attributes[SEMCONV_ATTRIBUTES.ingestDomainKey] = keys.domainKey;
+  }
   return attributes;
 }
 
@@ -426,11 +415,14 @@ export function createIngestTelemetry(options: IngestTelemetryOptions = {}): Ing
       }
       try {
         const result = await operation();
-        span.setAttribute("ingest.outcome", safeOutcome(input.outcome ?? "success"));
+        span.setAttribute(
+          SEMCONV_ATTRIBUTES.ingestOutcome,
+          safeOutcome(input.outcome ?? "success"),
+        );
         return result;
       } catch (error: unknown) {
         void error;
-        span.setAttribute("ingest.outcome", "failed");
+        span.setAttribute(SEMCONV_ATTRIBUTES.ingestOutcome, "failed");
         throw error;
       }
     });

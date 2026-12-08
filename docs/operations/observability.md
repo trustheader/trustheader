@@ -247,6 +247,7 @@ For report triage in the application, see
 
 ## Cross-references
 
+- Generated OpenTelemetry semantic conventions (metrics, spans, resources and custom attributes): [telemetry.md](../telemetry.md).
 - Every configuration key and secret referenced above: [operations/configuration.md](configuration.md).
 - Where these Workers are deployed from: [operations/deployment.md](deployment.md).
 - Ingest hardening this telemetry observes: [ingest/hostile-input.md](../ingest/hostile-input.md).

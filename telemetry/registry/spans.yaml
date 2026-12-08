@@ -1,0 +1,242 @@
+groups:
+  # --- Direct OTLP Worker root spans (src/observability/otlp.ts) ---
+  - id: span.dmarc.worker.fetch
+    type: span
+    span_kind: server
+    stability: development
+    brief: "Inbound HTTP fetch request handled by a Cloudflare Worker; runtime span name is `fetch`."
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: dmarc.operation
+        requirement_level: required
+      - ref: dmarc.outcome
+        requirement_level: required
+      - ref: dmarc.correlation_id
+        requirement_level: required
+      - ref: http.request.method
+        requirement_level:
+          conditionally_required: "when the HTTP method is within the bounded verb allowlist"
+      - ref: http.response.status_code
+        requirement_level:
+          conditionally_required: "when an HTTP response status code was produced"
+
+  - id: span.dmarc.worker.operation
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Non-HTTP Cloudflare Worker entrypoint (`email`, `queue`, `scheduled` or `rpc`); runtime span name matches `dmarc.operation`."
+    attributes:
+      - ref: dmarc.worker
+        requirement_level: required
+      - ref: dmarc.operation
+        requirement_level: required
+      - ref: dmarc.outcome
+        requirement_level: required
+      - ref: dmarc.correlation_id
+        requirement_level: required
+
+  # --- Direct OTLP Worker client spans (src/observability/client-spans.ts) ---
+  - id: span.dmarc.client.http
+    type: span
+    span_kind: client
+    stability: development
+    brief: "Outbound HTTP fetch issued by a Worker through `defaultFetch`; runtime span name is the uppercase HTTP method."
+    note: "Exports `server.address` and `server.port` only for fixed allowlisted third-party hosts; unknown hosts report `peer.service=external-https`."
+    attributes:
+      - ref: http.request.method
+        requirement_level: required
+      - ref: url.scheme
+        requirement_level: required
+      - ref: peer.service
+        requirement_level: required
+      - ref: server.address
+        requirement_level:
+          conditionally_required: "when the destination host is in KNOWN_OUTBOUND_HOSTS"
+      - ref: server.port
+        requirement_level:
+          conditionally_required: "when the destination host is in KNOWN_OUTBOUND_HOSTS"
+      - ref: http.response.status_code
+        requirement_level:
+          conditionally_required: "when an HTTP response was received"
+
+  - id: span.dmarc.client.d1
+    type: span
+    span_kind: client
+    stability: development
+    brief: "Cloudflare D1 database query or batch call; runtime span name is `<SQL_VERB> <binding>`."
+    attributes:
+      - ref: peer.service
+        requirement_level: required
+      - ref: db.system
+        requirement_level: required
+      - ref: db.name
+        requirement_level: required
+      - ref: db.operation.name
+        requirement_level: required
+
+  - id: span.dmarc.client.kv
+    type: span
+    span_kind: client
+    stability: development
+    brief: "Cloudflare KV namespace operation; runtime span name is `<method> <binding>`."
+    attributes:
+      - ref: peer.service
+        requirement_level: required
+      - ref: db.system
+        requirement_level: required
+      - ref: db.name
+        requirement_level: required
+      - ref: db.operation.name
+        requirement_level: required
+
+  - id: span.dmarc.client.durable_object
+    type: span
+    span_kind: client
+    stability: development
+    brief: "Cloudflare Durable Object stub RPC call; runtime span name is `<binding> <method>`."
+    attributes:
+      - ref: peer.service
+        requirement_level: required
+      - ref: db.system
+        requirement_level: required
+      - ref: db.name
+        requirement_level: required
+      - ref: rpc.system
+        requirement_level: required
+      - ref: rpc.method
+        requirement_level: required
+
+  # --- Ingest pipeline named spans (src/observability/telemetry.ts) ---
+  - id: span.ingest.email_receipt
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Email receipt boundary span (`receive email`)."
+    attributes:
+      - ref: ingest.correlation_id
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: span.ingest.queue_publish
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Ingest queue publish span (`publish ingest queue`)."
+    attributes:
+      - ref: ingest.correlation_id
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: span.ingest.queue_process
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Ingest queue consumer message span (`process ingest message`)."
+    attributes:
+      - ref: ingest.correlation_id
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: span.ingest.decode
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Report payload decode span (`decode report`)."
+    attributes:
+      - ref: ingest.correlation_id
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: span.ingest.parse
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Report payload parse span (`parse report`)."
+    attributes:
+      - ref: ingest.correlation_id
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: span.ingest.storage
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Report durable storage span (`store report`)."
+    attributes:
+      - ref: ingest.correlation_id
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in
+
+  - id: span.ingest.dead_letter
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "Dead-letter recording span (`record dead letter`)."
+    attributes:
+      - ref: ingest.correlation_id
+        requirement_level: required
+      - ref: ingest.stage
+        requirement_level: required
+      - ref: ingest.outcome
+        requirement_level: required
+      - ref: ingest.report_type
+        requirement_level: required
+      - ref: ingest.reporter_key
+        requirement_level: opt_in
+      - ref: ingest.domain_key
+        requirement_level: opt_in

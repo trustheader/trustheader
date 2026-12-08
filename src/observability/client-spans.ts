@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { installOutboundFetch, untracedFetch } from "../shared/fetcher";
+import { SEMCONV_ATTRIBUTES } from "./semconv.generated";
 
 /**
  * Request-scoped CLIENT spans for the direct OTLP exporter.
@@ -168,20 +169,20 @@ const tracedOutboundFetch: typeof fetch = (input, init) => {
   return tracer.client(
     method,
     {
-      "http.request.method": method,
-      "url.scheme": url.protocol.replace(":", ""),
+      [SEMCONV_ATTRIBUTES.httpRequestMethod]: method,
+      [SEMCONV_ATTRIBUTES.urlScheme]: url.protocol.replace(":", ""),
       ...(known
         ? {
-            "server.address": url.hostname.toLowerCase(),
-            "server.port":
+            [SEMCONV_ATTRIBUTES.serverAddress]: url.hostname.toLowerCase(),
+            [SEMCONV_ATTRIBUTES.serverPort]:
               url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port),
-            "peer.service": url.hostname.toLowerCase(),
+            [SEMCONV_ATTRIBUTES.peerService]: url.hostname.toLowerCase(),
           }
-        : { "peer.service": PEER_EXTERNAL }),
+        : { [SEMCONV_ATTRIBUTES.peerService]: PEER_EXTERNAL }),
     },
     () => untracedFetch(input, init),
     (response) => ({
-      attributes: { "http.response.status_code": response.status },
+      attributes: { [SEMCONV_ATTRIBUTES.httpResponseStatusCode]: response.status },
       ...(response.status >= 500 ? { error: String(response.status) } : {}),
     }),
   );
@@ -211,10 +212,10 @@ function instrumentD1(database: Unknown, name: string, tracer: RequestTracer): u
     tracer.client(
       `${label} ${name}`,
       {
-        "peer.service": PEER_D1,
-        "db.system": PEER_D1,
-        "db.name": name,
-        "db.operation.name": operation,
+        [SEMCONV_ATTRIBUTES.peerService]: PEER_D1,
+        [SEMCONV_ATTRIBUTES.dbSystem]: PEER_D1,
+        [SEMCONV_ATTRIBUTES.dbName]: name,
+        [SEMCONV_ATTRIBUTES.dbOperationName]: operation,
       },
       work,
     );
@@ -303,10 +304,10 @@ function instrumentKv(namespace: object, name: string, tracer: RequestTracer): u
           tracer.client(
             `${property} ${name}`,
             {
-              "peer.service": PEER_KV,
-              "db.system": PEER_KV,
-              "db.name": name,
-              "db.operation.name": property,
+              [SEMCONV_ATTRIBUTES.peerService]: PEER_KV,
+              [SEMCONV_ATTRIBUTES.dbSystem]: PEER_KV,
+              [SEMCONV_ATTRIBUTES.dbName]: name,
+              [SEMCONV_ATTRIBUTES.dbOperationName]: property,
             },
             async () => Reflect.apply(method, target, args),
           );
@@ -327,11 +328,11 @@ function instrumentStub(stub: object, name: string, tracer: RequestTracer): unkn
         tracer.client(
           `${name} ${property}`,
           {
-            "peer.service": PEER_DURABLE_OBJECT,
-            "db.system": PEER_DURABLE_OBJECT,
-            "db.name": name,
-            "rpc.system": "cloudflare-durable-object",
-            "rpc.method": property,
+            [SEMCONV_ATTRIBUTES.peerService]: PEER_DURABLE_OBJECT,
+            [SEMCONV_ATTRIBUTES.dbSystem]: PEER_DURABLE_OBJECT,
+            [SEMCONV_ATTRIBUTES.dbName]: name,
+            [SEMCONV_ATTRIBUTES.rpcSystem]: "cloudflare-durable-object",
+            [SEMCONV_ATTRIBUTES.rpcMethod]: property,
           },
           // Reflect.apply, never value.apply: on an RPC stub `apply` is itself a
           // remote method name, so value.apply(...) calls "<method>.apply".
