@@ -6,12 +6,12 @@
 export const SEMCONV_ATTRIBUTES = {
   /** cloud.provider: Name of the cloud provider. */
   cloudProvider: "cloud.provider",
-  /** db.name: Deprecated, use `db.namespace` instead. */
-  dbName: "db.name",
+  /** db.namespace: The name of the database, fully qualified within the server address and port. */
+  dbNamespace: "db.namespace",
   /** db.operation.name: The name of the operation or command being executed. */
   dbOperationName: "db.operation.name",
-  /** db.system: Deprecated, use `db.system.name` instead. */
-  dbSystem: "db.system",
+  /** db.system.name: The database management system (DBMS) product as identified by the client instrumentation. */
+  dbSystemName: "db.system.name",
   /** deployment.environment.name: Name of the \1 (aka deployment tier). */
   deploymentEnvironmentName: "deployment.environment.name",
   /** dmarc.correlation_id: Opaque per-operation ULID or UUID for correlating logs and traces; never attached to metrics. */
@@ -44,8 +44,8 @@ export const SEMCONV_ATTRIBUTES = {
   peerService: "peer.service",
   /** rpc.method: The fully-qualified logical name of the method from the RPC interface perspective. */
   rpcMethod: "rpc.method",
-  /** rpc.system: Deprecated, use `rpc.system.name` attribute instead. */
-  rpcSystem: "rpc.system",
+  /** rpc.system.name: The Remote Procedure Call (RPC) system. */
+  rpcSystemName: "rpc.system.name",
   /** server.address: Server domain name if available without reverse DNS lookup; otherwise, IP address or Unix domain socket name. */
   serverAddress: "server.address",
   /** server.port: Server port number. */

@@ -213,8 +213,8 @@ function instrumentD1(database: Unknown, name: string, tracer: RequestTracer): u
       `${label} ${name}`,
       {
         [SEMCONV_ATTRIBUTES.peerService]: PEER_D1,
-        [SEMCONV_ATTRIBUTES.dbSystem]: PEER_D1,
-        [SEMCONV_ATTRIBUTES.dbName]: name,
+        [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_D1,
+        [SEMCONV_ATTRIBUTES.dbNamespace]: name,
         [SEMCONV_ATTRIBUTES.dbOperationName]: operation,
       },
       work,
@@ -305,8 +305,8 @@ function instrumentKv(namespace: object, name: string, tracer: RequestTracer): u
             `${property} ${name}`,
             {
               [SEMCONV_ATTRIBUTES.peerService]: PEER_KV,
-              [SEMCONV_ATTRIBUTES.dbSystem]: PEER_KV,
-              [SEMCONV_ATTRIBUTES.dbName]: name,
+              [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_KV,
+              [SEMCONV_ATTRIBUTES.dbNamespace]: name,
               [SEMCONV_ATTRIBUTES.dbOperationName]: property,
             },
             async () => Reflect.apply(method, target, args),
@@ -329,9 +329,9 @@ function instrumentStub(stub: object, name: string, tracer: RequestTracer): unkn
           `${name} ${property}`,
           {
             [SEMCONV_ATTRIBUTES.peerService]: PEER_DURABLE_OBJECT,
-            [SEMCONV_ATTRIBUTES.dbSystem]: PEER_DURABLE_OBJECT,
-            [SEMCONV_ATTRIBUTES.dbName]: name,
-            [SEMCONV_ATTRIBUTES.rpcSystem]: "cloudflare-durable-object",
+            [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_DURABLE_OBJECT,
+            [SEMCONV_ATTRIBUTES.dbNamespace]: name,
+            [SEMCONV_ATTRIBUTES.rpcSystemName]: "cloudflare-durable-object",
             [SEMCONV_ATTRIBUTES.rpcMethod]: property,
           },
           // Reflect.apply, never value.apply: on an RPC stub `apply` is itself a

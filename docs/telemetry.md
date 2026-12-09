@@ -42,9 +42,9 @@ Cloudflare D1 database query or batch call; runtime span name is `<SQL_VERB> <bi
 
 | Attribute | Requirement |
 | --- | --- |
-| `db.name` | required |
+| `db.namespace` | required |
 | `db.operation.name` | required |
-| `db.system` | required |
+| `db.system.name` | required |
 | `peer.service` | required |
 
 ### `dmarc.client.durable_object` (client)
@@ -53,11 +53,11 @@ Cloudflare Durable Object stub RPC call; runtime span name is `<binding> <method
 
 | Attribute | Requirement |
 | --- | --- |
-| `db.name` | required |
-| `db.system` | required |
+| `db.namespace` | required |
+| `db.system.name` | required |
 | `peer.service` | required |
 | `rpc.method` | required |
-| `rpc.system` | required |
+| `rpc.system.name` | required |
 
 ### `dmarc.client.http` (client)
 
@@ -78,9 +78,9 @@ Cloudflare KV namespace operation; runtime span name is `<method> <binding>`.
 
 | Attribute | Requirement |
 | --- | --- |
-| `db.name` | required |
+| `db.namespace` | required |
 | `db.operation.name` | required |
-| `db.system` | required |
+| `db.system.name` | required |
 | `peer.service` | required |
 
 ### `dmarc.worker.fetch` (server)
