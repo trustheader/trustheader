@@ -45,7 +45,7 @@ Cloudflare D1 database query or batch call; runtime span name is `<SQL_VERB> <bi
 | `db.namespace` | required |
 | `db.operation.name` | required |
 | `db.system.name` | required |
-| `peer.service` | required |
+| `service.peer.name` | required |
 
 ### `dmarc.client.durable_object` (client)
 
@@ -55,21 +55,21 @@ Cloudflare Durable Object stub RPC call; runtime span name is `<binding> <method
 | --- | --- |
 | `db.namespace` | required |
 | `db.system.name` | required |
-| `peer.service` | required |
 | `rpc.method` | required |
 | `rpc.system.name` | required |
+| `service.peer.name` | required |
 
 ### `dmarc.client.http` (client)
 
-Outbound HTTP fetch issued by a Worker through `defaultFetch`; runtime span name is the uppercase HTTP method. Exports `server.address` and `server.port` only for fixed allowlisted third-party hosts; unknown hosts report `peer.service=external-https`.
+Outbound HTTP fetch issued by a Worker through `defaultFetch`; runtime span name is the uppercase HTTP method. Exports `server.address` and `server.port` only for fixed allowlisted third-party hosts; unknown hosts report `service.peer.name=external-https`.
 
 | Attribute | Requirement |
 | --- | --- |
 | `http.request.method` | required |
 | `http.response.status_code` | conditionally required: when an HTTP response was received |
-| `peer.service` | required |
 | `server.address` | conditionally required: when the destination host is in KNOWN_OUTBOUND_HOSTS |
 | `server.port` | conditionally required: when the destination host is in KNOWN_OUTBOUND_HOSTS |
+| `service.peer.name` | required |
 | `url.scheme` | required |
 
 ### `dmarc.client.kv` (client)
@@ -81,7 +81,7 @@ Cloudflare KV namespace operation; runtime span name is `<method> <binding>`.
 | `db.namespace` | required |
 | `db.operation.name` | required |
 | `db.system.name` | required |
-| `peer.service` | required |
+| `service.peer.name` | required |
 
 ### `dmarc.worker.fetch` (server)
 

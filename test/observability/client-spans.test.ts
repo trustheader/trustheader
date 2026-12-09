@@ -155,7 +155,8 @@ describe("in-code CLIENT spans", () => {
       expect(client.traceId).toBe(server?.traceId);
     }
 
-    const byPeer = (peer: string) => clients.filter((span) => attr(span, "peer.service") === peer);
+    const byPeer = (peer: string) =>
+      clients.filter((span) => attr(span, "service.peer.name") === peer);
     const d1 = byPeer("cloudflare-d1");
     expect(d1).toHaveLength(2);
     expect(attr(d1[0] as Span, "db.system.name")).toBe("cloudflare-d1");
@@ -200,7 +201,7 @@ describe("in-code CLIENT spans", () => {
 
     const clients = tracePayload(exported).filter((span) => span.kind === "SPAN_KIND_CLIENT");
     expect(clients).toHaveLength(1);
-    expect(attr(clients[0] as Span, "peer.service")).toBe("external-https");
+    expect(attr(clients[0] as Span, "service.peer.name")).toBe("external-https");
     expect(attr(clients[0] as Span, "server.address")).toBeUndefined();
     expect(JSON.stringify(clients)).not.toContain("secret-customer");
   });

@@ -9,7 +9,7 @@ import { SEMCONV_ATTRIBUTES } from "./semconv.generated";
  * Cloudflare's native Workers trace export drew service-graph edges to D1, KV,
  * Durable Object storage and outbound hosts. The native export cannot carry
  * resource attributes, so the Workers export in code instead and this module
- * records the same edges as CLIENT spans with `peer.service`.
+ * records the same edges as CLIENT spans with `service.peer.name`.
  *
  * Like the exporter, nothing here is shared across requests. A tracer lives for
  * one `observeDirectOtlp` call; the environment wrapper holds it by closure and
@@ -25,7 +25,7 @@ export const PEER_EXTERNAL = "external-https";
 
 /**
  * Fixed third-party hosts the Workers call. Only these are exported as
- * `server.address` and `peer.service`. Any other host (an MTA-STS policy
+ * `server.address` and `service.peer.name`. Any other host (an MTA-STS policy
  * host, an RDAP server picked from the bootstrap, a customer URL) can name a
  * monitored domain, so it is reported as one closed peer with no address.
  */
@@ -176,9 +176,9 @@ const tracedOutboundFetch: typeof fetch = (input, init) => {
             [SEMCONV_ATTRIBUTES.serverAddress]: url.hostname.toLowerCase(),
             [SEMCONV_ATTRIBUTES.serverPort]:
               url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port),
-            [SEMCONV_ATTRIBUTES.peerService]: url.hostname.toLowerCase(),
+            [SEMCONV_ATTRIBUTES.servicePeerName]: url.hostname.toLowerCase(),
           }
-        : { [SEMCONV_ATTRIBUTES.peerService]: PEER_EXTERNAL }),
+        : { [SEMCONV_ATTRIBUTES.servicePeerName]: PEER_EXTERNAL }),
     },
     () => untracedFetch(input, init),
     (response) => ({
@@ -212,7 +212,7 @@ function instrumentD1(database: Unknown, name: string, tracer: RequestTracer): u
     tracer.client(
       `${label} ${name}`,
       {
-        [SEMCONV_ATTRIBUTES.peerService]: PEER_D1,
+        [SEMCONV_ATTRIBUTES.servicePeerName]: PEER_D1,
         [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_D1,
         [SEMCONV_ATTRIBUTES.dbNamespace]: name,
         [SEMCONV_ATTRIBUTES.dbOperationName]: operation,
@@ -304,7 +304,7 @@ function instrumentKv(namespace: object, name: string, tracer: RequestTracer): u
           tracer.client(
             `${property} ${name}`,
             {
-              [SEMCONV_ATTRIBUTES.peerService]: PEER_KV,
+              [SEMCONV_ATTRIBUTES.servicePeerName]: PEER_KV,
               [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_KV,
               [SEMCONV_ATTRIBUTES.dbNamespace]: name,
               [SEMCONV_ATTRIBUTES.dbOperationName]: property,
@@ -328,7 +328,7 @@ function instrumentStub(stub: object, name: string, tracer: RequestTracer): unkn
         tracer.client(
           `${name} ${property}`,
           {
-            [SEMCONV_ATTRIBUTES.peerService]: PEER_DURABLE_OBJECT,
+            [SEMCONV_ATTRIBUTES.servicePeerName]: PEER_DURABLE_OBJECT,
             [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_DURABLE_OBJECT,
             [SEMCONV_ATTRIBUTES.dbNamespace]: name,
             [SEMCONV_ATTRIBUTES.rpcSystemName]: "cloudflare-durable-object",

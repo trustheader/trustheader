@@ -40,8 +40,6 @@ export const SEMCONV_ATTRIBUTES = {
   ingestReporterKey: "ingest.reporter_key",
   /** ingest.stage: Bounded ingest pipeline stage. */
   ingestStage: "ingest.stage",
-  /** peer.service: The \1 of the remote service. SHOULD be equal to the actual `service.name` resource attribute of the remote service if any. */
-  peerService: "peer.service",
   /** rpc.method: The fully-qualified logical name of the method from the RPC interface perspective. */
   rpcMethod: "rpc.method",
   /** rpc.system.name: The Remote Procedure Call (RPC) system. */
@@ -54,6 +52,8 @@ export const SEMCONV_ATTRIBUTES = {
   serviceName: "service.name",
   /** service.namespace: A namespace for `service.name`. */
   serviceNamespace: "service.namespace",
+  /** service.peer.name: Logical name of the service on the other side of the connection. SHOULD be equal to the actual \1 resource attribute of the remote service if any. */
+  servicePeerName: "service.peer.name",
   /** telemetry.export.mode: Telemetry export path that emitted the signal, distinguishing direct Worker OTLP export from platform forwarding. */
   telemetryExportMode: "telemetry.export.mode",
   /** url.scheme: The \1 component identifying the used protocol. */

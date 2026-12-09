@@ -8,7 +8,7 @@ This directory is the source of truth for the telemetry `dmarc-reporties` Worker
 - `telemetry/registry/` - YAML registry (`definition_manifest/2.0`) pinning upstream OpenTelemetry semantic conventions (`v1.43.0`) and defining only custom attributes, resource groups, metrics and spans missing from upstream conventions.
 - `telemetry/templates/registry/ts/` - Weaver Forge Jinja template generating `src/observability/semconv.generated.ts` (`SEMCONV_ATTRIBUTES`, `SEMCONV_ATTRIBUTE_VALUES`, `SEMCONV_METRICS`).
 - `telemetry/templates/registry/markdown/` - Weaver Forge Jinja template generating `docs/telemetry.md`.
-- `telemetry/.weaver.toml` - Weaver live-check configuration (`fail_on = "violation"`, with span-only deprecation filtering retained solely for `peer.service`, which Grafana Cloud Tempo requires for service-graph virtual nodes because it does not read `service.peer.name`).
+- `telemetry/.weaver.toml` - Weaver live-check configuration (`fail_on = "violation"`).
 - `semconv.just` - Digest-pinned `otel/weaver` recipes imported by the root `justfile` (`just semconv`, `just semconv-check`, `just semconv-live-check`, `just semconv-live-check-listen`).
 - `scripts/semconv/otlp-json-to-weaver.mjs` - Zero-dependency adapter translating OTLP/HTTP JSON payloads (`resourceLogs`, `resourceSpans`, `resourceMetrics`) into Weaver `registry live-check --input-format json` samples.
 

@@ -42,13 +42,13 @@ groups:
     span_kind: client
     stability: development
     brief: "Outbound HTTP fetch issued by a Worker through `defaultFetch`; runtime span name is the uppercase HTTP method."
-    note: "Exports `server.address` and `server.port` only for fixed allowlisted third-party hosts; unknown hosts report `peer.service=external-https`."
+    note: "Exports `server.address` and `server.port` only for fixed allowlisted third-party hosts; unknown hosts report `service.peer.name=external-https`."
     attributes:
       - ref: http.request.method
         requirement_level: required
       - ref: url.scheme
         requirement_level: required
-      - ref: peer.service
+      - ref: service.peer.name
         requirement_level: required
       - ref: server.address
         requirement_level:
@@ -66,7 +66,7 @@ groups:
     stability: development
     brief: "Cloudflare D1 database query or batch call; runtime span name is `<SQL_VERB> <binding>`."
     attributes:
-      - ref: peer.service
+      - ref: service.peer.name
         requirement_level: required
       - ref: db.system.name
         requirement_level: required
@@ -81,7 +81,7 @@ groups:
     stability: development
     brief: "Cloudflare KV namespace operation; runtime span name is `<method> <binding>`."
     attributes:
-      - ref: peer.service
+      - ref: service.peer.name
         requirement_level: required
       - ref: db.system.name
         requirement_level: required
@@ -96,7 +96,7 @@ groups:
     stability: development
     brief: "Cloudflare Durable Object stub RPC call; runtime span name is `<binding> <method>`."
     attributes:
-      - ref: peer.service
+      - ref: service.peer.name
         requirement_level: required
       - ref: db.system.name
         requirement_level: required
