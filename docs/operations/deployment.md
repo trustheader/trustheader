@@ -86,11 +86,35 @@ through `scripts/ci/verify-deployed-triggers.mjs` and fails if any differs from 
 The route-less SMTP probe is deployed first with `wrangler deploy --strict --containers-rollout
 immediate` because Containers require `wrangler deploy` to build and roll out their image. Any new
 Durable Object class migration is applied next under `scripts/ci/verify-class-migrations.mjs`. The
-workflow then uploads all eight ordinary Workers (`relay_control`, `ingest`, `processor`,
-`report_auth_dns`, `public`, `relay`, plus `app` and `mcp` with ephemeral mode-`0600` secret files
-cleaned up by an `EXIT` trap), validates every returned version ID, and only then deploys all eight
-uploaded versions at 100 percent in dependency order. Each version is tagged with the exact released
-commit SHA.
+workflow records pre-release active Worker versions with `scripts/release/canary-deploy.mjs snapshot`,
+uploads the ordinary Workers (`relay_control`, `ingest`, `processor`, `report_auth_dns`, `relay`,
+plus `app` and `mcp` with ephemeral mode-`0600` secret files cleaned up by an `EXIT` trap), validates
+every returned version ID, and ramps them through `scripts/release/canary-deploy.mjs ramp` at 10
+percent with automated rollback before promoting to 100 percent in dependency order. Each version is
+tagged with the exact released commit SHA.
+
+#### Version affinity for the asset-bearing `app` Worker
+
+Because `app` serves both HTML and hashed `/assets/*` bundles, splitting live browser traffic across
+two versions without edge version affinity causes asset skew. Before enabling a live 10 percent
+split on `app`, `verifyWorkerVersionAffinity` in `scripts/release/canary-deploy.mjs` reads the
+`http_request_late_transform` entrypoint ruleset on each `app` custom-domain zone and requires:
+
+- an enabled `rewrite` rule whose filter covers the whole hostname (`http.host eq "<app-host>"` or
+  `true`), not a path-restricted predicate, with no later enabled rule on that hostname clobbering or
+  removing the header;
+- `action_parameters.headers["Cloudflare-Workers-Version-Key"]` with `operation: "set"` and a
+  dynamic `expression` built strictly from browser-stable cookie or client-IP fields (`http.cookie`,
+  `http.request.cookies["<name>"][0]`, or `ip.src`) wrapped in pure deterministic functions such as
+  `coalesce`, `concat`, `to_string`, `regex_replace`, `substring`, `lower`, `upper`, `len`, `cidr`,
+  `sha256`, `encode_base64`, or `url_decode` (for example,
+  `coalesce(http.request.cookies["CF_Authorization"][0], to_string(ip.src))`);
+- `Zone Rulesets: Read` permission on the release `CLOUDFLARE_API_TOKEN` for the `app` zone.
+
+Request-specific expressions (such as `http.request.uri.path`, `http.request.headers[...]`, or
+`cf.ray_id`, standalone or mixed with a cookie or IP), static values, missing rules, and `403`
+ruleset reads all fall back conservatively to a 0 percent override-targeted canary on `app` while
+still splitting the non-asset Workers at 10 percent.
 
 ### Authenticated smoke, public readiness, asset freshness and browser smoke
 

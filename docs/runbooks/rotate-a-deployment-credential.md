@@ -18,7 +18,7 @@ named secrets:
 
 | Secret | What reads it | What it authorises |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | every remote `wrangler` and Cloudflare API step in `production-deploy` | deploying all nine production Workers, applying D1 migrations, attaching custom domains and reading triggers |
+| `CLOUDFLARE_API_TOKEN` | every remote `wrangler` and Cloudflare API step in `production-deploy` | deploying all nine production Workers, applying D1 migrations, attaching custom domains, reading triggers and (on the `app` zone) `Zone Rulesets: Read` to verify the version-affinity Transform Rule |
 | `CLOUDFLARE_ACCOUNT_ID` | same `wrangler` and API steps | which Cloudflare account those calls target |
 | `DEPLOYMENT_PROTECTED_CONFIG` | `scripts/ci/resolve-config.mjs` and `scripts/ci/prepare-production-config.mjs` | live production D1/KV/Secrets-Store/rate-limit IDs, secret names, custom-domain routes and host variables |
 | `PRODUCTION_ACCESS_ADMIN_IDENTITIES` | `scripts/ci/write-production-secret-files.mjs` | ephemeral mode-`0600` `app` upload secret file |

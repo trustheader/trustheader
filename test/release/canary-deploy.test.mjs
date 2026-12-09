@@ -1317,6 +1317,433 @@ describe("dashboard asset version-skew protection and version affinity", () => {
     }
   });
 
+  function createAffinityRulesetFetcher(
+    rules,
+    { hostname = "app.example.invalid", service = "synthetic-app", zoneId = "zone-123" } = {},
+  ) {
+    return vi.fn(async (url) => {
+      const target = String(url);
+      if (target.includes("/workers/domains?")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: [{ hostname, service, zone_id: zoneId }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (
+        target.includes(`/zones/${zoneId}/rulesets/phases/http_request_late_transform/entrypoint`)
+      ) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: { rules },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    });
+  }
+
+  it("rejects request-specific, mixed, static, and malformed Cloudflare-Workers-Version-Key expressions", async () => {
+    const config = {
+      env: {
+        app: {
+          name: "synthetic-app",
+          routes: [{ pattern: "app.example.invalid", custom_domain: true }],
+        },
+      },
+    };
+
+    const rejectedExpressions = [
+      // Request-specific fields vary between HTML navigation and hashed /assets/* fetches.
+      "http.request.uri.path",
+      "http.request.uri.query",
+      "http.request.full_uri",
+      "http.request.uri",
+      'http.request.uri.args["tab"][0]',
+      "http.request.method",
+      'http.request.headers["accept"][0]',
+      'http.request.headers["sec-fetch-dest"][0]',
+      'http.request.headers["referer"][0]',
+      "http.referer",
+      "http.host",
+      "cf.ray_id",
+      "cf.random_seed",
+      "http.request.timestamp.sec",
+      "ip.src.country",
+      "uuidv4(cf.random_seed)",
+      // Mixed expressions combining browser-stable fields with request-specific fields.
+      "concat(ip.src, http.request.uri.path)",
+      'concat(to_string(ip.src), "-", http.request.uri.path)',
+      'concat(http.request.cookies["CF_Authorization"][0], http.request.uri.query)',
+      'coalesce(http.request.cookies["CF_Authorization"][0], http.request.uri.path)',
+      'coalesce(http.request.cookies["CF_Authorization"][0], http.request.headers["x-request-id"][0])',
+      'coalesce(http.request.cookies["CF_Authorization"][0], cf.ray_id)',
+      'regex_replace(http.cookie, http.request.uri.path, "x")',
+      "http.request.cookies[http.request.uri.path][0]",
+      "substring(http.cookie, 0, len(http.request.uri.path))",
+      // Static, constant, shadowed, or degenerate keys defeat canary splitting.
+      '"constant-version-key"',
+      'r#"constant-version-key"#',
+      'concat("v1:", "static")',
+      'coalesce("ip.src", "http.cookie")',
+      'coalesce("static-fallback", http.request.cookies["CF_Authorization"][0])',
+      "to_string(cidr(ip.src, 0, 0))",
+      // Malformed, non-scalar, or disallowed syntax.
+      "http.request.cookies",
+      'http.request.cookies[""][0]',
+      'http.request.cookies["CF_Authorization"][-1]',
+      'http.request.cookies["CF_Authorization"][*]',
+      'http.request.cookies["CF_Authorization"][0][0]',
+      'http.cookie eq "CF_Authorization"',
+      "http.cookie; http.request.uri.path",
+      "unknown_fn(ip.src)",
+      "coalesce()",
+      'to_string(ip.src, "extra")',
+      'regex_replace(http.cookie, "abc")',
+      "to_string(ip.src",
+    ];
+
+    for (const headerExpression of rejectedExpressions) {
+      const fetcher = createAffinityRulesetFetcher([
+        {
+          enabled: true,
+          action: "rewrite",
+          expression: 'http.host eq "app.example.invalid"',
+          action_parameters: {
+            headers: {
+              "Cloudflare-Workers-Version-Key": {
+                operation: "set",
+                expression: headerExpression,
+              },
+            },
+          },
+        },
+      ]);
+      await expect(
+        verifyWorkerVersionAffinity({
+          config,
+          worker: "app",
+          accountId: "a".repeat(32),
+          token: "synthetic-token",
+          fetcher,
+        }),
+        headerExpression,
+      ).resolves.toEqual({ verified: false, reason: "unstable-version-key-expression" });
+    }
+
+    // Static `value` header configuration (no dynamic expression) must also be rejected.
+    const staticValueFetcher = createAffinityRulesetFetcher([
+      {
+        enabled: true,
+        action: "rewrite",
+        expression: 'http.host eq "app.example.invalid"',
+        action_parameters: {
+          headers: {
+            "Cloudflare-Workers-Version-Key": {
+              operation: "set",
+              value: "fixed-static-key",
+            },
+          },
+        },
+      },
+    ]);
+    await expect(
+      verifyWorkerVersionAffinity({
+        config,
+        worker: "app",
+        accountId: "a".repeat(32),
+        token: "synthetic-token",
+        fetcher: staticValueFetcher,
+      }),
+    ).resolves.toEqual({ verified: false, reason: "unstable-version-key-expression" });
+  });
+
+  it("accepts genuine browser-stable cookie and IP Cloudflare-Workers-Version-Key expressions", async () => {
+    const config = {
+      env: {
+        app: {
+          name: "synthetic-app",
+          routes: [{ pattern: "app.example.invalid", custom_domain: true }],
+        },
+      },
+    };
+
+    const acceptedExpressions = [
+      'http.request.cookies["CF_Authorization"][0]',
+      'http.request.cookies["CF_Authorization"]',
+      'http.request.cookies[r#"CF_Authorization"#][0]',
+      "http.cookie",
+      "ip.src",
+      "to_string(ip.src)",
+      'coalesce(http.request.cookies["CF_Authorization"][0], to_string(ip.src))',
+      'coalesce(http.request.cookies["CF_Authorization"][0], "anonymous")',
+      'concat("v1:", coalesce(http.request.cookies["CF_Authorization"][0], to_string(ip.src)))',
+      'regex_replace(http.cookie, r#"(?:^|;\\s*)CF_Authorization=([^;]+).*"#, "${1}")',
+      'regex_replace(http.cookie, ".*CF_Authorization=([^;]+).*", "${1}")',
+      'lower(substring(http.request.cookies["CF_Authorization"][0], 0, 32))',
+      "upper(substring(http.cookie, -16))",
+      'concat("len=", to_string(len(http.cookie)), ":", to_string(ip.src))',
+      "to_string(cidr(ip.src, 24, 48))",
+      'encode_base64(sha256(coalesce(http.request.cookies["CF_Authorization"][0], to_string(ip.src))))',
+      'url_decode(http.request.cookies["session_id"][0])',
+      '(coalesce(http.request.cookies["CF_Authorization"][0], to_string(ip.src)))',
+    ];
+
+    for (const headerExpression of acceptedExpressions) {
+      const fetcher = createAffinityRulesetFetcher([
+        {
+          enabled: true,
+          action: "rewrite",
+          expression: 'http.host eq "app.example.invalid"',
+          action_parameters: {
+            headers: {
+              "Cloudflare-Workers-Version-Key": {
+                operation: "set",
+                expression: headerExpression,
+              },
+            },
+          },
+        },
+      ]);
+      await expect(
+        verifyWorkerVersionAffinity({
+          config,
+          worker: "app",
+          accountId: "a".repeat(32),
+          token: "synthetic-token",
+          fetcher,
+        }),
+        headerExpression,
+      ).resolves.toEqual({ verified: true, hostnameCount: 1 });
+    }
+  });
+
+  it("invalidates affinity when a later enabled rule clobbers or removes Cloudflare-Workers-Version-Key, while ignoring rules for other hostnames", async () => {
+    const config = {
+      env: {
+        app: {
+          name: "synthetic-app",
+          routes: [{ pattern: "app.example.invalid", custom_domain: true }],
+        },
+      },
+    };
+    const validRule = {
+      enabled: true,
+      action: "rewrite",
+      expression: 'http.host eq "app.example.invalid"',
+      action_parameters: {
+        headers: {
+          "Cloudflare-Workers-Version-Key": {
+            operation: "set",
+            expression: 'http.request.cookies["CF_Authorization"][0]',
+          },
+        },
+      },
+    };
+
+    // A later rule targeting a distinct hostname does not affect app.example.invalid.
+    await expect(
+      verifyWorkerVersionAffinity({
+        config,
+        worker: "app",
+        accountId: "a".repeat(32),
+        token: "synthetic-token",
+        fetcher: createAffinityRulesetFetcher([
+          validRule,
+          {
+            enabled: true,
+            action: "rewrite",
+            expression: 'http.host eq "other.example.invalid"',
+            action_parameters: {
+              headers: {
+                "Cloudflare-Workers-Version-Key": {
+                  operation: "set",
+                  expression: "http.request.uri.path",
+                },
+              },
+            },
+          },
+        ]),
+      }),
+    ).resolves.toEqual({ verified: true, hostnameCount: 1 });
+
+    // A later overlapping rule overriding the header with a request-specific expression invalidates affinity.
+    await expect(
+      verifyWorkerVersionAffinity({
+        config,
+        worker: "app",
+        accountId: "a".repeat(32),
+        token: "synthetic-token",
+        fetcher: createAffinityRulesetFetcher([
+          validRule,
+          {
+            enabled: true,
+            action: "rewrite",
+            expression:
+              'http.host eq "app.example.invalid" and http.request.uri.path contains "/assets/"',
+            action_parameters: {
+              headers: {
+                "Cloudflare-Workers-Version-Key": {
+                  operation: "set",
+                  expression: "http.request.uri.path",
+                },
+              },
+            },
+          },
+        ]),
+      }),
+    ).resolves.toEqual({ verified: false, reason: "unstable-version-key-expression" });
+
+    // A later rule removing the header invalidates affinity.
+    await expect(
+      verifyWorkerVersionAffinity({
+        config,
+        worker: "app",
+        accountId: "a".repeat(32),
+        token: "synthetic-token",
+        fetcher: createAffinityRulesetFetcher([
+          validRule,
+          {
+            enabled: true,
+            action: "rewrite",
+            expression: "true",
+            action_parameters: {
+              headers: {
+                "Cloudflare-Workers-Version-Key": {
+                  operation: "remove",
+                },
+              },
+            },
+          },
+        ]),
+      }),
+    ).resolves.toEqual({ verified: false, reason: "missing-version-key-transform-rule" });
+
+    // A later whole-hostname rule with a browser-stable expression supersedes an earlier unstable rule.
+    await expect(
+      verifyWorkerVersionAffinity({
+        config,
+        worker: "app",
+        accountId: "a".repeat(32),
+        token: "synthetic-token",
+        fetcher: createAffinityRulesetFetcher([
+          {
+            enabled: true,
+            action: "rewrite",
+            expression: 'http.host eq "app.example.invalid"',
+            action_parameters: {
+              headers: {
+                "Cloudflare-Workers-Version-Key": {
+                  operation: "set",
+                  expression: "http.request.uri.path",
+                },
+              },
+            },
+          },
+          validRule,
+        ]),
+      }),
+    ).resolves.toEqual({ verified: true, hostnameCount: 1 });
+  });
+
+  it("falls back to 0% app canary when live ruleset verification rejects a request-specific expression, and splits at 10% for a browser-stable expression", async () => {
+    const runRampWithHeaderExpression = async (headerExpression) => {
+      const { dir, configPath, previousPath, clientIndexPath } = createScratchFixture({
+        appHasAssets: true,
+        clientIndexHtml: SAMPLE_CANARY_HTML,
+      });
+      const splitSpecs = [];
+      const runWrangler = vi.fn((args) => {
+        const worker = args[args.indexOf("--env") + 1];
+        const percentages = [];
+        for (let i = 0; i < args.length; i += 1) {
+          if (args[i] === "--percentage") percentages.push(Number(args[i + 1]));
+        }
+        if (percentages.length === 2) splitSpecs.push({ worker, percentages });
+        return { status: 0, stdout: "ok", stderr: "" };
+      });
+      const rulesetFetcher = createAffinityRulesetFetcher([
+        {
+          enabled: true,
+          action: "rewrite",
+          expression: 'http.host eq "app.example.invalid"',
+          action_parameters: {
+            headers: {
+              "Cloudflare-Workers-Version-Key": {
+                operation: "set",
+                expression: headerExpression,
+              },
+            },
+          },
+        },
+      ]);
+      const probeFetcher = healthyFetcher();
+      const combinedFetcher = vi.fn(async (url, init) => {
+        const target = String(url);
+        if (target.startsWith("https://api.cloudflare.com/")) {
+          return rulesetFetcher(url, init);
+        }
+        return probeFetcher(url, init);
+      });
+
+      const result = await executeCanaryRamp({
+        cwd: dir,
+        configPath,
+        workers: WORKER_ORDER,
+        versionDir: dir,
+        previousVersionsPath: previousPath,
+        clientIndexPath,
+        canaryPercentage: 10,
+        smokeSamples: 4,
+        maxErrorRate: 0,
+        settleMs: 0,
+        releaseSha: RELEASE_SHA,
+        environment: {
+          ...validSmokeEnv(),
+          CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+          CLOUDFLARE_API_TOKEN: "synthetic-token",
+        },
+        runWrangler,
+        fetcher: combinedFetcher,
+      });
+
+      return { result, splitSpecs };
+    };
+
+    const unstable = await runRampWithHeaderExpression("http.request.uri.path");
+    expect(unstable.result.status).toBe("promoted");
+    expect(unstable.result.assetAffinity.app).toEqual({
+      verified: false,
+      reason: "unstable-version-key-expression",
+      effectiveCanaryPercentage: 0,
+    });
+    expect(unstable.splitSpecs).toEqual(
+      WORKER_ORDER.map((worker) => ({
+        worker,
+        percentages: worker === "app" ? [100, 0] : [90, 10],
+      })),
+    );
+    expect(unstable.result.smoke.affinityProbeChecked).toBe(false);
+
+    const stable = await runRampWithHeaderExpression(
+      'coalesce(http.request.cookies["CF_Authorization"][0], to_string(ip.src))',
+    );
+    expect(stable.result.status).toBe("promoted");
+    expect(stable.result.assetAffinity.app).toEqual({
+      verified: true,
+      reason: "verified",
+      effectiveCanaryPercentage: 10,
+    });
+    expect(stable.splitSpecs).toEqual(
+      WORKER_ORDER.map((worker) => ({ worker, percentages: [90, 10] })),
+    );
+    expect(stable.result.smoke.affinityProbeChecked).toBe(true);
+  });
+
   it("stages asset-bearing app at 0% (override-targeted canary) when edge version affinity is unverified, preventing live browser asset skew", async () => {
     const { dir, configPath, previousPath, clientIndexPath } = createScratchFixture({
       appHasAssets: true,

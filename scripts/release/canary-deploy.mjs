@@ -390,23 +390,346 @@ function expressionCoversWholeHostname(rawExpression, hostname) {
   return matchedHost.toLowerCase() === hostname.toLowerCase();
 }
 
-function ruleSetsVersionAffinityKey(rule, hostname) {
-  if (rule?.enabled === false || rule?.action !== "rewrite") return false;
-  const headers = rule?.action_parameters?.headers;
-  if (headers === null || typeof headers !== "object" || Array.isArray(headers)) return false;
-  const matchingEntry = Object.entries(headers).find(
-    ([headerName]) => headerName.toLowerCase() === "cloudflare-workers-version-key",
-  );
-  if (matchingEntry === undefined) return false;
-  const headerConfig = matchingEntry[1];
+const MAX_VERSION_KEY_EXPRESSION_LENGTH = 4096;
+const MAX_VERSION_KEY_EXPRESSION_DEPTH = 32;
+
+/**
+ * Pure, deterministic Cloudflare Ruleset Engine functions allowed inside a
+ * `Cloudflare-Workers-Version-Key` dynamic expression.
+ *
+ * Accepted value expressions must reference at least one browser-stable field:
+ * - `http.cookie`
+ * - `http.request.cookies["<non-empty-name>"]` (with optional `[<non-negative-int>]`)
+ * - `ip.src`
+ *
+ * Rejected expressions fall back to 0% live split on asset-bearing Workers:
+ * - Request-specific fields (`http.request.uri.path`, `http.request.uri.query`,
+ *   `http.request.full_uri`, `http.request.uri`, `http.request.uri.args[...]`,
+ *   `http.request.method`, `http.request.headers[...]`, `http.referer`, `cf.ray_id`,
+ *   `cf.random_seed`, `http.request.timestamp.*`, etc.) - whether standalone or
+ *   combined with a cookie/IP field in `concat(...)`, `coalesce(...)`, etc.
+ * - Constant or hostname-wide values with no per-browser entropy (string literals,
+ *   `http.host`, `ip.src.country`, `coalesce("static", ...)`, `cidr(ip.src, 0, 0)`).
+ * - Non-deterministic or unknown functions (`uuidv4(...)`, etc.), boolean
+ *   predicates, wildcard subscripts (`[*]`), and malformed syntax.
+ */
+const ALLOWED_AFFINITY_FUNCTIONS = new Map([
+  ["coalesce", { minArgs: 1, maxArgs: 32 }],
+  ["concat", { minArgs: 1, maxArgs: 32 }],
+  ["to_string", { minArgs: 1, maxArgs: 1 }],
+  ["regex_replace", { minArgs: 3, maxArgs: 3 }],
+  ["substring", { minArgs: 2, maxArgs: 3 }],
+  ["lower", { minArgs: 1, maxArgs: 1 }],
+  ["upper", { minArgs: 1, maxArgs: 1 }],
+  ["len", { minArgs: 1, maxArgs: 1 }],
+  ["cidr", { minArgs: 3, maxArgs: 3 }],
+  ["sha256", { minArgs: 1, maxArgs: 1 }],
+  ["encode_base64", { minArgs: 1, maxArgs: 2 }],
+  ["url_decode", { minArgs: 1, maxArgs: 2 }],
+]);
+
+function tokenizeVersionKeyExpression(source) {
+  const tokens = [];
+  let index = 0;
+
+  while (index < source.length) {
+    const character = source[index];
+    if (/\s/u.test(character)) {
+      index += 1;
+      continue;
+    }
+
+    if (
+      character === "(" ||
+      character === ")" ||
+      character === "[" ||
+      character === "]" ||
+      character === ","
+    ) {
+      tokens.push({ type: character });
+      index += 1;
+      continue;
+    }
+
+    // Cloudflare Rules language raw string literal: r"...", r#"..."#, r##"..."##
+    if (character === "r") {
+      let probe = index + 1;
+      while (probe < source.length && source[probe] === "#") {
+        probe += 1;
+      }
+      if (probe < source.length && source[probe] === '"') {
+        const hashCount = probe - (index + 1);
+        const closingDelimiter = `"${"#".repeat(hashCount)}`;
+        const contentStart = probe + 1;
+        const closeIndex = source.indexOf(closingDelimiter, contentStart);
+        if (closeIndex === -1) return null;
+        tokens.push({ type: "string", value: source.slice(contentStart, closeIndex) });
+        index = closeIndex + closingDelimiter.length;
+        continue;
+      }
+    }
+
+    if (character === '"' || character === "'") {
+      const quote = character;
+      let cursor = index + 1;
+      let value = "";
+      let closed = false;
+      while (cursor < source.length) {
+        const current = source[cursor];
+        if (current === "\\") {
+          if (cursor + 1 >= source.length) return null;
+          value += source[cursor + 1];
+          cursor += 2;
+          continue;
+        }
+        if (current === quote) {
+          cursor += 1;
+          closed = true;
+          break;
+        }
+        value += current;
+        cursor += 1;
+      }
+      if (!closed) return null;
+      tokens.push({ type: "string", value });
+      index = cursor;
+      continue;
+    }
+
+    if (
+      (character >= "0" && character <= "9") ||
+      (character === "-" &&
+        index + 1 < source.length &&
+        source[index + 1] >= "0" &&
+        source[index + 1] <= "9")
+    ) {
+      let end = character === "-" ? index + 1 : index;
+      while (end < source.length && source[end] >= "0" && source[end] <= "9") {
+        end += 1;
+      }
+      const raw = source.slice(index, end);
+      const value = Number(raw);
+      if (!Number.isSafeInteger(value)) return null;
+      tokens.push({ type: "int", value, nonNegative: !raw.startsWith("-") });
+      index = end;
+      continue;
+    }
+
+    if (
+      (character >= "a" && character <= "z") ||
+      (character >= "A" && character <= "Z") ||
+      character === "_"
+    ) {
+      let end = index + 1;
+      while (end < source.length) {
+        const nextChar = source[end];
+        const isIdentChar =
+          (nextChar >= "a" && nextChar <= "z") ||
+          (nextChar >= "A" && nextChar <= "Z") ||
+          (nextChar >= "0" && nextChar <= "9") ||
+          nextChar === "_" ||
+          nextChar === ".";
+        if (!isIdentChar) break;
+        end += 1;
+      }
+      tokens.push({ type: "ident", value: source.slice(index, end) });
+      index = end;
+      continue;
+    }
+
+    return null;
+  }
+
+  return tokens;
+}
+
+function isBrowserStableVersionKeyExpression(rawExpression) {
   if (
-    headerConfig?.operation !== "set" ||
-    typeof headerConfig?.expression !== "string" ||
-    headerConfig.expression.trim() === ""
+    typeof rawExpression !== "string" ||
+    rawExpression.trim() === "" ||
+    rawExpression.length > MAX_VERSION_KEY_EXPRESSION_LENGTH
   ) {
     return false;
   }
-  return expressionCoversWholeHostname(rule?.expression, hostname);
+
+  const tokens = tokenizeVersionKeyExpression(rawExpression);
+  if (tokens === null || tokens.length === 0) return false;
+
+  let cursor = 0;
+
+  function parseExpression(depth) {
+    if (depth > MAX_VERSION_KEY_EXPRESSION_DEPTH || cursor >= tokens.length) return null;
+    const token = tokens[cursor];
+
+    if (token.type === "(") {
+      cursor += 1;
+      const inner = parseExpression(depth + 1);
+      if (inner === null || tokens[cursor]?.type !== ")") return null;
+      cursor += 1;
+      return inner;
+    }
+
+    if (token.type === "string") {
+      cursor += 1;
+      return { kind: "string", value: token.value, hasStableField: false };
+    }
+
+    if (token.type === "int") {
+      cursor += 1;
+      return {
+        kind: "int",
+        value: token.value,
+        nonNegative: token.nonNegative,
+        hasStableField: false,
+      };
+    }
+
+    if (token.type !== "ident") return null;
+
+    // Function call: <allowed_fn>(arg1, arg2, ...)
+    if (tokens[cursor + 1]?.type === "(") {
+      const spec = ALLOWED_AFFINITY_FUNCTIONS.get(token.value);
+      if (spec === undefined) return null;
+      const fnName = token.value;
+      cursor += 2;
+
+      if (tokens[cursor]?.type === ")") return null;
+
+      const args = [];
+      let closed = false;
+      while (cursor < tokens.length) {
+        const arg = parseExpression(depth + 1);
+        if (arg === null) return null;
+        args.push(arg);
+        if (args.length > spec.maxArgs) return null;
+        if (tokens[cursor]?.type === ",") {
+          cursor += 1;
+          continue;
+        }
+        if (tokens[cursor]?.type === ")") {
+          cursor += 1;
+          closed = true;
+          break;
+        }
+        return null;
+      }
+
+      if (!closed || args.length < spec.minArgs) return null;
+
+      if (fnName === "coalesce" && !args[0].hasStableField) {
+        return null;
+      }
+      if (fnName === "regex_replace" && (args[1].kind !== "string" || args[2].kind !== "string")) {
+        return null;
+      }
+      if (fnName === "cidr") {
+        if (
+          args[0].kind !== "field" ||
+          args[0].fieldName !== "ip.src" ||
+          args[1].kind !== "int" ||
+          args[2].kind !== "int" ||
+          args[1].value < 1 ||
+          args[1].value > 32 ||
+          args[2].value < 1 ||
+          args[2].value > 128
+        ) {
+          return null;
+        }
+      }
+
+      return {
+        kind: "call",
+        hasStableField: args.some((arg) => arg.hasStableField),
+      };
+    }
+
+    if (token.value === "http.cookie" || token.value === "ip.src") {
+      cursor += 1;
+      return { kind: "field", fieldName: token.value, hasStableField: true };
+    }
+
+    if (token.value === "http.request.cookies") {
+      cursor += 1;
+      if (tokens[cursor]?.type !== "[") return null;
+      cursor += 1;
+      const cookieNameToken = tokens[cursor];
+      if (cookieNameToken?.type !== "string" || cookieNameToken.value.trim().length === 0) {
+        return null;
+      }
+      cursor += 1;
+      if (tokens[cursor]?.type !== "]") return null;
+      cursor += 1;
+
+      // Optional non-negative integer array index (e.g. `http.request.cookies["CF_Authorization"][0]`).
+      if (tokens[cursor]?.type === "[") {
+        cursor += 1;
+        const indexToken = tokens[cursor];
+        if (indexToken?.type !== "int" || !indexToken.nonNegative) return null;
+        cursor += 1;
+        if (tokens[cursor]?.type !== "]") return null;
+        cursor += 1;
+      }
+
+      return { kind: "field", fieldName: "http.request.cookies", hasStableField: true };
+    }
+
+    return null;
+  }
+
+  const parsed = parseExpression(0);
+  if (parsed === null || cursor !== tokens.length) return false;
+  return parsed.hasStableField === true;
+}
+
+function getVersionKeyHeaderConfig(rule) {
+  if (rule?.enabled === false || rule?.action !== "rewrite") return undefined;
+  const headers = rule?.action_parameters?.headers;
+  if (headers === null || typeof headers !== "object" || Array.isArray(headers)) return undefined;
+  const matchingEntry = Object.entries(headers).find(
+    ([headerName]) => headerName.toLowerCase() === "cloudflare-workers-version-key",
+  );
+  return matchingEntry?.[1];
+}
+
+function expressionTargetsOnlyDifferentHostname(rawExpression, hostname) {
+  if (typeof rawExpression !== "string") return false;
+  const normalized = stripOuterParentheses(rawExpression);
+  const exactHostMatch = /^http\.host\s+eq\s+(?:"([^"]+)"|'([^']+)')$/iu.exec(normalized);
+  if (exactHostMatch === null) return false;
+  const matchedHost = exactHostMatch[1] ?? exactHostMatch[2];
+  return matchedHost.toLowerCase() !== hostname.toLowerCase();
+}
+
+function evaluateRulesetVersionAffinity(rules, hostname) {
+  let status = "missing-version-key-transform-rule";
+  for (const rule of rules) {
+    const headerConfig = getVersionKeyHeaderConfig(rule);
+    if (headerConfig === undefined) continue;
+
+    if (expressionTargetsOnlyDifferentHostname(rule?.expression, hostname)) {
+      continue;
+    }
+
+    const coversWholeHost = expressionCoversWholeHostname(rule?.expression, hostname);
+    if (
+      coversWholeHost &&
+      headerConfig?.operation === "set" &&
+      isBrowserStableVersionKeyExpression(headerConfig?.expression)
+    ) {
+      status = "verified";
+      continue;
+    }
+
+    if (coversWholeHost && headerConfig?.operation === "set") {
+      status = "unstable-version-key-expression";
+    } else if (status === "verified") {
+      status =
+        headerConfig?.operation === "set"
+          ? "unstable-version-key-expression"
+          : "missing-version-key-transform-rule";
+    }
+  }
+  return status;
 }
 
 async function readCloudflareJson(apiPath, token, fetcher) {
@@ -433,14 +756,16 @@ async function readCloudflareJson(apiPath, token, fetcher) {
 /**
  * Verify that every custom domain on an asset-bearing Worker is protected by an
  * enabled Cloudflare Request Header Transform Rule (`http_request_late_transform`)
- * that dynamically sets `Cloudflare-Workers-Version-Key`.
+ * that dynamically sets `Cloudflare-Workers-Version-Key` using a browser-stable
+ * cookie or client-IP expression (and is not clobbered by a later rule in the
+ * same phase).
  *
  * Without edge version affinity, splitting an asset-bearing SPA Worker causes
  * browsers to receive HTML from one version and request hashed JS/CSS chunks
- * from the other version. When affinity cannot be verified (missing rule or
- * ungranted Zone Rulesets Read permission), callers must keep the asset-bearing
- * Worker at 0% live split (override-only canary) instead of exposing browsers to
- * asset skew.
+ * from the other version. When affinity cannot be verified (missing rule,
+ * request-specific or static key expression, or ungranted Zone Rulesets Read
+ * permission), callers must keep the asset-bearing Worker at 0% live split
+ * (override-only canary) instead of exposing browsers to asset skew.
  */
 export async function verifyWorkerVersionAffinity({
   config,
@@ -500,9 +825,9 @@ export async function verifyWorkerVersionAffinity({
       return { verified: false, reason: `ruleset-lookup-http-${rulesetLookup.status}` };
     }
     const rules = Array.isArray(rulesetLookup.result?.rules) ? rulesetLookup.result.rules : [];
-    const matched = rules.some((rule) => ruleSetsVersionAffinityKey(rule, hostname));
-    if (!matched) {
-      return { verified: false, reason: "missing-version-key-transform-rule" };
+    const affinityStatus = evaluateRulesetVersionAffinity(rules, hostname);
+    if (affinityStatus !== "verified") {
+      return { verified: false, reason: affinityStatus };
     }
   }
 
