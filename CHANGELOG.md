@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.40.1](https://github.com/m7kni/dmarc-reporties/compare/v0.40.0...v0.40.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update non-major dependency updates and the lockfile package count ([#827](https://github.com/m7kni/dmarc-reporties/issues/827)) ([f1fb895](https://github.com/m7kni/dmarc-reporties/commit/f1fb8954110a41ae0067736f739d6449fdcee66e))
+* **otel:** migrate peer.service to service.peer.name and remove Weaver exemption ([#832](https://github.com/m7kni/dmarc-reporties/issues/832)) ([05e0030](https://github.com/m7kni/dmarc-reporties/commit/05e0030e489522cb2c12767ec89af023325f4505))
+* **release:** require browser-stable version-affinity expressions in canary verify ([#831](https://github.com/m7kni/dmarc-reporties/issues/831)) ([29169e3](https://github.com/m7kni/dmarc-reporties/commit/29169e361c8698966d93badf151bc2b58feb8a55))
+
+
+### Build & CI
+
+* **release:** stage Worker rollout at 10% canary with auto-rollback ([#819](https://github.com/m7kni/dmarc-reporties/issues/819)) ([decc267](https://github.com/m7kni/dmarc-reporties/commit/decc267590d7f54d0b11571e262253735749778b))
+
+
+### Security
+
+* **test:** add seeded-fault gate for authz and privacy boundaries ([#821](https://github.com/m7kni/dmarc-reporties/issues/821)) ([b9b43d3](https://github.com/m7kni/dmarc-reporties/commit/b9b43d3731a7bb76ef43ab7249e41a97a2b11f99))
+
+
+### Miscellaneous
+
+* **deps:** update non-major dependency updates ([#817](https://github.com/m7kni/dmarc-reporties/issues/817)) ([fca0f43](https://github.com/m7kni/dmarc-reporties/commit/fca0f438ebbe22a61734cf70ead757692090a151))
+* **deps:** update non-major dependency updates ([#836](https://github.com/m7kni/dmarc-reporties/issues/836)) ([8d62eca](https://github.com/m7kni/dmarc-reporties/commit/8d62eca4fc38da8470441391fade38655f6d4c85))
+* **deps:** update non-major dependency updates ([#837](https://github.com/m7kni/dmarc-reporties/issues/837)) ([2dd044b](https://github.com/m7kni/dmarc-reporties/commit/2dd044b1ae163081929ef862c42d14f5860d10db))
+* **deps:** update non-major dependency updates ([#838](https://github.com/m7kni/dmarc-reporties/issues/838)) ([1fd3ceb](https://github.com/m7kni/dmarc-reporties/commit/1fd3ceb0aff4ae87aac0b957febe7c5efa0804f5))
+* **lint:** migrate unused-declarations to knip v6 and tighten biome ([#818](https://github.com/m7kni/dmarc-reporties/issues/818)) ([59d76f9](https://github.com/m7kni/dmarc-reporties/commit/59d76f9f716d0f06408f190459261ab20df62373))
+* **vended:** sync from rknightion/.github main ([#834](https://github.com/m7kni/dmarc-reporties/issues/834)) ([c72813c](https://github.com/m7kni/dmarc-reporties/commit/c72813cd058ec83489866cbd3ffc7287af4d8af7))
+* **vended:** sync from rknightion/.github main ([#835](https://github.com/m7kni/dmarc-reporties/issues/835)) ([dbf0f24](https://github.com/m7kni/dmarc-reporties/commit/dbf0f2428e75fb430121b860eac6db7c3acf1a84))
+
 ## [0.40.0](https://github.com/m7kni/dmarc-reporties/compare/v0.39.2...v0.40.0) (2026-12-08)
 
 
