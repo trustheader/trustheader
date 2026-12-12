@@ -102,7 +102,7 @@ test filter="":
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n {{ quote(filter) }} ]; then
-      npx vitest run --exclude 'test/coordination/**' --exclude 'test/container/**' --exclude 'e2e/**' --exclude 'vendor/**' -t {{ quote(filter) }}
+      npx vitest run --exclude 'codex/**' --exclude 'test/coordination/**' --exclude 'test/container/**' --exclude 'e2e/**' --exclude 'vendor/**' -t {{ quote(filter) }}
     else
       npm run test
     fi

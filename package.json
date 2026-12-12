@@ -53,7 +53,7 @@
     "types": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --config wrangler.jsonc",
     "types:check": "wrangler types worker-configuration.d.ts --env-interface RootEnv --strict-vars=false --check --config wrangler.jsonc",
     "test": "npm run test:unit && npm run test:container && npm run test:vendor && npm run test:workers",
-    "test:unit": "vitest run --exclude 'test/coordination/**' --exclude 'test/container/**' --exclude 'e2e/**' --exclude 'vendor/**'",
+    "test:unit": "vitest run --exclude 'codex/**' --exclude 'test/coordination/**' --exclude 'test/container/**' --exclude 'e2e/**' --exclude 'vendor/**'",
     "test:container": "node --test test/container/*.test.mjs",
     "test:vendor": "node --test vendor/postal-mime/test/*.test.mjs",
     "test:workers": "vitest run --config vitest.workers.config.mjs && vitest run --config vitest.authenticated-api-rate-limit.config.mjs && vitest run --config vitest.inbound-admission.config.mjs"

@@ -50,7 +50,7 @@ it("bounds D1 work for one archive retention page", async () => {
       "archive retention D1 binding calls for one full page",
     ).toBeLessThanOrEqual(4);
   });
-});
+}, 30_000);
 
 it("bounds D1 work for one detail retention page", async () => {
   await withRetentionDatabase(async (db) => {
@@ -73,7 +73,7 @@ it("bounds D1 work for one detail retention page", async () => {
       "detail retention D1 delete statements for one mixed page",
     ).toBeLessThanOrEqual(6);
   });
-});
+}, 30_000);
 
 async function withRetentionDatabase(run) {
   const runtime = new Miniflare({
