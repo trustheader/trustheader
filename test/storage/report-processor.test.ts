@@ -147,8 +147,14 @@ it("stores a directly archived aggregate XML report", async () => {
   ]);
 });
 
-it("hands only observed double-fail aggregate rows to spoof clustering", async () => {
-  const observeSpoof = vi.fn(() => Promise.resolve());
+it("hands only observed double-fail aggregate rows to spoof clustering after source enrichment", async () => {
+  const order: string[] = [];
+  const enrichSource = vi.fn(async () => {
+    order.push("enrichSource");
+  });
+  const observeSpoof = vi.fn(async () => {
+    order.push("observeSpoof");
+  });
   const processor = createArchivedReportProcessor({
     archive: archiveWith(aggregateXml({ includeReporterEmail: true, failAuth: true })),
     reports: storingReportDatabase(),
@@ -156,6 +162,7 @@ it("hands only observed double-fail aggregate rows to spoof clustering", async (
     analytics: { writeDataPoint: () => undefined },
     rollupBudgetFactory: () => ({ remaining: 250 }),
     maxDecompressedBytes: 1024 * 1024,
+    enrichSource,
     observeSpoof,
   });
 
@@ -163,10 +170,12 @@ it("hands only observed double-fail aggregate rows to spoof clustering", async (
     {
       ...messageBody("spoof-observation"),
       r2Key: "raw/dmarc-aggregate/2026-08-18/spoof-observation.xml",
+      ingestOrigin: "operator-upload",
     },
     1,
   );
 
+  expect(order).toEqual(["enrichSource", "observeSpoof"]);
   expect(observeSpoof).toHaveBeenCalledOnce();
   expect(observeSpoof).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -181,6 +190,94 @@ it("hands only observed double-fail aggregate rows to spoof clustering", async (
       reportPeriodEnd: "2026-08-18T00:00:00.000Z",
     }),
   );
+});
+
+it("flushes source enrichment and spoof observations per attachment before a later attachment fails", async () => {
+  const reportA = aggregateXml({ includeReporterEmail: true, failAuth: true })
+    .replace("synthetic-report", "synthetic-report-a")
+    .replace("192.0.2.1", "192.0.2.10");
+  const reportB = aggregateXml({ includeReporterEmail: true, failAuth: true })
+    .replace("synthetic-report", "synthetic-report-b")
+    .replace("192.0.2.1", "192.0.2.20");
+  const multiAttachmentEmail = [
+    "From: sender@example.invalid",
+    "To: recipient@example.invalid",
+    'Content-Type: multipart/mixed; boundary="b"',
+    "",
+    "--b",
+    "Content-Type: application/xml",
+    'Content-Disposition: attachment; filename="report-a.xml"',
+    "",
+    reportA,
+    "--b",
+    "Content-Type: application/xml",
+    'Content-Disposition: attachment; filename="report-b.xml"',
+    "",
+    reportB,
+    "--b--",
+    "",
+  ].join("\r\n");
+
+  const baseReports = storingReportDatabase();
+  const seenReportIds = new Set<string>();
+  let failSecondAttachment = true;
+  const reports: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      if (command.sql.includes("FROM report")) {
+        const matched = [...seenReportIds].find((id) => command.params.includes(id));
+        if (matched !== undefined) {
+          return Promise.resolve({ id: 1, authenticity_status: "verified" } as T);
+        }
+      }
+      return baseReports.first(command);
+    },
+    all: () => Promise.resolve([]),
+    batch(commands) {
+      if (commands.some((command) => command.params.includes("synthetic-report-b"))) {
+        if (failSecondAttachment) {
+          failSecondAttachment = false;
+          return Promise.reject(new Error("D1_ERROR: transient write failure"));
+        }
+        seenReportIds.add("synthetic-report-b");
+      } else if (commands.some((command) => command.params.includes("synthetic-report-a"))) {
+        seenReportIds.add("synthetic-report-a");
+      }
+      return baseReports.batch(commands);
+    },
+  };
+
+  const events: string[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(multiAttachmentEmail),
+    reports,
+    triage: capturingTriageDatabase([]),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+    enrichSource: vi.fn(async ({ ip }) => {
+      events.push(`enrich:${ip}`);
+    }),
+    observeSpoof: vi.fn(async ({ sourceIp }) => {
+      events.push(`observe:${sourceIp}`);
+    }),
+  });
+
+  const message = {
+    ...messageBody("multi-attachment-spoof"),
+    r2Key: "raw/dmarc-aggregate/2026-08-18/multi-attachment-spoof.eml",
+    ingestOrigin: "operator-upload" as const,
+  };
+
+  await expect(processor.process(message, 1)).rejects.toThrow("transient write failure");
+  expect(events).toEqual(["enrich:192.0.2.10", "observe:192.0.2.10"]);
+
+  await processor.process(message, 2);
+  expect(events).toEqual([
+    "enrich:192.0.2.10",
+    "observe:192.0.2.10",
+    "enrich:192.0.2.20",
+    "observe:192.0.2.20",
+  ]);
 });
 
 it("routes a mailed gzip TLS-RPT part to its parser without a queue hint", async () => {

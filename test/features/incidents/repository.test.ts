@@ -116,6 +116,40 @@ describe("spoof incident repository", () => {
       fixture.sqlite.close();
     }
   });
+  it("creates the parent source row when clustering a first-seen IP with foreign keys enforced", async () => {
+    const fixture = databaseFixture();
+    try {
+      fixture.sqlite.exec("PRAGMA foreign_keys = ON;");
+      let sequence = 0;
+      const repository = createD1IncidentRepository(
+        fixture.database,
+        () => `generated-${++sequence}`,
+      );
+      const firstSeenIp = "203.0.113.42";
+      const opened = await repository.cluster({
+        ...observation("tenant-a", "first-seen-ip", "2026-08-24T00:00:00.000Z"),
+        sourceIp: firstSeenIp,
+        sourceNetwork: "203.0.113.0/24",
+      });
+      expect(opened).toMatchObject({
+        sourceIp: firstSeenIp,
+        status: "open",
+        totalVolume: 7,
+        observationCount: 1,
+      });
+      const sourceRow = fixture.sqlite
+        .prepare("SELECT ip, first_seen, last_seen FROM source WHERE tenant_id = ? AND ip = ?")
+        .get("tenant-a", firstSeenIp);
+      expect(sourceRow).toEqual({
+        ip: firstSeenIp,
+        first_seen: "2026-08-24T00:00:00.000Z",
+        last_seen: "2026-08-24T00:00:00.000Z",
+      });
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
+
   it("clusters an idempotent aggregate observation inside the bounded window and separates a later one", async () => {
     const fixture = databaseFixture();
     try {

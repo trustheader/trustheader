@@ -104,7 +104,8 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
       const correlation = context ?? correlationFromR2Key(message.r2Key);
       const rollupBudget = options.rollupBudgetFactory();
       const ingestBudget = new ReceiptIngestBudget();
-      const sourceIps = new Set<string>();
+      const enrichedSources = new Set<string>();
+      const skippedSources = new Set<string>();
       let archived: Awaited<ReturnType<ArchiveReader["get"]>>;
       try {
         archived = await options.archive.get(message.r2Key);
@@ -646,9 +647,32 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
           }
         }
-        if (result.status === "stored" && result.rollups.length > 0) {
+        if (
+          result.status === "stored" &&
+          result.rollups.length > 0 &&
+          options.enrichSource !== undefined
+        ) {
           for (const { row } of parsed.data.records) {
-            if (row.sourceIp !== null) sourceIps.add(row.sourceIp);
+            const ip = row.sourceIp;
+            if (ip === null || enrichedSources.has(ip)) continue;
+            if (enrichedSources.size >= MAX_ENRICHED_SOURCES_PER_MESSAGE) {
+              skippedSources.add(ip);
+              continue;
+            }
+            enrichedSources.add(ip);
+            try {
+              await options.enrichSource({
+                tenantId: message.tenantId,
+                ip,
+                observedAt: message.receivedAt,
+              });
+            } catch (error: unknown) {
+              logger.error("operation-failed", correlation, error, {
+                reportType: "dmarc-aggregate",
+                outcome: "unavailable",
+                dependency: "d1",
+              });
+            }
           }
         }
         if (result.status === "stored" && options.observeSpoof !== undefined) {
@@ -693,30 +717,12 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           }
         }
       }
-      if (options.enrichSource !== undefined) {
-        const selectedSources = [...sourceIps].slice(0, MAX_ENRICHED_SOURCES_PER_MESSAGE);
-        for (const ip of selectedSources) {
-          try {
-            await options.enrichSource({
-              tenantId: message.tenantId,
-              ip,
-              observedAt: message.receivedAt,
-            });
-          } catch (error: unknown) {
-            logger.error("operation-failed", correlation, error, {
-              reportType: "dmarc-aggregate",
-              outcome: "unavailable",
-              dependency: "d1",
-            });
-          }
-        }
-        if (sourceIps.size > selectedSources.length) {
-          logger.warn("operation-failed", correlation, {
-            reportType: "dmarc-aggregate",
-            outcome: "unavailable",
-            itemCount: sourceIps.size - selectedSources.length,
-          });
-        }
+      if (skippedSources.size > 0) {
+        logger.warn("operation-failed", correlation, {
+          reportType: "dmarc-aggregate",
+          outcome: "unavailable",
+          itemCount: skippedSources.size,
+        });
       }
       if (permanentFailure !== null) {
         await safeTelemetry(() => options.telemetry?.failed(message, permanentFailureStage));

@@ -98,6 +98,24 @@ export function createD1IncidentRepository(
         observation.sourceNetwork,
         threshold,
       );
+      await run(
+        database,
+        observation.tenantId,
+        `
+        INSERT INTO source (
+          tenant_id, ip, ptr, fcrdns_ok, asn, as_org,
+          provider_key, classification, first_seen, last_seen
+        ) VALUES (?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)
+        ON CONFLICT (tenant_id, ip) DO UPDATE SET
+          last_seen = CASE
+            WHEN excluded.last_seen > source.last_seen THEN excluded.last_seen
+            ELSE source.last_seen
+          END
+      `,
+        observation.sourceIp,
+        observation.observedAt,
+        observation.observedAt,
+      );
       const incidentId = candidate === null ? createId() : stringValue(candidate.incident_id);
       if (candidate === null) {
         await run(
