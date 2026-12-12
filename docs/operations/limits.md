@@ -112,13 +112,14 @@ An already-observed correspondent cannot consume the protected novelty reserve, 
 `fairness-reserved` before the overall daily limit; a new correspondent can use that reserve
 ([src/ingest/inbound/admission-state.ts:135-151](../../src/ingest/inbound/admission-state.ts#L135-L151)).
 
-When admission refuses a copy for an invalid or oversized raw size, disabled or unavailable
-analysis, an unknown/inactive/ambiguous recipient, missing or invalid configuration, an unavailable
-correspondent identity, an unavailable admission policy, a quota/rate/cardinality bound, or the
-novelty reserve, the edge cancels or has already consumed only the bounded extraction stream, sends
-an SMTP rejection, and queues no inbound-copy message. Capacity and policy refusals use the same
-external reason, `inbound analysis capacity unavailable`, so the pseudonymous consuming
-correspondent key is not exposed to the sender; for those admission outcomes, the structured log
-retains the internal reason and bound for operator diagnostics
-([src/ingest/inbound/edge.ts:156-187](../../src/ingest/inbound/edge.ts#L156-L187),
-[src/ingest/inbound/edge.ts:370-374](../../src/ingest/inbound/edge.ts#L370-L374)).
+When admission or bounded header extraction refuses a copy for an invalid or oversized raw size,
+disabled or unavailable analysis, an unknown/inactive/ambiguous recipient, a deterministic
+extraction bound, missing or invalid configuration, an unavailable correspondent identity, an
+unavailable admission policy, a quota/rate/cardinality bound, or the novelty reserve, the edge
+cancels or has already consumed only the bounded extraction stream, sends a permanent SMTP
+rejection, and queues no inbound-copy message. Capacity and policy refusals use the same external
+reason, `inbound analysis capacity unavailable`, so the pseudonymous consuming correspondent key is
+not exposed to the sender; extraction rejections use the closed reason from
+`INBOUND_EXTRACTION_REJECTION_REASONS`; for those admission outcomes, the structured log retains
+the internal reason and bound for operator diagnostics
+([src/ingest/inbound/edge.ts](../../src/ingest/inbound/edge.ts)).

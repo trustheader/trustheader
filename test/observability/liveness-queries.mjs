@@ -318,8 +318,22 @@ const cases = [
   ],
   [
     worker,
+    "single sampled exception on a low-volume Worker does not breach",
+    [operations(primary, ["error"]), operations(secondary, ["error", ...successes(3)])],
+    { [primary]: 0, [secondary]: 0 },
+    [],
+  ],
+  [
+    worker,
+    "two sampled exceptions on a low-volume Worker still breach",
+    [operations(primary, ["error", "error"])],
+    { [primary]: 1 },
+    [primary],
+  ],
+  [
+    worker,
     "threshold is exclusive",
-    [operations(primary, ["error", ...successes(9)])],
+    [operations(primary, ["error", "error", ...successes(18)])],
     { [primary]: 0.1 },
     [],
   ],

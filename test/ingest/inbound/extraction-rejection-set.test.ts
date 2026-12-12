@@ -158,7 +158,7 @@ const LEGACY_BASELINE: Readonly<{
   },
 };
 
-const EXPECTED_AFTER_DISCARD: Readonly<{
+const EXPECTED_OUTCOMES: Readonly<{
   corpusCount: number;
   corpusSha256: string;
   outcomes: Readonly<Record<string, ExpectedOutcome>>;
@@ -170,6 +170,10 @@ const EXPECTED_AFTER_DISCARD: Readonly<{
       rejected: false,
       pulls: 1,
     },
+    "header-value-above-cap": {
+      rejected: false,
+      pulls: 1,
+    },
   },
 };
 
@@ -178,24 +182,25 @@ const CORPUS_SERIALIZED = JSON.stringify(CORPUS.map(({ id, chunks }) => ({ id, c
 const CORPUS_SHA256 = createHash("sha256").update(CORPUS_SERIALIZED).digest("hex");
 
 describe("inbound extraction rejection-set control", () => {
-  it("keeps the fixed corpus and applies only the intended discard admission", async () => {
-    expect(CORPUS).toHaveLength(EXPECTED_AFTER_DISCARD.corpusCount);
+  it("keeps the fixed corpus and applies only the intended discard and header-value admissions", async () => {
+    expect(CORPUS).toHaveLength(EXPECTED_OUTCOMES.corpusCount);
     expect(new Set(CORPUS.map(({ id }) => id)).size).toBe(CORPUS.length);
-    expect(Object.keys(EXPECTED_AFTER_DISCARD.outcomes).sort()).toEqual(
+    expect(Object.keys(EXPECTED_OUTCOMES.outcomes).sort()).toEqual(
       CORPUS.map(({ id }) => id).sort(),
     );
-    expect(CORPUS_SHA256).toBe(EXPECTED_AFTER_DISCARD.corpusSha256);
+    expect(CORPUS_SHA256).toBe(EXPECTED_OUTCOMES.corpusSha256);
 
     const legacyRejected = rejectionSet(LEGACY_BASELINE.outcomes);
-    const expectedRejected = rejectionSet(EXPECTED_AFTER_DISCARD.outcomes);
+    const expectedRejected = rejectionSet(EXPECTED_OUTCOMES.outcomes);
     expect([...legacyRejected].filter((id) => !expectedRejected.has(id))).toEqual([
       "non-message-part-above-cap",
+      "header-value-above-cap",
     ]);
     expect([...expectedRejected].filter((id) => !legacyRejected.has(id))).toEqual([]);
-    expect(expectedRejected.size).toBe(6);
+    expect(expectedRejected.size).toBe(5);
 
     for (const corpusCase of CORPUS) {
-      const expected = EXPECTED_AFTER_DISCARD.outcomes[corpusCase.id];
+      const expected = EXPECTED_OUTCOMES.outcomes[corpusCase.id];
       if (expected === undefined) throw new Error(`missing baseline for ${corpusCase.id}`);
 
       const actual = await runCase(corpusCase);
@@ -219,6 +224,29 @@ describe("inbound extraction rejection-set control", () => {
       assertExactErrorIdentity(actual.error, expected.error, corpusCase.id);
       expect(actual.identity, corpusCase.id).toEqual(expected.error);
     }
+
+    const atCap = await runCase({
+      id: "header-value-at-4kib-cap",
+      chunks: [`Authentication-Results: ${"x".repeat(4_096)}\r\n\r\n`],
+    });
+    expect(atCap.rejected, "header-value-at-4kib-cap").toBe(false);
+    expect(atCap.metrics.cancelCalls, "header-value-at-4kib-cap").toBe(1);
+
+    const aboveCap = await runCase({
+      id: "header-value-above-4kib-cap",
+      chunks: [`Authentication-Results: ${"x".repeat(4_097)}\r\n\r\n`],
+    });
+    expect(aboveCap.rejected, "header-value-above-4kib-cap").toBe(true);
+    expect(aboveCap.metrics.cancelCalls, "header-value-above-4kib-cap").toBe(1);
+    assertExactErrorIdentity(
+      aboveCap.error,
+      {
+        constructorName: "Error",
+        name: "Error",
+        message: "inbound-header-value-too-large",
+      },
+      "header-value-above-4kib-cap",
+    );
   });
 });
 

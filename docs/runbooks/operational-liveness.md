@@ -60,8 +60,9 @@ use [assessment result health](assessment-result-health.md) to check whether the
 Start with the Worker named by `service_name`, then compare the time window against the platform's
 invocation statuses. The rule counts thrown operations observed by the direct OTLP wrapper, not
 HTTP error responses or the number of error log lines. It uses the same sampled operation
-population for both the numerator and denominator. A low-volume Worker can breach the threshold
-on a single sampled exception. The wrapper samples 10% of operations for logs. With no samples
-the rule does not raise a rate alert; that is not a measured zero. Only the platform's invocation
-outcome can cover runtime terminations and handlers that do not use the direct wrapper. Do not
-paste exception messages or request metadata into incident reports.
+population for both the numerator and denominator, and requires at least two sampled exceptions so
+a single sampled throw on a low-volume Worker does not trigger a page. The wrapper samples 10% of
+operations for logs. With no samples the rule does not raise a rate alert; that is not a measured
+zero. Only the platform's invocation outcome can cover runtime terminations and handlers that do
+not use the direct wrapper. Do not paste exception messages or request metadata into incident
+reports.

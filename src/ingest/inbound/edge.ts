@@ -153,8 +153,17 @@ export async function handleInboundCopyAtEdge(input: {
           console.warn(JSON.stringify({ event: "inbound-extraction-counter-failure", outcome }));
         }
       });
+      if (!isRetryableExtractionDiagnostic(diagnostic)) {
+        // Deterministic structural or size rejections refuse permanently via SMTP
+        // rather than throwing an unhandled Worker exception that causes MTA retry loops.
+        if (input.message.setReject === undefined) {
+          throw new Error("Email runtime did not provide setReject()");
+        }
+        input.message.setReject(`inbound extraction rejected: ${diagnostic.reason}`);
+        return true;
+      }
     }
-    // Preserve the extractor or parallel lookup's exact original Error object.
+    // Preserve time-based extraction failures and unexpected backend errors so transient failures retry.
     throw error;
   }
   const discardedBytes = takeInboundDiscardedBytes(extracted);
@@ -312,6 +321,13 @@ async function recordDiscardVolume(
   } catch {
     // Optional binding lookup cannot change extraction, admission, or queue output.
   }
+}
+
+function isRetryableExtractionDiagnostic(diagnostic: InboundExtractionDiagnostic): boolean {
+  return (
+    diagnostic.discardSubReason === "read-timeout" ||
+    diagnostic.discardSubReason === "deadline-exceeded"
+  );
 }
 
 function emitInboundExtractionDiagnostic(diagnostic: InboundExtractionDiagnostic): void {

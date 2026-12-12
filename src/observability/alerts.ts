@@ -374,16 +374,18 @@ const DIRECT_OPERATION_LOGS =
   '{service_namespace="dmarc-reporties", deployment_environment_name="production", service_name=~"prd-trustheader-(ingest|processor)|dmarc-reporties-(app|public|mcp|report-authorization-dns|smtp-probe)"} | telemetry_export_mode="direct"';
 const WORKER_OPERATIONS = `sum by (service_name) (count_over_time(${DIRECT_OPERATION_LOGS} | dmarc_outcome=~"success|error" [1h]))`;
 const WORKER_EXCEPTIONS = `sum by (service_name) (count_over_time(${DIRECT_OPERATION_LOGS} | dmarc_outcome="error" [1h]))`;
+const WORKER_EXCEPTION_MIN_SAMPLES = 2;
 const WORKER_EXCEPTION_RATE_ALERT = livenessAlert({
   kind: "worker-exception-rate",
   title: "Sampled Worker operation exception rate above 10 percent",
-  // Zero-fill only Workers with a denominator. An idle Worker has no exception-rate sample.
-  query: `(${WORKER_EXCEPTIONS} or (0 * ${WORKER_OPERATIONS})) / ${WORKER_OPERATIONS}`,
+  // Zero-fill Workers with a denominator and require at least two sampled exceptions so a single
+  // sampled throw on a low-volume Worker cannot breach the rate threshold.
+  query: `((${WORKER_EXCEPTIONS} >= ${WORKER_EXCEPTION_MIN_SAMPLES}) or (0 * ${WORKER_OPERATIONS})) / ${WORKER_OPERATIONS}`,
   condition: { operator: "gt", threshold: 0.1, unit: "ratio" },
   noDataState: "OK",
   hold: "10m",
   summary:
-    "More than 10 percent of the last hour's sampled operations threw on one Worker, for 10 minutes.",
+    "More than 10 percent of the last hour's sampled operations threw on one Worker (at least two sampled exceptions), for 10 minutes.",
 });
 
 /** Operational rules for confirmed Grafana provisioning. Product alerts do not belong here. */

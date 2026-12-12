@@ -26,7 +26,7 @@ const fakeDailyBudget = {
 };
 
 describe("inbound edge integration", () => {
-  it("logs a closed discard sub-reason without changing the extraction rejection", async () => {
+  it("logs a closed discard sub-reason and permanently rejects via SMTP on extraction failure", async () => {
     const raw = [
       "From: fictional-sender@source.invalid",
       'Content-Type: multipart/mixed; boundary="fictional-delimiter"',
@@ -37,6 +37,7 @@ describe("inbound edge integration", () => {
       "fictional-attachment-content",
     ].join("\r\n");
     const send = vi.fn();
+    const rejected: string[] = [];
     const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       await expect(
@@ -45,6 +46,7 @@ describe("inbound edge integration", () => {
             to: `inbound-${token}@reports.invalid`,
             raw: stream(raw).raw,
             rawSize: new TextEncoder().encode(raw).byteLength,
+            setReject: (reason) => rejected.push(reason),
           },
           env: {
             DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
@@ -56,7 +58,8 @@ describe("inbound edge integration", () => {
           },
           receivedAt,
         }),
-      ).rejects.toThrow("inbound-non-message-part-too-large");
+      ).resolves.toBe(true);
+      expect(rejected).toEqual(["inbound extraction rejected: inbound-non-message-part-too-large"]);
       expect(send).not.toHaveBeenCalled();
       const events = logs.mock.calls
         .map(([entry]) => JSON.parse(String(entry)) as Record<string, unknown>)
@@ -78,6 +81,84 @@ describe("inbound edge integration", () => {
       logs.mockRestore();
     }
   });
+
+  it.each([
+    ["read-timeout", []],
+    [
+      "deadline-exceeded",
+      [
+        [
+          "Content-Type: multipart/mixed; boundary=stalled-boundary",
+          "",
+          "--stalled-boundary",
+          "Content-Type: application/octet-stream",
+          "",
+          ...Array.from({ length: 5 }, () => "x".repeat(16_000)),
+          "",
+        ].join("\r\n"),
+      ],
+    ],
+  ] as const)(
+    "keeps time-based %s extraction failures retryable instead of rejecting via SMTP",
+    async (expectedSubReason, initialChunks) => {
+      const send = vi.fn();
+      const setReject = vi.fn();
+      const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      let chunkIndex = 0;
+      const stalledStream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = initialChunks[chunkIndex];
+          chunkIndex += 1;
+          if (next !== undefined) {
+            controller.enqueue(new TextEncoder().encode(next));
+            return undefined;
+          }
+          return new Promise<void>(() => undefined);
+        },
+        cancel() {
+          return undefined;
+        },
+      });
+      vi.useFakeTimers();
+      try {
+        const attempt = handleInboundCopyAtEdge({
+          message: {
+            to: `inbound-${token}@reports.invalid`,
+            raw: stalledStream,
+            rawSize: 80_128,
+            setReject,
+          },
+          env: {
+            DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+            INGEST_QUEUE: { send },
+            ...admissionConfig,
+            INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+            INBOUND_ANALYSIS_ENABLED: "true",
+            REPORTING_DOMAIN: "reports.invalid",
+          },
+          receivedAt,
+        });
+        const rejection = expect(attempt).rejects.toThrow("inbound-non-message-part-too-large");
+        await vi.advanceTimersByTimeAsync(1_100);
+        await rejection;
+
+        expect(setReject).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        const events = logs.mock.calls
+          .map(([entry]) => JSON.parse(String(entry)) as Record<string, unknown>)
+          .filter((event) => event.event === "inbound-extraction-rejection");
+        expect(events).toEqual([
+          expect.objectContaining({
+            reason: "inbound-non-message-part-too-large",
+            discardSubReason: expectedSubReason,
+          }),
+        ]);
+      } finally {
+        vi.useRealTimers();
+        logs.mockRestore();
+      }
+    },
+  );
 
   it("reports a qualifying copy even when structure capture is inactive", async () => {
     const raw = "From: sender@source.invalid\r\nTo: recipient@tenant.invalid\r\n\r\nSynthetic body";

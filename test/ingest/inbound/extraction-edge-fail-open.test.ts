@@ -1,30 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-const extractionCapture = vi.hoisted(() => ({ original: undefined as unknown }));
-
-vi.mock("../../../src/ingest/inbound/headers", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/ingest/inbound/headers")>();
-  return {
-    ...actual,
-    extractInboundHeaders: vi.fn(
-      async (...args: Parameters<typeof actual.extractInboundHeaders>) => {
-        try {
-          return await actual.extractInboundHeaders(...args);
-        } catch (error) {
-          extractionCapture.original = error;
-          throw error;
-        }
-      },
-    ),
-  };
-});
-
 import { INBOUND_COPY_ADMISSION_DEFAULTS } from "../../../src/ingest/inbound/admission";
 import { handleInboundCopyAtEdge } from "../../../src/ingest/inbound/edge";
 
 const token = "b".repeat(48);
 const receivedAt = "2026-09-08T12:00:00.000Z";
 const reason = "inbound-non-message-part-too-large";
+const expectedRejectReason = `inbound extraction rejected: ${reason}`;
 const bucketStart = "2026-09-08T12:00:00.000Z";
 const admissionConfig = {
   TELEMETRY_SUBJECT_KEY_SECRET: "fictional-inbound-sender-evidence-key",
@@ -38,11 +20,11 @@ const admissionConfig = {
 
 describe("inbound extraction edge fail-open boundary", () => {
   it.each(["reservation", "d1"] as const)(
-    "rethrows the exact extractor error and does not admit or queue when %s recording fails",
+    "rejects permanently via SMTP without admitting, queueing or leaking %s recording failures",
     async (failureMode) => {
-      extractionCapture.original = undefined;
       const send = vi.fn();
       const admissionReserve = vi.fn();
+      const setReject = vi.fn();
       const streamState = rejectingStream();
       const d1 = edgeDatabase(
         failureMode === "d1"
@@ -59,34 +41,30 @@ describe("inbound extraction edge fail-open boundary", () => {
       const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
       try {
-        const outcome = handleInboundCopyAtEdge({
-          message: {
-            to: `inbound-${token}@reports.invalid`,
-            raw: streamState.raw,
-            rawSize: 70_000,
-            setReject: vi.fn(),
-          },
-          env: {
-            DB: d1.database,
-            INGEST_QUEUE: { send },
-            INBOUND_EXTRACTION_COUNTER: {
-              getByName: vi.fn(() => state),
-            } as never,
-            ...admissionConfig,
-            INBOUND_ADMISSION_POLICY: { reserve: admissionReserve },
-            INBOUND_ANALYSIS_ENABLED: "true",
-            REPORTING_DOMAIN: "reports.invalid",
-          },
-          receivedAt,
-        });
+        await expect(
+          handleInboundCopyAtEdge({
+            message: {
+              to: `inbound-${token}@reports.invalid`,
+              raw: streamState.raw,
+              rawSize: 70_000,
+              setReject,
+            },
+            env: {
+              DB: d1.database,
+              INGEST_QUEUE: { send },
+              INBOUND_EXTRACTION_COUNTER: {
+                getByName: vi.fn(() => state),
+              } as never,
+              ...admissionConfig,
+              INBOUND_ADMISSION_POLICY: { reserve: admissionReserve },
+              INBOUND_ANALYSIS_ENABLED: "true",
+              REPORTING_DOMAIN: "reports.invalid",
+            },
+            receivedAt,
+          }),
+        ).resolves.toBe(true);
 
-        const thrown = await outcome.then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-        expect(thrown).toBe(extractionCapture.original);
-        expect(extractionCapture.original).toBeInstanceOf(Error);
-        expect((extractionCapture.original as Error).message).toBe(reason);
+        expect(setReject).toHaveBeenCalledWith(expectedRejectReason);
         // EOF completes the native stream before the missing-boundary rejection.
         expect(streamState.cancel).not.toHaveBeenCalled();
         expect(admissionReserve).not.toHaveBeenCalled();
@@ -106,8 +84,8 @@ describe("inbound extraction edge fail-open boundary", () => {
   );
 
   it("records both counters once after a 470ms reservation without false errors", async () => {
-    extractionCapture.original = undefined;
     const d1 = edgeDatabase({});
+    const setReject = vi.fn();
     const reserve = vi.fn(async () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 470));
       return { reserved: true, bucketStart };
@@ -120,6 +98,7 @@ describe("inbound extraction edge fail-open boundary", () => {
             to: `inbound-${token}@reports.invalid`,
             raw: rejectingStream().raw,
             rawSize: 70_000,
+            setReject,
           },
           env: {
             DB: d1.database,
@@ -131,7 +110,8 @@ describe("inbound extraction edge fail-open boundary", () => {
           },
           receivedAt,
         }),
-      ).rejects.toThrow(reason);
+      ).resolves.toBe(true);
+      expect(setReject).toHaveBeenCalledWith(expectedRejectReason);
       expect(reserve).toHaveBeenCalledTimes(2);
       expect(d1.run).toHaveBeenCalledTimes(2);
       expect(consoleError).not.toHaveBeenCalled();
@@ -141,9 +121,9 @@ describe("inbound extraction edge fail-open boundary", () => {
   });
 
   it("returns after the bounded timeout and handles a late reservation rejection", async () => {
-    extractionCapture.original = undefined;
     const send = vi.fn();
     const admissionReserve = vi.fn();
+    const setReject = vi.fn();
     const streamState = rejectingStream();
     let rejectReservation: ((reason?: unknown) => void) | undefined;
     const pendingReservation = new Promise<never>((_resolve, reject) => {
@@ -159,33 +139,31 @@ describe("inbound extraction edge fail-open boundary", () => {
     const startedAt = performance.now();
     const observations: Promise<unknown>[] = [];
     try {
-      const outcome = handleInboundCopyAtEdge({
-        message: {
-          to: `inbound-${token}@reports.invalid`,
-          raw: streamState.raw,
-          rawSize: 70_000,
-          setReject: vi.fn(),
-        },
-        env: {
-          DB: d1.database,
-          INGEST_QUEUE: { send },
-          INBOUND_EXTRACTION_COUNTER: {
-            getByName: vi.fn(() => ({ reserve })),
-          } as never,
-          ...admissionConfig,
-          INBOUND_ADMISSION_POLICY: { reserve: admissionReserve },
-          INBOUND_ANALYSIS_ENABLED: "true",
-          REPORTING_DOMAIN: "reports.invalid",
-        },
-        receivedAt,
-        context: { waitUntil: (promise) => observations.push(promise) },
-      });
+      await expect(
+        handleInboundCopyAtEdge({
+          message: {
+            to: `inbound-${token}@reports.invalid`,
+            raw: streamState.raw,
+            rawSize: 70_000,
+            setReject,
+          },
+          env: {
+            DB: d1.database,
+            INGEST_QUEUE: { send },
+            INBOUND_EXTRACTION_COUNTER: {
+              getByName: vi.fn(() => ({ reserve })),
+            } as never,
+            ...admissionConfig,
+            INBOUND_ADMISSION_POLICY: { reserve: admissionReserve },
+            INBOUND_ANALYSIS_ENABLED: "true",
+            REPORTING_DOMAIN: "reports.invalid",
+          },
+          receivedAt,
+          context: { waitUntil: (promise) => observations.push(promise) },
+        }),
+      ).resolves.toBe(true);
 
-      const thrown = await outcome.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-      expect(thrown).toBe(extractionCapture.original);
+      expect(setReject).toHaveBeenCalledWith(expectedRejectReason);
       const elapsedMs = performance.now() - startedAt;
       expect(elapsedMs).toBeLessThan(500);
       expect(admissionReserve).not.toHaveBeenCalled();

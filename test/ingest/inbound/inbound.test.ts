@@ -481,7 +481,41 @@ describe("header-only extraction", () => {
     ]);
   });
 
-  it("fails closed when a folded value exceeds its byte ceiling", async () => {
+  it("extracts bounded recipient domains from large folded To and Cc headers without buffering raw values", async () => {
+    const foldedRecipients = Array.from(
+      { length: 120 },
+      (_, index) => `\t"Recipient ${String(index)}" <recipient-${String(index)}@tenant.invalid>,`,
+    ).join("\r\n");
+    const foldedCc = Array.from(
+      { length: 120 },
+      (_, index) =>
+        `\t"Copied ${String(index)}" <copied-${String(index)}@other-${String(index)}.invalid>,`,
+    ).join("\r\n");
+    expect(new TextEncoder().encode(foldedRecipients).byteLength).toBeGreaterThan(
+      MAX_HEADER_VALUE_BYTES,
+    );
+
+    const result = await extractInboundHeaders(
+      chunkedStream([
+        `From: sender@source.invalid\r\n`,
+        `To: primary@tenant.invalid,\r\n${foldedRecipients}\r\n`,
+        `Cc: copy@cc-first.invalid,\r\n${foldedCc}\r\n\r\n`,
+      ]).stream,
+    );
+
+    expect(result.outer.senderDomain).toBe("source.invalid");
+    expect(result.outer.recipientDomains).toHaveLength(16);
+    expect(result.outer.recipientDomains[0]).toBe("tenant.invalid");
+    expect(result.outer.recipientDomains[1]).toBe("cc-first.invalid");
+  });
+
+  it("accepts verbose authentication headers up to the 4 KiB ceiling and still rejects larger values", async () => {
+    const verboseAuthValue = `receiver.invalid; spf=pass; dkim=pass header.b=${"a".repeat(3 * 1024)}`;
+    const accepted = await extractInboundHeaders(
+      chunkedStream([`Authentication-Results: ${verboseAuthValue}\r\n\r\n`]).stream,
+    );
+    expect(accepted.outer.authenticationResults).toEqual([verboseAuthValue]);
+
     await expect(
       extractInboundHeaders(
         chunkedStream([

@@ -132,17 +132,18 @@ it("keeps a forwarding hop not assessable even when it carries a DMARC failure",
   });
 });
 
-it("rejects an oversized authentication header before queuing any metadata", async () => {
+it("rejects an oversized authentication header via SMTP before queuing any metadata", async () => {
   const send = vi.fn();
-  await expect(
-    ingest(
-      "oversized-authentication",
-      [
-        `Authentication-Results: ${mailboxMx}; dmarc=fail header.from=${domain} (${"x".repeat(8_192)})`,
-      ],
-      send,
-    ),
-  ).rejects.toThrow("inbound-header-value-too-large");
+  const rejected: string[] = [];
+  await ingest(
+    "oversized-authentication",
+    [
+      `Authentication-Results: ${mailboxMx}; dmarc=fail header.from=${domain} (${"x".repeat(8_192)})`,
+    ],
+    send,
+    (reason) => rejected.push(reason),
+  );
+  expect(rejected).toEqual(["inbound extraction rejected: inbound-header-value-too-large"]);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -213,6 +214,9 @@ async function ingest(
   receiptId: string,
   headers: readonly string[],
   send: (body: InboundQueueMessage) => Promise<void>,
+  setReject: (reason: string) => void = (reason) => {
+    throw new Error(`synthetic copy rejected: ${reason}`);
+  },
 ) {
   const raw = new TextEncoder().encode(
     [
@@ -229,9 +233,7 @@ async function ingest(
       to: `inbound-${token}@${reportingDomain}`,
       raw: new Blob([raw]).stream(),
       rawSize: raw.byteLength,
-      setReject: (reason) => {
-        throw new Error(`synthetic copy rejected: ${reason}`);
-      },
+      setReject,
     },
     env: {
       DB: database(),

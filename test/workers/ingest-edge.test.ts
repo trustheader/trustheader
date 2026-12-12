@@ -64,18 +64,20 @@ describe("ingest email edge", () => {
           "",
         ].join("\r\n"),
       );
-      await expect(
-        handlerFor("unused").email(
-          email(raw, `inbound-${"b".repeat(48)}@reports.example.invalid`),
-          {
-            ...environment(archive.bucket, send),
-            DB: database,
-            INBOUND_ANALYSIS_ENABLED: "true",
-            INBOUND_EXTRACTION_COUNTER: { getByName: () => ({ reserve }) } as never,
-          },
-          context,
+      const rejected: string[] = [];
+      await handlerFor("unused").email(
+        email(raw, `inbound-${"b".repeat(48)}@reports.example.invalid`, (reason) =>
+          rejected.push(reason),
         ),
-      ).rejects.toThrow("inbound-non-message-part-too-large");
+        {
+          ...environment(archive.bucket, send),
+          DB: database,
+          INBOUND_ANALYSIS_ENABLED: "true",
+          INBOUND_EXTRACTION_COUNTER: { getByName: () => ({ reserve }) } as never,
+        },
+        context,
+      );
+      expect(rejected).toEqual(["inbound extraction rejected: inbound-non-message-part-too-large"]);
       expect(context.observations).toHaveLength(1);
       expect(writes).toEqual([]);
       expect(send).not.toHaveBeenCalled();

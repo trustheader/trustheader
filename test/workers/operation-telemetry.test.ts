@@ -13,7 +13,7 @@ const exportEnvironment = {
 describe("production Worker operation telemetry", () => {
   it("exports a counter for a real ingest email invocation under its deployed name", async () => {
     const setReject = vi.fn();
-    await expectOperationMetric("prd-trustheader-ingest", "email", async (context) => {
+    await expectOperationMetric("prd-trustheader-ingest", "email", "success", async (context) => {
       await ingest.email(
         { to: "recipient@other.invalid", setReject } as never,
         {
@@ -28,25 +28,127 @@ describe("production Worker operation telemetry", () => {
     });
   });
 
-  it("exports a counter for a real processor queue invocation under its deployed name", async () => {
-    const retry = vi.fn();
-    await expectOperationMetric("prd-trustheader-processor", "queue", async (context) => {
-      await processor.queue(
-        {
-          queue: "fixture-dlq",
-          messages: [{ body: null, attempts: 1, retry }],
-        } as never,
-        { ...exportEnvironment, TELEMETRY_SERVICE_NAME: "prd-trustheader-processor" } as never,
-        context as never,
-      );
-      expect(retry).toHaveBeenCalledOnce();
+  it("records success and rejects via SMTP on deterministic inbound extraction rejection", async () => {
+    const setReject = vi.fn();
+    const raw = new TextEncoder().encode(
+      `From: sender@source.invalid\r\nAuthentication-Results: receiver.invalid; spf=pass (${"x".repeat(5 * 1024)})\r\n\r\n`,
+    );
+    const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await expectOperationMetric("prd-trustheader-ingest", "email", "success", async (context) => {
+        await ingest.email(
+          {
+            from: "sender@source.invalid",
+            to: `inbound-${"a".repeat(48)}@reports.example.invalid`,
+            headers: new Headers(),
+            raw: new Blob([raw]).stream(),
+            rawSize: raw.byteLength,
+            setReject,
+          } as never,
+          {
+            ...exportEnvironment,
+            TELEMETRY_SERVICE_NAME: "prd-trustheader-ingest",
+            REPORTING_DOMAIN: "reports.example.invalid",
+            INBOUND_ANALYSIS_ENABLED: "true",
+            DB: inboundChannelDatabase(),
+            INGEST_QUEUE: { send: vi.fn() },
+          } as never,
+          context as never,
+        );
+        expect(setReject).toHaveBeenCalledWith(
+          "inbound extraction rejected: inbound-header-value-too-large",
+        );
+      });
+    } finally {
+      consoleLog.mockRestore();
+    }
+  });
+
+  it("still throws and records error when inbound storage fails during extraction", async () => {
+    const setReject = vi.fn();
+    const raw = new TextEncoder().encode("From: sender@source.invalid\r\n\r\n");
+    await expectOperationMetric("prd-trustheader-ingest", "email", "error", async (context) => {
+      await expect(
+        ingest.email(
+          {
+            from: "sender@source.invalid",
+            to: `inbound-${"a".repeat(48)}@reports.example.invalid`,
+            headers: new Headers(),
+            raw: new Blob([raw]).stream(),
+            rawSize: raw.byteLength,
+            setReject,
+          } as never,
+          {
+            ...exportEnvironment,
+            TELEMETRY_SERVICE_NAME: "prd-trustheader-ingest",
+            REPORTING_DOMAIN: "reports.example.invalid",
+            INBOUND_ANALYSIS_ENABLED: "true",
+            DB: inboundChannelDatabase({ failDomains: true }),
+            INGEST_QUEUE: { send: vi.fn() },
+          } as never,
+          context as never,
+        ),
+      ).rejects.toThrow("database unavailable");
+      expect(setReject).not.toHaveBeenCalled();
     });
   });
+
+  it("exports a counter for a real processor queue invocation under its deployed name", async () => {
+    const retry = vi.fn();
+    await expectOperationMetric(
+      "prd-trustheader-processor",
+      "queue",
+      "success",
+      async (context) => {
+        await processor.queue(
+          {
+            queue: "fixture-dlq",
+            messages: [{ body: null, attempts: 1, retry }],
+          } as never,
+          { ...exportEnvironment, TELEMETRY_SERVICE_NAME: "prd-trustheader-processor" } as never,
+          context as never,
+        );
+        expect(retry).toHaveBeenCalledOnce();
+      },
+    );
+  });
 });
+
+function inboundChannelDatabase(options: { readonly failDomains?: boolean } = {}): D1Database {
+  return {
+    prepare(sql: string) {
+      return {
+        bind() {
+          return {
+            all: async () => {
+              if (sql.includes("FROM inbound_channel")) {
+                return {
+                  results: [
+                    {
+                      tenant_id: "tenant-shape",
+                      channel_id: "c".repeat(32),
+                      opt_in_state: "enabled",
+                      provider_path: "google-workspace",
+                    },
+                  ],
+                };
+              }
+              if (options.failDomains) throw new Error("database unavailable");
+              return { results: [{ domain: "tenant.invalid" }] };
+            },
+            first: async () => null,
+            run: async () => undefined,
+          };
+        },
+      };
+    },
+  } as unknown as D1Database;
+}
 
 async function expectOperationMetric(
   service: string,
   operation: string,
+  outcome: "success" | "error",
   invoke: (context: Pick<ExecutionContext, "waitUntil">) => Promise<void>,
 ): Promise<void> {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null));
@@ -75,7 +177,7 @@ async function expectOperationMetric(
       {
         attributes: expect.arrayContaining([
           { key: "dmarc.operation", value: { stringValue: operation } },
-          { key: "dmarc.outcome", value: { stringValue: "success" } },
+          { key: "dmarc.outcome", value: { stringValue: outcome } },
         ]),
         startTimeUnixNano: expect.any(String),
         timeUnixNano: expect.any(String),

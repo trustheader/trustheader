@@ -30,7 +30,7 @@ export const MAX_DISCARD_READS = 131_072;
 export const MAX_DISCARD_NESTING_DEPTH = 1;
 const MAX_VALUES_PER_HEADER = 16;
 export const MAX_CAPTURE_HEADER_NAMES = 96;
-export const MAX_HEADER_VALUE_BYTES = 2 * 1024;
+export const MAX_HEADER_VALUE_BYTES = 4 * 1024;
 const utf8Encoder = new TextEncoder();
 const captureHeaderNames = new Set([
   "authentication-results",
@@ -100,8 +100,6 @@ export function takeInboundCaptureStructureOutcome(
 
 const retainedNames = new Set([
   "from",
-  "to",
-  "cc",
   "authentication-results",
   "received-spf",
   "arc-authentication-results",
@@ -111,8 +109,10 @@ const retainedNames = new Set([
 
 interface MutableHeaders {
   from: string[];
-  to: string[];
-  cc: string[];
+  toDomains: Set<string>;
+  ccDomains: Set<string>;
+  toCount: number;
+  ccCount: number;
   authenticationResults: string[];
   receivedSpf: string[];
   arcAuthenticationResults: string[];
@@ -125,8 +125,10 @@ interface MutableHeaders {
 function emptyHeaders(): MutableHeaders {
   return {
     from: [],
-    to: [],
-    cc: [],
+    toDomains: new Set(),
+    ccDomains: new Set(),
+    toCount: 0,
+    ccCount: 0,
     authenticationResults: [],
     receivedSpf: [],
     arcAuthenticationResults: [],
@@ -136,15 +138,15 @@ function emptyHeaders(): MutableHeaders {
   };
 }
 
-function domains(values: readonly string[]): string[] {
-  const result = new Set<string>();
-  for (const value of values) {
-    for (const match of value.matchAll(/@([a-z0-9](?:[a-z0-9.-]*[a-z0-9]))/gi)) {
-      const domain = match[1]?.toLowerCase();
-      if (domain !== undefined) result.add(domain);
+function collectDomains(value: string, result: Set<string>): void {
+  if (result.size >= MAX_VALUES_PER_HEADER) return;
+  for (const match of value.matchAll(/@([a-z0-9](?:[a-z0-9.-]*[a-z0-9]))/gi)) {
+    const domain = match[1]?.toLowerCase();
+    if (domain !== undefined) {
+      result.add(domain);
+      if (result.size >= MAX_VALUES_PER_HEADER) return;
     }
   }
-  return [...result].slice(0, MAX_VALUES_PER_HEADER);
 }
 
 function freezeHeaders(headers: MutableHeaders): {
@@ -153,10 +155,15 @@ function freezeHeaders(headers: MutableHeaders): {
   readonly messageId: string | null;
 } {
   const sender = headers.from.length === 1 ? parseHeaderFromIdentity(headers.from[0]) : null;
+  const recipientDomains = new Set<string>(headers.toDomains);
+  for (const domain of headers.ccDomains) {
+    if (recipientDomains.size >= MAX_VALUES_PER_HEADER) break;
+    recipientDomains.add(domain);
+  }
   return {
     bounded: {
       senderDomain: sender?.address.slice(sender.address.lastIndexOf("@") + 1) ?? null,
-      recipientDomains: domains([...headers.to, ...headers.cc]),
+      recipientDomains: [...recipientDomains],
       authenticationResults: headers.authenticationResults,
       receivedSpf: headers.receivedSpf,
       arcAuthenticationResults: headers.arcAuthenticationResults,
@@ -197,11 +204,7 @@ function headerValues(headers: MutableHeaders, name: string): string[] | null {
           ? headers.arcSeals
           : name === "list-id"
             ? headers.listIds
-            : name === "from"
-              ? headers.from
-              : name === "to"
-                ? headers.to
-                : headers.cc;
+            : headers.from;
 }
 
 function append(headers: MutableHeaders, name: string, value: string, continuation = false): void {
@@ -218,6 +221,23 @@ function append(headers: MutableHeaders, name: string, value: string, continuati
       // characters or remove whitespace inside the identifier to make it eligible.
       headers.messageId = continuation ? `${previous ?? ""}${value}` : value;
     }
+    return;
+  }
+  if (name === "to" || name === "cc") {
+    if (!continuation) {
+      if (name === "to") {
+        if (headers.toCount >= MAX_VALUES_PER_HEADER) {
+          throw new Error("inbound-header-cardinality-exceeded");
+        }
+        headers.toCount += 1;
+      } else {
+        if (headers.ccCount >= MAX_VALUES_PER_HEADER) {
+          throw new Error("inbound-header-cardinality-exceeded");
+        }
+        headers.ccCount += 1;
+      }
+    }
+    collectDomains(value, name === "to" ? headers.toDomains : headers.ccDomains);
     return;
   }
   const target = headerValues(headers, name);
