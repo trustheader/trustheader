@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.40.2](https://github.com/m7kni/dmarc-reporties/compare/v0.40.1...v0.40.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **incidents:** ensure parent source row before clustering spoof incidents ([#849](https://github.com/m7kni/dmarc-reporties/issues/849)) ([cbbc24d](https://github.com/m7kni/dmarc-reporties/commit/cbbc24db848f58afda0a88956857c0208392edee))
+* **ingest:** reject extraction failures via SMTP and guard alert rate ([#844](https://github.com/m7kni/dmarc-reporties/issues/844)) ([7d4970c](https://github.com/m7kni/dmarc-reporties/commit/7d4970c2bdb0da65a62b2414e20b2db06f39ecc7))
+* **processor:** bound daily lookalike budget, handle RDAP 429s, and tolerate queue skew ([#850](https://github.com/m7kni/dmarc-reporties/issues/850)) ([4017698](https://github.com/m7kni/dmarc-reporties/commit/4017698439fdac57ce8ef606160b730d8eff1107))
+* **testing:** raise Miniflare timeout in retention-throughput and exclude codex/ from test:unit ([#851](https://github.com/m7kni/dmarc-reporties/issues/851)) ([e430543](https://github.com/m7kni/dmarc-reporties/commit/e430543d73cb0b1997da8bb0eb8695259ec1ef2d))
+
+
+### Miscellaneous
+
+* **deps:** update dependency rknightion/.github to v1.49.0 ([#842](https://github.com/m7kni/dmarc-reporties/issues/842)) ([32dd4c3](https://github.com/m7kni/dmarc-reporties/commit/32dd4c3221e13184e5a179cd82a441f69666d5f8))
+* **deps:** update non-major dependency updates ([#839](https://github.com/m7kni/dmarc-reporties/issues/839)) ([1d09772](https://github.com/m7kni/dmarc-reporties/commit/1d0977248adc7ac92879c6dba93a65948f26ef24))
+* **vended:** sync from rknightion/.github main ([#841](https://github.com/m7kni/dmarc-reporties/issues/841)) ([9ef5d69](https://github.com/m7kni/dmarc-reporties/commit/9ef5d695352d3a4efe0be2cf598e8b99193abb28))
+
 ## [0.40.1](https://github.com/m7kni/dmarc-reporties/compare/v0.40.0...v0.40.1) (2026-12-10)
 
 
