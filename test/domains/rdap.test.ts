@@ -62,7 +62,7 @@ describe("RDAP client", () => {
               : "permanent",
         status,
       });
-      expect(fetcher).toHaveBeenCalledTimes(status === 429 || status >= 500 ? 3 : 2);
+      expect(fetcher).toHaveBeenCalledTimes(status === 429 || status >= 500 ? 4 : 2);
     },
   );
   it("emits only bounded response metadata, never domain, URL, body or exception text", async () => {
@@ -289,6 +289,51 @@ describe("RDAP client", () => {
       createRdapClient({ fetch: fetcher, sleep }).lookup("example.invalid"),
     ).resolves.toMatchObject({ lockCodes: [] });
     expect(sleep).toHaveBeenCalledWith(1_000);
+  });
+
+  it("carries per-host Retry-After cooldown across consecutive lookups on the same client", async () => {
+    const bootstrap = json({
+      services: [
+        [["io"], ["https://rdap.rate-limited.invalid/"]],
+        [["net"], ["https://rdap.healthy.invalid/"]],
+      ],
+    });
+    const entries = new Map<string, Response>();
+    const cache = {
+      match: async (request: RequestInfo | URL) => entries.get(cacheKey(request))?.clone(),
+      put: async (request: RequestInfo | URL, response: Response) => {
+        entries.set(cacheKey(request), response.clone());
+      },
+    };
+    const rateLimited = () =>
+      new Response("slow", {
+        status: 429,
+        headers: { "retry-after": "3" },
+      });
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(bootstrap)
+      // First .io domain exhausts all 3 attempts with 429 Retry-After: 3.
+      .mockResolvedValueOnce(rateLimited())
+      .mockResolvedValueOnce(rateLimited())
+      .mockResolvedValueOnce(rateLimited())
+      // Healthy .net host does not inherit .io's cooldown.
+      .mockResolvedValueOnce(json({ objectClassName: "domain" }))
+      // Second .io domain waits for the recorded 3s host cooldown, then succeeds.
+      .mockResolvedValueOnce(json({ objectClassName: "domain" }));
+    const sleep = vi.fn(async () => undefined);
+    const fixedNow = new Date("2026-12-12T12:00:00.000Z");
+    const client = createRdapClient({ cache, fetch: fetcher, sleep, now: () => fixedNow });
+
+    await expect(client.lookup("first.io")).rejects.toMatchObject({ status: 429 });
+    expect(sleep).toHaveBeenCalledTimes(2);
+
+    await expect(client.lookup("healthy.net")).resolves.toMatchObject({ lockCodes: [] });
+    expect(sleep).toHaveBeenCalledTimes(2);
+
+    await expect(client.lookup("second.io")).resolves.toMatchObject({ lockCodes: [] });
+    expect(sleep).toHaveBeenCalledTimes(3);
+    expect(sleep).toHaveBeenLastCalledWith(3_000);
   });
 
   it("rejects a response above the hard byte ceiling", async () => {

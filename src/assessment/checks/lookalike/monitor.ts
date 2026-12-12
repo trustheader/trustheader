@@ -48,6 +48,7 @@ export interface LookalikeCronOptions {
     readonly cache: CommunitySupplementCache;
     readonly fetcher?: typeof fetch;
     readonly maxAgeMs?: number;
+    readonly timeoutMs?: number;
   };
   readonly now?: () => number;
 }
@@ -55,6 +56,7 @@ export interface LookalikeCronOptions {
 export interface LookalikeCronResult {
   readonly candidates: readonly LookalikePermutation[];
   readonly findings: readonly LookalikeFinding[];
+  readonly queriedCount: number;
   readonly nextStartAt: number;
   readonly exhausted: boolean;
   readonly community: CommunitySupplementResult | null;
@@ -128,7 +130,28 @@ export async function runLookalikeCron(
     ...(options.maxQueries === undefined ? {} : { maxQueries: options.maxQueries }),
     ...(options.startAt === undefined ? {} : { startAt: options.startAt }),
   };
-  const queried = await queryCtCandidates(options.primary, candidates, queryOptions);
+  const [queried, community] = await Promise.all([
+    queryCtCandidates(options.primary, candidates, queryOptions),
+    options.community === undefined
+      ? Promise.resolve(null)
+      : refreshCommunitySupplement({
+          trigger: "cron",
+          search: options.domain,
+          ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }),
+          endpoint: options.community.endpoint,
+          cache: options.community.cache,
+          ...(options.community.fetcher === undefined
+            ? {}
+            : { fetcher: options.community.fetcher }),
+          ...(options.now === undefined ? {} : { now: options.now }),
+          ...(options.community.maxAgeMs === undefined
+            ? {}
+            : { maxAgeMs: options.community.maxAgeMs }),
+          ...(options.community.timeoutMs === undefined
+            ? {}
+            : { timeoutMs: options.community.timeoutMs }),
+        }),
+  ]);
   const inputs: LookalikeFindingInput[] = [];
   let unavailableQueries = 0;
   for (const result of queried.results) {
@@ -148,18 +171,7 @@ export async function runLookalikeCron(
     }
   }
 
-  let community: CommunitySupplementResult | null = null;
-  if (options.community !== undefined) {
-    community = await refreshCommunitySupplement({
-      trigger: "cron",
-      search: options.domain,
-      ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }),
-      endpoint: options.community.endpoint,
-      cache: options.community.cache,
-      ...(options.community.fetcher === undefined ? {} : { fetcher: options.community.fetcher }),
-      ...(options.now === undefined ? {} : { now: options.now }),
-      ...(options.community.maxAgeMs === undefined ? {} : { maxAgeMs: options.community.maxAgeMs }),
-    });
+  if (community !== null) {
     const candidateSet = new Set(candidates.map(({ candidate }) => candidate));
     for (const issuance of community.issuances) {
       for (const name of issuance.dnsNames) {
@@ -182,6 +194,7 @@ export async function runLookalikeCron(
   return {
     candidates: Object.freeze(candidates),
     findings: filtered,
+    queriedCount: queried.results.length,
     nextStartAt: queried.nextStartAt,
     exhausted: queried.exhausted,
     community,

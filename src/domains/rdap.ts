@@ -6,7 +6,7 @@ export const IANA_DNS_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json";
 export const RDAP_BOOTSTRAP_TTL_SECONDS = 86_400;
 export const RDAP_LOOKUP_TTL_SECONDS = 3_600;
 export const RDAP_MAX_RESPONSE_BYTES = 524_288;
-export const RDAP_MAX_ATTEMPTS = 2;
+export const RDAP_MAX_ATTEMPTS = 3;
 
 export interface RdapTldOverride {
   readonly baseUrl: string;
@@ -104,6 +104,7 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
   const sleep =
     options.sleep ??
     ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
+  const hostCooldowns = new Map<string, number>();
   return {
     async lookup(domain) {
       const monitored = normalizedDomain(domain);
@@ -133,7 +134,7 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
           targetType = apex === monitored ? "registrable-apex" : "parent-registration";
         }
         lookupKind = "bootstrap";
-        const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep);
+        const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep, hostCooldowns);
         const baseUrl =
           authoritativeBaseUrl(bootstrap, normalized) ?? authoritativeOverrideBaseUrl(normalized);
         if (baseUrl === null) {
@@ -150,7 +151,7 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
           return cached;
         }
         lookupKind = "registration";
-        const response = await fetchRdap(fetcher, endpoint, sleep, now);
+        const response = await fetchRdap(fetcher, endpoint, sleep, now, hostCooldowns);
         httpStatus = response.status;
         const state = parseRegistrationState(await boundedJson(response), endpoint);
         await cacheState(options.cache, cacheKey, state);
@@ -186,6 +187,7 @@ async function loadBootstrap(
   cache: RdapCache | undefined,
   now: () => Date,
   sleep: (milliseconds: number) => Promise<void>,
+  hostCooldowns: Map<string, number>,
 ): Promise<Bootstrap> {
   const key = new Request(IANA_DNS_BOOTSTRAP_URL, { method: "GET" });
   const cached = await cacheMatch(cache, key);
@@ -196,7 +198,7 @@ async function loadBootstrap(
       // A corrupt or stale cache entry must not make authoritative discovery unavailable.
     }
   }
-  const response = await fetchRdap(fetcher, IANA_DNS_BOOTSTRAP_URL, sleep, now);
+  const response = await fetchRdap(fetcher, IANA_DNS_BOOTSTRAP_URL, sleep, now, hostCooldowns);
   const bootstrap = parseBootstrap(await boundedJson(response));
   await cachePut(
     cache,
@@ -216,9 +218,17 @@ async function fetchRdap(
   url: string,
   sleep: (milliseconds: number) => Promise<void>,
   now: () => Date,
+  hostCooldowns: Map<string, number>,
 ): Promise<Response> {
+  const host = new URL(url).host.toLowerCase();
   let failure: Error | null = null;
   for (let attempt = 0; attempt < RDAP_MAX_ATTEMPTS; attempt += 1) {
+    const cooldownUntil = hostCooldowns.get(host) ?? 0;
+    const pendingCooldownMs = cooldownUntil - now().getTime();
+    if (pendingCooldownMs > 0) {
+      hostCooldowns.delete(host);
+      await sleep(pendingCooldownMs);
+    }
     let response: Response;
     try {
       response = await fetcher(url, {
@@ -228,7 +238,7 @@ async function fetchRdap(
     } catch {
       failure = new Error("RDAP network request failed");
       if (attempt + 1 < RDAP_MAX_ATTEMPTS) {
-        await sleep(500);
+        await sleep(attempt === 0 ? 500 : 1_000);
       }
       continue;
     }
@@ -239,8 +249,16 @@ async function fetchRdap(
     }
     failure = new RdapHttpError(response.status);
     const retryAfter = retryAfterMilliseconds(response.headers.get("retry-after"), now());
+    const waitMs = retryAfter ?? (attempt === 0 ? 500 : 1_000);
+    // Record cooldown even on the final attempt so a back-to-back lookup to
+    // the same rate-limited RDAP host pauses before sending another request.
+    hostCooldowns.set(host, now().getTime() + waitMs);
     if (attempt + 1 < RDAP_MAX_ATTEMPTS) {
-      await sleep(retryAfter ?? 500);
+      await sleep(waitMs);
+      // Clear cooldown already waited out for this attempt to avoid double-sleeping.
+      if ((hostCooldowns.get(host) ?? 0) <= now().getTime() + waitMs) {
+        hostCooldowns.delete(host);
+      }
     }
   }
   throw failure ?? new Error("RDAP request failed");

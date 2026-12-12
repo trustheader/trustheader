@@ -24,6 +24,7 @@ export interface CommunitySupplementOptions {
   readonly fetcher?: typeof fetch;
   readonly now?: () => number;
   readonly maxAgeMs?: number;
+  readonly timeoutMs?: number;
 }
 
 export interface CommunitySupplementResult {
@@ -34,6 +35,7 @@ export interface CommunitySupplementResult {
 }
 
 const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 1_048_576;
 const MAX_RESPONSE_ROWS = 1_000;
 
@@ -52,6 +54,10 @@ export async function refreshCommunitySupplement(
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_MAX_AGE_MS;
   if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1) {
     throw new Error("Community Certificate Transparency freshness window is invalid.");
+  }
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+    throw new Error("Community Certificate Transparency timeout is invalid.");
   }
   const key = supplementCacheKey(options.search, options.tenantId);
   const cached = await options.cache.get(key);
@@ -72,7 +78,7 @@ export async function refreshCommunitySupplement(
     const response = await fetcher(endpoint, {
       method: "GET",
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) throw new Error("Community CT search failed.");
     const body = await readBoundedResponseText(

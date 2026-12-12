@@ -599,6 +599,8 @@ function logScheduledOutcome(
   else console.log(line);
 }
 
+const MAX_FUTURE_QUEUE_CLOCK_SKEW_MS = 60_000;
+
 async function observeIngestQueueBacklog(
   env: Cloudflare.ProcessorEnv,
   cron: string,
@@ -623,10 +625,14 @@ async function observeIngestQueueBacklog(
       const timestamp = backlogCount === 0 ? undefined : metrics.oldestMessageTimestamp;
       const oldest =
         backlogCount === 0 ? now : timestamp instanceof Date ? timestamp.getTime() : NaN;
-      if (Number.isSafeInteger(oldest) && oldest >= 0 && oldest <= now) {
+      if (
+        Number.isSafeInteger(oldest) &&
+        oldest >= 0 &&
+        oldest <= now + MAX_FUTURE_QUEUE_CLOCK_SKEW_MS
+      ) {
         logScheduledOutcome("ingest-queue-backlog-observed", cron, {
           backlogCount,
-          oldestAgeSeconds: Math.floor((now - oldest) / 1_000),
+          oldestAgeSeconds: Math.max(0, Math.floor((now - oldest) / 1_000)),
         });
         return;
       }
@@ -750,7 +756,10 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       let firstFailure: unknown;
       let startedAt = Date.now();
       const failures: { job: string; reason: DailyFailureReason }[] = [];
-      const degradedJobs: { job: string; reason: "supplement-unavailable" }[] = [];
+      const degradedJobs: {
+        job: string;
+        reason: "supplement-unavailable" | "registration-unavailable";
+      }[] = [];
       const noteFailure = (job: string, reason: DailyFailureReason) =>
         failures.push({ job, reason });
       function failJob(job: string, error: unknown): void {
@@ -822,8 +831,25 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             ...result,
           }),
         );
-        if (result.registrationUnavailable > 0 || result.dependencyUnavailable > 0) {
+        const allRegistrationsUnavailable =
+          result.domains > 0 && result.registrationUnavailable >= result.domains;
+        if (
+          result.dependencyUnavailable > 0 ||
+          result.truncatedTenants > 0 ||
+          allRegistrationsUnavailable
+        ) {
           noteFailure("portfolio-monitoring", "unavailable");
+        } else if (result.registrationUnavailable > 0) {
+          const degraded = {
+            job: "portfolio-monitoring",
+            reason: "registration-unavailable",
+          } as const;
+          degradedJobs.push(degraded);
+          logScheduledOutcome("portfolio-monitoring-degraded", cron, {
+            reason: degraded.reason,
+            domains: result.domains,
+            registrationUnavailable: result.registrationUnavailable,
+          });
         }
       } catch (error: unknown) {
         failJob("portfolio-monitoring", error);

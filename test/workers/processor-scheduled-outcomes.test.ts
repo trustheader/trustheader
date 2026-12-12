@@ -40,6 +40,7 @@ function fixture(
     readonly failAlertSchedule?: boolean;
     readonly failLookalikeCursor?: boolean;
     readonly communityEndpoint?: string;
+    readonly portfolioDomains?: readonly string[];
     readonly capturePurgeDeferred?: boolean;
     readonly captureExpiryUnavailable?: boolean;
   } = {},
@@ -55,6 +56,15 @@ function fixture(
         }
         if (sql === "SELECT tenant_id FROM tenant ORDER BY tenant_id") {
           return { results: [{ tenant_id: "tenant-synthetic" }] };
+        }
+        if (overrides.portfolioDomains !== undefined && sql.includes("FROM monitored_domain")) {
+          return {
+            results: overrides.portfolioDomains.map((domain) => ({
+              tenant_id: "tenant-synthetic",
+              domain,
+              is_active: 1,
+            })),
+          };
         }
         if (lookalikeEnabled && sql.includes("ORDER BY domain LIMIT")) {
           return { results: [{ domain: "synthetic.example.invalid" }] };
@@ -81,7 +91,12 @@ function fixture(
       throw new Error(`D1_ERROR: DB is overloaded\n${FIXTURE_DETAIL}`);
   });
   const env = {
-    DB: { prepare },
+    DB: {
+      prepare,
+      batch: vi.fn(async (statements: readonly { run(): Promise<unknown> }[]) =>
+        Promise.all(statements.map((statement) => statement.run())),
+      ),
+    },
     ARCHIVE: {
       async list() {
         if (overrides.sweepUnavailable) throw new Error(FIXTURE_DETAIL);
@@ -101,7 +116,12 @@ function fixture(
     INGEST_QUEUE: { metrics },
     REFERENCE_DATA: {},
     DEFAULT_TENANT_ID: "tenant-synthetic",
-    TENANT_COORDINATOR: { getByName: () => ({ scheduleNextRun }) },
+    TENANT_COORDINATOR: {
+      getByName: () => ({
+        enqueueSubject: vi.fn(async () => undefined),
+        scheduleNextRun,
+      }),
+    },
     DNS_RESOLVER_PRIMARY: "https://resolver.example.invalid/primary",
     DNS_RESOLVER_SECONDARY: "https://resolver.example.invalid/secondary",
     REPORTING_DOMAIN: "example.invalid",
@@ -285,6 +305,95 @@ describe("native daily processor outcomes", () => {
     expect(events("processor-daily-completed")).toEqual([]);
   });
 
+  it("completes the daily cycle as degraded when only a subset of portfolio registrations hit RDAP 429", async () => {
+    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0]) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "https://data.iana.org/rdap/dns.json") {
+        return new Response(
+          JSON.stringify({
+            services: [[["invalid"], ["https://rdap.example.invalid/"]]],
+          }),
+          { status: 200, headers: { "content-type": "application/rdap+json" } },
+        );
+      }
+      if (url.endsWith("/domain/limited.invalid")) {
+        return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } });
+      }
+      if (url.endsWith("/domain/healthy.invalid")) {
+        return new Response(JSON.stringify({ objectClassName: "domain" }), {
+          status: 200,
+          headers: { "content-type": "application/rdap+json" },
+        });
+      }
+      if (url.startsWith("https://resolver.example.invalid/")) {
+        return new Response(JSON.stringify({ Status: 0, Answer: [] }), {
+          status: 200,
+          headers: { "content-type": "application/dns-json" },
+        });
+      }
+      throw new Error(`Unexpected fetch in portfolio fixture: ${url}`);
+    });
+    const { run, events } = fixture({
+      portfolioDomains: ["healthy.invalid", "limited.invalid"],
+    });
+    await run(DAILY);
+
+    expect(events("portfolio-monitoring-degraded")).toEqual([
+      expect.objectContaining({
+        reason: "registration-unavailable",
+        domains: 2,
+        registrationUnavailable: 1,
+      }),
+    ]);
+    expect(events("processor-daily-completed")).toEqual([
+      expect.objectContaining({
+        cron: DAILY,
+        scheduledTime: SCHEDULED_AT,
+        degradedJobs: [{ job: "portfolio-monitoring", reason: "registration-unavailable" }],
+      }),
+    ]);
+    expect(events("processor-daily-failed")).toEqual([]);
+  });
+
+  it("still fails the daily cycle when every portfolio registration lookup is unavailable", async () => {
+    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0]) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "https://data.iana.org/rdap/dns.json") {
+        return new Response(
+          JSON.stringify({
+            services: [[["invalid"], ["https://rdap.example.invalid/"]]],
+          }),
+          { status: 200, headers: { "content-type": "application/rdap+json" } },
+        );
+      }
+      if (url.includes("/domain/")) {
+        return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } });
+      }
+      if (url.startsWith("https://resolver.example.invalid/")) {
+        return new Response(JSON.stringify({ Status: 0, Answer: [] }), {
+          status: 200,
+          headers: { "content-type": "application/dns-json" },
+        });
+      }
+      throw new Error(`Unexpected fetch in portfolio fixture: ${url}`);
+    });
+    const { run, events } = fixture({
+      portfolioDomains: ["limited-a.invalid", "limited-b.invalid"],
+    });
+    await run(DAILY);
+
+    expect(events("processor-daily-failed")).toEqual([
+      expect.objectContaining({
+        cron: DAILY,
+        scheduledTime: SCHEDULED_AT,
+        failures: [{ job: "portfolio-monitoring", reason: "unavailable" }],
+      }),
+    ]);
+    expect(events("processor-daily-completed")).toEqual([]);
+  });
+
   it("reports an assessment prerequisite failure, still runs later jobs and rejects safely", async () => {
     const { run, events, lines } = fixture({ failAlertSchedule: true });
     await expect(run(DAILY)).rejects.toThrow(/^Scheduled processor work failed\.$/u);
@@ -319,6 +428,22 @@ describe("native ingest backlog observations", () => {
       },
       301,
     ],
+    [
+      {
+        backlogCount: 1,
+        backlogBytes: 12,
+        oldestMessageTimestamp: new Date(SCHEDULED_AT + 1),
+      },
+      0,
+    ],
+    [
+      {
+        backlogCount: 2,
+        backlogBytes: 24,
+        oldestMessageTimestamp: new Date(SCHEDULED_AT + 60_000),
+      },
+      0,
+    ],
   ] as const)("emits the current queue age for %j", async (sample, age) => {
     vi.useFakeTimers();
     vi.setSystemTime(SCHEDULED_AT);
@@ -351,8 +476,8 @@ describe("native ingest backlog observations", () => {
       "invalid-oldest-timestamp",
     ],
     [
-      "future oldest",
-      { backlogCount: 1, backlogBytes: 0, oldestMessageTimestamp: new Date(SCHEDULED_AT + 1) },
+      "far-future oldest",
+      { backlogCount: 1, backlogBytes: 0, oldestMessageTimestamp: new Date(SCHEDULED_AT + 60_001) },
       "invalid-oldest-timestamp",
     ],
     [

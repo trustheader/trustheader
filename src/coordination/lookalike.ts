@@ -35,12 +35,21 @@ export interface ScheduledLookalikeEnvironment {
 export interface ScheduledLookalikeSummary {
   readonly enabled: boolean;
   readonly domainsExamined: number;
+  readonly queriesExecuted: number;
   readonly findings: number;
   readonly unavailableQueries: number;
   readonly unavailableSupplements: number;
   readonly failedDomains: number;
   readonly stoppedByBudget: boolean;
   readonly nextDomainCursor: string | null;
+}
+
+export interface ScheduledLookalikeOptions {
+  readonly now?: () => number;
+  readonly fetcher?: typeof fetch;
+  readonly minIntervalMs?: number;
+  readonly wallClockBudgetMs?: number;
+  readonly communityTimeoutMs?: number;
 }
 
 interface LookalikeScheduleCursor {
@@ -67,11 +76,13 @@ interface LookalikeCommunityCache extends CommunitySupplementCache {
  */
 export async function runScheduledLookalikeMonitoring(
   env: ScheduledLookalikeEnvironment,
+  options: ScheduledLookalikeOptions = {},
 ): Promise<ScheduledLookalikeSummary> {
   if (!isEnabled(env.LOOKALIKE_ENABLED)) {
     return {
       enabled: false,
       domainsExamined: 0,
+      queriesExecuted: 0,
       findings: 0,
       unavailableQueries: 0,
       unavailableSupplements: 0,
@@ -81,7 +92,9 @@ export async function runScheduledLookalikeMonitoring(
     };
   }
 
-  const startedAt = Date.now();
+  const now = options.now ?? Date.now;
+  const wallClockBudgetMs = options.wallClockBudgetMs ?? MODULE_WALL_CLOCK_BUDGET_MS;
+  const startedAt = now();
   const tenantId = requiredTenantId(env.DEFAULT_TENANT_ID);
   const maxDomains = boundedConfig(
     env.LOOKALIKE_MAX_DOMAINS,
@@ -105,6 +118,7 @@ export async function runScheduledLookalikeMonitoring(
     return {
       enabled: true,
       domainsExamined: 0,
+      queriesExecuted: 0,
       findings: 0,
       unavailableQueries: 0,
       unavailableSupplements: 0,
@@ -114,9 +128,11 @@ export async function runScheduledLookalikeMonitoring(
     };
   }
 
+  const fetcher = options.fetcher ?? defaultFetch;
   const primary = createPrimaryCtClient({
-    fetcher: defaultFetch,
-    minIntervalMs: DEFAULT_MIN_INTERVAL_MS,
+    fetcher,
+    now,
+    minIntervalMs: options.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS,
   });
   const publicSuffixIndex = await loadPublicSuffixIndex({
     bucket: env.REFERENCE_DATA,
@@ -125,6 +141,8 @@ export async function runScheduledLookalikeMonitoring(
   const community = createCommunityCache(env.CACHE);
   const communityEndpoint = env.LOOKALIKE_COMMUNITY_ENDPOINT?.trim() ?? "";
   let findings = 0;
+  let queriesExecuted = 0;
+  let remainingQueries = maxQueries;
   let unavailableQueries = 0;
   let unavailableSupplements = 0;
   let failedDomains = 0;
@@ -132,11 +150,16 @@ export async function runScheduledLookalikeMonitoring(
   let lastDomain: string | null = null;
   let stoppedByBudget = false;
 
-  for (const row of rows) {
-    if (Date.now() - startedAt >= MODULE_WALL_CLOCK_BUDGET_MS) {
+  for (const [index, row] of rows.entries()) {
+    if (remainingQueries <= 0) {
+      break;
+    }
+    if (now() - startedAt >= wallClockBudgetMs) {
       stoppedByBudget = true;
       break;
     }
+    const remainingDomains = rows.length - index;
+    const domainBudget = Math.max(1, Math.ceil(remainingQueries / remainingDomains));
     const domain = row.domain.trim().toLowerCase();
     try {
       const cursorKey = candidateCursorKey(tenantId, domain);
@@ -148,15 +171,20 @@ export async function runScheduledLookalikeMonitoring(
         tenantId,
         publicSuffixIndex,
         dismissalStore,
-        maxQueries,
+        maxQueries: domainBudget,
         startAt: cursor?.nextStartAt ?? 0,
         concurrency: DEFAULT_CONCURRENCY,
+        now,
         ...(communityEndpoint === ""
           ? {}
           : {
               community: {
                 endpoint: communityEndpoint,
                 cache: community,
+                fetcher,
+                ...(options.communityTimeoutMs === undefined
+                  ? {}
+                  : { timeoutMs: options.communityTimeoutMs }),
               },
             }),
       });
@@ -169,6 +197,8 @@ export async function runScheduledLookalikeMonitoring(
       // Observation upserts are idempotent. Advance only after they persist so
       // a transient D1 failure retries this candidate batch on the next run.
       await persistCandidateCursor(env.CACHE, cursorKey, result);
+      queriesExecuted += result.queriedCount;
+      remainingQueries = Math.max(0, remainingQueries - result.queriedCount);
       findings += result.findings.length;
       unavailableQueries += result.unavailableQueries;
       if (result.community !== null && result.community.status !== "fresh") {
@@ -178,13 +208,14 @@ export async function runScheduledLookalikeMonitoring(
       logLookalikeResult(tenantId, domain, result);
     } catch (error: unknown) {
       failedDomains += 1;
+      remainingQueries = Math.max(0, remainingQueries - domainBudget);
       logLookalikeDomainFailure(tenantId, domain, error);
       try {
         await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
       } catch {
         console.error(
           JSON.stringify({
-            timestamp: new Date().toISOString(),
+            timestamp: new Date(now()).toISOString(),
             level: "error",
             event: "lookalike-monitoring-cursor-failed",
             worker: "processor",
@@ -210,6 +241,7 @@ export async function runScheduledLookalikeMonitoring(
   return {
     enabled: true,
     domainsExamined,
+    queriesExecuted,
     findings,
     unavailableQueries,
     unavailableSupplements,
