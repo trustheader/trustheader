@@ -1,5 +1,8 @@
 # Handoff: TrustHeader — DMARC Monitoring App
 
+> **Archived web designs.** The screen layouts and style guidance below belong to the previous console.
+> See the [design references](../README.md) for the current Orbit v3 implementation and the scope of this export.
+
 ## Overview
 TrustHeader is a DMARC/TLS-RPT monitoring tool (repo: `m7kni/dmarc-reporties`). This bundle covers 9 screens plus 6 notification emails, styled against the m7kni design system. Backend: Cloudflare Workers, D1, R2, Analytics Engine, Queues.
 
