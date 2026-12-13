@@ -619,7 +619,7 @@ export default class PostalMime {
             message.html = this.textContent.html;
         }
 
-        if (this.textContent?.plain) {
+        if (typeof this.textContent?.plain === 'string') {
             message.text = this.textContent.plain;
         }
 

@@ -1,5 +1,5 @@
 import type { ReceiptIngestBudget } from "../budget";
-import { type ByteSource, concatBytes, toUint8Array } from "./bytes";
+import { type ByteSource, toUint8Array } from "./bytes";
 import { DecodeError } from "./errors";
 import { decompressGzip } from "./gzip";
 import { assertContainerDepth, assertNoDoctypeOrEntity } from "./hardening";
@@ -54,9 +54,8 @@ export async function unwrapPayload(
     const format = detectFormat(current);
     if (format === "gzip") {
       assertContainerDepth(depth, limits.maxContainerDepth);
-      const expanded = await decompressGzip(current, limits);
+      const expanded = await decompressGzip(current, remainingLimits());
       accountDecompressed(expanded.byteLength);
-      assertNoDoctypeOrEntity(expanded);
       await visit(expanded, depth + 1, [...containerFormats, "gzip"], {
         ...currentDiagnostics,
       });
@@ -64,7 +63,7 @@ export async function unwrapPayload(
     }
     if (format === "zip") {
       assertContainerDepth(depth, limits.maxContainerDepth);
-      const entries = await extractZip(current, limits, options.ingestBudget);
+      const entries = await extractZip(current, remainingLimits(), options.ingestBudget);
       if (entries.length === 0) {
         leaves.push({
           bytes: new Uint8Array(current),
@@ -77,7 +76,6 @@ export async function unwrapPayload(
       }
       for (const entry of entries) {
         accountDecompressed(entry.bytes.byteLength);
-        assertNoDoctypeOrEntity(entry.bytes);
         await visit(entry.bytes, depth + 1, [...containerFormats, "zip"], {
           ...currentDiagnostics,
           filename: entry.name,
@@ -86,17 +84,33 @@ export async function unwrapPayload(
       return;
     }
 
-    assertNoDoctypeOrEntity(current);
+    if (format !== "json") {
+      assertNoDoctypeOrEntity(current);
+    }
     if (containerFormats.length === 0) {
       accountDecompressed(current.byteLength);
     }
     leaves.push({
-      bytes: new Uint8Array(concatBytes([current])),
+      bytes: current,
       format,
       containerDepth: depth,
       containerFormats,
       diagnostics: currentDiagnostics,
     });
+  }
+
+  function remainingLimits(): DecodeLimits {
+    const remaining = Math.max(0, limits.maxDecompressedBytes - budget.decompressedBytes);
+    if (remaining === 0 && budget.decompressedBytes > limits.maxDecompressedBytes) {
+      throw new DecodeError(
+        `decompressed output exceeds ${String(limits.maxDecompressedBytes)} bytes`,
+        "decompressed-size-exceeded",
+      );
+    }
+    return {
+      ...limits,
+      maxDecompressedBytes: Math.max(1, remaining),
+    };
   }
 
   function accountDecompressed(byteCount: number): void {

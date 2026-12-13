@@ -485,9 +485,10 @@ describe("inbound edge integration", () => {
           [
             'From: "Sender" <sender@source.invalid>',
             "To: user@tenant.invalid",
-            "Authentication-Results: receiver.invalid; spf=pass smtp.mailfrom=foo=bar@source.invalid; dmarc=pass header.from=o'neil@source.invalid",
-            "Received-SPF: pass (operator-comment@source.invalid); envelope-from=spf-secret@source.invalid; receiver=receiver.invalid",
+            "Authentication-Results: receiver.invalid; spf=pass smtp.mailfrom=foo=bar@source.invalid; dmarc=pass header.from=o'neil@source.invalid; dkim=pass header.i=müller@source.invalid",
+            "Received-SPF: pass (operator-comment@source.invalid, 用户@source.invalid); envelope-from=spf-secret@source.invalid; receiver=receiver.invalid",
             "ARC-Authentication-Results: i=1; receiver.invalid; dkim=pass header.i=arc-secret@source.invalid header.d=source.invalid",
+            "ARC-Seal: i=1; a=rsa-sha256; cv=none; d=relay.invalid; s=arc; b=synthetic (sealed for müller@source.invalid)",
             "",
             "SECRET BODY",
           ].join("\r\n"),
@@ -512,6 +513,8 @@ describe("inbound edge integration", () => {
     for (const forbidden of [
       "foo=bar@",
       "o'neil@",
+      "müller@",
+      "用户@",
       "operator-comment@",
       "spf-secret@",
       "arc-secret@",
@@ -521,17 +524,21 @@ describe("inbound edge integration", () => {
     const queuedMessage = queued[0] as InboundCopyMessage;
     expect(queuedMessage.receivingChannelId).toBe("b".repeat(32));
     expect(queuedMessage.headers.authenticationResults).toEqual([
-      "receiver.invalid; spf=pass smtp.mailfrom=source.invalid; dmarc=pass header.from=source.invalid",
+      "receiver.invalid; spf=pass smtp.mailfrom=source.invalid; dmarc=pass header.from=source.invalid; dkim=pass header.i=source.invalid",
     ]);
     expect(queuedMessage.headers.receivedSpf).toEqual([
-      "pass (source.invalid); envelope-from=source.invalid; receiver=receiver.invalid",
+      "pass (source.invalid, source.invalid); envelope-from=source.invalid; receiver=receiver.invalid",
     ]);
     expect(queuedMessage.headers.arcAuthenticationResults).toEqual([
       "i=1; receiver.invalid; dkim=pass header.i=source.invalid header.d=source.invalid",
     ]);
+    expect(queuedMessage.headers.arcSeals).toEqual([
+      "i=1; a=rsa-sha256; cv=none; d=relay.invalid; s=arc; b=synthetic (sealed for source.invalid)",
+    ]);
     expect(extractVerdicts(queuedMessage)).toEqual([
       { method: "spf", result: "pass", provenance: "unverified-channel" },
       { method: "dmarc", result: "pass", provenance: "unverified-channel" },
+      { method: "dkim", result: "pass", provenance: "unverified-channel" },
       { method: "spf", result: "pass", provenance: "unverified-channel" },
       { method: "dkim", result: "pass", provenance: "unverified-channel" },
     ]);

@@ -104,6 +104,42 @@ describe("probe ingest", () => {
       "body that must not be archived",
     );
   });
+
+  it("accepts a probe email whose first chunk exceeds 64 KiB when headers end before the cap", async () => {
+    const header =
+      "Authentication-Results: receiver.example.invalid; spf=pass smtp.mailfrom=sender.example.invalid\r\n";
+    const largeBody = "B".repeat(80 * 1024);
+    await expect(
+      readProbeAuthenticationHeaders(stream(`${header}\r\n${largeBody}`)),
+    ).resolves.toEqual(["receiver.example.invalid; spf=pass smtp.mailfrom=sender.example.invalid"]);
+
+    const lfHeader =
+      "Authentication-Results: receiver.example.invalid; dkim=pass header.d=sender.example.invalid\n";
+    await expect(
+      readProbeAuthenticationHeaders(stream(`${lfHeader}\n${largeBody}`)),
+    ).resolves.toEqual(["receiver.example.invalid; dkim=pass header.d=sender.example.invalid"]);
+
+    const splitStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(header));
+        controller.enqueue(new TextEncoder().encode(`\r\n${largeBody}`));
+        controller.close();
+      },
+    });
+    await expect(readProbeAuthenticationHeaders(splitStream)).resolves.toEqual([
+      "receiver.example.invalid; spf=pass smtp.mailfrom=sender.example.invalid",
+    ]);
+  });
+
+  it("still rejects headers that exceed 64 KiB before the header terminator", async () => {
+    const oversizedHeaders = Array.from(
+      { length: 20 },
+      (_, index) => `X-Padding-${String(index)}: ${"p".repeat(4000)}\r\n`,
+    ).join("");
+    await expect(
+      readProbeAuthenticationHeaders(stream(`${oversizedHeaders}\r\nbody`)),
+    ).rejects.toThrow("probe-header-bytes-exceeded");
+  });
 });
 
 function messageFor(to: string, source: string) {

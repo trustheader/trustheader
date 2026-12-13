@@ -1,7 +1,7 @@
 import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
 import { disambiguateReport, type ReportType } from "./disambiguate";
 import { asDecodeError, DecodeError, type DecodeErrorCode } from "./errors";
-import type { DecodeLimits } from "./limits";
+import { type DecodeLimits, normalizeDecodeLimits } from "./limits";
 import {
   isArfMessage,
   isArfOriginalPart,
@@ -66,10 +66,32 @@ export async function decodeMessage(
   }
 
   const reports: DecodedReport[] = [];
+  const limits = normalizeDecodeLimits(options);
   const budget: DecodeBudget = { decompressedBytes: 0 };
   const hasArfMachinePart =
     isArfMessage(mime) && mime.attachments.some(({ mimeType }) => isArfReportPart(mimeType));
   for (const attachment of mime.attachments) {
+    // The original-message part is evidence belonging to the ARF envelope, not a
+    // second report. Account its bytes against the shared ceiling without
+    // unwrapping or scanning for XML DOCTYPE/ENTITY declarations, because
+    // original messages legitimately carry HTML `<!DOCTYPE html>` bodies.
+    if (hasArfMachinePart && isArfOriginalPart(attachment.mimeType)) {
+      budget.decompressedBytes += attachment.bytes.byteLength;
+      if (budget.decompressedBytes > limits.maxDecompressedBytes) {
+        reports.push({
+          reportType: "unknown",
+          payload: null,
+          attachment,
+          error: errorRecord(
+            new DecodeError(
+              `decompressed output exceeds ${String(limits.maxDecompressedBytes)} bytes`,
+              "decompressed-size-exceeded",
+            ),
+          ),
+        });
+      }
+      continue;
+    }
     let payloads: readonly UnwrappedPayload[];
     try {
       payloads = await unwrapPayload(attachment.bytes, {
@@ -89,10 +111,6 @@ export async function decodeMessage(
       if (error instanceof ReceiptIngestBudgetError) return { mime, reports };
       continue;
     }
-    // The original-message part is evidence belonging to the ARF envelope, not a
-    // second report. It is still unwrapped above so hostile-input byte and entity
-    // limits apply before the failure parser receives the complete raw message.
-    if (hasArfMachinePart && isArfOriginalPart(attachment.mimeType)) continue;
     for (const payload of payloads) {
       try {
         ingestBudget.charge("parsedChildren");

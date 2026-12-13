@@ -12,6 +12,7 @@ import {
 const MAX_PROBE_HEADER_BYTES = 64 * 1024;
 const MAX_PROBE_HEADER_LINES = 128;
 const MAX_PROBE_HEADER_VALUE_BYTES = 8 * 1024;
+const utf8Encoder = new TextEncoder();
 
 export interface ProbeIngestMessage {
   readonly to: string;
@@ -96,47 +97,103 @@ export async function readProbeAuthenticationHeaders(
 ): Promise<readonly string[]> {
   const reader = stream.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
-  let source = "";
-  let bytes = 0;
+  let headerBytes = 0;
   let lines = 0;
+  let pendingLineBytes: Uint8Array = new Uint8Array(0);
   const results: string[] = [];
   let current: string | null = null;
+  let finished = false;
+
+  const consumeLine = (rawLineBytes: Uint8Array, hasTrailingNewline: boolean): boolean => {
+    let contentEnd = rawLineBytes.byteLength - (hasTrailingNewline ? 1 : 0);
+    if (contentEnd > 0 && rawLineBytes[contentEnd - 1] === 0x0d) {
+      contentEnd -= 1;
+    }
+    if (hasTrailingNewline && contentEnd === 0) {
+      return true;
+    }
+    lines += 1;
+    if (lines > MAX_PROBE_HEADER_LINES || contentEnd > MAX_PROBE_HEADER_VALUE_BYTES) {
+      throw new Error("probe-header-limit-exceeded");
+    }
+    const line = decoder.decode(rawLineBytes.subarray(0, contentEnd));
+    if (/^[ \t]/u.test(line) && current !== null) {
+      const unfolded: string = `${current} ${line.trim()}`;
+      if (utf8Encoder.encode(unfolded).byteLength > MAX_PROBE_HEADER_VALUE_BYTES) {
+        throw new Error("probe-header-limit-exceeded");
+      }
+      current = unfolded;
+      results[results.length - 1] = unfolded;
+      return false;
+    }
+    current = null;
+    const separator = line.indexOf(":");
+    if (separator < 1) return false;
+    if (line.slice(0, separator).trim().toLowerCase() !== "authentication-results") return false;
+    if (results.length >= 16) throw new Error("probe-header-cardinality-exceeded");
+    current = line.slice(separator + 1).trim();
+    results.push(current);
+    return false;
+  };
+
   try {
     for (;;) {
       const item = await reader.read();
-      if (item.done) break;
-      bytes += item.value.byteLength;
-      if (bytes > MAX_PROBE_HEADER_BYTES) throw new Error("probe-header-bytes-exceeded");
-      source += decoder.decode(item.value, { stream: true });
-      for (let newline = source.indexOf("\n"); newline >= 0; newline = source.indexOf("\n")) {
-        const line = source.slice(0, newline).replace(/\r$/u, "");
-        source = source.slice(newline + 1);
-        lines += 1;
-        if (
-          lines > MAX_PROBE_HEADER_LINES ||
-          new TextEncoder().encode(line).byteLength > MAX_PROBE_HEADER_VALUE_BYTES
-        )
-          throw new Error("probe-header-limit-exceeded");
-        if (line === "") return results;
-        if (/^[ \t]/u.test(line) && current !== null) {
-          const unfolded: string = `${current} ${line.trim()}`;
-          if (new TextEncoder().encode(unfolded).byteLength > MAX_PROBE_HEADER_VALUE_BYTES)
-            throw new Error("probe-header-limit-exceeded");
-          current = unfolded;
-          results[results.length - 1] = unfolded;
-          continue;
-        }
-        current = null;
-        const separator = line.indexOf(":");
-        if (separator < 1) continue;
-        if (line.slice(0, separator).trim().toLowerCase() !== "authentication-results") continue;
-        if (results.length >= 16) throw new Error("probe-header-cardinality-exceeded");
-        current = line.slice(separator + 1).trim();
-        results.push(current);
+      if (item.done) {
+        finished = true;
+        break;
       }
+      const chunk = item.value;
+      let offset = 0;
+      while (offset < chunk.byteLength) {
+        const newline = chunk.indexOf(0x0a, offset);
+        if (newline === -1) {
+          const tail = chunk.subarray(offset);
+          headerBytes += tail.byteLength;
+          if (headerBytes > MAX_PROBE_HEADER_BYTES) {
+            throw new Error("probe-header-bytes-exceeded");
+          }
+          if (pendingLineBytes.byteLength + tail.byteLength > MAX_PROBE_HEADER_VALUE_BYTES + 1) {
+            throw new Error("probe-header-limit-exceeded");
+          }
+          pendingLineBytes = concatBytesPair(pendingLineBytes, tail);
+          break;
+        }
+        const piece = chunk.subarray(offset, newline + 1);
+        offset = newline + 1;
+        const rawLineBytes =
+          pendingLineBytes.byteLength === 0 ? piece : concatBytesPair(pendingLineBytes, piece);
+        pendingLineBytes = new Uint8Array(0);
+        const isBlankTerminator =
+          rawLineBytes.byteLength === 1 ||
+          (rawLineBytes.byteLength === 2 && rawLineBytes[0] === 0x0d);
+        if (!isBlankTerminator) {
+          headerBytes += piece.byteLength;
+          if (headerBytes > MAX_PROBE_HEADER_BYTES) {
+            throw new Error("probe-header-bytes-exceeded");
+          }
+        }
+        if (consumeLine(rawLineBytes, true)) {
+          return results;
+        }
+      }
+    }
+    if (pendingLineBytes.byteLength > 0) {
+      consumeLine(pendingLineBytes, false);
     }
     return results;
   } finally {
-    await reader.cancel();
+    if (!finished) {
+      await reader.cancel().catch(() => undefined);
+    }
+    reader.releaseLock();
   }
+}
+
+function concatBytesPair(left: Uint8Array, right: Uint8Array): Uint8Array {
+  if (left.byteLength === 0) return new Uint8Array(right);
+  const combined = new Uint8Array(left.byteLength + right.byteLength);
+  combined.set(left, 0);
+  combined.set(right, left.byteLength);
+  return combined;
 }

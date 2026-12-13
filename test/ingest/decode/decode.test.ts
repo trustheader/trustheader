@@ -13,6 +13,7 @@ import {
   parseXmlRoot,
   unwrapPayload,
 } from "../../../src/ingest/decode";
+import { parseTlsRptReport } from "../../../src/ingest/parse/tlsrpt";
 
 const encoder = new TextEncoder();
 
@@ -370,7 +371,14 @@ describe("ingest decode boundary", () => {
           new TextDecoder().decode(tls).replace("2026-08-17T00:00:00Z", "2026-02-30T00:00:00Z"),
         ),
       }).reportType,
-    ).toBe("unknown");
+    ).toBe("tlsrpt");
+    const invertedTls = encoder.encode(
+      new TextDecoder().decode(tls).replace("2026-08-17T00:00:00Z", "2026-08-18T00:00:00Z"),
+    );
+    expect(disambiguateReport({ bytes: invertedTls }).reportType).toBe("tlsrpt");
+    expect(parseTlsRptReport(invertedTls).warnings).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "invalid-period" })]),
+    );
     expect(
       disambiguateReport({
         bytes: encoder.encode(
@@ -485,6 +493,224 @@ describe("ingest decode boundary", () => {
         }),
       ]),
     );
+  });
+
+  it("aborts forged-size ZIP bombs synchronously, ignores directory entries, and validates EOCD comment length", async () => {
+    // 1. Forged-size ZIP bomb: central directory and local header claim 16 bytes,
+    //    actual DEFLATE stream expands to 512 KiB.
+    const realBomb = new Uint8Array(
+      zipSync({
+        "bomb.xml": new Uint8Array(512 * 1024).fill(0x41),
+      }),
+    );
+    const bombView = new DataView(realBomb.buffer, realBomb.byteOffset, realBomb.byteLength);
+    const centralOffset = bombView.getUint32(realBomb.byteLength - 6, true);
+    bombView.setUint32(22, 16, true); // forged local uncompressedSize
+    bombView.setUint32(centralOffset + 24, 16, true); // forged central uncompressedSize
+
+    await expect(extractZip(realBomb, { maxDecompressedBytes: 64 * 1024 })).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "zip-entry-size-exceeded",
+    });
+
+    // 2. Directory entries (trailing "/" and 0 bytes) are ignored by extractZip.
+    const withDirectory = zipSync({
+      "reports/": new Uint8Array(0),
+      "reports/sample.xml": encoder.encode("<feedback/>"),
+    });
+    const entries = await extractZip(withDirectory, { maxDecompressedBytes: 1024 });
+    expect(entries.map((entry) => entry.name)).toEqual(["reports/sample.xml"]);
+
+    // 3. Fake EOCD signature inside the ZIP archive comment must not fool findEndRecord.
+    const baseZip = zipSync({ "report.xml": encoder.encode("<feedback/>") });
+    const fakeComment = new Uint8Array([
+      0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0xaa, 0xbb,
+    ]);
+    const zipWithFakeEocdComment = new Uint8Array(baseZip.byteLength + fakeComment.byteLength);
+    zipWithFakeEocdComment.set(baseZip);
+    zipWithFakeEocdComment.set(fakeComment, baseZip.byteLength);
+    const commentView = new DataView(
+      zipWithFakeEocdComment.buffer,
+      zipWithFakeEocdComment.byteOffset,
+      zipWithFakeEocdComment.byteLength,
+    );
+    commentView.setUint16(baseZip.byteLength - 2, fakeComment.byteLength, true);
+
+    const commentedEntries = await extractZip(zipWithFakeEocdComment, {
+      maxDecompressedBytes: 1024,
+    });
+    expect(commentedEntries.map((entry) => entry.name)).toEqual(["report.xml"]);
+  });
+
+  it("rejects reserved GZIP FLG bits before fflate and cancels stream readers on oversize abort", async () => {
+    const validGzip = gzipSync(encoder.encode("<report/>"));
+    const reservedFlagGzip = new Uint8Array(validGzip);
+    reservedFlagGzip[3] = (reservedFlagGzip[3] ?? 0) | 0x20;
+    await expect(
+      decompressGzip(reservedFlagGzip, { maxDecompressedBytes: 1024 }),
+    ).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "invalid-gzip",
+    });
+
+    const bombWithReservedFlag = new Uint8Array(gzipSync(new Uint8Array(256 * 1024).fill(0x41)));
+    bombWithReservedFlag[3] = (bombWithReservedFlag[3] ?? 0) | 0xe0;
+    await expect(
+      decompressGzip(bombWithReservedFlag, { maxDecompressedBytes: 1024 }),
+    ).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "invalid-gzip",
+    });
+
+    // Oversize bomb with trailing bytes hits the fflate path and must rethrow decompressed-size-exceeded.
+    const bombWithTrailer = new Uint8Array(gzipSync(new Uint8Array(256 * 1024).fill(0x41)));
+    const trailer = encoder.encode("opaque-trailer");
+    const combinedBomb = new Uint8Array(bombWithTrailer.byteLength + trailer.byteLength);
+    combinedBomb.set(bombWithTrailer);
+    combinedBomb.set(trailer, bombWithTrailer.byteLength);
+    await expect(
+      decompressGzip(combinedBomb, { maxDecompressedBytes: 4096 }),
+    ).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "decompressed-size-exceeded",
+    });
+
+    // Reader cancellation on compressed-size-exceeded abort.
+    let cancelled = false;
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(2048).fill(0x1f));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    await expect(
+      decompressGzipStream(oversizedStream, { maxCompressedBytes: 1024 }),
+    ).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "compressed-size-exceeded",
+    });
+    expect(cancelled).toBe(true);
+  });
+
+  it("passes remaining decompressed byte budget into nested ZIP and GZIP extractors", async () => {
+    const budget = { decompressedBytes: 900 };
+    const zipArchive = zipSync({
+      "entry.xml": new Uint8Array(500).fill(0x41),
+    });
+    await expect(
+      unwrapPayload(zipArchive, {
+        maxDecompressedBytes: 1024,
+        budget,
+      }),
+    ).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "zip-entry-size-exceeded",
+    });
+    expect(budget.decompressedBytes).toBe(900);
+  });
+
+  it("allows HTML DOCTYPE in ARF original parts and JSON TLS-RPT while rejecting XML DOCTYPE/ENTITY", async () => {
+    const arfWithHtmlOriginal = [
+      'Content-Type: multipart/report; report-type=feedback-report; boundary="arf"',
+      "",
+      "--arf",
+      "Content-Type: text/plain",
+      "",
+      "Failure report",
+      "--arf",
+      "Content-Type: message/feedback-report",
+      "",
+      "Feedback-Type: auth-failure",
+      "Auth-Failure: dmarc",
+      "Reported-Domain: example.invalid",
+      "--arf",
+      "Content-Type: message/rfc822",
+      "",
+      "From: sender@example.invalid",
+      "To: recipient@example.invalid",
+      "Content-Type: text/html; charset=utf-8",
+      "",
+      "<!DOCTYPE html><html><body>Hello</body></html>",
+      "--arf--",
+      "",
+    ].join("\r\n");
+
+    const decoded = await decodeMessage(arfWithHtmlOriginal);
+    expect(decoded.reports).toHaveLength(1);
+    expect(decoded.reports[0]?.reportType).toBe("dmarc-failure");
+    expect(decoded.reports[0]?.error).toBeNull();
+
+    // JSON TLS-RPT containing DOCTYPE text inside a string value must unwrap cleanly (raw and gzipped).
+    const tlsJsonWithDoctype = encoder.encode(
+      JSON.stringify({
+        "organization-name": "<!DOCTYPE Example>",
+        "date-range": {
+          "start-datetime": "2026-08-17T00:00:00Z",
+          "end-datetime": "2026-08-17T23:59:59Z",
+        },
+        "contact-info": "postmaster@example.invalid",
+        "report-id": "synthetic-tls-doctype-001",
+        policies: [
+          {
+            policy: {
+              "policy-type": "no-policy-found",
+              "policy-domain": "example.invalid",
+            },
+            summary: {
+              "total-successful-session-count": 1,
+              "total-failure-session-count": 0,
+            },
+          },
+        ],
+      }),
+    );
+    const rawLeaves = await unwrapPayload(tlsJsonWithDoctype);
+    expect(rawLeaves).toHaveLength(1);
+    expect(rawLeaves[0]?.format).toBe("json");
+
+    const gzipLeaves = await unwrapPayload(gzipSync(tlsJsonWithDoctype));
+    expect(gzipLeaves).toHaveLength(1);
+    expect(gzipLeaves[0]?.format).toBe("json");
+
+    // XML DOCTYPE/ENTITY declarations remain strictly rejected.
+    await expect(
+      unwrapPayload(
+        gzipSync(encoder.encode('<?xml version="1.0"?><!DOCTYPE feedback><feedback/>')),
+      ),
+    ).rejects.toMatchObject({
+      kind: "malformed-input",
+      code: "doctype-or-entity",
+    });
+  });
+
+  it("detects namespaced, uppercase, commented, and UTF-8 BOM XML magic and relaxed redacted ARF", () => {
+    expect(
+      detectFormat(
+        encoder.encode('<ns:feedback xmlns:ns="urn:ietf:params:xml:ns:dmarc-2.0"></ns:feedback>'),
+      ),
+    ).toBe("xml");
+    expect(detectFormat(encoder.encode("<FEEDBACK><report_metadata/></FEEDBACK>"))).toBe("xml");
+    expect(detectFormat(encoder.encode("<!-- leading comment -->\n<feedback/>"))).toBe("xml");
+    const bomBytes = encoder.encode("\uFEFF<!-- lead --><ns:feedback/>");
+    expect(detectFormat(bomBytes)).toBe("xml");
+
+    expect(
+      disambiguateReport({
+        bytes: encoder.encode(
+          '<ns:feedback xmlns:ns="urn:ietf:params:xml:ns:dmarc-2.0"><ns:report_metadata/><ns:policy_published/></ns:feedback>',
+        ),
+      }).reportType,
+    ).toBe("dmarc-aggregate");
+
+    expect(
+      disambiguateReport({
+        bytes: encoder.encode(
+          "Feedback-Type: auth-failure\r\nAuth-Failure: dmarc\r\nReported-Domain: example.invalid\r\n",
+        ),
+      }).reportType,
+    ).toBe("dmarc-failure");
   });
 });
 

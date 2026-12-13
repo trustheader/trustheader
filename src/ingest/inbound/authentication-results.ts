@@ -391,7 +391,7 @@ function parseProperties(
   let reasonCode: string | null = null;
   let bareAction = false;
   const propertyPattern =
-    /(?:^|\s)([a-z][a-z0-9-]*(?:\s*\.\s*[a-z][a-z0-9-]*)?)\s*=\s*("(?:\\.|[^"])*"|[^\s]+)/gi;
+    /(?:^|\s)([a-z][a-z0-9-]*(?:\s*\.\s*[a-z][a-z0-9-]*)?)\s*=\s*("(?:\\[\s\S]|[^"\\])*"|[^\s]+)/gi;
   for (const match of rest.matchAll(propertyPattern)) {
     const name = (match[1] ?? "").replace(/\s+/g, "").toLowerCase();
     const value = unquote(match[2] ?? "");
@@ -519,6 +519,7 @@ function splitStructured(value: string, maximumCommentDepth: number): string[] {
       continue;
     }
     if (character === "\\" && (quoted || commentDepth > 0)) {
+      if (quoted && commentDepth === 0) current += character;
       escaped = true;
       continue;
     }
@@ -637,6 +638,6 @@ function boundedToken(value: string, code: string): string {
 
 function unquote(value: string): string {
   return value.startsWith('"') && value.endsWith('"')
-    ? value.slice(1, -1).replace(/\\([\\"])/g, "$1")
+    ? value.slice(1, -1).replace(/\\([\s\S])/g, "$1")
     : value;
 }

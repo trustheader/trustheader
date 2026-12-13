@@ -1,8 +1,23 @@
-import { Gunzip, gunzipSync } from "fflate";
+import { Gunzip } from "fflate";
 
 import { concatBytes, toUint8Array } from "./bytes";
 import { asDecodeError, DecodeError } from "./errors";
 import { type DecodeLimits, normalizeDecodeLimits } from "./limits";
+
+const FFLATE_CHUNK_BYTES = 16 * 1024;
+const GZIP_RESERVED_FLAGS = 0xe0;
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 1) !== 0 ? (value >>> 1) ^ 0xedb88320 : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
 
 export async function decompressGzip(
   source: Uint8Array,
@@ -25,6 +40,7 @@ export async function decompressGzipStream(
 ): Promise<Uint8Array> {
   const resolved = normalizeDecodeLimits(limits);
   const compressed = await readCompressed(stream, resolved.maxCompressedBytes);
+  assertValidGzipFlags(compressed);
 
   if (typeof DecompressionStream === "function") {
     try {
@@ -52,17 +68,27 @@ export async function decompressGzipStream(
   return decompressWithFflate(compressed, resolved.maxDecompressedBytes);
 }
 
+function assertValidGzipFlags(bytes: Uint8Array): void {
+  if (bytes.byteLength >= 4 && ((bytes[3] ?? 0) & GZIP_RESERVED_FLAGS) !== 0) {
+    throw new DecodeError("gzip header has reserved flag bits set", "invalid-gzip");
+  }
+}
+
 async function readCompressed(
   stream: ReadableStream<Uint8Array>,
   maxCompressedBytes: number,
 ): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let compressedSize = 0;
+  let finished = false;
   const reader = stream.getReader();
   try {
     for (;;) {
       const next = await reader.read();
-      if (next.done) break;
+      if (next.done) {
+        finished = true;
+        break;
+      }
       const chunk = toUint8Array(next.value);
       compressedSize += chunk.byteLength;
       if (compressedSize > maxCompressedBytes) {
@@ -76,9 +102,12 @@ async function readCompressed(
   } catch (error: unknown) {
     throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
   } finally {
+    if (!finished) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
-  return concatBytes(chunks);
+  return joinChunks(chunks);
 }
 
 async function decompressWithNative(
@@ -89,10 +118,14 @@ async function decompressWithNative(
   const reader = decompressed.getReader();
   const chunks: Uint8Array[] = [];
   let outputSize = 0;
+  let finished = false;
   try {
     for (;;) {
       const next = await reader.read();
-      if (next.done) break;
+      if (next.done) {
+        finished = true;
+        break;
+      }
       outputSize += next.value.byteLength;
       if (outputSize > maxDecompressedBytes) {
         throw new DecodeError(
@@ -105,12 +138,24 @@ async function decompressWithNative(
   } catch (error: unknown) {
     throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
   } finally {
+    if (!finished) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
-  return concatBytes(chunks);
+  return joinChunks(chunks);
 }
 
 function decompressWithFflate(compressed: Uint8Array, maxDecompressedBytes: number): Uint8Array {
+  assertValidGzipFlags(compressed);
+  if (
+    compressed.byteLength < 18 ||
+    compressed[0] !== 0x1f ||
+    compressed[1] !== 0x8b ||
+    compressed[2] !== 0x08
+  ) {
+    throw new DecodeError("gzip stream is malformed", "invalid-gzip");
+  }
   const outputChunks: Uint8Array[] = [];
   let outputSize = 0;
   const decoder = new Gunzip((chunk) => {
@@ -126,42 +171,58 @@ function decompressWithFflate(compressed: Uint8Array, maxDecompressedBytes: numb
   });
 
   try {
-    decoder.push(compressed, true);
+    for (let offset = 0; offset < compressed.byteLength; offset += FFLATE_CHUNK_BYTES) {
+      const end = Math.min(offset + FFLATE_CHUNK_BYTES, compressed.byteLength);
+      decoder.push(compressed.subarray(offset, end), end === compressed.byteLength);
+    }
   } catch (error: unknown) {
+    if (error instanceof DecodeError && error.code === "decompressed-size-exceeded") {
+      throw error;
+    }
     // Gunzip treats any bytes after the first member as the start of another
     // member and reports arbitrary reporter trailers as a second-member
     // error. Re-validate a complete first member prefix before tolerating
     // that specific trailing-byte case; this keeps checksum and truncation
     // failures rejected even though the first decode emitted some output.
-    const memberEnd = findVerifiedGzipMemberEnd(compressed, outputChunks, outputSize, decoder);
+    const output = joinChunks(outputChunks);
+    const memberEnd = findVerifiedGzipMemberEnd(compressed, output, decoder);
     if (memberEnd === null) throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
 
-    return concatBytes(outputChunks);
-  }
-  try {
-    const checked = gunzipSync(compressed, {
-      out: new Uint8Array(outputSize),
-    });
-    if (checked.byteLength !== outputSize) {
-      throw new Error("gzip output length did not match the streaming result");
-    }
-  } catch (error: unknown) {
-    throw asDecodeError(error, "invalid-gzip", "gzip stream is malformed");
+    return output;
   }
 
-  return concatBytes(outputChunks);
+  const output = joinChunks(outputChunks);
+  if (!hasValidGzipFooter(compressed, compressed.byteLength - 8, output)) {
+    throw new DecodeError("gzip stream is malformed", "invalid-gzip");
+  }
+  return output;
+}
+
+function joinChunks(chunks: readonly Uint8Array[]): Uint8Array {
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0] ?? new Uint8Array(0);
+  return concatBytes(chunks);
+}
+
+function hasValidGzipFooter(
+  compressed: Uint8Array,
+  footerOffset: number,
+  output: Uint8Array,
+): boolean {
+  if (footerOffset < 10 || footerOffset + 8 > compressed.byteLength) return false;
+  const expectedSize = output.byteLength >>> 0;
+  if (readUint32Little(compressed, footerOffset + 4) !== expectedSize) return false;
+  return readUint32Little(compressed, footerOffset) === crc32(output);
 }
 
 function findVerifiedGzipMemberEnd(
   compressed: Uint8Array,
-  outputChunks: readonly Uint8Array[],
-  expectedOutputSize: number,
+  output: Uint8Array,
   decoder: Gunzip,
 ): number | null {
-  const state = decoder as unknown as { p?: Uint8Array };
-  const bufferedStart = compressed.byteLength - (state.p?.byteLength ?? 0);
-  const output = concatBytes(outputChunks);
-  const expectedSize = expectedOutputSize >>> 0;
+  const state = decoder as unknown as { p?: Uint8Array; r?: number };
+  const bufferedStart = (state.r ?? compressed.byteLength) - (state.p?.byteLength ?? 0);
+  const expectedSize = output.byteLength >>> 0;
   const expectedCrc = crc32(output);
   for (const footerOffset of [bufferedStart - 1, bufferedStart, bufferedStart + 1]) {
     if (footerOffset < 10 || footerOffset + 8 > compressed.byteLength) continue;
@@ -183,9 +244,9 @@ function readUint32Little(bytes: Uint8Array, offset: number): number {
 
 function crc32(bytes: Uint8Array): number {
   let value = 0xffffffff;
-  for (const byte of bytes) {
-    value ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+  for (let index = 0; index < bytes.byteLength; index += 1) {
+    const byte = bytes[index] ?? 0;
+    value = (CRC32_TABLE[(value ^ byte) & 0xff] ?? 0) ^ (value >>> 8);
   }
   return (value ^ 0xffffffff) >>> 0;
 }

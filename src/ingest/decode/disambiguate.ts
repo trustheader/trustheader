@@ -80,105 +80,25 @@ function isTlsReportJson(bytes: Uint8Array): boolean {
     return false;
   }
   if (!isRecord(value)) return false;
-  if (
-    typeof value["organization-name"] !== "string" ||
-    typeof value["contact-info"] !== "string" ||
-    typeof value["report-id"] !== "string" ||
-    value["report-id"].length === 0 ||
-    !isRecord(value["date-range"]) ||
-    !Array.isArray(value.policies) ||
-    value.policies.length === 0
-  ) {
-    return false;
-  }
   const dateRange = value["date-range"];
-  const startDatetime = dateRange["start-datetime"];
-  const endDatetime = dateRange["end-datetime"];
-  const startTimestamp = parseRfc3339(startDatetime);
-  const endTimestamp = parseRfc3339(endDatetime);
-  if (startTimestamp === null || endTimestamp === null || startTimestamp > endTimestamp) {
-    return false;
-  }
-  return value.policies.every(
-    (policy) => isRecord(policy) && isTlsPolicy(policy.policy) && isTlsSummary(policy.summary),
-  );
-}
-
-function isTlsPolicy(value: unknown): boolean {
-  if (
-    !isRecord(value) ||
-    typeof value["policy-type"] !== "string" ||
-    typeof value["policy-domain"] !== "string"
-  ) {
-    return false;
-  }
-  const policyString = value["policy-string"];
-  const policyStringMayBeAbsent = value["policy-type"].trim().toLowerCase() === "no-policy-found";
   return (
-    (policyStringMayBeAbsent && (policyString === undefined || policyString === null)) ||
-    (Array.isArray(policyString) && policyString.every((line) => typeof line === "string"))
+    isRecord(dateRange) &&
+    ("start-datetime" in dateRange || "end-datetime" in dateRange) &&
+    Array.isArray(value.policies) &&
+    value.policies.length > 0 &&
+    value.policies.every((policy) => isRecord(policy))
   );
-}
-
-function isTlsSummary(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    isNonNegativeInteger(value["total-successful-session-count"]) &&
-    isNonNegativeInteger(value["total-failure-session-count"])
-  );
-}
-
-function isNonNegativeInteger(value: unknown): boolean {
-  return Number.isSafeInteger(value) && Number(value) >= 0;
-}
-
-function parseRfc3339(value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const match =
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/u.exec(
-      value,
-    );
-  if (match === null) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = Number(match[4]);
-  const minute = Number(match[5]);
-  const second = Number(match[6]);
-  const offsetHour = match[8] === undefined ? 0 : Number(match[8]);
-  const offsetMinute = match[9] === undefined ? 0 : Number(match[9]);
-  if (
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > daysInMonth(year, month) ||
-    hour > 23 ||
-    minute > 59 ||
-    second > 59 ||
-    offsetHour > 23 ||
-    offsetMinute > 59
-  ) {
-    return null;
-  }
-  const timestamp = Date.parse(value);
-  return Number.isFinite(timestamp) ? timestamp : null;
-}
-
-function daysInMonth(year: number, month: number): number {
-  if (month === 2) {
-    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-    return leap ? 29 : 28;
-  }
-  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
 }
 
 function looksLikeArfText(bytes: Uint8Array): boolean {
   const text = decodeUtf8(bytes);
-  return (
-    /^Feedback-Type\s*:/imu.test(text) &&
-    /^Reporting-MTA\s*:/imu.test(text) &&
-    /^Original-Mail-From\s*:/imu.test(text)
-  );
+  if (!/^Feedback-Type\s*:/imu.test(text)) return false;
+  const hasClassicArfFields =
+    /^Reporting-MTA\s*:/imu.test(text) && /^Original-Mail-From\s*:/imu.test(text);
+  const hasAuthFailureFields =
+    /^Feedback-Type\s*:\s*auth-failure\b/imu.test(text) &&
+    (/^Auth-Failure\s*:/imu.test(text) || /^Reported-Domain\s*:/imu.test(text));
+  return hasClassicArfFields || hasAuthFailureFields;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -584,4 +584,32 @@ describe("hostile header bounds and provenance", () => {
       ),
     ).toThrow(/malformed-header/);
   });
+
+  it("parses 100-backslash Authentication-Results inputs in linear time without ReDoS", () => {
+    const adversarial = `receiver.invalid; spf=pass x="a\\" reason="${"\\".repeat(100)}x`;
+    const started = performance.now();
+    const parsed = parseAuthenticationEvidence(
+      { authenticationResults: [adversarial] },
+      { dialect: "rfc8601" },
+    );
+    const elapsedMs = performance.now() - started;
+
+    expect(elapsedMs).toBeLessThan(50);
+    expect(parsed.observations).toHaveLength(1);
+    expect(parsed.observations[0]).toMatchObject({ method: "spf", result: "pass" });
+  });
+
+  it("preserves escaped quotes inside quoted property values without corrupting later properties", () => {
+    const parsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [
+          'receiver.invalid; spf=pass reason="quoted \\"text\\" \\\\ end" smtp.mailfrom=sender.invalid',
+        ],
+      },
+      { dialect: "rfc8601" },
+    );
+
+    expect(parsed.observations).toHaveLength(1);
+    expect(parsed.observations[0]?.identityDomain).toBe("sender.invalid");
+  });
 });

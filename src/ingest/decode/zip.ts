@@ -9,6 +9,14 @@ const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_DIRECTORY_HEADER = 0x02014b50;
 const ZIP64_SENTINEL = 0xffffffff;
 const MAX_END_RECORD_SEARCH = 65_557;
+const UNZIP_CHUNK_BYTES = 16 * 1024;
+
+class ZipAbortError extends Error {
+  constructor(readonly decodeError: DecodeError) {
+    super(decodeError.message);
+    this.name = "ZipAbortError";
+  }
+}
 
 export interface ZipCentralEntry {
   readonly name: string;
@@ -129,6 +137,7 @@ export async function extractZip(
   return new Promise<readonly ZipEntry[]>((resolve, reject) => {
     const extracted: ZipEntry[] = [];
     let centralIndex = 0;
+    let completedEntries = 0;
     let actualTotal = 0;
     let pushReturned = false;
     let settled = false;
@@ -142,7 +151,7 @@ export async function extractZip(
         !settled &&
         pushReturned &&
         centralIndex === central.length &&
-        extracted.length === central.length
+        completedEntries === central.length
       ) {
         settled = true;
         resolve(extracted);
@@ -170,6 +179,7 @@ export async function extractZip(
       const chunks: Uint8Array[] = [];
       let entrySize = 0;
       file.ondata = (error, chunk, final) => {
+        if (error instanceof ZipAbortError) throw error;
         if (settled) return;
         if (error !== null) {
           fail(asDecodeError(error, "invalid-zip", "ZIP entry is malformed"));
@@ -178,38 +188,47 @@ export async function extractZip(
         entrySize += chunk.byteLength;
         actualTotal += chunk.byteLength;
         if (entrySize > expected.uncompressedSize || actualTotal > resolved.maxDecompressedBytes) {
-          fail(
-            new DecodeError(
-              `ZIP output exceeds ${String(resolved.maxDecompressedBytes)} bytes`,
-              "zip-entry-size-exceeded",
-            ),
+          const decodeError = new DecodeError(
+            `ZIP output exceeds ${String(resolved.maxDecompressedBytes)} bytes`,
+            "zip-entry-size-exceeded",
           );
-          return;
+          fail(decodeError);
+          throw new ZipAbortError(decodeError);
         }
-        chunks.push(new Uint8Array(chunk));
+        if (chunk.byteLength > 0) chunks.push(new Uint8Array(chunk));
         if (final) {
           if (entrySize !== expected.uncompressedSize) {
-            fail(
-              new DecodeError(`ZIP uncompressed size mismatch for ${expected.name}`, "invalid-zip"),
+            const decodeError = new DecodeError(
+              `ZIP uncompressed size mismatch for ${expected.name}`,
+              "invalid-zip",
             );
-            return;
+            fail(decodeError);
+            throw new ZipAbortError(decodeError);
           }
-          extracted.push({ ...expected, bytes: concatBytes(chunks) });
+          completedEntries += 1;
+          if (!isDirectoryEntry(expected)) {
+            extracted.push({ ...expected, bytes: concatBytes(chunks) });
+          }
           completeIfReady();
         }
       };
       try {
         file.start();
       } catch (error: unknown) {
+        if (error instanceof ZipAbortError) throw error;
         fail(error);
       }
     });
     unzip.register(UnzipInflate);
 
     try {
-      unzip.push(bytes, true);
+      for (let offset = 0; offset < bytes.byteLength; offset += UNZIP_CHUNK_BYTES) {
+        if (settled) return;
+        const end = Math.min(offset + UNZIP_CHUNK_BYTES, bytes.byteLength);
+        unzip.push(bytes.subarray(offset, end), end === bytes.byteLength);
+      }
       pushReturned = true;
-      if (centralIndex !== central.length || extracted.length !== central.length) {
+      if (centralIndex !== central.length || completedEntries !== central.length) {
         fail(
           new DecodeError("ZIP local entries do not match the central directory", "invalid-zip"),
         );
@@ -217,15 +236,24 @@ export async function extractZip(
       }
       completeIfReady();
     } catch (error: unknown) {
-      fail(error);
+      fail(error instanceof ZipAbortError ? error.decodeError : error);
     }
   });
+}
+
+function isDirectoryEntry(entry: ZipCentralEntry): boolean {
+  return entry.name.endsWith("/") && entry.uncompressedSize === 0;
 }
 
 function findEndRecord(bytes: Uint8Array): number {
   const start = Math.max(0, bytes.byteLength - MAX_END_RECORD_SEARCH);
   for (let offset = bytes.byteLength - 22; offset >= start; offset -= 1) {
-    if (readUint32(bytes, offset) === END_OF_CENTRAL_DIRECTORY) return offset;
+    if (
+      readUint32(bytes, offset) === END_OF_CENTRAL_DIRECTORY &&
+      offset + 22 + readUint16(bytes, offset + 20) === bytes.byteLength
+    ) {
+      return offset;
+    }
   }
   throw new DecodeError("ZIP end-of-directory record is missing", "invalid-zip");
 }

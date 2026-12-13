@@ -43,11 +43,12 @@ const authenticationIdentityHeaderNames = new Set([
   "authentication-results",
   "received-spf",
   "arc-authentication-results",
+  "arc-seal",
 ]);
 const authenticationPropertyMailboxLocalPart =
-  /(\b[a-z][a-z0-9-]*(?:\s*\.\s*[a-z][a-z0-9-]*)?\s*=\s*)(?:"(?:\\.|[^"\\])*"|[!#$%&'*+\-/=?^_`{|}~a-z0-9.]+)@/giu;
+  /(\b[a-z][a-z0-9-]*(?:\s*\.\s*[a-z][a-z0-9-]*)?\s*=\s*)(?:"(?:\\.|[^"\\])*"|[^\s<>",;()@]+)@/giu;
 const standaloneMailboxLocalPart =
-  /(^|[\s()<>{}\x5b\x5d,;:"'])(?:"(?:\\.|[^"\\])*"|[!#$%&'*+\-/=?^_`{|}~a-z0-9.]+)@/giu;
+  /(^|[\s()<>{}\x5b\x5d,;:"'])(?:"(?:\\.|[^"\\])*"|[^\s<>",;()@]+)@/giu;
 const extractedSenderIdentities = new WeakMap<
   ExtractedInboundCopy,
   { readonly outer: InboundSenderIdentity | null; readonly embedded: InboundSenderIdentity | null }
