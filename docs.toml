@@ -89,6 +89,7 @@ Alerting = [
     { "Domain report triage" = "operators/domain-report-triage.md" },
     { "Blocklist delisting" = "operators/blocklist-delisting.md" },
     { "Audit log" = "operators/audit-log.md" },
+    { "Activate chat operations" = "operators/chat-ops.md" },
     { "Sending sources" = "operators/sources.md" },
     { "Scheduled exports" = "operators/scheduled-exports.md" },
     { "Scheduled summary reports" = "operators/scheduled-summary-reports.md" },

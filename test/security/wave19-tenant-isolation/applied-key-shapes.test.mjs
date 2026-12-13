@@ -33,6 +33,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "export_schedule",
   "failure_report_purge_authorization",
   "failure_report_purge_tombstone",
+  "graph_inbound_cursor",
   "hosted_bimi_asset",
   "hosted_spf_portability_bundle",
   "hosted_spf_revision",
@@ -144,7 +145,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(96);
+      ).toBe(97);
     } finally {
       closeAndProveTeardown(database);
     }

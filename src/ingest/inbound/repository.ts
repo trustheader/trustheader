@@ -78,7 +78,8 @@ export async function writeInboundEvidence(
            WHERE tenant_id = ? AND evidence_id = ?
         ) AND ${unsettledOriginalReceipt}
       ON CONFLICT (tenant_id, sender_domain) DO UPDATE SET
-        last_seen_at = excluded.last_seen_at,
+        first_seen_at = min(correspondent.first_seen_at, excluded.first_seen_at),
+        last_seen_at = max(correspondent.last_seen_at, excluded.last_seen_at),
         observed_count = correspondent.observed_count + 1,
         envelope_sender_hmac = COALESCE(excluded.envelope_sender_hmac, correspondent.envelope_sender_hmac),
         header_from_hmac = COALESCE(excluded.header_from_hmac, correspondent.header_from_hmac)`)

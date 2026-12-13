@@ -1,3 +1,4 @@
+import { pollGraphInbox } from "../ingest/graph";
 import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
@@ -688,6 +689,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       const cron = controller.cron;
       if (cron === RETAINED_RECONCILIATION_CRON) {
         const backlog = observeIngestQueueBacklog(env, cron);
+        const graph = await pollGraphInbox(env);
+        if (graph !== "disabled") logScheduledOutcome("graph-inbound", cron, { outcome: graph });
         let firstFailure: unknown;
         let startedAt = Date.now();
         try {

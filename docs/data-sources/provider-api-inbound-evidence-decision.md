@@ -5,6 +5,40 @@ Decision date: 2026-08-26.
 Scope: fallback evidence routes for a tenant that has authorized access. SMTP-copy ingest remains the
 preferred non-OAuth route and is not ranked here.
 
+## Disabled Graph Inbox connector
+
+The processor includes a disabled delta reader. The design below records proposals.
+Live access still requires separate approval, provider policy verification and a
+negative test against an authorised out-of-scope mailbox. Keep the bindings absent
+until those checks and an in-scope delta test succeed.
+
+The five-minute poll requires `GRAPH_INBOUND_ENABLED` set to `true` and two private
+Secrets Store bindings. `GRAPH_INBOUND_TOKEN_STORE` supplies a current app-only
+Graph token with only `Mail.ReadBasic.All`. An external issuer must refresh it.
+`GRAPH_INBOUND_CONFIG_STORE` supplies a JSON object with these fields.
+
+- `tenant` matches the processor default tenant. `channel` identifies an enabled
+  Microsoft 365 inbound channel owned by that tenant.
+- `directory`, `application` and `mailbox` are the approved object IDs.
+  `verifiedMailbox` must match `mailbox` and `negativeFenceVerified` must be true.
+  These fields record the operator's checks. They cannot enforce provider policy.
+- `generation` is a positive integer for the consent scope. `key` is a private
+  random 32-byte key encoded as base64. Changing it makes prior cursors unreadable
+  and changes item identities. Disable polling before changing scope or keys.
+
+Each poll reads at most one page of ten Inbox items within a 30-day window.
+Continuation links must stay in the approved mailbox. When Graph returns a folder ID,
+the poller checks it against that mailbox’s Inbox before saving the link. A rejected page
+leaves the checkpoint unchanged. Receipt history uses the direct-copy format and
+unverified verdicts. Repeated items count once per scope while retained. Moves and
+deletions do not erase historical receipts. Normal inbound evidence retention applies.
+Other folders and overlap with SMTP copies limit coverage.
+
+If you see `reset-required`, Graph has invalidated the checkpoint. Polling pauses for
+that scope. Disable polling and verify the mailbox approval before starting a new
+30-day window. Increase `generation` and re-enable polling only after approval.
+A reset cannot recover mail outside that window.
+
 ## Decision
 
 Provider API evidence is **opt-in, tenant-scoped and minimal**. It is not a way to retrieve message
@@ -20,7 +54,7 @@ export. It is not a comparison of products.
 | ---: | --- | --- | --- | --- |
 | 1 | Google Workspace Gmail-log export to BigQuery | A tenant on a supported Workspace edition with a customer-owned export and BigQuery project. The published Gmail-log schema includes SPF, DKIM and DMARC pass fields. | Supported edition, BigQuery storage/query cost, administrator setup and a read-only cross-project/service identity. Scheduled pull only; retain normalized fields, not raw log rows, subjects or addresses. | **Conditional go.** Build only for an eligible tenant after export ownership, least privilege, retention and query-cost cap are proven. |
 | 2 | Microsoft Graph Exchange message trace | A tenant that needs a bounded, tenant-wide correspondent inventory or delivery backfill and accepts application administrator consent. Trace queries permit at most 10 days per request and only 90 days of history. | `ExchangeMessageTrace.Read.All` administrator consent, polling/throttling handling, and traces containing sender, recipient and subject data. Extract only the allowed normalized evidence, then discard the raw response and subject/local parts. | **Conditional go, inventory only.** The published trace resource exposes delivery/status fields, not SPF, DKIM or DMARC results; it must never populate authentication findings. |
-| 3 | Microsoft Graph per-mailbox message delta | A tenant that deliberately authorizes selected-mailbox evidence and bounded initial sync plus delta state. | Application `Mail.ReadBasic.All` only, explicit mailbox fence, throttling and sensitive delta-state lifecycle. Never store bodies, subjects, raw headers or address local parts. | **List-header gate passed; design ready for OWNER decision, not connector-approved.** The ten-message names-only result below does not prove delta, header-value authenticity, negative mailbox scoping or coverage. Implementation and route enablement remain blocked on the design and verification gates below; no higher scope. |
+| 3 | Microsoft Graph per-mailbox message delta | A tenant that deliberately authorizes selected-mailbox evidence and bounded initial sync plus delta state. | Application `Mail.ReadBasic.All` only, explicit mailbox fence, throttling and sensitive delta-state lifecycle. Never store bodies, subjects, raw headers or address local parts. | **List-header gate passed; design ready for OWNER decision, not connector-approved.** The ten-message names-only result below does not prove delta, header-value authenticity, negative mailbox scoping or coverage. Live verification and route enablement remain blocked on the design and verification gates below; no higher scope. |
 | 4 | Gmail per-mailbox metadata | A tenant that explicitly accepts a restricted Gmail grant and the associated verification/security-review obligations. `gmail.metadata` is documented as header/label access without body access. | Restricted-scope OAuth verification and a possible security assessment when restricted data is transmitted or stored on servers; per-mailbox privacy exposure and ongoing consent/revocation operations. | **No-go while another route is available; conditional only after empirical question 2 and a current compliance/cost review.** |
 | — | EWS | No new route. | The task's retirement constraint makes new dependence a migration risk with no compensating evidence advantage. | **No-go.** |
 
