@@ -467,3 +467,120 @@ function evaluationStore(rules: readonly AlertRuleRecord[]): AlertEvaluationStor
     markEvaluated,
   };
 }
+
+it("runs the affected family once after fresh evidence inside the interval", async () => {
+  const store = evaluationStore([rule(1, "failure-spike-delivery-health"), rule(2, "no-report")]);
+  const evaluate = vi.fn(async () => null);
+  let clock = now.getTime();
+  const engine = new AlertEvaluationEngine({
+    store,
+    dispatcher: { dispatch: vi.fn() },
+    evaluators: ["failure-spike-delivery-health", "no-report"].map((ruleType) => ({
+      ruleType,
+      evaluate,
+    })),
+    now: () => new Date(clock),
+  });
+  const request = {
+    tenantId: "default",
+    policyDomains: ["example.invalid"],
+    deadlineAt: clock + 60000,
+  };
+  await engine.evaluate(request);
+  clock += 100;
+  const wake = { ...request, triggeredAt: { "failure-spike-delivery-health": clock } };
+  expect((await engine.evaluate(wake)).evaluated).toBe(1);
+  expect((await engine.evaluate(wake)).evaluated).toBe(0);
+});
+
+it("rechecks evidence received during a multi-chunk dispatch using the original observation time", async () => {
+  const store = evaluationStore([rule(1, "burst")]);
+  let time = now.getTime();
+  const keys: (string | null)[] = [];
+  const signal = (eventKey: string) => ({
+    eventKey,
+    eventType: "burst",
+    detail: null,
+    severity: "warn" as const,
+    value: 1,
+  });
+  const evaluate = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ...signal("first"),
+      additionalSignals: [signal("second"), signal("third")],
+    })
+    .mockResolvedValueOnce(signal("fresh"));
+  const engine = new AlertEvaluationEngine({
+    store,
+    evaluators: [{ ruleType: "burst", evaluate }],
+    now: () => new Date(time),
+    dispatcher: {
+      async dispatch(request) {
+        keys.push(request.eventKey);
+        time += 1000;
+        return { state: "delivered", delivered: 1 };
+      },
+    },
+  });
+  const request = { tenantId: "default", policyDomains: ["example.invalid"] };
+  const first = await engine.evaluate({ ...request, deadlineAt: time + 1000 });
+  const trigger = { burst: time };
+  const second = await engine.evaluate({
+    ...request,
+    deadlineAt: time + 1000,
+    triggeredAt: trigger,
+    continuation: first.continuation,
+  });
+  const third = await engine.evaluate({
+    ...request,
+    deadlineAt: time + 60000,
+    triggeredAt: trigger,
+    continuation: second.continuation,
+  });
+  expect(third.errors).toEqual([]);
+  expect(keys).toEqual(["first", "second", "third", "fresh"]);
+  expect(store.markEvaluated.mock.calls[0]?.[3]).toBe(now.toISOString());
+  expect(evaluate).toHaveBeenCalledTimes(2);
+});
+
+it("revisits an earlier rule triggered while a later rule has pending signals", async () => {
+  const store = evaluationStore([rule(1, "earlier"), rule(2, "burst")]);
+  let time = now.getTime();
+  const earlier = vi.fn(async () => null);
+  const signal = { eventType: "burst", detail: null, severity: "warn" as const, value: 1 };
+  const burst = vi.fn(async () => ({
+    ...signal,
+    eventKey: "first",
+    additionalSignals: [{ ...signal, eventKey: "second" }],
+  }));
+  const keys: (string | null)[] = [];
+  const engine = new AlertEvaluationEngine({
+    store,
+    evaluators: [
+      { ruleType: "earlier", evaluate: earlier },
+      { ruleType: "burst", evaluate: burst },
+    ],
+    now: () => new Date(time),
+    dispatcher: {
+      async dispatch(request) {
+        keys.push(request.eventKey);
+        time += 1000;
+        return { state: "delivered", delivered: 1 };
+      },
+    },
+  });
+  const request = { tenantId: "default", policyDomains: ["example.invalid"] };
+  const first = await engine.evaluate({ ...request, deadlineAt: time + 1000 });
+  expect(first.continuation?.ruleId).toBe(2);
+  const second = await engine.evaluate({
+    ...request,
+    deadlineAt: time + 60000,
+    triggeredAt: { earlier: time },
+    continuation: first.continuation,
+  });
+  expect(second).toMatchObject({ continuation: null, errors: [], deadlineReached: false });
+  expect(earlier).toHaveBeenCalledTimes(2);
+  expect(burst).toHaveBeenCalledOnce();
+  expect(keys).toEqual(["first", "second"]);
+});

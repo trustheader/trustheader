@@ -10,6 +10,7 @@ export type InboundCopyClassification =
   "journal-wrapper" | "dual-delivery" | "outbound-copy" | "ordinary-mail";
 
 export interface BoundedInboundHeaders {
+  readonly replyToDomain?: string;
   readonly senderDomain: string | null;
   readonly recipientDomains: readonly string[];
   readonly authenticationResults: readonly string[];

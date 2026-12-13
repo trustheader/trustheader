@@ -1,3 +1,4 @@
+import { isInboundCorrespondentDomain } from "./addressing";
 import {
   AuthenticationHeaderError,
   DEFAULT_AUTHENTICATION_HEADER_LIMITS,
@@ -40,6 +41,9 @@ export function isInboundCopyMessage(value: unknown): value is InboundCopyMessag
     (value.classification === "journal-wrapper" || value.classification === "dual-delivery") &&
     value.verdictProvenance === INBOUND_VERDICT_PROVENANCE &&
     (typeof value.headers.senderDomain === "string" || value.headers.senderDomain === null) &&
+    (value.headers.replyToDomain === undefined ||
+      (typeof value.headers.replyToDomain === "string" &&
+        isInboundCorrespondentDomain(value.headers.replyToDomain))) &&
     stringArray(value.headers.recipientDomains) &&
     stringArray(value.headers.authenticationResults) &&
     stringArray(value.headers.receivedSpf) &&

@@ -50,6 +50,7 @@ export interface ScheduledLookalikeSummary {
 
 export interface ScheduledLookalikeOptions {
   readonly now?: () => number;
+  readonly scheduleAlertEvaluation?: (tenantId: string) => Promise<void>;
   readonly fetcher?: typeof fetch;
   readonly minIntervalMs?: number;
   readonly wallClockBudgetMs?: number;
@@ -178,6 +179,7 @@ export async function runScheduledLookalikeMonitoring(
   for (const page of tenantPages) {
     const { tenantId, schedulerKey, scheduleCursor, rows } = page;
     let tenantExamined = 0;
+    let hasPersistedFindings = false;
     let tenantLastDomain: string | null = null;
 
     for (const row of rows) {
@@ -230,6 +232,7 @@ export async function runScheduledLookalikeMonitoring(
               })
             : undefined,
         );
+        hasPersistedFindings ||= result.findings.length > 0;
         await persistReturnedCtSubdomains(
           createD1SubdomainObservationRepository(env.DB),
           tenantId,
@@ -274,6 +277,7 @@ export async function runScheduledLookalikeMonitoring(
       }
     }
 
+    if (hasPersistedFindings) await options.scheduleAlertEvaluation?.(tenantId);
     const exhaustedDomainPage =
       !stoppedByBudget && tenantExamined === rows.length && rows.length < maxDomains;
     if (exhaustedDomainPage) {

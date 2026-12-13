@@ -81,7 +81,7 @@ describe("D1 monitored-domain store", () => {
     );
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls[0]?.[0]).toHaveLength(13);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(17);
     const domainInsert = statements.find((item) =>
       item.sql.includes("INSERT INTO monitored_domain"),
     );
@@ -139,7 +139,17 @@ describe("D1 monitored-domain store", () => {
         parameters: { severity: "warn" },
       });
     }
+    for (const ruleType of ["dkim-selector-health", "mx-tls-expiry", "spf-budget-exhausted"]) {
+      const inserted = ruleInserts.find((item) => item.values[1] === ruleType);
+      expect(inserted?.values[2]).toBe("example.invalid");
+      expect(JSON.parse(String(inserted?.values[3]))).toMatchObject({
+        scope: ["example.invalid"],
+        channelIds: [],
+        delivery: "immediate",
+      });
+    }
     for (const ruleType of [
+      "reply-to-mismatch",
       "inbound-spoof-observed",
       "correspondent-posture-regression",
       "lookalike-correspondent-observed",

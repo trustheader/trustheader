@@ -109,6 +109,7 @@ const retainedNames = new Set([
 ]);
 
 interface MutableHeaders {
+  replyTo: string[];
   from: string[];
   toDomains: Set<string>;
   ccDomains: Set<string>;
@@ -125,6 +126,7 @@ interface MutableHeaders {
 
 function emptyHeaders(): MutableHeaders {
   return {
+    replyTo: [],
     from: [],
     toDomains: new Set(),
     ccDomains: new Set(),
@@ -156,6 +158,8 @@ function freezeHeaders(headers: MutableHeaders): {
   readonly messageId: string | null;
 } {
   const sender = headers.from.length === 1 ? parseHeaderFromIdentity(headers.from[0]) : null;
+  const reply = headers.replyTo.length === 1 ? parseHeaderFromIdentity(headers.replyTo[0]) : null;
+  const domain = reply?.address.split("@")[1];
   const recipientDomains = new Set<string>(headers.toDomains);
   for (const domain of headers.ccDomains) {
     if (recipientDomains.size >= MAX_VALUES_PER_HEADER) break;
@@ -163,6 +167,9 @@ function freezeHeaders(headers: MutableHeaders): {
   }
   return {
     bounded: {
+      ...(domain && isDomain(domain) && !reply?.displayName?.includes("@")
+        ? { replyToDomain: domain }
+        : {}),
       senderDomain: sender?.address.slice(sender.address.lastIndexOf("@") + 1) ?? null,
       recipientDomains: [...recipientDomains],
       authenticationResults: headers.authenticationResults,
@@ -194,6 +201,7 @@ function isDomain(value: string): boolean {
 }
 
 function headerValues(headers: MutableHeaders, name: string): string[] | null {
+  if (name === "reply-to") return headers.replyTo;
   if (!retainedNames.has(name)) return null;
   return name === "authentication-results"
     ? headers.authenticationResults

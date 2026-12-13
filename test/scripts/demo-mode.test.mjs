@@ -94,6 +94,99 @@ describe("demo dataset", () => {
     }
   });
 
+  it("backfills only disabled alerts when the demo already exists before migration 0103", () => {
+    const migration = "0103_assessment_alerts.sql";
+    const database = migratedDatabase(migration);
+    try {
+      database.exec(seed);
+      database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
+      database.exec(seed);
+      const rules = database
+        .prepare(
+          "SELECT rule_type, subject_domain, is_enabled, config_json FROM alert_rule WHERE tenant_id = 'demo' ORDER BY rule_type",
+        )
+        .all();
+      expect(rules.map((rule) => rule.rule_type)).toEqual([
+        "dkim-selector-health",
+        "mx-tls-expiry",
+        "new-sender",
+        "reply-to-mismatch",
+        "spf-budget-exhausted",
+      ]);
+      for (const rule of rules) {
+        const domain = ["new-sender", "reply-to-mismatch"].includes(rule.rule_type)
+          ? null
+          : "example.invalid";
+        expect(rule.subject_domain).toBe(domain);
+        expect(rule.is_enabled).toBe(0);
+        expect(JSON.parse(rule.config_json)).toMatchObject({
+          scope: domain === null ? "all" : [domain],
+          channelIds: [],
+        });
+      }
+      expect(
+        database.prepare("SELECT count(*) AS n FROM alert_rule WHERE tenant_id = 'operator'").get(),
+      ).toEqual({ n: 0 });
+      database.exec(teardown);
+      expect(Object.values(allDemoCounts(database)).every((count) => count === 0)).toBe(true);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("upgrades an existing demo through both rule backfills and the Graph cursor migration", () => {
+    const migrations = readdirSync(migrationsDirectory)
+      .filter((name) => /^010[0-3]_.*\.sql$/u.test(name))
+      .sort();
+    expect(migrations).toEqual([
+      "0100_d1_performance_indexes.sql",
+      "0101_lookalike_findings.sql",
+      "0102_graph_inbound_cursor.sql",
+      "0103_assessment_alerts.sql",
+    ]);
+    const database = migratedDatabase(migrations[0]);
+    try {
+      database.exec(seed);
+      for (const migration of migrations) {
+        database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
+        expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      }
+      database.exec(seed);
+      const rules = database
+        .prepare(
+          "SELECT rule_type, subject_domain, config_json, is_enabled FROM alert_rule WHERE tenant_id='demo' ORDER BY rule_type",
+        )
+        .all();
+      expect(rules.map((row) => row.rule_type)).toEqual([
+        "bimi-expiry",
+        "dkim-selector-health",
+        "lookalike",
+        "mx-tls-expiry",
+        "new-sender",
+        "reply-to-mismatch",
+        "spf-budget-exhausted",
+      ]);
+      for (const rule of rules) {
+        expect(rule.is_enabled).toBe(0);
+        if (rule.rule_type === "new-sender") continue;
+        const digest = ["bimi-expiry", "lookalike"].includes(rule.rule_type);
+        const tenantWide = rule.rule_type === "reply-to-mismatch";
+        expect(rule.subject_domain).toBe(tenantWide ? null : "example.invalid");
+        expect(JSON.parse(rule.config_json)).toMatchObject({
+          delivery: digest ? "digest" : "immediate",
+          scope: tenantWide ? "all" : ["example.invalid"],
+          channelIds: [],
+        });
+      }
+      database.exec(teardown);
+      expect(Object.values(allDemoCounts(database)).every((count) => count === 0)).toBe(true);
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("defaults to local state and makes remote targeting explicit", () => {
     expect(parseDemoArguments(["seed"])).toEqual({ action: "seed", remote: false });
     expect(parseDemoArguments(["teardown", "--remote", "--confirm-demo-tenant=demo"])).toEqual({
@@ -104,11 +197,12 @@ describe("demo dataset", () => {
   });
 });
 
-function migratedDatabase() {
+function migratedDatabase(stopBefore) {
   const database = new DatabaseSync(":memory:");
   for (const migration of readdirSync(migrationsDirectory)
     .filter((name) => name.endsWith(".sql"))
     .sort()) {
+    if (migration === stopBefore) break;
     database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
   }
   database.exec(

@@ -64,6 +64,8 @@ export interface AlertEvaluationError {
 }
 
 export interface AlertEvaluationContinuation {
+  /** Time the evaluator read the evidence, unchanged across dispatch chunks. */
+  readonly observedAt: number;
   readonly ruleId: number;
   readonly ruleType: string;
   readonly policyDomain: string | null;
@@ -111,6 +113,7 @@ export class AlertEvaluationEngine {
     readonly tenantId: string;
     readonly policyDomains: readonly (string | null)[];
     readonly deadlineAt: number;
+    readonly triggeredAt?: Readonly<Record<string, number>>;
     readonly continuation?: AlertEvaluationContinuation | null;
   }): Promise<AlertEvaluationRunResult> {
     const tenantId = request.tenantId.trim();
@@ -129,17 +132,22 @@ export class AlertEvaluationEngine {
     let deadlineReached = false;
     // Resume the interrupted rule first. Discard a batch if its rule or scope was removed.
     const pending = request.continuation;
-    let continuation =
-      pending &&
-      scopes.includes(pending.policyDomain) &&
-      rules.some(
-        (rule) =>
-          rule.ruleId === pending.ruleId &&
-          rule.ruleType === pending.ruleType &&
-          inScope(rule.config.scope, pending.policyDomain),
-      )
-        ? pending
-        : null;
+    const resumeRule =
+      pending && scopes.includes(pending.policyDomain)
+        ? rules.find(
+            (rule) =>
+              rule.ruleId === pending.ruleId &&
+              rule.ruleType === pending.ruleType &&
+              inScope(rule.config.scope, pending.policyDomain),
+          )
+        : undefined;
+    let continuation = resumeRule && pending ? pending : null;
+    // Drain saved signals first. The normal sweep then checks fresh triggers even
+    // for rules and domains that preceded the saved batch.
+    const work = scopes.map((policyDomain) => ({ policyDomain, rules }));
+    if (continuation && resumeRule) {
+      work.unshift({ policyDomain: continuation.policyDomain, rules: [resumeRule] });
+    }
     let tenantPipelineQuiet = false;
     const pipelineQuietPreflight = new Map<
       number,
@@ -183,19 +191,16 @@ export class AlertEvaluationEngine {
       }
     }
 
-    evaluation: for (const policyDomain of scopes) {
-      for (const rule of rules) {
+    evaluation: for (const { policyDomain, rules: scopeRules } of work) {
+      for (const rule of scopeRules) {
         const at = this.#now();
         if (at.getTime() >= request.deadlineAt) {
           deadlineReached = true;
           break evaluation;
         }
-        if (
-          continuation &&
-          (continuation.ruleId !== rule.ruleId || continuation.policyDomain !== policyDomain)
-        )
-          continue;
         const remaining = continuation?.signals;
+        // Older saved batches have no timestamp. Leave them due for a fresh read.
+        const observedAt = continuation ? (continuation.observedAt ?? 0) : at.getTime();
         continuation = null;
         if (!inScope(rule.config.scope, policyDomain)) {
           skipped += 1;
@@ -220,7 +225,9 @@ export class AlertEvaluationEngine {
             continue;
           }
         }
-        if (!isDue(previous, at, rule.config.evaluationIntervalSeconds)) {
+        const trigger = request.triggeredAt?.[rule.ruleType];
+        const fresh = trigger !== undefined && previous !== null && trigger > Date.parse(previous);
+        if (!fresh && !isDue(previous, at, rule.config.evaluationIntervalSeconds)) {
           skipped += 1;
           continue;
         }
@@ -275,6 +282,7 @@ export class AlertEvaluationEngine {
           if (this.#now().getTime() >= request.deadlineAt) {
             deadlineReached = true;
             continuation = {
+              observedAt,
               ruleId: rule.ruleId,
               ruleType: rule.ruleType,
               policyDomain,
@@ -305,7 +313,14 @@ export class AlertEvaluationEngine {
             errors.push(evaluationError(rule, policyDomain, "dispatch", error));
           }
         }
-        await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
+        await markEvaluated(
+          this.#store,
+          tenantId,
+          rule,
+          policyDomain,
+          new Date(observedAt),
+          errors,
+        );
       }
     }
 

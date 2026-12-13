@@ -47,6 +47,11 @@ describe("inbound alert rule defaults", () => {
         enabled: false,
         config: { delivery: "digest", threshold: 5, parameters: { severity: "warn" } },
       },
+      {
+        ruleType: "reply-to-mismatch",
+        enabled: false,
+        config: { delivery: "immediate", threshold: 1, parameters: { severity: "warn" } },
+      },
     ]);
 
     for (const definition of INBOUND_ALERT_RULE_DEFAULTS) {

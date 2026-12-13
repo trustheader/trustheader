@@ -21,7 +21,7 @@ export const FIRST_CONTACT_SURGE_EVENT_TYPE = "first-contact-surge" as const;
 
 type InboundSignalKind = Extract<
   InboundSignal["kind"],
-  "self-spoof" | "lookalike" | "first-contact-surge"
+  "self-spoof" | "lookalike" | "first-contact-surge" | "reply-to-mismatch"
 >;
 
 export interface InboundAlertSignalObservation {
@@ -283,6 +283,13 @@ export function createInboundAlertEvaluators(
     createCorrespondentPostureRegressionEvaluator(provider),
     createLookalikeCorrespondentEvaluator(provider),
     createFirstContactSurgeEvaluator(provider),
+    createSignalEvaluator(
+      provider,
+      "reply-to-mismatch",
+      "reply-to-mismatch",
+      "reply-to-mismatch",
+      "tenant",
+    ),
   ]);
 }
 

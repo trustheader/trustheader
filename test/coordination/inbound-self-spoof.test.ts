@@ -93,6 +93,16 @@ it("joins a crafted inbound self-spoof signal to its assessable receipt and corr
   });
 });
 
+it("persists only the reply domain for an assessable mismatch", async () => {
+  const row = await ingestAndRead("different-reply", "reply-to-mismatch", [
+    "Reply-To: <private-reply@reply.invalid>",
+    `Authentication-Results: ${mailboxMx}; dmarc=pass header.from=${domain}`,
+  ]);
+  expect(JSON.parse(row?.signal_evidence ?? "null")).toMatchObject({
+    fromDomain: domain,
+    replyToDomain: "reply.invalid",
+  });
+});
 it.each([
   ["component-failure-after-dmarc-pass", `dmarc=pass header.from=${domain}; spf=fail; dkim=fail`],
   ["different-from-domain", "dmarc=fail header.from=elsewhere.invalid"],
@@ -149,7 +159,7 @@ it("rejects an oversized authentication header via SMTP before queuing any metad
 
 async function ingestAndRead(
   receiptId: string,
-  kind: "self-spoof" | "not-assessable",
+  kind: "self-spoof" | "not-assessable" | "reply-to-mismatch",
   headers: readonly string[],
 ) {
   const queued: InboundQueueMessage[] = [];
@@ -161,9 +171,11 @@ async function ingestAndRead(
     throw new Error("expected one inbound-copy from ingest");
   }
   expect(JSON.stringify(body)).not.toMatch(
-    /envelope-sender|synthetic-sender|synthetic-recipient|synthetic-body-marker/u,
+    /private-reply|envelope-sender|synthetic-sender|synthetic-recipient|synthetic-body-marker/u,
   );
 
+  const scheduleNextRun = vi.fn(async () => undefined);
+  const getByName = vi.fn(() => ({ scheduleNextRun }));
   const delivery = {
     id: receiptId,
     timestamp: new Date(receivedAt),
@@ -184,10 +196,14 @@ async function ingestAndRead(
         ackAll: vi.fn(),
         retryAll: vi.fn(),
       },
-      env as Cloudflare.ProcessorEnv,
+      { ...env, TENANT_COORDINATOR: { getByName } } as unknown as Cloudflare.ProcessorEnv,
     );
   } finally {
     network.mockRestore();
+  }
+  if (receiptId === "monitored-from-dmarc-fail" || kind === "reply-to-mismatch") {
+    expect(getByName).toHaveBeenCalledWith(tenantId);
+    expect(scheduleNextRun).toHaveBeenCalledWith("alert-evaluation", expect.any(Number), "inbound");
   }
   expect(delivery.ack).toHaveBeenCalledOnce();
   expect(delivery.retry).not.toHaveBeenCalled();

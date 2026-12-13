@@ -36,6 +36,7 @@ it("returns skipped without evaluating when no prober client is configured", asy
 
 it("passes structured STARTTLS, certificate and TLSA evidence to a check", async () => {
   const result = probeResult();
+  const observeExpiry = vi.fn();
   const evaluate = vi.fn(() =>
     Promise.resolve({
       checkId: "tls-live-starttls",
@@ -48,7 +49,7 @@ it("passes structured STARTTLS, certificate and TLSA evidence to a check", async
 
   const finding = await runSmtpProbeCheck({
     checkId: "tls-live-starttls",
-    client: { probe: () => Promise.resolve(result) },
+    client: { observeExpiry, probe: () => Promise.resolve(result) },
     tenantId: "tenant-one",
     authorizer: authorizer(),
     request: request(),
@@ -57,6 +58,7 @@ it("passes structured STARTTLS, certificate and TLSA evidence to a check", async
 
   expect(finding.status).toBe("pass");
   expect(evaluate).toHaveBeenCalledWith(result);
+  expect(observeExpiry).toHaveBeenCalledWith("mx.example.invalid", "2026-09-18T00:00:00.000Z");
 });
 
 it("rejects TLSA match indexes outside the request record list", async () => {

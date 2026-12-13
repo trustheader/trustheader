@@ -69,6 +69,15 @@ const inputs: readonly AlertEmailInput[] = [
     ...links,
   },
   {
+    kind: "incident",
+    title: "Domain renewal due",
+    step: "Check the renewal date.",
+    severity: "warn",
+    policyDomain: null,
+    eventType: "registration-expiry-approaching",
+    ...links,
+  },
+  {
     kind: "generic-alert",
     severity: "info",
     policyDomain: null,
@@ -121,6 +130,7 @@ const expectedTemplateKinds: readonly AlertEmailTemplateKind[] = [
   "failure-spike",
   "tls-delivery",
   "no-report",
+  "incident",
   "generic-alert",
   "scheduled-export",
   "daily-digest",
@@ -133,6 +143,7 @@ const parityFacts: Readonly<Record<AlertEmailTemplateKind, readonly string[]>> =
   "failure-spike": ["SPF", "3.4×", "11.2%"],
   "tls-delivery": ["certificate-expired", "mx1.example.com", "17"],
   "no-report": ["Quiet since", "2026-08-18T10:00:00.000Z"],
+  incident: ["Domain renewal due", "Check the renewal date."],
   "generic-alert": ["synthetic-event", "All monitored domains"],
   "scheduled-export": ["summary.html", "2026-08-18T00:00:00.000Z"],
   "daily-digest": ["New sender needs review", "2026-08-18T00:00:00.000Z"],
@@ -802,3 +813,65 @@ function scheduledSummaryEvent(
     dedupeWindowSeconds: 0,
   };
 }
+
+it("gives incident-specific guidance in email and both chat channels", async () => {
+  const { renderSlackAlert } = await import("../../src/alerting/channels/slack");
+  const { renderTeamsAlert } = await import("../../src/alerting/channels/teams");
+  for (const eventType of [
+    "lockdown-record-drift",
+    "lockdown-sending-observed",
+    "dependency-failure",
+    "registration-change",
+    "registration-expiry-approaching",
+    "inbound-spoof-observed",
+    "lookalike-correspondent-observed",
+    "first-contact-surge",
+    "correspondent-posture-regression",
+    "dns-record-drift",
+    "assessment-score-regression",
+    "unknown-payload-volume-spike",
+    "ingest-pipeline-quiet",
+    "dkim-selector-lifecycle",
+    "dkim-key-age",
+    "dkim-weak-key",
+    "mx-tls-expiry",
+    "spf-budget-exhausted",
+    "reply-to-mismatch",
+  ]) {
+    const event = {
+      tenantId: "default",
+      ruleId: 1,
+      ruleType: eventType,
+      eventKey: null,
+      policyDomain: "example.invalid",
+      eventType,
+      severity: "warn",
+      detail: "private-content",
+      delivery: "immediate",
+      channelIds: ["primary"],
+      dedupeWindowSeconds: 0,
+    } as const;
+    expect(alertEmailTemplateKind(event), eventType).not.toBe("generic-alert");
+    if (eventType === "mx-tls-expiry") {
+      const warning = { ...event, detail: JSON.stringify({ window: 14, host: "private-content" }) };
+      for (const output of [
+        renderAlertDispatchEmail(warning, links).text,
+        JSON.stringify(renderSlackAlert(warning, links.surfaceHref)),
+        JSON.stringify(renderTeamsAlert(warning, links.surfaceHref)),
+      ]) {
+        expect(output).toContain("within 14 days");
+        expect(output).not.toContain("private-content");
+      }
+    }
+    const email = renderAlertDispatchEmail(event, links);
+    for (const output of [
+      email.text,
+      email.html,
+      JSON.stringify(renderSlackAlert(event, links.surfaceHref)),
+      JSON.stringify(renderTeamsAlert(event, links.surfaceHref)),
+    ]) {
+      expect(output).toContain("Next step");
+      expect(output).not.toContain("private-content");
+    }
+  }
+});

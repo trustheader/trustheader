@@ -510,6 +510,7 @@ export interface LeaseKindHandler {
 }
 
 export interface CoordinatorRunContext {
+  readonly triggeredAt?: Readonly<Record<string, number>>;
   tenantId: string;
   leaseId: string;
   cursor: string | null;

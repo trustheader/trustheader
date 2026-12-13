@@ -1,5 +1,6 @@
 import { channelTestCopy } from "../shared/operator-copy";
 import type { AlertDispatchRequest } from "./engine";
+import { incidentCopy } from "./incident-copy";
 import type { FrozenAlertDigest } from "./maintenance";
 
 export interface RenderedAlertEmail {
@@ -137,6 +138,7 @@ export type AlertEmailInput =
   | TlsDeliveryEmail
   | NoReportEmail
   | ScheduledExportEmail
+  | (Omit<GenericAlertEmail, "kind"> & { kind: "incident"; title: string; step: string })
   | GenericAlertEmail
   | DailyDigestEmail;
 
@@ -215,7 +217,7 @@ export function renderDailyDigestEmail(
       surfaceHref: alertHref(links.surfaceHref, policyDomain),
     }));
   const findings = digest.members.map((member) => ({
-    title: `${humanEventType(member.eventType)} — ${member.policyDomain ?? "All monitored domains"}`,
+    title: `${incidentCopy(member.eventType, member.detail)?.title ?? humanEventType(member.eventType)} — ${member.policyDomain ?? "All monitored domains"}`,
     detail: digestFindingDetail(member),
     surfaceHref: alertHref(links.surfaceHref, member.policyDomain),
   }));
@@ -246,6 +248,32 @@ function emailBody(input: AlertEmailInput): EmailBody {
       return noReportBody(input);
     case "scheduled-export":
       return scheduledExportBody(input);
+    case "incident": {
+      const scope = input.policyDomain ?? "All monitored domains";
+      return {
+        subject: "TrustHeader: " + input.title,
+        preheader: input.step,
+        category: "Security alert",
+        tone: input.severity,
+        heading: input.title,
+        introduction: "Review the finding and its scope before making changes.",
+        evidenceHtml: detailList([
+          ["Scope", scope],
+          ["Severity", input.severity],
+          ["Next step", input.step],
+        ]),
+        evidenceText: [
+          "Scope: " + scope,
+          "Severity: " + input.severity,
+          "Next step: " + input.step,
+        ],
+        reassurance: "Open the alert to see the supporting evidence.",
+        actionLabel: "Review alert",
+        actionHref: input.surfaceHref,
+        subscriptionReason: "This channel receives " + input.eventType + " alerts.",
+        settingsHref: input.settingsHref,
+      };
+    }
     case "generic-alert":
       return genericAlertBody(input);
     case "daily-digest":
@@ -343,6 +371,16 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
       ...links,
     };
   }
+  const copy = incidentCopy(event.eventType, event.detail);
+  if (copy)
+    return {
+      kind: "incident",
+      ...copy,
+      ...links,
+      severity: event.severity,
+      policyDomain: event.policyDomain,
+      eventType: event.eventType,
+    };
   return {
     kind: "generic-alert",
     severity: event.severity,

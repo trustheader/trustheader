@@ -185,6 +185,8 @@ describe("public TLS report HTTPS ingestion", () => {
       }),
     } as unknown as D1Database;
 
+    const scheduleNextRun = vi.fn(async () => undefined);
+    const getByName = vi.fn(() => ({ scheduleNextRun }));
     const dlqMessages: unknown[] = [];
     const acked: number[] = [];
     const retried: number[] = [];
@@ -204,6 +206,7 @@ describe("public TLS report HTTPS ingestion", () => {
         } as unknown as MessageBatch,
         {
           DB: db,
+          TENANT_COORDINATOR: { getByName },
           ARCHIVE: harness.environment.ARCHIVE as unknown as R2Bucket,
           ANALYTICS: { writeDataPoint: vi.fn() } as unknown as AnalyticsEngineDataset,
           CACHE: {
@@ -228,6 +231,12 @@ describe("public TLS report HTTPS ingestion", () => {
       consoleLog.mockRestore();
     }
 
+    expect(getByName).toHaveBeenCalledExactlyOnceWith("default");
+    expect(scheduleNextRun).toHaveBeenCalledExactlyOnceWith(
+      "alert-evaluation",
+      expect.any(Number),
+      "ingest",
+    );
     expect(acked).toEqual([1]);
     expect(retried).toEqual([]);
     expect(dlqMessages).toEqual([]);

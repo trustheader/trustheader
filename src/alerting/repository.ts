@@ -979,6 +979,9 @@ const domainScopedRuleTypes = new Set([
   "registration-change",
   "dependency-failure",
   "lockdown-drift",
+  "dkim-selector-health",
+  "mx-tls-expiry",
+  "spf-budget-exhausted",
   "inbound-spoof-observed",
 ]);
 

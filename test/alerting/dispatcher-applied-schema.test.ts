@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
@@ -7,10 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import { AlertEventDispatcher } from "../../src/alerting/engine";
 import {
-  createAlertRepository,
   type AlertDatabase,
   type AlertQuery,
   type AlertRepository,
+  createAlertRepository,
 } from "../../src/alerting/repository";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -348,6 +348,7 @@ function coordinator(operations: string[]) {
         suppressedUntil: null,
       });
     },
+    deferEvent: async () => undefined,
     confirmEvent(key: string, token: string) {
       operations.push(`confirm:${key}:${token}`);
       return Promise.resolve(true);

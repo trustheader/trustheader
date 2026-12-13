@@ -14,6 +14,7 @@ import {
   boundedErrorMessage,
   type TenantCoordinator,
 } from "../../src/coordination/tenant-coordinator";
+import { createD1MonitoredDomainStore } from "../../src/data/domains";
 import { handleAppRequest } from "../../src/workers/app";
 
 beforeAll(async () => {
@@ -1116,6 +1117,87 @@ describe("TenantCoordinator dispatch invariants", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("refreshes assessment and posture rules from their own evidence inside the daily interval", async () => {
+    const db = required(env.DB);
+    const tenantId = "combined-rules";
+    const domain = "combined.invalid";
+    const previous = new Date(Date.now() - 60_000).toISOString();
+    await db
+      .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, 'Combined', ?)")
+      .bind(tenantId, previous)
+      .run();
+    await createD1MonitoredDomainStore(db).insert(
+      tenantId,
+      domain,
+      "central",
+      "f".repeat(48),
+      previous,
+    );
+    await db.batch([
+      db
+        .prepare(`INSERT INTO alert_channel (tenant_id, channel_id, kind, enabled, target, created_at)
+        VALUES (?, 'combined', 'email', 1, 'alerts@example.invalid', ?)`)
+        .bind(tenantId, previous),
+      db
+        .prepare(`UPDATE alert_rule SET is_enabled=1, config_json=json_set(config_json,'$.channelIds',json_array('combined'))
+        WHERE tenant_id=? AND rule_type IN ('dkim-selector-health','mx-tls-expiry','spf-budget-exhausted','bimi-expiry','lookalike')`)
+        .bind(tenantId),
+      db
+        .prepare(`INSERT INTO alert_rule_evaluation (tenant_id,alert_rule_id,scope_kind,domain,last_evaluated_at)
+        SELECT tenant_id,id,'domain',subject_domain,? FROM alert_rule WHERE tenant_id=? AND is_enabled=1`)
+        .bind(previous, tenantId),
+    ]);
+    const refreshed = async () =>
+      (
+        await db
+          .prepare(`SELECT rule_type FROM alert_rule r JOIN alert_rule_evaluation e
+      ON r.tenant_id=e.tenant_id AND r.id=e.alert_rule_id
+      WHERE r.tenant_id=? AND e.last_evaluated_at>? ORDER BY rule_type`)
+          .bind(tenantId, previous)
+          .all<{ rule_type: string }>()
+      ).results.map((row) => row.rule_type);
+    await runInDurableObject(coordinator(tenantId), async (instance, state) => {
+      const worker = instance as TenantCoordinator;
+      await worker.scheduleNextRun("alert-evaluation", Date.now(), "assessment");
+      await worker.alarm();
+      const assessmentRules = [
+        "bimi-expiry",
+        "dkim-selector-health",
+        "mx-tls-expiry",
+        "spf-budget-exhausted",
+      ];
+      expect(await refreshed()).toEqual(assessmentRules);
+      await worker.scheduleNextRun("alert-evaluation", Date.now(), "lookalike");
+      await worker.alarm();
+      expect(await refreshed()).toEqual([...assessmentRules, "lookalike"].sort());
+      await state.storage.deleteAlarm();
+    });
+  });
+
+  it("wakes alerts only after the last scheduled assessment finishes", async () => {
+    const stub = coordinator("default");
+    const fetchSpy = mockEmptyDnsResponses();
+    try {
+      await runInDurableObject(stub, async (instance, state) => {
+        const worker = instance as TenantCoordinator;
+        await worker.enqueueSubject("assessment", "first.invalid", "scheduled");
+        await worker.enqueueSubject("assessment", "second.invalid", "scheduled");
+        expect(
+          state.storage.sql.exec("SELECT * FROM alert_trigger WHERE source='assessment'").toArray(),
+        ).toEqual([]);
+        await worker.scheduleNextRun("alert-evaluation", Date.now(), "assessment");
+        expect((await worker.getRunState("alert-evaluation")).status).toBe("idle");
+        await worker.alarm();
+        expect((await worker.getRunState("alert-evaluation")).status).toBe("idle");
+        await worker.alarm();
+        expect((await worker.getRunState("alert-evaluation")).status).toBe("scheduled");
+        state.storage.sql.exec("DELETE FROM schedule");
+        await state.storage.deleteAlarm();
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
   it("moves a failing subject behind later work and stops it after a bounded number of attempts", async () => {
     const stub = coordinator("default");
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -1281,6 +1363,9 @@ describe("assessment API coordination round trip", () => {
 
     const fetchSpy = mockEmptyDnsResponses();
     try {
+      await runInDurableObject(namespace.getByName("default"), (_instance, state) => {
+        state.storage.sql.exec("INSERT INTO alert_trigger VALUES ('assessment', 1)");
+      });
       const post = await handleAppRequest(
         new Request("https://dashboard.example.invalid/api/v1/assessments", {
           method: "POST",
@@ -1314,6 +1399,16 @@ describe("assessment API coordination round trip", () => {
             .bind("default", "example.invalid")
             .first<{ count: number }>();
           expect(completed?.count).toBe(1);
+          const triggeredAt = await runInDurableObject(
+            stub,
+            (_instance, state) =>
+              state.storage.sql
+                .exec<{ triggered_at: number | null }>(
+                  "SELECT triggered_at FROM alert_trigger WHERE source='assessment'",
+                )
+                .one().triggered_at,
+          );
+          expect(triggeredAt).toBeGreaterThan(1);
         },
         { timeout: 5_000, interval: 20 },
       );
@@ -1459,6 +1554,7 @@ async function resetCoordinator(name: string): Promise<void> {
       DELETE FROM schedule;
       DELETE FROM run_state;
       DELETE FROM event_claim;
+      DELETE FROM alert_trigger;
       DELETE FROM pending_subject;
       DELETE FROM subject_attempt;
     `);
@@ -1511,3 +1607,96 @@ function mockEmptyDnsResponses() {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+it.each([
+  {
+    key: "chat-deferred",
+    statusCode: null,
+    detail: "Slack notifications are rate limited; retry will be coordinated.",
+  },
+  { key: "http-429", statusCode: 429, detail: "Too many requests" },
+])(
+  "keeps $key unconfirmed but reserved beyond the claim grace period",
+  async ({ key, statusCode, detail }) => {
+    const { AlertEventDispatcher } = await import("../../src/alerting/engine");
+    const { createAlertRepository, createD1AlertDatabase } = await import(
+      "../../src/alerting/repository"
+    );
+    const db = required(env.DB);
+    const tenantId = "default";
+    const ruleId = await db
+      .prepare("SELECT id FROM alert_rule WHERE tenant_id=? ORDER BY id LIMIT 1")
+      .bind(tenantId)
+      .first<number>("id");
+    if (!ruleId) throw new Error("Missing rule");
+    await runInDurableObject(coordinator(tenantId), async (instance, state) => {
+      const worker = instance as TenantCoordinator;
+      const request = {
+        tenantId,
+        ruleId,
+        ruleType: "burst",
+        policyDomain: "example.invalid",
+        eventType: "burst",
+        eventKey: key,
+        channelIds: ["slack-primary"],
+        dedupeWindowSeconds: 300,
+        delivery: "immediate",
+        detail: null,
+        severity: "warn",
+      } as const;
+      const dispatcher = new AlertEventDispatcher({
+        coordinator: worker,
+        store: createAlertRepository(createD1AlertDatabase(db)),
+        now: () => new Date(),
+        id: () => crypto.randomUUID(),
+        delivery: {
+          async deliver() {
+            return {
+              outcome: "retryable-failure",
+              statusCode,
+              detail,
+            };
+          },
+        },
+      });
+      const started = Date.now();
+      expect((await dispatcher.dispatch(request)).state).toBe("pending");
+      const retry = state.storage.sql
+        .exec<{ next_run_at: number }>(
+          "SELECT next_run_at FROM schedule WHERE kind='alert-evaluation'",
+        )
+        .one();
+      expect(retry.next_run_at).toBeGreaterThanOrEqual(started + 61_000);
+      const attempts = await db
+        .prepare(
+          "SELECT attempt_number, status_code FROM alert_delivery_attempt a JOIN alert_event e ON e.tenant_id=a.tenant_id AND e.id=a.event_id WHERE e.tenant_id=? AND e.event_key=?",
+        )
+        .bind(tenantId, key)
+        .all();
+      expect(attempts.results).toEqual(
+        statusCode === null ? [] : [{ attempt_number: 1, status_code: 429 }],
+      );
+      const claim = state.storage.sql
+        .exec<{ claim_token: string; confirmed_at: number | null }>(
+          "SELECT claim_token,confirmed_at FROM event_claim WHERE event_key=?",
+          key,
+        )
+        .one();
+      expect(claim.confirmed_at).toBeNull();
+      state.storage.sql.exec(
+        "UPDATE event_claim SET claimed_at=? WHERE event_key=?",
+        Date.now() - 61000,
+        key,
+      );
+      expect((await dispatcher.dispatch(request)).state).toBe("suppressed");
+      expect(
+        await db
+          .prepare("SELECT COUNT(*) AS n FROM alert_event WHERE tenant_id=? AND event_key=?")
+          .bind(tenantId, key)
+          .first("n"),
+      ).toBe(1);
+      expect(await worker.confirmEvent(key, claim.claim_token)).toBe(true);
+      await state.storage.deleteAlarm();
+    });
+  },
+);

@@ -12,6 +12,7 @@ export const INBOUND_ALERT_RULE_TYPES = [
   "correspondent-posture-regression",
   "lookalike-correspondent-observed",
   "first-contact-surge",
+  "reply-to-mismatch",
 ] as const;
 
 export type InboundAlertRuleType = (typeof INBOUND_ALERT_RULE_TYPES)[number];
@@ -71,6 +72,11 @@ export const INBOUND_ALERT_RULE_DEFAULTS: readonly InboundAlertRuleDefault[] = O
     ruleType: "first-contact-surge",
     enabled: false,
     config: config("warn", "digest", 5),
+  }),
+  Object.freeze({
+    ruleType: "reply-to-mismatch",
+    enabled: false,
+    config: config("warn", "immediate", 1),
   }),
 ]);
 

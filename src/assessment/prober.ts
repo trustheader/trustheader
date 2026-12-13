@@ -124,6 +124,7 @@ export interface SmtpProbeResultV1 {
 }
 
 export interface SmtpProberClient {
+  readonly observeExpiry?: (host: string, expiresAt: string) => void;
   probe(request: SmtpProbeRequestV1): Promise<SmtpProbeResultV1>;
 }
 
@@ -226,6 +227,13 @@ export async function runSmtpProbeCheck(input: {
     result.tlsa.matchedRecordIndexes.some((index) => index >= input.request.tlsaRecords.length)
   ) {
     throw new Error("SMTP probe result does not match its request");
+  }
+  if (
+    result.status === "completed" &&
+    result.starttls.negotiated &&
+    result.tls.leafExpiresAt !== null
+  ) {
+    input.client.observeExpiry?.(result.target.mxHost, result.tls.leafExpiresAt);
   }
   const finding = await input.evaluate(result);
   if (finding.checkId !== input.checkId) {

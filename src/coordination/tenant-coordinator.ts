@@ -25,6 +25,28 @@ export function assessmentScheduleDue(value: string | undefined, cron: string): 
   );
 }
 
+const triggerRules = {
+  assessment: [
+    "dns-drift-policy-downgrade",
+    "compliance-posture-regression",
+    "bimi-expiry",
+    "dkim-selector-health",
+    "mx-tls-expiry",
+    "spf-budget-exhausted",
+  ],
+  ingest: [
+    "ingest-pipeline-health",
+    "failure-spike-delivery-health",
+    "new-sender",
+    "compliance-posture-regression",
+  ],
+  inbound: ["inbound-spoof-observed", "lookalike-correspondent-observed", "reply-to-mismatch"],
+  lookalike: ["lookalike"],
+  portfolio: ["registration-change", "dependency-failure", "lockdown-drift"],
+  correspondent: ["correspondent-posture-regression"],
+} as const;
+type AlertSource = keyof typeof triggerRules;
+
 const LEASE_KINDS: readonly LeaseKind[] = [
   "assessment",
   "alert-evaluation",
@@ -68,6 +90,7 @@ type ClaimRow = Record<string, SqlStorageValue> & {
   claim_token: string;
   claimed_at: number;
   confirmed_at: number | null;
+  deferred_until: number | null;
 };
 
 type SubjectRow = Record<string, SqlStorageValue> & {
@@ -89,6 +112,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         lease_id TEXT NOT NULL,
         expires_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS alert_trigger (
+        source TEXT PRIMARY KEY,
+        triggered_at INTEGER
+      );
       CREATE TABLE IF NOT EXISTS schedule (
         kind TEXT PRIMARY KEY,
         next_run_at INTEGER NOT NULL
@@ -106,7 +133,8 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         event_key TEXT PRIMARY KEY,
         claim_token TEXT NOT NULL,
         claimed_at INTEGER NOT NULL,
-        confirmed_at INTEGER
+        confirmed_at INTEGER,
+        deferred_until INTEGER
       );
       CREATE INDEX IF NOT EXISTS event_claim_expiry ON event_claim (confirmed_at, claimed_at);
       CREATE TABLE IF NOT EXISTS pending_subject (
@@ -124,6 +152,12 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         PRIMARY KEY (kind, subject)
       );
     `);
+    const columns = this.ctx.storage.sql
+      .exec<{ name: string }>("PRAGMA table_info(event_claim)")
+      .toArray();
+    if (!columns.some((column) => column.name === "deferred_until")) {
+      this.ctx.storage.sql.exec("ALTER TABLE event_claim ADD COLUMN deferred_until INTEGER");
+    }
     this.#handlers = createLeaseKindHandlerRegistry(this.env, this.ctx.storage);
   }
 
@@ -168,8 +202,24 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     return Promise.resolve(true);
   }
 
-  async scheduleNextRun(kind: LeaseKind, atEpochMs: number): Promise<void> {
-    const scheduledAt = normalizedEpochMs(atEpochMs);
+  async scheduleNextRun(kind: LeaseKind, atEpochMs: number, source?: AlertSource): Promise<void> {
+    let scheduledAt = normalizedEpochMs(atEpochMs);
+    if (kind === "alert-evaluation" && source) {
+      // The cron seals the batch after the final enqueue. A null time means
+      // that a subject is still queued or already running under the lease.
+      const waiting =
+        source === "assessment" &&
+        (this.#peekSubject("assessment") !== null ||
+          (this.#lease("assessment")?.expires_at ?? 0) > Date.now());
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO alert_trigger(source,triggered_at) VALUES (?,?)",
+        source,
+        waiting ? null : scheduledAt,
+      );
+      if (waiting) return;
+    }
+    if (kind === "alert-evaluation")
+      scheduledAt = Math.min(scheduledAt, this.#nextRunAt(kind) ?? scheduledAt);
     this.ctx.storage.sql.exec(
       `INSERT INTO schedule (kind, next_run_at) VALUES (?, ?)
        ON CONFLICT (kind) DO UPDATE SET next_run_at = excluded.next_run_at`,
@@ -184,21 +234,16 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     const now = Date.now();
     this.ctx.storage.sql.exec(
       `DELETE FROM event_claim WHERE confirmed_at < ?
-        OR (confirmed_at IS NULL AND claimed_at <= ?)`,
+        OR (confirmed_at IS NULL AND claimed_at <= ? AND (deferred_until IS NULL OR deferred_until <= ?))`,
       now - 30 * 86_400_000,
       now - CLAIM_GRACE_MS,
+      now,
     );
-    const existing = this.ctx.storage.sql
-      .exec<ClaimRow>(
-        `SELECT claim_token, claimed_at, confirmed_at
-         FROM event_claim WHERE event_key = ?`,
-        eventKey,
-      )
-      .toArray()[0];
-    if (existing !== undefined) {
+    const existing = this.#claim(eventKey);
+    if (existing !== null) {
       const suppressedUntil =
         existing.confirmed_at === null
-          ? existing.claimed_at + CLAIM_GRACE_MS
+          ? Math.max(existing.claimed_at + CLAIM_GRACE_MS, existing.deferred_until ?? 0)
           : existing.confirmed_at + normalizedWindow(withinMs);
       if (suppressedUntil > now) {
         return Promise.resolve({
@@ -217,7 +262,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
        ON CONFLICT (event_key) DO UPDATE SET
          claim_token = excluded.claim_token,
          claimed_at = excluded.claimed_at,
-         confirmed_at = NULL`,
+         confirmed_at = NULL, deferred_until=NULL`,
       eventKey,
       claimToken,
       now,
@@ -229,18 +274,30 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     });
   }
 
+  /** Reserve only the persisted event's token while delivery waits for the rate limit to reset. */
+  deferEvent(key: string, claimToken: string, withinMs: number): Promise<void> {
+    this.ctx.storage.sql.exec(
+      `UPDATE event_claim SET deferred_until = claimed_at + ?
+       WHERE event_key = ? AND claim_token = ? AND confirmed_at IS NULL`,
+      normalizedWindow(withinMs),
+      key,
+      claimToken,
+    );
+    return Promise.resolve();
+  }
+
   confirmEvent(key: string, claimToken: string): Promise<boolean> {
     const now = Date.now();
     const existing = this.#claim(key);
     if (
       existing?.claim_token !== claimToken ||
       existing.confirmed_at !== null ||
-      existing.claimed_at + CLAIM_GRACE_MS <= now
+      Math.max(existing.claimed_at + CLAIM_GRACE_MS, existing.deferred_until ?? 0) <= now
     ) {
       return Promise.resolve(false);
     }
     this.ctx.storage.sql.exec(
-      `UPDATE event_claim SET confirmed_at = ?
+      `UPDATE event_claim SET confirmed_at = ?, deferred_until=NULL
        WHERE event_key = ? AND claim_token = ? AND confirmed_at IS NULL`,
       now,
       key,
@@ -263,7 +320,11 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     return Promise.resolve(true);
   }
 
-  async enqueueSubject(kind: LeaseKind, subject: string): Promise<EnqueueResult> {
+  async enqueueSubject(
+    kind: LeaseKind,
+    subject: string,
+    source: "manual" | "scheduled" = "manual",
+  ): Promise<EnqueueResult> {
     const pendingSubject = requiredValue(subject, "subject");
     const now = Date.now();
     const state = this.#stateRow(kind);
@@ -294,6 +355,12 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       pendingSubject,
       now,
     );
+    // A manual request seals its own batch. The cron seals only after its final enqueue.
+    if (kind === "assessment" && source === "manual") {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO alert_trigger(source, triggered_at) VALUES ('assessment', NULL)",
+      );
+    }
     this.#clearAttempts(kind, pendingSubject);
     const existing = this.#nextRunAt(kind);
     const scheduledFor = existing !== null && existing <= now ? existing : now;
@@ -396,6 +463,18 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     await this.#rearmAlarm();
   }
 
+  #alertTriggers(): Record<string, number> {
+    const times: Record<string, number> = {};
+    for (const { source, triggered_at } of this.ctx.storage.sql.exec<{
+      source: AlertSource;
+      triggered_at: number;
+    }>("SELECT source,triggered_at FROM alert_trigger WHERE triggered_at IS NOT NULL")) {
+      for (const rule of triggerRules[source])
+        times[rule] = Math.max(times[rule] ?? 0, triggered_at);
+    }
+    return times;
+  }
+
   async #dispatchKind(
     kind: LeaseKind,
     retryCount: number,
@@ -415,6 +494,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     try {
       const result = await handlers[kind].runChunk({
         tenantId,
+        ...(kind === "alert-evaluation" ? { triggeredAt: this.#alertTriggers() } : {}),
         leaseId: lease.leaseId,
         cursor: subject,
         // An assessment can still need to write its failure row after a handler rejects.
@@ -473,6 +553,15 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       }
     } finally {
       await this.releaseLease(kind, lease.leaseId);
+      if (
+        kind === "assessment" &&
+        this.#peekSubject(kind) === null &&
+        this.ctx.storage.sql
+          .exec("SELECT 1 FROM alert_trigger WHERE source='assessment' AND triggered_at IS NULL")
+          .toArray().length
+      ) {
+        await this.scheduleNextRun("alert-evaluation", Date.now(), "assessment");
+      }
     }
   }
 
@@ -488,7 +577,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     return (
       this.ctx.storage.sql
         .exec<ClaimRow>(
-          `SELECT claim_token, claimed_at, confirmed_at
+          `SELECT claim_token, claimed_at, confirmed_at, deferred_until
            FROM event_claim WHERE event_key = ?`,
           key,
         )

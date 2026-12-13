@@ -380,3 +380,32 @@ function directHeaders() {
     authenticationResults: ["mx.mailbox.invalid; dmarc=pass"],
   };
 }
+
+it("uses only the bounded reply domain from the selected message", async () => {
+  const { extractInboundHeaders } = await import("../../../src/ingest/inbound/headers");
+  const extract = async (reply: string) =>
+    (
+      await extractInboundHeaders(
+        new Blob([
+          `From: sender@tenant.invalid\r\nAuthentication-Results: mx.mailbox.invalid; dmarc=pass\r\n${reply}\r\n\r\nprivate-body`,
+        ]).stream(),
+        undefined,
+      )
+    ).outer;
+  const headers = await extract("Reply-To: Display <private-local@OTHER.invalid>");
+  expect(headers).toMatchObject({ replyToDomain: "other.invalid" });
+  expect(JSON.stringify(headers)).not.toMatch(/private-|Display/);
+  expect(
+    detectInboundSignals({
+      headers,
+      authentication: authentication([observation()]),
+      quality: assessInboundEvidence({ mxObservation: directMx, headers }),
+      monitoredDomains: [],
+      receiptId: "receipt-reply",
+      observedAt: "2026-08-26T00:00:00.000Z",
+    }),
+  ).toContainEqual(expect.objectContaining({ kind: "reply-to-mismatch" }));
+  expect(
+    (await extract("Reply-To: a@one.invalid\r\nReply-To: b@two.invalid")).replyToDomain,
+  ).toBeUndefined();
+});

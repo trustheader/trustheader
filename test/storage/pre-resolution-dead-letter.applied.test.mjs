@@ -1,10 +1,10 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { Miniflare } from "miniflare";
 import { describe, expect, it, vi } from "vitest";
 import { unstable_splitSqlQuery } from "wrangler";
-import { createProcessorHandler } from "../../src/workers/processor.ts";
-import { createD1TriageDatabase, recordTriage } from "../../src/storage/triage.ts";
 import { createD1ReceiptEventDatabase } from "../../src/storage/receipt-events.ts";
+import { createD1TriageDatabase, recordTriage } from "../../src/storage/triage.ts";
+import { createProcessorHandler } from "../../src/workers/processor.ts";
 
 const key = "raw/unknown/2026-09-01/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml";
 const body = {
@@ -23,6 +23,11 @@ function delivery(payload) {
   return { body: payload, attempts: 1, ack: vi.fn(), retry: vi.fn() };
 }
 
+const statements = readdirSync("migrations")
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .flatMap((file) => unstable_splitSqlQuery(readFileSync(`migrations/${file}`, "utf8")));
+
 async function fixture() {
   const runtime = new Miniflare({
     workers: [
@@ -35,7 +40,14 @@ async function fixture() {
             modules: {
               "index.js": {
                 type: "esm",
-                contents: "export default { fetch() { return new Response('local proof'); } };",
+                // Prepare statements inside the Worker to avoid a proxy call per statement.
+                contents: `export default {
+                  async fetch(request, env) {
+                    const statements = await request.json();
+                    await env.DB.batch(statements.map(sql => env.DB.prepare(sql)));
+                    return new Response(null, {status: 204});
+                  }
+                };`,
               },
             },
           },
@@ -44,18 +56,26 @@ async function fixture() {
       },
     ],
   });
+  const setup = await runtime.dispatchFetch("https://example.invalid/", {
+    method: "POST",
+    body: JSON.stringify(statements),
+  });
+  if (!setup.ok) throw new Error("D1 schema setup failed");
   const DB = await runtime.getD1Database("DB");
-  for (const file of readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    for (const sql of unstable_splitSqlQuery(readFileSync(`migrations/${file}`, "utf8"))) {
-      await DB.prepare(sql).run();
-    }
-  }
+  const wakes = vi.fn();
+  const getByName = vi.fn((tenantId) => ({
+    scheduleNextRun: async (...args) => wakes(tenantId, ...args),
+  }));
   return {
+    wakes,
     runtime,
     DB,
-    env: { DB, CACHE: {}, REPORTING_DOMAIN: "reports.example.com" },
+    env: {
+      DB,
+      TENANT_COORDINATOR: { getByName },
+      CACHE: {},
+      REPORTING_DOMAIN: "reports.example.com",
+    },
   };
 }
 
@@ -95,6 +115,7 @@ describe("processor dead letters on local Workers D1 with foreign keys", () => {
         const handler = createProcessorHandler();
         await handler.queue({ queue: "ingest-dlq", messages: [message] }, f.env);
         await handler.queue({ queue: "ingest-dlq", messages: [message] }, f.env);
+        expect(f.env.TENANT_COORDINATOR.getByName).not.toHaveBeenCalled();
         expect(message.retry).not.toHaveBeenCalled();
         expect(message.ack).toHaveBeenCalledTimes(2);
         expect(
@@ -130,6 +151,15 @@ describe("processor dead letters on local Workers D1 with foreign keys", () => {
       const handler = createProcessorHandler();
       for (let repeat = 0; repeat < 2; repeat++) {
         await handler.queue({ queue: "ingest-dlq", messages: [unresolved, ...resolved] }, f.env);
+      }
+      expect(f.wakes).toHaveBeenCalledTimes(4);
+      for (const tenant of ["tenant-a", "tenant-b"]) {
+        expect(f.wakes).toHaveBeenCalledWith(
+          tenant,
+          "alert-evaluation",
+          expect.any(Number),
+          "ingest",
+        );
       }
       for (const message of [unresolved, ...resolved]) {
         expect(message.ack).toHaveBeenCalledTimes(2);

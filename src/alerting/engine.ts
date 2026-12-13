@@ -80,6 +80,7 @@ interface DispatchCoordinator {
     claimToken: string | null;
     suppressedUntil: number | null;
   }>;
+  deferEvent(key: string, claimToken: string, withinMs: number): Promise<void>;
   confirmEvent(key: string, claimToken: string): Promise<boolean>;
   releaseClaim(key: string, claimToken: string): Promise<boolean>;
   scheduleNextRun(kind: "alert-evaluation", atEpochMs: number): Promise<void>;
@@ -237,6 +238,7 @@ export class AlertEventDispatcher {
 
     let delivered = 0;
     let retryable = 0;
+    let rateLimitDeferred = false;
     let retryDelayMs: number | null = null;
     for (const channelId of request.channelIds) {
       let result: Awaited<ReturnType<DispatchDelivery["deliver"]>>;
@@ -252,6 +254,7 @@ export class AlertEventDispatcher {
         };
       }
       if (isChatCeilingDeferral(result.outcome, result.statusCode, result.detail)) {
+        rateLimitDeferred = true;
         retryable += 1;
         retryDelayMs =
           retryDelayMs === null
@@ -275,9 +278,9 @@ export class AlertEventDispatcher {
       if (result.outcome === "delivered") delivered += 1;
       if (result.outcome === "retryable-failure") {
         retryable += 1;
-        const delay = isRateLimitedFailure(result.statusCode, result.detail)
-          ? RATE_LIMIT_RETRY_DELAY_MS
-          : RETRY_BASE_MS;
+        const rateLimited = isRateLimitedFailure(result.statusCode, result.detail);
+        rateLimitDeferred ||= rateLimited;
+        const delay = rateLimited ? RATE_LIMIT_RETRY_DELAY_MS : RETRY_BASE_MS;
         retryDelayMs = retryDelayMs === null ? delay : Math.min(retryDelayMs, delay);
       }
     }
@@ -302,6 +305,13 @@ export class AlertEventDispatcher {
         "alert-evaluation",
         this.#now().getTime() + (retryDelayMs ?? RETRY_BASE_MS),
       );
+      if (rateLimitDeferred && request.eventKey !== null && claimToken !== null) {
+        await this.#coordinator.deferEvent(
+          request.eventKey,
+          claimToken,
+          Math.min(MAX_CAPACITY_DEFERRAL_MS, request.dedupeWindowSeconds * 1000),
+        );
+      }
       return { state: "pending", delivered: 0 };
     }
     await this.#store.setEventDeliveryState(

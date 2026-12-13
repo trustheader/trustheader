@@ -42,6 +42,9 @@ const alertRuleNames = new Map([
   ["ingest-pipeline-health", "Unexpected report formats or errors"],
   ["ingest-pipeline-quiet", "Incoming reports stopped"],
   ["no-report", "No DMARC aggregate report"],
+  ["dkim-selector-health", "DKIM selector health"],
+  ["mx-tls-expiry", "MX TLS certificate expiry"],
+  ["spf-budget-exhausted", "SPF lookup budget"],
   ["lookalike", "Lookalike certificate"],
   ["bimi-expiry", "BIMI certificate expiry"],
   ["registration-change", "Registration change"],
@@ -50,6 +53,7 @@ const alertRuleNames = new Map([
   ["inbound-spoof-observed", "Possible impersonation of your domain"],
   ["correspondent-posture-regression", "Sender’s email security weakened"],
   ["lookalike-correspondent-observed", "Lookalike sender domain detected"],
+  ["reply-to-mismatch", "Reply-To domain differs from sender"],
   ["first-contact-surge", "Spike in mail from new senders"],
 ]);
 

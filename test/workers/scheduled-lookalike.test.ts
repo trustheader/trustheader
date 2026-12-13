@@ -81,6 +81,41 @@ function syntheticEnvironment(
 }
 
 describe("scheduled lookalike per-invocation budget", () => {
+  it("wakes alert evaluation once per tenant after persisting new lookalike findings", async () => {
+    const { env } = syntheticEnvironment(["alpha.invalid", "beta.invalid"], { queryBudget: "2" });
+    const writes: string[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      return Response.json(
+        url.searchParams.has("after")
+          ? []
+          : [
+              {
+                id: "issuance-1",
+                tbs_sha256: "tbs-1",
+                dns_names: [url.searchParams.get("domain")],
+                not_before: "2026-08-20T11:00:00Z",
+                not_after: "2026-09-20T11:00:00Z",
+              },
+            ],
+      );
+    });
+    env.DB.batch = async () => {
+      writes.push("write");
+      return [];
+    };
+    const summary = await runScheduledLookalikeMonitoring(env, {
+      now: () => Date.parse("2026-08-20T12:00:00Z"),
+      fetcher,
+      minIntervalMs: 0,
+      scheduleAlertEvaluation: async (tenantId) => {
+        writes.push(tenantId);
+      },
+    });
+    expect(summary).toMatchObject({ findings: 2, failedDomains: 0 });
+    expect(writes).toEqual(["write", "write", "tenant-synthetic"]);
+  });
+
   it("shares LOOKALIKE_CT_QUERY_BUDGET across all scheduled domains without exceeding the cap", async () => {
     const domains = [
       "alpha.invalid",

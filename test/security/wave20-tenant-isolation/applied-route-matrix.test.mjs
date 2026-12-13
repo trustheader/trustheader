@@ -275,7 +275,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
-        alert_rule: 11,
+        alert_rule: 15,
         audit_event: 11,
         diagnostics_daily_counters: 60,
         dkim_key_observation: 6,

@@ -82,6 +82,8 @@ it("dead-letters a domain-keyed operator upload with missing storage fields", as
     retry: vi.fn(),
   } satisfies Message<IngestMessage>;
 
+  const scheduleNextRun = vi.fn(async () => undefined);
+  const getByName = vi.fn(() => ({ scheduleNextRun }));
   await handler.queue(
     {
       queue: "dmarc-reporties-ingest",
@@ -92,6 +94,7 @@ it("dead-letters a domain-keyed operator upload with missing storage fields", as
     },
     {
       ...env,
+      TENANT_COORDINATOR: { getByName },
       DB: database(),
       ARCHIVE: required(env.ARCHIVE),
       TELEMETRY_SUBJECT_KEY_SECRET_STORE: {
@@ -100,6 +103,8 @@ it("dead-letters a domain-keyed operator upload with missing storage fields", as
     } as unknown as Cloudflare.ProcessorEnv,
   );
 
+  expect(getByName).toHaveBeenCalledWith("triage-applied-schema");
+  expect(scheduleNextRun).toHaveBeenCalledWith("alert-evaluation", expect.any(Number), "ingest");
   expect(queuedMessage.ack).toHaveBeenCalledOnce();
   expect(queuedMessage.retry).not.toHaveBeenCalled();
   expect(deadLetters).toEqual([

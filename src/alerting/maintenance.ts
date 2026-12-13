@@ -104,6 +104,7 @@ export interface AlertMaintenanceCoordinator {
     claimToken: string | null;
     suppressedUntil: number | null;
   }>;
+  deferEvent(key: string, claimToken: string, withinMs: number): Promise<void>;
   confirmEvent(key: string, claimToken: string): Promise<boolean>;
   scheduleNextRun(kind: "alert-evaluation", atEpochMs: number): Promise<void>;
 }
@@ -164,6 +165,7 @@ export class AlertMaintenanceProcessor {
           obligation.lastOutcome === "delivered" || obligation.anotherChannelDelivered,
       );
       let retryable = false;
+      let rateLimitDeferred = false;
       for (const obligation of obligations) {
         if (deadlineReached(this.#now(), options.deadlineAt)) {
           await this.#coordinator.scheduleNextRun("alert-evaluation", this.#now().getTime());
@@ -182,6 +184,7 @@ export class AlertMaintenanceProcessor {
           !capacityDeferralExpired(obligation.createdAt, now)
         ) {
           retryable = true;
+          rateLimitDeferred = true;
           nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
           continue;
         }
@@ -211,6 +214,7 @@ export class AlertMaintenanceProcessor {
           !capacityDeferralExpired(obligation.createdAt, now)
         ) {
           deferredChannels.add(obligation.channelId);
+          rateLimitDeferred = true;
           retryable = true;
           nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
           continue;
@@ -232,6 +236,7 @@ export class AlertMaintenanceProcessor {
         if (result.outcome === "retryable-failure" && obligation.attemptNumber < MAX_ATTEMPTS) {
           retryable = true;
           const rateLimited = isRateLimitedFailure(result.statusCode, result.detail);
+          rateLimitDeferred ||= rateLimited;
           nextRunAt = earliest(
             nextRunAt,
             now.getTime() + retryDelayMs(obligation.attemptNumber, rateLimited),
@@ -258,6 +263,13 @@ export class AlertMaintenanceProcessor {
           this.#now().toISOString(),
         );
         await this.#confirm(first);
+      } else if (rateLimitDeferred && first.eventKey !== null && first.claimToken !== null) {
+        // A retry can be the first attempt to encounter a rate limit.
+        await this.#coordinator.deferEvent(
+          first.eventKey,
+          first.claimToken,
+          Math.min(MAX_CAPACITY_DEFERRAL_MS, first.request.dedupeWindowSeconds * 1000),
+        );
       }
     }
     if (nextRunAt !== null) {

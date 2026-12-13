@@ -214,6 +214,9 @@ export function detectInboundSignalSet(input: InboundSignalInput): InboundSignal
   }
 
   const replyTo = detectReplyToMismatch({
+    ...(input.headers.replyToDomain === undefined
+      ? {}
+      : { replyToState: "available" as const, replyToDomain: input.headers.replyToDomain }),
     fromDomain: senderDomain,
     ...(input.replyToDomain === undefined ? {} : { replyToDomain: input.replyToDomain }),
     ...(input.replyToState === undefined ? {} : { replyToState: input.replyToState }),
@@ -266,9 +269,7 @@ function newlyRegisteredEvidence(
 }
 
 /**
- * Reply-To is deliberately a separate result because the current bounded
- * ingest representation does not retain that header. A missing field is not
- * interpreted as a matching Reply-To and cannot become a clean result.
+ * Legacy and ambiguous copies without a retained domain remain unassessable.
  */
 export function detectReplyToMismatch(input: {
   readonly fromDomain: string | null;

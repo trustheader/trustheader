@@ -477,22 +477,27 @@ describe("native daily processor outcomes", () => {
     expect(coordinatorsByTenant.get("tenant-alpha")?.enqueueSubject).toHaveBeenCalledWith(
       "assessment",
       "alpha.example.invalid",
+      "scheduled",
     );
     expect(coordinatorsByTenant.get("tenant-beta")?.enqueueSubject).toHaveBeenCalledWith(
       "assessment",
       "beta-one.example.invalid",
+      "scheduled",
     );
     expect(coordinatorsByTenant.get("tenant-beta")?.enqueueSubject).toHaveBeenCalledWith(
       "assessment",
       "beta-two.example.invalid",
+      "scheduled",
     );
     expect(coordinatorsByTenant.get("tenant-alpha")?.scheduleNextRun).toHaveBeenCalledWith(
       "alert-evaluation",
       expect.any(Number),
+      "assessment",
     );
     expect(coordinatorsByTenant.get("tenant-beta")?.scheduleNextRun).toHaveBeenCalledWith(
       "alert-evaluation",
       expect.any(Number),
+      "assessment",
     );
   });
 

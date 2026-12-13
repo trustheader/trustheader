@@ -1,4 +1,5 @@
 import type { AlertDispatchRequest } from "../engine";
+import { incidentCopy } from "../incident-copy";
 import type { FrozenAlertDigest } from "../maintenance";
 import {
   boundedText,
@@ -51,12 +52,14 @@ export function renderTeamsAlert(
   event: AlertDispatchRequest,
   alertHref: string,
 ): TeamsWorkflowPayload {
+  const copy = incidentCopy(event.eventType, event.detail);
   const severity = severityLabel(event.severity);
   const quietSince = noReportQuietSince(event.eventType, event.detail);
   return workflowCard(
     `TrustHeader ${severity} alert`,
     [
-      { title: "Finding", value: notificationTitle(event.eventType) },
+      { title: "Finding", value: copy?.title ?? notificationTitle(event.eventType) },
+      ...(copy ? [{ title: "Next step", value: copy.step }] : []),
       { title: "Severity", value: severity },
       { title: "Domain", value: domainLabel(event.policyDomain) },
       ...(quietSince === null ? [] : [{ title: "Quiet since", value: quietSince }]),
@@ -78,7 +81,7 @@ export function renderTeamsDigest(
     const quietSince = noReportQuietSince(member.eventType, member.detail);
     facts.push({
       title: domainLabel(member.policyDomain),
-      value: `${notificationTitle(member.eventType)} (${severityLabel(member.severity)})${quietSince === null ? "" : ` — quiet since ${quietSince}`}`,
+      value: `${incidentCopy(member.eventType, member.detail)?.title ?? notificationTitle(member.eventType)} (${severityLabel(member.severity)})${quietSince === null ? "" : ` — quiet since ${quietSince}`}`,
     });
   }
   if (digest.members.length > 20) {

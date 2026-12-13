@@ -364,7 +364,7 @@ describe("inbound alert local harness", () => {
       ),
     );
 
-    expect(noObservationResults).toEqual([null, null, null, null]);
+    expect(noObservationResults).toEqual([null, null, null, null, null]);
 
     const rules = INBOUND_ALERT_RULE_DEFAULTS.map((definition, index) => {
       const domainScoped = definition.ruleType === "inbound-spoof-observed";
@@ -403,13 +403,13 @@ describe("inbound alert local harness", () => {
     });
 
     expect(result).toMatchObject({
-      evaluated: 3,
+      evaluated: 4,
       skipped: 1,
       suppressed: 0,
       dispatched: 0,
       errors: [],
     });
-    expect(markEvaluated).toHaveBeenCalledTimes(3);
+    expect(markEvaluated).toHaveBeenCalledTimes(4);
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -417,6 +417,9 @@ describe("inbound alert local harness", () => {
     const provider = fixedProvider({
       signals: {
         "self-spoof": signal("receipt-self", "self-spoof", { failingMethods: ["dmarc"] }),
+        "reply-to-mismatch": signal("receipt-reply", "reply-to-mismatch", {
+          replyToDomain: "reply.invalid",
+        }),
         lookalike: signal("receipt-lookalike", "lookalike", {
           matches: ["monitored.example.invalid"],
         }),
@@ -479,6 +482,7 @@ describe("inbound alert local harness", () => {
           claims.add(key);
           return { claimed: true, claimToken: `claim-${key}`, suppressedUntil: null };
         },
+        deferEvent: async () => undefined,
         confirmEvent: async () => true,
         releaseClaim: async () => true,
         scheduleNextRun: async () => undefined,
@@ -529,11 +533,11 @@ describe("inbound alert local harness", () => {
       deadlineAt: NOW.getTime() + 60_000,
     });
 
-    expect(first).toMatchObject({ evaluated: 4, dispatched: 4, errors: [] });
-    expect(second).toMatchObject({ evaluated: 4, dispatched: 0, errors: [] });
-    expect(createdEvents).toHaveLength(4);
-    expect(attempts).toHaveLength(4);
-    expect(delivered).toHaveLength(4);
+    expect(first).toMatchObject({ evaluated: 5, dispatched: 5, errors: [] });
+    expect(second).toMatchObject({ evaluated: 5, dispatched: 0, errors: [] });
+    expect(createdEvents).toHaveLength(5);
+    expect(attempts).toHaveLength(5);
+    expect(delivered).toHaveLength(5);
     expect(
       (createdEvents as Array<{ detail: string | null }>).every((event) => event.detail !== null),
     ).toBe(true);

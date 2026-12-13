@@ -217,6 +217,22 @@ const selectorDiscoveryClaimsSql = `
   ORDER BY lower(selector)
 `;
 
+export async function listSelectorSnapshotHistory(
+  database: TenantDatabase,
+  tenantId: string,
+  policyDomain: string,
+) {
+  const scopedTenantId = requiredTenantId(tenantId);
+  const domain = requiredPolicyDomain(policyDomain);
+  const result = await prepareTenantQuery(
+    database,
+    scopedTenantId,
+    selectorSnapshotHistorySql,
+    domain,
+  ).all();
+  return snapshotHistoryFromRows(result.results, scopedTenantId);
+}
+
 export function createAssessmentFeatureRepository(
   assessments: ApiAssessmentRepository,
   database: TenantDatabase,
@@ -242,15 +258,7 @@ export function createAssessmentFeatureRepository(
       return Object.freeze(result.results.map((row) => selectorBucketFromRow(row, scopedTenantId)));
     },
     async listSelectorSnapshotHistory(tenantId, policyDomain) {
-      const scopedTenantId = requiredTenantId(tenantId);
-      const domain = requiredPolicyDomain(policyDomain);
-      const result = await prepareTenantQuery(
-        database,
-        scopedTenantId,
-        selectorSnapshotHistorySql,
-        domain,
-      ).all();
-      return snapshotHistoryFromRows(result.results, scopedTenantId);
+      return listSelectorSnapshotHistory(database, tenantId, policyDomain);
     },
     async listSelectorDiscoveryClaims(tenantId, policyDomain) {
       const scopedTenantId = requiredTenantId(tenantId);

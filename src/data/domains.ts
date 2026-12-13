@@ -409,10 +409,15 @@ function wave24RuleReconcile(
     "registration-change",
     "dependency-failure",
     "lockdown-drift",
+    "dkim-selector-health",
+    "mx-tls-expiry",
+    "spf-budget-exhausted",
   ].map((ruleType) => {
     const config = JSON.stringify({
       configVersion: 1,
-      delivery: "digest",
+      delivery: ["dkim-selector-health", "mx-tls-expiry", "spf-budget-exhausted"].includes(ruleType)
+        ? "immediate"
+        : "digest",
       scope: [domain],
       channelIds: [],
       threshold: 1,

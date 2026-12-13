@@ -4,9 +4,8 @@ import {
   createAlertChannelTargetStore,
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
-import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
-import type { AssessmentExecutionContext } from "../assessment/context";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
+import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import { shouldWakeRegistrationExpiry } from "../alerting/evaluators/registration-change";
 import {
   createD1RegistrationPersistence,
@@ -20,6 +19,7 @@ import {
   loadPublicSuffixIndex,
   refreshPublicSuffixIndex,
 } from "../assessment/checks/dmarc/public-suffix";
+import type { AssessmentExecutionContext } from "../assessment/context";
 import { runScheduledLookalikeMonitoring } from "../coordination/lookalike";
 import {
   assessmentScheduleDue,
@@ -113,8 +113,8 @@ import {
   createIngestTelemetry,
   emitTerminalDeadLetterFailure,
   INGEST_SPANS,
-  observeDirectOtlp,
   type OtlpExportEnvironment,
+  observeDirectOtlp,
   PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
   REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
   type WorkerTracing,
@@ -160,8 +160,8 @@ import {
   releasePreResolutionProcessing,
 } from "../storage/pre-resolution-retention";
 import {
-  type DeadLetterEnvelope,
   closedFailureCode,
+  type DeadLetterEnvelope,
   type DeadLetterSink,
   isFailureSensitiveIngestMessage,
   PermanentQueueFailure,
@@ -540,7 +540,7 @@ export async function runScheduledPortfolioMonitoring(
       checkBudget?.();
       await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
         .getByName(tenantId)
-        .scheduleNextRun("alert-evaluation", Date.now());
+        .scheduleNextRun("alert-evaluation", Date.now(), "portfolio");
     },
   };
   const result = await runPortfolioMonitoring(dependencies, checkBudget);
@@ -940,7 +940,13 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       startedAt = Date.now();
       try {
         const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
-          runScheduledLookalikeMonitoring(env),
+          runScheduledLookalikeMonitoring(env, {
+            async scheduleAlertEvaluation(tenantId) {
+              await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
+                .getByName(tenantId)
+                .scheduleNextRun("alert-evaluation", Date.now(), "lookalike");
+            },
+          }),
         );
         if (!result.enabled) {
           logScheduledOutcome("lookalike-monitoring-skipped", cron, { reason: "disabled" });
@@ -1410,6 +1416,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         loadPublicSuffixIndex: () => loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
       };
       const inboundRdap = createRdapClient(inboundRdapOptions);
+      const wakes = new Map<string, Set<"ingest" | "inbound">>();
+      function wake(tenant: string, source: "ingest" | "inbound") {
+        const sources = wakes.get(tenant) ?? new Set<"ingest" | "inbound">();
+        sources.add(source);
+        wakes.set(tenant, sources);
+      }
+      async function flushAlerts() {
+        for (const [tenant, sources] of wakes)
+          for (const source of sources) {
+            await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
+              .getByName(tenant)
+              .scheduleNextRun("alert-evaluation", Date.now(), source);
+          }
+      }
       if (isDeadLetter) {
         const reportDeadLetters: Message[] = [];
         for (const message of messages) {
@@ -1431,7 +1451,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           }
           const startedAt = Date.now();
           try {
-            await persistInboundMessageAnalysis(env.DB, message.body, inboundRdap);
+            await persistInboundMessageAnalysis(env.DB, message.body, inboundRdap, wake);
             message.ack();
           } catch (error: unknown) {
             if (message.attempts === 6) {
@@ -1455,6 +1475,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               if (preResolutionOutcome === null) {
                 await recordDeadLetter(triage, message);
                 await receiptEvents.recordDeadLetter(message.body, new Date().toISOString());
+                wake(message.body.tenantId, "ingest");
               } else {
                 await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(env.DB), {
                   r2Key: message.body.r2Key,
@@ -1486,6 +1507,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             },
           },
         );
+        await flushAlerts();
         return;
       }
 
@@ -1608,6 +1630,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       });
       const tracedProcessor = {
         async process(message: import("../shared/types").IngestMessage, attempts: number) {
+          wake(message.tenantId, "ingest");
           await receiptEvents.recordReceived(message);
           try {
             await telemetry.withSpan(
@@ -1657,7 +1680,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           continue;
         }
         try {
-          await persistInboundMessageAnalysis(env.DB, message.body, inboundRdap);
+          await persistInboundMessageAnalysis(env.DB, message.body, inboundRdap, wake);
           message.ack();
         } catch {
           // The queue contains metadata only. Exhausted retries move the same
@@ -1717,6 +1740,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         deadLetter,
         { retryDelaySeconds: 30 },
       );
+      await flushAlerts();
     },
   };
 }
@@ -1775,7 +1799,7 @@ export async function runScheduledCorrespondentPosture(
     if (result.regressionEvents.length > 0) {
       await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
         .getByName(tenant.tenant_id)
-        .scheduleNextRun("alert-evaluation", Date.now());
+        .scheduleNextRun("alert-evaluation", Date.now(), "correspondent");
     }
   }
   return {
@@ -2068,11 +2092,11 @@ async function enqueueScheduledAssessments(
     const coordinator = coordinators.getByName(tenantId);
     for (const row of result.results) {
       checkBudget();
-      await coordinator.enqueueSubject("assessment", row.domain);
+      await coordinator.enqueueSubject("assessment", row.domain, "scheduled");
       totalSubjects += 1;
     }
     checkBudget();
-    await coordinator.scheduleNextRun("alert-evaluation", Date.now());
+    await coordinator.scheduleNextRun("alert-evaluation", Date.now(), "assessment");
   }
   return totalSubjects;
 }
@@ -2172,6 +2196,7 @@ async function persistInboundMessageAnalysis(
   database: D1Database,
   message: InboundCopyMessage,
   rdap: Pick<RdapClient, "lookup">,
+  wake: (tenant: string, source: "inbound") => void,
 ): Promise<void> {
   await persistInboundCopyMessage(
     database,
@@ -2230,7 +2255,6 @@ async function persistInboundMessageAnalysis(
     authentication: parsedAuthentication.evidence,
     quality,
     registration,
-    replyToState: "not-retained",
   });
   for (const signal of detection.signals) {
     await store.save(
@@ -2240,6 +2264,12 @@ async function persistInboundMessageAnalysis(
       message.receivingChannelId,
       message.receivingChannelId === null ? "unavailable" : quality.status,
     );
+    if (
+      signal.kind === "self-spoof" ||
+      signal.kind === "lookalike" ||
+      signal.kind === "reply-to-mismatch"
+    )
+      wake(message.tenantId, "inbound");
   }
 }
 

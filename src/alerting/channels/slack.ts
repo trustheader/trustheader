@@ -1,4 +1,5 @@
 import type { AlertDispatchRequest } from "../engine";
+import { incidentCopy } from "../incident-copy";
 import type { FrozenAlertDigest } from "../maintenance";
 import {
   boundedText,
@@ -43,7 +44,8 @@ export function renderSlackAlert(
   event: AlertDispatchRequest,
   alertHref: string,
 ): SlackWebhookPayload {
-  const finding = notificationTitle(event.eventType);
+  const copy = incidentCopy(event.eventType, event.detail);
+  const finding = copy?.title ?? notificationTitle(event.eventType);
   const severity = severityLabel(event.severity);
   const domain = domainLabel(event.policyDomain);
   const quietSince = noReportQuietSince(event.eventType, event.detail);
@@ -60,6 +62,9 @@ export function renderSlackAlert(
           { type: "mrkdwn", text: `*Finding*\n${escapeSlackText(finding)}` },
           { type: "mrkdwn", text: `*Severity*\n${severity}` },
           { type: "mrkdwn", text: `*Domain*\n${escapeSlackText(domain)}` },
+          ...(copy
+            ? [{ type: "mrkdwn" as const, text: "*Next step*\n" + escapeSlackText(copy.step) }]
+            : []),
           ...(quietSince === null
             ? []
             : [{ type: "mrkdwn" as const, text: `*Quiet since*\n${escapeSlackText(quietSince)}` }]),
@@ -94,7 +99,8 @@ export function renderSlackDigest(
   const lines: string[] = [];
   let included = 0;
   for (const member of digest.members.slice(0, MAX_DIGEST_MEMBERS)) {
-    const finding = notificationTitle(member.eventType);
+    const finding =
+      incidentCopy(member.eventType, member.detail)?.title ?? notificationTitle(member.eventType);
     const domain = domainLabel(member.policyDomain);
     const quietSince = noReportQuietSince(member.eventType, member.detail);
     const candidate = `• *${escapeSlackText(domain)}* — ${escapeSlackText(finding)} (${severityLabel(member.severity)})${quietSince === null ? "" : ` — quiet since ${escapeSlackText(quietSince)}`}`;

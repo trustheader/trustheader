@@ -2,8 +2,8 @@ import { expect, it } from "vitest";
 
 import {
   AlertMaintenanceProcessor,
-  createD1AlertMaintenanceStore,
   type AlertMaintenanceStore,
+  createD1AlertMaintenanceStore,
   type FrozenAlertDigest,
   type PendingAlertDigest,
   type RetryableEventChannel,
@@ -52,6 +52,7 @@ it("retries only the failed event channel through attempts two and three", async
   const processor = new AlertMaintenanceProcessor({
     store,
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent(key, token) {
         operations.push(`confirm:${key}:${token}`);
         return Promise.resolve(true);
@@ -114,6 +115,7 @@ it("keeps partial success delivered and never guesses a legacy null claim token"
   const processor = new AlertMaintenanceProcessor({
     store,
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.reject(new Error("must not confirm")),
       scheduleNextRun: () => Promise.resolve(),
     },
@@ -147,6 +149,7 @@ it("reconciles a persisted successful attempt after a parent-state crash", async
   const processor = new AlertMaintenanceProcessor({
     store,
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent(key, token) {
         operations.push(`confirm:${key}:${token}`);
         return Promise.resolve(true);
@@ -177,6 +180,7 @@ it("recovers a persisted obligation with no attempts after a dispatch crash", as
       operations,
     ),
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent(key, token) {
         operations.push(`confirm:${key}:${token}`);
         return Promise.resolve(true);
@@ -220,6 +224,7 @@ it("does not let a missing retry timestamp block the remaining obligation", asyn
       operations,
     ),
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       scheduleNextRun: () => Promise.resolve(),
     },
@@ -247,6 +252,7 @@ it("reschedules without starting another obligation when the chunk deadline is r
   const processor = new AlertMaintenanceProcessor({
     store: eventStore(retryWork(), operations),
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.reject(new Error("must not confirm")),
       scheduleNextRun(_kind, at) {
         operations.push(`schedule:${String(at)}`);
@@ -324,6 +330,7 @@ it("freezes a digest once, retries it as a whole, then carries its members", asy
   const processor = new AlertMaintenanceProcessor({
     store,
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.reject(new Error("event path")),
       scheduleNextRun(_kind, at) {
         operations.push(`schedule:${String(at)}`);
@@ -400,6 +407,7 @@ it("handles expired claim grace-period confirmation without aborting subsequent 
           suppressedUntil: null,
         });
       },
+      deferEvent: async () => undefined,
       confirmEvent(key, token) {
         operations.push(`confirm:${key}:${token}`);
         // First event's original claim expired past CLAIM_GRACE_MS (60s).
@@ -466,6 +474,7 @@ it("never delivers a digest with zero members", async () => {
       },
     },
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       scheduleNextRun: () => Promise.resolve(),
     },
@@ -497,6 +506,7 @@ it("waits past the 60s window reset before retrying a rate-limited event obligat
   const processor = new AlertMaintenanceProcessor({
     store: eventStore(work, operations),
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       scheduleNextRun(_kind, at) {
         operations.push(`schedule:${String(at)}`);
@@ -571,6 +581,7 @@ it("short-circuits remaining obligations on a capacity-deferred chat channel wit
       failDigestAndCarryForward: () => Promise.reject(new Error("digest path")),
     },
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       scheduleNextRun(_kind, at) {
         operations.push(`schedule:${String(at)}`);
@@ -622,6 +633,7 @@ it("bounds capacity deferrals with a safety age ceiling so stuck channels still 
   const processor = new AlertMaintenanceProcessor({
     store: eventStore(staleObligation, operations),
     coordinator: {
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       scheduleNextRun(_kind, at) {
         operations.push(`schedule:${String(at)}`);
@@ -643,6 +655,53 @@ it("bounds capacity deferrals with a safety age ceiling so stuck channels still 
 
   await processor.processEventRetries("default");
   expect(operations).toEqual(["attempt:3:retryable-failure", "state:failed"]);
+});
+
+it("reserves a pending claim when the second attempt hits HTTP 429 and confirms on delivery", async () => {
+  let now = Date.parse("2026-08-19T10:00:05.000Z");
+  const operations: string[] = [];
+  let calls = 0;
+  const processor = new AlertMaintenanceProcessor({
+    store: eventStore(retryWork(), operations),
+    coordinator: {
+      async deferEvent(key, token, withinMs) {
+        operations.push(["defer", key, token, withinMs].join(":"));
+      },
+      async confirmEvent(key, token) {
+        operations.push(["confirm", key, token].join(":"));
+        return true;
+      },
+      async scheduleNextRun(_kind, at) {
+        operations.push(["schedule", at - now].join(":"));
+      },
+    },
+    eventDelivery: {
+      async deliver() {
+        calls++;
+        return calls === 1
+          ? { outcome: "retryable-failure", statusCode: 429, detail: null }
+          : { outcome: "delivered", statusCode: 204, detail: null };
+      },
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date(now),
+  });
+  await processor.processEventRetries("default");
+  expect(operations).toEqual([
+    "attempt:2:retryable-failure",
+    "defer:event-key:claim-token:300000",
+    "schedule:61000",
+  ]);
+  now += 60_000;
+  await processor.processEventRetries("default");
+  expect(calls).toBe(1);
+  now += 1000;
+  await processor.processEventRetries("default");
+  expect(operations.slice(-3)).toEqual([
+    "attempt:3:delivered",
+    "state:delivered",
+    "confirm:event-key:claim-token",
+  ]);
 });
 
 function retryWork(): RetryableEventChannel {
@@ -688,6 +747,7 @@ function eventStore(initial: RetryableEventChannel, operations: string[]): Alert
               attemptNumber: attempt.attemptNumber + 1,
               lastAttemptAt: attempt.at,
               lastOutcome: attempt.outcome,
+              lastStatusCode: attempt.statusCode,
             }
           : null;
       return Promise.resolve();

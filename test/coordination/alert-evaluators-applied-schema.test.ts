@@ -127,3 +127,49 @@ function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("required test binding is missing");
   return value;
 }
+
+it("reads only the latest assessment in scope for MX and SPF alerts", async () => {
+  const { createAssessmentAlertEvaluators } = await import(
+    "../../src/alerting/evaluators/assessment"
+  );
+  const db = required(env.DB);
+  const domain = "budget.invalid";
+  const at = "2026-08-19T00:00:00.000Z";
+  const context = evaluationContext("default", domain, new Date(at));
+  const evaluators = createAssessmentAlertEvaluators(db);
+  const evaluate = async () =>
+    Promise.all(
+      evaluators.map((e) =>
+        e.evaluate({
+          ...context,
+          rule: { ...context.rule, ruleType: e.ruleType, subjectDomain: domain },
+        }),
+      ),
+    );
+  expect(await evaluate()).toEqual([null, null, null]);
+  for (const count of [9, 10, 11, 2]) {
+    const run = await db
+      .prepare(
+        "INSERT INTO assessment_run(tenant_id,domain,started_at,finished_at,kind,outcome,mx_expiries) VALUES ('default',?,?,?,'assessment','complete',?)",
+      )
+      .bind(domain, at, at, count === 10 ? '{"mx.invalid":"2026-08-26T00:00:00.000Z"}' : null)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO assessment_finding(tenant_id,assessment_run_id,check_id,status,severity,observed) VALUES ('default',?,'spf-lookup-count',?,'warn',?)",
+      )
+      .bind(run.meta.last_row_id, count > 10 ? "fail" : "pass", count + " lookup terms")
+      .run();
+    const [, mx, spf] = await evaluate();
+    if (count === 10)
+      expect(mx).toMatchObject({ eventType: "mx-tls-expiry", severity: "critical" });
+    else expect(mx).toBeNull();
+    if (count >= 10)
+      expect(spf).toMatchObject({
+        eventType: "spf-budget-exhausted",
+        value: count,
+        severity: count > 10 ? "critical" : "warn",
+      });
+    else expect(spf).toBeNull();
+  }
+});

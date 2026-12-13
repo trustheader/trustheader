@@ -13,6 +13,7 @@ import {
   AlertEvaluationEngine,
   type AlertRuleEvaluatorV1,
 } from "../alerting/evaluation";
+import { createAssessmentAlertEvaluators } from "../alerting/evaluators/assessment";
 import {
   createComplianceRegressionEvaluator,
   createD1ComplianceRegressionProvider,
@@ -216,6 +217,7 @@ export function createAlertEvaluationHandler(
       const batchKey = "alert-evaluation:pending";
       const continuation = await services.storage?.get<AlertEvaluationContinuation>(batchKey);
       const result = await evaluation.evaluate({
+        triggeredAt: ctx.triggeredAt ?? {},
         continuation: continuation ?? null,
         tenantId: ctx.tenantId,
         policyDomains: [...policyDomains, null],
@@ -253,6 +255,7 @@ function defaultAlertEvaluators(
   reportingDomain: string,
 ): readonly AlertRuleEvaluatorV1[] {
   return [
+    ...createAssessmentAlertEvaluators(database),
     ...postureEvaluators(database),
     createRegistrationChangeEvaluator(createD1RegistrationChangeProvider(database)),
     createDependencyFailureEvaluator(createD1DependencyStateStore(database)),
@@ -472,6 +475,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           blocklistEnabled,
           hasBlocklistKeyBinding: blocklistKey !== undefined,
         });
+        const expiries = new Map<string, string>();
         const smtpProber =
           env.SMTP_PROBE === undefined || env.SMTP_PROBE_SIGNING_IDENTITIES_STORE === undefined
             ? undefined
@@ -493,7 +497,14 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           now: assessmentNow,
           dnssecExpiryWarningMs: DEFAULT_DNSSEC_EXPIRY_WARNING_MS,
           ...(intentionallyNonSending === undefined ? {} : { intentionallyNonSending }),
-          ...(smtpProber === undefined ? {} : { smtpProber }),
+          ...(smtpProber === undefined
+            ? {}
+            : {
+                smtpProber: {
+                  ...smtpProber,
+                  observeExpiry: (host: string, expiry: string) => expiries.set(host, expiry),
+                },
+              }),
           smtpProbeAuthorizer: createD1SmtpProbeAuthorizer(env.DB),
           abortSignal: deadline.signal,
           reportingDomain: env.REPORTING_DOMAIN,
@@ -518,8 +529,8 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
         const runInsert = env.DB.prepare(
           `INSERT INTO assessment_run
            (tenant_id, domain, started_at, finished_at, score, grade,
-            kind, outcome, error_code)
-         VALUES (?, ?, ?, ?, ?, ?, 'assessment', ?, NULL)`,
+            kind, outcome, error_code, mx_expiries)
+         VALUES (?, ?, ?, ?, ?, ?, 'assessment', ?, NULL, ?)`,
         ).bind(
           ctx.tenantId,
           result.domain,
@@ -528,6 +539,7 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           score.score,
           score.grade,
           outcome,
+          expiries.size ? JSON.stringify(Object.fromEntries(expiries)) : null,
         );
         deadline.signal.throwIfAborted();
         await fromAssessmentD1(() =>

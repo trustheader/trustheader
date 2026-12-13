@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
@@ -293,6 +293,7 @@ it("delivers all 50 immediate Slack alerts across consecutive ceiling windows wh
         claims.set(key, { token, claimedAt: nowMs, confirmedAt: null });
         return { claimed: true, claimToken: token, suppressedUntil: null };
       },
+      deferEvent: async () => undefined,
       async confirmEvent(key: string, claimToken: string) {
         const existing = claims.get(key);
         if (

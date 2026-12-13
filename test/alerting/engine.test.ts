@@ -7,6 +7,7 @@ it("skips claiming for a null event key and confirms an immediate event on first
   const dispatcher = new AlertEventDispatcher({
     coordinator: {
       claimEvent: () => Promise.reject(new Error("claim must be skipped")),
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.reject(new Error("confirm must be skipped")),
       releaseClaim: () => Promise.reject(new Error("release must be skipped")),
       scheduleNextRun: () => Promise.resolve(),
@@ -64,6 +65,7 @@ it("persists the event idempotency key on the first immediate webhook attempt", 
   const dispatcher = new AlertEventDispatcher({
     coordinator: {
       claimEvent: () => Promise.reject(new Error("claim must be skipped")),
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.reject(new Error("confirm must be skipped")),
       releaseClaim: () => Promise.reject(new Error("release must be skipped")),
       scheduleNextRun: () => Promise.resolve(),
@@ -123,6 +125,7 @@ it("releases a claimed event when persistence fails before delivery", async () =
           claimToken: "claim-1",
           suppressedUntil: null,
         }),
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       releaseClaim(key, token) {
         operations.push(`release:${key}:${token}`);
@@ -170,6 +173,7 @@ it("records a thrown channel as retryable and continues to a succeeding channel"
           claimToken: "claim-1",
           suppressedUntil: null,
         }),
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       releaseClaim: () => Promise.resolve(true),
       scheduleNextRun(_kind, at) {
@@ -224,6 +228,7 @@ it("schedules a rate-limited chat retry past the 60s window reset instead of exh
           claimToken: "claim-1",
           suppressedUntil: null,
         }),
+      deferEvent: async () => undefined,
       confirmEvent: () => Promise.resolve(true),
       releaseClaim: () => Promise.resolve(true),
       scheduleNextRun(_kind, at) {
