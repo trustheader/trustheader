@@ -20,26 +20,42 @@ export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }
   const domains = useSurface("/api/v1/domains");
   const scopedPolicyDomain = ownedPolicyDomain(policyDomain, domains);
   const selectedDomainIsOwned = scopedPolicyDomain !== null;
-  const runControls = useAssessmentRunControls(scopedPolicyDomain, selectedRun);
   const path =
     scopedPolicyDomain === null
       ? null
       : `/api/v1/assessment-surface?policyDomain=${encodeURIComponent(scopedPolicyDomain)}&rangeDays=${rangeDays}${selectedRun === null ? "" : `&runId=${encodeURIComponent(selectedRun)}`}`;
   const state = useSurface(path);
+  const runControls = useAssessmentRunControls(scopedPolicyDomain, {
+    onCompleted: state.retry,
+  });
   if (domains.status !== "ready" || !isDomainList(domains.data?.domains)) {
     return (
-      <DomainScopeSelector
-        onDomainScope={onDomainScope}
-        surface="Assessments"
-        path="/assessments"
-        policyDomain={policyDomain}
-        state={domains}
-      />
+      <div className="grid min-w-0 gap-6" data-screen="assessments">
+        <header className="grid gap-1">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Monitoring
+          </p>
+          <h1 className="text-lg font-semibold text-ink">Assessments</h1>
+        </header>
+        <DomainScopeSelector
+          onDomainScope={onDomainScope}
+          surface="Assessments"
+          path="/assessments"
+          policyDomain={policyDomain}
+          state={domains}
+        />
+      </div>
     );
   }
   if (!selectedDomainIsOwned) {
     return (
-      <>
+      <div className="grid min-w-0 gap-6" data-screen="assessments">
+        <header className="grid gap-1">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Monitoring
+          </p>
+          <h1 className="text-lg font-semibold text-ink">Assessments</h1>
+        </header>
         <DomainScopeSelector
           onDomainScope={onDomainScope}
           surface="Assessments"
@@ -50,12 +66,18 @@ export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }
         {policyDomain === null ? null : (
           <SurfaceError detail="The selected policy domain is not available to this authenticated tenant." />
         )}
-      </>
+      </div>
     );
   }
   if (state.status !== "ready") {
     return (
-      <>
+      <div className="grid min-w-0 gap-6" data-screen="assessments">
+        <header className="grid gap-1">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Monitoring
+          </p>
+          <h1 className="text-lg font-semibold text-ink">Assessments</h1>
+        </header>
         <DomainScopeSelector
           onDomainScope={onDomainScope}
           surface="Assessments"
@@ -64,7 +86,7 @@ export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }
           state={domains}
         />
         <SurfaceState state={state} onRetry={state.retry} />
-      </>
+      </div>
     );
   }
   return (
@@ -104,7 +126,8 @@ export function DomainScopeSelector({
   const selectedDomain = validDomains ? ownedPolicyDomain(policyDomain, state) : null;
   useEffect(() => {
     if (selectedDomain !== null) onDomainScope?.(selectedDomain);
-  }, [onDomainScope, selectedDomain]);
+    else if (validDomains && policyDomain !== null) onDomainScope?.(null);
+  }, [onDomainScope, policyDomain, selectedDomain, validDomains]);
 
   if (state.status === "error") {
     return <SurfaceError detail={state.detail} onRetry={state.retry} />;
@@ -140,10 +163,14 @@ export function DomainScopeSelector({
   return (
     <section
       aria-label={`${surface} domain scope`}
-      className="domain-scope-selector flex flex-wrap items-end gap-3 border-y border-border bg-surface px-6 py-2"
+      className="domain-scope-selector flex min-w-0 flex-wrap items-end gap-3 border-y border-border bg-surface px-4 py-2 sm:px-6"
       data-domain-scope="compact"
     >
-      <form action={path} className="flex flex-wrap items-end gap-2 max-md:min-w-0" method="get">
+      <form
+        action={path}
+        className="flex min-w-0 max-w-full flex-wrap items-end gap-2"
+        method="get"
+      >
         <label
           className="grid gap-1 font-mono text-2xs font-medium tracking-label text-ink-muted uppercase"
           htmlFor={`${path.slice(1)}-policy-domain`}
@@ -152,7 +179,7 @@ export function DomainScopeSelector({
         </label>
         <select
           name="policyDomain"
-          className="h-7 min-w-56 rounded-md border border-border bg-canvas px-2 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring"
+          className="h-7 min-h-0 min-w-0 max-w-full rounded-md border border-border bg-canvas px-2 py-0 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring sm:min-w-56"
           defaultValue={selectedDomain ?? ""}
           id={`${path.slice(1)}-policy-domain`}
           required
@@ -320,14 +347,14 @@ function AssessmentControlError({ title, action = null, children }) {
   );
 }
 
-function useAssessmentRunControls(policyDomain, selectedRun) {
+function useAssessmentRunControls(policyDomain, { onCompleted = undefined } = {}) {
   const [state, setState] = useState({
     status: policyDomain === null ? "idle" : "loading",
     runs: [],
     nextCursor: null,
     error: null,
     detail: null,
-    detailStatus: policyDomain === null || selectedRun === null ? "idle" : "loading",
+    detailStatus: "idle",
     detailError: null,
     loadMoreError: null,
     loadingMore: false,
@@ -337,9 +364,9 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
   const activeRequest = useRef(0);
   const historyRequest = useRef(0);
   const historyController = useRef(null);
-  const detailRequest = useRef(0);
-  const detailController = useRef(null);
   const triggerBusy = useRef(false);
+  const onCompletedRef = useRef(onCompleted);
+  onCompletedRef.current = onCompleted;
 
   const loadHistory = useCallback((domain, preserve = false) => {
     historyController.current?.abort();
@@ -387,7 +414,6 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
     activeRequest.current += 1;
     triggerBusy.current = false;
     historyController.current?.abort();
-    detailController.current?.abort();
     if (policyDomain === null) {
       setState((current) => ({
         ...current,
@@ -405,93 +431,22 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
       }));
       return () => {
         historyRequest.current += 1;
-        detailRequest.current += 1;
       };
     }
     loadHistory(policyDomain);
     return () => {
       historyRequest.current += 1;
-      detailRequest.current += 1;
       historyController.current?.abort();
-      detailController.current?.abort();
       activeRequest.current += 1;
     };
   }, [loadHistory, policyDomain]);
-
-  const [detailRetryToken, setDetailRetryToken] = useState(0);
-  useEffect(() => {
-    detailController.current?.abort();
-    const requestId = detailRequest.current + 1;
-    detailRequest.current = requestId;
-    const runId = positiveInteger(selectedRun);
-    if (policyDomain === null || selectedRun === null) {
-      setState((current) => ({
-        ...current,
-        detail: null,
-        detailStatus: "idle",
-        detailError: null,
-      }));
-      return undefined;
-    }
-    if (runId === null) {
-      setState((current) => ({
-        ...current,
-        detail: null,
-        detailStatus: "error",
-        detailError: "The selected assessment run is invalid.",
-      }));
-      return undefined;
-    }
-    const controller = new globalThis.AbortController();
-    detailController.current = controller;
-    setState((current) => ({
-      ...current,
-      detail: null,
-      detailStatus: "loading",
-      detailError: null,
-    }));
-    void fetchAssessmentRun(policyDomain, runId, { signal: controller.signal })
-      .then((detail) => {
-        if (detailRequest.current !== requestId) return;
-        setState((current) => ({
-          ...current,
-          detail,
-          detailStatus: "ready",
-          detailError: null,
-        }));
-      })
-      .catch((error) => {
-        if (detailRequest.current !== requestId || error?.name === "AbortError") return;
-        setState((current) => ({
-          ...current,
-          detailStatus: "error",
-          detailError:
-            error instanceof Error
-              ? error.message
-              : "The selected assessment run could not be loaded.",
-        }));
-      });
-    return () => {
-      controller.abort();
-      if (detailRequest.current === requestId) detailRequest.current += 1;
-    };
-  }, [detailRetryToken, policyDomain, selectedRun]);
 
   const onRetryHistory = useCallback(() => {
     if (policyDomain === null || state.status === "loading" || state.busy) return;
     loadHistory(policyDomain, true);
   }, [loadHistory, policyDomain, state.busy, state.status]);
 
-  const onRetryDetail = useCallback(() => {
-    if (
-      policyDomain === null ||
-      positiveInteger(selectedRun) === null ||
-      state.detailStatus === "loading"
-    ) {
-      return;
-    }
-    setDetailRetryToken((current) => current + 1);
-  }, [policyDomain, selectedRun, state.detailStatus]);
+  const onRetryDetail = undefined;
 
   const onTrigger = useCallback(async () => {
     if (policyDomain === null || triggerBusy.current || state.status !== "ready") return;
@@ -528,8 +483,9 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
       });
       if (activeRequest.current !== requestId) return;
       await recordTerminalAssessment(policyDomain, terminal, {
-        fetchDetail: fetchAssessmentRun,
+        fetchDetail: null,
         isActive: () => activeRequest.current === requestId,
+        onCompleted: () => onCompletedRef.current?.(),
         setState,
       });
     } catch (error) {
@@ -594,7 +550,7 @@ function useAssessmentRunControls(policyDomain, selectedRun) {
 export async function recordTerminalAssessment(
   policyDomain,
   terminal,
-  { fetchDetail = fetchAssessmentRun, isActive = () => true, setState },
+  { fetchDetail = fetchAssessmentRun, isActive = () => true, onCompleted = undefined, setState },
 ) {
   setState((current) => ({
     ...current,
@@ -606,6 +562,8 @@ export async function recordTerminalAssessment(
       runId: terminal.id,
     },
   }));
+  onCompleted?.();
+  if (typeof fetchDetail !== "function") return;
   try {
     await fetchDetail(policyDomain, terminal.id);
   } catch (error) {
@@ -741,12 +699,6 @@ export function mergeAssessmentRuns(first, second) {
   const byId = new Map();
   for (const run of [...first, ...second]) byId.set(run.id, run);
   return [...byId.values()].sort((left, right) => right.id - left.id);
-}
-
-function positiveInteger(value) {
-  if (value === null || !/^\d+$/u.test(String(value))) return null;
-  const number = Number(value);
-  return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
 function waitFor(milliseconds) {

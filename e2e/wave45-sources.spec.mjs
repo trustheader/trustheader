@@ -49,7 +49,10 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expect(legend).toHaveCount(1);
     await expect(legend).toContainText("this does not verify the receipt");
 
-    const decisionControl = row.getByRole("combobox", { name: "Decision", exact: true });
+    const decisionControl = row.getByRole("combobox", {
+      name: `Decision for ${candidate.entity.name}`,
+      exact: true,
+    });
     await expect(decisionControl).toBeVisible();
     await expect(decisionControl).toHaveValue(candidate.entity.decision);
     expect(

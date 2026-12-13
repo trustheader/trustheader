@@ -19,7 +19,7 @@ for (const theme of themes) {
     await expect(screen).toBeVisible();
     const row = screen.getByRole("row", { name: /Synthetic sender/u });
     const decision = row.getByRole("combobox", {
-      name: "Decision",
+      name: `Decision for ${entity.name}`,
       exact: true,
     });
     await decision.selectOption("authorized");

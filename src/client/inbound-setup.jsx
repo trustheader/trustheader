@@ -6,6 +6,7 @@ import {
   InboundCopyMechanismGuidance,
   InboundCoverageDisclosure,
   InboundExtractionLossDisclosure,
+  InboundSubnav,
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
@@ -113,6 +114,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           Set up inbound copy analysis
         </h1>
       </header>
+      <InboundSubnav current="setup" />
       <PrivacyBoundary />
       <InboundCopyMechanismGuidance />
       <InboundCoverageDisclosure />
@@ -146,7 +148,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       ) : null}
       {state.status === "ready" && state.setup.enabled ? (
         <>
-          <SetupGuide quality={quality} setup={state.setup} />
+          <SetupGuide quality={quality} request={request} setup={state.setup} />
           <EnableForm
             additional
             busy={busy}
@@ -223,10 +225,12 @@ function EnableForm({ providerPath, onChange, onSubmit, busy, error, additional 
   );
 }
 
-export function SetupGuide({ setup, quality }) {
+export function SetupGuide({ setup, quality, request = defaultFetch }) {
   const [selectedChannelId, setSelectedChannelId] = useState(setup.channels[0]?.channelId ?? "");
   const channel =
-    setup.channels.find((candidate) => candidate.channelId === selectedChannelId) ?? null;
+    setup.channels.find((candidate) => candidate.channelId === selectedChannelId) ??
+    setup.channels[0] ??
+    null;
   if (channel === null) return null;
   const provider = providerGuidance[channel.providerPath];
   return (
@@ -240,7 +244,7 @@ export function SetupGuide({ setup, quality }) {
           <select
             id="inbound-channel-selection"
             onChange={(event) => setSelectedChannelId(event.target.value)}
-            value={selectedChannelId}
+            value={channel.channelId}
           >
             {setup.channels.map((candidate) => (
               <option key={candidate.channelId} value={candidate.channelId}>
@@ -286,7 +290,7 @@ export function SetupGuide({ setup, quality }) {
         </ol>
       </section>
       <ReceiptVerification verification={channel.receiptVerification} />
-      <InboundCaptureWindow />
+      <InboundCaptureWindow request={request} />
     </div>
   );
 }

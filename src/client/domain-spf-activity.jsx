@@ -31,6 +31,7 @@ export function SpfActivityResults({ activity }) {
         ) : (
           <div
             className="min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            role="region"
             tabIndex={0}
             aria-label="Scrollable SPF mechanism activity table"
           >
@@ -199,7 +200,7 @@ export default function DomainSpfActivityPage({ domain, request = defaultFetch }
         <label className="grid gap-1 text-xs text-ink-muted" htmlFor="spf-activity-window">
           Observation window
           <select
-            className="min-h-0 h-7 border border-border bg-raised px-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            className="h-7 min-h-0 border border-border bg-raised px-2 py-0 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
             id="spf-activity-window"
             value={rangeDays}
             onChange={(event) => setRangeDays(Number(event.target.value))}

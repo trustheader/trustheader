@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
-import { calloutClass } from "./shell-primitives.jsx";
+import { Button, calloutClass } from "./shell-primitives.jsx";
+import { readJsonResponse } from "./surface-shared.jsx";
 
 const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 const controlClass =
@@ -12,14 +13,17 @@ const primaryButtonClass =
 const tableHeadClass = "px-4 py-2 text-left text-xs font-medium text-ink-muted sm:px-6";
 const tableCellClass = "px-4 py-3 text-left text-sm text-ink wrap-anywhere sm:px-6";
 
-export async function loadComplianceEvidence(chosenAt, request = defaultFetch) {
+export async function loadComplianceEvidence(chosenAt, request = defaultFetch, signal = undefined) {
   const query = new URLSearchParams({ at: chosenAt });
   const response = await request(`/api/v1/compliance-evidence?${query.toString()}`, {
     headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
   });
-  if (!response.ok) throw new Error("Compliance evidence is unavailable.");
-  const body = await response.json();
-  if (body?.status !== "ok" || !isComplianceEvidencePack(body.data)) {
+  const body = await readJsonResponse(response, {
+    fallbackError: "Compliance evidence is unavailable.",
+    invalidResponseError: "Compliance evidence is invalid.",
+  });
+  if (!isComplianceEvidencePack(body.data)) {
     throw new Error("Compliance evidence is invalid.");
   }
   return body.data;
@@ -62,6 +66,7 @@ export function downloadComplianceEvidencePack(pack, environment = globalThis) {
 
 export default function CompliancePage({ request = defaultFetch }) {
   const [chosenAt, setChosenAt] = useState(() => new Date().toISOString());
+  const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState({
     pack: null,
     error: "",
@@ -71,13 +76,14 @@ export default function CompliancePage({ request = defaultFetch }) {
 
   useEffect(() => {
     let active = true;
+    const controller = new globalThis.AbortController();
     setState({ pack: null, error: "", loading: true, notice: "" });
-    void loadComplianceEvidence(chosenAt, request).then(
+    void loadComplianceEvidence(chosenAt, request, controller.signal).then(
       (pack) => {
         if (active) setState({ pack, error: "", loading: false, notice: "" });
       },
       (error) => {
-        if (active) {
+        if (active && error?.name !== "AbortError") {
           setState({
             pack: null,
             error: error instanceof Error ? error.message : "Compliance evidence is unavailable.",
@@ -89,8 +95,9 @@ export default function CompliancePage({ request = defaultFetch }) {
     );
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [chosenAt, request]);
+  }, [chosenAt, request, retryToken]);
 
   function download() {
     if (state.pack === null) return;
@@ -156,12 +163,20 @@ export default function CompliancePage({ request = defaultFetch }) {
         </p>
       ) : null}
       {state.error ? (
-        <p
-          className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}
+        <section
+          className={calloutClass({ tone: "fail", className: "grid gap-3 text-sm text-ink-soft" })}
           role="alert"
         >
-          {state.error}
-        </p>
+          <p>{state.error}</p>
+          <Button
+            aria-label="Retry loading compliance evidence"
+            className="w-fit"
+            onClick={() => setRetryToken((current) => current + 1)}
+            type="button"
+          >
+            Try again
+          </Button>
+        </section>
       ) : null}
       {state.pack === null ? null : (
         <>
@@ -187,7 +202,7 @@ export function ComplianceEvidenceView({ pack }) {
       className="grid min-w-0 gap-6"
       data-screen="compliance-evidence"
     >
-      <section className="border-y border-border bg-surface">
+      <section className="min-w-0 border-y border-border bg-surface">
         <div className="grid min-w-0 gap-3 px-4 py-3 sm:px-6">
           <div>
             <h2 className="text-base font-semibold text-ink">Evidence by domain</h2>
@@ -248,7 +263,7 @@ export function ComplianceEvidenceView({ pack }) {
           </>
         )}
       </section>
-      <section className="border-y border-border bg-surface">
+      <section className="min-w-0 border-y border-border bg-surface">
         <div className="grid gap-4 px-6 py-4">
           <h3 className="text-base font-semibold text-ink">Sources</h3>
           <ul className="grid gap-2 pl-5 text-sm text-ink-soft">
@@ -404,8 +419,11 @@ function EvidenceStatus({ status }) {
   );
 }
 
-function datetimeLocalValue(timestamp) {
-  return timestamp.slice(0, 19);
+export function datetimeLocalValue(timestamp) {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.valueOf())) return "";
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 19);
 }
 
 function statusLabel(status) {

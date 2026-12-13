@@ -20,6 +20,7 @@ const require = createRequire(import.meta.url);
 // fileURLToPath, not URL.pathname: a checkout under a path containing a space arrives
 // percent-encoded, readdirSync throws, and a test that scans nothing would otherwise pass.
 const CLIENT_DIR = fileURLToPath(new URL("../../src/client/", import.meta.url));
+const FEATURES_DIR = fileURLToPath(new URL("../../src/features/", import.meta.url));
 
 /** Utility prefixes whose suffix names a colour token. */
 const COLOUR_PREFIXES = ["text", "border", "bg", "fill", "stroke", "ring", "divide", "outline"];
@@ -77,6 +78,7 @@ const NON_COLOUR_SUFFIXES = new Set([
   "align",
   "top",
   "bottom",
+  "radius",
 ]);
 
 /** Border sides and widths: `border-l-2`, `border-t`, `divide-y`, `border-0`. */
@@ -90,13 +92,13 @@ const SIDE_OR_WIDTH = /^(?:[xytrbsel]|[0-9]+|[xytrbsel]-[0-9]+|offset-[0-9]+|[0-
 function themeTokens() {
   const colour = new Set();
   const fontSize = new Set();
-  for (const specifier of ["@m7kni/ui/theme.css", "@m7kni/ui/tokens.css"]) {
-    const css = readFileSync(require.resolve(specifier), "utf8");
-    for (const match of css.matchAll(/--color-([a-z0-9-]+)\s*:/gu)) colour.add(match[1]);
-    // `--text-lg` sets a size; `--text-lg--line-height` is its companion, not a separate size.
-    for (const match of css.matchAll(/--text-([a-z0-9-]+?)\s*:/gu)) {
-      if (!match[1].includes("--")) fontSize.add(match[1]);
-    }
+  // Only `@m7kni/ui/theme.css` (`@theme inline`) defines Tailwind utility tokens.
+  // Raw CSS variables in `tokens.css` (like `--color-border-strong`) do NOT generate utilities.
+  const css = readFileSync(require.resolve("@m7kni/ui/theme.css"), "utf8");
+  for (const match of css.matchAll(/--color-([a-z0-9-]+)\s*:/gu)) colour.add(match[1]);
+  // `--text-lg` sets a size; `--text-lg--line-height` is its companion, not a separate size.
+  for (const match of css.matchAll(/--text-([a-z0-9-]+?)\s*:/gu)) {
+    if (!match[1].includes("--")) fontSize.add(match[1]);
   }
   return { colour, fontSize };
 }
@@ -153,11 +155,13 @@ describe("console theme tokens", () => {
 
   it("uses no colour utility the theme does not define", () => {
     const unresolved = [];
-    for (const path of clientSourceFiles()) {
-      const source = readFileSync(path, "utf8");
-      for (const [suffix, utility] of colourUtilitiesIn(source, fontSize)) {
-        if (colour.has(suffix)) continue;
-        unresolved.push(`${path.slice(CLIENT_DIR.length)}: ${utility}`);
+    for (const dir of [CLIENT_DIR, FEATURES_DIR]) {
+      for (const path of clientSourceFiles(dir)) {
+        const source = readFileSync(path, "utf8");
+        for (const [suffix, utility] of colourUtilitiesIn(source, fontSize)) {
+          if (colour.has(suffix)) continue;
+          unresolved.push(`${path.slice(dir.length)}: ${utility}`);
+        }
       }
     }
     expect(unresolved).toEqual([]);

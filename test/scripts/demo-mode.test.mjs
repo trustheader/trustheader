@@ -27,14 +27,30 @@ describe("demo dataset", () => {
       expect(first).toMatchObject({
         tenant: 1,
         monitored_domain: 1,
-        report: 1,
+        report: 2,
         dmarc_row: 1,
         source: 1,
         assessment_run: 1,
+        mta_sts_policy: 1,
+        mta_sts_policy_version: 1,
         tlsrpt_policy: 1,
         alert_rule: 1,
         alert_event: 1,
       });
+      expect(
+        database
+          .prepare(
+            `SELECT r.report_type, COUNT(p."id") AS policies
+             FROM report r LEFT JOIN tlsrpt_policy p
+               ON p.tenant_id = r.tenant_id AND p.report_id = r."id"
+             WHERE r.tenant_id = 'demo'
+             GROUP BY r.report_type ORDER BY r.report_type`,
+          )
+          .all(),
+      ).toEqual([
+        { report_type: "dmarc-aggregate", policies: 0 },
+        { report_type: "tlsrpt", policies: 1 },
+      ]);
       expect(
         database.prepare("SELECT is_enabled FROM alert_rule WHERE tenant_id = 'demo'").get(),
       ).toEqual({ is_enabled: 0 });
@@ -140,6 +156,7 @@ function demoCounts(database) {
       "assessment_run",
       "assessment_finding",
       "mta_sts_policy",
+      "mta_sts_policy_version",
       "tlsrpt_policy",
       "tlsrpt_failure",
       "alert_rule",

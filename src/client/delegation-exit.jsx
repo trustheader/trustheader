@@ -299,6 +299,7 @@ export function DelegationExitPage({ bundle = null, onDownload = downloadDelegat
         </div>
         <div
           className="min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          role="region"
           tabIndex={0}
           aria-label="Scrollable direct DNS records table"
         >
@@ -465,6 +466,7 @@ export function DelegationExitPage({ bundle = null, onDownload = downloadDelegat
         ) : (
           <div
             className="min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            role="region"
             tabIndex={0}
             aria-label="Scrollable delegation change history table"
           >

@@ -104,7 +104,7 @@ export default function Overview({ overview }) {
 function AlertDeliveryWarning({ count = 0 }) {
   if (count === 0) return null;
   return (
-    <section className="border-l-2 border-warning bg-surface px-6 py-4" role="alert">
+    <section className="border-l-2 border-warn bg-surface px-6 py-4" role="alert">
       <h2 className="text-sm font-semibold text-ink">
         {count} enabled alert {count === 1 ? "rule has" : "rules have"} no delivery channel
       </h2>
@@ -231,14 +231,14 @@ export function FirstRunOverview() {
           </li>
         </ol>
         <div>
-          <Button asChild size="sm">
-            <a href="/domains/new">Add a monitored domain</a>
+          <Button nativeButton={false} render={<a href="/domains/new" />} size="sm">
+            Add a monitored domain
           </Button>
         </div>
       </section>
 
       <section
-        className="border-l-2 border-border-strong bg-surface px-6 py-4"
+        className="border-l-2 border-strong bg-surface px-6 py-4"
         aria-labelledby="empty-overview-heading"
       >
         <h2 id="empty-overview-heading" className="text-sm font-semibold text-ink">

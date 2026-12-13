@@ -194,18 +194,32 @@ export function ReportSurfacePage({ search = "", onDomainScope = undefined }) {
   }, []);
   if (domains.status !== "ready" || !isDomainList(domains.data?.domains)) {
     return (
-      <DomainScopeSelector
-        onDomainScope={onDomainScope}
-        surface="Reports"
-        path="/reports"
-        policyDomain={policyDomain}
-        state={domains}
-      />
+      <div className="grid min-w-0 gap-6" data-screen="reports">
+        <header className="grid gap-1">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Monitoring
+          </p>
+          <h1 className="text-lg font-semibold text-ink">Reports</h1>
+        </header>
+        <DomainScopeSelector
+          onDomainScope={onDomainScope}
+          surface="Reports"
+          path="/reports"
+          policyDomain={policyDomain}
+          state={domains}
+        />
+      </div>
     );
   }
   if (scopedPolicyDomain === null) {
     return (
-      <>
+      <div className="grid min-w-0 gap-6" data-screen="reports">
+        <header className="grid gap-1">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Monitoring
+          </p>
+          <h1 className="text-lg font-semibold text-ink">Reports</h1>
+        </header>
         <DomainScopeSelector
           onDomainScope={onDomainScope}
           surface="Reports"
@@ -216,12 +230,18 @@ export function ReportSurfacePage({ search = "", onDomainScope = undefined }) {
         {policyDomain === null ? null : (
           <SurfaceError detail="The selected policy domain is not available to this authenticated tenant." />
         )}
-      </>
+      </div>
     );
   }
   if (state.status !== "ready") {
     return (
-      <>
+      <div className="grid min-w-0 gap-6" data-screen="reports">
+        <header className="grid gap-1">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Monitoring
+          </p>
+          <h1 className="text-lg font-semibold text-ink">Reports</h1>
+        </header>
         <DomainScopeSelector
           onDomainScope={onDomainScope}
           surface="Reports"
@@ -230,7 +250,7 @@ export function ReportSurfacePage({ search = "", onDomainScope = undefined }) {
           state={domains}
         />
         <SurfaceState state={state} />
-      </>
+      </div>
     );
   }
   return (

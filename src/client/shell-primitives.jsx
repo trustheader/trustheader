@@ -20,9 +20,8 @@ export function Button({ intent = "primary", className = "", children, ...props 
  * prop rather than a drifted string.
  */
 const CALLOUT_TONE = {
-  // `border-strong` appeared at 36 sites and `border-border-strong` at 10. They are the same
-  // colour - the theme sets `--color-strong: var(--color-border-strong)` - so this normalises to
-  // the spelling that already dominated. It is the sweep's only rendered-class change.
+  // `@m7kni/ui/theme.css` exposes `--color-strong: var(--color-border-strong)`, so `border-strong`
+  // is the valid utility name (the raw CSS variable name generates no Tailwind utility).
   neutral: "border-strong",
   warn: "border-warn",
   fail: "border-fail",
@@ -132,7 +131,7 @@ export function Avatar({ name }) {
     .slice(0, 2)
     .toUpperCase();
   return (
-    <span className="v2-avatar" aria-label={name}>
+    <span className="v2-avatar" aria-hidden="true">
       {initials}
     </span>
   );

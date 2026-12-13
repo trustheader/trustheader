@@ -81,7 +81,7 @@ export default function DomainManagedRecordsPage({ domain }) {
 
   return (
     <section
-      aria-label="Managed records and rollback"
+      aria-labelledby="managed-records-heading"
       className="grid min-w-0 gap-6 text-ink"
       data-screen="domain-managed-records"
       data-v2-editor="domain-managed-records"
@@ -90,7 +90,9 @@ export default function DomainManagedRecordsPage({ domain }) {
         <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
           DNS drift recovery
         </p>
-        <h2 className="mt-1 text-lg font-semibold">Managed records for {domain}</h2>
+        <h1 className="mt-1 text-lg font-semibold" id="managed-records-heading">
+          Managed records for {domain}
+        </h1>
         <p className="mt-1 text-sm text-ink-soft">
           Changed records show the previous verified and current observed values. Restoration is
           only offered when this service owns the record and the last verified value is unambiguous.
@@ -162,7 +164,11 @@ export function ManagedRecordDrift({
     );
   }
   return (
-    <div className="grid min-w-0 gap-6" aria-label={`Changed DNS records for ${domain}`}>
+    <div
+      className="grid min-w-0 gap-6"
+      role="region"
+      aria-label={`Changed DNS records for ${domain}`}
+    >
       {records.map((record) => (
         <section
           className="grid min-w-0 gap-4 border-y border-border bg-surface px-6 py-4"

@@ -19,6 +19,7 @@ export default function SourceDrilldown({
   forwarding,
   evidence = null,
   actionsAvailable = true,
+  busy = false,
   onApprove,
   onTag,
   onMarkThirdParty,
@@ -59,10 +60,11 @@ export default function SourceDrilldown({
           </p>
           {decision === null ? null : <DecisionStatus decision={decision.decision} />}
         </div>
-        <div aria-label="Source actions" className="flex flex-wrap gap-2">
+        <div aria-label="Source actions" className="flex flex-wrap gap-2" role="group">
           <Button
             disabled={
               !actionsAvailable ||
+              busy ||
               typeof onApprove !== "function" ||
               decision === null ||
               decision.decision === "approved"
@@ -73,7 +75,7 @@ export default function SourceDrilldown({
             Approve source
           </Button>
           <Button
-            disabled={!actionsAvailable || typeof onTag !== "function" || decision === null}
+            disabled={!actionsAvailable || busy || typeof onTag !== "function" || decision === null}
             onClick={() =>
               onTag?.(source.ip, {
                 mutedUntil: thirtyDaysFromNow(),
@@ -87,7 +89,7 @@ export default function SourceDrilldown({
           <Button
             aria-controls="source-context-editor"
             aria-expanded={contextEditorOpen}
-            disabled={!actionsAvailable || typeof onTag !== "function" || decision === null}
+            disabled={!actionsAvailable || busy || typeof onTag !== "function" || decision === null}
             onClick={() =>
               contextEditorOpen ? setContextEditorOpen(false) : openContextEditor(false)
             }
@@ -99,6 +101,7 @@ export default function SourceDrilldown({
           <Button
             disabled={
               !actionsAvailable ||
+              busy ||
               typeof onMarkThirdParty !== "function" ||
               decision === null ||
               decision.decision === "third-party"
@@ -156,7 +159,7 @@ export default function SourceDrilldown({
           ) : null}
           {evidence}
           <ForwardingPanel
-            actionsAvailable={actionsAvailable}
+            actionsAvailable={actionsAvailable && !busy}
             decision={decision}
             forwarding={forwarding}
             onDecision={onForwardingDecision}
@@ -208,7 +211,7 @@ export default function SourceDrilldown({
                 }}
               />
               <DecisionPanel
-                actionsAvailable={actionsAvailable && typeof onTag === "function"}
+                actionsAvailable={actionsAvailable && !busy && typeof onTag === "function"}
                 decision={decision}
                 history={decisionHistory}
                 onEditMute={() => openContextEditor(true)}

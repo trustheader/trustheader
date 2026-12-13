@@ -2,12 +2,32 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { useInboundChannelLabels } from "./inbound-channel-labels.js";
-import { InboundEvidenceNotes, inboundExtractionLoss } from "./inbound-coverage.jsx";
+import { InboundEvidenceNotes, InboundSubnav, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
+export const inboundPosturePath = "/api/v1/inbound/posture";
+
 export function inboundCorrespondentPath(domain) {
   return `/api/v1/inbound/correspondents/${encodeURIComponent(domain)}`;
+}
+
+export async function loadCorrespondentPosture(domain, request = defaultFetch, signal = undefined) {
+  const response = await request(inboundPosturePath, {
+    headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok || body?.status !== "ok" || !Array.isArray(body.data?.postures)) {
+    throw new Error(body?.error?.message ?? "Correspondent posture is unavailable.");
+  }
+  const normalized = domain.trim().toLowerCase();
+  const match = body.data.postures.find(
+    (entry) =>
+      isCorrespondentPosture(entry) &&
+      entry.correspondentDomain.trim().toLowerCase() === normalized,
+  );
+  return match ?? null;
 }
 
 export function retryInboundCorrespondent(setState, setRetryToken) {
@@ -17,10 +37,15 @@ export function retryInboundCorrespondent(setState, setRetryToken) {
 
 export default function InboundCorrespondentPage({ domain, request = defaultFetch }) {
   const [state, setState] = useState({ status: "loading" });
+  const [postureState, setPostureState] = useState({ status: "loading", posture: null });
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    void request(inboundCorrespondentPath(domain), { headers: { accept: "application/json" } })
+    const controller = new globalThis.AbortController();
+    void request(inboundCorrespondentPath(domain), {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    })
       .then(async (response) => {
         const body = await response.json().catch(() => null);
         if (
@@ -34,7 +59,7 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
         if (!cancelled) setState({ status: "ready", data: body.data });
       })
       .catch((error) => {
-        if (!cancelled)
+        if (!cancelled && error?.name !== "AbortError")
           setState({
             status: "error",
             detail:
@@ -43,8 +68,19 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
                 : "Inbound correspondent evidence is unavailable.",
           });
       });
+    setPostureState({ status: "loading", posture: null });
+    void loadCorrespondentPosture(domain, request, controller.signal)
+      .then((posture) => {
+        if (!cancelled) setPostureState({ status: "ready", posture });
+      })
+      .catch((error) => {
+        if (!cancelled && error?.name !== "AbortError") {
+          setPostureState({ status: "error", posture: null });
+        }
+      });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [domain, request, retryToken]);
 
@@ -57,6 +93,12 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
       data-v2-list="inbound-correspondent"
     >
       <header className="grid min-w-0 gap-1 border-b border-border pb-5">
+        <a
+          className="mb-1 w-fit text-sm font-medium text-ink underline decoration-strong underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          href="/inbound"
+        >
+          Back to correspondents
+        </a>
         <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
           Inbound analysis
         </p>
@@ -67,6 +109,7 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
           Retained header evidence only. Coverage is incomplete and this does not prove ownership.
         </p>
       </header>
+      <InboundSubnav current="correspondents" />
       <InboundCorrespondentState
         state={state}
         onRetry={() => retryInboundCorrespondent(setState, setRetryToken)}
@@ -75,6 +118,7 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
         <CorrespondentEvidence
           correspondent={state.data.correspondent}
           extractionLoss={state.data.extractionLoss}
+          postureState={postureState}
           quality={state.data.quality}
           request={request}
         />
@@ -107,6 +151,7 @@ export function InboundCorrespondentState({ state, onRetry }) {
 export function CorrespondentEvidence({
   correspondent,
   extractionLoss,
+  postureState = undefined,
   quality,
   request = defaultFetch,
 }) {
@@ -127,15 +172,7 @@ export function CorrespondentEvidence({
         <h2 className="text-sm font-semibold text-ink">Verdict quality</h2>
         <VerdictMix verdictMix={correspondent.verdictMix} />
       </section>
-      <section
-        aria-label="Correspondent posture"
-        className="border-y border-border bg-surface px-6 py-4"
-      >
-        <h2 className="text-sm font-semibold text-ink">Observed posture</h2>
-        <p className="mt-1 text-sm text-ink-soft">
-          Posture assessment is unavailable until a completed correspondent assessment is returned.
-        </p>
-      </section>
+      <CorrespondentPostureSection postureState={postureState} />
       <section
         aria-label="Header-derived evidence"
         className="border-y border-border bg-surface px-6 py-4"
@@ -281,6 +318,95 @@ function EvidenceList({ evidence }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+function CorrespondentPostureSection({ postureState }) {
+  const posture = postureState?.status === "ready" ? postureState.posture : null;
+  return (
+    <section
+      aria-label="Correspondent posture"
+      className="grid gap-3 border-y border-border bg-surface px-6 py-4"
+      data-correspondent-posture={
+        posture !== null ? "available" : (postureState?.status ?? "unavailable")
+      }
+    >
+      <h2 className="text-sm font-semibold text-ink">Observed posture</h2>
+      {postureState?.status === "loading" ? (
+        <p className="text-sm text-ink-soft" role="status">
+          Loading correspondent posture assessment…
+        </p>
+      ) : posture !== null ? (
+        <>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                Score
+              </dt>
+              <dd className="mt-1 font-mono text-sm font-semibold text-ink">
+                {posture.score === null
+                  ? "Unavailable"
+                  : `${String(Math.round(posture.score))}/100`}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                DMARC
+              </dt>
+              <dd className="mt-1 font-mono text-xs text-ink">
+                {posture.dmarcRecordValidity} · {posture.dmarcPolicyStrength}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                MTA-STS
+              </dt>
+              <dd className="mt-1 font-mono text-xs text-ink">{posture.mtaStsState}</dd>
+            </div>
+            <div>
+              <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+                Assessed
+              </dt>
+              <dd className="mt-1 font-mono text-xs text-ink">
+                {formatOperatorTimestamp(posture.assessedAt)}
+              </dd>
+            </div>
+          </dl>
+          {posture.regressionDetected ? (
+            <p className="text-xs font-medium text-warn" role="status">
+              Posture regression detected compared with the previous assessment
+              {posture.previousScore === null
+                ? "."
+                : ` (previous score ${String(Math.round(posture.previousScore))}).`}
+            </p>
+          ) : null}
+        </>
+      ) : postureState?.status === "ready" ? (
+        <p className="text-sm text-ink-soft">
+          No completed correspondent posture assessment has been recorded for this domain yet.
+        </p>
+      ) : (
+        <p className="text-sm text-ink-soft">
+          Posture assessment is unavailable until a completed correspondent assessment is returned.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function isCorrespondentPosture(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.correspondentDomain === "string" &&
+    typeof value.assessedAt === "string" &&
+    typeof value.dmarcRecordValidity === "string" &&
+    typeof value.dmarcPolicyStrength === "string" &&
+    typeof value.mtaStsState === "string" &&
+    (value.score === null || (typeof value.score === "number" && Number.isFinite(value.score))) &&
+    (value.previousScore === null ||
+      (typeof value.previousScore === "number" && Number.isFinite(value.previousScore))) &&
+    typeof value.regressionDetected === "boolean"
   );
 }
 

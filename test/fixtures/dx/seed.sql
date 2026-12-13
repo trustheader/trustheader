@@ -1,7 +1,7 @@
 PRAGMA foreign_keys = ON;
 
 INSERT INTO tenant (tenant_id, name, created_at)
-VALUES ('default', 'Synthetic tenant', '2026-08-17T18:00:00Z')
+VALUES ('default', 'Synthetic tenant', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-30 days'))
 ON CONFLICT (tenant_id) DO NOTHING;
 SELECT 'tenant' AS seed_class, changes() AS direct_changes;
 
@@ -9,7 +9,7 @@ INSERT INTO monitored_domain (
   tenant_id, domain, added_at, ingest_mode, report_token, is_active
 )
 VALUES (
-  'default', 'example.invalid', '2026-08-17T18:00:00Z', 'central',
+  'default', 'example.invalid', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-14 days'), 'central',
   '0123456789abcdef0123456789abcdef0123456789abcdef', 1
 )
 ON CONFLICT (tenant_id, domain) DO UPDATE SET
@@ -25,7 +25,8 @@ INSERT INTO ingest_address (
 VALUES (
   'default', 'example.invalid', 'central', 'central-token',
   '0123456789abcdef0123456789abcdef0123456789abcdef', 'active',
-  '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-14 days'),
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-14 days')
 )
 ON CONFLICT (tenant_id, policy_domain, address_kind, address_key)
 DO UPDATE SET
@@ -52,15 +53,25 @@ INSERT INTO report (
   schema_generation, received_at, record_count, raw_size, sha256,
   authenticity_envelope_from
 )
-VALUES (
-  9001, 'default', 'dmarc-aggregate', 'Synthetic reporter',
-  'reports@reporter.example.invalid', 'synthetic-report-001',
-  'example.invalid', 1786982400, 1787068800,
-  'raw/dmarc-aggregate/2026-08-17/01J5SYNTHETICREPORT000000000.xml',
-  'rfc9990', '2026-08-17T18:00:00.000Z', 1, 1024,
-  '5eed000000000000000000000000000000000000000000000000000000009001',
-  'reports@reporter.example.invalid'
-)
+VALUES
+  (
+    9001, 'default', 'dmarc-aggregate', 'Synthetic reporter',
+    'reports@reporter.example.invalid', 'synthetic-report-001',
+    'example.invalid', unixepoch('now', '-5 days'), unixepoch('now', '-4 days'),
+    'raw/dmarc-aggregate/2026-08-17/01J5SYNTHETICREPORT000000000.xml',
+    'rfc9990', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-4 days'), 1, 1024,
+    '5eed000000000000000000000000000000000000000000000000000000009001',
+    'reports@reporter.example.invalid'
+  ),
+  (
+    9002, 'default', 'tlsrpt', 'Synthetic reporter',
+    'reports@reporter.example.invalid', 'synthetic-tls-report-001',
+    'example.invalid', unixepoch('now', '-5 days'), unixepoch('now', '-4 days'),
+    'raw/tlsrpt/2026-08-17/01J5SYNTHETICTLSREPORT00000.json',
+    'rfc8460', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-4 days'), 1, 1024,
+    '5eed000000000000000000000000000000000000000000000000000000009002',
+    'reports@reporter.example.invalid'
+  )
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = excluded.tenant_id,
   report_type = excluded.report_type,
@@ -121,7 +132,8 @@ INSERT INTO source (
 VALUES (
   'default', '192.0.2.1', 'mail.example.invalid', 1, 64500,
   'Synthetic network', 'synthetic-network', 'transactional',
-  '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days'),
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 days')
 )
 ON CONFLICT (tenant_id, ip) DO UPDATE SET
   ptr = excluded.ptr,
@@ -138,7 +150,8 @@ INSERT INTO source_label (
 )
 SELECT
   'default', '192.0.2.1', 'synthetic', 'Local development fixture', 1,
-  '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days'),
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 days')
 WHERE NOT EXISTS (
   SELECT 1 FROM source_label
   WHERE tenant_id = 'default' AND source_ip = '192.0.2.1'
@@ -152,10 +165,10 @@ INSERT INTO assessment_run (
   id, tenant_id, domain, started_at, finished_at, score, grade, outcome
 )
 VALUES
-  (9201, 'default', 'example.invalid', '2026-08-17T18:01:00Z',
-   '2026-08-17T18:01:01Z', 0.92, 'A', 'complete'),
-  (9202, 'default', 'example.invalid', '2026-08-16T18:01:00Z',
-   '2026-08-16T18:01:01Z', 0.92, 'A', 'complete')
+  (9201, 'default', 'example.invalid', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day'),
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day', '+1 second'), 92, 'A', 'complete'),
+  (9202, 'default', 'example.invalid', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'),
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', '+1 second'), 92, 'A', 'complete')
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = excluded.tenant_id,
   domain = excluded.domain,
@@ -171,12 +184,12 @@ INSERT INTO assessment_finding (
   observed, expected, detail
 )
 SELECT
-  'default', 9201, 'dmarc-policy-published', 'pass', 'info',
+  'default', 9201, 'dmarc-policy', 'pass', 'info',
   'reject', 'reject or quarantine', 'Synthetic passing finding.'
 WHERE NOT EXISTS (
   SELECT 1 FROM assessment_finding
   WHERE tenant_id = 'default' AND assessment_run_id = 9201
-    AND check_id = 'dmarc-policy-published'
+    AND check_id = 'dmarc-policy'
 );
 SELECT 'assessment_finding' AS seed_class, changes() AS direct_changes;
 
@@ -185,7 +198,7 @@ INSERT INTO mta_sts_policy (
 )
 VALUES (
   'default', 'example.invalid', 'SeedTestingB', 'testing',
-  '["mx-b.example.invalid"]', 86400, datetime('now', '-3 days')
+  '["mx-b.example.invalid"]', 86400, strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days')
 )
 ON CONFLICT (tenant_id, domain) DO UPDATE SET
   policy_id = excluded.policy_id,
@@ -200,7 +213,7 @@ INSERT INTO tlsrpt_policy (
   mx_host, success_count, failure_count
 )
 VALUES (
-  9301, 'default', 9001, 'sts', 'example.invalid',
+  9301, 'default', 9002, 'sts', 'example.invalid',
   'mx.example.invalid', 8, 1
 )
 ON CONFLICT (id) DO UPDATE SET
@@ -233,8 +246,9 @@ INSERT INTO alert_rule (
   id, tenant_id, rule_type, config_json, is_enabled, created_at, updated_at
 )
 VALUES (
-  9401, 'default', 'new-source', '{"configVersion":1,"delivery":"digest","scope":"all","channelIds":[],"threshold":1,"evaluationIntervalSeconds":3600,"dedupeWindowSeconds":86400,"baselineWindowDays":null,"comparisonWindowDays":null,"suppressions":[],"parameters":{"severity":"warn"},"_seed":"dx-corpus"}', 1,
-  '2026-08-17T18:00:00Z', '2026-08-17T18:00:00Z'
+  9401, 'default', 'new-sender', '{"configVersion":1,"delivery":"digest","scope":"all","channelIds":[],"threshold":1,"evaluationIntervalSeconds":3600,"dedupeWindowSeconds":86400,"baselineWindowDays":null,"comparisonWindowDays":null,"suppressions":[],"parameters":{"severity":"warn"},"_seed":"dx-corpus"}', 1,
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days'),
+  strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5 days')
 )
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = excluded.tenant_id,
@@ -249,8 +263,8 @@ INSERT INTO alert_event (
   detail, created_at, delivered_at
 )
 VALUES (
-  9501, 'default', 9401, 'example.invalid', 'new-source', 'info',
-  'Synthetic alert event.', '2026-08-17T18:02:00Z', NULL
+  9501, 'default', 9401, 'example.invalid', 'new-sender', 'info',
+  'Synthetic alert event.', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-4 days'), NULL
 )
 ON CONFLICT (id) DO UPDATE SET
   tenant_id = excluded.tenant_id,
@@ -520,13 +534,14 @@ VALUES
   (10201, 'default', 'example.invalid', 'SeedTestingA', 'testing', '["mx-a.example.invalid"]', 86400,
    'version: STSv1' || char(13, 10) || 'mode: testing' || char(13, 10) ||
    'mx: mx-a.example.invalid' || char(13, 10) || 'max_age: 86400' || char(13, 10),
-   datetime('now', '-12 days'), datetime('now', '-12 days')),
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-12 days'),
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-12 days')),
   (10202, 'default', 'example.invalid', 'SeedTestingB', 'testing', '["mx-b.example.invalid"]', 86400,
    'version: STSv1' || char(13, 10) || 'mode: testing' || char(13, 10) ||
    'mx: mx-b.example.invalid' || char(13, 10) || 'max_age: 86400' || char(13, 10),
    -- The product reads a current policy whose history row was published at another time as
    -- corrupt, and 'now' can move a second between statements: copy the current row's time.
-   datetime('now', '-3 days'),
+   strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days'),
    (SELECT published_at FROM mta_sts_policy
     WHERE tenant_id = 'default' AND domain = 'example.invalid' AND policy_id = 'SeedTestingB'))
 ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, mx_patterns = excluded.mx_patterns,

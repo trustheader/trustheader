@@ -431,7 +431,7 @@ export default function AppShell({
               </a>
               <label className="theme-picker" htmlFor="theme-preference">
                 <span className="visually-hidden">Theme</span>
-                {theme === "dark" ? (
+                {resolvedTheme === "dark" ? (
                   <MoonIcon aria-hidden="true" size={15} />
                 ) : (
                   <SunIcon aria-hidden="true" size={15} />
@@ -464,7 +464,7 @@ export default function AppShell({
                 <DomainManagement key={pathname} pathname={pathname} />
               ) : null}
               {route === "/domains/:domain/:section" ? (
-                <DomainSectionRoute pathname={pathname} />
+                <DomainSectionRoute pathname={pathname} search={domainScope.search} />
               ) : null}
               {route === "/reports" ? (
                 <ReportSurfacePage
@@ -528,7 +528,7 @@ function InboundCorrespondentRoute({ pathname }) {
   }
 }
 
-function DomainSectionRoute({ pathname }) {
+function DomainSectionRoute({ pathname, search = "" }) {
   const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname.replace(/\/+$/, ""));
   if (match === null) return <NotFoundPage />;
   let domain;
@@ -542,7 +542,7 @@ function DomainSectionRoute({ pathname }) {
   if (domain === "" || Page === undefined) return <NotFoundPage />;
   return (
     <DomainSubpage domain={domain} section={section.path}>
-      <Page domain={domain} pathname={pathname} />
+      <Page domain={domain} pathname={pathname} search={search} />
     </DomainSubpage>
   );
 }
@@ -583,12 +583,15 @@ export async function loadDelegationExitBundle(domain, request = defaultFetch, s
     body?.data?.bundle === null ||
     typeof body?.data?.bundle !== "object"
   ) {
-    throw new Error(
+    const error = new Error(
       body?.error?.message ??
         (response.ok
           ? "The exit bundle response was invalid."
           : `The request failed with ${response.status}.`),
     );
+    error.status = response.status;
+    error.code = body?.error?.code ?? null;
+    throw error;
   }
   return body.data.bundle;
 }
@@ -615,6 +618,19 @@ function DelegationExitRoute({ domain }) {
       })
       .catch((error) => {
         if (cancelled || error?.name === "AbortError") return;
+        if (
+          (error?.status === 404 && error?.code === "resource-not-found") ||
+          error?.status === 503
+        ) {
+          setState({
+            status: "absent",
+            message:
+              error instanceof Error
+                ? error.message
+                : "No delegated exit bundle is available for this domain.",
+          });
+          return;
+        }
         setState({
           status: "error",
           message: error instanceof Error ? error.message : "The exit bundle could not be loaded.",
@@ -628,25 +644,79 @@ function DelegationExitRoute({ domain }) {
   }, [domain, retryToken]);
 
   if (state.status === "loading") {
-    return <RouteLoadingState label="Loading the delegation exit bundle" />;
+    return (
+      <section className="grid min-w-0 gap-6 text-ink" data-screen="delegation-exit">
+        <header className="grid gap-1 border-b border-border pb-5">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Exit and portability
+          </p>
+          <h1 className="text-lg font-semibold text-ink">
+            Delegation exit{domain ? ` for ${domain}` : ""}
+          </h1>
+        </header>
+        <RouteLoadingState label="Loading the delegation exit bundle" />
+      </section>
+    );
+  }
+  if (state.status === "absent") {
+    return (
+      <section className="grid min-w-0 gap-6 text-ink" data-screen="delegation-exit">
+        <header className="grid gap-1 border-b border-border pb-5">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Exit and portability
+          </p>
+          <h1 className="text-lg font-semibold text-ink">
+            Delegation exit{domain ? ` for ${domain}` : ""}
+          </h1>
+        </header>
+        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
+          <h2 className="text-sm font-semibold text-ink">No hosted policy exit bundle is active</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            {domain
+              ? `No hosted MTA-STS policy or delegated exit bundle is configured for ${domain}. When a hosted policy is prepared for this domain, its self-hosting export bundle appears here.`
+              : state.message}
+          </p>
+          {domain ? (
+            <p className="mt-3 text-sm">
+              <a
+                className="font-medium text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                href={`/domains/${encodeURIComponent(domain)}`}
+              >
+                Return to {domain} overview
+              </a>
+            </p>
+          ) : null}
+        </section>
+      </section>
+    );
   }
   if (state.status === "error") {
     return (
-      <ErrorState
-        title="Exit bundle could not load"
-        action={
-          domain === null ? null : (
-            <Button
-              aria-label="Retry loading the delegation exit bundle"
-              onClick={() => setRetryToken((current) => current + 1)}
-            >
-              Retry
-            </Button>
-          )
-        }
-      >
-        <p>{state.message}</p>
-      </ErrorState>
+      <section className="grid min-w-0 gap-6 text-ink" data-screen="delegation-exit">
+        <header className="grid gap-1 border-b border-border pb-5">
+          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+            Exit and portability
+          </p>
+          <h1 className="text-lg font-semibold text-ink">
+            Delegation exit{domain ? ` for ${domain}` : ""}
+          </h1>
+        </header>
+        <ErrorState
+          title="Exit bundle could not load"
+          action={
+            domain === null ? null : (
+              <Button
+                aria-label="Retry loading the delegation exit bundle"
+                onClick={() => setRetryToken((current) => current + 1)}
+              >
+                Retry
+              </Button>
+            )
+          }
+        >
+          <p>{state.message}</p>
+        </ErrorState>
+      </section>
     );
   }
   return <DelegationExitPage bundle={state.bundle} />;
@@ -720,22 +790,42 @@ export function readRememberedPolicyDomain(storage = undefined) {
 
 export function writeRememberedPolicyDomain(domain, storage = undefined) {
   if (storage === null) return;
-  const normalized = typeof domain === "string" ? domain.trim() : "";
-  if (normalized === "") return;
   try {
     const target =
       storage ?? (typeof globalThis.window === "undefined" ? undefined : globalThis.localStorage);
+    if (domain === null) {
+      target?.removeItem?.(POLICY_DOMAIN_SCOPE_STORAGE_KEY);
+      return;
+    }
+    const normalized = typeof domain === "string" ? domain.trim() : "";
+    if (normalized === "") return;
     target?.setItem(POLICY_DOMAIN_SCOPE_STORAGE_KEY, normalized);
   } catch {
     // A blocked storage API must not make an authenticated surface unusable.
   }
 }
 
+export function clearRememberedPolicyDomain(domain = undefined, storage = undefined) {
+  if (storage === null) return;
+  try {
+    const target =
+      storage ?? (typeof globalThis.window === "undefined" ? undefined : globalThis.localStorage);
+    if (domain !== undefined) {
+      const remembered = target?.getItem?.(POLICY_DOMAIN_SCOPE_STORAGE_KEY)?.trim().toLowerCase();
+      if (remembered !== domain.trim().toLowerCase()) return;
+    }
+    target?.removeItem?.(POLICY_DOMAIN_SCOPE_STORAGE_KEY);
+  } catch {
+    // A blocked storage API must not make an authenticated surface unusable.
+  }
+}
+
 export function resolvePolicyDomainScope(pathname, search, storage = undefined) {
+  const normalizedPathname = pathname.replace(/\/+$/u, "") || "/";
   const selected = selectedPolicyDomain(search);
   const remembered = readRememberedPolicyDomain(storage);
   const policyDomain = selected ?? remembered;
-  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(pathname)) {
+  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(normalizedPathname)) {
     return Object.freeze({ policyDomain, search, restored: false });
   }
   const parameters = new globalThis.URLSearchParams(search);

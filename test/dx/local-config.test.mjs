@@ -80,7 +80,22 @@ describe("local Worker configuration", () => {
       ]),
     );
     expect(configs[2].triggers.crons).toEqual(["0 12 * * *"]);
-    for (const config of [configs[0], configs[1], configs[3]]) {
+    expect(configs[1].ratelimits).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "INGEST_RATE_LIMITER" })]),
+    );
+    expect(configs[3].ratelimits).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: "TLSRPT_RATE_LIMITER" })]),
+    );
+    expect(configs[3].vars.MAX_RAW_REPORT_BYTES).toBe("26214400");
+    expect(configs[3].r2_buckets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          binding: "HOSTED_ASSETS",
+          bucket_name: "dmarc-reporties-hosted-assets-local",
+        }),
+      ]),
+    );
+    for (const config of [configs[0], configs[1]]) {
       expect(config.r2_buckets).toHaveLength(1);
     }
   });

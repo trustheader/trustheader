@@ -4,20 +4,25 @@ import { useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { readJsonResponse } from "./surface-shared.jsx";
 
-export async function loadIncidents(request = defaultFetch) {
-  const body = await getJson("/api/v1/incidents", request);
+export async function loadIncidents(request = defaultFetch, signal = undefined) {
+  const body = await getJson("/api/v1/incidents", request, signal);
   if (!Array.isArray(body?.data?.incidents) || !body.data.incidents.every(isSummary))
     throw new Error("Incident data is invalid.");
   return body.data.incidents;
 }
 
-export async function loadIncidentArtifacts(incidentId, request = defaultFetch) {
+export async function loadIncidentArtifacts(
+  incidentId,
+  request = defaultFetch,
+  signal = undefined,
+) {
   const path = `/api/v1/incidents/${encodeURIComponent(incidentId)}`;
   const [detail, evidence, takedown] = await Promise.all([
-    getJson(path, request),
-    getJson(`${path}/evidence`, request),
-    getJson(`${path}/takedown`, request),
+    getJson(path, request, signal),
+    getJson(`${path}/evidence`, request, signal),
+    getJson(`${path}/takedown`, request, signal),
   ]);
   if (
     !isIncident(detail?.data?.incident) ||
@@ -34,9 +39,10 @@ export async function updateIncident(incidentId, update, request = defaultFetch)
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify(update),
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || !isIncident(body?.data?.incident))
-    throw new Error(body?.error?.message ?? "The incident update could not be saved.");
+  const body = await readJsonResponse(response, {
+    fallbackError: "The incident update could not be saved.",
+  });
+  if (!isIncident(body?.data?.incident)) throw new Error("The incident update could not be saved.");
   return body.data.incident;
 }
 
@@ -51,9 +57,10 @@ export async function actOnIncident(incidentId, action, request = defaultFetch) 
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify({}),
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || !isIncident(body?.data?.incident))
-    throw new Error(body?.error?.message ?? "The incident action could not be saved.");
+  const body = await readJsonResponse(response, {
+    fallbackError: "The incident action could not be saved.",
+  });
+  if (!isIncident(body?.data?.incident)) throw new Error("The incident action could not be saved.");
   return body.data.incident;
 }
 
@@ -90,12 +97,13 @@ export default function IncidentsPage({ request = defaultFetch }) {
   });
   useEffect(() => {
     let active = true;
-    void loadIncidents(request).then(
+    const controller = new globalThis.AbortController();
+    void loadIncidents(request, controller.signal).then(
       (incidents) => {
         if (active) setState({ status: "ready", incidents, selected: null, error: "", notice: "" });
       },
       (error) => {
-        if (active)
+        if (active && error?.name !== "AbortError")
           setState({
             status: "error",
             incidents: [],
@@ -107,6 +115,7 @@ export default function IncidentsPage({ request = defaultFetch }) {
     );
     return () => {
       active = false;
+      controller.abort();
     };
   }, [request, reloadToken]);
   async function select(incidentId) {
@@ -147,15 +156,18 @@ export default function IncidentsPage({ request = defaultFetch }) {
         const selected = await loadIncidentArtifacts(incidentId, request);
         const incidents = await loadIncidents(request);
         setState((current) => ({ ...current, status: "ready", selected, incidents, error: "" }));
+        return true;
       } catch (error) {
         setState((current) => ({
           ...current,
           status: "ready",
           error: `Saved, but refreshed evidence could not load: ${message(error)}`,
         }));
+        return true;
       }
     } catch (error) {
       setState((current) => ({ ...current, status: "ready", error: message(error), notice: "" }));
+      return false;
     }
   }
   if (state.status === "loading") {
@@ -387,6 +399,8 @@ function SourceEntityAnnotation({ incident }) {
 
 function IncidentDetail({ incident, pack, letter, onDownload, onSave, saving }) {
   const [status, setStatus] = useState(incident.status);
+  const [note, setNote] = useState("");
+  const [resolution, setResolution] = useState("");
   const detailRef = useRef(null);
   useEffect(() => {
     setStatus(incident.status);
@@ -412,7 +426,7 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave, saving }) 
         <Timestamp value={incident.lastObservedAt} />.
       </p>
       <SourceEntityAnnotation incident={incident} />
-      <div className="flex flex-wrap gap-3" aria-label="Incident actions">
+      <div className="flex flex-wrap gap-3" role="group" aria-label="Incident actions">
         <Button
           size="sm"
           disabled={saving || incident.status !== "open"}
@@ -440,16 +454,19 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave, saving }) 
       <form
         className="grid gap-4 border-y border-border bg-surface p-4 sm:p-6"
         aria-label="Update incident"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
-          const data = new FormData(event.currentTarget);
-          const note = String(data.get("note") ?? "").trim();
-          const resolution = String(data.get("resolution") ?? "").trim();
-          void onSave({
+          const trimmedNote = note.trim();
+          const trimmedResolution = resolution.trim();
+          const saved = await onSave({
             status,
-            ...(note === "" ? {} : { note }),
-            ...(resolution === "" ? {} : { resolution }),
+            ...(trimmedNote === "" ? {} : { note: trimmedNote }),
+            ...(trimmedResolution === "" ? {} : { resolution: trimmedResolution }),
           });
+          if (saved !== false) {
+            setNote("");
+            setResolution("");
+          }
         }}
       >
         <h3 className="text-sm font-semibold">Operator update</h3>
@@ -457,6 +474,7 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave, saving }) 
           Status
           <select
             className="h-7 min-h-0 w-full rounded-md border border-border bg-canvas px-2 py-0 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            disabled={saving}
             name="status"
             value={status}
             onChange={(event) => setStatus(event.currentTarget.value)}
@@ -469,14 +487,28 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave, saving }) 
         </label>
         <label className="grid gap-1 text-xs text-ink-muted">
           Note
-          <textarea name="note" maxLength={4000} className={incidentTextarea} />
+          <textarea
+            className={incidentTextarea}
+            disabled={saving}
+            maxLength={4000}
+            name="note"
+            onChange={(event) => setNote(event.currentTarget.value)}
+            value={note}
+          />
         </label>
         <label className="grid gap-1 text-xs text-ink-muted">
           Resolution
-          <textarea name="resolution" maxLength={4000} className={incidentTextarea} />
+          <textarea
+            className={incidentTextarea}
+            disabled={saving}
+            maxLength={4000}
+            name="resolution"
+            onChange={(event) => setResolution(event.currentTarget.value)}
+            value={resolution}
+          />
         </label>
         <Button size="sm" type="submit" disabled={saving}>
-          Save incident update
+          {saving ? "Saving incident update…" : "Save incident update"}
         </Button>
       </form>
       <section aria-label="Abuse evidence pack" className="grid gap-3 border-t border-border pt-4">
@@ -537,12 +569,12 @@ function IncidentDetail({ incident, pack, letter, onDownload, onSave, saving }) 
 const incidentTextarea =
   "min-h-24 w-full min-w-0 rounded-md border border-border bg-canvas px-2 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 
-async function getJson(path, request) {
-  const response = await request(path, { headers: { accept: "application/json" } });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok")
-    throw new Error(body?.error?.message ?? "Incident data is unavailable.");
-  return body;
+async function getJson(path, request, signal = undefined) {
+  const response = await request(path, {
+    headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
+  });
+  return readJsonResponse(response, { fallbackError: "Incident data is unavailable." });
 }
 function isSummary(value) {
   return (

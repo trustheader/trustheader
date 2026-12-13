@@ -85,7 +85,7 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
         setState({
           status: "error",
           detail: error instanceof Error ? error.message : "Capture window could not be opened.",
-          retryable: false,
+          retryable: true,
         });
       }
     } finally {
@@ -110,7 +110,10 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
         durationSeconds={durationSeconds}
         onDurationChange={(event) => setDurationSeconds(Number(event.target.value))}
         onOpen={open}
-        onRetry={() => setRetryToken((current) => current + 1)}
+        onRetry={() => {
+          setState({ status: "loading" });
+          setRetryToken((current) => current + 1);
+        }}
         busy={busy}
       />
     </section>

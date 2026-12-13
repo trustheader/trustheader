@@ -21,6 +21,7 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import { alertRuleDisplayName } from "../shared/operator-copy.ts";
 import { Timestamp } from "./presentation.jsx";
 import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { readJsonResponse } from "./surface-shared.jsx";
 
 function Button({ intent = "primary", as = undefined, href = undefined, children, ...props }) {
   const variant = intent === "primary" ? "default" : intent;
@@ -113,7 +114,7 @@ function SwitchField({ label, checked, onChange }) {
     <label className="flex items-center gap-2 text-sm font-medium text-ink">
       <input
         checked={checked}
-        className="size-4 accent-accent"
+        className="size-4 accent-primary"
         onChange={(event) => onChange(event.target.checked)}
         type="checkbox"
       />
@@ -238,16 +239,14 @@ export function channelTargetLabel(channel, provenance) {
 
 export async function alertApiRequest(path, options = {}, request = defaultFetch) {
   const response = await request(path, {
+    ...options,
     headers: {
       accept: "application/json",
       ...(options.body === undefined ? {} : { "content-type": "application/json" }),
+      ...options.headers,
     },
-    ...options,
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok") {
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
-  }
+  const body = await readJsonResponse(response);
   return body.data;
 }
 
@@ -267,14 +266,16 @@ export default function AlertsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal = undefined) => {
+    const options = signal === undefined ? {} : { signal };
     const [rules, channels, history, digests, channelDeliveries] = await Promise.allSettled([
-      alertApiRequest("/api/v1/alerts/rules"),
-      alertApiRequest("/api/v1/alerts/channels"),
-      alertApiRequest("/api/v1/alerts/history?limit=50"),
-      alertApiRequest("/api/v1/alerts/digests?limit=50"),
-      alertApiRequest("/api/v1/channel-deliveries?limit=50"),
+      alertApiRequest("/api/v1/alerts/rules", options),
+      alertApiRequest("/api/v1/alerts/channels", options),
+      alertApiRequest("/api/v1/alerts/history?limit=50", options),
+      alertApiRequest("/api/v1/alerts/digests?limit=50", options),
+      alertApiRequest("/api/v1/channel-deliveries?limit=50", options),
     ]);
+    if (signal?.aborted) return;
     setModel({
       rules: alertSectionData(rules, "rules"),
       channels: alertSectionData(channels, "channels"),
@@ -293,7 +294,9 @@ export default function AlertsPage() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    const controller = new globalThis.AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
   }, [refresh]);
 
   async function run(action, successMessage, inline = false) {
@@ -549,7 +552,12 @@ export function AlertsDashboard({
         )}
         {events.length === 0 ? null : (
           <Surface variant="flush" className="grid min-w-0 gap-4">
-            <div className="w-full max-w-full overflow-x-auto" tabIndex="0">
+            <div
+              aria-label="Scrollable alert history table"
+              className="w-full max-w-full overflow-x-auto"
+              role="region"
+              tabIndex={0}
+            >
               <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
                 <caption className="sr-only">Alert events and their delivery state</caption>
                 <thead className="text-left [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-label [&_th]:text-ink-muted [&_th]:uppercase">
@@ -620,7 +628,12 @@ export function AlertsDashboard({
         )}
         {digests.length === 0 ? null : (
           <Surface variant="flush" className="grid min-w-0 gap-4">
-            <div className="w-full max-w-full overflow-x-auto" tabIndex="0">
+            <div
+              aria-label="Scrollable daily digest history table"
+              className="w-full max-w-full overflow-x-auto"
+              role="region"
+              tabIndex={0}
+            >
               <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
                 <caption className="sr-only">Per-channel daily digest deliveries</caption>
                 <thead className="text-left [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-label [&_th]:text-ink-muted [&_th]:uppercase">
@@ -767,7 +780,12 @@ export function WebhookDeliveryLog({ snapshot, error, onReplaceHeaders }) {
             {channel.deliveries.length === 0 ? (
               <p>No webhook delivery attempts recorded.</p>
             ) : (
-              <div className="w-full max-w-full overflow-x-auto" tabIndex="0">
+              <div
+                aria-label={`Scrollable ${channel.channelId} webhook attempt chains table`}
+                className="w-full max-w-full overflow-x-auto"
+                role="region"
+                tabIndex={0}
+              >
                 <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
                   <caption className="sr-only">{channel.channelId} webhook attempt chains</caption>
                   <thead className="text-left [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-label [&_th]:text-ink-muted [&_th]:uppercase">
@@ -820,34 +838,50 @@ export function WebhookDeliveryLog({ snapshot, error, onReplaceHeaders }) {
 }
 
 function WebhookHeadersEditor({ channel, onReplace }) {
-  const [rows, setRows] = useState(
-    channel.headers.map((header) => ({ name: header.name, value: "" })),
-  );
+  const nextRowId = useRef(0);
+  const createRow = (name = "", value = "") => {
+    nextRowId.current += 1;
+    return { id: `webhook-header-${String(nextRowId.current)}`, name, value };
+  };
+  const [rows, setRows] = useState(() => channel.headers.map((header) => createRow(header.name)));
+  const [busy, setBusy] = useState(false);
 
-  function update(index, field, value) {
-    setRows(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, [field]: value } : row)));
+  function update(id, field, value) {
+    setRows((current) => current.map((row) => (row.id === id ? { ...row, [field]: value } : row)));
   }
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
-    void onReplace(channel.channelId, rows);
+    if (busy) return;
+    setBusy(true);
+    try {
+      const saved = await onReplace(
+        channel.channelId,
+        rows.map(({ name, value }) => ({ name, value })),
+      );
+      if (saved !== false) {
+        setRows((current) => current.map((row) => ({ ...row, value: "" })));
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <form onSubmit={submit}>
-      <fieldset>
+    <form onSubmit={(event) => void submit(event)}>
+      <fieldset disabled={busy}>
         <legend>Replace custom headers</legend>
         <p>
           Re-enter every value. Saving replaces the complete set; leaving the set empty clears it.
         </p>
-        {rows.map((row, index) => (
-          <div key={`${String(index)}-${row.name}`}>
+        {rows.map((row) => (
+          <div key={row.id}>
             <label>
               Header name{" "}
               <input
                 required
                 value={row.name}
-                onChange={(event) => update(index, "name", event.target.value)}
+                onChange={(event) => update(row.id, "name", event.target.value)}
               />
             </label>{" "}
             <label>
@@ -857,13 +891,13 @@ function WebhookHeadersEditor({ channel, onReplace }) {
                 type="password"
                 autoComplete="new-password"
                 value={row.value}
-                onChange={(event) => update(index, "value", event.target.value)}
+                onChange={(event) => update(row.id, "value", event.target.value)}
               />
             </label>{" "}
             <Button
               type="button"
               intent="ghost"
-              onClick={() => setRows(rows.filter((_item, rowIndex) => rowIndex !== index))}
+              onClick={() => setRows((current) => current.filter((item) => item.id !== row.id))}
             >
               Remove header
             </Button>
@@ -873,12 +907,12 @@ function WebhookHeadersEditor({ channel, onReplace }) {
           type="button"
           intent="ghost"
           disabled={rows.length >= 8}
-          onClick={() => setRows([...rows, { name: "", value: "" }])}
+          onClick={() => setRows((current) => [...current, createRow()])}
         >
           Add header
         </Button>{" "}
         <Button type="submit" intent="secondary">
-          Replace headers
+          {busy ? "Replacing headers…" : "Replace headers"}
         </Button>
       </fieldset>
     </form>
@@ -1137,8 +1171,13 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
       if (saved === false) throw new Error("The rule could not be saved.");
       dialog.close();
       onClose();
-    } catch {
-      setErrors({ form: "The rule could not be saved. Your changes are still here." });
+    } catch (error) {
+      setErrors({
+        form:
+          error instanceof Error && error.message
+            ? error.message
+            : "The rule could not be saved. Your changes are still here.",
+      });
     } finally {
       setBusy(false);
     }
@@ -1407,7 +1446,7 @@ function CheckChoices({ values, choices, missingLabel, onChange }) {
         <label className="flex min-h-8 min-w-0 items-center gap-2 text-sm text-ink" key={value}>
           <input
             checked={values.includes(value)}
-            className="size-4 shrink-0 accent-accent"
+            className="size-4 shrink-0 accent-primary"
             onChange={(event) =>
               onChange(
                 event.target.checked ? [...values, value] : values.filter((item) => item !== value),
@@ -1465,9 +1504,12 @@ function AddChannelForm({ channels, onAdd }) {
         throw new Error("The channel could not be added.");
       setName("");
       setTarget("");
-    } catch {
+    } catch (error) {
       setErrors({
-        form: "The channel could not be added. Check that its destination is approved and that the channel ID is still available.",
+        form:
+          error instanceof Error && error.message
+            ? error.message
+            : "The channel could not be added. Check that its destination is approved and that the channel ID is still available.",
       });
     } finally {
       setBusy(false);
@@ -1563,21 +1605,31 @@ function AddChannelForm({ channels, onAdd }) {
 
 function ChannelConfirmation({ action, onClose, onRemoved, onConfirm }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [errorMessage, setErrorMessage] = useState(null);
   const remove = action.kind === "remove";
   async function confirm(event) {
     if (busy) return;
     const dialog = event.currentTarget.closest("dialog");
     setBusy(true);
-    setFailed(false);
+    setErrorMessage(null);
     try {
       if ((await onConfirm(action.channel.channelId)) === false)
-        throw new Error("The channel action failed.");
+        throw new Error(
+          remove
+            ? "The channel could not be removed. Check whether an enabled no-report rule still needs it."
+            : "A test attempt could not be recorded. Check the channel before trying again.",
+        );
       dialog.close();
       onClose();
       if (remove) onRemoved();
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error && error.message
+          ? error.message
+          : remove
+            ? "The channel could not be removed. Check whether an enabled no-report rule still needs it."
+            : "A test attempt could not be recorded. Check the channel before trying again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -1600,13 +1652,7 @@ function ChannelConfirmation({ action, onClose, onRemoved, onConfirm }) {
             ? "This detaches the channel from its rules. Rules with no other channel will stop delivering alerts. Delivery history is retained."
             : "This sends a real test notification to the configured destination and records the delivery attempt."}
         </p>
-        {failed ? (
-          <FieldError>
-            {remove
-              ? "The channel could not be removed. Check whether an enabled no-report rule still needs it."
-              : "A test attempt could not be recorded. Check the channel before trying again."}
-          </FieldError>
-        ) : null}
+        {errorMessage !== null ? <FieldError>{errorMessage}</FieldError> : null}
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             data-dialog-initial-focus

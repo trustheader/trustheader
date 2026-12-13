@@ -187,7 +187,10 @@ it("puts a named source's evidence and one Decision control in the same 390px ca
     await expectCard(page, row, 1, "Named source card");
     await browserExpect(row.getByText("987,690 messages", { exact: true })).toBeVisible();
     await browserExpect(row.getByText("97.4%", { exact: true })).toBeVisible();
-    const decision = row.getByRole("combobox", { name: "Decision", exact: true });
+    const decision = row.getByRole("combobox", {
+      name: "Decision for Example regional sending service",
+      exact: true,
+    });
     await browserExpect(decision).toHaveCount(1);
     await browserExpect(decision).toHaveValue("uncategorized");
     await row.locator("summary").press("Enter");

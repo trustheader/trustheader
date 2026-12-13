@@ -68,7 +68,7 @@ export default function AlignmentTrendPanel({ days = [], alignedPassRate }) {
                   x2="300"
                   y1={y}
                   y2={y}
-                  className="stroke-border-strong"
+                  className="stroke-strong"
                   vectorEffect="non-scaling-stroke"
                 />
               ))}

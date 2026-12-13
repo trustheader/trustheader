@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { clearRememberedPolicyDomain } from "./app-shell.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
   DomainChangePreviewPanel,
@@ -44,6 +45,7 @@ import {
   updateMtastsPolicy,
 } from "./domain-management/requests.js";
 import { useFormValidation } from "./form-validation.jsx";
+import { safeDecode } from "./surface-shared.jsx";
 
 export { delegationExitHref } from "./domain-management/header.jsx";
 export {
@@ -73,9 +75,8 @@ export function domainManagementView(pathname) {
   if (pathname === "/domains/new") return { kind: "add", domain: null };
   if (pathname.startsWith("/domains/")) {
     const encoded = pathname.slice("/domains/".length).split("/")[0];
-    return encoded === ""
-      ? { kind: "list", domain: null }
-      : { kind: "detail", domain: decodeURIComponent(encoded) };
+    const decoded = encoded === "" ? "" : safeDecode(encoded);
+    return decoded === "" ? { kind: "list", domain: null } : { kind: "detail", domain: decoded };
   }
   return { kind: "list", domain: null };
 }
@@ -660,6 +661,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
           (selectedDomain.current === null || selectedDomain.current === domain);
         if (!isCurrent()) return;
         if (selectedDomain.current === domain) await openDomain(domain);
+        else if (selectedDomain.current === null) await refresh();
         if (!isCurrent()) return;
         setVerified({ domain, verification: data.verification });
         if (data.verification.status === "verified") {
@@ -679,6 +681,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
   const removeDomain = (domain) =>
     void run(async () => {
       const data = await deleteDomain(domain);
+      clearRememberedPolicyDomain(domain);
       setDetail(null);
       setChangeDraft(null);
       setVerified(null);

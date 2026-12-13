@@ -23,9 +23,12 @@ export async function loadHostedSpf(domain, request = defaultFetch, signal = und
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.status !== "ok") {
-    throw new Error(
+    const error = new Error(
       body?.error?.message ?? `Hosted SPF data could not be loaded (${response.status}).`,
     );
+    error.status = response.status;
+    error.code = body?.error?.code ?? null;
+    throw error;
   }
   if (!validHostedSpfData(body.data, normalized)) {
     throw new Error("Hosted SPF response was invalid.");
@@ -53,6 +56,16 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
       })
       .catch((error) => {
         if (cancelled || error?.name === "AbortError") return;
+        if (error?.status === 503 && error?.code === "configuration-error") {
+          setState({
+            status: "unbound",
+            message:
+              error instanceof Error
+                ? error.message
+                : "Hosted SPF publication is not enabled in this environment.",
+          });
+          return;
+        }
         setState({
           status: "error",
           message: error instanceof Error ? error.message : "Hosted SPF data could not be loaded.",
@@ -111,6 +124,9 @@ export function HostedSpfState({ domain, data, onRetry = undefined, state = unde
   if (state?.status === "loading") {
     return <RouteLoadingState label="Loading hosted SPF state" />;
   }
+  if (state?.status === "unbound") {
+    return <UnboundHostedSpf domain={domain} detail={state.message} />;
+  }
   if (state?.status === "error") {
     const { message } = state;
     return <HostedSpfErrorState message={message} onRetry={onRetry} />;
@@ -136,6 +152,27 @@ function HostedSpfErrorState({ message, onRetry }) {
     >
       {message}
     </ErrorState>
+  );
+}
+
+function UnboundHostedSpf({ domain, detail }) {
+  return (
+    <section
+      className={calloutClass({ className: "flex gap-3" })}
+      data-hosted-spf-status="unbound"
+      role="status"
+    >
+      <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-muted" />
+      <div>
+        <h2 className="text-sm font-semibold text-ink">
+          Hosted SPF publication is not enabled in this environment
+        </h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          {detail ||
+            `No hosted SPF publication service is bound for ${domain || "this domain"}. Existing customer DNS SPF records remain unchanged.`}
+        </p>
+      </div>
+    </section>
   );
 }
 
@@ -254,7 +291,14 @@ function LookupBudget({ band, data, lookupAfter }) {
       data-lookup-band={band}
     >
       <div className="flex gap-3">
-        <WarningIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
+        {band === "ok" ? (
+          <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-ink-muted" />
+        ) : (
+          <WarningIcon
+            aria-hidden="true"
+            className={`mt-0.5 size-4 shrink-0 ${band === "fail" ? "text-fail" : "text-warn"}`}
+          />
+        )}
         <div className="grid gap-1">
           <h2 className="text-sm font-semibold text-ink">SPF lookup budget</h2>
           <p className="text-sm text-ink-soft">

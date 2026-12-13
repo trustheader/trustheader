@@ -5,7 +5,7 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import { alertRuleDisplayName } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
-import { SurfaceError } from "./surface-shared.jsx";
+import { parameter, SurfaceError } from "./surface-shared.jsx";
 
 const verificationCopy = {
   locked: "Locked down",
@@ -29,10 +29,15 @@ export function lockdownVerifyPath(domain) {
   return `/api/v1/lockdown/verify?policyDomain=${encodeURIComponent(domain)}`;
 }
 
-export default function DomainLockdownPage({ domain, request = defaultFetch }) {
+export default function DomainLockdownPage({
+  domain,
+  search = globalThis.location?.search ?? "",
+  request = defaultFetch,
+}) {
   const [state, setState] = useState({ status: "loading" });
   const [busy, setBusy] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
+  const requestedSubdomain = subdomainContextFromSearch(domain, search);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,6 +96,33 @@ export default function DomainLockdownPage({ domain, request = defaultFetch }) {
           DNS.
         </p>
       </header>
+      {requestedSubdomain === null ? null : (
+        <section
+          aria-label="Subdomain lockdown context"
+          className={calloutClass({ tone: "warn", className: "grid gap-2" })}
+          data-lockdown-subdomain-context={requestedSubdomain}
+          role="note"
+        >
+          <h2 className="text-sm font-semibold text-ink">
+            Viewing parent domain {domain}, opened from subdomain{" "}
+            <code className="font-mono text-xs">{requestedSubdomain}</code>
+          </h2>
+          <p className="text-sm text-ink-soft">
+            The lockdown records below target the monitored domain{" "}
+            <code className="font-mono text-xs">{domain}</code>, not{" "}
+            <code className="font-mono text-xs">{requestedSubdomain}</code> directly. To lock down{" "}
+            <code className="font-mono text-xs">{requestedSubdomain}</code> independently, add it as
+            its own monitored domain or publish a subdomain policy (<code>sp=</code>) on{" "}
+            <code className="font-mono text-xs">{domain}</code>.
+          </p>
+          <a
+            className="w-fit text-sm font-medium text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            href={`/domains/${encodeURIComponent(domain)}/subdomains`}
+          >
+            Back to subdomains for {domain}
+          </a>
+        </section>
+      )}
       {state.status === "loading" ? (
         <Skeleton className="h-24 w-full" aria-label="Loading non-sending lockdown" role="status" />
       ) : state.status === "error" ? (
@@ -362,6 +394,13 @@ function isVerification(value) {
 
 function domainFromPath(path) {
   return new URL(path, "https://dashboard.invalid").searchParams.get("policyDomain");
+}
+
+function subdomainContextFromSearch(domain, search) {
+  const candidate = parameter(search, "subdomain")?.toLowerCase() ?? null;
+  const parent = typeof domain === "string" ? domain.trim().toLowerCase() : "";
+  if (candidate === null || parent === "" || candidate === parent) return null;
+  return candidate.endsWith(`.${parent}`) ? candidate : null;
 }
 
 function formatTimestamp(value) {

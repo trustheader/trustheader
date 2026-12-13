@@ -10,12 +10,16 @@ import {
   FieldError,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
+import { readJsonResponse } from "./surface-shared.jsx";
 
-export async function loadRoles(request = defaultFetch) {
-  const response = await request("/api/v1/roles", { headers: { accept: "application/json" } });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || !isRoles(body.data)) {
-    throw new Error(body?.error?.message ?? "Roles could not be loaded.");
+export async function loadRoles(request = defaultFetch, signal = undefined) {
+  const response = await request("/api/v1/roles", {
+    headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
+  });
+  const body = await readJsonResponse(response, { fallbackError: "Roles could not be loaded." });
+  if (!isRoles(body.data)) {
+    throw new Error("Roles could not be loaded.");
   }
   return body.data;
 }
@@ -26,9 +30,11 @@ export async function assignIdentityRole(identityKey, role, request = defaultFet
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify({ role }),
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || !isAssignment(body.data?.assignment)) {
-    throw new Error(body?.error?.message ?? "The role assignment could not be saved.");
+  const body = await readJsonResponse(response, {
+    fallbackError: "The role assignment could not be saved.",
+  });
+  if (!isAssignment(body.data?.assignment)) {
+    throw new Error("The role assignment could not be saved.");
   }
   return body.data.assignment;
 }
@@ -38,9 +44,11 @@ export async function removeIdentityRole(identityKey, request = defaultFetch) {
     method: "DELETE",
     headers: { accept: "application/json" },
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || typeof body.data?.removed !== "boolean") {
-    throw new Error(body?.error?.message ?? "The role assignment could not be removed.");
+  const body = await readJsonResponse(response, {
+    fallbackError: "The role assignment could not be removed.",
+  });
+  if (typeof body.data?.removed !== "boolean") {
+    throw new Error("The role assignment could not be removed.");
   }
   return body.data.removed;
 }
@@ -50,28 +58,47 @@ export default function RolesPage({ request = defaultFetch }) {
   const [identityKey, setIdentityKey] = useState("");
   const [role, setRole] = useState("viewer");
   const [selectedIdentityKey, setSelectedIdentityKey] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
 
-  const refresh = useCallback(async () => {
-    setState({ status: "loading", roles: null, error: "" });
-    try {
-      setState({ status: "ready", roles: await loadRoles(request), error: "" });
-    } catch (error) {
-      setState({
-        status: "error",
-        roles: null,
-        error: error instanceof Error ? error.message : "Roles could not be loaded.",
-      });
-    }
-  }, [request]);
+  const refresh = useCallback(
+    async (signal = undefined) => {
+      setState({ status: "loading", roles: null, error: "" });
+      try {
+        const roles = await loadRoles(request, signal);
+        if (!signal?.aborted) setState({ status: "ready", roles, error: "" });
+      } catch (error) {
+        if (signal?.aborted || error?.name === "AbortError") return;
+        setState({
+          status: "error",
+          roles: null,
+          error: error instanceof Error ? error.message : "Roles could not be loaded.",
+        });
+      }
+    },
+    [request],
+  );
 
   useEffect(() => {
-    void refresh();
+    const controller = new globalThis.AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
   }, [refresh, retryToken]);
+
+  function resetEditor() {
+    setIdentityKey("");
+    setRole("viewer");
+    setSelectedIdentityKey(null);
+    setConfirmingRemove(false);
+    setState((current) => ({ ...current, error: "" }));
+  }
 
   async function submit(event) {
     event.preventDefault();
-    if (identityKey.trim() === "") return;
+    if (busy || identityKey.trim() === "") return;
+    setBusy(true);
+    setConfirmingRemove(false);
     try {
       const assignment = await assignIdentityRole(identityKey, role, request);
       setIdentityKey(assignment.identityKey);
@@ -83,22 +110,28 @@ export default function RolesPage({ request = defaultFetch }) {
         ...current,
         error: error instanceof Error ? error.message : "The role assignment could not be saved.",
       }));
+    } finally {
+      setBusy(false);
     }
   }
 
   async function removeSelectedAssignment() {
-    if (selectedIdentityKey === null) return;
+    if (busy || selectedIdentityKey === null) return;
+    setBusy(true);
     try {
       await removeIdentityRole(selectedIdentityKey, request);
       setIdentityKey("");
       setRole("viewer");
       setSelectedIdentityKey(null);
+      setConfirmingRemove(false);
       await refresh();
     } catch (error) {
       setState((current) => ({
         ...current,
         error: error instanceof Error ? error.message : "The role assignment could not be removed.",
       }));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -131,18 +164,25 @@ export default function RolesPage({ request = defaultFetch }) {
 
   return (
     <RolesView
+      busy={busy}
+      confirmingRemove={confirmingRemove}
       error={state.error}
       identityKey={identityKey}
+      onCancelEdit={resetEditor}
+      onCancelRemove={() => setConfirmingRemove(false)}
       onIdentityKeyChange={(next) => {
         setIdentityKey(next);
         setSelectedIdentityKey(null);
+        setConfirmingRemove(false);
       }}
       onRemove={removeSelectedAssignment}
+      onRequestRemove={() => setConfirmingRemove(true)}
       onRoleChange={setRole}
       onSelectAssignment={(assignment) => {
         setIdentityKey(assignment.identityKey);
         setRole(assignment.role);
         setSelectedIdentityKey(assignment.identityKey);
+        setConfirmingRemove(false);
       }}
       onSubmit={submit}
       role={role}
@@ -158,9 +198,14 @@ export function RolesView({
   role = "viewer",
   error = "",
   selectedIdentityKey = null,
+  busy = false,
+  confirmingRemove = false,
   onIdentityKeyChange = () => undefined,
   onRoleChange = () => undefined,
   onSelectAssignment = () => undefined,
+  onCancelEdit = () => undefined,
+  onRequestRemove = () => undefined,
+  onCancelRemove = () => undefined,
   onSubmit = () => undefined,
   onRemove = () => undefined,
 }) {
@@ -274,7 +319,8 @@ export function RolesView({
                       <button
                         aria-label={"Edit role for " + assignment.identityKey}
                         aria-pressed={selectedIdentityKey === assignment.identityKey}
-                        className="border-0 bg-transparent font-mono text-xs font-medium text-ink underline decoration-strong underline-offset-4 hover:text-accent focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                        className="border-0 bg-transparent font-mono text-xs font-medium text-ink underline decoration-strong underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                        disabled={busy}
                         onClick={() => onSelectAssignment(assignment)}
                         type="button"
                       >
@@ -315,6 +361,7 @@ export function RolesView({
           Identity key
           <input
             className={controlClass}
+            disabled={busy}
             id="role-identity-key"
             onChange={(event) => onIdentityKeyChange(event.currentTarget.value)}
             placeholder="user@example.invalid or service-token common_name"
@@ -327,6 +374,7 @@ export function RolesView({
           Role
           <select
             className={controlClass}
+            disabled={busy}
             id="role-editor-role"
             onChange={(event) => onRoleChange(event.currentTarget.value)}
             value={role}
@@ -337,13 +385,47 @@ export function RolesView({
           </select>
         </label>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit">Save role</Button>
+          <Button disabled={busy} type="submit">
+            {busy ? "Saving…" : "Save role"}
+          </Button>
           {isEditing ? (
-            <Button intent="destructive" onClick={onRemove} type="button">
-              Remove role assignment
-            </Button>
+            <>
+              <Button disabled={busy} intent="outline" onClick={onCancelEdit} type="button">
+                New assignment
+              </Button>
+              {confirmingRemove ? null : (
+                <Button
+                  disabled={busy}
+                  intent="destructive"
+                  onClick={onRequestRemove}
+                  type="button"
+                >
+                  Remove role assignment
+                </Button>
+              )}
+            </>
           ) : null}
         </div>
+        {isEditing && confirmingRemove ? (
+          <div
+            aria-label="Confirm role assignment removal"
+            className={calloutClass({ tone: "fail", density: "compact", className: "grid gap-3" })}
+            role="alert"
+          >
+            <p className="text-sm text-ink">
+              Remove the stored role assignment for{" "}
+              <code className="font-mono text-xs">{selectedAssignment.identityKey}</code>?
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={busy} intent="destructive" onClick={onRemove} type="button">
+                {busy ? "Removing…" : "Confirm remove"}
+              </Button>
+              <Button disabled={busy} intent="outline" onClick={onCancelRemove} type="button">
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </form>
       {error !== "" ? <FieldError className="text-sm">{error}</FieldError> : null}
     </section>

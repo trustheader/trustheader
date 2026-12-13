@@ -157,7 +157,11 @@ export function SenderOnboardingQueue({ entries, busy = false, onResolve }) {
                   ))}
                 </ul>
                 {onResolve === undefined ? null : (
-                  <div className="flex flex-wrap gap-2" aria-label="Onboarding actions">
+                  <div
+                    className="flex flex-wrap gap-2"
+                    role="group"
+                    aria-label="Onboarding actions"
+                  >
                     <Button
                       disabled={busy}
                       size="sm"
@@ -318,7 +322,8 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
             />
           </>
         }
-        actionsAvailable={!decisionState.busy}
+        actionsAvailable
+        busy={decisionState.busy}
         decision={decisionState.decision}
         decisionHistory={decisionState.history}
         onApprove={(ip) => applyDecision(ip, { decision: "approved" })}
@@ -375,7 +380,8 @@ function useSourceObservations(sourceIp) {
           items: [],
           nextCursor: null,
           loadingMore: false,
-          pageError: null,
+          pageError:
+            error instanceof Error ? error.message : "Source observations could not be loaded.",
         });
       });
     return () => {

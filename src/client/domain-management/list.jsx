@@ -28,7 +28,11 @@ export function DomainHealthIndicator({ health }) {
         aria-label={`Domain health: ${stateName}`}
       >
         <span aria-hidden="true">{domainHealthGlyph(health)}</span>
-        <span data-domain-health-field="state" aria-label={`Health state: ${stateName}`}>
+        <span
+          data-domain-health-field="state"
+          role="note"
+          aria-label={`Health state: ${stateName}`}
+        >
           Not yet checked
         </span>
       </span>
@@ -92,13 +96,17 @@ export function DomainHealthIndicator({ health }) {
     >
       <div className="col-span-2 flex items-center gap-2 font-medium text-ink">
         <span aria-hidden="true">{domainHealthGlyph(health)}</span>
-        <span data-domain-health-field="state" aria-label={`Health state: ${stateName}`}>
+        <span
+          data-domain-health-field="state"
+          role="note"
+          aria-label={`Health state: ${stateName}`}
+        >
           {stateName}
         </span>
       </div>
       <dl className="contents">
         {fields.map(([key, label, value, accessibleName]) => (
-          <div key={key} data-domain-health-field={key} aria-label={accessibleName}>
+          <div key={key} data-domain-health-field={key} role="group" aria-label={accessibleName}>
             <dt>{label}</dt>
             <dd>{value}</dd>
           </div>
@@ -114,6 +122,7 @@ export function DomainHealthChip({ health }) {
       className="inline-flex items-center gap-1 text-xs font-medium text-ink"
       data-domain-health-chip={state}
       data-v2-status-word="domain-health"
+      role="group"
       aria-label={`Domain health: ${domainHealthStateCopy[state]}`}
     >
       <span aria-hidden="true">{domainHealthGlyph(health)}</span>
@@ -164,6 +173,7 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
       ) : (
         <div
           className="phone-list max-w-full overflow-x-auto"
+          role="region"
           tabIndex={0}
           aria-label="Monitored domains table"
         >

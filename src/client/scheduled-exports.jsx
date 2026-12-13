@@ -353,6 +353,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
           <div className="grid min-w-0 gap-6 text-sm text-ink">
             {selected === undefined ? null : (
               <SelectedScheduleActions
+                key={selected.scheduleId}
                 schedule={selected}
                 busy={actionState.busy}
                 onUpdateTime={(atUtc) =>

@@ -503,7 +503,7 @@ describe("reports feature views", () => {
     expect(withoutObjectKey).toContain("Retention expired for this window");
   });
 
-  it("offers the frozen archive reprocess action from a triage item", () => {
+  it("shows re-import guidance instead of a dead reprocess button for unindexed triage items", () => {
     const objectKey = "raw/unknown/2026-08-18/synthetic.eml";
     const onReprocess = vi.fn();
     const properties = {
@@ -523,20 +523,7 @@ describe("reports feature views", () => {
         },
       ],
       onReprocess,
-      reprocessResults: {
-        "triage-4": {
-          state: "complete",
-          outcome: {
-            source: "archive-reprocess",
-            objectKey,
-            detectedFormat: "unknown",
-            rawSize: 123,
-            sha256: "d".repeat(64),
-            queued: true,
-            rejectedReason: null,
-          },
-        },
-      },
+      reprocessResults: {},
     };
     const markup = renderToStaticMarkup(createElement(ReportBrowserView, properties));
     const button = findElement(
@@ -544,15 +531,11 @@ describe("reports feature views", () => {
       (element) =>
         element.type === "button" && element.props.children === "Reprocess retained payload",
     );
-    button.props.onClick();
 
-    expect(markup).toContain("Reprocess retained payload");
-    expect(markup).toContain("Queued for parsing");
-    expect(markup).toContain("archive-reprocess");
-    expect(onReprocess).toHaveBeenCalledWith({
-      id: "triage-4",
-      archive: { objectKey },
-    });
+    expect(button).toBeNull();
+    expect(markup).not.toContain("Reprocess retained payload");
+    expect(markup).toContain("Unindexed triage payloads cannot be reprocessed by report ID");
+    expect(onReprocess).not.toHaveBeenCalled();
   });
 
   it("explains low failure-report volume and labels redaction explicitly", () => {

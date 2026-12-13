@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { inboundChannelLabel, useInboundChannelLabels } from "./inbound-channel-labels.js";
-import { InboundEvidenceNotes, inboundExtractionLoss } from "./inbound-coverage.jsx";
+import { InboundEvidenceNotes, InboundSubnav, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -82,6 +82,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
           Retained header evidence only. Coverage is incomplete and signals do not prove intent.
         </p>
       </header>
+      <InboundSubnav current="signals" />
       <InboundSignalsState
         state={state}
         onRetry={() => retryInboundSignals(setState, setRetryToken)}
@@ -103,6 +104,20 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
           <p className="mt-1 text-sm text-ink-soft">
             No signal has been derived from retained evidence.
           </p>
+          <div className="mt-3 flex flex-wrap gap-3 text-sm">
+            <a
+              className="font-medium text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+              href="/inbound"
+            >
+              Review correspondents
+            </a>
+            <a
+              className="font-medium text-ink underline decoration-strong underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+              href="/inbound/setup"
+            >
+              Configure inbound setup
+            </a>
+          </div>
         </section>
       ) : null}
       {state.status === "ready" && state.signals.length > 0 ? (
@@ -167,11 +182,12 @@ export function SignalList({ signals, channelDirectory }) {
                 {labels[signal.kind] ?? "Inbound signal"}
               </th>
               <td className="px-2 py-3">
-                <span
-                  className={`font-mono text-xs font-semibold ${signal.kind === "not-assessable" ? "text-warn" : "text-accent"}`}
+                <a
+                  className={`font-mono text-xs font-semibold underline decoration-strong underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${signal.kind === "not-assessable" ? "text-warn" : "text-primary"}`}
+                  href={`/inbound/correspondents/${encodeURIComponent(signal.subjectCorrespondentDomain)}`}
                 >
                   {signal.subjectCorrespondentDomain}
-                </span>
+                </a>
               </td>
               <td className="px-2 py-3">
                 {typeof signal.observedAt === "string"

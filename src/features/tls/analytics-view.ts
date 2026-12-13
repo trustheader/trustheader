@@ -10,7 +10,7 @@ export function TlsRptAnalyticsView({ analytics }: TlsRptAnalyticsViewProps): Re
   if (analytics.timeSeries.length === 0) {
     return h(
       "section",
-      { className: "border-l-2 border-border-strong bg-surface px-6 py-4", role: "status" },
+      { className: "border-l-2 border-strong bg-surface px-6 py-4", role: "status" },
       h(
         "h1",
         { className: "text-lg font-semibold text-ink" },
@@ -333,7 +333,7 @@ function SurfacePanel({
 }: SurfacePanelProps): ReactElement {
   return h(
     "section",
-    { "aria-labelledby": id, className: "border-y border-border bg-surface" },
+    { "aria-labelledby": id, className: "min-w-0 border-y border-border bg-surface" },
     h(
       "div",
       { className: "px-6 py-4" },

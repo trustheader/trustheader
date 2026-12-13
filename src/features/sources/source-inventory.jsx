@@ -133,7 +133,7 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                     <label className="grid gap-1 text-xs text-ink-muted">
                       <span>Decision</span>
                       <select
-                        aria-label="Decision"
+                        aria-label={`Decision for ${entity.name}`}
                         className={controlClass}
                         disabled={busyKey === entity.key}
                         onChange={(event) => onDecision?.(entity.key, event.target.value)}
@@ -476,6 +476,7 @@ function InclusionOriginSummary({ origins, subject, compact = false }) {
       aria-label={`${subject} ${sourceInclusionCopy.label.toLowerCase()}`}
       className="grid gap-1 text-xs text-ink-muted"
       data-report-inclusion-origins=""
+      role="group"
     >
       {compact ? null : (
         <strong className="font-medium text-ink-soft">{sourceInclusionCopy.label}</strong>

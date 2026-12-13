@@ -9,7 +9,7 @@ export function reporterCoveragePath(domain) {
   return `/api/v1/reporter-coverage?policyDomain=${encodeURIComponent(domain)}`;
 }
 export function domainFromReporterPath(pathname) {
-  const match = /^\/domains\/([^/]+)\/reporters$/u.exec(pathname);
+  const match = /^\/domains\/([^/]+)\/reporters$/u.exec(pathname.replace(/\/+$/u, ""));
   if (match === null) return null;
   try {
     const domain = decodeURIComponent(match[1]).trim().toLowerCase();

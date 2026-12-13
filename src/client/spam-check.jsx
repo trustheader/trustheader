@@ -154,7 +154,7 @@ export default function SpamCheckPage({ request = defaultFetch }) {
         <label className="grid gap-2" htmlFor="spam-check-file">
           <span className="text-sm font-medium text-ink">Raw message file</span>
           <input
-            className="block w-full rounded-control border border-border bg-raised px-3 py-2 text-sm text-ink file:mr-3 file:border-0 file:bg-transparent file:font-medium file:text-ink"
+            className="block w-full rounded-sm border border-border bg-raised px-3 py-2 text-sm text-ink file:mr-3 file:border-0 file:bg-transparent file:font-medium file:text-ink"
             id="spam-check-file"
             type="file"
             accept=".eml,message/rfc822,text/plain"

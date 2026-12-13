@@ -65,7 +65,7 @@ export default function AssessmentSurface({
 
       {detail === null ? (
         <section
-          className="border-l-2 border-border-strong bg-surface px-6 py-4"
+          className="border-l-2 border-strong bg-surface px-6 py-4"
           aria-labelledby="assessment-empty"
         >
           <h2 className="text-sm font-semibold text-ink" id="assessment-empty">
@@ -207,7 +207,7 @@ export function AssessmentPostureTiles({ detail }) {
         })}
       </Tabs>
       <div
-        className="mx-6 my-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 rounded-md border border-dashed border-border-strong px-3 py-2"
+        className="mx-6 my-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 rounded-md border border-dashed border-strong px-3 py-2"
         role="note"
       >
         <InfoIcon aria-hidden="true" className="row-span-2 mt-0.5 size-4 text-ink-muted" />
@@ -241,7 +241,8 @@ export function AssessmentHistory({ history }) {
       ) : (
         <div
           className="w-full max-w-full overflow-x-auto"
-          tabIndex="0"
+          role="region"
+          tabIndex={0}
           aria-label="Scrollable assessment history table"
         >
           <table className="w-full min-w-2xl border-collapse text-sm">
@@ -561,7 +562,7 @@ export function SelectorHealth({ response }) {
         </h2>
       </div>
       <aside
-        className="mx-6 my-4 border-l-2 border-border-strong px-4 py-3 text-sm text-ink-soft"
+        className="mx-6 my-4 border-l-2 border-strong px-4 py-3 text-sm text-ink-soft"
         role="note"
         data-best-effort={String(response.catalogueCoverage.bestEffort)}
         data-complete={String(response.catalogueCoverage.complete)}
@@ -586,7 +587,8 @@ export function SelectorHealth({ response }) {
       ) : (
         <div
           className="w-full max-w-full overflow-x-auto"
-          tabIndex="0"
+          role="region"
+          tabIndex={0}
           aria-label="Scrollable DKIM selector health table"
         >
           <table className="w-full min-w-4xl border-collapse text-sm">

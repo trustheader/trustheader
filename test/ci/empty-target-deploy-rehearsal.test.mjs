@@ -141,8 +141,20 @@ describe("fresh local D1 migration and seed rehearsal", () => {
     const seededCounts = query(
       context,
       "seed population count",
-      "SELECT (SELECT COUNT(*) FROM tenant) AS tenants, (SELECT COUNT(*) FROM monitored_domain) AS domains, (SELECT COUNT(*) FROM report) AS reports",
+      `SELECT (SELECT COUNT(*) FROM tenant) AS tenants,
+              (SELECT COUNT(*) FROM monitored_domain) AS domains,
+              (SELECT COUNT(*) FROM report) AS reports,
+              (SELECT COUNT(*) FROM report WHERE report_type = 'dmarc-aggregate') AS aggregates,
+              (SELECT COUNT(DISTINCT r."id") FROM report r JOIN tlsrpt_policy p
+               ON p.tenant_id = r.tenant_id AND p.report_id = r."id"
+               WHERE r.report_type = 'tlsrpt') AS tlsReportsWithPolicy`,
     );
-    expect(seededCounts.results[0]).toEqual({ tenants: 1, domains: 6, reports: 7 });
+    expect(seededCounts.results[0]).toEqual({
+      tenants: 1,
+      domains: 6,
+      reports: 8,
+      aggregates: 5,
+      tlsReportsWithPolicy: 3,
+    });
   }, 90_000);
 });

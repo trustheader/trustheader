@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import Overview from "../features/overview/overview.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { readJsonResponse } from "./surface-shared.jsx";
 
 export function OverviewGuidance() {
   return (
@@ -15,7 +16,7 @@ export function OverviewGuidance() {
       </summary>
       <div
         id="overview-guidance-content"
-        className="mt-2 grid gap-3 border-l-3 border-border-strong bg-canvas px-4 py-3 [&>p]:max-w-prose [&>:first-child]:mt-0 [&>:last-child]:mb-0"
+        className="mt-2 grid gap-3 border-l-3 border-strong bg-canvas px-4 py-3 [&>p]:max-w-prose [&>:first-child]:mt-0 [&>:last-child]:mb-0"
         aria-live="polite"
       >
         <p>
@@ -36,13 +37,14 @@ export function OverviewGuidance() {
   );
 }
 
-export async function loadOverview(request = defaultFetch) {
+export async function loadOverview(request = defaultFetch, signal = undefined) {
   const response = await request("/api/v1/overview", {
     headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || !isOverview(body.data?.overview)) {
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
+  const body = await readJsonResponse(response);
+  if (!isOverview(body.data?.overview)) {
+    throw new Error("The request failed with 200.");
   }
   const { overview, viewer } = body.data;
   return {
@@ -75,21 +77,30 @@ export function collapseConsecutiveAssessmentActivity(items) {
 
 export default function OverviewPage({ onViewer } = {}) {
   const [state, setState] = useState({ status: "loading" });
-  const refresh = useCallback(async () => {
-    setState({ status: "loading" });
-    try {
-      const overview = await loadOverview();
-      onViewer?.(overview.viewer ?? null);
-      setState({ status: "ready", overview });
-    } catch (error) {
-      onViewer?.(null);
-      setState({
-        status: "error",
-        message: error instanceof Error ? error.message : "Overview could not load.",
-      });
-    }
-  }, [onViewer]);
-  useEffect(() => void refresh(), [refresh]);
+  const refresh = useCallback(
+    async (signal = undefined) => {
+      setState({ status: "loading" });
+      try {
+        const overview = await loadOverview(defaultFetch, signal);
+        if (signal?.aborted) return;
+        onViewer?.(overview.viewer ?? null);
+        setState({ status: "ready", overview });
+      } catch (error) {
+        if (signal?.aborted || error?.name === "AbortError") return;
+        onViewer?.(null);
+        setState({
+          status: "error",
+          message: error instanceof Error ? error.message : "Overview could not load.",
+        });
+      }
+    },
+    [onViewer],
+  );
+  useEffect(() => {
+    const controller = new globalThis.AbortController();
+    void refresh(controller.signal);
+    return () => controller.abort();
+  }, [refresh]);
   if (state.status === "loading") {
     return (
       <div data-screen="overview">

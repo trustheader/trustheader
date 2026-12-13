@@ -5,10 +5,15 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
-export async function loadRegistrations(request = defaultFetch) {
-  const response = await request("/api/v1/registration");
-  if (!response.ok) throw new Error("Registration data is unavailable.");
-  const body = await response.json();
+export async function loadRegistrations(request = defaultFetch, signal = undefined) {
+  const response =
+    signal === undefined
+      ? await request("/api/v1/registration")
+      : await request("/api/v1/registration", { signal });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(body?.error?.message ?? "Registration data is unavailable.");
+  }
   if (
     body?.status !== "ok" ||
     !Array.isArray(body.data?.registrations) ||
@@ -53,16 +58,20 @@ export default function RegistrationPage({ request = defaultFetch }) {
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let active = true;
+    const controller = new globalThis.AbortController();
     setState({ registrations: [], error: "", loading: true });
-    void loadRegistrations(request).then(
+    void loadRegistrations(request, controller.signal).then(
       (registrations) => {
         if (active) setState({ registrations, error: "", loading: false });
       },
-      () => {
-        if (active) {
+      (error) => {
+        if (active && error?.name !== "AbortError") {
           setState({
             registrations: [],
-            error: "Registration data is unavailable.",
+            error:
+              error instanceof Error && error.message
+                ? error.message
+                : "Registration data is unavailable.",
             loading: false,
           });
         }
@@ -70,6 +79,7 @@ export default function RegistrationPage({ request = defaultFetch }) {
     );
     return () => {
       active = false;
+      controller.abort();
     };
   }, [request, retryToken]);
 

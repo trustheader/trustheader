@@ -122,6 +122,29 @@ export function DiagnosticsView({ diagnostics }) {
         </section>
       ) : null}
 
+      {Object.keys(diagnostics.unavailable).length > 0 ? (
+        <section
+          aria-label="Unavailable diagnostics sources"
+          className={calloutClass({ tone: "warn" })}
+          data-diagnostics-unavailable="true"
+          role="status"
+        >
+          <h2 className="text-sm font-semibold text-ink">
+            Some diagnostics inputs are unavailable
+          </h2>
+          <dl className="mt-2 grid gap-2 text-sm text-ink-soft">
+            {Object.entries(diagnostics.unavailable).map(([key, reason]) => (
+              <div key={key}>
+                <dt className="inline font-mono text-xs font-semibold text-ink">
+                  {eventTitle(key)}:{" "}
+                </dt>
+                <dd className="inline">{reason}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      ) : null}
+
       <section aria-label="Pipeline total meanings" data-point-of-use-explanation="pipeline-totals">
         <div
           aria-label="Pipeline totals"
@@ -444,9 +467,11 @@ function Explanation({ id, summary, children }) {
   );
 }
 
-function StatCard({ label, value, trend }) {
+function StatCard({ label, value, trend, tone = "neutral" }) {
+  const toneClass =
+    tone === "warn" ? "border-l-2 border-warn" : tone === "fail" ? "border-l-2 border-fail" : "";
   return (
-    <div className="contents">
+    <div className={toneClass === "" ? "contents" : `min-w-0 ${toneClass}`} data-stat-tone={tone}>
       <StatStrip className="contents" stats={[{ label, value, note: trend }]} />
     </div>
   );

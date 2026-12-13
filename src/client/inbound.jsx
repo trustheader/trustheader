@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { useInboundChannelLabels } from "./inbound-channel-labels.js";
-import { InboundEvidenceNotes, inboundExtractionLoss } from "./inbound-coverage.jsx";
+import { InboundEvidenceNotes, InboundSubnav, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 
@@ -66,6 +66,7 @@ export default function InboundPage({ request = defaultFetch }) {
           Retained copies only. Coverage is incomplete and sender domains do not prove identity.
         </p>
       </header>
+      <InboundSubnav current="correspondents" />
       {state.status === "loading" ? (
         <RouteLoadingState label="Loading inbound correspondents" />
       ) : null}
@@ -191,7 +192,7 @@ export function CorrespondentList({ correspondents }) {
                 scope="row"
               >
                 <a
-                  className="text-ink underline decoration-strong underline-offset-4 hover:text-accent focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                  className="text-ink underline decoration-strong underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
                   href={`/inbound/correspondents/${encodeURIComponent(correspondent.domain)}`}
                 >
                   {correspondent.domain}
@@ -233,6 +234,20 @@ export function WrittenEmptyState({ title, detail }) {
     <section className={calloutClass()} role="status">
       <h2 className="text-sm font-semibold text-ink">{title}</h2>
       <p className="mt-1 text-sm text-ink-soft">{detail}</p>
+      <div className="mt-3 flex flex-wrap gap-3 text-sm">
+        <a
+          className="font-medium text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          href="/inbound/setup"
+        >
+          Configure inbound setup
+        </a>
+        <a
+          className="font-medium text-ink underline decoration-strong underline-offset-4 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          href="/inbound/signals"
+        >
+          View inbound signals
+        </a>
+      </div>
     </section>
   );
 }

@@ -26,7 +26,9 @@ echarts.use([
 
 export function echartsTheme(element, palette = "identity") {
   const styles = globalThis.getComputedStyle(element);
-  const theme = element.closest("[data-theme]")?.getAttribute("data-theme");
+  const theme =
+    element.closest("[data-theme]")?.getAttribute("data-theme") ??
+    globalThis.document?.documentElement?.getAttribute("data-theme");
   return {
     color:
       palette === "accent"
@@ -80,16 +82,33 @@ export function Chart({ option, label, className = "", palette = "identity" }) {
   const container = useRef(null);
 
   useEffect(() => {
-    if (container.current === null) return undefined;
-    const chart = echarts.init(container.current, echartsTheme(container.current, palette), {
-      renderer: "svg",
-    });
-    chart.setOption({ ...option, aria: { ...option.aria, enabled: true, description: label } });
-    const observer = new globalThis.ResizeObserver(() => chart.resize());
-    observer.observe(container.current);
+    const element = container.current;
+    if (element === null) return undefined;
+    let chart = null;
+    const renderChart = () => {
+      if (chart !== null) chart.dispose();
+      chart = echarts.init(element, echartsTheme(element, palette), {
+        renderer: "svg",
+      });
+      chart.setOption({ ...option, aria: { ...option.aria, enabled: true, description: label } });
+    };
+    renderChart();
+    const resizeObserver = new globalThis.ResizeObserver(() => chart?.resize());
+    resizeObserver.observe(element);
+    let themeObserver = null;
+    if (typeof globalThis.MutationObserver === "function") {
+      themeObserver = new globalThis.MutationObserver(() => renderChart());
+      const targets = new Set(
+        [globalThis.document?.documentElement, element.closest("[data-theme]")].filter(Boolean),
+      );
+      for (const target of targets) {
+        themeObserver.observe(target, { attributes: true, attributeFilter: ["data-theme"] });
+      }
+    }
     return () => {
-      observer.disconnect();
-      chart.dispose();
+      resizeObserver.disconnect();
+      themeObserver?.disconnect();
+      chart?.dispose();
     };
   }, [label, option, palette]);
 

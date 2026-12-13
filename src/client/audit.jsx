@@ -372,7 +372,7 @@ export function AuditLogView({
                     <dl className="mt-1 grid gap-1 text-xs text-ink-muted">
                       {Object.entries(event.pathParams).map(([key, value]) => (
                         <div key={key}>
-                          <dt className="inline text-ink-faint">{key}: </dt>
+                          <dt className="inline text-ink-muted">{key}: </dt>
                           <dd className="inline">{value}</dd>
                         </div>
                       ))}
@@ -408,7 +408,7 @@ export function AuditLogView({
 }
 
 const filterControlClass =
-  "h-7 min-w-0 rounded-sm border border-border-strong bg-raised px-2 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "h-7 min-w-0 rounded-sm border border-strong bg-raised px-2 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 const tableHeadClass =
   "h-8 border-b border-border px-2 text-left text-xs font-medium text-ink-muted";
 const tableHeadFirstClass = `${tableHeadClass} pl-6`;

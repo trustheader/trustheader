@@ -200,6 +200,31 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
           </tbody>
         </table>
       </TableRegion>
+      {data.failures.length === 0 ? null : (
+        <TableRegion label="Scrollable classified TLS policy failures table">
+          <table>
+            <caption>Classified TLS-RPT failures</caption>
+            <thead>
+              <tr>
+                <th scope="col">Result type</th>
+                <th scope="col">Classification</th>
+                <th scope="col">Failed sessions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.failures.map((failure, index) => (
+                <tr key={`${failure.resultType}:${failure.category}:${String(index)}`}>
+                  <th scope="row">
+                    <code>{failure.resultType}</code>
+                  </th>
+                  <td>{failureCategoryLabel(failure.category)}</td>
+                  <td>{formatCount(failure.failedSessions)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableRegion>
+      )}
       <p className="flex gap-2 text-sm text-ink-soft">
         <WarningIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warn" />
         Overlapping cache windows are shown as ambiguous; this view never guesses an exact policy
@@ -270,11 +295,23 @@ function candidateLabel(period) {
     .join(", ");
   return period.attribution === "ambiguous" ? `Ambiguous: ${candidates}` : candidates;
 }
+function failureCategoryLabel(category) {
+  if (category === "mta-sts-policy") return "MTA-STS policy-attributable";
+  if (category === "delivery-path") return "TLS delivery-path";
+  if (category === "unrelated-policy") return "Unrelated policy family";
+  return "Unknown";
+}
 function formatTimestamp(value) {
   return formatOperatorTimestamp(value);
 }
 function formatPeriod(start, end) {
-  return `${new Date(start * 1_000).toLocaleDateString()} – ${new Date(end * 1_000).toLocaleDateString()}`;
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return `${formatter.format(new Date(start * 1_000))} – ${formatter.format(new Date(end * 1_000))} UTC`;
 }
 function formatDuration(seconds) {
   const days = seconds / 86_400;

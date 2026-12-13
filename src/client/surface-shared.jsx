@@ -4,6 +4,58 @@ import { useEffect, useId, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { calloutClass } from "./shell-primitives.jsx";
 
+export async function readJsonResponse(
+  response,
+  { fallbackError = undefined, invalidResponseError = undefined } = {},
+) {
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok || body?.status !== "ok") {
+    const serverMessage =
+      typeof body?.error?.message === "string" && body.error.message.trim() !== ""
+        ? body.error.message
+        : null;
+    if (serverMessage !== null) throw new Error(serverMessage);
+    if (!response.ok) {
+      throw new Error(fallbackError ?? `The request failed with ${String(response.status)}.`);
+    }
+    throw new Error(
+      invalidResponseError ?? fallbackError ?? "The server returned an unexpected response.",
+    );
+  }
+  return body;
+}
+
+export async function fetchJson(
+  path,
+  {
+    request = defaultFetch,
+    signal = undefined,
+    fallbackError = undefined,
+    invalidResponseError = undefined,
+    ...options
+  } = {},
+) {
+  const incomingHeaders = options.headers;
+  const headers =
+    incomingHeaders instanceof globalThis.Headers
+      ? Object.fromEntries(incomingHeaders.entries())
+      : { ...(incomingHeaders ?? {}) };
+  if (!Object.keys(headers).some((key) => key.toLowerCase() === "accept")) {
+    headers.accept = "application/json";
+  }
+  const response = await request(path, {
+    ...options,
+    headers,
+    ...(signal === undefined ? {} : { signal }),
+  });
+  return readJsonResponse(response, { fallbackError, invalidResponseError });
+}
+
 export function useSurface(path) {
   const [retryToken, setRetryToken] = useState(0);
   const [state, setState] = useState({
@@ -17,15 +69,8 @@ export function useSurface(path) {
     const controller = new globalThis.AbortController();
     let ignore = false;
     setState({ status: "loading" });
-    void defaultFetch(path, {
-      headers: { accept: "application/json" },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok || body?.status !== "ok") {
-          throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
-        }
+    void fetchJson(path, { signal: controller.signal })
+      .then((body) => {
         if (!ignore) setState({ status: "ready", data: body.data });
       })
       .catch((error) => {

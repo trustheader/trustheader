@@ -21,6 +21,7 @@ export function SourceVolumeView({ projection }) {
           "div",
           {
             style: { overflowX: "auto" },
+            role: "region",
             tabIndex: 0,
             "aria-label": "Scrollable source volume table",
           },
@@ -648,7 +649,7 @@ function triageKindLabel(kind) {
   return labels[kind] ?? "Other triage item";
 }
 
-function triageItemView(item, onReprocess, reprocessingReportId, reprocessResults) {
+function triageItemView(item, _onReprocess, _reprocessingReportId, reprocessResults) {
   const resultKey = `triage-${item.id}`;
   return h(
     "li",
@@ -662,21 +663,11 @@ function triageItemView(item, onReprocess, reprocessingReportId, reprocessResult
     ),
     h("p", null, item.errorDetail),
     h("p", null, `Reprocessing: ${item.reprocessStatus}`),
-    typeof onReprocess === "function" &&
-      typeof item.objectKey === "string" &&
-      item.objectKey.length > 0
+    typeof item.objectKey === "string" && item.objectKey.length > 0
       ? h(
-          "button",
-          {
-            type: "button",
-            disabled: reprocessingReportId !== null,
-            onClick: () =>
-              onReprocess({
-                id: resultKey,
-                archive: { objectKey: item.objectKey },
-              }),
-          },
-          reprocessingReportId === resultKey ? "Queueing reprocess…" : "Reprocess retained payload",
+          "p",
+          { role: "note" },
+          "Unindexed triage payloads cannot be reprocessed by report ID. Resolve the format or domain issue and re-import the report file from the Reports tab.",
         )
       : null,
     reprocessResultView(reprocessResults[resultKey]),

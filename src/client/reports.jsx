@@ -64,7 +64,7 @@ function Button({ as = "button", intent = "primary", children, ...props }) {
 
 function Panel({ as: Element = "section", className = "", children, ...props }) {
   return (
-    <Element className={`border-y border-border bg-surface ${className}`.trim()} {...props}>
+    <Element className={`min-w-0 border-y border-border bg-surface ${className}`.trim()} {...props}>
       {children}
     </Element>
   );
@@ -141,11 +141,19 @@ export default function ReportsPage({
   const reportEvidenceRequestSequence = useRef(0);
   const reportEvidenceRef = useRef(null);
   const reportEvidenceTriggerRef = useRef(null);
+  const pendingImportScroll = useRef(false);
   const [visibleFailureReports, setVisibleFailureReports] = useState(failureReports);
   useEffect(() => setVisibleFailureReports(failureReports), [failureReports]);
   useEffect(() => {
     if (reportEvidenceState.state !== "idle") reportEvidenceRef.current?.focus();
   }, [reportEvidenceState.state]);
+  useEffect(() => {
+    if (!pendingImportScroll.current || activeTab !== "reports") return;
+    pendingImportScroll.current = false;
+    globalThis.document
+      ?.getElementById("report-import-heading")
+      ?.scrollIntoView({ block: "start" });
+  }, [activeTab]);
   const displayedReports = reports.map((report) => ({
     ...report,
     authenticity: authenticityViews[report.id] ?? report.authenticity,
@@ -238,10 +246,14 @@ export default function ReportsPage({
           className="ml-auto"
           intent="primary"
           onClick={() => {
-            setActiveTab("reports");
-            globalThis.document
-              ?.getElementById("report-import-heading")
-              ?.scrollIntoView({ block: "start" });
+            if (activeTab === "reports") {
+              globalThis.document
+                ?.getElementById("report-import-heading")
+                ?.scrollIntoView({ block: "start" });
+            } else {
+              pendingImportScroll.current = true;
+              setActiveTab("reports");
+            }
           }}
         >
           <UploadSimpleIcon aria-hidden="true" />
@@ -251,7 +263,7 @@ export default function ReportsPage({
 
       <section
         aria-label="Report count meanings"
-        className="grid gap-3"
+        className="grid min-w-0 gap-3"
         data-point-of-use-explanation="report-counts"
       >
         <div
@@ -508,7 +520,6 @@ export function CompactReportBrowser({
   return (
     <section
       aria-labelledby="report-browser-heading"
-      aria-label="Ingested reports"
       className="border-y border-border bg-surface"
       data-v2-list="report-browser"
     >
@@ -745,7 +756,9 @@ function ReportListEvidence({
 }
 
 function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) {
+  const [reasonError, setReasonError] = useState("");
   const authenticity = report.authenticity;
+  const pending = result?.state === "pending";
   if (
     typeof onAuthenticityOverride !== "function" ||
     authenticity?.evidenceRecorded !== true ||
@@ -758,15 +771,18 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
     <form
       className="mt-4 grid gap-3 border-t border-border pt-4"
       aria-label={`Authenticity override for report ${String(report.id)}`}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (pending) return;
         const decision = event.nativeEvent?.submitter?.value;
         const reason = new globalThis.FormData(event.currentTarget).get("reason");
-        if (
-          (decision === "include" || decision === "exclude") &&
-          typeof reason === "string" &&
-          reason.trim() !== ""
-        ) {
+        if (typeof reason !== "string" || reason.trim() === "") {
+          setReasonError("Enter a non-empty operator reason before saving an override.");
+          return;
+        }
+        setReasonError("");
+        if (decision === "include" || decision === "exclude") {
           onAuthenticityOverride(report, decision, reason.trim());
         }
       }}
@@ -774,21 +790,35 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
       <label className="grid gap-1 text-xs text-ink-muted">
         Operator reason
         <textarea
-          className="min-h-16 rounded-sm border border-border-strong bg-raised px-3 py-2 text-sm text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="min-h-16 rounded-sm border border-strong bg-raised px-3 py-2 text-sm text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          disabled={pending}
           name="reason"
+          onChange={() => {
+            if (reasonError !== "") setReasonError("");
+          }}
           required
           maxLength={1000}
         />
       </label>
+      {reasonError === "" ? null : (
+        <p className="text-sm text-fail" role="alert">
+          {reasonError}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button intent="secondary" type="submit" name="decision" value="include">
+        <Button disabled={pending} intent="secondary" type="submit" name="decision" value="include">
           Include in future analytics
         </Button>
-        <Button intent="secondary" type="submit" name="decision" value="exclude">
+        <Button disabled={pending} intent="secondary" type="submit" name="decision" value="exclude">
           Exclude from future analytics
         </Button>
         {authenticity.override === null || authenticity.override === undefined ? null : (
-          <Button intent="secondary" onClick={() => onAuthenticityOverride(report, "clear", "")}>
+          <Button
+            disabled={pending}
+            intent="secondary"
+            type="button"
+            onClick={() => onAuthenticityOverride(report, "clear", "")}
+          >
             Clear override
           </Button>
         )}
@@ -1342,6 +1372,12 @@ export function FailureReportControls({
     setPurging(true);
     try {
       const purge = await purgeFailureReportsForDomain(policyDomain, request);
+      if (selectedId !== null && purge.purgedReportIds.includes(selectedId)) {
+        requestSequence.current += 1;
+        setSelectedId(null);
+        setDetailState({ state: "idle" });
+        setConfirming(false);
+      }
       onPurged(purge.purgedReportIds);
       setPurgeConfirming(false);
       setPurgeConfirmationText("");
@@ -1444,7 +1480,10 @@ export function FailureReportControls({
           className="grid gap-4 border-y border-border bg-raised px-6 py-5"
           ref={detailRef}
           id="failure-report-detail"
-          aria-labelledby="failure-report-detail-heading"
+          aria-labelledby={
+            detailState.state === "ready" ? "failure-report-detail-heading" : undefined
+          }
+          aria-label={detailState.state === "ready" ? undefined : "Failure report detail"}
           tabIndex={-1}
           onKeyDown={(event) => {
             if (event.key === "Escape") closeDetail();
@@ -1662,11 +1701,11 @@ export function FailureReportDetailView({
 
 function DetailField({ label, value }) {
   return (
-    <div className="grid gap-1 border-l border-border pl-3">
+    <div className="grid min-w-0 gap-1 border-l border-border pl-3">
       <dt className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
         {label}
       </dt>
-      <dd className="font-mono text-xs text-ink">
+      <dd className="min-w-0 break-all font-mono text-xs text-ink">
         {typeof value === "string" && value.length > 0 ? value : "Not present"}
       </dd>
     </div>
@@ -1920,7 +1959,7 @@ const reportExplorerClass = "grid gap-6 text-ink max-md:min-w-0 max-md:wrap-anyw
 const reportViewRegionClass =
   "px-6 py-5 [&_h2]:text-md [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:text-ink [&_h5]:mt-3 [&_h5]:font-mono [&_h5]:text-xs [&_h5]:font-medium [&_h5]:text-ink-muted [&_p]:mt-1 [&_p]:text-sm [&_p]:text-ink-soft [&_table]:mt-4 [&_table]:w-full [&_table]:border-collapse [&_caption]:sr-only [&_thead]:sticky [&_thead]:top-0 [&_thead]:bg-surface [&_tbody_tr]:border-b [&_tbody_tr]:border-border [&_th]:h-8 [&_th]:px-2 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-ink-muted [&_td]:h-9 [&_td]:px-2 [&_td]:text-sm [&_td]:text-ink [&_ol]:mt-3 [&_ol]:grid [&_ol]:gap-3 [&_ul]:mt-3 [&_ul]:grid [&_ul]:gap-2";
 const filterControlClass =
-  "h-7 rounded-sm border border-border-strong bg-raised px-2 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "h-7 min-h-0 min-w-0 w-full rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
 const tableHeadClass =
   "h-8 border-b border-border px-2 text-left text-xs font-medium text-ink-muted";
 const tableHeadFirstClass = `${tableHeadClass} pl-6`;

@@ -31,6 +31,16 @@
       }
     ]
   },
+  "ratelimits": [
+    {
+      "name": "INGEST_RATE_LIMITER",
+      "namespace_id": "1003",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
   "vars": {
     "REPORTING_DOMAIN": "reports.example.invalid",
     "DEFAULT_TENANT_ID": "default",

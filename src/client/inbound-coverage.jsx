@@ -255,6 +255,32 @@ export function InboundCopyMechanismGuidance() {
   );
 }
 
+export function InboundSubnav({ current }) {
+  const links = [
+    { id: "correspondents", href: "/inbound", label: "Correspondents" },
+    { id: "signals", href: "/inbound/signals", label: "Signals" },
+    { id: "setup", href: "/inbound/setup", label: "Inbound setup" },
+  ];
+  return (
+    <nav
+      aria-label="Inbound analysis sections"
+      className="flex flex-wrap items-center gap-2 border-b border-border pb-3 text-sm"
+      data-inbound-subnav=""
+    >
+      {links.map((link) => (
+        <a
+          aria-current={current === link.id ? "page" : undefined}
+          className="rounded-sm border border-transparent px-3 py-1.5 font-medium text-ink-soft hover:bg-hover hover:text-ink aria-[current=page]:border-primary aria-[current=page]:bg-accent-soft aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+          href={link.href}
+          key={link.id}
+        >
+          {link.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 function validQualityStatus(value) {
   return value === "assessable" || value === "not-assessable" || value === "unavailable";
 }

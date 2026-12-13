@@ -59,7 +59,7 @@ const apiCases = [
   {
     path: "/api/v1/assessment-surface?policyDomain=example.invalid&runId=9201",
     classes: ["assessment_run", "assessment_finding"],
-    markers: ["dmarc-policy-published", "Synthetic passing finding"],
+    markers: ["dmarc-policy", "Synthetic passing finding"],
   },
   {
     path: "/api/v1/tls?policyDomain=example.invalid",
@@ -69,12 +69,12 @@ const apiCases = [
   {
     path: "/api/v1/alerts/rules",
     classes: ["alert_rule"],
-    markers: ["new-source", "evaluationIntervalSeconds"],
+    markers: ["new-sender", "evaluationIntervalSeconds"],
   },
   {
     path: "/api/v1/alerts/history",
     classes: ["alert_event"],
-    markers: ["Synthetic alert event", "new-source"],
+    markers: ["Synthetic alert event", "new-sender"],
   },
   {
     path: "/api/v1/dkim-keys?policyDomain=example.invalid",

@@ -23,15 +23,37 @@ const actionClass =
 const controlClass =
   "min-h-0 w-full border border-border bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 
-function AlertDialog({ children, ...props }) {
+function AlertDialog({ children, busy = false, onClose = () => {}, className = "", ...props }) {
   const ref = useRef(null);
   useEffect(() => {
-    ref.current?.focus();
+    const dialog = ref.current;
+    if (dialog === null) return undefined;
+    if (typeof dialog.showModal === "function" && !dialog.open) {
+      dialog.showModal();
+    }
+    dialog.focus();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
   }, []);
   return (
-    <section ref={ref} tabIndex={-1} {...props}>
+    <dialog
+      aria-modal="true"
+      className={`m-auto w-[calc(100%_-_2rem)] max-w-lg border border-strong bg-raised p-5 text-ink shadow-sm backdrop:bg-inverse/20 ${className}`.trim()}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) {
+          event.currentTarget.close();
+          onClose();
+        }
+      }}
+      ref={ref}
+      role="alertdialog"
+      tabIndex={-1}
+      {...props}
+    >
       {children}
-    </section>
+    </dialog>
   );
 }
 function CopyButton({ value, name, label = `Copy the value for ${name}` }) {
@@ -214,6 +236,7 @@ export function MtastsPreview({ state }) {
       <h4 className="font-medium">Policy body</h4>
       <pre
         className="max-w-full overflow-x-auto"
+        role="region"
         tabIndex={0}
         aria-label="Generated MTA-STS policy"
       >
@@ -365,87 +388,81 @@ export function MtastsInitialPreparation({
           Prepare testing policy
         </button>
         {confirmationOpen && (
-          <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
-            <AlertDialog
-              className="w-full max-w-lg border border-border bg-raised p-5"
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby="mtasts-initial-confirmation-heading"
-              aria-describedby="mtasts-initial-consequence"
-            >
-              <h4 id="mtasts-initial-confirmation-heading" className="font-medium">
-                Confirm testing policy preparation
-              </h4>
-              <p>
-                Saving makes the testing policy body publicly available immediately wherever the
-                existing MTA-STS hostname is routed. Pending DNS discovery is not a private draft,
-                proof of HTTPS reachability, or proof of current DNS verification. No DNS record is
-                written by this action.
-              </p>
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  className={actionClass}
-                  type="button"
-                  onClick={() => setConfirmationOpen(false)}
-                  disabled={busy}
-                >
-                  Cancel
-                </button>
-                <button
-                  className={actionClass}
-                  type="button"
-                  onClick={() => {
-                    setConfirmationOpen(false);
-                    onPrepare();
-                  }}
-                  disabled={busy}
-                >
-                  Confirm preparation
-                </button>
-              </div>
-            </AlertDialog>
-          </div>
+          <AlertDialog
+            busy={busy}
+            onClose={() => setConfirmationOpen(false)}
+            aria-labelledby="mtasts-initial-confirmation-heading"
+            aria-describedby="mtasts-initial-consequence"
+          >
+            <h4 id="mtasts-initial-confirmation-heading" className="font-medium">
+              Confirm testing policy preparation
+            </h4>
+            <p>
+              Saving makes the testing policy body publicly available immediately wherever the
+              existing MTA-STS hostname is routed. Pending DNS discovery is not a private draft,
+              proof of HTTPS reachability, or proof of current DNS verification. No DNS record is
+              written by this action.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                className={actionClass}
+                type="button"
+                onClick={() => setConfirmationOpen(false)}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+              <button
+                className={actionClass}
+                type="button"
+                onClick={() => {
+                  setConfirmationOpen(false);
+                  onPrepare();
+                }}
+                disabled={busy}
+              >
+                Confirm preparation
+              </button>
+            </div>
+          </AlertDialog>
         )}
         {initialEnforceConfirmationOpen && (
-          <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
-            <AlertDialog
-              className="w-full max-w-lg border border-border bg-raised p-5"
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby="mtasts-initial-enforce-confirmation-heading"
-              aria-describedby="mtasts-initial-enforce-consequence"
-            >
-              <h4 id="mtasts-initial-enforce-confirmation-heading" className="font-medium">
-                Confirm enforce without incumbent
-              </h4>
-              <p>
-                This creates and publicly serves an enforce policy with a max_age of{" "}
-                {requestedMaxAge} seconds. It can make senders fail delivery when MX is wrong. No
-                DNS record is written by this action.
-              </p>
-              <div className="mt-4 flex justify-end gap-2">
-                <button
-                  className={actionClass}
-                  type="button"
-                  onClick={() => setInitialEnforceConfirmationOpen(false)}
-                  disabled={busy}
-                >
-                  Cancel
-                </button>
-                <button
-                  className={actionClass}
-                  type="button"
-                  onClick={() => {
-                    setInitialEnforceConfirmationOpen(false);
-                    onEnforceWithoutReadableIncumbent(requestedMaxAge);
-                  }}
-                  disabled={busy}
-                >
-                  Confirm initial enforcement
-                </button>
-              </div>
-            </AlertDialog>
-          </div>
+          <AlertDialog
+            busy={busy}
+            onClose={() => setInitialEnforceConfirmationOpen(false)}
+            aria-labelledby="mtasts-initial-enforce-confirmation-heading"
+            aria-describedby="mtasts-initial-enforce-consequence"
+          >
+            <h4 id="mtasts-initial-enforce-confirmation-heading" className="font-medium">
+              Confirm enforce without incumbent
+            </h4>
+            <p>
+              This creates and publicly serves an enforce policy with a max_age of {requestedMaxAge}{" "}
+              seconds. It can make senders fail delivery when MX is wrong. No DNS record is written
+              by this action.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                className={actionClass}
+                type="button"
+                onClick={() => setInitialEnforceConfirmationOpen(false)}
+                disabled={busy}
+              >
+                Cancel
+              </button>
+              <button
+                className={actionClass}
+                type="button"
+                onClick={() => {
+                  setInitialEnforceConfirmationOpen(false);
+                  onEnforceWithoutReadableIncumbent(requestedMaxAge);
+                }}
+                disabled={busy}
+              >
+                Confirm initial enforcement
+              </button>
+            </div>
+          </AlertDialog>
         )}
       </section>
     );
@@ -513,7 +530,12 @@ export function MtastsInitialPreparation({
         </div>
       </dl>
       <h4 className="font-medium">Stored policy body</h4>
-      <pre className="max-w-full overflow-x-auto" tabIndex={0} aria-label="Stored MTA-STS policy">
+      <pre
+        className="max-w-full overflow-x-auto"
+        role="region"
+        tabIndex={0}
+        aria-label="Stored MTA-STS policy"
+      >
         <code>{policy.body}</code>
       </pre>
       {initial.discovery === "pending" ? (
@@ -635,87 +657,83 @@ export function MtastsInitialPreparation({
         </div>
       ) : null}
       {operationOpen !== null && (
-        <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
-          <AlertDialog
-            className="w-full max-w-lg border border-border bg-raised p-5"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="mtasts-operation-heading"
-          >
-            <h4 id="mtasts-operation-heading" className="font-medium">
+        <AlertDialog
+          busy={busy}
+          onClose={() => setOperationOpen(null)}
+          aria-labelledby="mtasts-operation-heading"
+        >
+          <h4 id="mtasts-operation-heading" className="font-medium">
+            {operationOpen === "confirm"
+              ? "Confirm published discovery"
+              : operationOpen === "refresh"
+                ? "Confirm testing refresh"
+                : operationOpen === "promote"
+                  ? "Confirm promotion"
+                  : operationOpen === "prepublication-enforce"
+                    ? "Confirm pre-publication enforcement"
+                    : operationOpen === "set-enforce-max-age"
+                      ? "Confirm enforce max_age change"
+                      : "Confirm rollback"}
+          </h4>
+          <p>
+            {operationOpen === "confirm"
+              ? "The server will check the discovery TXT against this stored policy id before marking it published. No DNS record is written."
+              : operationOpen === "refresh"
+                ? `The served body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`
+                : operationOpen === "promote"
+                  ? "The server will derive the current MX set and store an enforce body at this max_age. The new id must be read back before updating DNS. No DNS record is written."
+                  : operationOpen === "prepublication-enforce"
+                    ? `The server will require a matching incumbent enforce policy before storing an enforce body at max_age ${nextMaxAge}. The new id must be read back before any DNS change. No DNS record is written.`
+                    : operationOpen === "set-enforce-max-age"
+                      ? `The served enforce body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`
+                      : "The server will derive the current MX set and store a testing body at this max_age. The new id must be read back before updating DNS. No DNS record is written."}
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              className={actionClass}
+              type="button"
+              disabled={busy}
+              onClick={() => setOperationOpen(null)}
+            >
+              Cancel
+            </button>
+            <button
+              className={actionClass}
+              type="button"
+              disabled={
+                busy ||
+                ((operationOpen === "refresh" ||
+                  operationOpen === "prepublication-enforce" ||
+                  operationOpen === "set-enforce-max-age") &&
+                  !validMaxAge)
+              }
+              onClick={() => {
+                const operation = operationOpen;
+                setOperationOpen(null);
+                if (operation === "confirm") onConfirmPublished(policy.id, policy.revision);
+                else if (operation === "refresh") onRefresh(policy.id, policy.revision, nextMaxAge);
+                else if (operation === "promote") onPromote(policy.id, policy.revision);
+                else if (operation === "prepublication-enforce")
+                  onEnforceBeforeFirstPublication(policy.id, policy.revision, nextMaxAge);
+                else if (operation === "set-enforce-max-age")
+                  onSetEnforceMaxAge(policy.id, policy.revision, nextMaxAge);
+                else onRevert(policy.id, policy.revision);
+              }}
+            >
               {operationOpen === "confirm"
-                ? "Confirm published discovery"
+                ? "Confirm discovery"
                 : operationOpen === "refresh"
-                  ? "Confirm testing refresh"
+                  ? "Confirm refresh"
                   : operationOpen === "promote"
                     ? "Confirm promotion"
                     : operationOpen === "prepublication-enforce"
-                      ? "Confirm pre-publication enforcement"
+                      ? "Confirm enforcement"
                       : operationOpen === "set-enforce-max-age"
-                        ? "Confirm enforce max_age change"
+                        ? "Confirm max_age change"
                         : "Confirm rollback"}
-            </h4>
-            <p>
-              {operationOpen === "confirm"
-                ? "The server will check the discovery TXT against this stored policy id before marking it published. No DNS record is written."
-                : operationOpen === "refresh"
-                  ? `The served body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`
-                  : operationOpen === "promote"
-                    ? "The server will derive the current MX set and store an enforce body at this max_age. The new id must be read back before updating DNS. No DNS record is written."
-                    : operationOpen === "prepublication-enforce"
-                      ? `The server will require a matching incumbent enforce policy before storing an enforce body at max_age ${nextMaxAge}. The new id must be read back before any DNS change. No DNS record is written.`
-                      : operationOpen === "set-enforce-max-age"
-                        ? `The served enforce body will change to max_age ${nextMaxAge} before any discovery TXT change. The new id must be read back before updating DNS. No DNS record is written.`
-                        : "The server will derive the current MX set and store a testing body at this max_age. The new id must be read back before updating DNS. No DNS record is written."}
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                className={actionClass}
-                type="button"
-                disabled={busy}
-                onClick={() => setOperationOpen(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className={actionClass}
-                type="button"
-                disabled={
-                  busy ||
-                  ((operationOpen === "refresh" ||
-                    operationOpen === "prepublication-enforce" ||
-                    operationOpen === "set-enforce-max-age") &&
-                    !validMaxAge)
-                }
-                onClick={() => {
-                  const operation = operationOpen;
-                  setOperationOpen(null);
-                  if (operation === "confirm") onConfirmPublished(policy.id, policy.revision);
-                  else if (operation === "refresh")
-                    onRefresh(policy.id, policy.revision, nextMaxAge);
-                  else if (operation === "promote") onPromote(policy.id, policy.revision);
-                  else if (operation === "prepublication-enforce")
-                    onEnforceBeforeFirstPublication(policy.id, policy.revision, nextMaxAge);
-                  else if (operation === "set-enforce-max-age")
-                    onSetEnforceMaxAge(policy.id, policy.revision, nextMaxAge);
-                  else onRevert(policy.id, policy.revision);
-                }}
-              >
-                {operationOpen === "confirm"
-                  ? "Confirm discovery"
-                  : operationOpen === "refresh"
-                    ? "Confirm refresh"
-                    : operationOpen === "promote"
-                      ? "Confirm promotion"
-                      : operationOpen === "prepublication-enforce"
-                        ? "Confirm enforcement"
-                        : operationOpen === "set-enforce-max-age"
-                          ? "Confirm max_age change"
-                          : "Confirm rollback"}
-              </button>
-            </div>
-          </AlertDialog>
-        </div>
+            </button>
+          </div>
+        </AlertDialog>
       )}
     </section>
   );
@@ -913,41 +931,38 @@ export function DomainChangePreviewPanel({
         Apply changes
       </button>
       {confirmationOpen && (
-        <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
-          <AlertDialog
-            className="w-full max-w-lg border border-border bg-raised p-5"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="domain-change-confirmation-heading"
-            aria-describedby="domain-change-consequence"
-          >
-            <h5 id="domain-change-confirmation-heading" className="font-medium">
+        <AlertDialog
+          busy={busy}
+          onClose={onCancelConfirmation}
+          aria-labelledby="domain-change-confirmation-heading"
+          aria-describedby="domain-change-consequence"
+        >
+          <h5 id="domain-change-confirmation-heading" className="font-medium">
+            Confirm address change
+          </h5>
+          <p>
+            Changing ingest mode changes the report address and requires the DNS changes shown
+            above.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              className={actionClass}
+              type="button"
+              onClick={onCancelConfirmation}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            <button
+              className={actionClass}
+              type="button"
+              onClick={() => onAcknowledge(true)}
+              disabled={busy}
+            >
               Confirm address change
-            </h5>
-            <p>
-              Changing ingest mode changes the report address and requires the DNS changes shown
-              above.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                className={actionClass}
-                type="button"
-                onClick={onCancelConfirmation}
-                disabled={busy}
-              >
-                Cancel
-              </button>
-              <button
-                className={actionClass}
-                type="button"
-                onClick={() => onAcknowledge(true)}
-                disabled={busy}
-              >
-                Confirm address change
-              </button>
-            </div>
-          </AlertDialog>
-        </div>
+            </button>
+          </div>
+        </AlertDialog>
       )}
     </section>
   );
@@ -962,7 +977,7 @@ function DnsRecordTable({ records, verification }) {
       aria-label="DNS record comparison, scrollable"
       tabIndex={0}
     >
-      <table className="table-fixed">
+      <table className="w-full min-w-[42rem] table-fixed">
         <caption>Required DNS records</caption>
         <thead>
           <tr>
@@ -984,9 +999,9 @@ function DnsRecordTable({ records, verification }) {
             const expected = copyValueForRecord(record, result);
             return (
               <tr key={record.name}>
-                <th scope="row">
-                  <div className="grid gap-2 font-normal">
-                    <code className="break-all font-medium">{record.name}</code>
+                <th className="min-w-0" scope="row">
+                  <div className="grid min-w-0 gap-2 font-normal">
+                    <code className="min-w-0 break-all font-medium">{record.name}</code>
                     <span>
                       {record.type} ·{" "}
                       {record.publishedBy === "platform" ? "Platform-managed" : "Customer-managed"}
@@ -994,17 +1009,17 @@ function DnsRecordTable({ records, verification }) {
                     <span data-v2-status-word="record" className="font-semibold">
                       {statusCopy[result?.status] ?? "Not yet checked"}
                     </span>
-                    <span className="break-words text-ink-muted">
+                    <span className="min-w-0 break-words text-ink-muted">
                       {result?.detail ?? record.rationale}
                     </span>
                   </div>
                 </th>
-                <td>
+                <td className="min-w-0">
                   {observed.length > 0 ? (
-                    <ul className="grid gap-3">
+                    <ul className="grid min-w-0 gap-3">
                       {observed.map((value, index) => (
-                        <li className="grid justify-items-start gap-2" key={value}>
-                          <code className="break-all">
+                        <li className="grid min-w-0 justify-items-start gap-2" key={value}>
+                          <code className="min-w-0 max-w-full break-all">
                             {value === "" ? '"" (empty TXT value)' : value}
                           </code>
                           <CopyButton
@@ -1023,11 +1038,13 @@ function DnsRecordTable({ records, verification }) {
                   )}
                 </td>
                 <td
-                  className={result?.status === "mismatch" ? "border-s-2 border-warn" : undefined}
+                  className={
+                    result?.status === "mismatch" ? "min-w-0 border-s-2 border-warn" : "min-w-0"
+                  }
                 >
                   {expected !== null ? (
-                    <div className="grid justify-items-start gap-2">
-                      <code className="break-all">{expected}</code>
+                    <div className="grid min-w-0 justify-items-start gap-2">
+                      <code className="min-w-0 max-w-full break-all">{expected}</code>
                       <CopyButton
                         key={expected}
                         value={expected}
@@ -1304,36 +1321,33 @@ export function DomainDetail({
         </section>
       </section>
       {removeConfirmationOpen && (
-        <div className="fixed inset-0 grid place-items-center bg-inverse/20 p-4">
-          <AlertDialog
-            className="w-full max-w-lg border border-border bg-raised p-5"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="domain-remove-heading"
-            aria-describedby="domain-remove-consequence"
-          >
-            <h3 id="domain-remove-heading" className="font-medium">
-              Remove monitored domain
-            </h3>
-            <p id="domain-remove-consequence">{detail.removal.summary}</p>
-            <p className="text-ink-muted">
-              Removing this domain stops new attribution. It does not change published DNS records.
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                className={actionClass}
-                type="button"
-                onClick={onCancelRemoveConfirmation}
-                disabled={busy}
-              >
-                Cancel
-              </button>
-              <Button intent="destructive" type="button" onClick={onRemove} disabled={busy}>
-                Remove domain
-              </Button>
-            </div>
-          </AlertDialog>
-        </div>
+        <AlertDialog
+          busy={busy}
+          onClose={onCancelRemoveConfirmation}
+          aria-labelledby="domain-remove-heading"
+          aria-describedby="domain-remove-consequence"
+        >
+          <h3 id="domain-remove-heading" className="font-medium">
+            Remove monitored domain
+          </h3>
+          <p id="domain-remove-consequence">{detail.removal.summary}</p>
+          <p className="text-ink-muted">
+            Removing this domain stops new attribution. It does not change published DNS records.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              className={actionClass}
+              type="button"
+              onClick={onCancelRemoveConfirmation}
+              disabled={busy}
+            >
+              Cancel
+            </button>
+            <Button intent="destructive" type="button" onClick={onRemove} disabled={busy}>
+              Remove domain
+            </Button>
+          </div>
+        </AlertDialog>
       )}
     </>
   );
