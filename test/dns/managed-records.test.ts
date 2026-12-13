@@ -76,6 +76,23 @@ describe("managed DNS record restoration", () => {
         state: "reserved",
         attempts: 1,
       });
+      const retry = {
+        tenantId: "tenant-a",
+        operationId: "01K3C000000000000000000011",
+        name: "fixture._report._dmarc.example.invalid",
+        type: "TXT" as const,
+        expectedCurrent: ["v=DMARC1; p=none;"],
+        proposed: ["v=DMARC1;"],
+      };
+      await expect(repository.reserveOperation(retry)).resolves.toMatchObject({
+        status: "conflict",
+      });
+      sqlite.exec(
+        "UPDATE dns_operation SET first_attempt_at='2020-01-01T00:00:00.000Z', state='published'",
+      );
+      await expect(repository.reserveOperation(retry)).resolves.toMatchObject({
+        status: "reserved",
+      });
     } finally {
       sqlite.close();
     }

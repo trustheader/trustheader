@@ -95,7 +95,7 @@ export async function runScheduledLookalikeMonitoring(
   const now = options.now ?? Date.now;
   const wallClockBudgetMs = options.wallClockBudgetMs ?? MODULE_WALL_CLOCK_BUDGET_MS;
   const startedAt = now();
-  const tenantId = requiredTenantId(env.DEFAULT_TENANT_ID);
+  const defaultTenantId = requiredTenantId(env.DEFAULT_TENANT_ID);
   const maxDomains = boundedConfig(
     env.LOOKALIKE_MAX_DOMAINS,
     DEFAULT_MAX_DOMAINS,
@@ -110,11 +110,31 @@ export async function runScheduledLookalikeMonitoring(
     100,
     "LOOKALIKE_CT_QUERY_BUDGET",
   );
-  const schedulerKey = scheduleKey(tenantId);
-  const scheduleCursor = await readScheduleCursor(env.CACHE, schedulerKey);
-  const rows = await listDomains(env.DB, tenantId, scheduleCursor?.domain ?? null, maxDomains);
-  if (rows.length === 0) {
-    await env.CACHE.delete(schedulerKey);
+  const tenants = await listActiveTenants(env.DB, defaultTenantId);
+  const tenantCursorKey = "lookalike:last-tenant:v1";
+  const lastTenant = tenants.length > 1 ? await env.CACHE.get(tenantCursorKey) : null;
+  const start = lastTenant === null ? 0 : tenants.indexOf(lastTenant) + 1;
+  const tenantPages: Array<{
+    readonly tenantId: string;
+    readonly schedulerKey: string;
+    readonly scheduleCursor: LookalikeScheduleCursor | null;
+    readonly rows: readonly MonitoredDomainRow[];
+  }> = [];
+  for (const tenantId of [...tenants.slice(start), ...tenants.slice(0, start)]) {
+    const schedulerKey = scheduleKey(tenantId);
+    let scheduleCursor = await readScheduleCursor(env.CACHE, schedulerKey);
+    let rows = await listDomains(env.DB, tenantId, scheduleCursor?.domain ?? null, maxDomains);
+    if (rows.length === 0 && scheduleCursor !== null) {
+      await env.CACHE.delete(schedulerKey);
+      scheduleCursor = null;
+      rows = await listDomains(env.DB, tenantId, null, maxDomains);
+    }
+    if (rows.length > 0) {
+      tenantPages.push({ tenantId, schedulerKey, scheduleCursor, rows });
+    }
+  }
+  const totalDomains = tenantPages.reduce((sum, page) => sum + page.rows.length, 0);
+  if (totalDomains === 0) {
     return {
       enabled: true,
       domainsExamined: 0,
@@ -136,7 +156,7 @@ export async function runScheduledLookalikeMonitoring(
   });
   const publicSuffixIndex = await loadPublicSuffixIndex({
     bucket: env.REFERENCE_DATA,
-  });
+  }).catch(() => undefined);
   const dismissalStore = new KvLookalikeDismissalStore(env.CACHE);
   const community = createCommunityCache(env.CACHE);
   const communityEndpoint = env.LOOKALIKE_COMMUNITY_ENDPOINT?.trim() ?? "";
@@ -147,97 +167,115 @@ export async function runScheduledLookalikeMonitoring(
   let unavailableSupplements = 0;
   let failedDomains = 0;
   let domainsExamined = 0;
-  let lastDomain: string | null = null;
+  let nextDomainCursor: string | null = null;
   let stoppedByBudget = false;
 
-  for (const [index, row] of rows.entries()) {
-    if (remainingQueries <= 0) {
-      break;
-    }
-    if (now() - startedAt >= wallClockBudgetMs) {
-      stoppedByBudget = true;
-      break;
-    }
-    const remainingDomains = rows.length - index;
-    const domainBudget = Math.max(1, Math.ceil(remainingQueries / remainingDomains));
-    const domain = row.domain.trim().toLowerCase();
-    try {
-      const cursorKey = candidateCursorKey(tenantId, domain);
-      const cursor = await readCandidateCursor(env.CACHE, cursorKey);
-      const result = await runLookalikeCron({
-        trigger: "cron",
-        domain,
-        primary,
-        tenantId,
-        publicSuffixIndex,
-        dismissalStore,
-        maxQueries: domainBudget,
-        startAt: cursor?.nextStartAt ?? 0,
-        concurrency: DEFAULT_CONCURRENCY,
-        now,
-        ...(communityEndpoint === ""
-          ? {}
-          : {
-              community: {
-                endpoint: communityEndpoint,
-                cache: community,
-                fetcher,
-                ...(options.communityTimeoutMs === undefined
-                  ? {}
-                  : { timeoutMs: options.communityTimeoutMs }),
-              },
-            }),
-      });
-      await persistReturnedCtSubdomains(
-        createD1SubdomainObservationRepository(env.DB),
-        tenantId,
-        domain,
-        result.findings,
-      );
-      // Observation upserts are idempotent. Advance only after they persist so
-      // a transient D1 failure retries this candidate batch on the next run.
-      await persistCandidateCursor(env.CACHE, cursorKey, result);
-      queriesExecuted += result.queriedCount;
-      remainingQueries = Math.max(0, remainingQueries - result.queriedCount);
-      findings += result.findings.length;
-      unavailableQueries += result.unavailableQueries;
-      if (result.community !== null && result.community.status !== "fresh") {
-        unavailableSupplements += 1;
+  let lastExaminedTenant: string | null = null;
+  for (const page of tenantPages) {
+    const { tenantId, schedulerKey, scheduleCursor, rows } = page;
+    let tenantExamined = 0;
+    let tenantLastDomain: string | null = null;
+
+    for (const row of rows) {
+      if (remainingQueries <= 0) {
+        break;
       }
-      await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
-      logLookalikeResult(tenantId, domain, result);
-    } catch (error: unknown) {
-      failedDomains += 1;
-      remainingQueries = Math.max(0, remainingQueries - domainBudget);
-      logLookalikeDomainFailure(tenantId, domain, error);
+      if (now() - startedAt >= wallClockBudgetMs) {
+        stoppedByBudget = true;
+        break;
+      }
+      const remainingDomains = Math.max(1, totalDomains - domainsExamined);
+      const domainBudget = Math.max(1, Math.ceil(remainingQueries / remainingDomains));
+      const domain = row.domain.trim().toLowerCase();
       try {
-        await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
-      } catch {
-        console.error(
-          JSON.stringify({
-            timestamp: new Date(now()).toISOString(),
-            level: "error",
-            event: "lookalike-monitoring-cursor-failed",
-            worker: "processor",
-            tenantId,
-            domain,
-          }),
+        const cursorKey = candidateCursorKey(tenantId, domain);
+        const cursor = await readCandidateCursor(env.CACHE, cursorKey);
+        const result = await runLookalikeCron({
+          trigger: "cron",
+          domain,
+          primary,
+          tenantId,
+          ...(publicSuffixIndex === undefined ? {} : { publicSuffixIndex }),
+          dismissalStore,
+          maxQueries: domainBudget,
+          startAt: cursor?.nextStartAt ?? 0,
+          concurrency: DEFAULT_CONCURRENCY,
+          now,
+          ...(communityEndpoint === ""
+            ? {}
+            : {
+                community: {
+                  endpoint: communityEndpoint,
+                  cache: community,
+                  fetcher,
+                  ...(options.communityTimeoutMs === undefined
+                    ? {}
+                    : { timeoutMs: options.communityTimeoutMs }),
+                },
+              }),
+        });
+        await persistReturnedCtSubdomains(
+          createD1SubdomainObservationRepository(env.DB),
+          tenantId,
+          domain,
+          result.findings,
         );
+        // Observation upserts are idempotent. Advance only after they persist so
+        // a transient D1 failure retries this candidate batch on the next run.
+        await persistCandidateCursor(env.CACHE, cursorKey, result);
+        queriesExecuted += result.queriedCount;
+        remainingQueries = Math.max(0, remainingQueries - result.queriedCount);
+        findings += result.findings.length;
+        unavailableQueries += result.unavailableQueries;
+        if (result.community !== null && result.community.status !== "fresh") {
+          unavailableSupplements += 1;
+        }
+        await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
+        logLookalikeResult(tenantId, domain, result);
+      } catch (error: unknown) {
+        failedDomains += 1;
+        remainingQueries = Math.max(0, remainingQueries - domainBudget);
+        logLookalikeDomainFailure(tenantId, domain, error);
+        try {
+          await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
+        } catch {
+          console.error(
+            JSON.stringify({
+              timestamp: new Date(now()).toISOString(),
+              level: "error",
+              event: "lookalike-monitoring-cursor-failed",
+              worker: "processor",
+              tenantId,
+              domain,
+            }),
+          );
+        }
+      } finally {
+        domainsExamined += 1;
+        tenantExamined += 1;
+        lastExaminedTenant = tenantId;
+        tenantLastDomain = domain;
       }
-    } finally {
-      domainsExamined += 1;
-      lastDomain = domain;
+    }
+
+    const exhaustedDomainPage =
+      !stoppedByBudget && tenantExamined === rows.length && rows.length < maxDomains;
+    if (exhaustedDomainPage) {
+      await env.CACHE.delete(schedulerKey);
+    }
+    nextDomainCursor = exhaustedDomainPage
+      ? null
+      : (tenantLastDomain ?? scheduleCursor?.domain ?? null);
+
+    if (stoppedByBudget || remainingQueries <= 0) {
+      break;
     }
   }
 
-  const exhaustedDomainPage =
-    !stoppedByBudget && domainsExamined === rows.length && rows.length < maxDomains;
-  if (exhaustedDomainPage) {
-    await env.CACHE.delete(schedulerKey);
+  if (tenants.length > 1 && lastExaminedTenant !== null) {
+    await env.CACHE.put(tenantCursorKey, lastExaminedTenant);
   }
-  const nextDomainCursor = exhaustedDomainPage
-    ? null
-    : (lastDomain ?? scheduleCursor?.domain ?? null);
+
   return {
     enabled: true,
     domainsExamined,
@@ -249,6 +287,27 @@ export async function runScheduledLookalikeMonitoring(
     stoppedByBudget,
     nextDomainCursor,
   };
+}
+
+async function listActiveTenants(
+  database: D1Database,
+  defaultTenantId: string,
+): Promise<readonly string[]> {
+  try {
+    const result = await database
+      .prepare(
+        `SELECT DISTINCT tenant_id FROM monitored_domain
+         WHERE is_active = 1
+         ORDER BY tenant_id`,
+      )
+      .all<{ readonly tenant_id?: unknown }>();
+    const tenants = result.results
+      .map((row) => (typeof row.tenant_id === "string" ? row.tenant_id.trim() : ""))
+      .filter((tenantId) => tenantId !== "");
+    return tenants.length > 0 ? tenants : [defaultTenantId];
+  } catch {
+    return [defaultTenantId];
+  }
 }
 
 async function listDomains(

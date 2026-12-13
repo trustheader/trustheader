@@ -214,8 +214,21 @@ export function createPendingChangeService(options: {
         actor,
         at,
       });
-      if (transition !== null)
+      if (transition !== null) {
         await auditTransition(options.audit, transition, "pending", "declined", actor, at);
+        if (transition.workflowId !== null) {
+          try {
+            await options.workflow.get(transition.workflowId).then((instance) =>
+              instance.sendEvent({
+                type: "decision",
+                payload: { changeId: id, decision: "declined" },
+              }),
+            );
+          } catch {
+            // Best-effort wakeup so the workflow terminates promptly; D1 already records declined.
+          }
+        }
+      }
       return transition;
     },
     async expire(tenantId, id, at = now()) {

@@ -56,9 +56,10 @@ export async function buildSpfActivity(input: {
   readonly resolver: Resolver;
 }): Promise<SpfActivity> {
   const observedIps = [...new Set(input.observations.map(({ ip }) => ip))];
+  const memoizedResolver = new MemoizedResolver(input.resolver);
   const analysis = await analyzeSpf({
     domain: input.policyDomain,
-    resolver: input.resolver,
+    resolver: memoizedResolver,
     observedSourceIps: observedIps,
   });
   const terms: SpfActivityTerm[] = [];
@@ -69,7 +70,7 @@ export async function buildSpfActivity(input: {
       withinInclude: false,
       path: "root",
       observations: input.observations,
-      resolver: input.resolver,
+      resolver: memoizedResolver,
       terms,
     });
   }
@@ -280,6 +281,22 @@ function previewRecord(root: SpfTreeNode | null, removedIds: ReadonlySet<string>
     .filter((_mechanism, index) => !removedIds.has(`root:${String(index)}`))
     .map(({ raw }) => raw);
   return ["v=spf1", ...mechanisms, ...root.record.modifiers.map(({ raw }) => raw)].join(" ");
+}
+
+class MemoizedResolver implements Resolver {
+  private readonly cache = new Map<string, Promise<DnsResponse>>();
+
+  constructor(private readonly resolver: Resolver) {}
+
+  query(name: string, type: RecordType, opts?: ResolveOpts): Promise<DnsResponse> {
+    const normalized = name.toLowerCase().replace(/\.$/u, "");
+    const key = `${normalized}\u0000${type}\u0000${opts?.transport ?? ""}\u0000${opts?.dnssec ? "1" : "0"}\u0000${opts?.checkingDisabled ? "1" : "0"}\u0000${opts?.resolver ?? ""}`;
+    const existing = this.cache.get(key);
+    if (existing !== undefined) return existing;
+    const pending = this.resolver.query(name, type, opts);
+    this.cache.set(key, pending);
+    return pending;
+  }
 }
 
 class RootRecordResolver implements Resolver {

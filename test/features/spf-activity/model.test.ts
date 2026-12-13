@@ -26,10 +26,13 @@ const typeCodes: Readonly<Record<RecordType, number>> = {
 };
 
 class FixtureResolver implements Resolver {
+  readonly calls: string[] = [];
+
   constructor(private readonly fixtures: Readonly<Record<string, readonly string[] | "error">>) {}
 
   query(name: string, type: RecordType): Promise<DnsResponse> {
     const normalized = name.toLowerCase().replace(/\.$/u, "");
+    this.calls.push(`${normalized}|${type}`);
     const data = this.fixtures[`${normalized}|${type}`] ?? [];
     if (data === "error") return Promise.reject(new Error("DNS unavailable"));
     return Promise.resolve({
@@ -196,5 +199,28 @@ describe("SPF include activity", () => {
       removedTerms: [],
       publishes: false,
     });
+  });
+
+  it("memoizes DNS lookups within a single buildSpfActivity request instead of re-walking upstream DNS", async () => {
+    const resolver = new FixtureResolver({
+      "example.invalid|TXT": ["v=spf1 include:a.example.invalid include:b.example.invalid -all"],
+      "a.example.invalid|TXT": ["v=spf1 include:shared.example.invalid -all"],
+      "b.example.invalid|TXT": ["v=spf1 include:shared.example.invalid -all"],
+      "shared.example.invalid|TXT": ["v=spf1 ip4:192.0.2.0/24 -all"],
+    });
+
+    const activity = await buildSpfActivity({
+      policyDomain: "example.invalid",
+      rangeDays: 30,
+      observations: [
+        { ip: "192.0.2.8", entityKey: "shared", entityName: "Shared", messageCount: 10 },
+      ],
+      resolver,
+    });
+
+    expect(activity.terms.length).toBeGreaterThan(0);
+    // Each unique (name, type) should only be queried once against the underlying resolver
+    const sharedTxtQueries = resolver.calls.filter((call) => call === "shared.example.invalid|TXT");
+    expect(sharedTxtQueries).toHaveLength(1);
   });
 });

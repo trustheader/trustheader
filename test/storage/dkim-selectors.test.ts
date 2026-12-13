@@ -95,8 +95,8 @@ describe("DKIM key observation history", () => {
         firstObservedAt: "2026-01-01T00:00:00.000Z",
         lastChangedAt: "2026-03-01T00:00:00.000Z",
         keyFingerprint: "key-b",
-        ageDays: 212,
-        ageGuidance: "plan-rotation",
+        ageDays: 153,
+        ageGuidance: "current",
         rotations: [
           {
             at: "2026-03-01T00:00:00.000Z",

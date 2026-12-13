@@ -230,4 +230,126 @@ describe("scheduled lookalike per-invocation budget", () => {
       logs.mockRestore();
     }
   });
+
+  it("wraps immediately without an empty wasted day when domain count is an exact multiple of maxDomains", async () => {
+    const domains = [
+      "alpha.invalid",
+      "bravo.invalid",
+      "charlie.invalid",
+      "delta.invalid",
+      "echo.invalid",
+      "foxtrot.invalid",
+    ];
+    const { env } = syntheticEnvironment(domains, { maxDomains: "6", queryBudget: "12" });
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("[]", { status: 200 }));
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const day1 = await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(day1.domainsExamined).toBe(6);
+
+      const day2 = await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(day2.domainsExamined).toBe(6);
+      expect(day2.queriesExecuted).toBe(12);
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
+  it.each([4, 1])("covers all active tenants with a shared budget of %i", async (budget) => {
+    const kv = new Map<string, string>();
+    const byTenant: Record<string, string[]> = {
+      "tenant-a": ["alpha.invalid"],
+      "tenant-b": ["beta.invalid"],
+    };
+    const database = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const statement = {
+          bind(...values: unknown[]) {
+            bound = values;
+            return statement;
+          },
+          async all() {
+            if (sql.includes("DISTINCT tenant_id")) {
+              return { results: Object.keys(byTenant).map((tenant_id) => ({ tenant_id })) };
+            }
+            if (sql.includes("FROM monitored_domain")) {
+              const tenantId = String(bound[0]);
+              const hasAfter = sql.includes("AND domain > ?");
+              const after = hasAfter ? String(bound[1]) : null;
+              const limit = Number(hasAfter ? bound[2] : bound[1]);
+              const sorted = [...(byTenant[tenantId] ?? [])].sort();
+              const filtered = after === null ? sorted : sorted.filter((d) => d > after);
+              return { results: filtered.slice(0, limit).map((domain) => ({ domain })) };
+            }
+            return { results: [] };
+          },
+          async run() {
+            return { meta: { changes: 0 } };
+          },
+        };
+        return statement;
+      },
+    } as unknown as D1Database;
+    const cache = {
+      async get(key: string, type?: string) {
+        const value = kv.get(key);
+        if (value === undefined) return null;
+        return type === "json" ? JSON.parse(value) : value;
+      },
+      async put(key: string, value: string) {
+        kv.set(key, value);
+      },
+      async delete(key: string) {
+        kv.delete(key);
+      },
+    } as unknown as KVNamespace;
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("[]", { status: 200 }));
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const run = () =>
+        runScheduledLookalikeMonitoring(
+          {
+            DB: database,
+            CACHE: cache,
+            REFERENCE_DATA: {} as unknown as R2Bucket,
+            DEFAULT_TENANT_ID: "tenant-a",
+            LOOKALIKE_ENABLED: "true",
+            LOOKALIKE_MAX_DOMAINS: "6",
+            LOOKALIKE_CT_QUERY_BUDGET: String(budget),
+          },
+          { fetcher, minIntervalMs: 0 },
+        );
+
+      const summary = await run();
+      expect(summary.domainsExamined).toBe(Math.min(2, budget));
+      if (budget === 1) expect((await run()).domainsExamined).toBe(1);
+      expect(kv.has("lookalike:cursor:v1:tenant-a:alpha.invalid")).toBe(true);
+      expect(kv.has("lookalike:cursor:v1:tenant-b:beta.invalid")).toBe(true);
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
+  it("continues monitoring when loading the public-suffix index from R2 throws", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("[]", { status: 200 }));
+    const { env } = syntheticEnvironment(["alpha.invalid"], { queryBudget: "2" });
+    env.REFERENCE_DATA = {
+      get: vi.fn(async () => {
+        throw new Error("R2 transient failure");
+      }),
+    } as unknown as R2Bucket;
+    const suffixMod = await import("../../src/assessment/checks/dmarc/public-suffix");
+    const spy = vi
+      .spyOn(suffixMod, "loadPublicSuffixIndex")
+      .mockRejectedValueOnce(new Error("R2 transient failure"));
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const summary = await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(summary.domainsExamined).toBe(1);
+    } finally {
+      spy.mockRestore();
+      logs.mockRestore();
+    }
+  });
 });

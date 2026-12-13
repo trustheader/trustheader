@@ -236,6 +236,8 @@ function mappingFromDefinition(
   };
 }
 
+const ADVISORY_ONLY_SKIP_CHECK_IDS = new Set(["hygiene-bulk-sender"]);
+
 function domainMapping(
   domain: ComplianceEvidenceSnapshot["domains"][number],
   checkIds: readonly string[],
@@ -257,6 +259,12 @@ function domainMapping(
             : "Skipped because this check was not present in the selected assessment.",
       },
   );
+  const scoringStatuses = findings
+    .filter(
+      (finding) =>
+        !(finding.status === "skipped" && ADVISORY_ONLY_SKIP_CHECK_IDS.has(finding.checkId)),
+    )
+    .map((finding) => finding.status);
   return {
     policyDomain: domain.policyDomain,
     assessmentRunId: domain.assessment?.runId ?? null,
@@ -264,7 +272,9 @@ function domainMapping(
     ...(domain.latestAttemptFailedAt === undefined
       ? {}
       : { latestAttemptFailedAt: domain.latestAttemptFailedAt }),
-    evidenceStatus: aggregateStatuses(findings.map((finding) => finding.status)),
+    evidenceStatus: aggregateStatuses(
+      scoringStatuses.length > 0 ? scoringStatuses : findings.map((finding) => finding.status),
+    ),
     findings,
   };
 }

@@ -149,9 +149,15 @@ describe("hosted SPF CIDR packing", () => {
     });
   });
 
-  it.each(["10.0.0.0/8", "192.0.2.0/24", "2001:db8::/32", "8.8.8.8/33", "not-an-ip"])(
-    "refuses unsafe CIDR %s",
-    (cidr) => expect(() => packHostedSpfCidrs([cidr])).toThrow(HostedSpfValidationError),
+  it.each([
+    "10.0.0.0/8",
+    "192.0.2.0/24",
+    "2001:db8::/32",
+    "::ffff:192.0.2.1/128",
+    "8.8.8.8/33",
+    "not-an-ip",
+  ])("refuses unsafe CIDR %s", (cidr) =>
+    expect(() => packHostedSpfCidrs([cidr])).toThrow(HostedSpfValidationError),
   );
 
   it("rejects duplicates and oversized answers instead of truncating or adding an include", () => {

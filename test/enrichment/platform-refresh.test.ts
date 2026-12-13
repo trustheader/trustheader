@@ -349,6 +349,58 @@ describe("global platform source-intelligence refresh", () => {
       matches: [],
     });
   });
+
+  it("tolerates an individual platform DNS failure without discarding the whole global refresh", async () => {
+    const bucket = new MemoryR2Bucket();
+    const cache = new VersionedDatasetCache<PlatformSpfDataset>();
+    const healthy = seed("healthy-platform", "spf.healthy.example.invalid");
+    const flaky = seed("flaky-platform", "spf.flaky.example.invalid");
+    let flakyOnline = true;
+    let healthyCidr = "192.0.2.0/24";
+    const resolver: Resolver = {
+      query: vi.fn<Resolver["query"]>((name, type) => {
+        if (name === "spf.flaky.example.invalid" && !flakyOnline) {
+          return Promise.reject(new Error("flaky DNS outage"));
+        }
+        if (type !== "TXT") return Promise.resolve(response(name, []));
+        if (name === "spf.healthy.example.invalid") {
+          return Promise.resolve(response(name, [`v=spf1 ip4:${healthyCidr} -all`]));
+        }
+        return Promise.resolve(response(name, ["v=spf1 ip4:198.51.100.0/24 -all"]));
+      }),
+    };
+
+    const initial = await refreshPlatformSourceIntelligence({
+      bucket,
+      cache,
+      resolver,
+      seeds: [healthy, flaky],
+      now: () => new Date("2026-08-20T03:17:00.000Z"),
+    });
+    expect(initial.status).toBe("created");
+
+    flakyOnline = false;
+    healthyCidr = "203.0.113.0/24";
+    const partialRefresh = await refreshPlatformSourceIntelligence({
+      bucket,
+      cache,
+      resolver,
+      seeds: [healthy, flaky],
+      now: () => new Date("2026-08-21T03:17:00.000Z"),
+    });
+
+    expect(partialRefresh.status).toBe("promoted");
+    expect(partialRefresh.candidateRejected).toBe(false);
+    expect(partialRefresh.platformCount).toBe(2);
+    expect(
+      partialRefresh.snapshot?.entries.find((e) => e.key === "healthy-platform")?.expansion
+        .prefixes[0]?.cidr,
+    ).toBe("203.0.113.0/24");
+    expect(
+      partialRefresh.snapshot?.entries.find((e) => e.key === "flaky-platform")?.expansion
+        .prefixes[0]?.cidr,
+    ).toBe("198.51.100.0/24");
+  });
 });
 
 function seed(key: string, spfInclude: string | null): PlatformSeed {

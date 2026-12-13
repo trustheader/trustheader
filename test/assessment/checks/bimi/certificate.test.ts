@@ -206,6 +206,11 @@ describe("BIMI mark certificate check", () => {
     expect(parseMarkCertificateChain(nonAsciiNameCertificate(tag))).toBeNull();
   });
 
+  it("rejects a multi-block PEM chain when a non-leaf certificate block is malformed", () => {
+    const badChain = `${PRIOR_USE_MARK_CERTIFICATE}\n-----BEGIN CERTIFICATE-----\nZm9v\n-----END CERTIFICATE-----`;
+    expect(parseMarkCertificateChain(badChain)).toBeNull();
+  });
+
   it("identifies a common mark certificate and states its narrower support", async () => {
     const finding = await certificatePlugin.check.run({
       domain: "example.test",

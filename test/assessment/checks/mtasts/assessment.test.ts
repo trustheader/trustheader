@@ -237,7 +237,7 @@ describe("MTA-STS assessment", () => {
     expect(finding.detail).toContain("syntax");
   });
 
-  it("fails when a policy MX pattern has no corresponding published MX host", async () => {
+  it("warns rather than critically failing when a multi-pattern policy includes an unused MX pattern", async () => {
     const resolver = mappedResolver({
       "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=stalemx;")]),
       "example.invalid|MX": message([answer(15, "10 live.example.invalid.")]),
@@ -262,7 +262,7 @@ describe("MTA-STS assessment", () => {
       fetcher,
     });
 
-    expect(finding.status).toBe("fail");
+    expect(finding.status).toBe("warn");
     expect(finding.detail).toContain("stale.example.invalid");
     expect(finding.detail).toContain("published MX");
   });
@@ -391,9 +391,20 @@ describe("MTA-STS assessment", () => {
       fetcher,
     });
 
-    expect(finding.status).toBe("info");
+    expect(finding.status).toBe("warn");
     expect(finding.observed).toContain("mode=none");
     expect(finding.detail).toContain("removal transition");
+  });
+
+  it("does not score absent MTA-STS higher than testing mode", async () => {
+    const absent = await mtasts.check.run({
+      domain: "example.invalid",
+      resolver: mappedResolver({}),
+      fetcher: vi.fn<typeof fetch>(),
+    });
+
+    expect(absent.status).toBe("warn");
+    expect(absent.detail).toContain("No MTA-STS discovery record");
   });
 });
 

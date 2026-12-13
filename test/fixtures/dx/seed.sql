@@ -476,7 +476,7 @@ INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at, trigger)
 VALUES
   ('default', 'seed-snapshot-current', 'example.invalid', datetime('now', '-1 hour'), 'scheduled'),
   ('default', 'seed-snapshot-rotation-old', 'example.invalid', datetime('now', '-400 days'), 'scheduled'),
-  ('default', 'seed-snapshot-rotation-new', 'example.invalid', datetime('now', '-10 days'), 'scheduled'),
+  ('default', 'seed-snapshot-rotation-new', 'example.invalid', datetime('now', '-380 days'), 'scheduled'),
   ('default', 'seed-snapshot-cname', 'example.invalid', datetime('now', '-1 day'), 'scheduled'),
   ('default', 'seed-snapshot-unavailable', 'unavailable.example.invalid', datetime('now', '-1 hour'), 'scheduled')
 ON CONFLICT (tenant_id, id) DO UPDATE SET observed_at = excluded.observed_at;
@@ -505,7 +505,7 @@ VALUES
    'seed-rotate._domainkey.example.invalid', datetime('now', '-400 days'), 'present', 1,
    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', NULL),
   ('default', 'seed-snapshot-rotation-new', 'example.invalid', 'seed-rotate',
-   'seed-rotate._domainkey.example.invalid', datetime('now', '-10 days'), 'present', 1,
+   'seed-rotate._domainkey.example.invalid', datetime('now', '-380 days'), 'present', 1,
    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', NULL),
   ('default', 'seed-snapshot-cname', 'example.invalid', 'seed-managed',
    'seed-managed._domainkey.example.invalid', datetime('now', '-1 day'), 'present', 0, NULL,

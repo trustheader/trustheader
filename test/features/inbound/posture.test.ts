@@ -181,6 +181,71 @@ describe("correspondent posture assessment", () => {
       ["save", "tenant-a"],
     ]);
   });
+
+  it("does not score a failing malformed DMARC record as valid reject", () => {
+    const posture = summarizeCorrespondentPosture({
+      tenantId: "tenant-a",
+      correspondentDomain: "mail.example",
+      assessedAt: "2026-08-26T03:17:00.000Z",
+      previousScore: null,
+      findings: [
+        finding(
+          "dmarc-policy",
+          "fail",
+          "malformed; policy reject; duplicate p tag",
+          "Malformed DMARC record.",
+        ),
+        finding("tls-mta-sts", "pass", "mode=enforce; max_age=604800", "Valid."),
+      ],
+    });
+    expect(posture.dmarcRecordValidity).toBe("malformed");
+    expect(posture.dmarcPolicyStrength).toBe("none");
+    expect(posture.score).toBe(30);
+  });
+
+  it("preserves previousScore across a transient DNS error so a subsequent regression is detected", async () => {
+    const repository = memoryRepository([{ domain: "mail.example", volume: 10 }]);
+    await repository.save(storedPosture("tenant-a", "mail.example", 100));
+
+    let runNumber = 0;
+    const scheduled = createCorrespondentPostureScheduledHandler({
+      repository,
+      checks: {
+        run: () => {
+          runNumber += 1;
+          if (runNumber === 1) {
+            return Promise.resolve([
+              finding("dmarc-policy", "error", null, "Transient DNS failure."),
+              finding("tls-mta-sts", "error", null, "Transient DNS failure."),
+            ]);
+          }
+          return Promise.resolve([
+            finding(
+              "dmarc-policy",
+              "warn",
+              "current generation; policy none; test mode n",
+              "Weakened.",
+            ),
+            finding("tls-mta-sts", "warn", null, "No MTA-STS discovery record"),
+          ]);
+        },
+      },
+      assessmentBudget: 2,
+      clock: () =>
+        new Date(runNumber === 0 ? "2026-08-26T03:17:00.000Z" : "2026-08-27T03:17:00.000Z"),
+    });
+
+    const transient = await scheduled("tenant-a");
+    expect(transient.postures[0]).toMatchObject({ score: null, previousScore: 100 });
+
+    const regressed = await scheduled("tenant-a");
+    expect(regressed.postures[0]).toMatchObject({
+      score: 20,
+      previousScore: 100,
+      regressionDetected: true,
+    });
+    expect(regressed.regressionEvents).toHaveLength(1);
+  });
 });
 
 interface MemoryRepository extends CorrespondentPostureRepository {

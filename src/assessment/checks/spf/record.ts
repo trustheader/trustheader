@@ -62,6 +62,17 @@ export default defineCheck({
         analysis.recordError ?? "The SPF grammar is invalid.",
       );
     }
+    if (analysis.brokenIndirections.length > 0) {
+      const targets = analysis.brokenIndirections
+        .map(({ via, domain, state }) => `${via}:${domain} (${state})`)
+        .join(", ");
+      return finding(
+        "fail",
+        `Broken SPF indirection: ${targets}`,
+        "One valid SPF TXT record with valid include and redirect targets",
+        `RFC 7208 sections 5.2 and 6.1 treat missing, malformed, or duplicate SPF records at include or redirect targets as permerror: ${targets}.`,
+      );
+    }
     if (analysis.legacySpfRr) {
       return finding(
         "warn",

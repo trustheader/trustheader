@@ -58,13 +58,9 @@ export async function assessExternalDestinations(
       results.push(destinationResult(destination, "internal", null));
       continue;
     }
-    if (
+    const isSelfHosted =
       normalizedReportingDomain !== null &&
-      isWithinOrganisationalDomain(destination.destinationDomain, normalizedReportingDomain)
-    ) {
-      results.push(destinationResult(destination, "self-hosted", null));
-      continue;
-    }
+      isWithinOrganisationalDomain(destination.destinationDomain, normalizedReportingDomain);
 
     const authorizationName = `${normalizedPolicyDomain}._report._dmarc.${destination.destinationDomain}`;
     if (normalizeDnsQueryName(authorizationName) === null) {
@@ -94,9 +90,12 @@ export async function assessExternalDestinations(
     }
     checkedAuthorizationRecords += 1;
     const authorized = lookup.records.some(isBasicDmarcRecord);
-    results.push(
-      destinationResult(destination, authorized ? "authorized" : "unauthorized", authorizationName),
-    );
+    const status: ExternalDestinationStatus = authorized
+      ? isSelfHosted
+        ? "self-hosted"
+        : "authorized"
+      : "unauthorized";
+    results.push(destinationResult(destination, status, authorizationName));
   }
 
   return Object.freeze({

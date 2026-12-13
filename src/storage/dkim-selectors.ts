@@ -415,7 +415,8 @@ function projectDkimKeyHistory(
   }
 
   const providerManaged = current.cname_target !== null;
-  const ageDays = firstObservedAt === null ? null : ageInDays(firstObservedAt, now);
+  const ageAnchor = lastChangedAt ?? firstObservedAt;
+  const ageDays = ageAnchor === null ? null : ageInDays(ageAnchor, now);
   const ageGuidance = guidanceFor(current.state, providerManaged, ageDays);
   return Object.freeze({
     domain: current.domain,

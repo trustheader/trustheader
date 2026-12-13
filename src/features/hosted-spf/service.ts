@@ -125,6 +125,20 @@ export function createD1HostedSpfService(options: {
       ) {
         throw new HostedSpfPublicationError("target-boundary");
       }
+      if (persistedTarget !== null) {
+        const exiting = await options.database
+          .prepare(
+            `SELECT 1 AS exiting
+               FROM hosted_spf_portability_bundle
+              WHERE tenant_id = ? AND target_id = ? AND cleaned_at IS NULL
+              LIMIT 1`,
+          )
+          .bind(tenantId, persistedTarget.target_id)
+          .first<{ exiting: number }>();
+        if (exiting?.exiting === 1) {
+          throw new HostedSpfValidationError("Hosted SPF target is exiting and edits are disabled");
+        }
+      }
       const targetName =
         persistedTarget?.target_id ??
         (await reserveTargetName(options.database, tenantId, policyDomain, reportingDomain));

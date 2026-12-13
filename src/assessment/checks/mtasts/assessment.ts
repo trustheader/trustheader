@@ -34,7 +34,7 @@ export default defineCheck(
       const discovery = await lookupTxt(context.resolver, `_mta-sts.${context.domain}`);
       const records = discovery.records.filter((candidate) => candidate.startsWith("v=STSv1;"));
       if (records.length === 0) {
-        return finding("info", null, "No MTA-STS discovery record was found.");
+        return finding("warn", null, "No MTA-STS discovery record was found.");
       }
       if (records.length !== 1) {
         return finding(
@@ -139,31 +139,26 @@ export default defineCheck(
           : policy.mxPatterns.filter(
               (pattern) => !actualMx.some((host) => matchesMx(pattern, host)),
             );
-      if (uncoveredMx.length > 0 || unusedPatterns.length > 0) {
+      if (uncoveredMx.length > 0) {
         return finding(
           "fail",
           `mode=${policy.mode}; max_age=${String(policy.maxAge)}`,
-          [
-            uncoveredMx.length === 0
-              ? null
-              : `Published MX hosts not covered by the policy: ${uncoveredMx.join(", ")}.`,
-            unusedPatterns.length === 0
-              ? null
-              : `Policy patterns with no corresponding published MX host: ${unusedPatterns.join(", ")}.`,
-          ]
-            .filter((issue): issue is string => issue !== null)
-            .concat(policyHostEvidence)
-            .join(" "),
+          `Published MX hosts not covered by the policy: ${uncoveredMx.join(", ")}. ${policyHostEvidence}`,
         );
       }
       if (policy.mode === "none") {
         return finding(
-          "info",
+          "warn",
           `mode=none; max_age=${String(policy.maxAge)}; policy id=${policyId}`,
           `None mode provides no active MTA-STS protection and is appropriate only as the deliberate removal transition before withdrawing the TXT record and policy endpoint. ${policyHostEvidence}`,
         );
       }
       const warnings: string[] = [];
+      if (unusedPatterns.length > 0) {
+        warnings.push(
+          `Policy patterns with no corresponding published MX host: ${unusedPatterns.join(", ")}.`,
+        );
+      }
       if (policy.mode === "testing") {
         warnings.push(
           "Testing mode permits delivery after validation failures and therefore provides no delivery protection if left in place.",

@@ -20,11 +20,20 @@ const check: Check = {
     const keys = wire(await wireQuery(context, context.domain, "DNSKEY"));
     const signatures = wire(await wireQuery(context, context.domain, "RRSIG"));
     const apex = context.domain.replace(/\.$/, "").toLowerCase();
-    const dsRecords = ds.records
+    const validatingServfail = ds.status === 2 || keys.status === 2 || signatures.status === 2;
+    const effectiveDs =
+      ds.status === 2 ? wire(await wireQuery(context, context.domain, "DS", true)) : ds;
+    const effectiveKeys =
+      keys.status === 2 ? wire(await wireQuery(context, context.domain, "DNSKEY", true)) : keys;
+    const effectiveSignatures =
+      signatures.status === 2
+        ? wire(await wireQuery(context, context.domain, "RRSIG", true))
+        : signatures;
+    const dsRecords = effectiveDs.records
       .filter((record) => record.section === "answer")
       .map(parseDs)
       .filter((record): record is NonNullable<typeof record> => record !== null);
-    const keyRecords = keys.records
+    const keyRecords = effectiveKeys.records
       .filter((record) => record.section === "answer")
       .map((record) => ({ record, key: parseDnskey(record) }))
       .filter(
@@ -35,13 +44,29 @@ const check: Check = {
           key: NonNullable<typeof value.key>;
         } => value.key !== null,
       );
-    const rrsigs = signatures.records
+    const rrsigs = effectiveSignatures.records
       .filter((record) => record.section === "answer" && record.name === apex)
       .map(parseRrsig)
       .filter(
         (record): record is NonNullable<typeof record> =>
           record !== null && record.typeCovered === 48,
       );
+    if (
+      (ds.status === 2 && effectiveDs.status === 0 && dsRecords.length > 0) ||
+      (keys.status === 2 && effectiveKeys.status === 0 && keyRecords.length > 0) ||
+      (signatures.status === 2 && effectiveSignatures.status === 0 && rrsigs.length > 0)
+    ) {
+      return result(
+        "fail",
+        "Validating DNSSEC record queries returned SERVFAIL while CD=1 returned DNSSEC material; the DNSSEC chain is broken.",
+      );
+    }
+    if (validatingServfail) {
+      return result(
+        "skipped",
+        "DNSSEC lookup failed without a confirming checking-disabled answer.",
+      );
+    }
     if (dsRecords.length === 0 && keyRecords.length === 0 && rrsigs.length === 0) {
       return result("skipped", "DNSSEC is not deployed; omitted from scoring.");
     }
@@ -105,9 +130,11 @@ async function wireQuery(
   context: ReturnType<typeof narrowAssessmentContext>,
   name: string,
   type: "DS" | "DNSKEY" | "RRSIG",
+  checkingDisabled = false,
 ): Promise<DnsResponse> {
   return context.resolver.query(name, type, {
     dnssec: true,
+    ...(checkingDisabled ? { checkingDisabled: true } : {}),
     transport: "wire",
   });
 }

@@ -12,7 +12,7 @@ const EXPECTED_PREREQUISITES = {
   "dmarc-organisational-domain": [],
   "dmarc-policy": [],
   "dnssec-algorithm": ["dnssec-records"],
-  "dnssec-chain-broken": ["dnssec-records"],
+  "dnssec-chain-broken": [],
   "dnssec-records": [],
   "hygiene-bulk-sender": ["spf-record", "dmarc-policy"],
   "mx-hygiene": [],
@@ -22,7 +22,7 @@ const EXPECTED_PREREQUISITES = {
   "spf-lookup-count": ["spf-record"],
   "spf-policy-strength": ["spf-record"],
   "spf-record": [],
-  "tls-dane": ["mx-hygiene", "dnssec-records"],
+  "tls-dane": ["mx-hygiene"],
   "tls-reporting": [],
 } as const;
 

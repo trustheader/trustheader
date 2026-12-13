@@ -81,22 +81,40 @@ describe("DMARC external destination authorization", () => {
     });
   });
 
-  it("recognizes internal and configured self-hosted destinations without DNS queries", async () => {
+  it("recognizes internal destinations without DNS and verifies _report._dmarc for external self-hosted destinations", async () => {
     const record = parseDmarcRecord(
       "v=DMARC1; p=reject; rua=mailto:a@reports.example.test,mailto:b@ingest.self.test",
     );
-    const resolver = mappedResolver({});
+    const authName = "policy.example.test._report._dmarc.ingest.self.test";
+    const authorizedResolver = mappedResolver({ [authName]: ["v=DMARC1;"] });
 
-    const result = await assessExternalDestinations(
+    const authorizedResult = await assessExternalDestinations(
       "policy.example.test",
       "example.test",
       record,
-      resolver,
+      authorizedResolver,
       "self.test",
     );
 
-    expect(resolver.queries).toEqual([]);
-    expect(result.destinations.map(({ status }) => status)).toEqual(["internal", "self-hosted"]);
+    expect(authorizedResolver.queries).toEqual([authName]);
+    expect(authorizedResult.destinations.map(({ status }) => status)).toEqual([
+      "internal",
+      "self-hosted",
+    ]);
+
+    const missingAuthResolver = mappedResolver({});
+    const missingAuthResult = await assessExternalDestinations(
+      "policy.example.test",
+      "example.test",
+      record,
+      missingAuthResolver,
+      "self.test",
+    );
+    expect(missingAuthResolver.queries).toEqual([authName]);
+    expect(missingAuthResult.destinations.map(({ status }) => status)).toEqual([
+      "internal",
+      "unauthorized",
+    ]);
     expect(isWithinOrganisationalDomain("reports.example.test", "example.test")).toBe(true);
     expect(isWithinOrganisationalDomain("notexample.test", "example.test")).toBe(false);
   });
@@ -198,20 +216,33 @@ describe("external destination check plugin", () => {
     expect(externalDestinationCheck.prerequisites).toEqual(["dmarc-policy"]);
   });
 
-  it("passes a configured self-hosted destination without an authorization lookup", async () => {
-    const resolver = mappedResolver({
+  it("verifies _report._dmarc authorization for a configured external self-hosted destination", async () => {
+    const authName = "policy.example.test._report._dmarc.reports.self.test";
+    const authorizedResolver = mappedResolver({
       "_dmarc.policy.example.test": ["v=DMARC1; p=reject; psd=n; rua=mailto:a@reports.self.test"],
+      [authName]: ["v=DMARC1;"],
     });
 
-    const finding = await externalDestinationCheck.check.run({
+    const passFinding = await externalDestinationCheck.check.run({
       domain: "policy.example.test",
-      resolver,
+      resolver: authorizedResolver,
       reportingDomain: "reports.self.test",
     });
 
-    expect(finding.status).toBe("pass");
-    expect(finding.observed).toContain("self-hosted");
-    expect(resolver.queries).toEqual(["_dmarc.policy.example.test"]);
+    expect(passFinding.status).toBe("pass");
+    expect(passFinding.observed).toContain("self-hosted");
+    expect(authorizedResolver.queries).toEqual(["_dmarc.policy.example.test", authName]);
+
+    const unauthorizedResolver = mappedResolver({
+      "_dmarc.policy.example.test": ["v=DMARC1; p=reject; psd=n; rua=mailto:a@reports.self.test"],
+    });
+    const warnFinding = await externalDestinationCheck.check.run({
+      domain: "policy.example.test",
+      resolver: unauthorizedResolver,
+      reportingDomain: "reports.self.test",
+    });
+    expect(warnFinding.status).toBe("warn");
+    expect(warnFinding.observed).toContain("unauthorized");
   });
 
   it("warns without claiming that a missing authorization definitely drops reports", async () => {

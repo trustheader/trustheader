@@ -62,7 +62,7 @@ export function parseDkimRecord(raw: string): ParsedDkimRecord {
   }
   if (!values.has("p")) errors.push("The p tag is required.");
 
-  const keyType = values.get("k") ?? "rsa";
+  const keyType = (values.get("k") ?? "rsa").toLowerCase();
   if (!HYPHENATED_WORD.test(keyType)) {
     errors.push("The k tag contains an invalid key type.");
   }
@@ -125,7 +125,7 @@ function parseList(
   if (value === undefined) {
     return fallback === null ? null : Object.freeze([...fallback]);
   }
-  const entries = value.split(":").map((entry) => entry.trim());
+  const entries = value.split(":").map((entry) => entry.trim().toLowerCase());
   if (entries.some((entry) => !HYPHENATED_WORD.test(entry) && entry !== "*")) {
     errors.push(`The ${tag} tag contains an invalid list value.`);
   }

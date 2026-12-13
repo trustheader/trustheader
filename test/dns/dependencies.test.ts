@@ -105,6 +105,108 @@ describe("external dependency monitor", () => {
     const persisted = replace.mock.calls[0]?.[2] ?? [];
     expect(persisted.filter((item) => item.kind === "spf-include")).toHaveLength(16);
   });
+
+  it("bypasses the DNS cache via queryFresh on retry after a transient failure", async () => {
+    let attempts = 0;
+    const query = vi.fn<Resolver["query"]>(async (name) => {
+      if (name === "example.invalid") return txt("v=spf1 include:spf.example.invalid -all");
+      if (name === "spf.example.invalid") {
+        attempts += 1;
+        throw new Error("cached transient failure");
+      }
+      return nxdomain();
+    });
+    const queryFresh = vi.fn<Resolver["query"]>(async (name) => {
+      if (name === "example.invalid") return txt("v=spf1 include:spf.example.invalid -all");
+      if (name === "spf.example.invalid") {
+        attempts += 1;
+        return txt("v=spf1 -all");
+      }
+      return nxdomain();
+    });
+    const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
+    const monitor = createDependencyMonitor({
+      resolver: Object.assign({ query }, { queryFresh }),
+      states: {
+        replace,
+        list: async () => [],
+        listTransitionFailures: async () => [],
+      },
+    });
+
+    await monitor.check("tenant-a", "example.invalid");
+
+    expect(queryFresh).toHaveBeenCalled();
+    expect(attempts).toBe(2);
+    expect(replace).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      expect.arrayContaining([
+        expect.objectContaining({ dependency: "spf.example.invalid", status: "healthy" }),
+      ]),
+    );
+  });
+
+  it("passes an AbortSignal timeout and rejects invalid 200 MTA-STS policy bodies as hard-failure", async () => {
+    const fetcher = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
+      Promise.resolve(new Response("<html>not a policy</html>", { status: 200 })),
+    );
+    const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
+    const monitor = createDependencyMonitor({
+      resolver: resolverFor((name) =>
+        name === "_mta-sts.example.invalid" ? txt("v=STSv1; id=policy-1") : nxdomain(),
+      ),
+      states: {
+        replace,
+        list: async () => [],
+        listTransitionFailures: async () => [],
+      },
+      fetch: fetcher,
+    });
+
+    await monitor.check("tenant-a", "example.invalid");
+
+    expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(replace).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "mta-sts-policy", status: "hard-failure" }),
+      ]),
+    );
+  });
+
+  it("preserves previously stored SPF dependency states when the root SPF lookup fails transiently", async () => {
+    const existingSpf = state({
+      kind: "spf-include",
+      dependency: "spf.example.invalid",
+      status: "healthy",
+    });
+    const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
+    const monitor = createDependencyMonitor({
+      resolver: {
+        query: async (name) => {
+          if (name === "example.invalid") throw new Error("temporary root DNS outage");
+          return nxdomain();
+        },
+      },
+      states: {
+        replace,
+        list: async () => [existingSpf],
+        listTransitionFailures: async () => [],
+      },
+    });
+
+    await monitor.check("tenant-a", "example.invalid");
+
+    expect(replace).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "spf-include", dependency: "spf.example.invalid" }),
+      ]),
+    );
+  });
 });
 
 describe("D1 dependency state store", () => {
@@ -135,6 +237,22 @@ describe("D1 dependency state store", () => {
       "different policy domain",
     );
     expect(harness.batches).toHaveLength(0);
+  });
+
+  it("chunks stale-row deletion below 100 bind parameters when more than 45 states are stored", async () => {
+    const harness = databaseHarness();
+    const store = createD1DependencyStateStore(harness.database);
+    const manyStates = Array.from({ length: 55 }, (_, index) =>
+      state({ dependency: `dep-${String(index)}.example.invalid` }),
+    );
+
+    await store.replace("tenant-a", "example.invalid", manyStates);
+
+    const allStatements = harness.batches.flat();
+    expect(allStatements.length).toBeGreaterThan(0);
+    for (const stmt of allStatements) {
+      expect(stmt.values.length).toBeLessThan(100);
+    }
   });
 });
 

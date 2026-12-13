@@ -324,7 +324,7 @@ function mergeDmarcRecord(
   evidence: DmarcRecommendationEvidence,
 ): string {
   const preserved = current.filter(
-    ({ name }) => !["v", "p", "sp", "np", "pct", "t"].includes(name),
+    ({ name }) => !["v", "p", "sp", "np", "pct", "t", "rf", "ri"].includes(name),
   );
   return [
     "v=DMARC1",

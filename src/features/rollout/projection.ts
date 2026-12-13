@@ -921,7 +921,7 @@ function targetRecord(
   targetTesting: "n",
 ): string {
   const entries: { name: string; value: string; raw?: string }[] = parsed.orderedTags
-    .filter((entry) => entry.name !== "pct" && entry.name !== "t")
+    .filter((entry) => !["pct", "t", "rf", "ri"].includes(entry.name))
     .map((entry) => (entry.name === "p" ? { name: "p", value: targetPolicy } : entry));
   if (!entries.some((entry) => entry.name === "p")) {
     entries.push({ name: "p", value: targetPolicy });

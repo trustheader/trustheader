@@ -350,6 +350,28 @@ describe("inbound header-only signals", () => {
       }),
     ]);
   });
+
+  it("never flags a customer's own subdomain such as login or mail as a lookalike", () => {
+    const quality = assessInboundEvidence({
+      mxObservation: directMx,
+      headers: directHeaders(),
+    });
+    for (const subdomain of [
+      "login.example.invalid",
+      "mail.example.invalid",
+      "a.example.invalid",
+    ]) {
+      const result = detectInboundSignalSet({
+        subjectCorrespondentDomain: subdomain,
+        monitoredDomains: ["example.invalid"],
+        headers: { senderDomain: subdomain },
+        quality,
+        authentication: null,
+        maxEditDistance: 2,
+      });
+      expect(result.signals.filter((s) => s.kind === "lookalike")).toEqual([]);
+    }
+  });
 });
 
 function directHeaders() {

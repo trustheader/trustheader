@@ -124,4 +124,29 @@ describe("incident RDAP abuse contact lookup", () => {
 
     await expect(createRdapAbuseContactLookup(fetcher).lookup("192.0.2.10")).resolves.toBeNull();
   });
+
+  it("passes an AbortSignal timeout and rejects unsafe RDAP bootstrap URLs", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      if (new URL(String(url)).pathname === "/rdap/ipv4.json") {
+        return Response.json({
+          services: [
+            [
+              ["192.0.2.0/24"],
+              [
+                "https://127.0.0.1/",
+                "https://localhost/",
+                "https://user:pass@rir.example.invalid/",
+                "https://rir.example.invalid:8443/",
+              ],
+            ],
+          ],
+        });
+      }
+      throw new Error("should not fetch unsafe bootstrap URL");
+    });
+
+    await expect(createRdapAbuseContactLookup(fetcher).lookup("192.0.2.10")).resolves.toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
 });

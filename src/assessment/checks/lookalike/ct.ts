@@ -194,11 +194,16 @@ export async function queryCtCandidates(
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, selected.length) }, () => worker()));
-  const nextStartAt = startAt + selected.length;
+  // A capped query restarts from page one on every visit. Revisit it on the next sweep.
+  const firstUnavailable = results.findIndex(
+    (result) => result.status === "unavailable" && result.reason !== "page-limit",
+  );
+  const nextStartAt =
+    firstUnavailable === -1 ? startAt + selected.length : startAt + firstUnavailable;
   return {
     results: Object.freeze(results),
     nextStartAt,
-    exhausted: nextStartAt >= names.length,
+    exhausted: firstUnavailable === -1 && nextStartAt >= names.length,
   };
 }
 

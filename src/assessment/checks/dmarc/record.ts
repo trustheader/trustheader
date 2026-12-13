@@ -156,7 +156,9 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
       : "common";
 
   if (generation === "mixed") {
-    errors.push("The record mixes current-only and legacy-only tags.");
+    warnings.push(
+      "The record mixes current-only and legacy-only tags; RFC 9989 receivers ignore legacy-only tags.",
+    );
   } else if (generation === "common") {
     warnings.push("The record uses only tags common to both DMARC generations.");
   }
@@ -175,9 +177,12 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
   const rf = parseLegacyFormats(values.get("rf"), errors);
   const ri = parseInteger(values, "ri", 0, UINT32_MAX, errors);
 
+  const hasValidRua = rua !== null && rua.length > 0;
   if (p === null) {
     if (generation === "legacy") {
       errors.push("Legacy DMARC records require a valid p tag.");
+    } else if (!hasValidRua) {
+      errors.push("A DMARC record without a p tag requires a valid rua tag under RFC 9989.");
     } else {
       warnings.push("The missing p tag defaults to none under RFC 9989.");
     }
@@ -206,7 +211,8 @@ export function parseDmarcRecord(raw: string): ParsedDmarcRecord {
     );
   }
 
-  const effectivePolicy = p ?? (!values.has("p") && generation !== "legacy" ? "none" : null);
+  const effectivePolicy =
+    p ?? (!values.has("p") && generation !== "legacy" && hasValidRua ? "none" : null);
   return Object.freeze({
     raw,
     tags: Object.freeze({

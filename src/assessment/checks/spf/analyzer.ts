@@ -48,6 +48,12 @@ export interface OverBroadPrefix {
 
 export type SpfPolicyStrength = "critical" | "gap" | "softfail" | "fail";
 
+export interface BrokenSpfIndirection {
+  readonly via: "include" | "redirect";
+  readonly domain: string;
+  readonly state: "absent" | "malformed" | "multiple";
+}
+
 export interface SpfAnalysis {
   readonly domain: string;
   readonly observedSourceIps: readonly string[];
@@ -55,6 +61,7 @@ export interface SpfAnalysis {
   readonly recordError: string | null;
   readonly legacySpfRr: boolean;
   readonly root: SpfTreeNode | null;
+  readonly brokenIndirections: readonly BrokenSpfIndirection[];
   readonly lookupCount: number;
   readonly lookupLimitExceeded: boolean;
   readonly voidLookupCount: number;
@@ -88,6 +95,7 @@ interface MutableAnalysis {
   ptrAddressLimitPromise?: Promise<boolean>;
   ptrDeprecated: boolean;
   recursionLoop: boolean;
+  brokenIndirections: BrokenSpfIndirection[];
   legacySpfRr: boolean;
   dynamicAuthorization: boolean;
   hasMacro: boolean;
@@ -126,6 +134,7 @@ export async function analyzeSpf(context: SpfAssessmentContext): Promise<SpfAnal
     ptrAddressLimitStatus: "within-limit",
     ptrDeprecated: false,
     recursionLoop: false,
+    brokenIndirections: [],
     legacySpfRr: false,
     dynamicAuthorization: false,
     hasMacro: false,
@@ -164,6 +173,7 @@ export async function analyzeSpf(context: SpfAssessmentContext): Promise<SpfAnal
     recordError: loaded.error,
     legacySpfRr: state.legacySpfRr,
     root,
+    brokenIndirections: Object.freeze(state.brokenIndirections),
     lookupCount: state.lookupCount,
     lookupLimitExceeded: state.lookupLimitExceeded,
     voidLookupCount: state.voidLookupCount,
@@ -317,6 +327,15 @@ async function walkRecord(
       const childRecord = await loadRecord(resolver, target);
       state.legacySpfRr ||= childRecord.legacy;
       if (childRecord.state === "absent") state.voidLookupCount += 1;
+      if (
+        childRecord.state === "absent" ||
+        childRecord.state === "malformed" ||
+        childRecord.state === "multiple"
+      ) {
+        state.brokenIndirections.push(
+          Object.freeze({ via: "redirect", domain: target, state: childRecord.state }),
+        );
+      }
       const child = await walkRecord(
         resolver,
         target,
@@ -391,6 +410,15 @@ async function evaluateLookupMechanism(
     const childRecord = await loadRecord(resolver, target);
     state.legacySpfRr ||= childRecord.legacy;
     if (childRecord.state === "absent") state.voidLookupCount += 1;
+    if (
+      childRecord.state === "absent" ||
+      childRecord.state === "malformed" ||
+      childRecord.state === "multiple"
+    ) {
+      state.brokenIndirections.push(
+        Object.freeze({ via: "include", domain: target, state: childRecord.state }),
+      );
+    }
     const child = await walkRecord(
       resolver,
       target,
@@ -733,7 +761,8 @@ function evaluatedTerm(mechanism: SpfMechanism, isVoid: boolean): SpfTreeTerm {
 
 function mxHostname(value: string): string | undefined {
   const match = /^\d+\s+([^\s]+)\.?$/.exec(value.trim());
-  return match?.[1]?.replace(/\.$/, "").toLowerCase();
+  const host = match?.[1]?.replace(/\.$/, "").toLowerCase();
+  return host === undefined || host === "" ? undefined : host;
 }
 
 interface ReverseLookup {

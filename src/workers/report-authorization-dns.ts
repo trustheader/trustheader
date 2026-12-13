@@ -267,6 +267,7 @@ export interface ExactValueDnsRuntime {
 
 const PROOF_MUTATION_LEASE_MS = 60_000;
 const PROOF_MUTATION_PROVIDER_TIMEOUT_MS = 5_000;
+const STALE_OPERATION_LOCK_MS = 10 * 60 * 1_000;
 
 export async function applyExactValue(
   env: ReportAuthorizationDnsEnvironment,
@@ -297,12 +298,41 @@ export async function writeMtaStsDiscovery(
   }
   const proposed =
     input.policyId === null ? [] : ([`v=STSv1; id=${input.policyId}`] satisfies readonly string[]);
-  const observed = await (runtime.readBack ?? readBack)(env, props, {
-    name: target,
-    type: "TXT",
-  });
-  if (observed.status !== "verified") return { status: observed.status };
-  if (sameValues(observed.values, proposed)) return { status: "already-verified" };
+  if (env.DB === undefined || validatedResolverEndpoints(env) === null) {
+    return { status: "unavailable" };
+  }
+  const [tokenValue, zoneValue] = await Promise.all([
+    resolveStoreFirstSecret(env.REPORT_AUTH_DNS_TOKEN_STORE, env.REPORT_AUTH_DNS_TOKEN, {
+      secretName: "REPORT_AUTH_DNS_TOKEN",
+      validate: nonBlankStoreValue,
+    }),
+    resolveStoreFirstSecret(env.REPORT_AUTH_ZONE_ID_STORE, env.REPORT_AUTH_ZONE_ID, {
+      secretName: "REPORT_AUTH_ZONE_ID",
+      validate: nonBlankStoreValue,
+    }),
+  ]);
+  const token = tokenValue?.trim() ?? "";
+  const zoneId = zoneValue?.trim() ?? "";
+  if (token === "" || zoneId === "") return { status: "unavailable" };
+  const publisher =
+    runtime.createPublisher?.(token, zoneId) ??
+    createExactValueDnsPublisher({ apiToken: token, zoneId });
+  let expectedCurrent: readonly string[];
+  try {
+    expectedCurrent = canonicalValues(await publisher.read(target, "TXT"));
+  } catch {
+    return { status: "unavailable" };
+  }
+  if (sameValues(expectedCurrent, proposed)) {
+    const observed = await (runtime.readBack ?? readBack)(env, props, {
+      name: target,
+      type: "TXT",
+    });
+    if (observed.status !== "verified" || !sameValues(observed.values, proposed)) {
+      return { status: observed.status === "denied" ? "denied" : "unavailable" };
+    }
+    return { status: "already-verified" };
+  }
   return applyExactValueInternal(
     env,
     props,
@@ -311,10 +341,13 @@ export async function writeMtaStsDiscovery(
       tenantId,
       name: target,
       type: "TXT",
-      expectedCurrent: observed.values,
+      expectedCurrent,
       proposed,
     },
-    runtime,
+    {
+      ...runtime,
+      createPublisher: () => publisher,
+    },
     false,
     false,
     false,
@@ -576,6 +609,7 @@ async function activeProofOperation(
   name: string,
   type: string,
 ): Promise<ExactValueDnsOperation | "ambiguous" | null> {
+  await expireStaleLocks(database, tenantId, name, type, null, Date.now());
   const rows = (await database
     .prepare(
       "SELECT operation_id, canonical_fingerprint, expected_current_json, proposed_json FROM dns_operation WHERE tenant_id = ? AND name = ? AND record_type = ? AND state IN ('reserved', 'published') ORDER BY first_attempt_at ASC LIMIT 2",
@@ -855,7 +889,10 @@ function isMtaStsDiscoveryWriteInput(value: unknown): value is MtaStsDiscoveryWr
   );
 }
 function validOperationId(value: string): boolean {
-  return /^[0-9A-HJKMNP-TV-Z]{26}$/u.test(value);
+  return (
+    /^[0-9A-HJKMNP-TV-Z]{26}$/u.test(value) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)
+  );
 }
 function validProofOperationId(value: string): boolean {
   return /^proof:[0-9A-HJKMNP-TV-Z]{26}$/u.test(value);
@@ -919,12 +956,56 @@ async function fingerprintFor(input: ExactValueDnsOperation): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
   return [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, "0")).join("");
 }
+async function expireStaleLocks(
+  database: D1Database,
+  tenantId: string,
+  name: string,
+  type: string,
+  excludeOperationId: string | null,
+  nowMs: number,
+): Promise<void> {
+  const staleCutoff = new Date(nowMs - STALE_OPERATION_LOCK_MS).toISOString();
+  if (excludeOperationId === null) {
+    await database
+      .prepare(
+        `UPDATE dns_operation
+         SET state = 'failed', last_error = 'stale-lock-expired'
+         WHERE tenant_id = ? AND name = ? AND record_type = ?
+           AND state IN ('reserved', 'published')
+           AND first_attempt_at <= ?`,
+      )
+      .bind(tenantId, name, type, staleCutoff)
+      .run();
+    return;
+  }
+  await database
+    .prepare(
+      `UPDATE dns_operation
+       SET state = 'failed', last_error = 'stale-lock-expired'
+       WHERE tenant_id = ? AND name = ? AND record_type = ?
+         AND operation_id <> ?
+         AND state IN ('reserved', 'published')
+         AND first_attempt_at <= ?`,
+    )
+    .bind(tenantId, name, type, excludeOperationId, staleCutoff)
+    .run();
+}
+
 async function reserve(
   database: D1Database,
   input: ExactValueDnsOperation,
   fingerprint: string,
 ): Promise<{ readonly state: "reserved" | "published" | "read-back-ok" } | "conflict"> {
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  await expireStaleLocks(
+    database,
+    input.tenantId,
+    input.name,
+    input.type,
+    input.operationId,
+    nowMs,
+  );
   const inserted = await database
     .prepare(
       `INSERT INTO dns_operation (

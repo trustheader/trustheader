@@ -45,7 +45,3 @@ export function createLockdownDriftEvaluator(
 export function lockdownDriftProvider(store: LockdownStateStore): LockdownDriftProvider {
   return { load: (tenantId, policyDomain) => store.load(tenantId, policyDomain) };
 }
-
-export const lockdownDriftEvaluator = createLockdownDriftEvaluator({
-  load: async () => null,
-});

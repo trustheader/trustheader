@@ -260,6 +260,8 @@ async function buildCandidateAsync(
 
   const refreshedAt = (options.now ?? (() => new Date()))().toISOString();
   const entries: PlatformSpfDatasetEntry[] = [];
+  let previous: PlatformSpfDataset | null | undefined;
+  let refreshed = 0;
   // Do not Promise.all this loop. The Resolver's pool is the shared six
   // connection budget for DNS, and sequential trees keep this consumer's
   // contribution bounded as the catalogue grows.
@@ -270,6 +272,15 @@ async function buildCandidateAsync(
       ...(options.lookupBudget === undefined ? {} : { lookupBudget: options.lookupBudget }),
       ...(options.maxDepth === undefined ? {} : { maxDepth: options.maxDepth }),
     });
+    if (expansion.truncated.includes("dns-error")) {
+      if (previous === undefined) previous = await loadPlatformSourceIntelligence(options);
+      const retained = previous?.entries.find(
+        (entry) => entry.key === seed.key && entry.spfInclude === seed.spfInclude,
+      );
+      if (retained) entries.push(retained);
+      continue;
+    }
+    refreshed++;
     entries.push({
       key: seed.key,
       name: seed.name,
@@ -281,6 +292,7 @@ async function buildCandidateAsync(
     });
   }
 
+  if (!refreshed) return null;
   entries.sort((left, right) => left.key.localeCompare(right.key));
   const candidate: PlatformSpfDataset = {
     format: PLATFORM_SPF_DATASET_FORMAT,

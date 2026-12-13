@@ -26,7 +26,11 @@ export function createRdapAbuseContactLookup(
 }
 
 function requestInit(): RequestInit {
-  return { headers: { accept: "application/rdap+json, application/json" } };
+  return {
+    redirect: "error",
+    signal: AbortSignal.timeout(5000),
+    headers: { accept: "application/rdap+json, application/json" },
+  };
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
@@ -70,9 +74,22 @@ function selectService(value: unknown, address: ParsedIp): string | null {
   for (const service of value.services) {
     if (!Array.isArray(service) || !Array.isArray(service[0]) || !Array.isArray(service[1]))
       continue;
-    const urls = service[1].filter(
-      (item): item is string => typeof item === "string" && /^https:\/\//u.test(item),
-    );
+    const urls = service[1].filter((item): item is string => {
+      if (typeof item !== "string") return false;
+      const url = URL.parse(item);
+      return (
+        url !== null &&
+        url.protocol === "https:" &&
+        !url.port &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/u.test(url.hostname) &&
+        !url.hostname.endsWith(".localhost") &&
+        !url.hostname.endsWith(".local")
+      );
+    });
     const url = [...urls].sort()[0];
     if (url === undefined) continue;
     for (const candidate of service[0]) {

@@ -141,6 +141,91 @@ describe("DNSSEC checks", () => {
     expect(nsec3.status).toBe("warn");
     expect(nsec3.detail).toContain("requires 0");
   });
+
+  it("returns null for an unsupported DS digest type before comparing keyTag", async () => {
+    const key: DnskeyData = {
+      flags: 256,
+      algorithm: 13,
+      publicKey: new Uint8Array([9, 8, 7, 6]),
+    };
+
+    await expect(
+      matchesDsDnskey(
+        {
+          keyTag: dnskeyKeyTag(key) ^ 0xffff,
+          algorithm: 13,
+          digestType: 3, // GOST / unsupported digest type
+          digest: new Uint8Array(32),
+        },
+        key,
+        "example.invalid",
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it("reports fail rather than skipped when validating DNSSEC record queries SERVFAIL but CD=1 returns DNSSEC records", async () => {
+    const resolver = wireResolver((_name, type, checkingDisabled) => {
+      if (!checkingDisabled) {
+        return wireMessage({ status: 2 });
+      }
+      if (type === "DS") {
+        return wireMessage({ answer: record(43, new Uint8Array([0, 1, 13, 2, 1, 2, 3, 4])) });
+      }
+      if (type === "DNSKEY") {
+        return wireMessage({ answer: record(48, new Uint8Array([1, 1, 3, 13, 1, 2, 3, 4])) });
+      }
+      return wireMessage();
+    });
+
+    const finding = await records.check.run({
+      domain: "example.invalid",
+      resolver,
+      now: Date.now(),
+      dnssecExpiryWarningMs: 14 * 24 * 60 * 60 * 1_000,
+    });
+
+    expect(finding.status).toBe("fail");
+    expect(finding.detail).toContain("SERVFAIL");
+  });
+
+  it("does not attribute an ordinary DS response to recovery of failed DNSKEY or RRSIG queries", async () => {
+    const resolver = wireResolver((_name, type) =>
+      type === "DS"
+        ? wireMessage({ answer: record(43, new Uint8Array([0, 1, 13, 2, 1, 2, 3, 4])) })
+        : wireMessage({ status: 2 }),
+    );
+    const finding = await records.check.run({ domain: "example.invalid", resolver });
+    expect(finding.status).toBe("skipped");
+  });
+
+  it.each([0, 2])(
+    "falls back from A status %i to MX/NS/SOA for mail-only domains",
+    async (aStatus) => {
+      const resolver = wireResolver((_name, type, checkingDisabled, secondary) => {
+        if (secondary) {
+          return wireMessage({ status: 2 });
+        }
+        if (!checkingDisabled) {
+          return wireMessage({ status: type === "A" ? aStatus : 2 });
+        }
+        if (type === "A") {
+          return wireMessage({ status: 0 });
+        }
+        if (type === "MX") {
+          return wireMessage({ answer: record(15, new Uint8Array([0, 10, 0])) });
+        }
+        return wireMessage({ status: 0 });
+      });
+
+      const finding = await chainBroken.check.run({
+        domain: "mailonly.invalid",
+        resolver,
+      });
+
+      expect(finding.status).toBe("fail");
+      expect(finding.detail).toContain("prevents all validating resolution");
+    },
+  );
 });
 
 function wireResolver(

@@ -374,6 +374,7 @@ function lookalikeEvidence(
   }> = [];
   const permutationMatches = new Map<string, Set<LookalikeTechnique>>();
   for (const target of monitoredDomains) {
+    if (isSameOrSubdomain(senderDomain, target)) continue;
     let permutations: readonly { candidate: string; techniques: readonly LookalikeTechnique[] }[] =
       [];
     try {
@@ -403,7 +404,7 @@ function lookalikeEvidence(
   const editDistanceTargets = [...new Set([...monitoredDomains, ...highVolumeDomains])];
   for (const targetDomain of editDistanceTargets) {
     if (
-      targetDomain === senderDomain ||
+      isSameOrSubdomain(senderDomain, targetDomain) ||
       matches.some((match) => match.targetDomain === targetDomain)
     )
       continue;
@@ -543,6 +544,10 @@ function boundedLevenshtein(left: string, right: string, maximum: number): numbe
   }
   const distance = previous[rightCharacters.length];
   return distance !== undefined && distance <= maximum ? distance : null;
+}
+
+function isSameOrSubdomain(candidate: string, target: string): boolean {
+  return candidate === target || candidate.endsWith(`.${target}`);
 }
 
 function validTimestamp(value: string | undefined): value is string {

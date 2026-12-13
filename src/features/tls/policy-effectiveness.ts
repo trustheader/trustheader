@@ -84,6 +84,8 @@ const deliveryPathFailures = new Set([
   "certificate-host-mismatch",
   "certificate-expired",
   "certificate-not-trusted",
+  "certificate-not-yet-valid",
+  "validation-failure",
 ]);
 const unrelatedPolicyFailures = new Set(["tlsa-invalid", "dnssec-invalid", "dane-required"]);
 

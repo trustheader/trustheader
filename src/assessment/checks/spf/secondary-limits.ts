@@ -79,11 +79,7 @@ type SecondaryLimitAnalysis = Pick<
 >;
 
 export function exceedsSecondaryLimits(analysis: SecondaryLimitAnalysis): boolean {
-  return (
-    analysis.mxAddressLimitExceeded ||
-    analysis.ptrAddressLimitStatus === "exceeded" ||
-    analysis.voidLookupLimitExceeded
-  );
+  return analysis.mxAddressLimitExceeded || analysis.voidLookupLimitExceeded;
 }
 
 function limitDetail(analysis: SpfAnalysis): string {

@@ -92,6 +92,20 @@ describe("RFC 9989 DMARC tree walk", () => {
     expect(result.policyRecord?.effectivePolicy).toBe("quarantine");
   });
 
+  it("skips syntactically invalid DMARC records during the tree walk instead of stopping on them", async () => {
+    const resolver = mappedResolver({
+      "_dmarc.sub.example.test": ["v=DMARC1; p=bogus; psd=n"],
+      "_dmarc.example.test": ["v=DMARC1; p=reject; psd=n"],
+    });
+
+    const result = await walkDmarcTree("sub.example.test", resolver);
+
+    expect(result.recordLocations.map(({ domain }) => domain)).toEqual(["example.test"]);
+    expect(result.organisationalDomain).toBe("example.test");
+    expect(result.policyDomain).toBe("example.test");
+    expect(result.policyRecord?.effectivePolicy).toBe("reject");
+  });
+
   it("falls back to the subject when the walk finds no policy records", async () => {
     const result = await walkDmarcTree("unconfigured.example.test", mappedResolver({}));
 

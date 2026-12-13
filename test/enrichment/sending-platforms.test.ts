@@ -240,6 +240,59 @@ describe("sending-platform SPF expansion", () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves cidr4 and cidr6 prefix lengths on a: and mx: mechanisms", async () => {
+    const query = vi.fn<Resolver["query"]>((name, type) => {
+      if (name === "mail.example.invalid" && type === "TXT") {
+        return Promise.resolve(
+          response(["v=spf1 a:out.example.invalid/24 mx:mx.example.invalid/25//64 -all"]),
+        );
+      }
+      if (name === "out.example.invalid" && type === "A") {
+        return Promise.resolve({
+          transport: "json" as const,
+          resolver: "primary" as const,
+          message: { Status: 0, Answer: [{ name, type: 1, TTL: 300, data: "192.0.2.42" }] },
+        });
+      }
+      if (name === "mx.example.invalid" && type === "MX") {
+        return Promise.resolve({
+          transport: "json" as const,
+          resolver: "primary" as const,
+          message: {
+            Status: 0,
+            Answer: [{ name, type: 15, TTL: 300, data: "10 smtp.example.invalid." }],
+          },
+        });
+      }
+      if (name === "smtp.example.invalid" && type === "A") {
+        return Promise.resolve({
+          transport: "json" as const,
+          resolver: "primary" as const,
+          message: { Status: 0, Answer: [{ name, type: 1, TTL: 300, data: "198.51.100.130" }] },
+        });
+      }
+      if (name === "smtp.example.invalid" && type === "AAAA") {
+        return Promise.resolve({
+          transport: "json" as const,
+          resolver: "primary" as const,
+          message: { Status: 0, Answer: [{ name, type: 28, TTL: 300, data: "2001:db8:1:2::99" }] },
+        });
+      }
+      return Promise.resolve({
+        transport: "json" as const,
+        resolver: "primary" as const,
+        message: { Status: 0, Answer: [] },
+      });
+    });
+
+    const result = await expandPlatformSpf(seed("mail.example.invalid"), { resolver: { query } });
+    expect(result.prefixes.map((p) => p.cidr)).toEqual([
+      "192.0.2.0/24",
+      "198.51.100.128/25",
+      "2001:db8:1:2::/64",
+    ]);
+  });
+
   it("keeps seed metadata as contributed data with no unlicensed range dataset", () => {
     expect(
       PLATFORM_SEEDS.some(

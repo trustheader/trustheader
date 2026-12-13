@@ -164,12 +164,19 @@ export function publicHostedBimiPath(domain: string, kind: HostedBimiAssetKind):
   return `${HOSTED_BIMI_LOGO_PATH}${normalized}/${kind === "logo" ? "logo.svg" : "certificate.pem"}`;
 }
 
-export function hostedBimiDnsRecord(publicBaseUrl: string, domain: string): string {
+export function hostedBimiDnsRecord(
+  publicBaseUrl: string,
+  domain: string,
+  options: { readonly includeCertificate?: boolean } = {},
+): string {
   const base = new URL(publicBaseUrl);
   if (base.protocol !== "https:" || base.username !== "" || base.password !== "") {
     throw new Error("Public asset base URL must be an HTTPS origin.");
   }
   const logo = new URL(publicHostedBimiPath(domain, "logo"), base).href;
+  if (options.includeCertificate === false) {
+    return `v=BIMI1; l=${logo}; a=`;
+  }
   const certificate = new URL(publicHostedBimiPath(domain, "certificate"), base).href;
   return `v=BIMI1; l=${logo}; a=${certificate}`;
 }
@@ -187,8 +194,7 @@ export async function serveHostedBimiAsset(input: {
   const record = await input.repository.findPublic(parsed.domain);
   if (record === null) return new Response(null, { status: 404 });
   const key = parsed.kind === "logo" ? record.logoKey : record.certificateKey;
-  if (key === null || record.logoKey === null || record.certificateKey === null)
-    return new Response(null, { status: 404 });
+  if (key === null || record.logoKey === null) return new Response(null, { status: 404 });
   const object = await input.assets.get(key);
   if (object === null) return new Response(null, { status: 404 });
   return new Response(input.request.method === "HEAD" ? null : object.body, {
@@ -334,10 +340,36 @@ function validateMarkCertificateChain(
     )
       return "Certificate chain issuer and subject linkage is broken.";
   }
+  const leaf = certificates[0];
+  if (leaf === undefined || leaf === null) {
+    return "Certificate chain contains an unparseable certificate.";
+  }
+  if (leaf.type === "unknown") {
+    return "Leaf certificate is not a recognized VMC or CMC mark certificate.";
+  }
+  if (!leaf.hasBimiEku) {
+    return "Leaf certificate is missing the BIMI Extended Key Usage OID (1.3.6.1.5.5.7.3.31).";
+  }
   const leafDnsNames = certificateDnsSubjectAltNames(blocks[0] ?? "");
   if (leafDnsNames === null) return "Leaf certificate has a malformed DNS SAN extension.";
-  if (!leafDnsNames.includes(domain)) return `Leaf certificate DNS SAN does not match ${domain}.`;
+  if (!matchesSanDomain(leafDnsNames, domain)) {
+    return `Leaf certificate DNS SAN does not match ${domain}.`;
+  }
   return null;
+}
+
+function matchesSanDomain(sanNames: readonly string[], domain: string): boolean {
+  for (const candidate of sanNames) {
+    if (candidate === domain) return true;
+    if (candidate.startsWith("*.")) {
+      const parent = candidate.slice(2);
+      if (domain.endsWith(`.${parent}`)) {
+        const prefix = domain.slice(0, domain.length - parent.length - 1);
+        if (prefix.length > 0 && !prefix.includes(".")) return true;
+      }
+    }
+  }
+  return false;
 }
 
 interface CertificateDerNode {
@@ -379,9 +411,17 @@ function certificateDnsSubjectAltNames(pem: string): readonly string[] | null {
         if (name.tag !== 0x82) continue;
         const encodedName = bytes.subarray(name.start, name.end);
         if (!encodedName.every((byte) => byte <= 0x7f)) return null;
-        const normalized = normalizeDomain(
-          new TextDecoder("ascii", { fatal: true, ignoreBOM: true }).decode(encodedName),
-        );
+        const decodedName = new TextDecoder("ascii", { fatal: true, ignoreBOM: true })
+          .decode(encodedName)
+          .trim()
+          .toLowerCase();
+        if (decodedName.startsWith("*.")) {
+          const parent = normalizeDomain(decodedName.slice(2));
+          if (parent === null) return null;
+          names.push(`*.${parent}`);
+          continue;
+        }
+        const normalized = normalizeDomain(decodedName);
         if (normalized === null) return null;
         names.push(normalized);
       }
@@ -444,9 +484,9 @@ function validateSvgAttribute(
   if (/^on/iu.test(attribute.local))
     reject("Event-handler attributes are not permitted in SVG Tiny P/S.");
   if (
-    attribute.local === "href" ||
+    (attribute.local === "href" && !/^#[A-Za-z_][A-Za-z0-9._:-]*$/u.test(value)) ||
     /url\(\s*(?!#)/iu.test(value) ||
-    /^(?:https?:|data:)/iu.test(value)
+    /^(?:https?:|data:|javascript:)/iu.test(value)
   )
     reject("External resources are not permitted in SVG Tiny P/S.");
   if (attribute.local === "externalResourcesRequired" && value !== "false")

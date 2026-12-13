@@ -58,18 +58,20 @@ describe("TLS policy effectiveness correlation", () => {
     });
   });
 
-  it("separates MTA-STS policy, delivery-path, unrelated DANE, and generic failures", () => {
+  it("separates MTA-STS policy, delivery-path (including validation-failure and certificate-not-yet-valid), unrelated DANE, and unknown failures", () => {
     const result = correlateTlsPolicyEffectiveness(
       "example.invalid",
       [testingPolicy],
       [
         observation({
-          failedSessions: 10,
+          failedSessions: 12,
           failureDetails: [
             { resultType: "sts-policy-fetch-error", failedSessions: 2 },
             { resultType: "certificate-expired", failedSessions: 3 },
-            { resultType: "tlsa-invalid", failedSessions: 4 },
             { resultType: "validation-failure", failedSessions: 1 },
+            { resultType: "certificate-not-yet-valid", failedSessions: 1 },
+            { resultType: "tlsa-invalid", failedSessions: 4 },
+            { resultType: "unrecognized-custom-error", failedSessions: 1 },
           ],
         }),
       ],
@@ -77,13 +79,15 @@ describe("TLS policy effectiveness correlation", () => {
 
     expect(result.failureSummary).toEqual({
       policyAttributable: 2,
-      deliveryPath: 3,
+      deliveryPath: 5,
       unrelatedPolicy: 4,
       unknown: 1,
     });
     expect(result.testingToEnforce.state).toBe("cannot-evaluate");
     expect(result.failures.map(({ category }) => category)).toEqual([
       "mta-sts-policy",
+      "delivery-path",
+      "delivery-path",
       "delivery-path",
       "unrelated-policy",
       "unknown",

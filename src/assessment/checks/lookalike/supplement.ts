@@ -75,6 +75,8 @@ export async function refreshCommunitySupplement(
     const endpoint = parseEndpoint(options.endpoint);
     endpoint.searchParams.set("q", options.search);
     endpoint.searchParams.set("output", "json");
+    endpoint.searchParams.set("exclude", "expired");
+    endpoint.searchParams.set("deduplicate", "Y");
     const response = await fetcher(endpoint, {
       method: "GET",
       headers: { Accept: "application/json" },
@@ -156,16 +158,18 @@ function parseCommunityIssuances(
         (typeof idValue === "string" && idValue.length > 0) ||
         (typeof idValue === "number" && Number.isSafeInteger(idValue))
       ) ||
-      (entryTimestamp !== undefined && typeof entryTimestamp !== "string") ||
+      (entryTimestamp !== undefined &&
+        entryTimestamp !== null &&
+        typeof entryTimestamp !== "string") ||
       typeof notBefore !== "string" ||
       typeof notAfter !== "string" ||
       typeof names !== "string"
     ) {
       return null;
     }
-    const entryMs = typeof entryTimestamp === "string" ? Date.parse(entryTimestamp) : nowMs;
-    const beforeMs = Date.parse(notBefore);
-    const afterMs = Date.parse(notAfter);
+    const entryMs = typeof entryTimestamp === "string" ? parseUtcTimestamp(entryTimestamp) : nowMs;
+    const beforeMs = parseUtcTimestamp(notBefore);
+    const afterMs = parseUtcTimestamp(notAfter);
     if (
       !Number.isFinite(entryMs) ||
       !Number.isFinite(beforeMs) ||
@@ -182,7 +186,7 @@ function parseCommunityIssuances(
       .map((name) => name.trim().toLowerCase().replace(/^\*\./u, ""))
       .filter((name) => name !== "");
     if (dnsNames.length === 0) continue;
-    if (entryTimestamp === undefined) sourceTimestamped = false;
+    if (entryTimestamp === undefined || entryTimestamp === null) sourceTimestamped = false;
     result.push({
       id: `community-${String(idValue)}`,
       tbsSha256: null,
@@ -238,6 +242,15 @@ function parseEndpoint(value: string): URL {
     throw new Error("Community CT endpoint is invalid.");
   }
   return parsed;
+}
+
+function parseUtcTimestamp(value: string): number {
+  const trimmed = value.trim();
+  if (trimmed === "") return Number.NaN;
+  const normalized = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/u.test(trimmed)
+    ? `${trimmed.replace(" ", "T")}Z`
+    : trimmed;
+  return Date.parse(normalized);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

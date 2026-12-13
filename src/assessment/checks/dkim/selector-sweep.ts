@@ -184,41 +184,47 @@ export async function sweepDkimSelectors(
   const catalogue = options.catalogue ?? DKIM_SELECTOR_CATALOGUE;
   const generatedAt = options.atEpochMs ?? Date.now();
   const candidates = expandDkimSelectorCatalogue(catalogue, generatedAt);
-  const hits: DkimSelectorSweepHit[] = [];
-  const failures: DkimSelectorSweepFailure[] = [];
+  const hits: Array<DkimSelectorSweepHit | undefined> = Array(candidates.length);
+  const failures: Array<DkimSelectorSweepFailure | undefined> = Array(candidates.length);
+  const concurrency = Math.min(6, candidates.length);
+  let nextIndex = 0;
 
-  for (const candidate of candidates) {
-    const dnsName = `${candidate.selector}._domainkey.${normalizedDomain}`;
-    let response;
-    try {
-      response = await resolver.query(dnsName, "TXT");
-    } catch {
-      failures.push(
-        Object.freeze({
+  async function worker(): Promise<void> {
+    for (;;) {
+      const index = nextIndex;
+      nextIndex += 1;
+      const candidate = candidates[index];
+      if (candidate === undefined) return;
+      const dnsName = `${candidate.selector}._domainkey.${normalizedDomain}`;
+      let response;
+      try {
+        response = await resolver.query(dnsName, "TXT");
+      } catch {
+        failures[index] = Object.freeze({
           selector: candidate.selector,
           dnsName,
           reason: "dns-error" as const,
-        }),
-      );
-      continue;
-    }
-    let records: readonly string[];
-    try {
-      records = readTxtAnswer(response).records;
-    } catch {
-      failures.push(
-        Object.freeze({
+        });
+        continue;
+      }
+      let records: readonly string[];
+      try {
+        records = readTxtAnswer(response).records;
+      } catch {
+        failures[index] = Object.freeze({
           selector: candidate.selector,
           dnsName,
           reason: "inconclusive-response" as const,
-        }),
-      );
-      continue;
+        });
+        continue;
+      }
+      const dkimRecordCount = records.filter((record) => parseDkimRecord(record).valid).length;
+      if (dkimRecordCount === 0) continue;
+      hits[index] = Object.freeze({ ...candidate, dnsName, dkimRecordCount });
     }
-    const dkimRecordCount = records.filter((record) => parseDkimRecord(record).valid).length;
-    if (dkimRecordCount === 0) continue;
-    hits.push(Object.freeze({ ...candidate, dnsName, dkimRecordCount }));
   }
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
   return Object.freeze({
     metadata: Object.freeze({
@@ -227,8 +233,10 @@ export async function sweepDkimSelectors(
       candidateCount: candidates.length,
       generatedAt,
     }),
-    hits: Object.freeze(hits),
-    failures: Object.freeze(failures),
+    hits: Object.freeze(hits.filter((hit): hit is DkimSelectorSweepHit => hit !== undefined)),
+    failures: Object.freeze(
+      failures.filter((failure): failure is DkimSelectorSweepFailure => failure !== undefined),
+    ),
   });
 }
 

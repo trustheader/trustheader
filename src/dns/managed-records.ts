@@ -400,10 +400,24 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
       await prepareTenantScoped(
         database,
         input.tenantId,
+        `UPDATE dns_operation SET state = 'failed'
+          WHERE tenant_id = ? AND name = ? AND record_type = ?
+            AND operation_id <> ? AND state IN ('reserved','published')
+            AND first_attempt_at <= ?`,
+        [
+          input.name,
+          input.type,
+          input.operationId,
+          new Date(Date.now() - 10 * 60_000).toISOString(),
+        ],
+      ).run();
+      await prepareTenantScoped(
+        database,
+        input.tenantId,
         `INSERT INTO dns_operation
          (tenant_id, operation_id, canonical_fingerprint, name, record_type,
           expected_current_json, proposed_json, first_attempt_at, state, attempts)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', 1 WHERE NOT EXISTS (SELECT 1 FROM dns_operation WHERE tenant_id = ? AND name = ? AND record_type = ? AND state IN ('reserved','published'))
          ON CONFLICT (tenant_id, operation_id) DO NOTHING`,
         [
           input.operationId,
@@ -413,6 +427,9 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
           JSON.stringify(expectedCurrent),
           JSON.stringify(proposed),
           attemptedAt,
+          input.tenantId,
+          input.name,
+          input.type,
         ],
       ).run();
       const row = (await prepareTenantScoped(
@@ -425,7 +442,9 @@ export function createD1ManagedRecordRepository(database: D1Database): ManagedRe
         state?: unknown;
         first_attempt_at?: unknown;
       } | null;
-      const canonicalAt = row?.first_attempt_at;
+      if (!row || !["read-back-ok", "reserved", "published"].includes(String(row.state)))
+        return { status: "conflict", firstAttemptAt: attemptedAt };
+      const canonicalAt = row.first_attempt_at;
       if (typeof canonicalAt !== "string") {
         throw new Error("Managed record operation reservation is incomplete");
       }

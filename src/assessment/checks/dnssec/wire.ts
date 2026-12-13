@@ -222,12 +222,12 @@ export async function matchesDsDnskey(
   key: DnskeyData,
   ownerName: string,
 ): Promise<boolean | null> {
-  if (ds.keyTag !== dnskeyKeyTag(key) || ds.algorithm !== key.algorithm) {
-    return false;
-  }
   const algorithm = digestAlgorithm(ds.digestType);
   if (algorithm === null) {
     return null;
+  }
+  if (ds.keyTag !== dnskeyKeyTag(key) || ds.algorithm !== key.algorithm) {
+    return false;
   }
   const keyData = new Uint8Array(4 + key.publicKey.length);
   const view = new DataView(keyData.buffer);

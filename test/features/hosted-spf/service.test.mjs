@@ -387,6 +387,10 @@ describe("D1 hosted SPF service", () => {
     expect(
       sqlite.prepare("SELECT status FROM hosted_spf_target WHERE tenant_id = 'tenant-a'").get(),
     ).toEqual({ status: "active" });
+
+    await expect(service.publish(publishInput(SECOND_OPERATION, ["1.1.1.0/24"]))).rejects.toThrow(
+      /exiting/u,
+    );
   });
 });
 

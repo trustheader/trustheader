@@ -20,6 +20,18 @@ export const SMTP_PROBE_SIGNATURE_HEADERS = {
 
 export const SMTP_PROBE_MAXIMUM_RESPONSE_BYTES = 64 * 1024;
 
+/**
+ * Typed unavailable error returned when the SMTP probe gateway rejects target
+ * authorization (403 target-not-authorized), which commonly indicates cache
+ * skew between the assessment worker's cached DNS and the gateway's fresh DNS.
+ */
+export class SmtpProbeStaleTargetError extends SmtpProbeUnavailableError {
+  constructor(message: string) {
+    super(message);
+    this.name = "SmtpProbeStaleTargetError";
+  }
+}
+
 interface SigningIdentityRing {
   readonly version: "smtp-probe-signing-identities.v1";
   readonly activeKeyId: string;
@@ -102,6 +114,11 @@ export function createSignedSmtpProberClient(
         );
       }
       const responseBody = await readBoundedBody(response, SMTP_PROBE_MAXIMUM_RESPONSE_BYTES);
+      if (response.status === 403 && isTargetNotAuthorizedBody(responseBody)) {
+        throw new SmtpProbeStaleTargetError(
+          "SMTP probe target authorization did not match current DNS (403 target-not-authorized)",
+        );
+      }
       if (!response.ok)
         throw new Error(`SMTP probe service rejected the request (${String(response.status)})`);
       let parsed: unknown;
@@ -206,4 +223,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isJsonWebKey(value: unknown): value is JsonWebKey {
   return isRecord(value) && typeof value.kty === "string" && value.kty !== "";
+}
+
+function isTargetNotAuthorizedBody(bytes: Uint8Array): boolean {
+  try {
+    const parsed: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
+    );
+    return (
+      isRecord(parsed) && isRecord(parsed.error) && parsed.error.code === "target-not-authorized"
+    );
+  } catch {
+    return false;
+  }
 }

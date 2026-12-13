@@ -98,6 +98,36 @@ describe("compliance evidence pack", () => {
     expect(first.generatedAt).toBe(first.chosenAt);
     expect(first.sources.every((source) => source.checkedAt === "2026-08-24")).toBe(true);
   });
+
+  it("reports passing mappings when assessable SPF, DKIM, and DMARC checks pass even while hygiene-bulk-sender is skipped", () => {
+    const passingSnapshot: ComplianceEvidenceSnapshot = {
+      domains: [
+        {
+          policyDomain: "passing.invalid",
+          assessment: {
+            runId: 42,
+            startedAt: "2026-08-24T18:00:00.000Z",
+            finishedAt: "2026-08-24T18:01:00.000Z",
+            score: 95,
+            grade: "A",
+            outcome: "complete",
+            findings: [
+              finding("spf-record", "pass"),
+              finding("dkim-observed-selector-records", "pass"),
+              finding("dmarc-policy", "pass"),
+              finding("hygiene-bulk-sender", "skipped"),
+            ],
+          },
+        },
+      ],
+    };
+
+    const pack = buildComplianceEvidencePack(passingSnapshot, chosenAt);
+
+    expect(pack.summary.mappingsWithPassingEvidence).toBe(pack.mappings.length);
+    expect(pack.summary.mappingsWithSkippedEvidence).toBe(0);
+    expect(pack.mappings.every((mapping) => mapping.evidenceStatus === "pass")).toBe(true);
+  });
 });
 
 function finding(checkId: string, status: "pass" | "skipped") {

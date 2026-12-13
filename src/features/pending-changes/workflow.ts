@@ -1,5 +1,9 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 
+import {
+  ManagedRecordNotFoundError,
+  ManagedRecordValidationError,
+} from "../../dns/managed-records";
 import type { PendingChangeService, PendingChangeWorkflowParams } from "./index";
 
 export interface PendingChangeWorkflowEnvironment {
@@ -95,22 +99,42 @@ export async function runPendingChangeWorkflow(
     }
     if (approval.payload.decision === "declined") return "declined";
   }
+  let failure = "managed-record-apply-retries-exhausted";
   try {
     const applied = await step.do(
       "apply approved managed record",
       { retries: { limit: 5, delay: "10 seconds", backoff: "exponential" }, timeout: "2 minutes" },
-      () => service.applyApproved(event.payload.tenantId, event.payload.changeId),
+      async () => {
+        try {
+          return await service.applyApproved(event.payload.tenantId, event.payload.changeId);
+        } catch (error) {
+          // Return a serialisable result so the workflow step will not retry a rejected proposal.
+          if (
+            error instanceof ManagedRecordValidationError ||
+            error instanceof ManagedRecordNotFoundError
+          )
+            return "denied";
+          if (error instanceof Error) {
+            const code =
+              "code" in error
+                ? error.code
+                : error.message.replace(/^exact-value DNS publication /u, "");
+            if (code === "stale-current" || code === "denied" || code === "conflict") return code;
+          }
+          throw error;
+        }
+      },
     );
+    if (typeof applied === "string") {
+      failure = applied;
+      throw new Error(applied);
+    }
     if (applied === null) throw new Error("approved pending change was not applied");
     return "verified";
   } catch (error) {
     await step.do("record exhausted apply failure", () =>
       service
-        .failApplying(
-          event.payload.tenantId,
-          event.payload.changeId,
-          "managed-record-apply-retries-exhausted",
-        )
+        .failApplying(event.payload.tenantId, event.payload.changeId, failure)
         .then(() => undefined),
     );
     throw error;

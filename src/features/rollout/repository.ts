@@ -93,6 +93,9 @@ interface RolloutReportEvidenceRow {
   readonly detail_row_count: number;
 }
 
+const ROLLOUT_EVIDENCE_DOMAIN_CHUNK_SIZE = 80;
+const ROLLOUT_OBSERVATION_WINDOW_SECONDS = 90 * 24 * 60 * 60;
+
 export function createD1RolloutRepository(
   database: D1Database,
   referenceData?: VersionedR2Bucket,
@@ -100,25 +103,50 @@ export function createD1RolloutRepository(
   reportingDomain?: string,
 ): RolloutRepository {
   const sourceDatabase = createD1SourceDatabase(database);
-  return createRolloutRepository({
-    domains: createD1MonitoredDomainStore(database),
-    snapshots: createD1DomainSnapshotStore(database),
-    loadInventory: (tenantId, policyDomain) =>
-      loadSenderInventoryForRollout(sourceDatabase, tenantId, policyDomain),
-    loadReportObservations: (tenantId, policyDomain) =>
-      loadD1ReportObservations(database, tenantId, policyDomain),
-    loadReportObservationsForDomains: (tenantId, policyDomains) =>
-      loadD1ReportObservationsForDomains(database, tenantId, policyDomains),
-    loadReportEvidenceAvailabilityForDomains: (tenantId, policyDomains) =>
-      loadD1ReportEvidenceAvailabilityForDomains(database, tenantId, policyDomains),
-    loadRemediationEvidence: (tenantId, policyDomain, snapshot) =>
-      loadD1RolloutRemediationEvidence(database, referenceData, tenantId, policyDomain, snapshot),
-    loadSourceEntities: (tenantId) => loadSourceEntities(sourceDatabase, tenantId),
-    loadPolicyHistory: (tenantId, policyDomain) =>
-      loadD1PolicyHistory(database, tenantId, policyDomain),
-    ...(reportingDomain === undefined ? {} : { reportingDomain }),
-    ...(now === undefined ? {} : { now }),
-  });
+  return {
+    load(tenantId) {
+      let platformDatasetPromise: Promise<PlatformSpfDataset | null> | undefined;
+      const loadPlatformDataset = () => {
+        if (referenceData === undefined) return Promise.resolve(null);
+        platformDatasetPromise ??= loadPlatformSourceIntelligence({ bucket: referenceData });
+        return platformDatasetPromise;
+      };
+      const observationCutoffSeconds =
+        Math.floor((now ?? (() => new Date()))().getTime() / 1_000) -
+        ROLLOUT_OBSERVATION_WINDOW_SECONDS;
+      const repo = createRolloutRepository({
+        domains: createD1MonitoredDomainStore(database),
+        snapshots: createD1DomainSnapshotStore(database),
+        loadInventory: (scopeTenantId, policyDomain) =>
+          loadSenderInventoryForRollout(sourceDatabase, scopeTenantId, policyDomain),
+        loadReportObservations: (scopeTenantId, policyDomain) =>
+          loadD1ReportObservations(database, scopeTenantId, policyDomain, observationCutoffSeconds),
+        loadReportObservationsForDomains: (scopeTenantId, policyDomains) =>
+          loadD1ReportObservationsForDomains(
+            database,
+            scopeTenantId,
+            policyDomains,
+            observationCutoffSeconds,
+          ),
+        loadReportEvidenceAvailabilityForDomains: (scopeTenantId, policyDomains) =>
+          loadD1ReportEvidenceAvailabilityForDomains(database, scopeTenantId, policyDomains),
+        loadRemediationEvidence: (scopeTenantId, policyDomain, snapshot) =>
+          loadD1RolloutRemediationEvidence(
+            database,
+            loadPlatformDataset,
+            scopeTenantId,
+            policyDomain,
+            snapshot,
+          ),
+        loadSourceEntities: (scopeTenantId) => loadSourceEntities(sourceDatabase, scopeTenantId),
+        loadPolicyHistory: (scopeTenantId, policyDomain) =>
+          loadD1PolicyHistory(database, scopeTenantId, policyDomain),
+        ...(reportingDomain === undefined ? {} : { reportingDomain }),
+        ...(now === undefined ? {} : { now }),
+      });
+      return repo.load(tenantId);
+    },
+  };
 }
 
 export function createRolloutRepository(
@@ -316,7 +344,7 @@ interface RolloutRemediationSourceDatabaseRow {
 
 async function loadD1RolloutRemediationEvidence(
   database: D1Database,
-  referenceData: VersionedR2Bucket | undefined,
+  loadPlatformDataset: () => Promise<PlatformSpfDataset | null>,
   tenantId: string,
   policyDomain: string,
   snapshot: DomainDnsSnapshot | null,
@@ -372,10 +400,7 @@ async function loadD1RolloutRemediationEvidence(
   if (rows.some((row) => row.tenant_id !== tenantId)) {
     throw new Error("rollout remediation read returned a foreign tenant row");
   }
-  const platformDataset =
-    referenceData === undefined
-      ? null
-      : await loadPlatformSourceIntelligence({ bucket: referenceData });
+  const platformDataset = await loadPlatformDataset();
   return buildRolloutRemediationEvidence(
     rows.map((row) => ({
       tenantId: row.tenant_id,
@@ -500,8 +525,14 @@ async function loadD1ReportObservations(
   database: D1Database,
   tenantId: string,
   policyDomain: string,
+  sinceEpochSeconds: number,
 ): Promise<readonly RolloutReportObservation[]> {
-  const rows = await loadD1ReportObservationRows(database, tenantId, policyDomain);
+  const rows = await loadD1ReportObservationRows(
+    database,
+    tenantId,
+    sinceEpochSeconds,
+    policyDomain,
+  );
   return Object.freeze(rows.map(rolloutReportObservation));
 }
 
@@ -509,12 +540,13 @@ async function loadD1ReportObservationsForDomains(
   database: D1Database,
   tenantId: string,
   policyDomains: readonly string[],
+  sinceEpochSeconds: number,
 ): Promise<ReadonlyMap<string, readonly RolloutReportObservation[]>> {
   const requested = new Set(policyDomains);
   const grouped = new Map<string, RolloutReportObservation[]>();
   for (const policyDomain of requested) grouped.set(policyDomain, []);
   if (requested.size === 0) return grouped;
-  const rows = await loadD1ReportObservationRows(database, tenantId);
+  const rows = await loadD1ReportObservationRows(database, tenantId, sinceEpochSeconds);
   for (const row of rows) {
     if (!requested.has(row.policy_domain)) continue;
     grouped.get(row.policy_domain)?.push(rolloutReportObservation(row));
@@ -534,50 +566,54 @@ async function loadD1ReportEvidenceAvailabilityForDomains(
     [...requested].map((policyDomain) => [policyDomain, "never-received"]),
   );
   if (requested.size === 0) return availability;
-  const placeholders = [...requested].map(() => "?").join(", ");
-  const result = await prepareTenantScoped(
-    database,
-    tenantId,
-    `SELECT
-       report.tenant_id, report.policy_domain,
-       COUNT(report.id) AS report_count,
-       SUM(CASE WHEN report.record_count > 0 THEN 1 ELSE 0 END) AS positive_record_report_count,
-       COUNT(row.id) AS detail_row_count
-     FROM report
-     LEFT JOIN dmarc_row AS row
-       ON row.tenant_id = report.tenant_id AND row.report_id = report.id
-     WHERE report.tenant_id = ?
-       AND report.policy_domain IN (${placeholders})
-       AND report.report_type = 'dmarc-aggregate'
-       AND (report.authenticity_effective_disposition IS NULL
-         OR report.authenticity_effective_disposition = 'include')
-     GROUP BY report.tenant_id, report.policy_domain`,
-    [...requested],
-  ).all();
-  for (const row of result.results as RolloutReportEvidenceRow[]) {
-    if (row.tenant_id !== tenantId || !requested.has(row.policy_domain)) {
-      throw new Error("rollout report evidence read returned an unexpected row");
+  const domainList = [...requested];
+  for (let offset = 0; offset < domainList.length; offset += ROLLOUT_EVIDENCE_DOMAIN_CHUNK_SIZE) {
+    const chunk = domainList.slice(offset, offset + ROLLOUT_EVIDENCE_DOMAIN_CHUNK_SIZE);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const result = await prepareTenantScoped(
+      database,
+      tenantId,
+      `SELECT
+         report.tenant_id, report.policy_domain,
+         COUNT(report.id) AS report_count,
+         SUM(CASE WHEN report.record_count > 0 THEN 1 ELSE 0 END) AS positive_record_report_count,
+         COUNT(row.id) AS detail_row_count
+       FROM report
+       LEFT JOIN dmarc_row AS row
+         ON row.tenant_id = report.tenant_id AND row.report_id = report.id
+       WHERE report.tenant_id = ?
+         AND report.policy_domain IN (${placeholders})
+         AND report.report_type = 'dmarc-aggregate'
+         AND (report.authenticity_effective_disposition IS NULL
+           OR report.authenticity_effective_disposition = 'include')
+       GROUP BY report.tenant_id, report.policy_domain`,
+      chunk,
+    ).all();
+    for (const row of result.results as RolloutReportEvidenceRow[]) {
+      if (row.tenant_id !== tenantId || !requested.has(row.policy_domain)) {
+        throw new Error("rollout report evidence read returned an unexpected row");
+      }
+      if (
+        !Number.isSafeInteger(row.report_count) ||
+        !Number.isSafeInteger(row.positive_record_report_count) ||
+        !Number.isSafeInteger(row.detail_row_count) ||
+        row.report_count < 0 ||
+        row.positive_record_report_count < 0 ||
+        row.detail_row_count < 0
+      ) {
+        throw new Error("rollout report evidence read returned invalid counts");
+      }
+      availability.set(
+        row.policy_domain,
+        row.detail_row_count > 0
+          ? "available"
+          : row.positive_record_report_count > 0
+            ? "retention-expired"
+            : row.report_count > 0
+              ? "available"
+              : "never-received",
+      );
     }
-    if (
-      !Number.isSafeInteger(row.report_count) ||
-      !Number.isSafeInteger(row.positive_record_report_count) ||
-      !Number.isSafeInteger(row.detail_row_count) ||
-      row.report_count < 0 ||
-      row.positive_record_report_count < 0 ||
-      row.detail_row_count < 0
-    ) {
-      throw new Error("rollout report evidence read returned invalid counts");
-    }
-    availability.set(
-      row.policy_domain,
-      row.detail_row_count > 0
-        ? "available"
-        : row.positive_record_report_count > 0
-          ? "retention-expired"
-          : row.report_count > 0
-            ? "available"
-            : "never-received",
-    );
   }
   return availability;
 }
@@ -585,6 +621,7 @@ async function loadD1ReportEvidenceAvailabilityForDomains(
 async function loadD1ReportObservationRows(
   database: D1Database,
   tenantId: string,
+  sinceEpochSeconds: number,
   policyDomain?: string,
 ): Promise<readonly RolloutReportRow[]> {
   const policyFilter = policyDomain === undefined ? "" : "AND report.policy_domain = ?";
@@ -619,6 +656,7 @@ async function loadD1ReportObservationRows(
        ON source.tenant_id = row.tenant_id
       AND source.ip = row.source_ip
      WHERE row.tenant_id = ?
+       AND report.period_end >= ?
        ${policyFilter}
        AND report.report_type = 'dmarc-aggregate'
        AND (report.authenticity_effective_disposition IS NULL
@@ -629,7 +667,7 @@ async function loadD1ReportObservationRows(
        row.dkim_evaluated, row.spf_evaluated, row.disposition,
        report.period_start, report.period_end, inclusion_origin
      ORDER BY report.period_end, row.source_ip, inclusion_origin`,
-    policyDomain === undefined ? [] : [policyDomain],
+    policyDomain === undefined ? [sinceEpochSeconds] : [sinceEpochSeconds, policyDomain],
   ).all();
   const rows = result.results as RolloutReportRow[];
   if (rows.some((row) => row.tenant_id !== tenantId)) {

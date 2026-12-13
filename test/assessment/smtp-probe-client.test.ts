@@ -99,6 +99,34 @@ describe("signed SMTP probe client", () => {
     deadline.abort();
     expect(observedSignal?.aborted).toBe(true);
   });
+
+  it("classifies 403 target-not-authorized as a typed unavailable error rather than a generic check error", async () => {
+    const { privateKey } = await generateKeyPair("Ed25519", { extractable: true });
+    const privateJwk = await exportJWK(privateKey);
+    const client = createSignedSmtpProberClient({
+      service: {
+        fetch: () =>
+          Promise.resolve(
+            Response.json({ error: { code: "target-not-authorized" } }, { status: 403 }),
+          ),
+      },
+      signingIdentities: {
+        get: () =>
+          Promise.resolve(
+            JSON.stringify({
+              version: "smtp-probe-signing-identities.v1",
+              activeKeyId: "key-one",
+              keys: { "key-one": { tenantId: "tenant-one", privateJwk } },
+            }),
+          ),
+      },
+      tenantId: "tenant-one",
+    });
+
+    await expect(client.probe(probeRequest())).rejects.toMatchObject({
+      name: "SmtpProbeStaleTargetError",
+    });
+  });
 });
 
 function probeRequest(): SmtpProbeRequestV1 {

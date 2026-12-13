@@ -232,7 +232,177 @@ describe("hosted BIMI asset admission", () => {
 
     expect(response?.status).toBe(404);
   });
+
+  it("supports self-asserted BIMI with logo only and a=;", async () => {
+    expect(
+      hostedBimiDnsRecord("https://public.example.invalid", domain, { includeCertificate: false }),
+    ).toBe("v=BIMI1; l=https://public.example.invalid/bimi/brand.example.invalid/logo.svg; a=");
+
+    const bucket = memoryBucket();
+    const repository = memoryRepository();
+    const record = repository.records.get("tenant-a\u0000brand.example.invalid");
+    if (record === undefined) throw new Error("test setup failed");
+    repository.records.set("tenant-a\u0000brand.example.invalid", {
+      ...record,
+      logoKey: "hosted-bimi/tenant-a/brand.example.invalid/logo.svg",
+      certificateKey: null,
+    });
+    bucket.objects.set(
+      "hosted-bimi/tenant-a/brand.example.invalid/logo.svg",
+      new TextEncoder().encode(validLogo),
+    );
+
+    const logoResponse = await serveHostedBimiAsset({
+      request: new Request("https://public.example.invalid/bimi/brand.example.invalid/logo.svg"),
+      assets: bucket,
+      repository,
+    });
+    expect(logoResponse?.status).toBe(200);
+    await expect(logoResponse?.text()).resolves.toBe(validLogo);
+
+    const certResponse = await serveHostedBimiAsset({
+      request: new Request(
+        "https://public.example.invalid/bimi/brand.example.invalid/certificate.pem",
+      ),
+      assets: bucket,
+      repository,
+    });
+    expect(certResponse?.status).toBe(404);
+  });
+
+  it("allows internal #id SVG href and xlink:href references while rejecting external hrefs", async () => {
+    const internalHrefLogo =
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.2" baseProfile="tiny-ps"><title>Brand</title><defs><linearGradient id="g1"/><linearGradient id="g2" xlink:href="#g1"/></defs><use href="#g2"/></svg>';
+    const externalHrefLogo =
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><use href="https://evil.invalid/x.svg#a"/></svg>';
+
+    await expect(
+      validateHostedBimiUpload("logo", upload(internalHrefLogo, "image/svg+xml")),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      validateHostedBimiUpload("logo", upload(externalHrefLogo, "image/svg+xml")),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("accepts a wildcard dNSName SAN alongside the apex domain and rejects ordinary non-BIMI TLS certs", async () => {
+    const wildcardCert = buildSyntheticCert({
+      cn: "brand.example",
+      markType: "Registered Mark",
+      sans: ["brand.example", "*.brand.example"],
+      includeBimiEku: true,
+    });
+    await expect(
+      validateHostedBimiUpload(
+        "certificate",
+        upload(wildcardCert, "application/pem-certificate-chain"),
+        {
+          domain: "brand.example",
+          now: Date.parse("2026-08-25T00:00:00.000Z"),
+        },
+      ),
+    ).resolves.toMatchObject({ ok: true });
+
+    const ordinaryTlsCert = buildSyntheticCert({
+      cn: "brand.example",
+      markType: null,
+      sans: ["brand.example"],
+      includeBimiEku: false,
+    });
+    await expect(
+      validateHostedBimiUpload(
+        "certificate",
+        upload(ordinaryTlsCert, "application/pem-certificate-chain"),
+        { domain: "brand.example", now: Date.parse("2026-08-25T00:00:00.000Z") },
+      ),
+    ).resolves.toMatchObject({ ok: false });
+
+    const missingEkuCert = buildSyntheticCert({
+      cn: "brand.example",
+      markType: "Registered Mark",
+      sans: ["brand.example"],
+      includeBimiEku: false,
+    });
+    await expect(
+      validateHostedBimiUpload(
+        "certificate",
+        upload(missingEkuCert, "application/pem-certificate-chain"),
+        { domain: "brand.example", now: Date.parse("2026-08-25T00:00:00.000Z") },
+      ),
+    ).resolves.toMatchObject({ ok: false, reason: expect.stringContaining("1.3.6.1.5.5.7.3.31") });
+  });
 });
+
+function buildSyntheticCert(input: {
+  cn: string;
+  markType: string | null;
+  sans: readonly string[];
+  includeBimiEku: boolean;
+}): string {
+  const derLen = (length: number): number[] =>
+    length < 0x80
+      ? [length]
+      : length < 0x100
+        ? [0x81, length]
+        : [0x82, (length >> 8) & 0xff, length & 0xff];
+  const tlv = (tag: number, content: Uint8Array | number[]): Uint8Array => {
+    const body = content instanceof Uint8Array ? content : Uint8Array.from(content);
+    const len = derLen(body.length);
+    const out = new Uint8Array(1 + len.length + body.length);
+    out[0] = tag;
+    out.set(len, 1);
+    out.set(body, 1 + len.length);
+    return out;
+  };
+  const concat = (...parts: Uint8Array[]): Uint8Array => {
+    const total = parts.reduce((sum, p) => sum + p.length, 0);
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+      out.set(part, offset);
+      offset += part.length;
+    }
+    return out;
+  };
+  const ascii = (s: string) => new TextEncoder().encode(s);
+  const rdn = (oid: number[], value: string) =>
+    tlv(0x31, tlv(0x30, concat(tlv(0x06, oid), tlv(0x0c, ascii(value)))));
+  const nameParts = [rdn([0x55, 0x04, 0x03], input.cn)];
+  if (input.markType !== null) {
+    // OID 1.3.6.1.4.1.53087.1.13
+    nameParts.push(
+      rdn([0x2b, 0x06, 0x01, 0x04, 0x01, 0x83, 0x9e, 0x5f, 0x01, 0x0d], input.markType),
+    );
+  }
+  const name = tlv(0x30, concat(...nameParts));
+  const validity = tlv(
+    0x30,
+    concat(tlv(0x17, ascii("260101000000Z")), tlv(0x17, ascii("360101000000Z"))),
+  );
+  const extensions: Uint8Array[] = [];
+  const sanValues = tlv(0x30, concat(...input.sans.map((san) => tlv(0x82, ascii(san)))));
+  extensions.push(tlv(0x30, concat(tlv(0x06, [0x55, 0x1d, 0x11]), tlv(0x04, sanValues))));
+  if (input.includeBimiEku) {
+    // EKU OID 2.5.29.37 -> SEQUENCE { OID 1.3.6.1.5.5.7.3.31 }
+    const ekuSeq = tlv(0x30, tlv(0x06, [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x1f]));
+    extensions.push(tlv(0x30, concat(tlv(0x06, [0x55, 0x1d, 0x25]), tlv(0x04, ekuSeq))));
+  }
+  const tbs = tlv(
+    0x30,
+    concat(
+      tlv(0xa0, tlv(0x02, [2])), // v3
+      tlv(0x02, [1]), // serial
+      tlv(0x30, tlv(0x06, [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b])), // sigAlg
+      name, // issuer
+      validity,
+      name, // subject
+      tlv(0x30, concat(tlv(0x30, tlv(0x06, [0x2a])), tlv(0x03, [0, 1]))), // spki
+      tlv(0xa3, tlv(0x30, concat(...extensions))),
+    ),
+  );
+  const cert = tlv(0x30, concat(tbs, tlv(0x30, tlv(0x06, [0x2a])), tlv(0x03, [0, 1])));
+  const base64 = btoa(String.fromCharCode(...cert));
+  return `-----BEGIN CERTIFICATE-----\n${base64.match(/.{1,64}/gu)?.join("\n")}\n-----END CERTIFICATE-----`;
+}
 
 function upload(body: string, contentType: string): Request {
   return new Request("https://app.example.invalid/upload", {

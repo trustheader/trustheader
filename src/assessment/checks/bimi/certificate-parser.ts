@@ -1,5 +1,7 @@
 const MAX_CERTIFICATES = 8;
 const MARK_TYPE_OID = "1.3.6.1.4.1.53087.1.13";
+const EKU_EXTENSION_OID = "2.5.29.37";
+const BIMI_EKU_OID = "1.3.6.1.5.5.7.3.31";
 
 interface DerNode {
   readonly tag: number;
@@ -18,6 +20,7 @@ export interface ParsedMarkCertificate {
   readonly notBefore: number;
   readonly notAfter: number;
   readonly type: "VMC" | "CMC" | "unknown";
+  readonly hasBimiEku: boolean;
 }
 
 export function parseMarkCertificateChain(source: string): ParsedMarkCertificate | null {
@@ -37,11 +40,22 @@ export function parseMarkCertificateChain(source: string): ParsedMarkCertificate
     return null;
   }
 
-  const encoded = blocks[0]?.[1]?.replace(/\s/g, "");
-  if (encoded === undefined || encoded.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-    return null;
+  const parsedBlocks: ParsedMarkCertificate[] = [];
+  for (const block of blocks) {
+    const encoded = block[1]?.replace(/\s/g, "");
+    if (encoded === undefined || encoded.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+      return null;
+    }
+    const parsed = parseSingleCertificate(encoded);
+    if (parsed === null) {
+      return null;
+    }
+    parsedBlocks.push(parsed);
   }
+  return parsedBlocks[0] ?? null;
+}
 
+function parseSingleCertificate(encoded: string): ParsedMarkCertificate | null {
   let binary: string;
   try {
     binary = atob(encoded);
@@ -79,6 +93,7 @@ export function parseMarkCertificateChain(source: string): ParsedMarkCertificate
     if (notBefore === null || notAfter === null || notBefore > notAfter) {
       return null;
     }
+    const hasBimiEku = certificateHasBimiEku(bytes, fields);
 
     return Object.freeze({
       subject: subject.display,
@@ -86,10 +101,37 @@ export function parseMarkCertificateChain(source: string): ParsedMarkCertificate
       notBefore,
       notAfter,
       type: certificateType(subject.markType),
+      hasBimiEku,
     });
   } catch {
     return null;
   }
+}
+
+function certificateHasBimiEku(bytes: Uint8Array, tbsFields: readonly DerNode[]): boolean {
+  const extensionWrappers = tbsFields.filter((field) => field.tag === 0xa3);
+  if (extensionWrappers.length !== 1 || extensionWrappers[0] === undefined) return false;
+  const extensionSequences = children(bytes, extensionWrappers[0]);
+  if (extensionSequences.length !== 1 || extensionSequences[0]?.tag !== 0x30) return false;
+  for (const extension of children(bytes, extensionSequences[0])) {
+    if (extension.tag !== 0x30) continue;
+    const fields = children(bytes, extension);
+    const oidNode = fields[0];
+    if (oidNode?.tag !== 0x06) continue;
+    if (decodeOid(bytes.subarray(oidNode.start, oidNode.end)) !== EKU_EXTENSION_OID) continue;
+    const valueNode = fields.at(-1);
+    if (valueNode?.tag !== 0x04) return false;
+    const ekuRoot = readNode(bytes, valueNode.start);
+    if (ekuRoot.tag !== 0x30 || ekuRoot.end !== valueNode.end) return false;
+    for (const usageOid of children(bytes, ekuRoot)) {
+      if (usageOid.tag !== 0x06) continue;
+      if (decodeOid(bytes.subarray(usageOid.start, usageOid.end)) === BIMI_EKU_OID) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return false;
 }
 
 function readNode(bytes: Uint8Array, offset: number): DerNode {

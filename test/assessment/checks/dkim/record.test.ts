@@ -110,6 +110,15 @@ describe("DKIM key record parsing properties", () => {
     );
   });
 
+  it("accepts case-insensitive k, h, s, and t values per RFC 6376 and normalises them to lowercase", () => {
+    const parsed = parseDkimRecord("v=DKIM1; k=RSA; h=SHA256:SHA1; s=EMAIL; t=Y:S; p=YWJj");
+    expect(parsed.valid).toBe(true);
+    expect(parsed.tags.k).toBe("rsa");
+    expect(parsed.tags.h).toEqual(["sha256", "sha1"]);
+    expect(parsed.tags.s).toEqual(["email"]);
+    expect(parsed.tags.t).toEqual(["y", "s"]);
+  });
+
   it("rejects missing p, malformed tags, bad quoted-printable, invalid base64, and duplicate tags", () => {
     fc.assert(
       fc.property(
@@ -119,10 +128,10 @@ describe("DKIM key record parsing properties", () => {
           fc.constant("v=DKIM1;; p="),
           hyphenWordArb.map((tag) => `v=DKIM1; ${tag}; p=`),
           fc.constant("v=DKIM1; 1bad=x; p="),
-          fc.stringMatching(/^[A-Z]{2,6}$/).map((upperK) => `v=DKIM1; k=${upperK}; p=`),
+          fc.constant("v=DKIM1; k=-bad; p="),
           fc.constant("v=DKIM1; p=YWJj; p=YWJj"),
           fc.stringMatching(/^[A-Za-z0-9+/]{1,3}$/).map((badB64) => `v=DKIM1; p=${badB64}`),
-          fc.stringMatching(/^[A-Z_]{2,5}$/).map((badFlag) => `v=DKIM1; p=; t=${badFlag}`),
+          fc.constant("v=DKIM1; p=; t=bad_flag"),
           fc.stringMatching(/^[G-Z]{2}$/).map((badHex) => `v=DKIM1; p=; n=bad=${badHex}`),
         ),
         (raw) => {

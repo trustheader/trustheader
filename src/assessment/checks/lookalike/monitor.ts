@@ -136,7 +136,7 @@ export async function runLookalikeCron(
       ? Promise.resolve(null)
       : refreshCommunitySupplement({
           trigger: "cron",
-          search: options.domain,
+          search: communitySearchPattern(options.domain, options.publicSuffixIndex),
           ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }),
           endpoint: options.community.endpoint,
           cache: options.community.cache,
@@ -200,6 +200,15 @@ export async function runLookalikeCron(
     community,
     unavailableQueries,
   };
+}
+
+function communitySearchPattern(domain: string, publicSuffixIndex?: PublicSuffixIndex): string {
+  const normalised = domain.trim().toLowerCase().replace(/\.$/u, "");
+  const root =
+    publicSuffixIndex?.organisationalDomain(normalised) ??
+    normalised.split(".").slice(-2).join(".");
+  const brand = root.split(".")[0] ?? normalised;
+  return brand === "" ? normalised : `%${brand}%`;
 }
 
 function findingKey(input: LookalikeFindingInput): string {

@@ -292,6 +292,37 @@ describe("TenantCoordinator claim invariants", () => {
       claimed: true,
     });
   });
+
+  it("prunes old confirmed and expired unconfirmed event_claim rows to keep DO SQLite storage bounded", async () => {
+    const stub = coordinator("default");
+    const now = Date.now();
+    const fortyDaysAgo = now - 40 * 24 * 60 * 60 * 1_000;
+    const fiveMinutesAgo = now - 5 * 60 * 1_000;
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        `INSERT INTO event_claim (event_key, claim_token, claimed_at, confirmed_at)
+         VALUES
+           ('stale-confirmed', 'tok-1', ?, ?),
+           ('stale-unconfirmed', 'tok-2', ?, NULL),
+           ('recent-confirmed', 'tok-3', ?, ?)`,
+        fortyDaysAgo,
+        fortyDaysAgo,
+        fiveMinutesAgo,
+        now - 1_000,
+        now - 1_000,
+      );
+    });
+
+    await stub.claimEvent("trigger-prune", 60_000);
+
+    const remainingKeys = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql
+        .exec<{ event_key: string }>("SELECT event_key FROM event_claim ORDER BY event_key")
+        .toArray()
+        .map((row) => row.event_key),
+    );
+    expect(remainingKeys).toEqual(["recent-confirmed", "trigger-prune"]);
+  });
 });
 
 describe("TenantCoordinator dispatch invariants", () => {
@@ -527,7 +558,7 @@ describe("TenantCoordinator dispatch invariants", () => {
             r2_key, schema_generation, received_at, record_count)
          VALUES (900001, 'default', 'dmarc-aggregate', NULL,
                  'reporter@example.invalid', 'stored-context',
-                 'stored.invalid', 100, 200, 'raw/test/stored-context.xml',
+                 'stored.invalid', unixepoch() - 86400, unixepoch(), 'raw/test/stored-context.xml',
                  'rfc9990', '2026-08-18T00:00:00.000Z', 1)`,
       ),
       database.prepare(
@@ -793,6 +824,87 @@ describe("TenantCoordinator dispatch invariants", () => {
         )
         .bind("default", "scheduled.invalid")
         .run();
+    }
+  }, 15_000);
+
+  it("supplies reportVolume and intentionallyNonSending so mx-null evaluates instead of skipping", async () => {
+    const database = required(env.DB);
+    const nowIso = new Date().toISOString();
+    const nowEpoch = Math.floor(Date.now() / 1_000);
+    await database.batch([
+      database
+        .prepare(
+          `INSERT INTO monitored_domain
+           (tenant_id, domain, added_at, ingest_mode, report_token, is_active, intentionally_non_sending)
+         VALUES ('default', 'parked-check.invalid', ?, 'central', 'tok-parked', 1, 1)`,
+        )
+        .bind(nowIso),
+      database
+        .prepare(
+          `INSERT INTO report
+           (id, tenant_id, report_type, reporter_org, reporter_email,
+            external_report_id, policy_domain, period_start, period_end,
+            r2_key, schema_generation, received_at, record_count)
+         VALUES (920001, 'default', 'dmarc-aggregate', NULL,
+                 'reporter@example.invalid', 'parked-volume',
+                 'parked-check.invalid', ?, ?, 'raw/test/parked-volume.xml',
+                 'rfc9990', ?, 1)`,
+        )
+        .bind(nowEpoch - 3600, nowEpoch, nowIso),
+      database.prepare(
+        `INSERT INTO dmarc_row
+           (id, tenant_id, report_id, source_ip, count, disposition,
+            dkim_evaluated, spf_evaluated, header_from,
+            envelope_from, envelope_to)
+         VALUES (920001, 'default', 920001, '192.0.2.50', 5, 'none',
+                 'pass', 'pass', 'parked-check.invalid', NULL, NULL)`,
+      ),
+    ]);
+    const fetchSpy = mockEmptyDnsResponses();
+
+    try {
+      await createLeaseKindHandlerRegistry({
+        DB: database,
+        CACHE: required(env.CACHE),
+        REFERENCE_DATA: required(env.REFERENCE_DATA),
+        DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
+        DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
+        REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        APPLICATION_BASE_URL: "https://app.example.invalid",
+        EMAIL: required(env.EMAIL),
+        TENANT_COORDINATOR: required(env.TENANT_COORDINATOR),
+      }).assessment.runChunk({
+        tenantId: "default",
+        leaseId: crypto.randomUUID(),
+        cursor: "parked-check.invalid",
+        deadlineAt: Date.now() + ASSESSMENT_D1_BUDGET_MS + 9_000,
+      });
+
+      const mxNull = await database
+        .prepare(
+          `SELECT finding.status, finding.detail
+           FROM assessment_finding AS finding
+           INNER JOIN assessment_run AS run
+             ON run.tenant_id = finding.tenant_id
+            AND run.id = finding.assessment_run_id
+           WHERE finding.tenant_id = 'default'
+             AND run.domain = 'parked-check.invalid'
+             AND finding.check_id = 'mx-null'
+           ORDER BY run.id DESC
+           LIMIT 1`,
+        )
+        .first<{ status: string; detail: string | null }>();
+      expect(mxNull).toMatchObject({ status: "fail" });
+      expect(mxNull?.detail).toContain("marked non-sending has observed report volume");
+    } finally {
+      fetchSpy.mockRestore();
+      await database.batch([
+        database.prepare("DELETE FROM dmarc_row WHERE tenant_id = 'default' AND id = 920001"),
+        database.prepare("DELETE FROM report WHERE tenant_id = 'default' AND id = 920001"),
+        database.prepare(
+          "DELETE FROM monitored_domain WHERE tenant_id = 'default' AND domain = 'parked-check.invalid'",
+        ),
+      ]);
     }
   }, 15_000);
 
@@ -1233,6 +1345,98 @@ describe("assessment API coordination round trip", () => {
     expect(["complete", "partial"]).toContain(body.data.assessments[0].outcome);
     expect(verifyToken).toHaveBeenCalledTimes(5);
   }, 20_000);
+
+  it("wires the D1-backed lockdown drift evaluator and refreshes eligible lockdown domains during alerting", async () => {
+    const database = required(env.DB);
+    const tenantId = `lockdown-test-${crypto.randomUUID()}`;
+    const nowIso = new Date().toISOString();
+    await resetCoordinator(tenantId);
+    await database.batch([
+      database
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .bind(tenantId, "Lockdown drift test", nowIso),
+      database
+        .prepare(
+          `INSERT INTO alert_channel (tenant_id, channel_id, kind, enabled, target, created_at)
+           VALUES (?, 'ch-lockdown-1', 'email', 1, 'alerts@example.invalid', ?)`,
+        )
+        .bind(tenantId, nowIso),
+      database
+        .prepare(
+          `INSERT INTO monitored_domain
+             (tenant_id, domain, added_at, ingest_mode, report_token, is_active, intentionally_non_sending)
+           VALUES (?, 'parked.invalid', ?, 'central', 'cccccccccccccccccccccccccccccccccccccccccccccccc', 1, 1)`,
+        )
+        .bind(tenantId, nowIso),
+      database
+        .prepare(
+          `INSERT INTO alert_rule
+             (tenant_id, rule_type, subject_domain, config_json, is_enabled, created_at, updated_at)
+           VALUES (?, 'lockdown-drift', 'parked.invalid', ?, 1, ?, ?)`,
+        )
+        .bind(
+          tenantId,
+          JSON.stringify({
+            configVersion: 1,
+            delivery: "digest",
+            scope: ["parked.invalid"],
+            channelIds: ["ch-lockdown-1"],
+            threshold: 1,
+            evaluationIntervalSeconds: 3_600,
+            dedupeWindowSeconds: 86_400,
+            baselineWindowDays: null,
+            comparisonWindowDays: null,
+            suppressions: [],
+            parameters: { severity: "warn" },
+          }),
+          nowIso,
+          nowIso,
+        ),
+    ]);
+
+    const dns = mockEmptyDnsResponses();
+    try {
+      const registry = createLeaseKindHandlerRegistry({
+        DB: database,
+        CACHE: required(env.CACHE),
+        REFERENCE_DATA: required(env.REFERENCE_DATA),
+        DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
+        DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
+        REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+        EMAIL: required(env.EMAIL),
+        TENANT_COORDINATOR: required(
+          env.TENANT_COORDINATOR,
+        ) as DurableObjectNamespace<TenantCoordinator>,
+        APPLICATION_BASE_URL: "https://app.example.invalid",
+        ALERT_CHANNEL_APPROVED_HOSTS_STORE: required(env.ALERT_CHANNEL_APPROVED_HOSTS_STORE),
+        WEBHOOK_SIGNING_SECRET_STORE: required(env.WEBHOOK_SIGNING_SECRET_STORE),
+      });
+
+      const outcome = await registry["alert-evaluation"].runChunk({
+        tenantId,
+        leaseId: "lease-lockdown-1",
+        cursor: null,
+        deadlineAt: Date.now() + 15_000,
+      });
+      const state = await database
+        .prepare(
+          "SELECT status FROM lockdown_state WHERE tenant_id = ? AND policy_domain = 'parked.invalid'",
+        )
+        .bind(tenantId)
+        .first<{ status: string }>();
+      expect(state?.status).toBe("record-drift");
+
+      const events = await database
+        .prepare("SELECT event_type FROM alert_event WHERE tenant_id = ?")
+        .bind(tenantId)
+        .all<{ event_type: string }>();
+      expect(events.results.map((row) => row.event_type)).toContain("lockdown-record-drift");
+      expect(outcome.outcome).toBe("complete");
+    } finally {
+      dns.mockRestore();
+      await resetCoordinator(tenantId);
+    }
+  });
 });
 
 function coordinator(name: string) {

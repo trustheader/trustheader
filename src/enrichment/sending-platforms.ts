@@ -242,7 +242,9 @@ async function expandMechanism(
     const domain = resolveMacroDomain(target, state);
     if (domain === null) return;
     const names = mechanism.kind === "a" ? [domain] : await mxHosts(domain, state);
-    for (const name of names) await expandAddresses(name, provenance, state);
+    for (const name of names) {
+      await expandAddresses(name, provenance, state, mechanism.cidr4 ?? 32, mechanism.cidr6 ?? 128);
+    }
     return;
   }
   // ptr and exists cannot yield a safe static prefix. They are intentionally
@@ -254,6 +256,8 @@ async function expandAddresses(
   domain: string,
   provenance: readonly string[],
   state: ExpansionState,
+  cidr4 = 32,
+  cidr6 = 128,
 ): Promise<void> {
   for (const type of ["A", "AAAA"] as const) {
     const answer = await queryRecords(domain, type, state);
@@ -263,7 +267,7 @@ async function expandAddresses(
       if (valid)
         addPrefix(
           state,
-          canonicalCidr(value, type === "A" ? 32 : 128, type === "A" ? 32 : 128),
+          canonicalCidr(value, type === "A" ? 32 : 128, type === "A" ? cidr4 : cidr6),
           provenance,
           true,
         );

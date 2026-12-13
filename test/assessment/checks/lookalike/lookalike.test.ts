@@ -48,9 +48,16 @@ describe("lookalike permutation generation", () => {
         "tld-swap",
       ]),
     );
-    expect(permutations.some(({ candidate }) => candidate.includes("е"))).toBe(true);
-    expect(permutations.some(({ candidate }) => candidate.includes("а"))).toBe(true);
-    expect(permutations.some(({ candidate }) => candidate === "login.example.invalid")).toBe(true);
+    expect(permutations.some(({ candidate }) => candidate.startsWith("xn--"))).toBe(true);
+    expect(permutations.every(({ candidate }) => /^[\x20-\x7e]+$/u.test(candidate))).toBe(true);
+    expect(
+      permutations.some(
+        ({ candidate }) =>
+          candidate === "login.example.invalid" ||
+          candidate === "mail.example.invalid" ||
+          candidate.endsWith(".example.invalid"),
+      ),
+    ).toBe(false);
     expect(permutations.some(({ candidate }) => candidate === "example.net")).toBe(true);
     expect(permutations.some(({ candidate }) => candidate === "exam-ple.invalid")).toBe(true);
     expect(permutations.some(({ candidate }) => candidate === "examples.invalid")).toBe(true);
@@ -125,9 +132,9 @@ describe("keyless primary CT client", () => {
     expect(result.status).toBe("complete");
     expect(result.issuances[0]?.id).toBe("issuance-1");
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(urlFromFetchInput(fetcher.mock.calls[1]![0]).searchParams.get("after")).toBe(
-      "issuance-1",
-    );
+    const secondRequest = fetcher.mock.calls[1]?.[0];
+    if (secondRequest === undefined) throw new Error("Missing second CT request");
+    expect(urlFromFetchInput(secondRequest).searchParams.get("after")).toBe("issuance-1");
   });
 
   it("finds an issuance on a later page", async () => {
@@ -358,6 +365,63 @@ describe("bounded CT candidate queries", () => {
     expect(maximum).toBeLessThanOrEqual(2);
     expect(client.query).toHaveBeenCalledTimes(2);
     expect(result.nextStartAt).toBe(2);
+  });
+
+  it("moves past a page-limited candidate without accepting partial results", async () => {
+    const client = {
+      query: async (candidate: string) => ({
+        status: "unavailable" as const,
+        candidate,
+        issuances: [],
+        rejectedIssuances: 0,
+        retryAfterMs: null,
+        reason: "page-limit" as const,
+      }),
+    };
+    const names = ["a.invalid", "b.invalid"];
+    const first = await queryCtCandidates(client, names, { maxQueries: 1, startAt: 0 });
+    expect(first.nextStartAt).toBe(1);
+    const second = await queryCtCandidates(client, names, {
+      maxQueries: 1,
+      startAt: first.nextStartAt,
+    });
+    expect(second.results[0]?.candidate).toBe("b.invalid");
+    expect(second.exhausted).toBe(true);
+  });
+
+  it("does not advance nextStartAt past an unavailable 429 rate-limited candidate", async () => {
+    const client = {
+      query: vi.fn((candidate: string) =>
+        Promise.resolve(
+          candidate === "b.invalid"
+            ? {
+                status: "unavailable" as const,
+                candidate,
+                issuances: [],
+                rejectedIssuances: 0,
+                retryAfterMs: 5_000,
+                reason: "rate-limited" as const,
+              }
+            : {
+                status: "complete" as const,
+                candidate,
+                issuances: [],
+                rejectedIssuances: 0,
+                retryAfterMs: null,
+                reason: null,
+              },
+        ),
+      ),
+    };
+
+    const result = await queryCtCandidates(client, ["a.invalid", "b.invalid", "c.invalid"], {
+      concurrency: 1,
+      maxQueries: 3,
+      startAt: 0,
+    });
+
+    expect(result.nextStartAt).toBe(1);
+    expect(result.exhausted).toBe(false);
   });
 });
 
@@ -609,6 +673,55 @@ describe("community CT supplement", () => {
     });
     expect(cache.put).not.toHaveBeenCalled();
     expect(body.pulls()).toBe(1);
+  });
+
+  it("queries crt.sh with brand wildcard, exclude=expired, deduplicate=Y, and handles null entry_timestamp", async () => {
+    const requestedUrls: URL[] = [];
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      requestedUrls.push(urlFromFetchInput(input));
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              ...observedRow,
+              id: 8,
+              entry_timestamp: null,
+            },
+          ]),
+        ),
+      );
+    });
+
+    const primary = {
+      query: vi.fn((candidate: string) =>
+        Promise.resolve({
+          status: "complete" as const,
+          candidate,
+          issuances: [],
+          rejectedIssuances: 0,
+          retryAfterMs: null,
+          reason: null,
+        }),
+      ),
+    };
+    const result = await runLookalikeCron({
+      trigger: "cron",
+      domain: "example.invalid",
+      candidates: ["examp1e.invalid"],
+      primary,
+      community: {
+        endpoint: "https://community.invalid/",
+        cache: { get: () => Promise.resolve(null), put: () => Promise.resolve() },
+        fetcher,
+      },
+      now: () => NOW,
+    });
+
+    expect(requestedUrls[0]?.searchParams.get("q")).toBe("%example%");
+    expect(requestedUrls[0]?.searchParams.get("exclude")).toBe("expired");
+    expect(requestedUrls[0]?.searchParams.get("deduplicate")).toBe("Y");
+    expect(result.community?.status).toBe("fresh");
+    expect(result.community?.issuances).toHaveLength(1);
   });
 });
 

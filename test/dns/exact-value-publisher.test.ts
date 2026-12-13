@@ -143,4 +143,32 @@ describe("exact-value DNS publisher", () => {
       expect(fetcher.mock.calls.every(([url]) => !String(url).includes("/batch"))).toBe(true);
     },
   );
+
+  it("splits >255-byte TXT values into RFC 1035 quoted character strings and rejoins them on read", async () => {
+    const longSpf = `v=spf1 ${Array.from({ length: 20 }, (_, i) => `ip4:198.51.100.${String(i)}/32`).join(" ")} -all`;
+    expect(longSpf.length).toBeGreaterThan(255);
+    const chunk1 = longSpf.slice(0, 255);
+    const chunk2 = longSpf.slice(255);
+    const providerWire = `"${chunk1}" "${chunk2}"`;
+
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(listPage(1, 1, []))
+      .mockResolvedValueOnce(Response.json({ success: true, result: {} }))
+      .mockResolvedValueOnce(listPage(1, 1, [{ id: "rec-1", content: providerWire }]));
+
+    const publisher = createExactValueDnsPublisher({
+      apiToken: "test-token",
+      zoneId: "test-zone",
+      fetch: fetcher as typeof fetch,
+    });
+
+    await expect(
+      publisher.replace("h-abc._spf.example.invalid", "TXT", [], [longSpf]),
+    ).resolves.toBe("applied");
+    const postedBody = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body));
+    expect(postedBody.posts[0].content).toBe(providerWire);
+
+    await expect(publisher.read("h-abc._spf.example.invalid", "TXT")).resolves.toEqual([longSpf]);
+  });
 });

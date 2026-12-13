@@ -6,10 +6,11 @@ import {
   type SmtpProbeRequestV1,
   type SmtpProbeResultV1,
 } from "../../../../src/assessment/prober";
+import { SmtpProbeStaleTargetError } from "../../../../src/assessment/smtp-probe-client";
 import type { Resolver } from "../../../../src/shared/resolver";
 
 describe("DANE structural check", () => {
-  it("reports absent DANE as informational and partial coverage as a warning", async () => {
+  it("reports absent DANE without outscoring partial coverage", async () => {
     const absent = jsonResolver((name, type) => {
       if (name === "example.invalid" && type === "MX") {
         return message([{ name, type: 15, TTL: 60, data: "10 mx.invalid." }], true);
@@ -18,7 +19,7 @@ describe("DANE structural check", () => {
     });
     await expect(
       dane.check.run({ domain: "example.invalid", resolver: absent }),
-    ).resolves.toMatchObject({ status: "info" });
+    ).resolves.toMatchObject({ status: "warn" });
 
     const partial = jsonResolver((name, type) => {
       if (name === "example.invalid" && type === "MX") {
@@ -347,6 +348,84 @@ describe("DANE structural check", () => {
 
     expect(requests[0]?.tlsaRecords[0]?.usage).toBe(2);
     expect(finding.status).toBe("warn");
+  });
+
+  it("treats NXDOMAIN (Status 3) on an individual MX TLSA lookup as no TLSA rather than aborting with skipped", async () => {
+    const resolver = jsonResolver((name, type) => {
+      if (name === "example.invalid" && type === "MX") {
+        return message(
+          [
+            { name, type: 15, TTL: 60, data: "10 mx1.invalid." },
+            { name, type: 15, TTL: 60, data: "20 mx2.invalid." },
+          ],
+          true,
+        );
+      }
+      if (name === "_25._tcp.mx1.invalid" && type === "TLSA") {
+        return message([{ name, type: 52, TTL: 60, data: `3 1 1 ${"ab".repeat(32)}` }], true);
+      }
+      return { Status: 3, AD: true, Answer: [] };
+    });
+
+    const finding = await dane.check.run({
+      domain: "example.invalid",
+      resolver,
+    });
+
+    expect(finding.status).toBe("warn");
+    expect(finding.detail).toContain("partial");
+  });
+
+  it("does not block on dnssec-records so unsigned domains can still be checked for decorative TLSA", () => {
+    expect(dane.prerequisites).toEqual(["mx-hygiene"]);
+  });
+
+  it("retries once with fresh DNS lookup when the probe rejects a stale cached TLSA with 403", async () => {
+    const staleTlsa = `3 1 1 ${"11".repeat(32)}`;
+    const freshTlsa = `3 1 1 ${"22".repeat(32)}`;
+    const seenTlsa: string[] = [];
+    const resolver = {
+      query(name: string, type: string): Promise<never> {
+        return Promise.resolve({
+          transport: "json",
+          resolver: "primary",
+          message:
+            type === "MX"
+              ? message([{ name, type: 15, TTL: 60, data: "10 mx.invalid." }], true)
+              : message([{ name, type: 52, TTL: 60, data: staleTlsa }], true),
+        }) as never;
+      },
+      queryFresh(name: string, type: string): Promise<never> {
+        return Promise.resolve({
+          transport: "json",
+          resolver: "primary",
+          message:
+            type === "MX"
+              ? message([{ name, type: 15, TTL: 60, data: "10 mx.invalid." }], true)
+              : message([{ name, type: 52, TTL: 60, data: freshTlsa }], true),
+        }) as never;
+      },
+    } as Resolver;
+
+    const finding = await dane.check.run({
+      domain: "example.invalid",
+      tenantId: "tenant-one",
+      resolver,
+      smtpProbeAuthorizer: authorized(),
+      smtpProber: {
+        probe(request: SmtpProbeRequestV1) {
+          const association = request.tlsaRecords[0]?.associationData ?? "";
+          seenTlsa.push(association);
+          if (association === "11".repeat(32)) {
+            return Promise.reject(new SmtpProbeStaleTargetError("target-not-authorized"));
+          }
+          return Promise.resolve(probeResult(request, "matched"));
+        },
+      },
+    });
+
+    expect(seenTlsa).toEqual(["11".repeat(32), "22".repeat(32)]);
+    expect(finding.status).toBe("pass");
   });
 });
 

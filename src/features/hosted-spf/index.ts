@@ -252,11 +252,28 @@ function parseNetwork(source: string): ParsedNetwork {
 
 function parseIpv6BigInt(value: string): bigint {
   const halves = value.toLowerCase().split("::");
-  const left = halves[0] === "" ? [] : (halves[0]?.split(":") ?? []);
-  const right = halves.length === 1 || halves[1] === "" ? [] : (halves[1]?.split(":") ?? []);
+  const expandSide = (side: string | undefined): number[] => {
+    if (side === undefined || side === "") return [];
+    const groups: number[] = [];
+    for (const part of side.split(":")) {
+      if (part.includes(".")) {
+        const ipv4 = parseIpv4(part);
+        if (ipv4 === undefined) throw validation(`Invalid IPv6 address: ${value}`);
+        groups.push((ipv4 >>> 16) & 0xffff, ipv4 & 0xffff);
+      } else {
+        groups.push(Number.parseInt(part, 16));
+      }
+    }
+    return groups;
+  };
+  const left = expandSide(halves[0]);
+  const right = halves.length === 1 ? [] : expandSide(halves[1]);
   const missing = halves.length === 1 ? 0 : 8 - left.length - right.length;
-  const groups = [...left, ...Array.from({ length: missing }, () => "0"), ...right];
-  return groups.reduce((result, group) => (result << 16n) | BigInt(`0x${group}`), 0n);
+  if (missing < 0 || left.length + missing + right.length !== 8) {
+    throw validation(`Invalid IPv6 address: ${value}`);
+  }
+  const groups = [...left, ...Array.from({ length: missing }, () => 0), ...right];
+  return groups.reduce((result, group) => (result << 16n) | BigInt(group), 0n);
 }
 
 const RESERVED_V4: readonly [bigint, number][] = [

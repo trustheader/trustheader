@@ -530,14 +530,14 @@ describe("SPF secondary limits and policy strength", () => {
     expect(resolver.calls.filter((call) => call.endsWith("|PTR"))).toHaveLength(20);
   });
 
-  it("classifies an assessable ptr address-limit breach as a secondary-limit failure", () => {
+  it("does not classify ptr > 10 as a critical secondary-limit permerror per RFC 7208 section 5.5", () => {
     expect(
       exceedsSecondaryLimits({
         mxAddressLimitExceeded: false,
         ptrAddressLimitStatus: "exceeded",
         voidLookupLimitExceeded: false,
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       exceedsSecondaryLimits({
         mxAddressLimitExceeded: false,
@@ -545,6 +545,42 @@ describe("SPF secondary limits and policy strength", () => {
         voidLookupLimitExceeded: false,
       }),
     ).toBe(false);
+  });
+
+  it("fails broken or dangling include and redirect targets per RFC 7208 sections 5.2 and 6.1", async () => {
+    const includeFinding = await recordPlugin.check.run(
+      context({
+        "sender.test|TXT": { data: [txt("v=spf1 include:missing.example.invalid -all")] },
+      }),
+    );
+    expect(includeFinding.status).toBe("fail");
+    expect(includeFinding.detail).toContain("missing.example.invalid");
+
+    const redirectFinding = await recordPlugin.check.run(
+      context({
+        "sender.test|TXT": { data: [txt("v=spf1 redirect=broken.example.invalid")] },
+        "broken.example.invalid|TXT": { data: [txt("v=spf1 notamech -all")] },
+      }),
+    );
+    expect(redirectFinding.status).toBe("fail");
+    expect(redirectFinding.detail).toContain("broken.example.invalid");
+  });
+
+  it("skips root-label A/AAAA lookups when mx evaluates a RFC 7505 Null MX record", async () => {
+    const resolver = new FixtureResolver({
+      "sender.test|TXT": { data: [txt("v=spf1 mx -all")] },
+      "sender.test|MX": { data: ["0 ."] },
+    });
+    const analysis = await analyzeSpf({ domain: "sender.test", resolver });
+    expect(analysis.recordState).toBe("valid");
+    expect(resolver.calls.filter((call) => call === "|A" || call === "|AAAA")).toEqual([]);
+  });
+
+  it("validates macro domain-spec endings per RFC 7208 section 7.1", () => {
+    expect(parseSpfRecord("v=spf1 include:%{i}._ip.example.invalid -all").ok).toBe(true);
+    expect(parseSpfRecord("v=spf1 include:%{d} -all").ok).toBe(true);
+    expect(parseSpfRecord("v=spf1 include:%{i}bad -all").ok).toBe(false);
+    expect(parseSpfRecord("v=spf1 include:%{i}.123 -all").ok).toBe(false);
   });
 
   it("counts void terms globally and exceeds the recommended default at three", async () => {
@@ -949,7 +985,7 @@ describe("SPF check plugins", () => {
     expect(finding.detail).toContain("display-name spoofing");
   });
 
-  it("reports an observed ptr address-limit breach through the check seam", async () => {
+  it("reports an observed ptr address-limit breach as a deprecation warning rather than a permerror failure", async () => {
     const ptrHostnames = Array.from(
       { length: 11 },
       (_, index) => `host${String(index)}.sender.test.`,
@@ -964,8 +1000,8 @@ describe("SPF check plugins", () => {
       ),
     );
 
-    expect(finding.status).toBe("fail");
-    expect(finding.observed).toContain("ptr address limit status=exceeded");
+    expect(finding.status).toBe("warn");
+    expect(finding.detail).toContain("ptr address limit status=exceeded");
   });
 });
 

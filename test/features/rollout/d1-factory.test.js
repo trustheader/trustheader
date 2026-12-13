@@ -108,6 +108,77 @@ it("exercises the rollout factory against the applied schema with history and co
   expect(await repository.load("tenant-b")).toEqual([]);
 });
 
+it("chunks >100 domains, hoists platform source intelligence load, and bounds report observations by date window", async () => {
+  sqlite = new DatabaseSync(":memory:");
+  for (const file of readdirSync("migrations")
+    .filter((name) => name.endsWith(".sql"))
+    .sort()) {
+    sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
+  }
+  sqlite.exec(
+    "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-a', 'Fixture', '2026-01-01T00:00:00.000Z');",
+  );
+  for (let index = 0; index < 105; index += 1) {
+    sqlite
+      .prepare(
+        "INSERT INTO monitored_domain (tenant_id, domain, added_at, ingest_mode, report_token, is_active) VALUES ('tenant-a', ?, '2026-01-01T00:00:00.000Z', 'central', ?, 1)",
+      )
+      .run(`d${String(index)}.example.invalid`, String(index).padStart(48, "a"));
+  }
+  // Insert one old report (> 120 days before 2026-08-20) and one recent report for d0.example.invalid
+  sqlite.exec(`
+    INSERT INTO report (tenant_id, report_type, reporter_email, external_report_id, policy_domain, period_start, period_end, r2_key, schema_generation, received_at, record_count) VALUES
+      ('tenant-a', 'dmarc-aggregate', 'reporter@example.invalid', 'old-rep', 'd0.example.invalid', 1767225600, 1767312000, 'old.xml', 'rfc7489', '2026-01-02T00:00:00.000Z', 1),
+      ('tenant-a', 'dmarc-aggregate', 'reporter@example.invalid', 'new-rep', 'd0.example.invalid', 1786320000, 1786406400, 'new.xml', 'rfc7489', '2026-08-11T00:00:00.000Z', 1);
+    INSERT INTO source (tenant_id, ip, first_seen, last_seen) VALUES
+      ('tenant-a', '192.0.2.10', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z'),
+      ('tenant-a', '192.0.2.20', '2026-08-10T00:00:00.000Z', '2026-08-11T00:00:00.000Z');
+    INSERT INTO dmarc_row (tenant_id, report_id, source_ip, count, disposition, dkim_evaluated, spf_evaluated, header_from) VALUES
+      ('tenant-a', 1, '192.0.2.10', 99, 'none', 'fail', 'fail', 'd0.example.invalid'),
+      ('tenant-a', 2, '192.0.2.20', 5, 'none', 'pass', 'pass', 'd0.example.invalid');
+  `);
+
+  const maxParams = { value: 0 };
+  const instrumentedDb = {
+    prepare(sql) {
+      let bindings = [];
+      const statement = {
+        bind(...values) {
+          bindings = values;
+          if (values.length > maxParams.value) maxParams.value = values.length;
+          return statement;
+        },
+        first: async () => sqlite.prepare(sql).get(...bindings) ?? null,
+        all: async () => ({ success: true, results: sqlite.prepare(sql).all(...bindings) }),
+      };
+      return statement;
+    },
+  };
+  let r2GetCalls = 0;
+  const referenceData = {
+    get: async () => {
+      r2GetCalls += 1;
+      return null;
+    },
+    put: async () => null,
+    delete: async () => undefined,
+  };
+
+  const repository = createD1RolloutRepository(
+    instrumentedDb,
+    referenceData,
+    () => new Date("2026-08-20T00:00:00.000Z"),
+    "reports.example.invalid",
+  );
+  const assessments = await repository.load("tenant-a");
+  expect(assessments).toHaveLength(105);
+  expect(maxParams.value).toBeLessThan(100);
+  // loadPlatformSourceIntelligence checks current + previous (at most 2 R2 gets) once, not 105x
+  expect(r2GetCalls).toBeLessThanOrEqual(2);
+  const d0 = assessments.find((item) => item.policyDomain === "d0.example.invalid");
+  expect(d0?.impacts[0]?.observedMessages).toBe(5);
+});
+
 function database() {
   return {
     prepare(sql) {

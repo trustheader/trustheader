@@ -1,3 +1,4 @@
+import { decodeTxtPresentation } from "../assessment/checks/txt";
 import { defaultFetch } from "../shared/fetcher";
 
 // Keep list reads below the Free plan's 50-subrequest ceiling, even though this project uses Paid.
@@ -122,10 +123,34 @@ function validSuccess(value: unknown): boolean {
 }
 function normalizeContent(value: string): string {
   const trimmed = value.trim();
-  return trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
+  const decoded = decodeTxtPresentation(trimmed, { allowUnquoted: true });
+  return (
+    decoded ?? (trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed)
+  );
 }
 function quoteTxt(value: string): string {
-  return `"${value.replaceAll('"', '\\"')}"`;
+  const chunks: string[] = [];
+  const encoder = new TextEncoder();
+  let current = "";
+  let currentBytes = 0;
+  for (const character of value) {
+    const charBytes = encoder.encode(character).byteLength;
+    if (currentBytes + charBytes > 255) {
+      chunks.push(`"${escapeTxtChunk(current)}"`);
+      current = character;
+      currentBytes = charBytes;
+    } else {
+      current += character;
+      currentBytes += charBytes;
+    }
+  }
+  if (current !== "" || chunks.length === 0) {
+    chunks.push(`"${escapeTxtChunk(current)}"`);
+  }
+  return chunks.join(" ");
+}
+function escapeTxtChunk(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 function values(records: readonly { readonly content: string }[]): readonly string[] {
   return records.map((record) => record.content).sort();

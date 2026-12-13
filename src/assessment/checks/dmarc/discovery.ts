@@ -84,7 +84,7 @@ export async function walkDmarcTree(
     }
 
     const record = assessment.records[0];
-    if (record === undefined) continue;
+    if (record === undefined || !record.valid) continue;
     recordLocations.push(Object.freeze({ domain: target, record }));
     if (record.tags.psd === "n" || record.tags.psd === "y") {
       stoppedBy = record.tags.psd === "n" ? "psd-n" : "psd-y";

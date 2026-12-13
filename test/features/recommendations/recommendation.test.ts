@@ -130,8 +130,8 @@ describe("domain policy recommendations", () => {
     );
 
     const dmarc = result.group.records[0]?.recommendedValue;
-    expect(dmarc).toContain("rf=afrf");
-    expect(dmarc).toContain("ri=3600");
+    expect(dmarc).not.toContain("rf=");
+    expect(dmarc).not.toContain("ri=");
     expect(dmarc).not.toContain("pct=");
     expect(dmarc).toContain("t=n");
     expect(dmarc).not.toContain("t=y");

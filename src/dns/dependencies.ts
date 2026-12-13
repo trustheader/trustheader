@@ -3,6 +3,8 @@ import { lookupTxt } from "../assessment/checks/dmarc/dns";
 import { assessExternalDestinations } from "../assessment/checks/dmarc/external-destinations";
 import { type ParsedSpfRecord, parseSpfRecord } from "../assessment/checks/spf/parser";
 import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
+import { parseMtaStsPolicy } from "../mta-sts/incumbent-policy";
+import { readBoundedResponseText } from "../shared/bounded-response";
 import { defaultFetch } from "../shared/fetcher";
 import type { Resolver } from "../shared/resolver";
 
@@ -40,6 +42,9 @@ export interface DependencyMonitor {
 
 const MAX_SPF_TARGETS = 16;
 const MAX_SPF_DEPTH = 8;
+const MAX_DELETE_PAIRS_PER_QUERY = 40;
+const MTA_STS_FETCH_TIMEOUT_MS = 10_000;
+const MTA_STS_MAX_POLICY_BYTES = 64 * 1024;
 
 export function createDependencyMonitor(options: {
   readonly resolver: Resolver;
@@ -52,14 +57,45 @@ export function createDependencyMonitor(options: {
   return {
     async check(tenantId, policyDomain) {
       const checkedAt = now().toISOString();
-      const first = await collect(policyDomain, options.resolver, fetcher, checkedAt);
-      // Only transport uncertainty is retried. An absent/malformed DNS record or a 4xx policy
-      // response is a conclusive dependency failure and must not be relabelled as transient.
-      const retried = first.some((state) => state.status === "transient-unreachable")
-        ? resolveRetry(first, await collect(policyDomain, options.resolver, fetcher, checkedAt))
-        : first;
       const normalizedDomain = requiredDomain(policyDomain);
-      await options.states.replace(tenantId, normalizedDomain, retried);
+      const first = await collect(normalizedDomain, options.resolver, fetcher, checkedAt);
+      // Only transport uncertainty is retried, bypassing any response cache. An absent/malformed
+      // DNS record or a 4xx policy response is a conclusive dependency failure and must not be
+      // relabelled as transient.
+      const needsRetry =
+        first.spfRootTransient ||
+        first.states.some((state) => state.status === "transient-unreachable");
+      const retry = needsRetry
+        ? await collect(normalizedDomain, freshResolver(options.resolver), fetcher, checkedAt)
+        : null;
+      let finalStates = retry === null ? first.states : resolveRetry(first.states, retry.states);
+      const spfStillTransient = retry === null ? first.spfRootTransient : retry.spfRootTransient;
+      if (spfStillTransient) {
+        const previous = await options.states.list(tenantId, normalizedDomain);
+        const preservedSpf = previous
+          .filter((item) => item.kind === "spf-include" || item.kind === "spf-redirect")
+          .map(({ stateChangedAt: _s, previousStatus: _p, ...rest }) => rest);
+        const retainedKeys = new Set(
+          finalStates.map((item) => `${item.kind}\u0000${item.dependency}`),
+        );
+        finalStates = [
+          ...finalStates,
+          ...preservedSpf.filter(
+            (item) => !retainedKeys.has(`${item.kind}\u0000${item.dependency}`),
+          ),
+        ];
+      } else if (retry !== null && first.spfRootTransient) {
+        const retainedKeys = new Set(
+          finalStates.map((item) => `${item.kind}\u0000${item.dependency}`),
+        );
+        const recoveredSpf = retry.states.filter(
+          (item) =>
+            (item.kind === "spf-include" || item.kind === "spf-redirect") &&
+            !retainedKeys.has(`${item.kind}\u0000${item.dependency}`),
+        );
+        finalStates = [...recoveredSpf, ...finalStates];
+      }
+      await options.states.replace(tenantId, normalizedDomain, finalStates);
       return options.states.list(tenantId, normalizedDomain);
     },
   };
@@ -99,21 +135,67 @@ export function createD1DependencyStateStore(database: TenantDatabase): Dependen
           ],
         ),
       );
-      const retained = states.flatMap((state) => [state.kind, state.dependency]);
-      const deleteStale = prepareTenantScoped(
-        database,
-        tenantId,
-        `DELETE FROM dependency_state
-          WHERE tenant_id = ? AND policy_domain = ?${
-            states.length === 0
-              ? ""
-              : ` AND (dependency_kind, dependency) NOT IN (${states
+      const deleteStatements = [];
+      if (states.length === 0) {
+        deleteStatements.push(
+          prepareTenantScoped(
+            database,
+            tenantId,
+            `DELETE FROM dependency_state
+              WHERE tenant_id = ? AND policy_domain = ?`,
+            [normalizedDomain],
+          ),
+        );
+      } else if (states.length <= MAX_DELETE_PAIRS_PER_QUERY) {
+        const retained = states.flatMap((state) => [state.kind, state.dependency]);
+        deleteStatements.push(
+          prepareTenantScoped(
+            database,
+            tenantId,
+            `DELETE FROM dependency_state
+              WHERE tenant_id = ? AND policy_domain = ? AND (dependency_kind, dependency) NOT IN (${states
+                .map(() => "(?, ?)")
+                .join(", ")})`,
+            [normalizedDomain, ...retained],
+          ),
+        );
+      } else {
+        const existingResult = await prepareTenantScoped(
+          database,
+          tenantId,
+          `SELECT dependency_kind, dependency
+             FROM dependency_state
+            WHERE tenant_id = ? AND policy_domain = ?`,
+          [normalizedDomain],
+        ).all();
+        const retainedKeys = new Set(
+          states.map((state) => `${state.kind}\u0000${state.dependency}`),
+        );
+        const stalePairs = (
+          existingResult.results as Array<{
+            readonly dependency_kind: DependencyKind;
+            readonly dependency: string;
+          }>
+        ).filter((row) => !retainedKeys.has(`${row.dependency_kind}\u0000${row.dependency}`));
+        for (let offset = 0; offset < stalePairs.length; offset += MAX_DELETE_PAIRS_PER_QUERY) {
+          const chunk = stalePairs.slice(offset, offset + MAX_DELETE_PAIRS_PER_QUERY);
+          deleteStatements.push(
+            prepareTenantScoped(
+              database,
+              tenantId,
+              `DELETE FROM dependency_state
+                WHERE tenant_id = ? AND policy_domain = ? AND (dependency_kind, dependency) IN (${chunk
                   .map(() => "(?, ?)")
-                  .join(", ")})`
-          }`,
-        [normalizedDomain, ...retained],
-      );
-      const statements = [...upserts, deleteStale];
+                  .join(", ")})`,
+              [
+                normalizedDomain,
+                ...chunk.flatMap((pair) => [pair.dependency_kind, pair.dependency]),
+              ],
+            ),
+          );
+        }
+      }
+      const statements = [...upserts, ...deleteStatements];
       if (database.batch !== undefined) {
         await database.batch(statements);
       } else {
@@ -163,13 +245,20 @@ async function collect(
   resolver: Resolver,
   fetcher: typeof fetch,
   checkedAt: string,
-) {
+): Promise<{
+  readonly states: Omit<DependencyState, "stateChangedAt" | "previousStatus">[];
+  readonly spfRootTransient: boolean;
+}> {
   const policyDomain = requiredDomain(domain);
-  const states = await spfDependencies(policyDomain, resolver, checkedAt);
+  const spf = await spfDependencies(policyDomain, resolver, checkedAt);
+  const states = [...spf.states];
   const mta = await mtaStsDependency(policyDomain, resolver, fetcher, checkedAt);
   if (mta !== null) states.push(mta);
   states.push(...(await authorizationDependencies(policyDomain, resolver, checkedAt)));
-  return states.map((state) => ({ ...state, policyDomain }));
+  return {
+    states: states.map((state) => ({ ...state, policyDomain })),
+    spfRootTransient: spf.rootTransient,
+  };
 }
 
 async function spfDependencies(domain: string, resolver: Resolver, checkedAt: string) {
@@ -185,23 +274,16 @@ async function spfDependencies(domain: string, resolver: Resolver, checkedAt: st
     const targets = spfChildrenFromRecord(loaded.record);
     for (const target of targets) await visit(target.name, depth + 1, target.kind);
   }
-  for (const target of await spfChildren(domain, resolver))
-    await visit(target.name, 1, target.kind);
-  return results;
-}
-
-async function spfChildren(
-  name: string,
-  resolver: Resolver,
-): Promise<
-  readonly {
-    readonly name: string;
-    readonly kind: "spf-include" | "spf-redirect";
-  }[]
-> {
-  const record = await singleSpfRecord(name, resolver);
-  if (record.record === null) return [];
-  return spfChildrenFromRecord(record.record);
+  const root = await singleSpfRecord(domain, resolver);
+  if (root.status === "transient-unreachable") {
+    return { states: results, rootTransient: true };
+  }
+  if (root.record !== null) {
+    for (const target of spfChildrenFromRecord(root.record)) {
+      await visit(target.name, 1, target.kind);
+    }
+  }
+  return { states: results, rootTransient: false };
 }
 
 function spfChildrenFromRecord(record: ParsedSpfRecord): readonly {
@@ -283,18 +365,39 @@ async function mtaStsDependency(
       const response = await fetcher(`https://${host}/.well-known/mta-sts.txt`, {
         redirect: "manual",
         headers: { Accept: "text/plain" },
+        signal: AbortSignal.timeout(MTA_STS_FETCH_TIMEOUT_MS),
       });
+      if (response.status >= 200 && response.status < 300) {
+        const body = await readBoundedResponseText(
+          response,
+          MTA_STS_MAX_POLICY_BYTES,
+          "MTA-STS policy response exceeded its size ceiling.",
+        );
+        const parsed = parseMtaStsPolicy(body);
+        if (parsed === null) {
+          return dependency(
+            host,
+            "mta-sts-policy",
+            "hard-failure",
+            "The MTA-STS policy endpoint returned HTTP 200 with an invalid policy body.",
+            checkedAt,
+          );
+        }
+        return dependency(
+          host,
+          "mta-sts-policy",
+          "healthy",
+          "The MTA-STS policy endpoint responded with a valid STSv1 policy.",
+          checkedAt,
+        );
+      }
       return dependency(
         host,
         "mta-sts-policy",
-        response.status >= 200 && response.status < 300
-          ? "healthy"
-          : response.status >= 500 || response.status === 429
-            ? "transient-unreachable"
-            : "hard-failure",
-        response.ok
-          ? "The MTA-STS policy endpoint responded successfully."
-          : `The MTA-STS policy endpoint returned HTTP ${String(response.status)}.`,
+        response.status >= 500 || response.status === 429
+          ? "transient-unreachable"
+          : "hard-failure",
+        `The MTA-STS policy endpoint returned HTTP ${String(response.status)}.`,
         checkedAt,
       );
     } catch {
@@ -350,6 +453,14 @@ async function authorizationDependencies(domain: string, resolver: Resolver, che
   } catch {
     return [] as Omit<DependencyState, "stateChangedAt" | "previousStatus">[];
   }
+}
+
+function freshResolver(resolver: Resolver): Resolver {
+  if ("queryFresh" in resolver && typeof resolver.queryFresh === "function") {
+    const queryFresh = resolver.queryFresh.bind(resolver) as Resolver["query"];
+    return { query: (name, type, opts) => queryFresh(name, type, opts) };
+  }
+  return resolver;
 }
 
 function dependency(

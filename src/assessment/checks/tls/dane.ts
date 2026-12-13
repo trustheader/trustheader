@@ -1,4 +1,5 @@
 import type { Check, Finding } from "../../../shared/types";
+import type { CachedResolver } from "../../cache";
 import { narrowAssessmentContext } from "../../context";
 import {
   runSmtpProbeCheck,
@@ -8,6 +9,7 @@ import {
   type SmtpProbeResultV1,
 } from "../../prober";
 import { defineCheck } from "../../registry";
+import { SmtpProbeStaleTargetError } from "../../smtp-probe-client";
 
 import { jsonQuery, parseMxRecords, records } from "../mx/dns";
 
@@ -80,6 +82,10 @@ const check: Check = {
         );
       }
       const response = await jsonQuery(context, `_25._tcp.${host}`, "TLSA", true);
+      if (response.Status === 3) {
+        recordsByHost.set(host, []);
+        continue;
+      }
       if (response.Status !== 0) {
         return result(
           "skipped",
@@ -124,7 +130,7 @@ const check: Check = {
     }
     if (tlsaHosts === 0) {
       return result(
-        "info",
+        "warn",
         "No TLSA records were found; DANE is not deployed. Live certificate matching cannot be performed from this runtime.",
       );
     }
@@ -195,9 +201,36 @@ const check: Check = {
           evaluate: evaluateProbe,
         });
       } catch (error) {
-        if (!(error instanceof SmtpProbeUnavailableError)) throw error;
-        unavailable = true;
-        continue;
+        if (error instanceof SmtpProbeStaleTargetError) {
+          const freshTlsa = await freshValidatedTlsaRecords(context.resolver, policyDomain, host);
+          if (freshTlsa !== null && freshTlsa.length > 0) {
+            try {
+              probeFinding = await runSmtpProbeCheck({
+                checkId: "tls-dane",
+                client: context.smtpProber,
+                tenantId: context.tenantId,
+                authorizer: context.smtpProbeAuthorizer,
+                request: {
+                  ...request,
+                  requestId: crypto.randomUUID(),
+                  tlsaRecords: freshTlsa,
+                },
+                evaluate: evaluateProbe,
+              });
+            } catch (retryError) {
+              if (!(retryError instanceof SmtpProbeUnavailableError)) throw retryError;
+              unavailable = true;
+              continue;
+            }
+          } else {
+            unavailable = true;
+            continue;
+          }
+        } else {
+          if (!(error instanceof SmtpProbeUnavailableError)) throw error;
+          unavailable = true;
+          continue;
+        }
       }
       if (probeFinding.status === "fail") return probeFinding;
       if (probeFinding.status !== "pass") unavailable = true;
@@ -236,7 +269,71 @@ const check: Check = {
   },
 };
 
-export default defineCheck(check, ["mx-hygiene", "dnssec-records"]);
+export default defineCheck(check, ["mx-hygiene"]);
+
+async function freshValidatedTlsaRecords(
+  resolver: ReturnType<typeof narrowAssessmentContext>["resolver"],
+  policyDomain: string,
+  host: string,
+): Promise<readonly SmtpProbeRequestV1["tlsaRecords"][number][] | null> {
+  if (!hasFreshQuery(resolver)) return null;
+  try {
+    const mxResponse = await resolver.queryFresh(policyDomain, "MX", { dnssec: true });
+    if (
+      mxResponse.transport !== "json" ||
+      mxResponse.message.Status !== 0 ||
+      mxResponse.message.AD !== true ||
+      !parseMxRecords(mxResponse.message).some((record) => record.host === host)
+    ) {
+      return null;
+    }
+    const tlsaResponse = await resolver.queryFresh(`_25._tcp.${host}`, "TLSA", { dnssec: true });
+    if (
+      tlsaResponse.transport !== "json" ||
+      tlsaResponse.message.Status !== 0 ||
+      tlsaResponse.message.AD !== true
+    ) {
+      return null;
+    }
+    const raw = records(tlsaResponse.message, 52);
+    const parsed = raw
+      .map((record) => parseTlsa(record.data))
+      .filter((record): record is TlsaRecord => record !== null);
+    if (parsed.length === 0 || parsed.length !== raw.length) return null;
+    const valid = parsed.every(
+      (record) =>
+        record.usage >= 0 &&
+        record.usage <= 3 &&
+        record.selector >= 0 &&
+        record.selector <= 1 &&
+        record.matchingType >= 0 &&
+        record.matchingType <= 2 &&
+        record.associationData !== "" &&
+        /^[0-9a-f]+$/i.test(record.associationData) &&
+        record.associationData.length <= 16 * 1024 &&
+        (record.matchingType !== 1 || record.associationData.length === 64) &&
+        (record.matchingType !== 2 || record.associationData.length === 128),
+    );
+    if (!valid) return null;
+    return parsed.map((record) => ({
+      usage: record.usage as 0 | 1 | 2 | 3,
+      selector: record.selector as 0 | 1,
+      matchingType: record.matchingType as 0 | 1 | 2,
+      associationData: record.associationData.toLowerCase(),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+function hasFreshQuery(
+  resolver: ReturnType<typeof narrowAssessmentContext>["resolver"],
+): resolver is CachedResolver {
+  return (
+    "queryFresh" in resolver &&
+    typeof (resolver as { queryFresh?: unknown }).queryFresh === "function"
+  );
+}
 
 function parseTlsa(value: string): TlsaRecord | null {
   const match = /^(\d+)\s+(\d+)\s+(\d+)\s+([0-9a-f]+)$/i.exec(value.trim());

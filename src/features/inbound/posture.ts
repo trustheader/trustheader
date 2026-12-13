@@ -153,7 +153,7 @@ export function createCorrespondentPostureScheduledHandler(
         tenantId: tenant,
         correspondentDomain: candidate.domain,
         assessedAt,
-        previousScore: previous?.score ?? null,
+        previousScore: previous?.score ?? previous?.previousScore ?? null,
         findings,
       });
       await dependencies.repository.save(posture);
@@ -389,6 +389,7 @@ function summarizeDmarc(finding: Finding | undefined): {
   }
   const observed = finding.observed ?? "";
   if (/^0 DMARC records$/u.test(observed)) return { validity: "absent", policy: "none" };
+  if (finding.status === "fail") return { validity: "malformed", policy: "none" };
   const policy = /; policy (none|quarantine|reject);/u.exec(observed)?.[1];
   if (policy === "none" || policy === "quarantine" || policy === "reject") {
     return { validity: "valid", policy };

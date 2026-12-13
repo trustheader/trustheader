@@ -29,7 +29,10 @@ import {
   createD1IngestHealthVolumeProvider,
   createIngestHealthEvaluator,
 } from "../alerting/evaluators/ingest-health";
-import { lockdownDriftEvaluator } from "../alerting/evaluators/lockdown-drift";
+import {
+  createLockdownDriftEvaluator,
+  lockdownDriftProvider,
+} from "../alerting/evaluators/lockdown-drift";
 import {
   createD1NewSenderProvider,
   createNewSenderEvaluator,
@@ -48,6 +51,11 @@ import {
 } from "../alerting/evaluators/registration-change";
 import { AlertMaintenanceProcessor, createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
+import {
+  createD1LockdownStateStore,
+  createLockdownVerifier,
+  refreshLockdownPortfolio,
+} from "../api/modules/lockdown";
 import { createCachedResolver } from "../assessment/cache";
 import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
 import type { AssessmentExecutionContext } from "../assessment/context";
@@ -156,8 +164,41 @@ export function createAlertEvaluationHandler(
       const evaluation = new AlertEvaluationEngine({
         store: repository,
         dispatcher,
-        evaluators: services.evaluators ?? defaultAlertEvaluators(env.DB),
+        evaluators: services.evaluators ?? defaultAlertEvaluators(env.DB, env.REPORTING_DOMAIN),
       });
+      if (
+        services.evaluators === undefined &&
+        env.REPORTING_DOMAIN.trim() !== "" &&
+        env.DNS_RESOLVER_PRIMARY.trim() !== "" &&
+        env.DNS_RESOLVER_SECONDARY.trim() !== ""
+      ) {
+        try {
+          const lockdownStore = createD1LockdownStateStore(env.DB, env.REPORTING_DOMAIN);
+          const lockdownResolver = createCachedResolver({
+            resolver: createResolver({
+              primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+              secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+            }),
+            cache: env.CACHE,
+            policy: {
+              ttlFloorSeconds: 60 * 60,
+              ttlCeilingSeconds: 24 * 60 * 60,
+              negativeTtlSeconds: 5 * 60,
+            },
+          });
+          await refreshLockdownPortfolio({
+            tenantId: ctx.tenantId,
+            store: lockdownStore,
+            verifier: createLockdownVerifier({
+              resolver: lockdownResolver,
+              observedMessageCount: (scopeTenantId, policyDomain) =>
+                loadLockdownObservedMessageCount(env.DB, scopeTenantId, policyDomain),
+            }),
+          });
+        } catch {
+          // Do not abort alert evaluation if lockdown verification encounters a transient failure.
+        }
+      }
       const policyDomains =
         services.listPolicyDomains === undefined
           ? await listAlertPolicyDomains(env.DB, ctx.tenantId)
@@ -189,11 +230,16 @@ export function createAlertEvaluationHandler(
   };
 }
 
-function defaultAlertEvaluators(database: D1Database): readonly AlertRuleEvaluatorV1[] {
+function defaultAlertEvaluators(
+  database: D1Database,
+  reportingDomain: string,
+): readonly AlertRuleEvaluatorV1[] {
   return [
     createRegistrationChangeEvaluator(createD1RegistrationChangeProvider(database)),
     createDependencyFailureEvaluator(createD1DependencyStateStore(database)),
-    lockdownDriftEvaluator,
+    createLockdownDriftEvaluator(
+      lockdownDriftProvider(createD1LockdownStateStore(database, reportingDomain)),
+    ),
     createIngestHealthEvaluator(
       createD1IngestHealthVolumeProvider(createD1TriageDatabase(database)),
     ),
@@ -205,6 +251,29 @@ function defaultAlertEvaluators(database: D1Database): readonly AlertRuleEvaluat
     createFailureSpikeEvaluator(createD1FailureSpikeProvider(database)),
     ...createInboundAlertEvaluators(createD1InboundAlertObservationProvider(database)),
   ];
+}
+
+async function loadLockdownObservedMessageCount(
+  database: D1Database,
+  tenantId: string,
+  policyDomain: string,
+): Promise<number | null> {
+  const row = (await database
+    .prepare(
+      `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
+       FROM report
+       LEFT JOIN dmarc_row
+         ON dmarc_row.tenant_id = report.tenant_id
+        AND dmarc_row.report_id = report.id
+       WHERE report.tenant_id = ? AND report.policy_domain = ?`,
+    )
+    .bind(tenantId, policyDomain)
+    .first()) as { readonly message_count?: unknown } | null;
+  return typeof row?.message_count === "number" &&
+    Number.isSafeInteger(row.message_count) &&
+    row.message_count >= 0
+    ? row.message_count
+    : null;
 }
 
 function alertDelivery(
@@ -327,8 +396,9 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             negativeTtlSeconds: 5 * 60,
           },
         });
+        const assessmentNow = Date.now();
         const assessmentInputs = await resolveBeforeAbort(
-          () => loadStoredAssessmentInputs(env, ctx.tenantId, domain),
+          () => loadStoredAssessmentInputs(env, ctx.tenantId, domain, assessmentNow),
           deadline.signal,
         );
         const monitoredDomain = await resolveBeforeAbort(
@@ -336,6 +406,12 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             fromAssessmentD1(() => createD1MonitoredDomainStore(env.DB).find(ctx.tenantId, domain)),
           deadline.signal,
         );
+        const intentionallyNonSending =
+          monitoredDomain?.intentionally_non_sending === 1
+            ? true
+            : monitoredDomain?.intentionally_non_sending === 0
+              ? false
+              : undefined;
         if (monitoredDomain !== null) {
           timing.step("dns-snapshot");
           const externalAuthorizationNames =
@@ -395,6 +471,9 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
           tenantId: ctx.tenantId,
           resolver,
           fetcher,
+          now: assessmentNow,
+          dnssecExpiryWarningMs: DEFAULT_DNSSEC_EXPIRY_WARNING_MS,
+          ...(intentionallyNonSending === undefined ? {} : { intentionallyNonSending }),
           ...(smtpProber === undefined ? {} : { smtpProber }),
           smtpProbeAuthorizer: createD1SmtpProbeAuthorizer(env.DB),
           abortSignal: deadline.signal,
@@ -503,34 +582,100 @@ type StoredAssessmentInputs = Partial<
     | "observedSourceIps"
     | "observedSourceIpsComplete"
     | "publicSuffixIndex"
+    | "reportVolume"
   >
 >;
 
 const MAX_OBSERVED_SOURCE_IPS = 1_000;
+const DEFAULT_DNSSEC_EXPIRY_WARNING_MS = 14 * 24 * 60 * 60 * 1_000;
+const REPORT_VOLUME_24H_MS = 24 * 60 * 60 * 1_000;
+const REPORT_VOLUME_30D_MS = 30 * 24 * 60 * 60 * 1_000;
 
 interface StoredSourceIpRow {
   readonly tenant_id: string;
   readonly source_ip: string;
 }
 
+interface StoredReportVolumeRow {
+  readonly volume_24h?: number | null;
+  readonly volume_30d?: number | null;
+}
+
 async function loadStoredAssessmentInputs(
   env: LeaseHandlerEnvironment,
   tenantId: string,
   domain: string,
+  nowMs: number,
 ): Promise<StoredAssessmentInputs> {
-  const [dkimSelectorObservations, observedSources, publicSuffixIndex] = await Promise.all([
-    fromAssessmentD1(() =>
-      listDkimSelectorObservations(createD1DkimSelectorDatabase(env.DB), tenantId, domain),
-    ),
-    fromAssessmentD1(() => loadObservedSourceIps(env.DB, tenantId, domain)),
-    loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }).catch(() => undefined),
-  ]);
+  const [dkimSelectorObservations, observedSources, reportVolume, publicSuffixIndex] =
+    await Promise.all([
+      fromAssessmentD1(() =>
+        listDkimSelectorObservations(createD1DkimSelectorDatabase(env.DB), tenantId, domain),
+      ),
+      fromAssessmentD1(() => loadObservedSourceIps(env.DB, tenantId, domain)),
+      fromAssessmentD1(() => loadReportVolume(env.DB, tenantId, domain, nowMs)),
+      loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }).catch(() => undefined),
+    ]);
   return {
     dkimSelectorObservations,
     observedSourceIps: observedSources.addresses,
     observedSourceIpsComplete: observedSources.complete,
+    reportVolume,
     ...(publicSuffixIndex === undefined ? {} : { publicSuffixIndex }),
   };
+}
+
+async function loadReportVolume(
+  database: D1Database,
+  tenantId: string,
+  domain: string,
+  nowMs: number,
+): Promise<number> {
+  const cutoff24hMs = Math.max(0, nowMs - REPORT_VOLUME_24H_MS);
+  const cutoff30dMs = Math.max(0, nowMs - REPORT_VOLUME_30D_MS);
+  const cutoff24hEpoch = Math.floor(cutoff24hMs / 1_000);
+  const cutoff30dEpoch = Math.floor(cutoff30dMs / 1_000);
+  const row = await database
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE
+           WHEN report.period_end >= ?3 OR report.received_at >= ?4 THEN row.count
+           ELSE 0 END), 0) AS volume_24h,
+         COALESCE(SUM(row.count), 0) AS volume_30d
+       FROM report
+       INNER JOIN dmarc_row AS row
+         ON row.tenant_id = report.tenant_id
+        AND row.report_id = report.id
+       WHERE report.tenant_id = ?1
+         AND report.policy_domain = ?2
+         AND report.report_type = 'dmarc-aggregate'
+         AND (report.authenticity_effective_disposition IS NULL
+           OR report.authenticity_effective_disposition = 'include')
+         AND (report.period_end >= ?5 OR report.received_at >= ?6)`,
+    )
+    .bind(
+      tenantId,
+      domain,
+      cutoff24hEpoch,
+      new Date(cutoff24hMs).toISOString(),
+      cutoff30dEpoch,
+      new Date(cutoff30dMs).toISOString(),
+    )
+    .first<StoredReportVolumeRow>();
+  const volume24h =
+    typeof row?.volume_24h === "number" &&
+    Number.isSafeInteger(row.volume_24h) &&
+    row.volume_24h >= 0
+      ? row.volume_24h
+      : 0;
+  const volume30d =
+    typeof row?.volume_30d === "number" &&
+    Number.isSafeInteger(row.volume_30d) &&
+    row.volume_30d >= 0
+      ? row.volume_30d
+      : 0;
+  if (volume24h > 0) return volume24h;
+  return volume30d > 0 ? Math.max(1, Math.ceil(volume30d / 30)) : 0;
 }
 
 async function loadObservedSourceIps(

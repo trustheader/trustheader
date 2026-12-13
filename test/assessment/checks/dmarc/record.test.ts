@@ -63,11 +63,11 @@ describe("DMARC record parsing", () => {
     expect(writeDmarcRecord({ p: "reject", fo: ["d"] })).not.toContain("ruf=");
   });
 
-  it("treats omitted p as the RFC 9989 default even without rua", () => {
+  it("rejects omitted p when no valid rua tag is published", () => {
     const parsed = parseDmarcRecord("v=DMARC1; adkim=s");
 
-    expect(parsed.valid).toBe(true);
-    expect(parsed.effectivePolicy).toBe("none");
+    expect(parsed.valid).toBe(false);
+    expect(parsed.effectivePolicy).toBeNull();
   });
 
   it("accepts a case-insensitive v tag name but keeps the DMARC1 value case-sensitive", () => {
@@ -144,7 +144,7 @@ describe("DMARC record parsing", () => {
     );
   });
 
-  it("flags mixed generations and malformed or ambiguous values", () => {
+  it("warns on mixed generations per RFC 9989 section 4.8 and fails malformed values", () => {
     const mixed = parseDmarcRecord(
       "v=DMARC1; p=reject; np=reject; pct=50; rua=mailto:a@reports.example",
     );
@@ -153,8 +153,8 @@ describe("DMARC record parsing", () => {
     );
 
     expect(mixed.generation).toBe("mixed");
-    expect(mixed.valid).toBe(false);
-    expect(mixed.errors).toContain("The record mixes current-only and legacy-only tags.");
+    expect(mixed.valid).toBe(true);
+    expect(mixed.warnings.join(" ")).toContain("mixes current-only and legacy-only tags");
     expect(malformed.valid).toBe(false);
     expect(malformed.errors).toEqual(
       expect.arrayContaining([
@@ -169,15 +169,15 @@ describe("DMARC record parsing", () => {
     );
   });
 
-  it("distinguishes common records and applies the current p=none fallback with or without rua", () => {
+  it("distinguishes common records and applies the RFC 9989 p=none fallback only when valid rua is present", () => {
     const withRua = parseDmarcRecord("v=DMARC1; rua=mailto:aggregate@reports.example");
     const withoutRua = parseDmarcRecord("v=DMARC1; adkim=r");
 
     expect(withRua.generation).toBe("common");
     expect(withRua.valid).toBe(true);
     expect(withRua.effectivePolicy).toBe("none");
-    expect(withoutRua.valid).toBe(true);
-    expect(withoutRua.effectivePolicy).toBe("none");
+    expect(withoutRua.valid).toBe(false);
+    expect(withoutRua.effectivePolicy).toBeNull();
   });
 
   it("calculates both existing and non-existent subdomain fallback chains", () => {
@@ -364,22 +364,24 @@ describe("DMARC record parsing properties", () => {
   it("round-trips arbitrary valid WritableDmarcRecord values and fallback policy chains", () => {
     fc.assert(
       fc.property(
-        fc.record({
-          p: fc.option(policyArb, { nil: undefined }),
-          t: fc.option(flagArb, { nil: undefined }),
-          psd: fc.option(psdArb, { nil: undefined }),
-          np: fc.option(policyArb, { nil: undefined }),
-          sp: fc.option(policyArb, { nil: undefined }),
-          adkim: fc.option(alignArb, { nil: undefined }),
-          aspf: fc.option(alignArb, { nil: undefined }),
-          rua: fc.option(fc.array(mailtoArb, { minLength: 1, maxLength: 3 }), { nil: undefined }),
-          ruf: fc.option(fc.array(mailtoArb, { minLength: 1, maxLength: 2 }), { nil: undefined }),
-          fo: fc.option(foArb, { nil: undefined }),
-          unknownTags: fc.option(
-            fc.uniqueArray(unknownTagArb, { selector: ({ name }) => name, maxLength: 2 }),
-            { nil: undefined },
-          ),
-        }),
+        fc
+          .record({
+            p: fc.option(policyArb, { nil: undefined }),
+            t: fc.option(flagArb, { nil: undefined }),
+            psd: fc.option(psdArb, { nil: undefined }),
+            np: fc.option(policyArb, { nil: undefined }),
+            sp: fc.option(policyArb, { nil: undefined }),
+            adkim: fc.option(alignArb, { nil: undefined }),
+            aspf: fc.option(alignArb, { nil: undefined }),
+            rua: fc.option(fc.array(mailtoArb, { minLength: 1, maxLength: 3 }), { nil: undefined }),
+            ruf: fc.option(fc.array(mailtoArb, { minLength: 1, maxLength: 2 }), { nil: undefined }),
+            fo: fc.option(foArb, { nil: undefined }),
+            unknownTags: fc.option(
+              fc.uniqueArray(unknownTagArb, { selector: ({ name }) => name, maxLength: 2 }),
+              { nil: undefined },
+            ),
+          })
+          .filter((input) => input.p !== undefined || input.rua !== undefined),
         (input) => {
           const clean = Object.fromEntries(
             Object.entries(input).filter(([, v]) => v !== undefined),
@@ -419,7 +421,7 @@ describe("DMARC record parsing properties", () => {
     );
   });
 
-  it("rejects mixed-generation records, missing legacy p, and case-mismatched v=dmarc1", () => {
+  it("warns on mixed-generation records, rejects missing legacy p, and rejects case-mismatched v=dmarc1", () => {
     fc.assert(
       fc.property(
         fc.constantFrom("np=reject", "psd=n", "t=y"),
@@ -428,7 +430,8 @@ describe("DMARC record parsing properties", () => {
         (currentTag, legacyTag, p) => {
           const mixed = parseDmarcRecord(`v=DMARC1; p=${p}; ${currentTag}; ${legacyTag}`);
           expect(mixed.generation).toBe("mixed");
-          expect(mixed.valid).toBe(false);
+          expect(mixed.valid).toBe(true);
+          expect(mixed.warnings.join(" ")).toContain("mixes current-only and legacy-only tags");
 
           const legacyWithoutP = parseDmarcRecord(`v=DMARC1; ${legacyTag}`);
           expect(legacyWithoutP.generation).toBe("legacy");

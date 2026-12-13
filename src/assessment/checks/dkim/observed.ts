@@ -55,9 +55,26 @@ const observedSelectorCheck = defineCheck({
       );
     }
 
+    const now = narrowed.now;
+    const activeObservations =
+      now === undefined
+        ? input.observations
+        : input.observations.filter(
+            (observation) =>
+              observation.lastSeen >=
+              Math.floor(now / 1_000) - DEFAULT_ACTIVE_SELECTOR_WINDOW_SECONDS,
+          );
+    if (activeObservations.length === 0) {
+      return observedFinding(
+        "skipped",
+        "No recently observed selectors",
+        "No report-observed selector had recent traffic within the 30-day recency window; retired selectors are not scored as active failures.",
+      );
+    }
+
     let assessments;
     try {
-      assessments = await assessDkimSelectors(input.observations, narrowed.resolver);
+      assessments = await assessDkimSelectors(activeObservations, narrowed.resolver);
     } catch {
       return observedFinding(
         "error",
@@ -132,8 +149,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-const CRITICAL_POSTURES: readonly DkimSelectorPosture[] = ["missing", "revoked", "critical"];
-const WARNING_POSTURES: readonly DkimSelectorPosture[] = ["weak", "testing", "invalid"];
+const DEFAULT_ACTIVE_SELECTOR_WINDOW_SECONDS = 30 * 24 * 60 * 60;
+const CRITICAL_POSTURES: readonly DkimSelectorPosture[] = [
+  "missing",
+  "revoked",
+  "critical",
+  "invalid",
+];
+const WARNING_POSTURES: readonly DkimSelectorPosture[] = ["weak", "testing"];
 
 function normalizeDomain(value: string): string {
   return value.trim().toLowerCase().replace(/\.$/u, "");

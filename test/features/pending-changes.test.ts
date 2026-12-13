@@ -124,6 +124,7 @@ describe("pending changes", () => {
   it("declines and expires without invoking the managed-record path, preserving tenant boundaries", async () => {
     const store = memoryStore();
     const restore = vi.fn();
+    const sendEvent = vi.fn(() => Promise.resolve());
     const service = createPendingChangeService({
       store,
       managedRecords: {
@@ -134,13 +135,17 @@ describe("pending changes", () => {
       audit: { record: vi.fn(() => Promise.resolve()) },
       workflow: {
         create: vi.fn(() => Promise.resolve()),
-        get: vi.fn(() => Promise.resolve({ sendEvent: vi.fn(() => Promise.resolve()) })),
+        get: vi.fn(() => Promise.resolve({ sendEvent })),
       },
       now: () => new Date("2026-08-25T00:00:00.000Z"),
       expiresInMs: 1,
     });
     const [declined] = await service.detect("tenant-a", "example.invalid", "operator");
     await service.decline("tenant-a", declined?.id ?? changeId, "operator");
+    expect(sendEvent).toHaveBeenCalledWith({
+      type: "decision",
+      payload: { changeId: declined?.id ?? changeId, decision: "declined" },
+    });
     const [expiring] = await service.detect("tenant-b", "other.invalid", "operator");
     await service.expire(
       "tenant-a",

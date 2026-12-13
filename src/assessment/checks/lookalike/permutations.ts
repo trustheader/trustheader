@@ -132,8 +132,8 @@ export function generateLookalikePermutations(
   const candidates = new Map<string, Set<LookalikeTechnique>>();
 
   const add = (brand: string, technique: LookalikeTechnique): void => {
-    const candidate = `${brand}.${target.suffix}`;
-    if (!isCandidateDomain(candidate) || candidate === target.root) return;
+    const candidate = toAsciiCandidate(`${brand}.${target.suffix}`);
+    if (candidate === null || isSelfOrSubdomain(candidate, target.root)) return;
     const existing = candidates.get(candidate);
     if (existing === undefined) {
       candidates.set(candidate, new Set([technique]));
@@ -189,8 +189,17 @@ export function generateLookalikePermutations(
     }
   }
 
-  for (const prefix of ["login", "secure", "account", "verify", "mail"]) {
-    addWithSuffix(`${prefix}.${target.brand}`, target.suffix, candidates, "subdomain-insertion");
+  for (let index = 1; index < characters.length; index += 1) {
+    const left = characters.slice(0, index).join("");
+    const right = characters.slice(index).join("");
+    if (left === "" || right === "" || left.endsWith("-") || right.startsWith("-")) continue;
+    addWithSuffix(
+      `${left}.${right}`,
+      target.suffix,
+      target.root,
+      candidates,
+      "subdomain-insertion",
+    );
   }
 
   add(`${target.brand}s`, "pluralisation");
@@ -207,8 +216,8 @@ export function generateLookalikePermutations(
     const suffix = target.suffix.includes(".")
       ? `${target.suffix.split(".").slice(0, -1).join(".")}.${replacement}`
       : replacement;
-    const candidate = `${target.brand}.${suffix}`;
-    if (!isCandidateDomain(candidate) || candidate === target.root) continue;
+    const candidate = toAsciiCandidate(`${target.brand}.${suffix}`);
+    if (candidate === null || isSelfOrSubdomain(candidate, target.root)) continue;
     const existing = candidates.get(candidate);
     if (existing === undefined) {
       candidates.set(candidate, new Set(["tld-swap"]));
@@ -273,17 +282,46 @@ function fallbackRegistrableDomain(domain: string): string | null {
 function addWithSuffix(
   brand: string,
   suffix: string,
+  targetRoot: string,
   candidates: Map<string, Set<LookalikeTechnique>>,
   technique: LookalikeTechnique,
 ): void {
-  const candidate = `${brand}.${suffix}`;
-  if (!isCandidateDomain(candidate)) return;
+  const candidate = toAsciiCandidate(`${brand}.${suffix}`);
+  if (candidate === null || isSelfOrSubdomain(candidate, targetRoot)) return;
   const existing = candidates.get(candidate);
   if (existing === undefined) {
     candidates.set(candidate, new Set([technique]));
   } else {
     existing.add(technique);
   }
+}
+
+function isSelfOrSubdomain(candidate: string, targetRoot: string): boolean {
+  return candidate === targetRoot || candidate.endsWith(`.${targetRoot}`);
+}
+
+function toAsciiCandidate(value: string): string | null {
+  if (!isCandidateDomain(value)) return null;
+  if (/^[\x20-\x7e]+$/u.test(value)) {
+    const ascii = value.toLowerCase();
+    return isAsciiCandidateDomain(ascii) ? ascii : null;
+  }
+  try {
+    const ascii = new URL(`https://${value}`).hostname.toLowerCase().replace(/\.$/u, "");
+    return ascii !== "" && isAsciiCandidateDomain(ascii) ? ascii : null;
+  } catch {
+    return null;
+  }
+}
+
+function isAsciiCandidateDomain(value: string): boolean {
+  if (value.length === 0 || value.length > 253) return false;
+  return value.split(".").every((label) => {
+    if (label.length === 0 || label.length > 63 || label.startsWith("-") || label.endsWith("-")) {
+      return false;
+    }
+    return /^[a-z0-9-]+$/u.test(label);
+  });
 }
 
 function replaceAt(characters: readonly string[], index: number, replacement: string): string {

@@ -238,7 +238,7 @@ function parseDualCidr(suffix: string):
 
 function validDomainSpec(value: string): boolean {
   if (value === "" || !validMacroString(value, false)) return false;
-  if (hasMacro(value)) return true;
+  if (hasMacro(value)) return validMacroDomainEnd(value);
   const normalized = value.endsWith(".") ? value.slice(0, -1) : value;
   if (normalized.length > 253 || !normalized.includes(".")) return false;
   const labels = normalized.split(".");
@@ -255,6 +255,38 @@ function validDomainSpec(value: string): boolean {
       )) &&
     /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(lastLabel) &&
     /[A-Za-z]/.test(lastLabel)
+  );
+}
+
+function validMacroDomainEnd(value: string): boolean {
+  let endsWithMacroExpand = false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charAt(index) !== "%") {
+      endsWithMacroExpand = false;
+      continue;
+    }
+    const next = value[index + 1];
+    if (next === "%" || next === "_" || next === "-") {
+      index += 1;
+      endsWithMacroExpand = index === value.length - 1;
+      continue;
+    }
+    if (next === "{") {
+      const end = value.indexOf("}", index + 2);
+      if (end === -1) return false;
+      index = end;
+      endsWithMacroExpand = index === value.length - 1;
+    }
+  }
+  if (endsWithMacroExpand) return true;
+  const trimmed = value.endsWith(".") ? value.slice(0, -1) : value;
+  const lastDot = trimmed.lastIndexOf(".");
+  if (lastDot === -1) return false;
+  const topLabel = trimmed.slice(lastDot + 1);
+  if (topLabel.length === 0 || topLabel.length > 63 || topLabel.includes("%")) return false;
+  return (
+    /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(topLabel) &&
+    (/[A-Za-z]/.test(topLabel) || topLabel.includes("-"))
   );
 }
 

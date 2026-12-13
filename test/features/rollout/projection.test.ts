@@ -913,7 +913,7 @@ describe("rollout policy stages", () => {
     expect(result.nextStep?.reason).toContain("removed");
   });
 
-  it("preserves report format and interval tags while removing legacy pct", () => {
+  it("strips obsolete legacy pct, rf, and ri tags when emitting RFC 9989 target records", () => {
     const result = buildRolloutAssessment(
       input({
         currentPolicy: {
@@ -924,9 +924,10 @@ describe("rollout policy stages", () => {
       }),
     );
 
-    expect(result.nextStep?.recordValue).toContain("rf=afrf");
-    expect(result.nextStep?.recordValue).toContain("ri=3600");
+    expect(result.nextStep?.recordValue).not.toContain("rf=");
+    expect(result.nextStep?.recordValue).not.toContain("ri=");
     expect(result.nextStep?.recordValue).not.toContain("pct=");
+    expect(result.nextStep?.recordValue).toContain("t=n");
   });
 
   it("floors fractional seconds from numeric milliseconds and timestamp strings", () => {

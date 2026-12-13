@@ -73,6 +73,44 @@ describe("pending-change workflow", () => {
     expect(service.expire).not.toHaveBeenCalled();
     expect(service.applyApproved).not.toHaveBeenCalled();
   });
+
+  it("fails fast without retrying on permanent DNS errors such as stale-current, denied, or conflict", async () => {
+    for (const reason of ["stale-current", "denied", "conflict"] as const) {
+      let applyCalls = 0;
+      const failApplying = vi.fn(() => Promise.resolve(change({ state: "failed" })));
+      const service = workflowService(change({ state: "approved" }), {
+        applyApproved: vi.fn(async () => {
+          applyCalls += 1;
+          throw Object.assign(new Error(`Permanent DNS error: ${reason}`), { code: reason });
+        }),
+        failApplying,
+      });
+      const step: PendingChangeWorkflowStep = {
+        do: async <T>(
+          _name: string,
+          optionsOrCallback: object | (() => Promise<T>),
+          callback?: () => Promise<T>,
+        ) => {
+          const fn = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
+          if (!fn) throw new Error("missing step callback");
+          let lastError: unknown;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            try {
+              return await fn();
+            } catch (error) {
+              lastError = error;
+            }
+          }
+          throw lastError;
+        },
+        waitForEvent: vi.fn(),
+      };
+
+      await expect(runPendingChangeWorkflow(service, event, step)).rejects.toThrow(reason);
+      expect(applyCalls).toBe(1);
+      expect(failApplying).toHaveBeenCalledWith("tenant-a", changeId, reason);
+    }
+  });
 });
 
 function change(overrides: Partial<PendingChange> = {}): PendingChange {

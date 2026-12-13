@@ -993,6 +993,110 @@ describe("report-authorization exact-value state machine", () => {
     expect(read).toHaveBeenCalledTimes(1);
     sqlite.close();
   });
+
+  it("does not call recursive readBack before writing MTA-STS discovery so recursive caches are not self-poisoned", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const events: string[] = [];
+    let current: readonly string[] = [];
+    const runtime = {
+      createPublisher: vi.fn(() => ({
+        read: async () => {
+          events.push("authoritative-read");
+          return current;
+        },
+        replace: async (
+          _name: string,
+          _type: string,
+          expected: readonly string[],
+          proposed: readonly string[],
+        ) => {
+          events.push("replace");
+          if (!same(current, expected)) return "stale-current" as const;
+          current = [...proposed];
+          return "applied" as const;
+        },
+      })),
+      readBack: vi.fn(async () => {
+        events.push("recursive-readback");
+        return { status: "verified" as const, values: current };
+      }),
+    };
+
+    await expect(
+      writeMtaStsDiscovery(
+        environment(database) as never,
+        { tenantId },
+        { domain: "nocachepoison.example.invalid", policyId: "abcdef0123456789" },
+        runtime,
+      ),
+    ).resolves.toEqual({ status: "verified" });
+    expect(events).toEqual(["authoritative-read", "replace", "recursive-readback"]);
+    sqlite.close();
+  });
+
+  it("expires a stale published dns_operation lock instead of permanently conflicting", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const staleTimestamp = new Date(Date.now() - 15 * 60 * 1_000).toISOString();
+    sqlite
+      .prepare(
+        `INSERT INTO dns_operation
+           (operation_id, tenant_id, canonical_fingerprint, name, record_type,
+            expected_current_json, proposed_json, first_attempt_at, state, attempts)
+         VALUES ('01K3C000000000000000000099', ?, 'stale-fp', ?, 'TXT', '[]', '["old"]', ?, 'published', 1)`,
+      )
+      .run(tenantId, operation.name, staleTimestamp);
+
+    let current: readonly string[] = ["old"];
+    const runtime = {
+      createPublisher: vi.fn(() => ({
+        read: async () => current,
+        replace: async (
+          _name: string,
+          _type: string,
+          expected: readonly string[],
+          proposed: readonly string[],
+        ) => {
+          if (!same(current, expected)) return "stale-current" as const;
+          current = [...proposed];
+          return "applied" as const;
+        },
+      })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: current })),
+    };
+
+    await expect(
+      applyExactValue(environment(database) as never, { tenantId }, operation, runtime),
+    ).resolves.toEqual({ status: "verified" });
+    expect(
+      sqlite
+        .prepare("SELECT state, last_error FROM dns_operation WHERE operation_id = ?")
+        .get("01K3C000000000000000000099"),
+    ).toEqual({ state: "failed", last_error: "stale-lock-expired" });
+    sqlite.close();
+  });
+
+  it("accepts UUID v4 operationId values consistently with managed-records", async () => {
+    const sqlite = schema();
+    const database = d1(sqlite);
+    const uuidOperation: ExactValueDnsOperation = {
+      ...operation,
+      operationId: "550e8400-e29b-41d4-a716-446655440000",
+    };
+    const runtime = {
+      createPublisher: vi.fn(() => ({
+        read: async () => ["old"],
+        replace: async () => "applied" as const,
+      })),
+      readBack: vi.fn(async () => ({ status: "verified" as const, values: ["new"] })),
+    };
+
+    await expect(
+      applyExactValue(environment(database) as never, { tenantId }, uuidOperation, runtime),
+    ).resolves.toEqual({ status: "verified" });
+    sqlite.close();
+  });
 });
 
 function txtWireResponse(value: string, status = 0, flags = 0x8000 | status): Uint8Array {

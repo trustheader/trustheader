@@ -144,6 +144,39 @@ describe("report-observed DKIM selector check", () => {
       observed: "Invalid selector observation input",
     });
   });
+
+  it("scores an invalid DKIM selector record as fail rather than warn", async () => {
+    const finding = await observedSelectorCheck.check.run({
+      domain: "example.invalid",
+      resolver: resolverReturning(dnsResponse("v=DKIM1; p=not!valid!base64")),
+      dkimSelectorObservations: observations(),
+    });
+
+    expect(finding.status).toBe("fail");
+    expect(finding.observed).toContain("rotating-2026: invalid");
+  });
+
+  it("excludes retired/revoked selectors with zero recent traffic outside the 30-day recency window", async () => {
+    const nowMs = Date.parse("2026-08-26T00:00:00.000Z");
+    const retiredLastSeen = Math.floor(nowMs / 1_000) - 45 * 24 * 60 * 60;
+    const finding = await observedSelectorCheck.check.run({
+      domain: "example.invalid",
+      resolver: resolverReturning(dnsResponse("v=DKIM1; p=")),
+      now: nowMs,
+      dkimSelectorObservations: [
+        {
+          domain: "example.invalid",
+          selector: "retired-2025",
+          sourceIp: "192.0.2.10",
+          firstSeen: retiredLastSeen - 86_400,
+          lastSeen: retiredLastSeen,
+        },
+      ],
+    });
+
+    expect(finding.status).toBe("skipped");
+    expect(finding.detail).toContain("recent");
+  });
 });
 
 function observations(): DkimSelectorObservation[] {

@@ -5,6 +5,12 @@ import type { DnsResponse } from "../../../shared/resolver";
 
 import { parseWireMessage } from "./wire";
 
+const FALLBACK_DIFFERENTIAL_TYPES = [
+  ["MX", 15],
+  ["NS", 2],
+  ["SOA", 6],
+] as const;
+
 const check: Check = {
   id: "dnssec-chain-broken",
   category: "dnssec",
@@ -30,14 +36,6 @@ const check: Check = {
         transport: "wire",
       }),
     );
-    const secondaryValidated = wire(
-      await context.resolver.query(context.domain, "A", {
-        dnssec: true,
-        checkingDisabled: false,
-        resolver: "secondary",
-        transport: "wire",
-      }),
-    );
     const ede = [...primaryValidated.extendedDnsErrors, ...primaryUnchecked.extendedDnsErrors];
     if (
       primaryValidated.status === 2 &&
@@ -49,6 +47,53 @@ const check: Check = {
         `Validated resolution returns SERVFAIL while CD=1 returns data: the DNSSEC chain is broken and prevents all validating resolution.${ede.length === 0 ? "" : ` ${ede.join("; ")}`}`,
       );
     }
+    if (
+      (primaryValidated.status === 2 || primaryValidated.status === 0) &&
+      primaryUnchecked.status === 0 &&
+      !primaryUnchecked.records.some((record) => record.section === "answer" && record.type === 1)
+    ) {
+      for (const [recordType, typeCode] of FALLBACK_DIFFERENTIAL_TYPES) {
+        const fallbackValidated = wire(
+          await context.resolver.query(context.domain, recordType, {
+            dnssec: true,
+            checkingDisabled: false,
+            transport: "wire",
+          }),
+        );
+        const fallbackUnchecked = wire(
+          await context.resolver.query(context.domain, recordType, {
+            dnssec: true,
+            checkingDisabled: true,
+            transport: "wire",
+          }),
+        );
+        if (
+          fallbackValidated.status === 2 &&
+          fallbackUnchecked.status === 0 &&
+          fallbackUnchecked.records.some(
+            (record) => record.section === "answer" && record.type === typeCode,
+          )
+        ) {
+          const fallbackEde = [
+            ...ede,
+            ...fallbackValidated.extendedDnsErrors,
+            ...fallbackUnchecked.extendedDnsErrors,
+          ];
+          return result(
+            "fail",
+            `Validated resolution returns SERVFAIL while CD=1 returns ${recordType} data: the DNSSEC chain is broken and prevents all validating resolution.${fallbackEde.length === 0 ? "" : ` ${fallbackEde.join("; ")}`}`,
+          );
+        }
+      }
+    }
+    const secondaryValidated = wire(
+      await context.resolver.query(context.domain, "A", {
+        dnssec: true,
+        checkingDisabled: false,
+        resolver: "secondary",
+        transport: "wire",
+      }),
+    );
     if (primaryValidated.status === 3 && primaryUnchecked.status === 3) {
       return result(
         "skipped",
@@ -83,7 +128,7 @@ const check: Check = {
   },
 };
 
-export default defineCheck(check, ["dnssec-records"]);
+export default defineCheck(check);
 
 function wire(response: DnsResponse) {
   if (response.transport !== "wire") {

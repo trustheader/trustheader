@@ -108,6 +108,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         claimed_at INTEGER NOT NULL,
         confirmed_at INTEGER
       );
+      CREATE INDEX IF NOT EXISTS event_claim_expiry ON event_claim (confirmed_at, claimed_at);
       CREATE TABLE IF NOT EXISTS pending_subject (
         kind TEXT NOT NULL,
         subject TEXT NOT NULL,
@@ -181,6 +182,12 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   claimEvent(key: string, withinMs: number): Promise<ClaimResult> {
     const eventKey = requiredValue(key, "event key");
     const now = Date.now();
+    this.ctx.storage.sql.exec(
+      `DELETE FROM event_claim WHERE confirmed_at < ?
+        OR (confirmed_at IS NULL AND claimed_at <= ?)`,
+      now - 30 * 86_400_000,
+      now - CLAIM_GRACE_MS,
+    );
     const existing = this.ctx.storage.sql
       .exec<ClaimRow>(
         `SELECT claim_token, claimed_at, confirmed_at
