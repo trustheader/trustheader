@@ -589,6 +589,7 @@
       },
       "vars": {
         "DEFAULT_TENANT_ID": "default",
+        "REPORTING_DOMAIN": "reports.example.invalid",
         "TELEMETRY_SERVICE_NAME": "prd-trustheader-mcp",
         "OTLP_EXPORT_ENDPOINT": "https://otlp.example.invalid/otlp"
       }

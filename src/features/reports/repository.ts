@@ -1053,6 +1053,14 @@ function warningState(
     : { state: "recorded", items: warnings };
 }
 
+export function reportConfidenceState(
+  score: number | null,
+): ReportBrowserItem["authenticity"]["state"] {
+  if (score === null) return "unknown";
+  if (score >= 80) return "high";
+  return score >= 60 ? "medium" : "low";
+}
+
 function authenticityViewFromRow(
   row: Record<string, unknown>,
   evidenceRecorded: boolean,
@@ -1107,14 +1115,7 @@ function authenticityViewFromRow(
     };
   }
   return {
-    state:
-      confidenceScore === null
-        ? "unknown"
-        : confidenceScore >= 80
-          ? "high"
-          : confidenceScore >= 60
-            ? "medium"
-            : "low",
+    state: reportConfidenceState(confidenceScore),
     label: confidenceScore === null ? "Observed at receipt" : `${String(confidenceScore)} of 100`,
     detail:
       detail ??

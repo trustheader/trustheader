@@ -461,7 +461,8 @@ function resolveProtectedValues(config, protectedConfig) {
         worker.vars[variableName] = protectedHostValue(
           protectedConfig,
           "vars",
-          workerName,
+          // MCP presents the same reporting records as the app.
+          workerName === "mcp" && variableName === "REPORTING_DOMAIN" ? "app" : workerName,
           variableName,
         );
       }

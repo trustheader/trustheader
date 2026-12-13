@@ -175,6 +175,7 @@ describe("deployment configuration resolution", () => {
     expect(result).toMatchObject({ error: "", output: "", status: 0 });
     expect(statSync(output).mode & 0o777).toBe(0o600);
     const resolved = JSON.parse(readFileSync(output, "utf8"));
+    expect(resolved.env.mcp.vars.REPORTING_DOMAIN).toBe("reports.example.invalid");
     expect(resolved.env.app.name).toBe("prd-trustheader-app");
     for (const name of ["app", "processor"]) {
       expect(resolved.env[name].send_email[0].allowed_destination_addresses).toEqual([
@@ -315,6 +316,7 @@ describe("deployment configuration resolution", () => {
     expect(resolved.env.report_auth_dns.vars.TELEMETRY_SERVICE_NAME).toBe(
       "prd-trustheader-report-authorization-dns",
     );
+    expect(resolved.env.mcp.vars.REPORTING_DOMAIN).toBe("reports.example.test");
     expect(resolved.env.mcp.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-mcp");
     expect(resolved.env.smtp_probe.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-smtp-probe");
     expect(resolved.env.public.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-public");

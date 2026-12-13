@@ -99,6 +99,7 @@ export interface AlertTemplateTriggerEvent {
 }
 
 export interface AlertHistoryQuery {
+  readonly offset?: number;
   readonly policyDomain?: string;
   readonly severity?: AlertSeverity;
   readonly limit: number;
@@ -234,9 +235,9 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
            AND rule.id = event.alert_rule_id
           WHERE ${conditions.join(" AND ")}
           ORDER BY event.created_at DESC, event.id DESC
-          LIMIT ?
+          LIMIT ? OFFSET ?
         `,
-        params: [...params, limit],
+        params: [...params, limit, query.offset ?? 0],
       });
       const events = rows.map((row) => historyFromRow(row, tenant));
       if (events.length === 0) return events;

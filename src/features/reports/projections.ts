@@ -151,6 +151,16 @@ export function buildAlignmentBreakdown(
     });
   }
 
+  return {
+    ...summariseAlignmentBuckets(counts),
+    details,
+    ...(hasOrigins ? { authenticityOrigins } : {}),
+  };
+}
+
+export function summariseAlignmentBuckets(
+  counts: Readonly<Record<AlignmentBucketKey, number>>,
+): Omit<AlignmentBreakdown, "details" | "authenticityOrigins"> {
   const totalMessages = bucketOrder.reduce((total, key) => total + counts[key], counts.unknown);
   const compliantMessages = counts.both + counts["dkim-only"] + counts["spf-only"];
   const failedMessages = counts.neither;
@@ -171,8 +181,6 @@ export function buildAlignmentBreakdown(
       percentage: percentage(counts[key], totalMessages),
       compliant: key === "unknown" ? null : key !== "neither",
     })),
-    details,
-    ...(hasOrigins ? { authenticityOrigins } : {}),
   };
 }
 
