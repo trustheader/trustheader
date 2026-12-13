@@ -152,6 +152,7 @@ export function createTlsrptHttpHandler({
         envelopeTo: "",
         messageId: null,
         rawSize,
+        ingestOrigin: "http-tlsrpt",
         keyGenerator,
         ...(fixedLengthStreamFactory === undefined ? {} : { fixedLengthStreamFactory }),
       });

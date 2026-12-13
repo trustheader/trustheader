@@ -342,6 +342,43 @@ describe("TLS-RPT report writer", () => {
       }),
     ).rejects.toMatchObject({ code: "invalid-payload" });
   });
+
+  it("batches 1000-detail TLS-RPT reports within D1 statement and 98-parameter limits", async () => {
+    const input = reportInput();
+    const firstPolicy = input.report.policies[0];
+    const firstFailure = firstPolicy?.failureDetails[0];
+    if (firstPolicy === undefined || firstFailure === undefined) {
+      throw new Error("fixture policy and failure are required");
+    }
+    const capturedBatches: (readonly SqlCommand[])[] = [];
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        const result = command.sql.includes("FROM monitored_domain")
+          ? { tenant_id: "default", is_active: 1 }
+          : null;
+        return Promise.resolve(result as T | null);
+      },
+      batch: async (commands) => {
+        capturedBatches.push(commands);
+      },
+    };
+    const failures = Array.from({ length: 1_000 }, () => firstFailure);
+
+    const result = await writeTlsRptReport(database, {
+      ...input,
+      report: {
+        ...input.report,
+        policies: [{ ...firstPolicy, failureDetails: failures }],
+      },
+    });
+
+    expect(result).toMatchObject({ status: "stored", failureDetailCount: 1_000 });
+    const commands = capturedBatches[0] ?? [];
+    expect(commands.length).toBeLessThan(900);
+    for (const command of commands) {
+      expect(command.params.length).toBeLessThanOrEqual(98);
+    }
+  });
 });
 
 function reportInput() {

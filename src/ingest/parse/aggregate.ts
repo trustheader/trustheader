@@ -1,6 +1,6 @@
 import type { SaxesTagNS } from "saxes";
 import { SaxesParser } from "saxes";
-import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
+import { pushBenignParseWarning, ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
 import { extractBimiReporting } from "./bimi-reporting";
 
 import type {
@@ -37,6 +37,8 @@ export const DMARC_CURRENT_NAMESPACE = "urn:ietf:params:xml:ns:dmarc-2.0";
 const MAX_XML_DEPTH = 64;
 const MAX_TEXT_LENGTH = 1_048_576;
 const MAX_CHUNK_LENGTH = 16_384;
+const MAX_METADATA_ERRORS = 64;
+const MAX_METADATA_ERROR_LENGTH = 512;
 const MIN_PERIOD_SECONDS = 0;
 const MAX_PERIOD_SECONDS = 4_102_444_800;
 const SAFE_XML_ENTITIES: Record<string, string> = Object.freeze({
@@ -204,8 +206,7 @@ function createState(ingestBudget: ReceiptIngestBudget): MutableState {
 }
 
 function warning(state: MutableState, code: string, message: string, path: string | null): void {
-  state.ingestBudget.charge("parseWarnings");
-  state.warnings.push({ code, message, path });
+  pushBenignParseWarning(state.ingestBudget, state.warnings, { code, message, path });
 }
 
 function pathOf(stack: Frame[]): string {
@@ -532,9 +533,30 @@ function onCloseTag(state: MutableState, tagName: string): void {
     state.metadata.extraContactInfo = value;
   else if (path === "feedback/report_metadata/report_id") state.metadata.reportId = value;
   else if (path === "feedback/report_metadata/generator") state.metadata.generator = value;
-  else if (path === "feedback/report_metadata/error" && value !== null)
-    state.metadata.errors.push(value);
-  else if (path === "feedback/report_metadata/date_range/begin")
+  else if (path === "feedback/report_metadata/error" && value !== null) {
+    if (state.metadata.errors.length >= MAX_METADATA_ERRORS) {
+      warning(
+        state,
+        "metadata-errors-truncated",
+        "Additional report metadata error entries were omitted after reaching the parser ceiling.",
+        path,
+      );
+    } else {
+      const bounded =
+        value.length > MAX_METADATA_ERROR_LENGTH
+          ? value.slice(0, MAX_METADATA_ERROR_LENGTH)
+          : value;
+      if (bounded.length < value.length) {
+        warning(
+          state,
+          "metadata-error-truncated",
+          "A report metadata error entry was truncated to the parser length ceiling.",
+          path,
+        );
+      }
+      state.metadata.errors.push(bounded);
+    }
+  } else if (path === "feedback/report_metadata/date_range/begin")
     state.metadata.dateRange.begin = integerValue(state, value, path);
   else if (path === "feedback/report_metadata/date_range/end")
     state.metadata.dateRange.end = integerValue(state, value, path);
@@ -566,8 +588,13 @@ function onCloseTag(state: MutableState, tagName: string): void {
   if (parent?.local === "row" && state.currentRecord) {
     if (frame.local === "source_ip")
       state.currentRecord.row.sourceIp = normaliseIp(state, value, path);
-    else if (frame.local === "count")
-      state.currentRecord.row.count = integerValue(state, value, path);
+    else if (frame.local === "count") {
+      const parsedCount = integerValue(state, value, path);
+      state.currentRecord.row.count = parsedCount;
+      if (parsedCount !== null && parsedCount < 0) {
+        warning(state, "invalid-count", "Record count must be a non-negative integer.", path);
+      }
+    }
   }
 
   if (parent?.local === "policy_evaluated" && state.currentPolicyEvaluated) {

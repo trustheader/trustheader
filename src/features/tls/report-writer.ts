@@ -1,7 +1,11 @@
 import { ReceiptIngestBudget } from "../../ingest/budget";
 import type { ParsedTlsRptReport, TlsRptParseWarning } from "../../ingest/parse/tlsrpt";
 import { MalformedInput } from "../../shared/errors";
-import type { ReportDatabase, SqlCommand } from "../../storage/report-writer";
+import {
+  batchMultiRowInserts,
+  type ReportDatabase,
+  type SqlCommand,
+} from "../../storage/report-writer";
 
 export interface TlsRptReportInput {
   readonly tenantId: string;
@@ -54,26 +58,23 @@ const insertReportSql = `
   ) VALUES (?, ?, 'tlsrpt', ?, ?, ?, ?, ?, ?, ?, 'rfc8460', ?, ?, ?, ?, ?)
 `;
 
-const insertWarningSql = `
+const insertWarningPrefixSql = `
   INSERT INTO report_warning (
     tenant_id, report_id, warning_index, code, path, message
-  ) VALUES (?, ?, ?, ?, ?, ?)
-`;
+  )`;
 
-const insertPolicySql = `
+const insertPolicyPrefixSql = `
   INSERT INTO tlsrpt_policy (
     id, tenant_id, report_id, policy_type, policy_domain, mx_host,
     success_count, failure_count
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-`;
+  )`;
 
-const insertFailureSql = `
+const insertFailurePrefixSql = `
   INSERT INTO tlsrpt_failure (
     tenant_id, tlsrpt_policy_id, result_type, sending_mta_ip,
     receiving_mx_hostname, receiving_mx_helo, receiving_ip,
     failed_session_count, additional_information, failure_reason_code
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`;
+  )`;
 
 export async function writeTlsRptReport(
   database: ReportDatabase,
@@ -107,13 +108,60 @@ export async function writeTlsRptReport(
   const nextId = options.idGenerator ?? generateIntegerId;
   const reportId = nextId();
   const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
-  const statementCount =
+  const logicalRowCount =
     1 +
     input.warnings.length +
     input.report.policies.length +
     input.report.policies.reduce((total, policy) => total + policy.failureDetails.length, 0);
-  ingestBudget.charge("d1LogicalRows", statementCount);
-  ingestBudget.charge("d1Statements", statementCount);
+
+  const warningRows = input.warnings.map(
+    (warning, warningIndex) =>
+      [
+        input.tenantId,
+        reportId,
+        warningIndex,
+        warning.code,
+        warning.path,
+        warning.message,
+      ] as const,
+  );
+  const policyRows: (readonly unknown[])[] = [];
+  const failureRows: (readonly unknown[])[] = [];
+  let failureDetailCount = 0;
+
+  for (const policy of input.report.policies) {
+    const policyFields = requiredPolicyFields(policy, fields.policyDomain);
+    const policyId = nextId();
+    policyRows.push([
+      policyId,
+      input.tenantId,
+      reportId,
+      policyFields.policyType,
+      fields.policyDomain,
+      policyFields.mxHost,
+      policyFields.successCount,
+      policyFields.failureCount,
+    ]);
+    for (const failure of policy.failureDetails) {
+      if (failure.resultType === null || failure.failedSessionCount === null) {
+        invalidParsedReport();
+      }
+      failureDetailCount += 1;
+      failureRows.push([
+        input.tenantId,
+        policyId,
+        failure.resultType,
+        failure.sendingMtaIp,
+        failure.receivingMxHostname,
+        failure.receivingMxHelo,
+        failure.receivingIp,
+        failure.failedSessionCount,
+        failure.additionalInformation,
+        failure.failureReasonCode,
+      ]);
+    }
+  }
+
   const commands: SqlCommand[] = [
     {
       sql: insertReportSql,
@@ -134,54 +182,13 @@ export async function writeTlsRptReport(
         input.envelopeFrom,
       ],
     },
+    ...batchMultiRowInserts(insertWarningPrefixSql, 6, warningRows),
+    ...batchMultiRowInserts(insertPolicyPrefixSql, 8, policyRows),
+    ...batchMultiRowInserts(insertFailurePrefixSql, 10, failureRows),
   ];
 
-  for (const [warningIndex, warning] of input.warnings.entries()) {
-    commands.push({
-      sql: insertWarningSql,
-      params: [input.tenantId, reportId, warningIndex, warning.code, warning.path, warning.message],
-    });
-  }
-
-  let failureDetailCount = 0;
-  for (const policy of input.report.policies) {
-    const policyFields = requiredPolicyFields(policy, fields.policyDomain);
-    const policyId = nextId();
-    commands.push({
-      sql: insertPolicySql,
-      params: [
-        policyId,
-        input.tenantId,
-        reportId,
-        policyFields.policyType,
-        fields.policyDomain,
-        policyFields.mxHost,
-        policyFields.successCount,
-        policyFields.failureCount,
-      ],
-    });
-    for (const failure of policy.failureDetails) {
-      if (failure.resultType === null || failure.failedSessionCount === null) {
-        invalidParsedReport();
-      }
-      failureDetailCount += 1;
-      commands.push({
-        sql: insertFailureSql,
-        params: [
-          input.tenantId,
-          policyId,
-          failure.resultType,
-          failure.sendingMtaIp,
-          failure.receivingMxHostname,
-          failure.receivingMxHelo,
-          failure.receivingIp,
-          failure.failedSessionCount,
-          failure.additionalInformation,
-          failure.failureReasonCode,
-        ],
-      });
-    }
-  }
+  ingestBudget.charge("d1LogicalRows", logicalRowCount);
+  ingestBudget.charge("d1Statements", commands.length);
 
   try {
     await database.batch(commands);
@@ -310,7 +317,7 @@ function mxHostForStorage(value: string | readonly string[] | null): string | nu
 }
 
 function epochSeconds(value: string): number {
-  const timestamp = Date.parse(value);
+  const timestamp = Date.parse(value.replace("t", "T").replace("z", "Z"));
   if (!Number.isFinite(timestamp)) return invalidParsedReport();
   return Math.floor(timestamp / 1_000);
 }

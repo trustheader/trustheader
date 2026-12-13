@@ -8,7 +8,6 @@ import { verifySignedProbeRequest } from "../smtp-probe/auth";
 import {
   createDurableProbeAdmission,
   handleSmtpProbeRequest,
-  pruneExpiredProbeSecurityState,
   type SmtpProbeContainerInvocation,
 } from "../smtp-probe/gateway";
 
@@ -22,6 +21,110 @@ interface SmtpProbeWorkerEnvironment extends OtlpExportEnvironment {
 
 const SINGLETON_NAME = "smtp-probe-v1";
 const CONTAINER_PORT = 8080;
+const MAX_CONTAINER_RESPONSE_BYTES = 64 * 1024;
+const PRUNE_INTERVAL_MS = 30_000;
+const DEFAULT_PRUNE_PAGE_SIZE = 128;
+const DEFAULT_PRUNE_MAX_PAGES_PER_PREFIX = 2;
+
+export async function readBoundedContainerJson(
+  response: Response,
+  maximumBytes = MAX_CONTAINER_RESPONSE_BYTES,
+): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maximumBytes) {
+    await response.body?.cancel();
+    throw new Error("SMTP probe container response exceeds the maximum size");
+  }
+  if (response.body === null) {
+    return JSON.parse("");
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maximumBytes) {
+        await reader.cancel();
+        throw new Error("SMTP probe container response exceeds the maximum size");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body));
+}
+
+export async function pruneBoundedProbeSecurityState(
+  storage: DurableObjectStorage,
+  options: {
+    readonly now?: number;
+    readonly maxPagesPerPrefix?: number;
+    readonly pageSize?: number;
+    readonly cursors?: { nonce?: string | undefined; rate?: string | undefined };
+  } = {},
+): Promise<void> {
+  const cutoff = options.now ?? Date.now();
+  const maxPages = options.maxPagesPerPrefix ?? DEFAULT_PRUNE_MAX_PAGES_PER_PREFIX;
+  const pageSize = options.pageSize ?? DEFAULT_PRUNE_PAGE_SIZE;
+  const nextNonceCursor = await pruneStoredPrefixBounded<number>(
+    storage,
+    "nonce:",
+    (expiresAt) => typeof expiresAt === "number" && expiresAt <= cutoff,
+    pageSize,
+    maxPages,
+    options.cursors?.nonce,
+  );
+  const nextRateCursor = await pruneStoredPrefixBounded<{ expiresAt: number }>(
+    storage,
+    "rate:",
+    (value) => typeof value?.expiresAt === "number" && value.expiresAt <= cutoff,
+    pageSize,
+    maxPages,
+    options.cursors?.rate,
+  );
+  if (options.cursors !== undefined) {
+    options.cursors.nonce = nextNonceCursor;
+    options.cursors.rate = nextRateCursor;
+  }
+}
+
+async function pruneStoredPrefixBounded<T>(
+  storage: DurableObjectStorage,
+  prefix: string,
+  expired: (value: T) => boolean,
+  pageSize: number,
+  maxPages: number,
+  initialStartAfter: string | undefined,
+): Promise<string | undefined> {
+  let startAfter = initialStartAfter;
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    const page = await storage.list<T>({
+      prefix,
+      limit: pageSize,
+      ...(startAfter === undefined ? {} : { startAfter }),
+    });
+    const entries = [...page];
+    const expiredKeys = entries.filter(([, value]) => expired(value)).map(([key]) => key);
+    for (let offset = 0; offset < expiredKeys.length; offset += 128) {
+      await storage.delete(expiredKeys.slice(offset, offset + 128));
+    }
+    if (entries.length < pageSize) return undefined;
+    const lastKey = entries.at(-1)?.[0];
+    if (lastKey === undefined) return undefined;
+    startAfter = lastKey;
+  }
+  return startAfter;
+}
 
 /** Route-less service-binding entrypoint. All useful work remains inside the singleton DO. */
 export default class SmtpProbeEntrypoint extends WorkerEntrypoint<SmtpProbeWorkerEnvironment> {
@@ -46,6 +149,8 @@ export class SmtpProbeContainer extends Container<SmtpProbeWorkerEnvironment> {
   sleepAfter = "5m";
   enableInternet = true;
   private readonly admission = createDurableProbeAdmission(this.ctx.storage);
+  private lastPrunedAt = 0;
+  private readonly pruneCursors: { nonce?: string | undefined; rate?: string | undefined } = {};
 
   /**
    * Retained only to drain schedule rows persisted by earlier versions. Do not reschedule here:
@@ -54,24 +159,31 @@ export class SmtpProbeContainer extends Container<SmtpProbeWorkerEnvironment> {
    * them, which loops the alarm.
    */
   async pruneExpiredSecurityState(): Promise<void> {
-    await pruneExpiredProbeSecurityState(this.ctx.storage);
+    await pruneBoundedProbeSecurityState(this.ctx.storage, { cursors: this.pruneCursors });
   }
 
   override async fetch(request: Request): Promise<Response> {
-    // Nonce and rate state only grows when requests arrive, so prune it here rather than on a timer.
-    this.ctx.waitUntil(
-      pruneExpiredProbeSecurityState(this.ctx.storage).catch((error: unknown) => {
-        console.error(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "error",
-            event: "smtp-probe-prune-failed",
-            worker: "smtp_probe",
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
-      }),
-    );
+    // Nonce and rate state only grows when requests arrive, so prune bounded slices on an interval.
+    const now = Date.now();
+    if (now - this.lastPrunedAt >= PRUNE_INTERVAL_MS) {
+      this.lastPrunedAt = now;
+      this.ctx.waitUntil(
+        pruneBoundedProbeSecurityState(this.ctx.storage, {
+          now,
+          cursors: this.pruneCursors,
+        }).catch((error: unknown) => {
+          console.error(
+            JSON.stringify({
+              timestamp: new Date().toISOString(),
+              level: "error",
+              event: "smtp-probe-prune-failed",
+              worker: "smtp_probe",
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        }),
+      );
+    }
     return this.handleProbe(request);
   }
 
@@ -108,15 +220,11 @@ export class SmtpProbeContainer extends Container<SmtpProbeWorkerEnvironment> {
       }),
       CONTAINER_PORT,
     );
-    if (!response.ok) throw new Error("SMTP probe container rejected the request");
-    const declared = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > 64 * 1024) {
-      throw new Error("SMTP probe container response exceeds the maximum size");
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error("SMTP probe container rejected the request");
     }
-    const body = new Uint8Array(await response.arrayBuffer());
-    if (body.byteLength > 64 * 1024)
-      throw new Error("SMTP probe container response exceeds the maximum size");
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(body));
+    return readBoundedContainerJson(response, MAX_CONTAINER_RESPONSE_BYTES);
   }
 }
 

@@ -32,6 +32,56 @@ it("dead-letters a permanent failure without blocking a successful sibling", asy
   expect(second.retry).not.toHaveBeenCalled();
 });
 
+it("redacts failure-sensitive envelope metadata and raw detail before sending to DLQ", async () => {
+  const failureMessage = queueMessage({
+    ...messageBody("failure-dlq"),
+    r2Key: "raw/dmarc-failure/2026-08-18/01K2FAIL000000000000000000.eml",
+    reportTypeHint: "dmarc-failure",
+    envelopeFrom: "private-user@sender.example.invalid",
+    envelopeTo: "private-token@reports.example.invalid",
+    messageId: "<private-id@sender.example.invalid>",
+  });
+  const sent: unknown[] = [];
+
+  await processQueueBatch(
+    { messages: [failureMessage] },
+    {
+      process: () =>
+        Promise.reject(
+          new PermanentQueueFailure(
+            "failure-parse-failed",
+            "sensitive raw body snippet: private-subject-text",
+            true,
+          ),
+        ),
+    },
+    {
+      send: async (envelope) => {
+        sent.push(envelope);
+      },
+    },
+  );
+
+  expect(sent).toEqual([
+    {
+      body: expect.objectContaining({
+        envelopeFrom: "sender.example.invalid",
+        envelopeTo: "reports.example.invalid",
+        messageId: null,
+      }),
+      attempts: 1,
+      failure: {
+        code: "failure-parse-failed",
+        detail: "failure-parse-failed",
+      },
+    },
+  ]);
+  expect(JSON.stringify(sent)).not.toContain("private-user");
+  expect(JSON.stringify(sent)).not.toContain("private-token");
+  expect(JSON.stringify(sent)).not.toContain("private-id");
+  expect(JSON.stringify(sent)).not.toContain("private-subject-text");
+});
+
 it("retries only the transiently failing message with explicit backoff", async () => {
   const message = queueMessage(messageBody("transient"));
 

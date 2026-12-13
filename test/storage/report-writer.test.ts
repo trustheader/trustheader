@@ -175,7 +175,7 @@ it("submits the report and every child row in one transactional batch", async ()
   });
   expect(batch).toHaveBeenCalledOnce();
   const batched = batch.mock.calls[0]?.[0] ?? [];
-  expect(batched).toHaveLength(11);
+  expect(batched).toHaveLength(7);
   expect(batched.map((statement) => statement.sql)).toEqual(
     expect.arrayContaining([
       expect.stringContaining("INSERT INTO report"),
@@ -558,3 +558,88 @@ function aggregateInput() {
     } satisfies ParsedAggregateReport,
   };
 }
+
+it("batches 300+ record DMARC reports within D1 statement and 98-parameter limits", async () => {
+  const capturedBatches: (readonly SqlCommand[])[] = [];
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch: async (commands) => {
+      capturedBatches.push(commands);
+    },
+  };
+  const base = aggregateInput();
+  const baseRecord = base.report.records[0];
+  if (baseRecord === undefined) throw new Error("base record missing");
+  const records = Array.from({ length: 300 }, (_, index) => ({
+    ...baseRecord,
+    row: { ...baseRecord.row, sourceIp: `192.0.2.${String(index % 255)}` },
+  }));
+  const warnings = Array.from({ length: 256 }, (_, index) => ({
+    code: "missing-selector",
+    message: "DKIM authentication results have no selector.",
+    path: `feedback/record/${String(index)}`,
+  }));
+
+  const result = await writeAggregateReport(
+    db,
+    {
+      ...base,
+      warnings,
+      report: { ...base.report, records },
+    },
+    { idGenerator: sequentialIds(500) },
+  );
+
+  expect(result).toMatchObject({ status: "stored", detailRowCount: 300 });
+  const commands = capturedBatches[0] ?? [];
+  expect(commands.length).toBeLessThan(900);
+  for (const command of commands) {
+    expect(command.params.length).toBeLessThanOrEqual(98);
+  }
+});
+
+it.each([
+  ["negative periodStart", { begin: -1, end: 100 }],
+  ["inverted period", { begin: 200, end: 100 }],
+] as const)("rejects %s with MalformedInput", async (_label, range) => {
+  const base = aggregateInput();
+  const db: ReportDatabase = {
+    first: () => Promise.reject(new Error("database must not be queried")),
+    batch: () => Promise.reject(new Error("database must not be written")),
+  };
+  await expect(
+    writeAggregateReport(db, {
+      ...base,
+      report: {
+        ...base.report,
+        reportMetadata: { ...base.report.reportMetadata, dateRange: range },
+      },
+    }),
+  ).rejects.toMatchObject({ kind: "malformed-input", code: "invalid-payload" });
+});
+
+it("rejects negative record count with MalformedInput", async () => {
+  const base = aggregateInput();
+  const baseRecord = base.report.records[0];
+  if (baseRecord === undefined) throw new Error("base record missing");
+  const db: ReportDatabase = {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      const result = command.sql.includes("FROM monitored_domain") ? { is_active: 1 } : null;
+      return Promise.resolve(result as T | null);
+    },
+    batch: () => Promise.reject(new Error("database must not be written")),
+  };
+
+  await expect(
+    writeAggregateReport(db, {
+      ...base,
+      report: {
+        ...base.report,
+        records: [{ ...baseRecord, row: { ...baseRecord.row, count: -5 } }],
+      },
+    }),
+  ).rejects.toMatchObject({ kind: "malformed-input", code: "invalid-payload" });
+});

@@ -92,7 +92,12 @@ interface RetryState {
 interface Claim {
   readonly id: string;
   readonly kind: ClaimKind;
-  readonly previousPhase: "reserved" | "awaiting-authority" | "ready" | "abandoned";
+  readonly previousPhase:
+    | "reserved"
+    | "awaiting-authority"
+    | "ready"
+    | "authority-rejected"
+    | "abandoned";
   readonly expiresAt: number;
 }
 
@@ -317,16 +322,18 @@ export function createDurableInboxStateMachine(
           .filter((candidate) => deletionEligible(candidate, now))
           .sort(byR2Key)[0];
         if (record === undefined) return { status: "empty" as const };
-        const previous = record.phase === "reserved" ? "reserved" : "abandoned";
-        const claim = makeClaim(state, "deletion", previous, now, limits.claimLeaseMs);
-        record.phase = "deletion-claimed";
-        record.claim = claim;
-        return {
-          status: "deletion-claimed" as const,
-          r2Key: record.r2Key,
-          claimId: claim.id,
-          archiveCommitted: record.archiveCommitted,
-        };
+        return claimDeletion(state, record, now, limits.claimLeaseMs);
+      });
+    },
+
+    claimDeletionFor(r2Key: string, now: number) {
+      assertKeyAndNow({ r2Key, now });
+      return transaction((state) => {
+        const record = recordFor(state, r2Key);
+        if (record === undefined || !deletionEligible(record, now)) {
+          return { status: "empty" as const };
+        }
+        return claimDeletion(state, record, now, limits.claimLeaseMs);
       });
     },
 
@@ -384,6 +391,7 @@ export function createEmptyDurableInboxState(): DurableInboxState {
 function nextActionAt(state: DurableInboxState, now: number): number | null {
   const candidates = state.records.map((record) => {
     if (record.claim !== null) return record.claim.expiresAt;
+    if (record.phase === "authority-rejected" || record.phase === "abandoned") return now;
     if (record.phase === "awaiting-authority") return record.authorityRetry.notBefore;
     if (record.phase === "ready") {
       return Math.max(record.authorityRetry.notBefore, record.publicationRetry.notBefore);
@@ -497,12 +505,38 @@ function applyDirectoryResult(
   return { status: "authorised" as const, r2Key: record.r2Key };
 }
 
+function claimDeletion(
+  state: DurableInboxState,
+  record: DurableInboxRecord,
+  now: number,
+  leaseMs: number,
+) {
+  const authorityRejected = record.phase === "authority-rejected";
+  const previous: "reserved" | "authority-rejected" | "abandoned" =
+    record.phase === "reserved"
+      ? "reserved"
+      : authorityRejected
+        ? "authority-rejected"
+        : "abandoned";
+  const claim = makeClaim(state, "deletion", previous, now, leaseMs);
+  record.phase = "deletion-claimed";
+  record.claim = claim;
+  return {
+    status: "deletion-claimed" as const,
+    r2Key: record.r2Key,
+    claimId: claim.id,
+    archiveCommitted: record.archiveCommitted,
+    reservedAt: record.reservedAt,
+    authorityRejected,
+  };
+}
+
 function deletionEligible(record: DurableInboxRecord, now: number): boolean {
+  // Terminal records leave the inbox immediately. Only rejected or uncommitted raw is deleted.
   return (
-    record.expiresAt <= now &&
-    (record.phase === "reserved" ||
-      record.phase === "authority-rejected" ||
-      record.phase === "abandoned")
+    record.phase === "authority-rejected" ||
+    record.phase === "abandoned" ||
+    (record.expiresAt <= now && record.phase === "reserved")
   );
 }
 
@@ -639,12 +673,20 @@ function activeIdentityExceeds(
   return identities.size > limits.activeIdentityCapacity && identities.size > existingCount;
 }
 
+function holdsCapacity(record: DurableInboxRecord): boolean {
+  return (
+    record.phase !== "authority-rejected" &&
+    !(record.phase === "deletion-claimed" && record.claim?.previousPhase === "authority-rejected")
+  );
+}
+
 function observe(state: DurableInboxState) {
+  const activeRecords = state.records.filter(holdsCapacity);
   return {
-    bytesReserved: state.records.reduce((total, record) => total + record.rawBytes, 0),
-    objectsReserved: state.records.length,
+    bytesReserved: activeRecords.reduce((total, record) => total + record.rawBytes, 0),
+    objectsReserved: activeRecords.length,
     activeIdentities: new Set(
-      state.records
+      activeRecords
         .filter((record) => record.authority !== null)
         .map((record) => identity(record.authority as DurableInboxAuthority)),
     ).size,
@@ -981,10 +1023,13 @@ function assertRecordShape(value: unknown): asserts value is DurableInboxRecord 
   if (
     record.phase === "deletion-claimed" &&
     (record.claim?.kind !== "deletion" ||
-      (record.claim.previousPhase !== "reserved" && record.claim.previousPhase !== "abandoned") ||
+      (record.claim.previousPhase !== "reserved" &&
+        record.claim.previousPhase !== "authority-rejected" &&
+        record.claim.previousPhase !== "abandoned") ||
       (record.claim.previousPhase === "reserved" &&
         (record.archiveCommitted || record.authority !== null || record.authorityCurrent)) ||
-      (record.claim.previousPhase === "abandoned" &&
+      ((record.claim.previousPhase === "abandoned" ||
+        record.claim.previousPhase === "authority-rejected") &&
         (!record.archiveCommitted || record.authority !== null || record.authorityCurrent)))
   )
     fail("durable inbox state is corrupt");
@@ -1038,6 +1083,7 @@ function assertClaim(value: unknown): asserts value is Claim {
     (value.previousPhase !== "reserved" &&
       value.previousPhase !== "awaiting-authority" &&
       value.previousPhase !== "ready" &&
+      value.previousPhase !== "authority-rejected" &&
       value.previousPhase !== "abandoned")
   )
     fail("durable inbox state is corrupt");

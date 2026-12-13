@@ -175,6 +175,8 @@ describe("processor daily job isolation", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const release = Promise.withResolvers<{ results: readonly { tenant_id: string }[] }>();
     const tenants = vi.fn(async () => ({ results: [] as readonly { tenant_id: string }[] }));
+    // Assessments enumerate tenants before the independent portfolio job starts.
+    tenants.mockResolvedValueOnce({ results: [{ tenant_id: "tenant-synthetic" }] });
     tenants.mockImplementationOnce(() => release.promise);
     const assessmentDomains = vi.fn(() => Promise.reject(new Error("D1_ERROR: DB is overloaded")));
     const env = {

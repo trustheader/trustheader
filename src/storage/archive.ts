@@ -130,6 +130,9 @@ export function decodeArchiveMetadata(
     return null;
   }
   const messageId = metadata?.["message-id"];
+  const rawOrigin = metadata?.["ingest-origin"];
+  const ingestOrigin: IngestOrigin =
+    rawOrigin === "operator-upload" || rawOrigin === "http-tlsrpt" ? rawOrigin : "smtp";
   return {
     envelopeFrom,
     envelopeTo,
@@ -137,7 +140,7 @@ export function decodeArchiveMetadata(
     receivedAt,
     rawSize,
     sha256,
-    ingestOrigin: metadata?.["ingest-origin"] === "operator-upload" ? "operator-upload" : "smtp",
+    ingestOrigin,
   };
 }
 

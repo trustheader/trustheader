@@ -1,5 +1,7 @@
+import type { PublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
 import { readTxtAnswer } from "../assessment/checks/txt";
 import type { Resolver } from "../shared/resolver";
+import type { ParseWarning } from "../shared/types";
 import { Sha256 } from "../storage/archive";
 import type { TrustedAuthenticationEvidence } from "./authenticity-provenance";
 import {
@@ -28,16 +30,28 @@ export type ReportArcAuthenticationStatus = "verified-pass" | "verified-fail" | 
 export interface ReportArcAuthenticationResult {
   readonly status: ReportArcAuthenticationStatus;
   readonly evidence: TrustedAuthenticationEvidence;
+  readonly warnings?: readonly ParseWarning[];
 }
 
 export interface ReportArcAuthenticationOptions {
   readonly subtle?: SubtleCrypto;
+  readonly loadPublicSuffixIndex?: () => Promise<Pick<PublicSuffixIndex, "organisationalDomain">>;
 }
 
+interface ArcInstanceSet {
+  readonly instance: number;
+  readonly aar: RawHeader;
+  readonly ams: ArcSignature;
+  readonly seal: ArcSignature;
+}
+
+const MAX_ARC_CHAIN_INSTANCES = 50;
+
 /**
- * Verifies the receiving platform's complete instance-1 ARC set before using
- * its RFC 8601 verdict. Header position, Message-ID and platform admission are
- * never substitutes for a valid AMS and ARC-Seal.
+ * Verifies the receiving platform's highest ARC instance (i=max) across a
+ * contiguous RFC 8617 chain before using its RFC 8601 verdict. Header position,
+ * Message-ID and platform admission are never substitutes for a valid AMS and
+ * ARC-Seal.
  */
 export async function verifyReportArcAuthentication(
   rawMessage: Uint8Array,
@@ -53,12 +67,12 @@ export async function verifyReportArcAuthentication(
       return { status: "unavailable", evidence: unavailable };
     }
     const message = parseRawMessage(rawMessage);
-    const aar = exactlyOne(message.headers, "arc-authentication-results");
-    const ams = signature(exactlyOne(message.headers, "arc-message-signature"));
-    const seal = signature(exactlyOne(message.headers, "arc-seal"));
-    if (!isTrustedInstanceOne(aar, ams, seal)) {
+    const chain = extractArcChain(message.headers);
+    const latest = chain.at(-1);
+    if (latest === undefined || !isTrustedFinalInstance(latest)) {
       return { status: "unavailable", evidence: unavailable };
     }
+    const { aar, ams, seal } = latest;
 
     const [amsKeyBytes, sealKeyBytes] = await Promise.all([
       loadArcKey(resolver, ams.tags),
@@ -88,7 +102,7 @@ export async function verifyReportArcAuthentication(
     if (!(await verifyAms(message, ams, amsKey, subtle))) {
       return { status: "unavailable", evidence: unavailable };
     }
-    if (!(await verifySeal(aar, ams.header, seal, sealKey, subtle))) {
+    if (!(await verifySealChain(chain, sealKey, subtle))) {
       return { status: "unavailable", evidence: unavailable };
     }
 
@@ -113,14 +127,33 @@ export async function verifyReportArcAuthentication(
     const headerFrom = candidate?.identityProperties.filter(
       ({ ptype, property }) => ptype === "header" && property === "from",
     );
+    const headerFromDomain = normalizeDomain(headerFrom?.[0]?.identityDomain ?? null);
     if (
       candidate === undefined ||
       candidate.identityProperties.length !== 1 ||
       headerFrom?.length !== 1 ||
-      normalizeDomain(headerFrom[0]?.identityDomain ?? null) !== normalizedReporter
+      headerFromDomain === null
     ) {
       return { status: "unavailable", evidence: unavailable };
     }
+    const exactMatch = headerFromDomain === normalizedReporter;
+    if (!exactMatch) {
+      const index = await options.loadPublicSuffixIndex?.();
+      const headerOrg = index?.organisationalDomain(headerFromDomain);
+      if (!headerOrg || headerOrg !== index?.organisationalDomain(normalizedReporter)) {
+        return { status: "unavailable", evidence: unavailable };
+      }
+    }
+    const warnings: readonly ParseWarning[] | undefined = exactMatch
+      ? undefined
+      : [
+          {
+            code: "arc-reporter-organisational-alignment",
+            message:
+              "ARC header.from and the report metadata email domain share an organisational domain.",
+            path: "feedback/report_metadata/email",
+          },
+        ];
     const senderAuthentication = candidate.result === "pass" ? "pass" : "fail";
     const sourceEventId = `arc-sha256:${await digestHex(
       binaryBytes(stripWhitespace(requiredTag(seal.tags, "b"))),
@@ -139,6 +172,7 @@ export async function verifyReportArcAuthentication(
         dkimAligned: null,
         reasonCode: "arc-sealed-verdict",
       },
+      ...(warnings === undefined ? {} : { warnings }),
     };
   } catch (error: unknown) {
     if (
@@ -219,10 +253,62 @@ function headerBoundary(raw: Uint8Array): number {
   throw new ReportArcAuthenticationError();
 }
 
-function exactlyOne(headers: readonly RawHeader[], name: string): RawHeader {
-  const matches = headers.filter((header) => header.name === name);
-  if (matches.length !== 1 || matches[0] === undefined) throw new ReportArcAuthenticationError();
-  return matches[0];
+function extractArcChain(headers: readonly RawHeader[]): readonly ArcInstanceSet[] {
+  const aars = new Map<number, RawHeader>();
+  const amss = new Map<number, ArcSignature>();
+  const seals = new Map<number, ArcSignature>();
+  for (const header of headers) {
+    if (header.name === "arc-authentication-results") {
+      const instance = parseAarInstance(header.value);
+      if (aars.has(instance)) throw new ReportArcAuthenticationError();
+      aars.set(instance, header);
+    } else if (header.name === "arc-message-signature") {
+      const parsed = signature(header);
+      const instance = parseSignatureInstance(parsed.tags);
+      if (amss.has(instance)) throw new ReportArcAuthenticationError();
+      amss.set(instance, parsed);
+    } else if (header.name === "arc-seal") {
+      const parsed = signature(header);
+      const instance = parseSignatureInstance(parsed.tags);
+      if (seals.has(instance)) throw new ReportArcAuthenticationError();
+      seals.set(instance, parsed);
+    }
+  }
+  const count = seals.size;
+  if (count < 1 || count > MAX_ARC_CHAIN_INSTANCES || aars.size !== count || amss.size !== count) {
+    throw new ReportArcAuthenticationError();
+  }
+  const chain: ArcInstanceSet[] = [];
+  for (let instance = 1; instance <= count; instance += 1) {
+    const aar = aars.get(instance);
+    const ams = amss.get(instance);
+    const seal = seals.get(instance);
+    if (aar === undefined || ams === undefined || seal === undefined) {
+      throw new ReportArcAuthenticationError();
+    }
+    chain.push({ instance, aar, ams, seal });
+  }
+  return chain;
+}
+
+function parseAarInstance(value: string): number {
+  const match = /^\s*i\s*=\s*([1-9][0-9]?)\s*;/iu.exec(value);
+  if (match === null) throw new ReportArcAuthenticationError();
+  const instance = Number(match[1]);
+  if (!Number.isSafeInteger(instance) || instance < 1 || instance > MAX_ARC_CHAIN_INSTANCES) {
+    throw new ReportArcAuthenticationError();
+  }
+  return instance;
+}
+
+function parseSignatureInstance(tags: ReadonlyMap<string, string>): number {
+  const raw = requiredTag(tags, "i");
+  if (!/^[1-9][0-9]?$/u.test(raw)) throw new ReportArcAuthenticationError();
+  const instance = Number(raw);
+  if (!Number.isSafeInteger(instance) || instance < 1 || instance > MAX_ARC_CHAIN_INSTANCES) {
+    throw new ReportArcAuthenticationError();
+  }
+  return instance;
 }
 
 function signature(header: RawHeader): ArcSignature {
@@ -243,14 +329,13 @@ function parseTags(value: string): ReadonlyMap<string, string> {
   return tags;
 }
 
-function isTrustedInstanceOne(aar: RawHeader, ams: ArcSignature, seal: ArcSignature): boolean {
-  const aarInstance = /^i\s*=\s*1\s*;/iu.test(aar.value);
+function isTrustedFinalInstance(set: ArcInstanceSet): boolean {
+  const { instance, ams, seal } = set;
   const queryMethods = tagList(ams.tags.get("q"));
+  const cv = requiredTag(seal.tags, "cv").toLowerCase();
+  const validCv = instance === 1 ? cv === "none" : cv === "pass" || cv === "fail";
   return (
-    aarInstance &&
-    requiredTag(ams.tags, "i") === "1" &&
-    requiredTag(seal.tags, "i") === "1" &&
-    requiredTag(seal.tags, "cv").toLowerCase() === "none" &&
+    validCv &&
     requiredTag(ams.tags, "a").toLowerCase() === "rsa-sha256" &&
     requiredTag(seal.tags, "a").toLowerCase() === "rsa-sha256" &&
     (queryMethods === null || queryMethods.includes("dns/txt")) &&
@@ -350,21 +435,31 @@ async function verifyAms(
   );
 }
 
-function verifySeal(
-  aar: RawHeader,
-  ams: RawHeader,
-  seal: ArcSignature,
+function verifySealChain(
+  chain: readonly ArcInstanceSet[],
   key: CryptoKey,
   subtle: SubtleCrypto,
 ): Promise<boolean> {
-  const signed = `${canonicalizeHeader(aar, "relaxed")}${canonicalizeHeader(
-    ams,
+  const lastIndex = chain.length - 1;
+  const finalSet = chain[lastIndex];
+  if (finalSet === undefined) return Promise.resolve(false);
+  let signed = "";
+  for (let index = 0; index < lastIndex; index += 1) {
+    const set = chain[index];
+    if (set === undefined) return Promise.resolve(false);
+    signed += `${canonicalizeHeader(set.aar, "relaxed")}${canonicalizeHeader(
+      set.ams.header,
+      "relaxed",
+    )}${canonicalizeHeader(set.seal.header, "relaxed")}`;
+  }
+  signed += `${canonicalizeHeader(finalSet.aar, "relaxed")}${canonicalizeHeader(
+    finalSet.ams.header,
     "relaxed",
-  )}${canonicalizeHeader(withEmptyB(seal.header), "relaxed").slice(0, -2)}`;
+  )}${canonicalizeHeader(withEmptyB(finalSet.seal.header), "relaxed").slice(0, -2)}`;
   return subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
-    base64Bytes(requiredTag(seal.tags, "b")),
+    base64Bytes(requiredTag(finalSet.seal.tags, "b")),
     binaryBytes(signed),
   );
 }

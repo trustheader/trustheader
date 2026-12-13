@@ -250,6 +250,44 @@ describe("inbound structure capture", () => {
     expect(prepare).not.toHaveBeenCalled();
   });
 
+  it("tolerates small forward cross-isolate clock skew up to 5 seconds and rejects skew beyond it", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const prepare = vi.fn((_sql: string) => ({
+      bind: vi.fn(() => ({
+        run: vi.fn(async () => ({ meta: { changes: 1 } })),
+      })),
+    }));
+    const store = createD1InboundCaptureStore({ prepare } as never);
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-08-24T12:00:00.000Z");
+    try {
+      await expect(
+        store.save("tenant-a", "2026-08-24T12:00:04.000Z", {
+          expiresAt: "2026-08-24T12:30:00.000Z",
+          structure: {
+            ...structure,
+            selectedHeaderBoundary: "outer",
+            approvedHeaderOrder: ["authentication-results", "arc-seal"],
+          },
+        }),
+      ).resolves.toBeUndefined();
+      expect(prepare).toHaveBeenCalledTimes(1);
+
+      await expect(
+        store.save("tenant-a", "2026-08-24T12:00:06.000Z", {
+          expiresAt: "2026-08-24T12:30:00.000Z",
+          structure: {
+            ...structure,
+            selectedHeaderBoundary: "outer",
+            approvedHeaderOrder: ["authentication-results", "arc-seal"],
+          },
+        }),
+      ).rejects.toThrow("inbound-capture-timestamp-future");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("offers root a tenant-scoped, bounded immediate teardown cleanup", async () => {
     const run = vi.fn(async () => ({ meta: { changes: 2 } }));
     const bind = vi.fn(() => ({ run }));

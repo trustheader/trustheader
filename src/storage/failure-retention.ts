@@ -207,7 +207,7 @@ export async function expireFailureReports(
         t.tenant_id, t.r2_key, MIN(t.received_at) AS received_at
       FROM ingest_triage t
       WHERE t.tenant_id = ?
-        AND t.kind IN ('unknown', 'malformed', 'unmonitored', 'duplicate')
+        AND t.kind IN ('unknown', 'malformed', 'unmonitored', 'duplicate', 'dead-letter', 'processing-failure')
         AND (
           t.report_type_hint = 'dmarc-failure'
           OR t.detected_report_type = 'dmarc-failure'
@@ -246,7 +246,9 @@ export async function expireFailureReports(
     const triage = failureTriageArchiveTarget(target.row, tenantId);
     await input.database.batch([tombstoneCommand(triage.tenantId, triage.r2Key)]);
     await input.archive.delete(triage.r2Key);
+    const rawDeletedAt = new Date().toISOString();
     await input.database.batch([
+      receiptRawDeletedCommand({ tenant_id: triage.tenantId, r2_key: triage.r2Key }, rawDeletedAt),
       {
         sql: "DELETE FROM ingest_triage WHERE tenant_id = ? AND r2_key = ?",
         params: [triage.tenantId, triage.r2Key],
@@ -267,6 +269,7 @@ export async function drainExpiredFailureReports(
     readonly retentionDays?: number;
     readonly limit?: number;
     readonly maxBatches?: number;
+    readonly checkBudget?: () => void;
   },
 ): Promise<{
   readonly purgedReportCount: number;
@@ -287,6 +290,7 @@ export async function drainExpiredFailureReports(
   let batches = 0;
   let hasMore: boolean;
   do {
+    input.checkBudget?.();
     const result = await expireFailureReports(input);
     batches += 1;
     purgedReportCount += result.purgedReportIds.length;
@@ -327,7 +331,10 @@ function tombstoneCommand(tenantId: string, r2Key: string): SqlCommand {
   };
 }
 
-function receiptRawDeletedCommand(target: FailureTargetRow, rawDeletedAt: string): SqlCommand {
+function receiptRawDeletedCommand(
+  target: Pick<FailureTargetRow, "tenant_id" | "r2_key">,
+  rawDeletedAt: string,
+): SqlCommand {
   return {
     sql: `UPDATE ingest_receipt_event
       SET raw_deleted_at = COALESCE(raw_deleted_at, ?)

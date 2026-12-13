@@ -146,6 +146,77 @@ describe("receipt event storage", () => {
         .first(),
     ).toEqual({ count: 1 });
   });
+
+  it("records null reverse-path, http-tlsrpt empty sender, and pre-receipt dead letters cleanly", async () => {
+    const tenantId = "tenant-receipt-null-reverse-path";
+    await database()
+      .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+      .bind(tenantId, "Null reverse path tenant", "2026-08-01T00:00:00.000Z")
+      .run();
+    const store = createD1ReceiptEventDatabase(database());
+
+    const nullBounce: IngestMessage = {
+      ...ingestMessage(tenantId, "raw/unknown/2026-08-01/null-from.eml"),
+      envelopeFrom: "",
+    };
+    const angleBracketNull: IngestMessage = {
+      ...ingestMessage(tenantId, "raw/unknown/2026-08-01/angle-null.eml"),
+      envelopeFrom: "<>",
+    };
+    const httpTlsrpt: IngestMessage = {
+      ...ingestMessage(tenantId, "raw/tlsrpt/2026-08-01/http.json"),
+      reportTypeHint: "tlsrpt",
+      envelopeFrom: "",
+      envelopeTo: "",
+      ingestOrigin: "http-tlsrpt",
+    };
+    const preReceiptDlq: IngestMessage = {
+      ...ingestMessage(tenantId, "raw/unknown/2026-08-01/dlq-first.eml"),
+      envelopeFrom: "",
+    };
+
+    await store.recordReceived(nullBounce);
+    await store.recordReceived(angleBracketNull);
+    await store.recordReceived(httpTlsrpt);
+    await store.recordDeadLetter(preReceiptDlq, "2026-08-01T00:05:00.000Z");
+
+    const rows = await database()
+      .prepare(
+        `SELECT r2_key, reporter_domain, ingest_origin, dead_lettered_at
+         FROM ingest_receipt_event
+         WHERE tenant_id = ?
+         ORDER BY r2_key`,
+      )
+      .bind(tenantId)
+      .all();
+
+    expect(rows.results).toEqual([
+      {
+        r2_key: "raw/tlsrpt/2026-08-01/http.json",
+        reporter_domain: "http-tlsrpt",
+        ingest_origin: "http-tlsrpt",
+        dead_lettered_at: null,
+      },
+      {
+        r2_key: "raw/unknown/2026-08-01/angle-null.eml",
+        reporter_domain: "null-reverse-path",
+        ingest_origin: "smtp",
+        dead_lettered_at: null,
+      },
+      {
+        r2_key: "raw/unknown/2026-08-01/dlq-first.eml",
+        reporter_domain: "null-reverse-path",
+        ingest_origin: "smtp",
+        dead_lettered_at: "2026-08-01T00:05:00.000Z",
+      },
+      {
+        r2_key: "raw/unknown/2026-08-01/null-from.eml",
+        reporter_domain: "null-reverse-path",
+        ingest_origin: "smtp",
+        dead_lettered_at: null,
+      },
+    ]);
+  });
 });
 
 function ingestMessage(

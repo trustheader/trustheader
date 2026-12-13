@@ -3,7 +3,6 @@ import { DurableObject } from "cloudflare:workers";
 import { decodeArchiveMetadata } from "../../storage/archive";
 import {
   createD1PreResolutionArchiveDatabase,
-  expirePreAdmissionArchive,
   recordPreResolutionArchive,
 } from "../../storage/pre-resolution-retention";
 import { isIngestMessage } from "../../storage/queue-consumer";
@@ -118,18 +117,28 @@ export class PreQueueDurableInbox extends DurableObject<DurableInboxEnvironment>
     const object = await this.env.ARCHIVE.head(r2Key);
     const metadata = decodeArchiveMetadata(object?.customMetadata);
     if (metadata === null) throw new Error("durable inbox archive metadata is unavailable");
-    await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(this.env.DB), {
-      r2Key,
-      receivedAt: metadata.receivedAt,
-      outcome: "unknown",
-      observedAt: new Date(now).toISOString(),
-    });
     const committed = machine.commitArchive({ r2Key, now });
     const result =
       committed.status === "archive-committed"
         ? await machine.resolveAuthority(r2Key, now)
         : committed;
     emitCapacityShed(result, consoleSignalSink);
+    if (result.status === "authority-rejected" || result.status === "shed") {
+      const deletion = machine.claimDeletionFor(r2Key, now);
+      if (deletion.status === "deletion-claimed") {
+        try {
+          await finalizeExpiredDurableInboxDeletion({
+            machine,
+            deletion,
+            archive: this.env.ARCHIVE,
+            database: createD1PreResolutionArchiveDatabase(this.env.DB),
+            now,
+          });
+        } catch {
+          // Capacity is already released; the scheduled alarm retries R2 deletion if transient.
+        }
+      }
+    }
     await this.#schedule(now);
     return result;
   }
@@ -228,7 +237,7 @@ export async function runDurableInboxAlarmActions(input: {
         });
       } catch {
         // The claim lease makes the reference eligible for a later alarm;
-        // never remove the state record before raw deletion succeeds.
+        // keep ownership until deletion or transfer to replay succeeds.
       }
       now = clock();
       continue;
@@ -244,18 +253,18 @@ export async function finalizeExpiredDurableInboxDeletion(input: {
   readonly database: ReturnType<typeof createD1PreResolutionArchiveDatabase>;
   readonly now: number;
 }): Promise<void> {
-  if (!input.deletion.archiveCommitted) {
+  if (!input.deletion.archiveCommitted || input.deletion.authorityRejected) {
     await input.archive.delete(input.deletion.r2Key);
   } else {
-    const expiry = await expirePreAdmissionArchive({
-      database: input.database,
-      archive: input.archive,
+    // Authority or publication retries were exhausted after SMTP acceptance.
+    // The terminal claim prevents further DO publication. Only release it after
+    // the idempotent D1 insert gives scheduled replay ownership of the raw object.
+    await recordPreResolutionArchive(input.database, {
       r2Key: input.deletion.r2Key,
-      now: new Date(input.now),
+      receivedAt: new Date(input.deletion.reservedAt).toISOString(),
+      observedAt: new Date(input.now).toISOString(),
+      outcome: "unknown",
     });
-    if (expiry.status === "busy") {
-      throw new Error("pre-admission archive expiry is blocked by a live reference");
-    }
   }
   input.machine.finalizeDeletion({ ...input.deletion, now: input.now });
 }

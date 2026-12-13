@@ -21,7 +21,7 @@ describe("scheduled failure-report retention", () => {
     let drainCount = 0;
     const drain: typeof drainExpiredFailureReports = vi.fn(
       (input: Parameters<typeof drainExpiredFailureReports>[0]) => {
-        expect(input.maxBatches).toBe(1);
+        expect(input.maxBatches).toBeGreaterThan(1);
         expect(input.limit).toBe(MAX_FAILURE_PURGE_TARGETS_PER_PAGE);
         drainedTenants.push(input.tenantId);
         drainCount += 1;

@@ -113,42 +113,62 @@ const insertReportSql = `
   )
 `;
 
-const insertAuthenticityReasonSql = `
+const MAX_BATCH_INSERT_PARAMS = 98;
+
+const insertAuthenticityReasonPrefixSql = `
   INSERT INTO report_authenticity_reason (
     tenant_id, report_id, reason_index, code, signal, detail
-  ) VALUES (?, ?, ?, ?, ?, ?)
-`;
+  )`;
 
-const insertWarningSql = `
+const insertWarningPrefixSql = `
   INSERT INTO report_warning (
     tenant_id, report_id, warning_index, code, path, message
-  ) VALUES (?, ?, ?, ?, ?, ?)
-`;
+  )`;
 
-const insertDmarcRowSql = `
+const insertDmarcRowPrefixSql = `
   INSERT INTO dmarc_row (
     id, tenant_id, report_id, source_ip, count, disposition,
     dkim_evaluated, spf_evaluated, header_from, envelope_from, envelope_to
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`;
+  )`;
 
-const insertDkimSql = `
+const insertDkimPrefixSql = `
   INSERT INTO dmarc_auth_dkim (
     tenant_id, dmarc_row_id, domain, selector, result, human_result
-  ) VALUES (?, ?, ?, ?, ?, ?)
-`;
+  )`;
 
-const insertSpfSql = `
+const insertSpfPrefixSql = `
   INSERT INTO dmarc_auth_spf (
     tenant_id, dmarc_row_id, domain, scope, result
-  ) VALUES (?, ?, ?, ?, ?)
-`;
+  )`;
 
-const insertOverrideSql = `
+const insertOverridePrefixSql = `
   INSERT INTO dmarc_override (
     tenant_id, dmarc_row_id, reason_type, comment
-  ) VALUES (?, ?, ?, ?)
-`;
+  )`;
+
+export function batchMultiRowInserts(
+  insertPrefixSql: string,
+  columnsPerRow: number,
+  rows: readonly (readonly unknown[])[],
+  maxParams = MAX_BATCH_INSERT_PARAMS,
+): SqlCommand[] {
+  if (rows.length === 0) return [];
+  const rowsPerStatement = Math.max(1, Math.floor(maxParams / columnsPerRow));
+  const rowPlaceholder = `(${Array.from({ length: columnsPerRow }, () => "?").join(", ")})`;
+  const commands: SqlCommand[] = [];
+  for (let offset = 0; offset < rows.length; offset += rowsPerStatement) {
+    const slice = rows.slice(offset, offset + rowsPerStatement);
+    const params: unknown[] = [];
+    for (const row of slice) {
+      params.push(...row);
+    }
+    commands.push({
+      sql: `${insertPrefixSql} VALUES ${slice.map(() => rowPlaceholder).join(", ")}`,
+      params,
+    });
+  }
+  return commands;
+}
 
 const insertFailureReportSql = `
   INSERT INTO dmarc_failure_report (
@@ -187,9 +207,10 @@ export async function writeFailureReport(
 
   const reportId = (options.idGenerator ?? generateIntegerId)();
   const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
-  const statementCount = 2 + input.warnings.length;
-  ingestBudget.charge("d1LogicalRows", statementCount);
-  ingestBudget.charge("d1Statements", statementCount);
+  const warningRows = input.warnings.map((warningValue, warningIndex) => {
+    const safe = safeFailureWarning(warningValue);
+    return [input.tenantId, reportId, warningIndex, safe.code, safe.path, safe.message] as const;
+  });
   const statements: SqlCommand[] = [
     {
       sql: `INSERT INTO report (
@@ -236,14 +257,11 @@ export async function writeFailureReport(
         input.report.schemaGeneration,
       ],
     },
+    ...batchMultiRowInserts(insertWarningPrefixSql, 6, warningRows),
   ];
-  for (const [warningIndex, warningValue] of input.warnings.entries()) {
-    const safe = safeFailureWarning(warningValue);
-    statements.push({
-      sql: insertWarningSql,
-      params: [input.tenantId, reportId, warningIndex, safe.code, safe.path, safe.message],
-    });
-  }
+  const logicalRowCount = 2 + input.warnings.length;
+  ingestBudget.charge("d1LogicalRows", logicalRowCount);
+  ingestBudget.charge("d1Statements", statements.length);
 
   try {
     await db.batch(statements);
@@ -314,7 +332,7 @@ export async function writeAggregateReport(
     !authenticationEvidenceAllowsDefaultAnalytics(authenticationEvidence);
   const effectiveDisposition = excludedByDefault ? "exclude" : "include";
   const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
-  const statementCount =
+  const logicalRowCount =
     1 +
     (input.report.bimiReporting === undefined ? 0 : 1) +
     assessment.reasons.length +
@@ -328,8 +346,99 @@ export async function writeAggregateReport(
         record.row.policyEvaluated.reasons.length,
       0,
     );
-  ingestBudget.charge("d1LogicalRows", statementCount);
-  ingestBudget.charge("d1Statements", statementCount);
+
+  const reasonRows = assessment.reasons.map(
+    (authenticityReason, reasonIndex) =>
+      [
+        input.tenantId,
+        reportId,
+        reasonIndex,
+        authenticityReason.code,
+        authenticityReason.signal,
+        authenticityReason.detail,
+      ] as const,
+  );
+  const warningRows = input.warnings.map(
+    (warning, warningIndex) =>
+      [
+        input.tenantId,
+        reportId,
+        warningIndex,
+        warning.code,
+        warning.path,
+        warning.message,
+      ] as const,
+  );
+  const dmarcRowRows: (readonly unknown[])[] = [];
+  const dkimRows: (readonly unknown[])[] = [];
+  const spfRows: (readonly unknown[])[] = [];
+  const overrideRows: (readonly unknown[])[] = [];
+
+  for (const record of input.report.records) {
+    const row = requiredRowFields(record);
+    rollups.push({
+      tenantId: input.tenantId,
+      reportType: "dmarc-aggregate",
+      policyDomain: fields.policyDomain,
+      sourceIp: row.sourceIp,
+      disposition: row.disposition,
+      dkimEvaluated: row.dkimEvaluated,
+      spfEvaluated: row.spfEvaluated,
+      reporterOrg: fields.reporterOrg ?? "",
+      providerKey: options.providerKeys?.get(row.sourceIp) ?? "",
+      messageCount: row.count,
+    });
+    const rowId = nextId();
+    dmarcRowRows.push([
+      rowId,
+      input.tenantId,
+      reportId,
+      row.sourceIp,
+      row.count,
+      row.disposition,
+      row.dkimEvaluated,
+      row.spfEvaluated,
+      row.headerFrom,
+      record.identifiers.envelopeFrom,
+      record.identifiers.envelopeTo,
+    ]);
+    for (const dkim of record.authResults.dkim) {
+      if (dkim.domain === null || dkim.result === null) {
+        invalidParsedReport(
+          [
+            dkim.domain === null ? "record.auth_results.dkim.domain" : null,
+            dkim.result === null ? "record.auth_results.dkim.result" : null,
+          ].filter((field): field is string => field !== null),
+        );
+      }
+      dkimRows.push([
+        input.tenantId,
+        rowId,
+        dkim.domain,
+        dkim.selector,
+        dkim.result,
+        dkim.humanResult,
+      ]);
+    }
+    for (const spf of record.authResults.spf) {
+      if (spf.domain === null || spf.result === null) {
+        invalidParsedReport(
+          [
+            spf.domain === null ? "record.auth_results.spf.domain" : null,
+            spf.result === null ? "record.auth_results.spf.result" : null,
+          ].filter((field): field is string => field !== null),
+        );
+      }
+      spfRows.push([input.tenantId, rowId, spf.domain, spf.scope ?? "mfrom", spf.result]);
+    }
+    for (const reason of record.row.policyEvaluated.reasons) {
+      if (reason.type === null) {
+        invalidParsedReport(["record.row.policy_evaluated.reason.type"]);
+      }
+      overrideRows.push([input.tenantId, rowId, reason.type, reason.comment]);
+    }
+  }
+
   const statements: SqlCommand[] = [
     {
       sql: insertReportSql,
@@ -363,110 +472,27 @@ export async function writeAggregateReport(
         effectiveDisposition,
       ],
     },
+    ...(input.report.bimiReporting === undefined
+      ? []
+      : [
+          bimiReportingEvidenceInsertCommand({
+            tenantId: input.tenantId,
+            reportId,
+            policyDomain: fields.policyDomain,
+            projection: input.report.bimiReporting,
+            observedAt: input.receivedAt,
+          }),
+        ]),
+    ...batchMultiRowInserts(insertAuthenticityReasonPrefixSql, 6, reasonRows),
+    ...batchMultiRowInserts(insertWarningPrefixSql, 6, warningRows),
+    ...batchMultiRowInserts(insertDmarcRowPrefixSql, 11, dmarcRowRows),
+    ...batchMultiRowInserts(insertDkimPrefixSql, 6, dkimRows),
+    ...batchMultiRowInserts(insertSpfPrefixSql, 5, spfRows),
+    ...batchMultiRowInserts(insertOverridePrefixSql, 4, overrideRows),
   ];
 
-  if (input.report.bimiReporting !== undefined) {
-    statements.push(
-      bimiReportingEvidenceInsertCommand({
-        tenantId: input.tenantId,
-        reportId,
-        policyDomain: fields.policyDomain,
-        projection: input.report.bimiReporting,
-        observedAt: input.receivedAt,
-      }),
-    );
-  }
-
-  for (const [reasonIndex, authenticityReason] of assessment.reasons.entries()) {
-    statements.push({
-      sql: insertAuthenticityReasonSql,
-      params: [
-        input.tenantId,
-        reportId,
-        reasonIndex,
-        authenticityReason.code,
-        authenticityReason.signal,
-        authenticityReason.detail,
-      ],
-    });
-  }
-
-  for (const [warningIndex, warning] of input.warnings.entries()) {
-    statements.push({
-      sql: insertWarningSql,
-      params: [input.tenantId, reportId, warningIndex, warning.code, warning.path, warning.message],
-    });
-  }
-
-  for (const record of input.report.records) {
-    const row = requiredRowFields(record);
-    rollups.push({
-      tenantId: input.tenantId,
-      reportType: "dmarc-aggregate",
-      policyDomain: fields.policyDomain,
-      sourceIp: row.sourceIp,
-      disposition: row.disposition,
-      dkimEvaluated: row.dkimEvaluated,
-      spfEvaluated: row.spfEvaluated,
-      reporterOrg: fields.reporterOrg ?? "",
-      providerKey: options.providerKeys?.get(row.sourceIp) ?? "",
-      messageCount: row.count,
-    });
-    const rowId = nextId();
-    statements.push({
-      sql: insertDmarcRowSql,
-      params: [
-        rowId,
-        input.tenantId,
-        reportId,
-        row.sourceIp,
-        row.count,
-        row.disposition,
-        row.dkimEvaluated,
-        row.spfEvaluated,
-        row.headerFrom,
-        record.identifiers.envelopeFrom,
-        record.identifiers.envelopeTo,
-      ],
-    });
-    for (const dkim of record.authResults.dkim) {
-      if (dkim.domain === null || dkim.result === null) {
-        invalidParsedReport(
-          [
-            dkim.domain === null ? "record.auth_results.dkim.domain" : null,
-            dkim.result === null ? "record.auth_results.dkim.result" : null,
-          ].filter((field): field is string => field !== null),
-        );
-      }
-      statements.push({
-        sql: insertDkimSql,
-        params: [input.tenantId, rowId, dkim.domain, dkim.selector, dkim.result, dkim.humanResult],
-      });
-    }
-    for (const spf of record.authResults.spf) {
-      if (spf.domain === null || spf.result === null) {
-        invalidParsedReport(
-          [
-            spf.domain === null ? "record.auth_results.spf.domain" : null,
-            spf.result === null ? "record.auth_results.spf.result" : null,
-          ].filter((field): field is string => field !== null),
-        );
-      }
-      statements.push({
-        sql: insertSpfSql,
-        params: [input.tenantId, rowId, spf.domain, spf.scope ?? "mfrom", spf.result],
-      });
-    }
-    for (const reason of record.row.policyEvaluated.reasons) {
-      if (reason.type === null) {
-        invalidParsedReport(["record.row.policy_evaluated.reason.type"]);
-      }
-      statements.push({
-        sql: insertOverrideSql,
-        params: [input.tenantId, rowId, reason.type, reason.comment],
-      });
-    }
-  }
+  ingestBudget.charge("d1LogicalRows", logicalRowCount);
+  ingestBudget.charge("d1Statements", statements.length);
 
   try {
     await db.batch(statements);
@@ -731,6 +757,17 @@ function requiredReportFields(report: ParsedAggregateReport) {
       ].filter((field): field is string => field !== null),
     );
   }
+  const periodStart = reportMetadata.dateRange.begin;
+  const periodEnd = reportMetadata.dateRange.end;
+  if (
+    !Number.isSafeInteger(periodStart) ||
+    !Number.isSafeInteger(periodEnd) ||
+    periodStart < 0 ||
+    periodEnd < 0 ||
+    periodStart > periodEnd
+  ) {
+    throw new MalformedInput("Aggregate report date range is invalid", "invalid-payload");
+  }
   return {
     reporterOrg: reportMetadata.orgName,
     reporterEmail: reportMetadata.email,
@@ -740,8 +777,8 @@ function requiredReportFields(report: ParsedAggregateReport) {
       policyPublished.discoveryMethod === "psl" || policyPublished.discoveryMethod === "treewalk"
         ? policyPublished.discoveryMethod
         : null,
-    periodStart: reportMetadata.dateRange.begin,
-    periodEnd: reportMetadata.dateRange.end,
+    periodStart,
+    periodEnd,
   };
 }
 
@@ -765,6 +802,9 @@ function requiredRowFields(record: ParsedAggregateReport["records"][number]) {
         identifiers.headerFrom === null ? "record.identifiers.header_from" : null,
       ].filter((field): field is string => field !== null),
     );
+  }
+  if (!Number.isSafeInteger(row.count) || row.count < 0) {
+    throw new MalformedInput("Aggregate report record count is invalid", "invalid-payload");
   }
   return {
     sourceIp: row.sourceIp,

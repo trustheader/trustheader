@@ -384,4 +384,36 @@ describe("DMARC aggregate parser", () => {
       expect.arrayContaining([expect.objectContaining({ code: "xml-depth-exceeded" })]),
     );
   });
+
+  it("caps routine benign parseWarnings at 256 with a truncation marker instead of throwing", () => {
+    const records = Array.from(
+      { length: 300 },
+      (_, index) =>
+        `<record><row><source_ip>192.0.2.${String(index % 255)}</source_ip><count>1</count><policy_evaluated><disposition>NONE</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated></row><identifiers><header_from>example.invalid</header_from></identifiers><auth_results><dkim><domain>example.invalid</domain><result>pass</result></dkim></auth_results></record>`,
+    ).join("");
+    const xml = `<feedback><report_metadata><org_name>Reporter</org_name><email>r@example.invalid</email><report_id>many-warnings</report_id><date_range><begin>1786924800</begin><end>1787011200</end></date_range></report_metadata><policy_published><domain>example.invalid</domain><p>none</p></policy_published>${records}</feedback>`;
+
+    const result = parseAggregateReport(xml);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.records).toHaveLength(300);
+    expect(result.warnings).toHaveLength(256);
+    expect(result.warnings.at(-1)).toMatchObject({ code: "parse-warnings-truncated" });
+  });
+
+  it("bounds report_metadata error count and length", () => {
+    const errors = Array.from(
+      { length: 100 },
+      (_, index) => `<error>${String(index)}-${"e".repeat(2000)}</error>`,
+    ).join("");
+    const xml = `<feedback><report_metadata><org_name>Reporter</org_name><email>r@example.invalid</email><report_id>many-errors</report_id><date_range><begin>1786924800</begin><end>1787011200</end></date_range>${errors}</report_metadata><policy_published><domain>example.invalid</domain><p>none</p></policy_published></feedback>`;
+
+    const result = parseAggregateReport(xml);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.reportMetadata.errors.length).toBeLessThanOrEqual(64);
+    for (const item of result.data?.reportMetadata.errors ?? []) {
+      expect(item.length).toBeLessThanOrEqual(512);
+    }
+  });
 });

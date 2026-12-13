@@ -6,6 +6,7 @@ import {
   type TlsrptHttpEnvironment,
 } from "../../src/ingest/tlsrpt-http";
 import type { ArchiveBucket } from "../../src/storage/archive";
+import { createProcessorHandler } from "../../src/workers/processor";
 
 describe("public TLS report HTTPS ingestion", () => {
   it.each([
@@ -26,6 +27,7 @@ describe("public TLS report HTTPS ingestion", () => {
         "queue",
       ]);
       expect(harness.objects.get(r2Key)).toEqual(raw);
+      expect(harness.metadata.get(r2Key)?.["ingest-origin"]).toBe("http-tlsrpt");
       expect(harness.queued).toEqual([
         {
           tenantId: "default",
@@ -114,24 +116,159 @@ describe("public TLS report HTTPS ingestion", () => {
     expect(harness.admit).not.toHaveBeenCalled();
     expect(harness.events).toEqual([]);
   });
+
+  it("ingests a POST /v1/tls payload through processor.queue without pre-resolution or DLQ failure", async () => {
+    const tlsReport = JSON.stringify({
+      "organization-name": "Synthetic Reporter",
+      "date-range": {
+        "start-datetime": "2026-08-18T00:00:00Z",
+        "end-datetime": "2026-08-18T23:59:59Z",
+      },
+      "contact-info": "tlsrpt@reporter.example.invalid",
+      "report-id": "http-tlsrpt-e2e-1",
+      policies: [
+        {
+          policy: {
+            "policy-type": "sts",
+            "policy-string": ["version: STSv1", "mode: enforce"],
+            "policy-domain": "example.invalid",
+          },
+          summary: {
+            "total-successful-session-count": 5,
+            "total-failure-session-count": 0,
+          },
+        },
+      ],
+    });
+    const raw = new TextEncoder().encode(tlsReport);
+    const harness = createHarness({ maximumRawBytes: 8192 });
+    const response = await harness.handler(
+      reportRequest(raw, "application/tlsrpt+json"),
+      harness.environment,
+    );
+    expect(response.status).toBe(201);
+    expect(harness.queued).toHaveLength(1);
+
+    const queries: { sql: string; params: unknown[] }[] = [];
+    const prepare = vi.fn((sql: string) => {
+      const statement = {
+        params: [] as unknown[],
+        bind(...params: unknown[]) {
+          this.params = params;
+          return this;
+        },
+        async run() {
+          queries.push({ sql, params: this.params });
+          return { meta: { changes: 1 } };
+        },
+        async first() {
+          queries.push({ sql, params: this.params });
+          if (sql.includes("FROM monitored_domain")) {
+            return { tenant_id: "default", is_active: 1 };
+          }
+          return null;
+        },
+        async all() {
+          queries.push({ sql, params: this.params });
+          return { results: [] };
+        },
+      };
+      return statement;
+    });
+    const db = {
+      prepare,
+      batch: vi.fn(async (statements: readonly { run(): Promise<unknown> }[]) => {
+        for (const statement of statements) {
+          await statement.run();
+        }
+        return [];
+      }),
+    } as unknown as D1Database;
+
+    const dlqMessages: unknown[] = [];
+    const acked: number[] = [];
+    const retried: number[] = [];
+    const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await createProcessorHandler().queue(
+        {
+          queue: "dmarc-ingest",
+          messages: [
+            {
+              body: harness.queued[0],
+              attempts: 1,
+              ack: () => acked.push(1),
+              retry: () => retried.push(1),
+            },
+          ],
+        } as unknown as MessageBatch,
+        {
+          DB: db,
+          ARCHIVE: harness.environment.ARCHIVE as unknown as R2Bucket,
+          ANALYTICS: { writeDataPoint: vi.fn() } as unknown as AnalyticsEngineDataset,
+          CACHE: {
+            get: vi.fn(async () => null),
+            put: vi.fn(async () => undefined),
+          } as unknown as KVNamespace,
+          REFERENCE_DATA: {} as unknown as R2Bucket,
+          INGEST_DLQ: {
+            send: vi.fn(async (msg: unknown) => {
+              dlqMessages.push(msg);
+            }),
+          } as unknown as Queue,
+          DNS_RESOLVER_PRIMARY: "https://resolver.example.invalid/primary",
+          DNS_RESOLVER_SECONDARY: "https://resolver.example.invalid/secondary",
+          REPORTING_DOMAIN: "reports.example.invalid",
+          MAX_RAW_REPORT_BYTES: "26214400",
+          MAX_DECOMPRESSED_BYTES: "10485760",
+          TELEMETRY_SERVICE_NAME: "dmarc-processor-test",
+        } as unknown as Cloudflare.ProcessorEnv,
+      );
+    } finally {
+      consoleLog.mockRestore();
+    }
+
+    expect(acked).toEqual([1]);
+    expect(retried).toEqual([]);
+    expect(dlqMessages).toEqual([]);
+    expect(
+      queries.some(
+        ({ sql, params }) =>
+          sql.includes("INSERT INTO ingest_receipt_event") && params.includes("http-tlsrpt"),
+      ),
+    ).toBe(true);
+    expect(queries.some(({ sql }) => sql.includes("INSERT INTO tlsrpt_policy"))).toBe(true);
+    expect(queries.some(({ sql }) => sql.includes("pre_resolution_ingest_archive"))).toBe(false);
+  });
 });
 
 function createHarness(options: { admitted?: boolean; maximumRawBytes?: number } = {}) {
   const events: string[] = [];
   const objects = new Map<string, Uint8Array>();
+  const metadata = new Map<string, Record<string, string> | undefined>();
   const queued: unknown[] = [];
   const admit = vi.fn(() => Promise.resolve(options.admitted ?? true));
   const bucket: ArchiveBucket = {
-    async put(key, value): Promise<void> {
+    async put(key, value, putOptions): Promise<void> {
       events.push(`archive:${key}`);
       objects.set(key, await readStream(value));
+      metadata.set(key, putOptions?.customMetadata);
     },
     get(key) {
       const value = objects.get(key);
-      return Promise.resolve(value === undefined ? null : { body: streamFrom(value) });
+      const customMetadata = metadata.get(key);
+      return Promise.resolve(
+        value === undefined
+          ? null
+          : {
+              body: streamFrom(value),
+              ...(customMetadata === undefined ? {} : { customMetadata }),
+            },
+      );
     },
     delete(key) {
       objects.delete(key);
+      metadata.delete(key);
       return Promise.resolve();
     },
   };
@@ -155,7 +292,7 @@ function createHarness(options: { admitted?: boolean; maximumRawBytes?: number }
     fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
   });
 
-  return { handler, environment, events, objects, queued, admit };
+  return { handler, environment, events, objects, metadata, queued, admit };
 }
 
 function reportRequest(

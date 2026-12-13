@@ -1,4 +1,4 @@
-import { ReceiptIngestBudget } from "../budget";
+import { pushBenignParseWarning, ReceiptIngestBudget } from "../budget";
 import { type ByteSource, decodeUtf8, toUint8Array } from "../decode/bytes";
 import type { DecodeLimits } from "../decode/limits";
 import { unwrapPayload } from "../decode/unwrap";
@@ -181,8 +181,8 @@ function parseReport(value: unknown, state: ParseState): ParsedTlsRptReport | nu
   const policies = parsePolicies(root.policies, state);
 
   if (dateRange !== null) {
-    const start = Date.parse(dateRange.startDatetime);
-    const end = Date.parse(dateRange.endDatetime);
+    const start = Date.parse(canonicalRfc3339(dateRange.startDatetime));
+    const end = Date.parse(canonicalRfc3339(dateRange.endDatetime));
     if (Number.isFinite(start) && Number.isFinite(end) && start > end) {
       addWarning(
         state,
@@ -248,13 +248,21 @@ function parsePolicies(value: unknown, state: ParseState): readonly ParsedTlsRpt
 function parsePolicy(value: unknown, state: ParseState, path: string): ParsedTlsRptPolicy | null {
   const policyObject = requiredRecord(value, state, path);
   if (policyObject === null) return null;
-  const policy = parsePolicyDefinition(policyObject.policy, state, `${path}/policy`);
-  const summary = parseSummary(policyObject.summary, state, `${path}/summary`);
   const failureDetails = parseFailureDetails(
     policyObject["failure-details"],
     state,
     `${path}/failure-details`,
   );
+  const hasPolicyFetchFailure =
+    failureDetails !== null &&
+    failureDetails.some((detail) => detail.resultType === "sts-policy-fetch-error");
+  const policy = parsePolicyDefinition(
+    policyObject.policy,
+    state,
+    `${path}/policy`,
+    hasPolicyFetchFailure,
+  );
+  const summary = parseSummary(policyObject.summary, state, `${path}/summary`);
   if (policy === null || summary === null || failureDetails === null) {
     return null;
   }
@@ -265,18 +273,17 @@ function parsePolicyDefinition(
   value: unknown,
   state: ParseState,
   path: string,
+  hasPolicyFetchFailure: boolean,
 ): ParsedTlsRptPolicyDefinition | null {
   const policy = requiredRecord(value, state, path);
   if (policy === null) return null;
   const policyType = normalisedEnum(policy["policy-type"], state, `${path}/policy-type`, true);
   // RFC 8460 section 4.4 defines exactly three policy types: 'tlsa', 'sts'
   // and 'no-policy-found'. policy-string encodes the policy that was applied,
-  // so when no policy was found there is nothing for it to encode and
-  // reporters omit it. Requiring it unconditionally rejects the entire report
-  // for every domain that has not deployed MTA-STS or DANE, which is the
-  // population this product most needs to see.
-  const appliedNoPolicy = policyType === "no-policy-found";
-  const policyString = appliedNoPolicy
+  // so when no policy was found or fetching the policy failed there is nothing
+  // for it to encode and reporters omit it.
+  const policyStringMayBeAbsent = policyType === "no-policy-found" || hasPolicyFetchFailure;
+  const policyString = policyStringMayBeAbsent
     ? optionalStringArray(policy["policy-string"], state, `${path}/policy-string`)
     : requiredStringArray(policy["policy-string"], state, `${path}/policy-string`);
   const policyDomain = requiredString(policy["policy-domain"], state, `${path}/policy-domain`);
@@ -415,15 +422,20 @@ function requiredString(value: unknown, state: ParseState, path: string): string
 function requiredDateTime(value: unknown, state: ParseState, path: string): string | null {
   const result = requiredString(value, state, path);
   if (result === null) return null;
+  const canonical = canonicalRfc3339(result);
   if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(result) ||
-    !Number.isFinite(Date.parse(result))
+    !/^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/.test(result) ||
+    !Number.isFinite(Date.parse(canonical))
   ) {
     addWarning(state, "invalid-date", "Expected an RFC 3339 date-time.", path);
     state.valid = false;
     return null;
   }
-  return result;
+  return canonical;
+}
+
+function canonicalRfc3339(value: string): string {
+  return value.replace("t", "T").replace("z", "Z");
 }
 
 function requiredCount(value: unknown, state: ParseState, path: string): number | null {
@@ -646,8 +658,7 @@ function addInvalidField(state: ParseState, value: unknown, path: string, fatal:
 }
 
 function addWarning(state: ParseState, code: string, message: string, path: string | null): void {
-  state.ingestBudget.charge("parseWarnings");
-  state.warnings.push(warning(code, message, path));
+  pushBenignParseWarning(state.ingestBudget, state.warnings, warning(code, message, path));
 }
 
 function warning(code: string, message: string, path: string | null): TlsRptParseWarning {

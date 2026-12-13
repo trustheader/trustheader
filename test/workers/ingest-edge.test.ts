@@ -673,6 +673,77 @@ describe("ingest email edge", () => {
     );
     expect([...archive.objects.keys()]).not.toContain("staging/01K2EDGE000000000000000002.eml");
   });
+
+  it("applies INGEST_RATE_LIMITER before entering handleInboundCopyAtEdge", async () => {
+    const archive = memoryArchive();
+    const prepare = vi.fn(() => {
+      throw new Error("D1 must not be queried before rate limiting");
+    });
+    const limiter = { limit: vi.fn(() => Promise.resolve({ success: false })) };
+    const rejected: string[] = [];
+    const raw = new TextEncoder().encode("From: sender@example.invalid\r\n\r\nbody");
+    const handler = handlerFor("01K2EDGE000000000000000010");
+
+    await handler.email(
+      email(raw, `inbound-${"a".repeat(48)}@reports.example.invalid`, (reason) =>
+        rejected.push(reason),
+      ),
+      {
+        ...environment(archive.bucket, () => Promise.resolve(), {
+          INGEST_RATE_LIMITER: limiter,
+        }),
+        DB: { prepare } as unknown as D1Database,
+        INBOUND_ANALYSIS_ENABLED: "true",
+      },
+    );
+
+    expect(limiter.limit).toHaveBeenCalledOnce();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(rejected).toEqual(["recipient admission budget exceeded"]);
+    expect(archive.objects.size).toBe(0);
+  });
+
+  it("handles durable inbox authority-deferred cleanly without throwing or rejecting", async () => {
+    const archive = memoryArchive();
+    const rejected: string[] = [];
+    const logs: string[] = [];
+    const r2Key = "raw/unknown/2026-08-18/01K2EDGE000000000000000011.eml";
+    const handler = createIngestHandler({
+      now: () => new Date("2026-08-18T01:02:03.000Z"),
+      keyGenerator: () => r2Key,
+      fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
+      logger: createLogger("ingest", {
+        log(message) {
+          logs.push(message);
+        },
+        warn(message) {
+          logs.push(message);
+        },
+        error(message) {
+          logs.push(message);
+        },
+      }),
+      durableInbox: () => ({
+        reserve: async () => ({ status: "reserved", r2Key }),
+        commitArchive: async () => ({ status: "authority-deferred", r2Key }),
+        cancelReservation: async () => ({ status: "cancelled", r2Key }),
+      }),
+    });
+
+    await expect(
+      handler.email(
+        email(
+          new TextEncoder().encode("report email"),
+          `${"a".repeat(48)}@reports.example.invalid`,
+          (reason) => rejected.push(reason),
+        ),
+        environment(archive.bucket, () => Promise.resolve()),
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(rejected).toEqual([]);
+    expect(archive.objects.has(r2Key)).toBe(true);
+  });
 });
 
 function handlerFor(id: string, logs: string[] = []) {

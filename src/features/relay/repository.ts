@@ -12,8 +12,10 @@ interface CredentialRow {
   revoked_at: string | null;
 }
 
+const MAX_REJECTED_RELAY_AUDIT_ROWS_PER_MINUTE = 10;
+
 export function createD1RelayCredentialStore(
-  database: Pick<D1Database, "prepare">,
+  database: Pick<D1Database, "prepare" | "batch">,
 ): RelayCredentialStore {
   return {
     async create(credential, rotatedFromCredentialId) {
@@ -38,6 +40,56 @@ export function createD1RelayCredentialStore(
         )
         .run();
       if (result.meta.changes !== 1) throw new Error("relay from domain is not active");
+    },
+    async rotate(credential, previousCredentialId) {
+      const revokeStatement = database
+        .prepare(
+          `UPDATE relay_credential
+           SET state = 'revoked', revoked_at = ?
+           WHERE tenant_id = ? AND credential_id = ? AND state = 'active'
+             AND EXISTS (SELECT 1 FROM monitored_domain WHERE tenant_id = ? AND domain = ? AND is_active = 1)`,
+        )
+        .bind(
+          credential.issuedAt,
+          credential.tenantId,
+          previousCredentialId,
+          credential.tenantId,
+          credential.fromDomain,
+        );
+      const insertStatement = database
+        .prepare(
+          `INSERT INTO relay_credential (tenant_id, credential_id, secret_hash, from_domain, envelope_allowlist_json, rate_limit_per_minute, state, rotated_from_credential_id, issued_at, revoked_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL
+           WHERE changes() = 1
+             AND EXISTS (SELECT 1 FROM monitored_domain WHERE tenant_id = ? AND domain = ? AND is_active = 1)
+             AND EXISTS (SELECT 1 FROM relay_credential WHERE tenant_id = ? AND credential_id = ? AND state = 'revoked' AND revoked_at = ?)
+             AND NOT EXISTS (SELECT 1 FROM relay_credential WHERE tenant_id = ? AND rotated_from_credential_id = ?)`,
+        )
+        .bind(
+          credential.tenantId,
+          credential.credentialId,
+          credential.secretHash,
+          credential.fromDomain,
+          JSON.stringify(credential.envelopeAllowlist),
+          credential.rateLimitPerMinute,
+          credential.state,
+          previousCredentialId,
+          credential.issuedAt,
+          credential.tenantId,
+          credential.fromDomain,
+          credential.tenantId,
+          previousCredentialId,
+          credential.issuedAt,
+          credential.tenantId,
+          previousCredentialId,
+        );
+      const [revokeResult, insertResult] = await database.batch([revokeStatement, insertStatement]);
+      const revoked = revokeResult?.meta?.changes === 1;
+      const inserted = insertResult?.meta?.changes === 1;
+      if (revoked && !inserted) {
+        throw new Error("relay credential rotation could not insert its successor");
+      }
+      return revoked && inserted;
     },
     async find(tenantId, credentialId) {
       return rowToCredential(
@@ -146,6 +198,34 @@ async function insertAttempt(
   database: Pick<D1Database, "prepare">,
   input: RelaySendAttempt,
 ): Promise<void> {
+  if (input.outcome.startsWith("rejected-") && input.credentialId !== null) {
+    const parsedAt = Date.parse(input.createdAt);
+    const windowStart = new Date(
+      (Number.isFinite(parsedAt) ? parsedAt : Date.now()) - 60_000,
+    ).toISOString();
+    await database
+      .prepare(
+        `INSERT INTO relay_send (tenant_id, send_id, credential_id, from_domain, destination_hash, outcome, reason, created_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE (SELECT COUNT(*) FROM relay_send WHERE tenant_id = ? AND credential_id = ? AND outcome LIKE 'rejected-%' AND created_at >= ?) < ?`,
+      )
+      .bind(
+        input.tenantId,
+        input.sendId,
+        input.credentialId,
+        input.fromDomain,
+        input.destinationHash,
+        input.outcome,
+        input.reason,
+        input.createdAt,
+        input.tenantId,
+        input.credentialId,
+        windowStart,
+        MAX_REJECTED_RELAY_AUDIT_ROWS_PER_MINUTE,
+      )
+      .run();
+    return;
+  }
   await database
     .prepare(
       `INSERT INTO relay_send (tenant_id, send_id, credential_id, from_domain, destination_hash, outcome, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

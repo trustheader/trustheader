@@ -50,9 +50,9 @@ describe("diagnostics counter trigger writer seams", () => {
     const receipts = createD1ReceiptEventDatabase(database());
     const message = ingestMessage(tenantId, "raw/unknown/2026-09-10/receipt.eml");
 
-    await expect(receipts.recordDeadLetter(message, "2026-09-10T00:00:00.000Z")).rejects.toThrow(
-      "receipt event must exist before its processing outcome is recorded",
-    );
+    await expect(
+      receipts.recordExternalDependencyFailure(message, "r2", "2026-09-10T00:00:00.000Z"),
+    ).rejects.toThrow("receipt event must exist before its processing outcome is recorded");
     await receipts.recordReceived(message);
     await receipts.recordReceived(message);
     await assertInvariant(tenantId, { tenant_attributed_received_payloads: 1 });
@@ -65,7 +65,15 @@ describe("diagnostics counter trigger writer seams", () => {
       external_dependency_failure_payloads: 1,
     });
 
-    await expect(receipts.deleteBefore("2027-01-01T00:00:00.000Z")).resolves.toBe(1);
+    const preReceiptDlq = ingestMessage(tenantId, "raw/unknown/2026-09-10/pre-receipt-dlq.eml");
+    await receipts.recordDeadLetter(preReceiptDlq, "2026-09-10T00:03:00.000Z");
+    await assertInvariant(tenantId, {
+      tenant_attributed_received_payloads: 2,
+      dead_lettered_payloads: 2,
+      external_dependency_failure_payloads: 1,
+    });
+
+    await expect(receipts.deleteBefore("2027-01-01T00:00:00.000Z")).resolves.toBe(2);
     await assertInvariant(tenantId);
   });
 

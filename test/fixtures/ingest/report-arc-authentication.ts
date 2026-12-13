@@ -16,6 +16,8 @@ export interface SignedReportArcMessageOptions {
   readonly foldAar?: boolean;
   readonly reporterEmail?: string;
   readonly reportId?: string;
+  readonly headerFromDomain?: string;
+  readonly priorHop?: boolean;
 }
 
 export interface ReportArcAuthenticationFixture {
@@ -51,10 +53,11 @@ export async function createReportArcAuthenticationFixture(): Promise<ReportArcA
     const domain = options.signingDomain ?? "cloudflare-email.net";
     const authserv = options.authservId ?? "mx.cloudflare.net";
     const dmarc = options.dmarcResult ?? "pass";
-    const messageId = options.messageId ?? "<report@receiver.example.invalid>";
+    const headerFromDomain = options.headerFromDomain ?? "receiver.example.invalid";
+    const messageId = options.messageId ?? `<report@${headerFromDomain}>`;
     const body = options.body ?? `${aggregateXml(options)}\r\n`;
     const ordinary = [
-      "From: reports@receiver.example.invalid\r\n",
+      `From: reports@${headerFromDomain}\r\n`,
       "To: token@reports.example.invalid\r\n",
       "Subject: Aggregate report\r\n",
       "Date: Thu, 20 Aug 2026 00:00:00 +0000\r\n",
@@ -76,7 +79,17 @@ export async function createReportArcAuthenticationFixture(): Promise<ReportArcA
     ].filter((name) => !options.omitFromFromSignedNames || name !== "from");
     const h = signedNames.join(":");
     const amsQuery = options.amsQuery === undefined ? "" : ` q=${options.amsQuery};`;
-    const amsPrefix = `ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=${domain}; s=test;${amsQuery} h=${h}; bh=${bodyHash}; b=`;
+    const instance = options.priorHop ? 2 : 1;
+    const priorAar = options.priorHop
+      ? `ARC-Authentication-Results: i=1; relay.forwarder.example.invalid; dmarc=pass header.from=${headerFromDomain}\r\n`
+      : "";
+    const priorAms = options.priorHop
+      ? `ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=forwarder.example.invalid; s=fwd; h=${h}; bh=${bodyHash}; b=${await sign("prior-ams")}\r\n`
+      : "";
+    const priorSeal = options.priorHop
+      ? `ARC-Seal: i=1; a=rsa-sha256; d=forwarder.example.invalid; s=fwd; cv=none; b=${await sign("prior-seal")}\r\n`
+      : "";
+    const amsPrefix = `ARC-Message-Signature: i=${String(instance)}; a=rsa-sha256; c=relaxed/relaxed; d=${domain}; s=test;${amsQuery} h=${h}; bh=${bodyHash}; b=`;
     const signedOrdinary = signedNames.flatMap((name) => {
       const header = ordinary.find(
         (candidate) => candidate.slice(0, candidate.indexOf(":")).toLowerCase() === name,
@@ -87,31 +100,33 @@ export async function createReportArcAuthenticationFixture(): Promise<ReportArcA
       `${signedOrdinary.map(relaxed).join("")}${relaxed(`${amsPrefix}\r\n`).slice(0, -2)}`,
     );
     const ams = `${amsPrefix}${amsSignature}\r\n`;
-    const duplicate = options.duplicateDmarc
-      ? "; dmarc=pass header.from=receiver.example.invalid"
-      : "";
+    const duplicate = options.duplicateDmarc ? `; dmarc=pass header.from=${headerFromDomain}` : "";
     const unregistered = options.extraUnregisteredDmarc
-      ? "; dmarc=neutral header.from=receiver.example.invalid"
+      ? `; dmarc=neutral header.from=${headerFromDomain}`
       : "";
     const identity =
       options.identityShape === "mixed"
-        ? "header.from=receiver.example.invalid smtp.mailfrom=other.example.invalid"
+        ? `header.from=${headerFromDomain} smtp.mailfrom=other.example.invalid`
         : options.identityShape === "duplicate"
-          ? "header.from=receiver.example.invalid header.from=receiver.example.invalid"
+          ? `header.from=${headerFromDomain} header.from=${headerFromDomain}`
           : options.identityShape === "missing"
-            ? "smtp.mailfrom=receiver.example.invalid"
+            ? `smtp.mailfrom=${headerFromDomain}`
             : options.identityShape === "ordered-last"
-              ? "smtp.mailfrom=other.example.invalid header.from=receiver.example.invalid"
-              : "header.from=receiver.example.invalid";
+              ? `smtp.mailfrom=other.example.invalid header.from=${headerFromDomain}`
+              : `header.from=${headerFromDomain}`;
     const aarPrefix = options.foldAar
-      ? "ARC-Authentication-Results: i=1;\r\n "
-      : "ARC-Authentication-Results: i=1; ";
-    const aar = `${aarPrefix}${authserv}; dmarc=${dmarc} ${identity}${duplicate}${unregistered}; spf=pass smtp.mailfrom=reports@receiver.example.invalid\r\n`;
-    const sealPrefix = `ARC-Seal: i=1; a=rsa-sha256; d=${domain}; s=test; cv=${options.cv ?? "none"}; b=`;
+      ? `ARC-Authentication-Results: i=${String(instance)};\r\n `
+      : `ARC-Authentication-Results: i=${String(instance)}; `;
+    const aar = `${aarPrefix}${authserv}; dmarc=${dmarc} ${identity}${duplicate}${unregistered}; spf=pass smtp.mailfrom=reports@${headerFromDomain}\r\n`;
+    const cv = options.cv ?? (options.priorHop ? "pass" : "none");
+    const sealPrefix = `ARC-Seal: i=${String(instance)}; a=rsa-sha256; d=${domain}; s=test; cv=${cv}; b=`;
+    const priorChain = options.priorHop
+      ? `${relaxed(priorAar)}${relaxed(priorAms)}${relaxed(priorSeal)}`
+      : "";
     const sealSignature = await sign(
-      `${relaxed(aar)}${relaxed(ams)}${relaxed(`${sealPrefix}\r\n`).slice(0, -2)}`,
+      `${priorChain}${relaxed(aar)}${relaxed(ams)}${relaxed(`${sealPrefix}\r\n`).slice(0, -2)}`,
     );
-    return `${aar}${ams}${sealPrefix}${sealSignature}\r\n${ordinary.join("")}\r\n${body}`;
+    return `${aar}${ams}${sealPrefix}${sealSignature}\r\n${priorAar}${priorAms}${priorSeal}${ordinary.join("")}\r\n${body}`;
   }
 
   function resolver(keyRecord = publicKeyRecord): Resolver {

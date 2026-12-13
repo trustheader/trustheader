@@ -350,4 +350,77 @@ describe("policy-type no-policy-found", () => {
 
     expect(parseTlsRptReport(bytes).ok).toBe(false);
   });
+
+  it("accepts lowercase RFC 3339 t/z timestamps and omitted policy-string on fetch errors", () => {
+    const bytes = encoder.encode(
+      JSON.stringify({
+        "organization-name": "Synthetic Transport Reporter",
+        "date-range": {
+          "start-datetime": "2026-08-17t00:00:00z",
+          "end-datetime": "2026-08-17t23:59:59z",
+        },
+        "contact-info": "reports@reporter.example.invalid",
+        "report-id": "synthetic-tlsrpt-fetch-error",
+        policies: [
+          {
+            policy: {
+              "policy-type": "sts",
+              "policy-domain": "example.invalid",
+            },
+            summary: {
+              "total-successful-session-count": 0,
+              "total-failure-session-count": 3,
+            },
+            "failure-details": [
+              {
+                "result-type": "sts-policy-fetch-error",
+                "failed-session-count": 3,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const result = parseTlsRptReport(bytes);
+    expect(result.ok).toBe(true);
+    expect(result.data?.policies[0]?.policy.policyString).toEqual([]);
+  });
+
+  it("caps 300+ benign TLS-RPT warnings at 256 with a truncation marker", () => {
+    const details = Array.from({ length: 300 }, (_, index) => ({
+      "result-type": `custom-result-${String(index)}`,
+      "failed-session-count": 1,
+    }));
+    const bytes = encoder.encode(
+      JSON.stringify({
+        "organization-name": "Synthetic Transport Reporter",
+        "date-range": {
+          "start-datetime": "2026-08-17T00:00:00Z",
+          "end-datetime": "2026-08-17T23:59:59Z",
+        },
+        "contact-info": "reports@reporter.example.invalid",
+        "report-id": "synthetic-tlsrpt-many-warnings",
+        policies: [
+          {
+            policy: {
+              "policy-type": "sts",
+              "policy-string": ["version: STSv1"],
+              "policy-domain": "example.invalid",
+            },
+            summary: {
+              "total-successful-session-count": 0,
+              "total-failure-session-count": 300,
+            },
+            "failure-details": details,
+          },
+        ],
+      }),
+    );
+
+    const result = parseTlsRptReport(bytes);
+    expect(result.ok).toBe(true);
+    expect(result.warnings).toHaveLength(256);
+    expect(result.warnings.at(-1)).toMatchObject({ code: "parse-warnings-truncated" });
+  });
 });

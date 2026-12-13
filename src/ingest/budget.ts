@@ -54,6 +54,19 @@ export class ReceiptIngestBudget {
     this.#used[dimension] = attempted;
   }
 
+  tryCharge(dimension: ReceiptIngestBudgetDimension, amount = 1): boolean {
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      throw new Error("receipt ingest budget charge must be a positive safe integer");
+    }
+    const maximum = RECEIPT_INGEST_BUDGET_LIMITS[dimension];
+    const attempted = this.#used[dimension] + amount;
+    if (!Number.isSafeInteger(attempted) || attempted > maximum) {
+      return false;
+    }
+    this.#used[dimension] = attempted;
+    return true;
+  }
+
   used(dimension: ReceiptIngestBudgetDimension): number {
     return this.#used[dimension];
   }
@@ -61,6 +74,31 @@ export class ReceiptIngestBudget {
   readonly allocationGuard = (dimension: "mimeHeaders" | "mimeParts" | "mimeAttachments"): void => {
     this.charge(dimension);
   };
+}
+
+export const PARSE_WARNINGS_TRUNCATED_CODE = "parse-warnings-truncated" as const;
+
+export function pushBenignParseWarning<
+  TWarning extends {
+    readonly code: string;
+    readonly message: string;
+    readonly path: string | null;
+  },
+>(budget: ReceiptIngestBudget, warnings: TWarning[], warning: TWarning): void {
+  if (budget.tryCharge("parseWarnings")) {
+    Array.prototype.push.call(warnings, warning);
+    return;
+  }
+  const marker = {
+    code: PARSE_WARNINGS_TRUNCATED_CODE,
+    message: "Additional parse warnings were omitted after reaching the storage ceiling.",
+    path: null,
+  } as TWarning;
+  if (warnings.length === 0) {
+    Array.prototype.push.call(warnings, marker);
+  } else if (warnings[warnings.length - 1]?.code !== PARSE_WARNINGS_TRUNCATED_CODE) {
+    warnings[warnings.length - 1] = marker;
+  }
 }
 
 export class ReceiptIngestBudgetError extends DecodeError {

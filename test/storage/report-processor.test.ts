@@ -667,6 +667,9 @@ it("triages a malformed failure report with safe warnings and no unsupported out
     expect.arrayContaining(["malformed", "failure-parse-failed"]),
   );
   expect(serialized).toContain("missing-required-field");
+  expect(new Set(String(triageCommands[0]?.params[16]).split(","))).toEqual(
+    new Set(["missing-required-field", "pre-rfc9991-field"]),
+  );
   expect(serialized).not.toContain("unclassified-payload");
   expect(serialized).not.toContain("unsupported");
   expect(serialized).not.toContain("sender@");
@@ -1099,6 +1102,125 @@ it("keeps a stored report usable when optional source enrichment fails", async (
 
   await processor.process(messageBody("enrichment-failed"), 1);
   expect(batch).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["aggregate", aggregateXml({ includeReporterEmail: true })],
+  ["failure", failureMessage({ includeAuthFailure: true })],
+  ["unknown JSON", '{"other":true}'],
+])("rejects %s submitted via http-tlsrpt without writing DMARC rows", async (_, payload) => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const gzippedPayload = gzipSync(new TextEncoder().encode(payload));
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(gzippedPayload),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody("spoofed-http-tlsrpt"),
+        r2Key: "raw/tlsrpt/2026-08-18/01K2SPOOF00000000000000000.gz",
+        reportTypeHint: "tlsrpt",
+        envelopeFrom: "",
+        envelopeTo: "",
+        ingestOrigin: "http-tlsrpt",
+      },
+      1,
+    ),
+  ).rejects.toBeInstanceOf(PermanentQueueFailure);
+
+  expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.params).toEqual(
+    expect.arrayContaining(["malformed", "http-tlsrpt-non-tlsrpt-payload"]),
+  );
+});
+
+it("stores HTML failure reports containing <!DOCTYPE html> without triggering XML DOCTYPE rejection", async () => {
+  const htmlArf = [
+    "From: reporter@example.invalid",
+    "To: reports@example.invalid",
+    'Content-Type: multipart/report; report-type=feedback-report; boundary="html-arf"',
+    "",
+    "--html-arf",
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    "<!DOCTYPE html><html><body><p>DMARC failure</p></body></html>",
+    "--html-arf",
+    "Content-Type: message/feedback-report",
+    "",
+    "Feedback-Type: auth-failure",
+    "User-Agent: report-generator/1.0",
+    "Version: 1",
+    "Auth-Failure: dmarc",
+    "Identity-Alignment: none",
+    "Reported-Domain: example.invalid",
+    "--html-arf",
+    "Content-Type: message/rfc822",
+    "",
+    "From: sender@example.invalid",
+    "Content-Type: text/html",
+    "",
+    "<!DOCTYPE html><html><body>Original failing HTML email</body></html>",
+    "--html-arf--",
+    "",
+  ].join("\r\n");
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, "batch");
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(htmlArf),
+    reports,
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+  });
+
+  await processor.process(
+    {
+      ...messageBody("html-failure-report"),
+      reportTypeHint: "dmarc-failure",
+    },
+    1,
+  );
+
+  expect(batch).toHaveBeenCalledOnce();
+});
+
+it("stores only closed error codes (never raw exception text) in failure-sensitive triage", async () => {
+  const triageCommands: TriageSqlCommand[] = [];
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(new Uint8Array(2048).fill(0x41)),
+    reports: unusedReportDatabase(),
+    triage: capturingTriageDatabase(triageCommands),
+    analytics: { writeDataPoint: () => undefined },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxRawBytes: 512,
+    maxDecompressedBytes: 1024,
+  });
+
+  await expect(
+    processor.process(
+      {
+        ...messageBody("oversized-failure-eml"),
+        r2Key: "raw/dmarc-failure/2026-08-18/01K2OVER000000000000000000.eml",
+        reportTypeHint: "dmarc-failure",
+      },
+      1,
+    ),
+  ).rejects.toMatchObject({
+    code: "compressed-size-exceeded",
+    detail: "compressed-size-exceeded",
+  });
+
+  expect(triageCommands).toHaveLength(1);
+  expect(triageCommands[0]?.params).toContain("compressed-size-exceeded");
+  expect(JSON.stringify(triageCommands[0]?.params)).not.toContain("exceeds 512 bytes");
 });
 
 function archiveWith(source: string | Uint8Array) {

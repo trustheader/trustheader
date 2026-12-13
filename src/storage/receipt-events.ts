@@ -28,7 +28,7 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
         .bind(
           required(message.tenantId, "receipt tenant"),
           required(message.r2Key, "receipt archive key"),
-          reporterDomain(message.envelopeFrom),
+          reporterDomain(message.envelopeFrom, message.ingestOrigin),
           requiredTimestamp(message.receivedAt, "receipt time"),
           message.ingestOrigin ?? "smtp",
         )
@@ -63,9 +63,24 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
       );
     },
     async recordDeadLetter(message, observedAt) {
-      await annotate(database, message, "dead_lettered_at = COALESCE(dead_lettered_at, ?)", [
-        requiredTimestamp(observedAt, "dead-letter time"),
-      ]);
+      const deadLetteredAt = requiredTimestamp(observedAt, "dead-letter time");
+      await database
+        .prepare(
+          `INSERT INTO ingest_receipt_event
+            (tenant_id, r2_key, reporter_domain, received_at, ingest_origin, dead_lettered_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (tenant_id, r2_key) DO UPDATE SET
+             dead_lettered_at = COALESCE(ingest_receipt_event.dead_lettered_at, excluded.dead_lettered_at)`,
+        )
+        .bind(
+          required(message.tenantId, "receipt tenant"),
+          required(message.r2Key, "receipt archive key"),
+          reporterDomain(message.envelopeFrom, message.ingestOrigin),
+          requiredTimestamp(message.receivedAt, "receipt time"),
+          message.ingestOrigin ?? "smtp",
+          deadLetteredAt,
+        )
+        .run();
     },
     async deleteBefore(cutoff) {
       const result = await database
@@ -114,12 +129,20 @@ async function annotate(
   }
 }
 
-function reporterDomain(value: string): string {
-  const address = value.trim().toLowerCase();
+function reporterDomain(value: string, ingestOrigin?: IngestMessage["ingestOrigin"]): string {
+  let address = value.trim().toLowerCase();
+  if (address.startsWith("<") && address.endsWith(">")) {
+    address = address.slice(1, -1).trim();
+  }
+  if (address === "") {
+    return ingestOrigin === "http-tlsrpt" ? "http-tlsrpt" : "null-reverse-path";
+  }
   const at = address.lastIndexOf("@");
-  const domain = at >= 0 ? address.slice(at + 1) : address;
-  const normalized = required(domain, "receipt reporter domain");
-  return normalized.length <= 253 ? normalized : "invalid-reporter-domain";
+  const domain = (at >= 0 ? address.slice(at + 1) : address).trim();
+  if (domain === "") {
+    return ingestOrigin === "http-tlsrpt" ? "http-tlsrpt" : "invalid-reporter-domain";
+  }
+  return domain.length <= 253 ? domain : "invalid-reporter-domain";
 }
 
 function required(value: string, label: string): string {

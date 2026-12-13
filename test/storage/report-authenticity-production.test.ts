@@ -50,15 +50,18 @@ describe("production report authenticity persistence", () => {
         "exclude",
       ]),
     );
-    expect(reasons).toHaveLength(5);
-    expect(reasons.map((reason) => reason.params[3])).toEqual([
+    expect(reasons).toHaveLength(1);
+    const values = reasons[0]?.params ?? [];
+    expect(values).toHaveLength(5 * 6);
+    const rows = Array.from({ length: 5 }, (_, index) => values.slice(index * 6, (index + 1) * 6));
+    expect(rows.map((row) => row[3])).toEqual([
       "sender-authentication-failed",
       "reporter-domain-matched",
       "reporter-identity-consistent",
       "report-period-plausible",
       "report-volume-plausible",
     ]);
-    expect(reasons.map((reason) => reason.params[2])).toEqual([0, 1, 2, 3, 4]);
+    expect(rows.map((row) => row[2])).toEqual([0, 1, 2, 3, 4]);
   });
 
   it("persists an assessed unknown after provenance exhaustion with all provenance fields null", async () => {

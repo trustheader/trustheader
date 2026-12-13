@@ -3,6 +3,7 @@ import {
   createAlertChannelTargetStore,
   createD1AlertChannelDatabase,
 } from "../alerting/channels";
+import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import type { AssessmentExecutionContext } from "../assessment/context";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import { shouldWakeRegistrationExpiry } from "../alerting/evaluators/registration-change";
@@ -41,7 +42,10 @@ import {
   refreshPlatformSourceIntelligence,
 } from "../enrichment/platform-refresh";
 import { matchPlatformPrefix } from "../enrichment/sending-platforms";
-import { createScheduledExportDelivery } from "../features/exports/delivery";
+import {
+  createScheduledExportDelivery,
+  type ScheduledExportAlertChannel,
+} from "../features/exports/delivery";
 import { sweepUnreachableExportPayloads } from "../features/exports/payload-sweep";
 import {
   createD1ExportPersistenceDatabase,
@@ -119,7 +123,7 @@ import {
   createSendingPlatformCatalogueAccessor,
   promoteSendingPlatformCatalogue,
 } from "../reference-data/sending-platform-catalogue";
-import { resolveStoreFirstSecret } from "../security/access";
+import { resolveStoreFirstSecret, type SecretSource } from "../security/access";
 import { ExternalDependencyFailure } from "../shared/errors";
 import { defaultFetch } from "../shared/fetcher";
 import { correlationFromR2Key, createOperationContext } from "../shared/logging";
@@ -156,9 +160,13 @@ import {
 } from "../storage/pre-resolution-retention";
 import {
   type DeadLetterEnvelope,
+  closedFailureCode,
   type DeadLetterSink,
+  isFailureSensitiveIngestMessage,
+  PermanentQueueFailure,
   processDeadLetterBatch,
   processQueueBatch,
+  redactFailureSensitiveMessage,
 } from "../storage/queue-consumer";
 import {
   createD1RawArchiveRetentionDatabase,
@@ -225,6 +233,10 @@ async function telemetrySubjectKeySecret(
   }
 }
 
+function nonBlankStoreValue(value: string, source: SecretSource): boolean {
+  return source === "direct" || value.trim() !== "";
+}
+
 export async function runScheduledExportWork(
   env: Cloudflare.ProcessorEnv,
 ): Promise<ScheduledExportProcessorResult> {
@@ -234,18 +246,38 @@ export async function runScheduledExportWork(
   const webhookSigningSecret = await resolveStoreFirstSecret(
     secretEnvironment.WEBHOOK_SIGNING_SECRET_STORE,
     secretEnvironment.WEBHOOK_SIGNING_SECRET,
+    {
+      secretName: "WEBHOOK_SIGNING_SECRET",
+      validate: nonBlankStoreValue,
+    },
   );
   const approvedExternalHosts = await resolveApprovedAlertChannelHosts(secretEnvironment);
-  const channel = createAlertChannelDelivery({
-    channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB)),
-    email: env.EMAIL,
-    emailFrom: notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN),
-    alertHref: scheduledExportAlertHref(env.APPLICATION_BASE_URL),
-    ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
-      ? {}
-      : { webhookSigningSecret }),
-    approvedExternalHosts,
-  });
+  const targetStore = createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB));
+  const emailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
+  const alertHref = scheduledExportAlertHref(env.APPLICATION_BASE_URL);
+  const coordinators = env.TENANT_COORDINATOR as
+    | DurableObjectNamespace<TenantCoordinator>
+    | undefined;
+  const channel: ScheduledExportAlertChannel = {
+    deliver(channelId, event, identity) {
+      const tenantChannel = createAlertChannelDelivery({
+        channels: targetStore,
+        email: env.EMAIL,
+        emailFrom,
+        alertHref,
+        ...(coordinators === undefined
+          ? {}
+          : {
+              chatCeiling: createDurableChatChannelCeiling(coordinators.getByName(event.tenantId)),
+            }),
+        ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
+          ? {}
+          : { webhookSigningSecret }),
+        approvedExternalHosts,
+      });
+      return tenantChannel.deliver(channelId, event, identity);
+    },
+  };
   return runScheduledExports({
     schedules: repository,
     artifacts: repository,
@@ -555,21 +587,26 @@ const LONG_DAILY_JOB_MS = 75_000;
 
 async function runDailyJob<T>(
   budgetMs: number,
-  work: (checkBudget: () => void) => Promise<T>,
+  work: (checkBudget: () => void, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const end = Date.now() + budgetMs;
   const timeout = new ProcessorJobTimeout(budgetMs);
+  const abortController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(timeout), budgetMs);
+    timer = setTimeout(() => {
+      abortController.abort(timeout);
+      reject(timeout);
+    }, budgetMs);
   });
   const checkBudget = () => {
     if (Date.now() >= end) throw timeout;
   };
+  const pending = work(checkBudget, abortController.signal);
+  // Suppress unhandled rejections if work rejects after deadline wins the race.
+  void pending.catch(() => undefined);
   try {
-    // A binding operation already in flight cannot be cancelled here. Do not
-    // retry it or await its late result; the race also handles late rejection.
-    const result = await Promise.race([deadline, work(checkBudget)]);
+    const result = await Promise.race([deadline, pending]);
     checkBudget();
     return result;
   } finally {
@@ -736,6 +773,17 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             firstFailure ??= new Error("Synthetic ingest proof cleanup failed");
           }
         }
+        if (env.DB !== undefined && env.ARCHIVE !== undefined) {
+          startedAt = Date.now();
+          try {
+            await expireScheduledFailureReports(env, new Date(), {
+              maxBatches: FAILURE_EXPIRY_BATCHES_PER_FIVE_MINUTE_RUN,
+              throwOnExhausted: false,
+            });
+          } catch (error: unknown) {
+            logProcessorFailure("failure-report-retention-failed", error, startedAt, { cron });
+          }
+        }
         const exportFailure = await runAndLogScheduledExportWork(
           env,
           cron,
@@ -758,7 +806,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       const failures: { job: string; reason: DailyFailureReason }[] = [];
       const degradedJobs: {
         job: string;
-        reason: "supplement-unavailable" | "registration-unavailable";
+        reason: "supplement-unavailable" | "registration-unavailable" | "reference-data-retained";
       }[] = [];
       const noteFailure = (job: string, reason: DailyFailureReason) =>
         failures.push({ job, reason });
@@ -941,8 +989,8 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       }
       startedAt = Date.now();
       try {
-        await runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
-          expireScheduledFailureReports(env, new Date()),
+        await runDailyJob(MEDIUM_DAILY_JOB_MS, (checkBudget) =>
+          expireScheduledFailureReports(env, new Date(), { checkBudget }),
         );
         const setting = env.FAILURE_REPORT_RETENTION_DAYS;
         if (setting !== undefined && String(failureRetentionDays(setting)) !== setting) {
@@ -1208,6 +1256,20 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       } catch (error: unknown) {
         failJob("pre-resolution-retention", error);
       }
+      async function handleOptionalReferenceDataFailure(
+        dataset: "iptoasn" | "public-suffix-list" | "sending-platform-spf",
+        error: unknown,
+      ): Promise<void> {
+        if (await hasRetainedReferenceDataset(env.REFERENCE_DATA, dataset)) {
+          degradedJobs.push({ job: dataset, reason: "reference-data-retained" });
+          logScheduledOutcome("reference-data-degraded", cron, {
+            dataset,
+            reason: "reference-data-retained",
+          });
+          return;
+        }
+        failReferenceData(dataset, error);
+      }
       startedAt = Date.now();
       try {
         const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
@@ -1215,7 +1277,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
         logReferenceDataRefresh("iptoasn", cron, result);
       } catch (error: unknown) {
-        failReferenceData("iptoasn", error);
+        await handleOptionalReferenceDataFailure("iptoasn", error);
       }
       startedAt = Date.now();
       try {
@@ -1224,7 +1286,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         );
         logReferenceDataRefresh("public-suffix-list", cron, result);
       } catch (error: unknown) {
-        failReferenceData("public-suffix-list", error);
+        await handleOptionalReferenceDataFailure("public-suffix-list", error);
       }
       startedAt = Date.now();
       try {
@@ -1257,9 +1319,22 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           }),
         );
         logReferenceDataRefresh("sending-platform-spf", cron, result);
-        if (result.status === "retained") noteFailure("sending-platform-spf", "unavailable");
+        if (result.status === "retained") {
+          const retainedGoodVersion =
+            result.platformCount > 0 ||
+            (await hasRetainedReferenceDataset(env.REFERENCE_DATA, "sending-platform-spf"));
+          if (retainedGoodVersion) {
+            degradedJobs.push({ job: "sending-platform-spf", reason: "reference-data-retained" });
+            logScheduledOutcome("reference-data-degraded", cron, {
+              dataset: "sending-platform-spf",
+              reason: "reference-data-retained",
+            });
+          } else {
+            noteFailure("sending-platform-spf", "unavailable");
+          }
+        }
       } catch (error: unknown) {
-        failReferenceData("sending-platform-spf", error);
+        await handleOptionalReferenceDataFailure("sending-platform-spf", error);
       }
       // Preserve the existing dispatch and rejection policy. A fulfilled handler
       // can still have an incomplete job; only the recorded outcomes settle the daily signal.
@@ -1453,6 +1528,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           "MAX_DECOMPRESSED_BYTES",
         ),
         arcAuthenticationResolver: resolver,
+        arcOptions: {
+          loadPublicSuffixIndex: () => loadPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
+        },
         async enrichSource(source): Promise<void> {
           const [platforms, publicSuffixIndex] = await Promise.all([
             loadPlatformSourceIntelligence({ bucket: env.REFERENCE_DATA }),
@@ -1584,40 +1662,55 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
           message.retry({ delaySeconds: 30 });
         }
       }
+      const recipientResolvingProcessor = createRecipientResolvingProcessor({
+        processor: tracedProcessor,
+        directory: createD1IngestAddressDirectory(env.DB),
+        authorityDirectory: createD1DurableInboxAuthorityDirectory(env.DB),
+        reportingDomain: env.REPORTING_DOMAIN,
+        recordPreResolution: async (message, outcome) => {
+          await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(env.DB), {
+            r2Key: message.r2Key,
+            receivedAt: message.receivedAt,
+            outcome,
+            observedAt: new Date().toISOString(),
+          });
+        },
+        clearPreResolution: async (message) => {
+          await clearPreResolutionArchive(
+            createD1PreResolutionArchiveDatabase(env.DB),
+            message.r2Key,
+          );
+        },
+        claimPreResolution: async (message) =>
+          claimPreResolutionProcessing(createD1PreResolutionArchiveDatabase(env.DB), {
+            r2Key: message.r2Key,
+            now: Date.now(),
+            claimToken: crypto.randomUUID(),
+          }),
+        releasePreResolution: async (message, claimToken) => {
+          await releasePreResolutionProcessing(createD1PreResolutionArchiveDatabase(env.DB), {
+            r2Key: message.r2Key,
+            claimToken,
+          });
+        },
+      });
       await processQueueBatch(
         { messages: reportMessages },
-        createRecipientResolvingProcessor({
-          processor: tracedProcessor,
-          directory: createD1IngestAddressDirectory(env.DB),
-          authorityDirectory: createD1DurableInboxAuthorityDirectory(env.DB),
-          reportingDomain: env.REPORTING_DOMAIN,
-          recordPreResolution: async (message, outcome) => {
-            await recordPreResolutionArchive(createD1PreResolutionArchiveDatabase(env.DB), {
-              r2Key: message.r2Key,
-              receivedAt: message.receivedAt,
-              outcome,
-              observedAt: new Date().toISOString(),
-            });
+        {
+          async process(message, attempts) {
+            if (message.ingestOrigin === "http-tlsrpt") {
+              if (message.tenantId.trim() === "") {
+                throw new PermanentQueueFailure(
+                  "http-tlsrpt-missing-tenant",
+                  "HTTP TLS-RPT ingest message is missing a tenant identifier.",
+                );
+              }
+              await tracedProcessor.process(message, attempts);
+              return;
+            }
+            await recipientResolvingProcessor.process(message, attempts);
           },
-          clearPreResolution: async (message) => {
-            await clearPreResolutionArchive(
-              createD1PreResolutionArchiveDatabase(env.DB),
-              message.r2Key,
-            );
-          },
-          claimPreResolution: async (message) =>
-            claimPreResolutionProcessing(createD1PreResolutionArchiveDatabase(env.DB), {
-              r2Key: message.r2Key,
-              now: Date.now(),
-              claimToken: crypto.randomUUID(),
-            }),
-          releasePreResolution: async (message, claimToken) => {
-            await releasePreResolutionProcessing(createD1PreResolutionArchiveDatabase(env.DB), {
-              r2Key: message.r2Key,
-              claimToken,
-            });
-          },
-        }),
+        },
         deadLetter,
         { retryDelaySeconds: 30 },
       );
@@ -1814,8 +1907,14 @@ function scheduledExportApplicationBase(applicationBaseUrl: string): URL {
   return base;
 }
 
+export const FAILURE_EXPIRY_BATCHES_PER_DAILY_RUN = 16;
+export const FAILURE_EXPIRY_BATCHES_PER_FIVE_MINUTE_RUN = 4;
+
 export interface FailureRetentionScheduleDependencies {
   readonly drain?: typeof drainExpiredFailureReports;
+  readonly maxBatches?: number;
+  readonly checkBudget?: () => void;
+  readonly throwOnExhausted?: boolean;
 }
 
 export interface AuthenticityReplayScheduleDependencies {
@@ -1867,6 +1966,8 @@ export async function expireScheduledFailureReports(
       }),
     );
   }
+  const maxBatches = dependencies.maxBatches ?? FAILURE_EXPIRY_BATCHES_PER_DAILY_RUN;
+  const throwOnExhausted = dependencies.throwOnExhausted ?? true;
   const drain = dependencies.drain ?? drainExpiredFailureReports;
   const tenants = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
     tenant_id: string;
@@ -1874,6 +1975,7 @@ export async function expireScheduledFailureReports(
   const database = createD1FailureRetentionDatabase(env.DB);
   const exhausted: string[] = [];
   for (const row of tenants.results) {
+    dependencies.checkBudget?.();
     const result = await drain({
       database,
       archive: env.ARCHIVE,
@@ -1881,7 +1983,8 @@ export async function expireScheduledFailureReports(
       now,
       retentionDays,
       limit: MAX_FAILURE_PURGE_TARGETS_PER_PAGE,
-      maxBatches: 1,
+      maxBatches,
+      ...(dependencies.checkBudget === undefined ? {} : { checkBudget: dependencies.checkBudget }),
     });
     console.log(
       JSON.stringify({
@@ -1900,7 +2003,7 @@ export async function expireScheduledFailureReports(
       exhausted.push(row.tenant_id);
     }
   }
-  if (exhausted.length > 0) {
+  if (throwOnExhausted && exhausted.length > 0) {
     throw new Error(
       `Failure-report retention work budget was exhausted for ${String(exhausted.length)} tenant(s).`,
     );
@@ -1925,27 +2028,50 @@ export async function expireScheduledReportDetails(
   });
 }
 
+async function hasRetainedReferenceDataset(
+  bucket: R2Bucket | undefined,
+  prefix: string,
+): Promise<boolean> {
+  if (bucket === undefined || typeof bucket.head !== "function") return false;
+  try {
+    return (await bucket.head(`${prefix}/current.v1.bin`)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 async function enqueueScheduledAssessments(
   env: Cloudflare.ProcessorEnv,
   checkBudget: () => void,
 ): Promise<number> {
-  const result = await env.DB.prepare(
-    `SELECT domain FROM monitored_domain
-     WHERE tenant_id = ? AND is_active = 1
-     ORDER BY domain`,
-  )
-    .bind(env.DEFAULT_TENANT_ID)
-    .all<{ domain: string }>();
-  const coordinator = (
-    env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>
-  ).getByName(env.DEFAULT_TENANT_ID);
-  for (const row of result.results) {
+  const tenants = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
+    tenant_id: string;
+  }>();
+  const tenantIds =
+    tenants.results.length > 0
+      ? tenants.results.map((row) => row.tenant_id)
+      : [env.DEFAULT_TENANT_ID];
+  const coordinators = env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>;
+  let totalSubjects = 0;
+  for (const tenantId of tenantIds) {
     checkBudget();
-    await coordinator.enqueueSubject("assessment", row.domain);
+    const result = await env.DB.prepare(
+      `SELECT domain FROM monitored_domain
+       WHERE tenant_id = ? AND is_active = 1
+       ORDER BY domain`,
+    )
+      .bind(tenantId)
+      .all<{ domain: string }>();
+    const coordinator = coordinators.getByName(tenantId);
+    for (const row of result.results) {
+      checkBudget();
+      await coordinator.enqueueSubject("assessment", row.domain);
+      totalSubjects += 1;
+    }
+    checkBudget();
+    await coordinator.scheduleNextRun("alert-evaluation", Date.now());
   }
-  checkBudget();
-  await coordinator.scheduleNextRun("alert-evaluation", Date.now());
-  return result.results.length;
+  return totalSubjects;
 }
 
 function logReferenceDataRefresh(
@@ -1970,16 +2096,20 @@ async function recordDeadLetter(
   triage: ReturnType<typeof createD1TriageDatabase>,
   message: DeadLetterEnvelope,
 ): Promise<void> {
+  const failureSensitive = isFailureSensitiveIngestMessage(message.body);
+  const safeCode = failureSensitive
+    ? closedFailureCode(message.failure.code)
+    : message.failure.code;
   await recordTriage(triage, {
-    message: message.body,
+    message: failureSensitive ? redactFailureSensitiveMessage(message.body) : message.body,
     policyDomain: null,
     kind: "dead-letter",
     detectedReportType: message.body.reportTypeHint,
     attachmentIndex: -1,
     attachmentFilename: null,
     attachmentContentType: null,
-    errorCode: message.failure.code,
-    errorDetail: message.failure.detail,
+    errorCode: safeCode,
+    errorDetail: failureSensitive ? safeCode : message.failure.detail,
     attempts: message.attempts,
     observedAt: new Date().toISOString(),
   });
@@ -1988,6 +2118,7 @@ async function recordDeadLetter(
 function preResolutionOutcomeFromDeadLetter(
   message: DeadLetterEnvelope,
 ): import("../storage/pre-resolution-retention").PreResolutionOutcome | null {
+  if (message.body.ingestOrigin === "http-tlsrpt") return null;
   const prefix = "ingest-recipient-";
   const unresolvedTenant = message.body.tenantId === "";
   if (!message.failure.code.startsWith(prefix)) return unresolvedTenant ? "unknown" : null;

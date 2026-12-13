@@ -30,6 +30,7 @@ export class PermanentQueueFailure extends Error {
   constructor(
     readonly code: string,
     readonly detail: string,
+    readonly failureSensitive = false,
   ) {
     super(detail);
     this.name = "PermanentQueueFailure";
@@ -55,10 +56,15 @@ export async function processQueueBatch(
     } catch (error: unknown) {
       if (error instanceof PermanentQueueFailure) {
         try {
+          const failureSensitive = error.failureSensitive || isFailureSensitiveIngestMessage(body);
+          const safeCode = failureSensitive ? closedFailureCode(error.code) : error.code;
           await deadLetter.send({
-            body,
+            body: failureSensitive ? redactFailureSensitiveMessage(body) : body,
             attempts: message.attempts,
-            failure: { code: error.code, detail: error.detail.slice(0, 500) },
+            failure: {
+              code: safeCode,
+              detail: failureSensitive ? safeCode : error.detail.slice(0, 500),
+            },
           });
           message.ack();
         } catch {
@@ -187,4 +193,63 @@ function isReportType(value: unknown): value is ReportType {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isFailureSensitiveIngestMessage(message: IngestMessage): boolean {
+  return (
+    message.reportTypeHint === "dmarc-failure" || message.r2Key.startsWith("raw/dmarc-failure/")
+  );
+}
+
+export function redactFailureSensitiveMessage(message: IngestMessage): IngestMessage {
+  return {
+    ...message,
+    envelopeFrom: domainOnly(message.envelopeFrom),
+    envelopeTo: domainOnly(message.envelopeTo),
+    messageId: null,
+  };
+}
+
+function domainOnly(value: string): string {
+  let normalized = value.trim().toLowerCase();
+  if (normalized.startsWith("<") && normalized.endsWith(">")) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+  const separator = normalized.lastIndexOf("@");
+  const domain = (separator >= 0 ? normalized.slice(separator + 1) : normalized)
+    .replace(/\.$/u, "")
+    .trim();
+  return domain.length > 0 && domain.length <= 253 && !/[\s@<>]/u.test(domain)
+    ? domain
+    : "unknown.invalid";
+}
+
+const FAILURE_CODES = new Set([
+  "invalid-limit",
+  "doctype-or-entity",
+  "decompressed-size-exceeded",
+  "container-depth-exceeded",
+  "compressed-size-exceeded",
+  "invalid-gzip",
+  "invalid-zip",
+  "zip-entry-size-exceeded",
+  "unsupported-compression",
+  "mime-malformed",
+  "cardinality-budget-exceeded",
+  "xml-malformed",
+  "archive-missing",
+  "failure-parse-failed",
+  "failure-child-missing",
+  "invalid-payload",
+  "failure-sibling-withheld",
+  "duplicate-report",
+  "unmonitored-domain",
+  "unclassified-payload",
+  "tlsrpt-parse-failed",
+  "aggregate-parse-failed",
+  "queue-retries-exhausted",
+]);
+
+export function closedFailureCode(code: string): string {
+  return FAILURE_CODES.has(code) ? code : "failure-processing-error";
 }

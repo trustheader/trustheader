@@ -98,6 +98,8 @@ export interface InboundCaptureStore {
   deleteForTeardown(tenantId: string, limit?: number): Promise<number>;
 }
 
+export const MAX_CAPTURE_CLOCK_SKEW_MS = 5_000;
+
 export function createD1InboundCaptureStore(database: InboundCaptureDatabase): InboundCaptureStore {
   return {
     async save(
@@ -108,7 +110,7 @@ export function createD1InboundCaptureStore(database: InboundCaptureDatabase): I
       assertInboundCaptureRequest(capture);
       const captured = requiredTimestamp(capturedAt);
       const expires = requiredTimestamp(capture.expiresAt);
-      if (Date.parse(captured) > Date.now()) {
+      if (Date.parse(captured) > Date.now() + MAX_CAPTURE_CLOCK_SKEW_MS) {
         throw new Error("inbound-capture-timestamp-future");
       }
       const duration = Date.parse(expires) - Date.parse(captured);

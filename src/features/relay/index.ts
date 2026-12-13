@@ -37,6 +37,7 @@ export interface RelayCredential {
 
 export interface RelayCredentialStore {
   create(credential: RelayCredential, rotatedFromCredentialId?: string): Promise<void>;
+  rotate?(credential: RelayCredential, previousCredentialId: string): Promise<boolean>;
   find(tenantId: string, credentialId: string): Promise<RelayCredential | null>;
   findByCredentialId(credentialId: string): Promise<RelayCredential | null>;
   list(tenantId: string): Promise<readonly RelayCredential[]>;
@@ -119,15 +120,13 @@ export interface IssuedRelayCredential {
   readonly presentedCredential: string;
 }
 
-export async function issueRelayCredential(input: {
-  readonly store: RelayCredentialStore;
+async function buildRelayCredential(input: {
   readonly tenantId: string;
   readonly fromDomain: string;
   readonly envelopeAllowlist: readonly string[];
   readonly rateLimitPerMinute: number;
   readonly now?: () => Date;
   readonly fillRandom?: (bytes: Uint8Array) => Uint8Array;
-  readonly rotatedFromCredentialId?: string;
 }): Promise<IssuedRelayCredential> {
   const fromDomain = requiredDomain(input.fromDomain);
   const envelopeAllowlist = normalizeAllowlist(input.envelopeAllowlist);
@@ -149,8 +148,22 @@ export async function issueRelayCredential(input: {
     issuedAt: now,
     revokedAt: null,
   });
-  await input.store.create(credential, input.rotatedFromCredentialId);
   return { credential, presentedCredential: `relay.${credentialId}.${secret}` };
+}
+
+export async function issueRelayCredential(input: {
+  readonly store: RelayCredentialStore;
+  readonly tenantId: string;
+  readonly fromDomain: string;
+  readonly envelopeAllowlist: readonly string[];
+  readonly rateLimitPerMinute: number;
+  readonly now?: () => Date;
+  readonly fillRandom?: (bytes: Uint8Array) => Uint8Array;
+  readonly rotatedFromCredentialId?: string;
+}): Promise<IssuedRelayCredential> {
+  const issued = await buildRelayCredential(input);
+  await input.store.create(issued.credential, input.rotatedFromCredentialId);
+  return issued;
 }
 
 export async function rotateRelayCredential(input: {
@@ -162,6 +175,18 @@ export async function rotateRelayCredential(input: {
 }): Promise<IssuedRelayCredential | null> {
   const previous = await input.store.find(input.tenantId, input.credentialId);
   if (previous === null || previous.state !== "active") return null;
+  if (input.store.rotate !== undefined) {
+    const issued = await buildRelayCredential({
+      tenantId: input.tenantId,
+      fromDomain: previous.fromDomain,
+      envelopeAllowlist: previous.envelopeAllowlist,
+      rateLimitPerMinute: previous.rateLimitPerMinute,
+      ...(input.now === undefined ? {} : { now: input.now }),
+      ...(input.fillRandom === undefined ? {} : { fillRandom: input.fillRandom }),
+    });
+    const rotated = await input.store.rotate(issued.credential, previous.credentialId);
+    return rotated ? issued : null;
+  }
   const issued = await issueRelayCredential({
     ...input,
     fromDomain: previous.fromDomain,

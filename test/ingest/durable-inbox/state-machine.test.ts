@@ -676,21 +676,113 @@ describe("pre-Queue durable inbox state machine", () => {
     expect(new Set(published).size).toBe(4);
   });
 
-  it("keeps rejected and abandoned records until the fixed 24-hour lifecycle permits deletion", async () => {
-    const inbox = inboxWith({ status: "unknown" });
-    const r2Key = "raw/unknown/2026-08-28/retained.eml";
-    reserve(inbox, r2Key);
-    expect(inbox.commitArchive({ r2Key, now: 0 })).toMatchObject({ status: "archive-committed" });
-    await expect(inbox.resolveNextAuthority(0)).resolves.toEqual({
-      status: "authority-rejected",
-      r2Key,
+  it("immediately releases capacity and schedules deletion for authority-rejected records and makes exhausted records eligible for replay", async () => {
+    const tightInbox = createDurableInboxStateMachine(
+      createInMemoryDurableInboxStore(),
+      { ...limits, objectCapacity: 1, byteCapacity: 1 },
+      adapter({ status: "unknown" }, { status: "resolved", authority: authority("tenant-a") }),
+    );
+    const rejectedKey = "raw/unknown/2026-08-28/rejected.eml";
+    reserve(tightInbox, rejectedKey);
+    expect(tightInbox.commitArchive({ r2Key: rejectedKey, now: 0 })).toMatchObject({
+      status: "archive-committed",
     });
-    expect(inbox.claimExpiredDeletion(PRE_ADMISSION_LIFECYCLE_MS - 1)).toEqual({ status: "empty" });
-    expect(inbox.claimExpiredDeletion(PRE_ADMISSION_LIFECYCLE_MS)).toMatchObject({
+    await expect(tightInbox.resolveNextAuthority(0)).resolves.toEqual({
+      status: "authority-rejected",
+      r2Key: rejectedKey,
+    });
+    expect(tightInbox.observe()).toMatchObject({ bytesReserved: 0, objectsReserved: 0 });
+    expect(tightInbox.nextActionAt(0)).toBe(0);
+
+    // A legitimate message can immediately reserve capacity without waiting 24 hours.
+    const legitimateKey = "raw/unknown/2026-08-28/legitimate.eml";
+    expect(reserve(tightInbox, legitimateKey, 1)).toEqual({
+      status: "reserved",
+      r2Key: legitimateKey,
+    });
+
+    const deletion = tightInbox.claimExpiredDeletion(1);
+    expect(deletion).toMatchObject({
       status: "deletion-claimed",
-      r2Key,
+      r2Key: rejectedKey,
+      archiveCommitted: true,
+      authorityRejected: true,
+    });
+    if (deletion.status !== "deletion-claimed") throw new Error("expected deletion claim");
+    const deletedKeys: string[] = [];
+    const database = {
+      run: vi.fn(() => Promise.resolve({ changes: 0 })),
+      all: vi.fn(() => Promise.resolve([])),
+      batch: vi.fn(() => Promise.resolve()),
+    };
+    await finalizeExpiredDurableInboxDeletion({
+      machine: tightInbox,
+      deletion,
+      archive: {
+        delete: async (key: string) => {
+          deletedKeys.push(key);
+        },
+      },
+      database,
+      now: 1,
+    });
+    expect(deletedKeys).toEqual([rejectedKey]);
+    expect(database.run).not.toHaveBeenCalled();
+
+    // Abandoned records (exhausted transient unavailability) still wait 24 hours.
+    const abandonedInbox = inboxWith({ status: "unavailable" }, { status: "unavailable" });
+    const abandonedKey = "raw/unknown/2026-08-28/abandoned.eml";
+    reserve(abandonedInbox, abandonedKey);
+    abandonedInbox.commitArchive({ r2Key: abandonedKey, now: 0 });
+    await abandonedInbox.resolveNextAuthority(0);
+    await abandonedInbox.resolveNextAuthority(5);
+    expect(abandonedInbox.nextActionAt(5)).toBe(5);
+    expect(abandonedInbox.claimExpiredDeletion(5)).toMatchObject({
+      authorityRejected: false,
+      status: "deletion-claimed",
+      r2Key: abandonedKey,
       archiveCommitted: true,
     });
+  });
+
+  it("transfers accepted mail to replay after authority exhaustion, retrying a failed D1 handoff without deleting raw", async () => {
+    const machine = inboxWith({ status: "unavailable" }, { status: "unavailable" });
+    const r2Key = "raw/unknown/2026-08-28/deferred.eml";
+    reserve(machine, r2Key);
+    machine.commitArchive({ r2Key, now: 0 });
+    await machine.resolveNextAuthority(0);
+    await machine.resolveNextAuthority(5);
+    const run = vi
+      .fn(async () => ({ changes: 1 }))
+      .mockRejectedValueOnce(new Error("D1 unavailable"));
+    const remove = vi.fn(async () => {});
+    const send = vi.fn(async () => {
+      throw new Error("exhausted mail must use replay");
+    });
+    const alarm = (now: number) =>
+      runDurableInboxAlarmActions({
+        machine,
+        archive: { head: async () => null, delete: remove },
+        database: { run, all: async () => [], batch: async () => {} },
+        queue: { send },
+        signalSink: { emit: vi.fn() },
+        clock: () => now,
+      });
+    await alarm(5);
+    expect(run).toHaveBeenCalledOnce();
+    expect(machine.observe().objectsReserved).toBe(1);
+    await alarm(5 + limits.claimLeaseMs);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sql: expect.stringContaining("INSERT INTO pre_resolution_ingest_archive"),
+        params: expect.arrayContaining([r2Key, "unknown"]),
+      }),
+    );
+    expect(machine.observe().objectsReserved).toBe(0);
+    await alarm(PRE_ADMISSION_LIFECYCLE_MS);
+    expect(remove).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("hands an ambiguously accepted publication to reference-aware D1 retention", async () => {
@@ -717,12 +809,13 @@ describe("pre-Queue durable inbox state machine", () => {
     if (deletion.status !== "deletion-claimed") throw new Error("expected deletion claim");
     expect(deletion.archiveCommitted).toBe(true);
     const remove = vi.fn(() => Promise.resolve());
+    const handoff = vi.fn(async () => ({ changes: 0 }));
     await finalizeExpiredDurableInboxDeletion({
       machine: inbox,
       deletion,
       archive: { delete: remove },
       database: {
-        run: () => Promise.resolve({ changes: 0 }),
+        run: handoff,
         all: <T>() =>
           Promise.resolve([{ lifecycle_count: 0, report_count: 1, raw_present: 0 }] as T[]),
         batch: () => Promise.resolve(),
@@ -730,6 +823,11 @@ describe("pre-Queue durable inbox state machine", () => {
       now: PRE_ADMISSION_LIFECYCLE_MS,
     });
 
+    expect(handoff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sql: expect.stringContaining("INSERT INTO pre_resolution_ingest_archive"),
+      }),
+    );
     expect(remove).not.toHaveBeenCalled();
     expect(inbox.observe()).toMatchObject({ objectsReserved: 0 });
   });

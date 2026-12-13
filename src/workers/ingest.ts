@@ -203,25 +203,6 @@ export function createIngestHandler({
         }
       }
 
-      const admissionPolicy = inboundAdmissionPolicy(env);
-      if (
-        await handleInboundCopyAtEdge({
-          message,
-          env: {
-            ...env,
-            ...(admissionPolicy === undefined ? {} : { INBOUND_ADMISSION_POLICY: admissionPolicy }),
-            REPORTING_DOMAIN: reportingDomain,
-          },
-          receivedAt,
-          ...(executionContext?.waitUntil === undefined
-            ? {}
-            : { context: { waitUntil: (promise) => executionContext.waitUntil?.(promise) } }),
-        })
-      ) {
-        return;
-      }
-
-      const recipientIdentity = parseIngestRecipientIdentity(message.to, reportingDomain);
       const limiter = env.INGEST_RATE_LIMITER;
       const maximum = Number(env.INGEST_RECIPIENT_WINDOW_LIMIT);
       if (limiter === undefined) {
@@ -275,6 +256,26 @@ export function createIngestHandler({
         message.setReject("recipient admission budget exceeded");
         return;
       }
+
+      const admissionPolicy = inboundAdmissionPolicy(env);
+      if (
+        await handleInboundCopyAtEdge({
+          message,
+          env: {
+            ...env,
+            ...(admissionPolicy === undefined ? {} : { INBOUND_ADMISSION_POLICY: admissionPolicy }),
+            REPORTING_DOMAIN: reportingDomain,
+          },
+          receivedAt,
+          ...(executionContext?.waitUntil === undefined
+            ? {}
+            : { context: { waitUntil: (promise) => executionContext.waitUntil?.(promise) } }),
+        })
+      ) {
+        return;
+      }
+
+      const recipientIdentity = parseIngestRecipientIdentity(message.to, reportingDomain);
 
       // Probe delivery is intentionally terminal at the email edge. It consumes
       // only bounded authentication headers and must never reach archive, queue,
@@ -428,6 +429,14 @@ export function createIngestHandler({
                     throw new Error("Email runtime did not provide setReject()");
                   }
                   message.setReject("report recipient is not active");
+                  return;
+                }
+                if (committed.status === "authority-deferred") {
+                  logger.warn("operation-failed", context, {
+                    reportType: "unknown",
+                    outcome: "unavailable",
+                    dependency: "d1",
+                  });
                   return;
                 }
                 if (committed.status !== "authorised") {

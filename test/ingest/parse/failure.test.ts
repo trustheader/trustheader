@@ -678,4 +678,120 @@ describe("DMARC failure-report parser", () => {
       expect.arrayContaining([expect.objectContaining({ code: "feedback-field-count-exceeded" })]),
     );
   });
+
+  it("accepts HTML-only Part 1, empty Part 1, and multipart/signed ARF wrappers", async () => {
+    const htmlOnlyReport = reportWithParts([
+      [
+        "Content-Type: text/html; charset=utf-8",
+        "",
+        "<!DOCTYPE html><html><body>DMARC failure</body></html>",
+      ].join("\r\n"),
+      feedbackPart(
+        [
+          "Feedback-Type: auth-failure",
+          "User-Agent: report-generator/1.0",
+          "Version: 1",
+          "Auth-Failure: dmarc",
+          "Identity-Alignment: none",
+          "Reported-Domain: example.invalid",
+        ].join("\r\n"),
+      ),
+      headersPart("From: sender@example.invalid\r\n"),
+    ]);
+    const htmlResult = await parseFailureReport(htmlOnlyReport);
+    expect(htmlResult.ok).toBe(true);
+    expect(htmlResult.data?.reportedDomain).toBe("example.invalid");
+
+    const emptyHumanReport = reportWithParts([
+      humanPart(""),
+      feedbackPart(
+        [
+          "Feedback-Type: auth-failure",
+          "User-Agent: report-generator/1.0",
+          "Version: 1",
+          "Auth-Failure: dmarc",
+          "Identity-Alignment: none",
+          "Reported-Domain: example.invalid",
+        ].join("\r\n"),
+      ),
+      headersPart("From: sender@example.invalid\r\n"),
+    ]);
+    const emptyHumanResult = await parseFailureReport(emptyHumanReport);
+    expect(emptyHumanResult.ok).toBe(true);
+
+    const signedReport = [
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="sig-outer"',
+      "",
+      "--sig-outer",
+      'Content-Type: multipart/report; report-type=feedback-report; boundary="inner-arf"',
+      "",
+      "--inner-arf",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Signed failure report.",
+      "--inner-arf",
+      "Content-Type: message/feedback-report",
+      "",
+      "Feedback-Type: auth-failure",
+      "User-Agent: report-generator/1.0",
+      "Version: 1",
+      "Auth-Failure: dmarc",
+      "Identity-Alignment: none",
+      "Reported-Domain: example.invalid",
+      "--inner-arf",
+      "Content-Type: text/rfc822-headers",
+      "",
+      "From: sender@example.invalid",
+      "--inner-arf--",
+      "--sig-outer",
+      'Content-Type: application/pkcs7-signature; name="smime.p7s"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      "c2lnbmF0dXJl",
+      "--sig-outer--",
+      "",
+    ].join("\r\n");
+    const signedResult = await parseFailureReport(signedReport);
+    expect(signedResult.ok).toBe(true);
+    expect(signedResult.data?.reportedDomain).toBe("example.invalid");
+  });
+
+  it("strictly validates and caps sourceIp, arrivalDate, dkimSelector, and spfDns", async () => {
+    const report = reportWithParts([
+      humanPart("Failure report."),
+      feedbackPart(
+        [
+          "Feedback-Type: auth-failure",
+          "User-Agent: report-generator/1.0",
+          "Version: 1",
+          "Auth-Failure: dmarc",
+          "Identity-Alignment: none",
+          "Reported-Domain: example.invalid",
+          `Source-IP: not-an-ip-${"x".repeat(200)}`,
+          `Arrival-Date: not-a-date-${"y".repeat(200)}`,
+          `DKIM-Selector: bad selector! ${"z".repeat(300)}`,
+          `SPF-DNS: txt: example.invalid: "v=spf1 ${"a".repeat(3000)} -all"`,
+        ].join("\r\n"),
+      ),
+      headersPart("From: sender@example.invalid\r\n"),
+    ]);
+
+    const result = await parseFailureReport(report);
+    expect(result.ok).toBe(true);
+    expect(result.data).toMatchObject({
+      sourceIp: null,
+      arrivalDate: null,
+      dkimSelector: null,
+      spfDns: null,
+    });
+    expect(result.warnings.map((w) => w.code)).toEqual(
+      expect.arrayContaining([
+        "invalid-source-ip",
+        "invalid-arrival-date",
+        "invalid-dkim-selector",
+        "invalid-spf-dns",
+      ]),
+    );
+  });
 });

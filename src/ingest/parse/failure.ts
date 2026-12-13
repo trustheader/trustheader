@@ -1,21 +1,30 @@
 import PostalMime, { type Attachment, type Email } from "postal-mime";
 import { formatIpv6, parseIpv6 } from "../../shared/ip";
 import type { FailureReportRecord } from "../../shared/types";
-import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
+import { pushBenignParseWarning, ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
 import { type ByteSource, decodeUtf8, toUint8Array } from "../decode/bytes";
+import { DEFAULT_MAX_COMPRESSED_BYTES } from "../decode/limits";
 import type { ParseWarning } from "./types";
 
 /**
  * RFC 9991 failure reports are MIME messages, not XML payloads.  The caller
  * must invoke this parser only after the ingest decoder has applied its
- * DOCTYPE/ENTITY, decompressed-size, and container-depth hardening.
+ * decompressed-size and container-depth hardening.
  */
-const MAX_FAILURE_MESSAGE_BYTES = 8 * 1024 * 1024;
+export const MAX_FAILURE_MESSAGE_BYTES = DEFAULT_MAX_COMPRESSED_BYTES;
 const MAX_FEEDBACK_BODY_BYTES = 1 * 1024 * 1024;
 const MAX_FEEDBACK_FIELD_LENGTH = 256 * 1024;
 const MAX_FEEDBACK_FIELDS = 1024;
 const MAX_MIME_NESTING_DEPTH = 32;
 const MAX_MIME_HEADERS_SIZE = 256 * 1024;
+const MAX_ARRIVAL_DATE_LENGTH = 128;
+const MAX_ENVELOPE_ID_LENGTH = 256;
+const MAX_SPF_DNS_LENGTH = 2048;
+const SIGNATURE_MIME_TYPES = new Set([
+  "application/pkcs7-signature",
+  "application/x-pkcs7-signature",
+  "application/pgp-signature",
+]);
 
 const REQUIRED_FIELDS = ["feedback-type", "user-agent", "version", "auth-failure"] as const;
 
@@ -125,16 +134,22 @@ interface FeedbackState {
 
 class CappedWarnings extends Array<ParseWarning> {
   readonly #ingestBudget: ReceiptIngestBudget;
+  readonly #isFatal: () => boolean;
 
-  constructor(ingestBudget: ReceiptIngestBudget) {
+  constructor(ingestBudget: ReceiptIngestBudget, isFatal: () => boolean) {
     super();
     this.#ingestBudget = ingestBudget;
+    this.#isFatal = isFatal;
   }
 
   override push(...items: ParseWarning[]): number {
     for (const item of items) {
-      this.#ingestBudget.charge("parseWarnings");
-      super.push(item);
+      if (this.#isFatal()) {
+        this.#ingestBudget.charge("parseWarnings");
+        super.push(item);
+      } else {
+        pushBenignParseWarning(this.#ingestBudget, this, item);
+      }
     }
     return this.length;
   }
@@ -186,7 +201,12 @@ export async function parseFailureReport(
   }
 
   const contentType = headerValue(email, "content-type");
-  if (contentType === null || !isFeedbackReportContentType(contentType)) {
+  const isMultipartSigned = contentType !== null && isSignedMultipartContentType(contentType);
+  if (
+    contentType === null ||
+    (!isFeedbackReportContentType(contentType) &&
+      !(isMultipartSigned && hasEmbeddedFeedbackReportContentType(bytes)))
+  ) {
     return rejectMalformed(
       "The DMARC failure report is not a multipart feedback report.",
       warning(
@@ -197,7 +217,7 @@ export async function parseFailureReport(
     );
   }
 
-  const structure = reportParts(email.attachments);
+  const structure = reportParts(email.attachments, isMultipartSigned);
   if (structure.feedback === null) {
     return rejectMalformed(
       "The DMARC failure report has no message/feedback-report part.",
@@ -234,16 +254,6 @@ export async function parseFailureReport(
       ),
     );
   }
-  if (email.text === undefined) {
-    return rejectMalformed(
-      "The DMARC failure report has no human-readable part.",
-      warning(
-        "missing-human-readable-part",
-        "The first multipart/report part must be human-readable text.",
-        null,
-      ),
-    );
-  }
 
   const feedbackBytes = attachmentBytes(structure.feedback);
   if (feedbackBytes.byteLength > MAX_FEEDBACK_BODY_BYTES) {
@@ -258,7 +268,7 @@ export async function parseFailureReport(
   }
 
   const feedbackState: FeedbackState = {
-    warnings: new CappedWarnings(ingestBudget),
+    warnings: new CappedWarnings(ingestBudget, () => feedbackState.invalid),
     invalid: false,
   };
   const feedback = parseFeedbackFields(decodeUtf8(feedbackBytes), feedbackState);
@@ -354,7 +364,10 @@ function isDnsDomain(value: string): boolean {
 export const parseFailureReportMessage = parseFailureReport;
 export const parseFailureReportPayload = parseFailureReport;
 
-function reportParts(attachments: readonly Attachment[]): {
+function reportParts(
+  attachments: readonly Attachment[],
+  allowSignaturePart = false,
+): {
   readonly feedback: Attachment | null;
   readonly original: Attachment | null;
   readonly orderInvalid: boolean;
@@ -362,6 +375,7 @@ function reportParts(attachments: readonly Attachment[]): {
 } {
   let feedback: Attachment | null = null;
   let original: Attachment | null = null;
+  let signatureSeen = false;
   let feedbackIndex = -1;
   let originalIndex = -1;
   let extraCount = 0;
@@ -376,6 +390,8 @@ function reportParts(attachments: readonly Attachment[]): {
     ) {
       original = attachment;
       originalIndex = index;
+    } else if (allowSignaturePart && !signatureSeen && SIGNATURE_MIME_TYPES.has(mimeType)) {
+      signatureSeen = true;
     } else {
       extraCount += 1;
     }
@@ -393,6 +409,17 @@ function isFeedbackReportContentType(value: string): boolean {
   return (
     type === "multipart/report" &&
     /(?:^|;)\s*report-type\s*=\s*(?:"feedback-report"|feedback-report)\s*(?:;|$)/iu.test(value)
+  );
+}
+
+function isSignedMultipartContentType(value: string): boolean {
+  return value.split(";", 1)[0]?.trim().toLowerCase() === "multipart/signed";
+}
+
+function hasEmbeddedFeedbackReportContentType(bytes: Uint8Array): boolean {
+  const sample = decodeUtf8(bytes.subarray(0, Math.min(bytes.byteLength, 64 * 1024)));
+  return /content-type\s*:\s*multipart\/report\b[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*report-type\s*=\s*(?:"feedback-report"|feedback-report)/iu.test(
+    sample,
   );
 }
 
@@ -494,7 +521,9 @@ function parseFeedbackFields(body: string, state: FeedbackState): ParsedFailureF
       preRfc9991Warning(state, "spf-dns");
     }
   }
-  const spfDns = values["spf-dns"]?.map((value) => parseSpfDns(state, value));
+  const spfDns = values["spf-dns"]
+    ?.map((value) => parseSpfDns(state, value))
+    .filter((entry): entry is ParsedFailureSpfDns => entry !== null);
   const arrivalDate = first(values, "arrival-date");
   const receivedDate = first(values, "received-date");
   if (arrivalDate !== null && receivedDate !== null) {
@@ -516,6 +545,13 @@ function parseFeedbackFields(body: string, state: FeedbackState): ParsedFailureF
       ),
     );
   }
+  const validatedArrivalDate = arrivalDateValue(
+    state,
+    arrivalDate ?? receivedDate,
+    arrivalDate !== null ? "arrival-date" : "received-date",
+  );
+  const dkimSelector = dkimSelectorValue(state, first(values, "dkim-selector"));
+  const originalEnvelopeId = boundedEnvelopeId(first(values, "original-envelope-id"));
 
   return {
     feedbackType,
@@ -524,9 +560,9 @@ function parseFeedbackFields(body: string, state: FeedbackState): ParsedFailureF
     authFailure,
     identityAlignment,
     deliveryResult: tokenValue(state, first(values, "delivery-result"), "delivery-result"),
-    originalEnvelopeId: first(values, "original-envelope-id"),
+    originalEnvelopeId,
     originalMailFrom: first(values, "original-mail-from"),
-    arrivalDate: arrivalDate ?? receivedDate,
+    arrivalDate: validatedArrivalDate,
     receivedDate,
     reportingMta: first(values, "reporting-mta"),
     sourceIp,
@@ -538,7 +574,7 @@ function parseFeedbackFields(body: string, state: FeedbackState): ParsedFailureF
     reportedUri: values["reported-uri"] ?? [],
     dkimDomain: first(values, "dkim-domain"),
     dkimIdentity: first(values, "dkim-identity"),
-    dkimSelector: first(values, "dkim-selector"),
+    dkimSelector,
     dkimCanonicalizedHeader: base64Value(
       state,
       first(values, "dkim-canonicalized-header"),
@@ -770,17 +806,124 @@ function unsignedValue(
 
 function sourceIpValue(state: FeedbackState, value: string | null): string | null {
   if (value === null) return null;
-  const normalized = canonicalizeIpv6(value);
-  if (normalized !== value.trim() && value.includes(":")) {
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 64) {
     state.warnings.push(
       warning(
-        "ipv6-normalized",
-        "IPv6 addresses are stored in canonical form.",
+        "invalid-source-ip",
+        "Source-IP is not a valid IPv4 or IPv6 address; its value was discarded.",
         "message/feedback-report/source-ip",
       ),
     );
+    return null;
   }
-  return normalized;
+  if (isValidIpv4(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.includes(":")) {
+    const address = trimmed.toLowerCase().split("%", 1)[0] ?? trimmed.toLowerCase();
+    const groups = parseIpv6(address);
+    if (groups !== null) {
+      const normalized = formatIpv6(groups, { ipv4MappedDotted: true });
+      if (normalized !== trimmed) {
+        state.warnings.push(
+          warning(
+            "ipv6-normalized",
+            "IPv6 addresses are stored in canonical form.",
+            "message/feedback-report/source-ip",
+          ),
+        );
+      }
+      return normalized;
+    }
+  }
+  state.warnings.push(
+    warning(
+      "invalid-source-ip",
+      "Source-IP is not a valid IPv4 or IPv6 address; its value was discarded.",
+      "message/feedback-report/source-ip",
+    ),
+  );
+  return null;
+}
+
+function isValidIpv4(value: string): boolean {
+  const parts = value.split(".");
+  if (parts.length !== 4) return false;
+  return parts.every((part) => {
+    if (!/^(?:0|[1-9][0-9]{0,2})$/u.test(part)) return false;
+    const octet = Number(part);
+    return octet >= 0 && octet <= 255;
+  });
+}
+
+function hasForbiddenLineOrNullControl(value: string): boolean {
+  return value.includes("\r") || value.includes("\n") || value.includes("\0");
+}
+
+function arrivalDateValue(
+  state: FeedbackState,
+  value: string | null,
+  field: "arrival-date" | "received-date",
+): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_ARRIVAL_DATE_LENGTH ||
+    hasForbiddenLineOrNullControl(trimmed) ||
+    !Number.isFinite(Date.parse(trimmed))
+  ) {
+    state.warnings.push(
+      warning(
+        "invalid-arrival-date",
+        "Arrival-Date is not a valid bounded timestamp; its value was discarded.",
+        `message/feedback-report/${field}`,
+      ),
+    );
+    return null;
+  }
+  return trimmed;
+}
+
+function dkimSelectorValue(state: FeedbackState, value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > 253 ||
+    !trimmed
+      .split(".")
+      .every(
+        (label) =>
+          label.length > 0 &&
+          label.length <= 63 &&
+          /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/iu.test(label),
+      )
+  ) {
+    state.warnings.push(
+      warning(
+        "invalid-dkim-selector",
+        "DKIM-Selector is not a valid bounded selector; its value was discarded.",
+        "message/feedback-report/dkim-selector",
+      ),
+    );
+    return null;
+  }
+  return trimmed;
+}
+
+function boundedEnvelopeId(value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_ENVELOPE_ID_LENGTH ||
+    hasForbiddenLineOrNullControl(trimmed)
+  ) {
+    return null;
+  }
+  return trimmed;
 }
 
 function base64Value(state: FeedbackState, value: string | null, field: string): string | null {
@@ -816,8 +959,19 @@ function quotedValue(state: FeedbackState, value: string | null, field: string):
   return trimmed;
 }
 
-function parseSpfDns(state: FeedbackState, value: string): ParsedFailureSpfDns {
-  const match = /^(txt|spf)\s*:\s*([^:\s]+)\s*:\s*(.*)$/iu.exec(value);
+function parseSpfDns(state: FeedbackState, value: string): ParsedFailureSpfDns | null {
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_SPF_DNS_LENGTH || hasForbiddenLineOrNullControl(trimmed)) {
+    state.warnings.push(
+      warning(
+        "invalid-spf-dns",
+        "SPF-DNS exceeds the parser length ceiling or contains control characters; its value was discarded.",
+        "message/feedback-report/spf-dns",
+      ),
+    );
+    return null;
+  }
+  const match = /^(txt|spf)\s*:\s*([^:\s]+)\s*:\s*(.*)$/iu.exec(trimmed);
   if (match === null) {
     state.invalid = true;
     state.warnings.push(
@@ -827,12 +981,22 @@ function parseSpfDns(state: FeedbackState, value: string): ParsedFailureSpfDns {
         "message/feedback-report/spf-dns",
       ),
     );
-    return { rrType: "", domain: "", record: "", raw: value };
+    return null;
   }
   const rrType = match[1]?.toLowerCase() ?? "";
-  const domain = match[2] ?? "";
+  const domain = normalizedDomain(match[2] ?? null);
+  if (domain === null) {
+    state.warnings.push(
+      warning(
+        "invalid-spf-dns",
+        "SPF-DNS domain is invalid; its value was discarded.",
+        "message/feedback-report/spf-dns",
+      ),
+    );
+    return null;
+  }
   const record = quotedValue(state, match[3] ?? "", "spf-dns");
-  return { rrType, domain, record: record ?? "", raw: value };
+  return { rrType, domain, record: record ?? "", raw: trimmed };
 }
 
 function copyFields(
@@ -843,14 +1007,6 @@ function copyFields(
       Object.entries(values).map(([key, fieldValues]) => [key, Object.freeze([...fieldValues])]),
     ),
   );
-}
-
-function canonicalizeIpv6(value: string): string {
-  const input = value.trim().toLowerCase();
-  if (!input.includes(":")) return input;
-  const address = input.split("%", 1)[0] ?? input;
-  const groups = parseIpv6(address);
-  return groups === null ? input : formatIpv6(groups, { ipv4MappedDotted: true });
 }
 
 function warning(code: string, message: string, path: string | null): ParseWarning {

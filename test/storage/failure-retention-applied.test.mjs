@@ -409,6 +409,93 @@ it("purges only tenant-scoped expired failure-triage archives", async () => {
   ).toThrow("failure-sensitive raw object was purged");
 });
 
+it("expires dead-letter and processing-failure triage rows and updates ingest_receipt_event.raw_deleted_at", async () => {
+  sqlite = new DatabaseSync(":memory:");
+  for (const name of [
+    "0001_initial.sql",
+    "0002_ingest_triage.sql",
+    "0003_report_discovery_method.sql",
+    "0004_coordination.sql",
+    "0005_dns_snapshots.sql",
+    "0006_dns_authorization_cleanup.sql",
+    "0008_alerting.sql",
+    "0009_source_decisions.sql",
+    "0010_alerting_state.sql",
+    "0011_report_evidence.sql",
+    "0012_wave9.sql",
+    "0013_failure_reports.sql",
+    "0023_ingest_receipt_events.sql",
+    "0030_resolved_archive_retention.sql",
+  ]) {
+    sqlite.exec(migration(name));
+  }
+  sqlite.exec(`
+    INSERT INTO tenant VALUES ('tenant-a', 'Tenant A', CURRENT_TIMESTAMP);
+    INSERT INTO ingest_receipt_event (tenant_id, r2_key, reporter_domain, received_at) VALUES
+      ('tenant-a', 'raw/dmarc-failure/2026-08-01/dead-letter.eml', 'sender.example.invalid', '2026-08-01T00:00:00.000Z'),
+      ('tenant-a', 'raw/dmarc-failure/2026-08-01/proc-fail.eml', 'sender.example.invalid', '2026-08-01T00:00:00.000Z');
+    INSERT INTO ingest_triage (
+      tenant_id, r2_key, kind, report_type_hint, detected_report_type,
+      requested_report_type, attachment_index, attachment_filename,
+      attachment_content_type, envelope_from, envelope_to, message_id,
+      received_at, raw_size, sha256, error_code, error_detail, attempt_count,
+      reprocess_status, first_seen_at, last_seen_at, resolved_at
+    ) VALUES
+      (
+        'tenant-a', 'raw/dmarc-failure/2026-08-01/dead-letter.eml',
+        'dead-letter', 'dmarc-failure', 'dmarc-failure', NULL, -1, NULL, NULL,
+        'sender.example.invalid', 'recipient.example.invalid', NULL,
+        '2026-08-01T00:00:00.000Z', 1,
+        '1111111111111111111111111111111111111111111111111111111111111111',
+        'failure-parse-failed', 'failure-parse-failed', 5, 'pending',
+        '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00.000Z', NULL
+      ),
+      (
+        'tenant-a', 'raw/dmarc-failure/2026-08-01/proc-fail.eml',
+        'processing-failure', 'dmarc-failure', 'dmarc-failure', NULL, 0, NULL, NULL,
+        'sender.example.invalid', 'recipient.example.invalid', NULL,
+        '2026-08-01T00:00:00.000Z', 1,
+        '2222222222222222222222222222222222222222222222222222222222222222',
+        'broken-invariant', 'broken-invariant', 1, 'pending',
+        '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00.000Z', NULL
+      );
+  `);
+
+  const deleted = [];
+  const result = await expireFailureReports({
+    database: database(sqlite),
+    archive: {
+      delete(key) {
+        deleted.push(key);
+        return Promise.resolve();
+      },
+    },
+    tenantId: "tenant-a",
+    now: new Date("2026-08-08T00:00:00.000Z"),
+    retentionDays: 7,
+    limit: 10,
+  });
+
+  expect(result.triageArchiveTargets).toEqual([
+    { tenantId: "tenant-a", r2Key: "raw/dmarc-failure/2026-08-01/dead-letter.eml" },
+    { tenantId: "tenant-a", r2Key: "raw/dmarc-failure/2026-08-01/proc-fail.eml" },
+  ]);
+  expect(deleted).toEqual([
+    "raw/dmarc-failure/2026-08-01/dead-letter.eml",
+    "raw/dmarc-failure/2026-08-01/proc-fail.eml",
+  ]);
+  const receipts = sqlite
+    .prepare(
+      `SELECT r2_key, raw_deleted_at IS NOT NULL AS deleted
+       FROM ingest_receipt_event WHERE tenant_id = 'tenant-a' ORDER BY r2_key`,
+    )
+    .all();
+  expect(receipts).toEqual([
+    { r2_key: "raw/dmarc-failure/2026-08-01/dead-letter.eml", deleted: 1 },
+    { r2_key: "raw/dmarc-failure/2026-08-01/proc-fail.eml", deleted: 1 },
+  ]);
+});
+
 function migration(name) {
   return readFileSync(new globalThis.URL(`../../migrations/${name}`, import.meta.url), {
     encoding: "utf8",

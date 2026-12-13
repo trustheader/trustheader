@@ -61,6 +61,16 @@ describe("archive metadata", () => {
     });
 
     expect(decodeArchiveMetadata(metadata)?.ingestOrigin).toBe("operator-upload");
+    const httpTlsrptMetadata = createArchiveMetadata({
+      envelopeFrom: "",
+      envelopeTo: "",
+      messageId: null,
+      receivedAt: "2026-08-17T12:34:56.000Z",
+      rawSize: 42,
+      sha256: "a".repeat(64),
+      ingestOrigin: "http-tlsrpt",
+    });
+    expect(decodeArchiveMetadata(httpTlsrptMetadata)?.ingestOrigin).toBe("http-tlsrpt");
     expect(decodeArchiveMetadata({ ...metadata, "ingest-origin": "forged" })?.ingestOrigin).toBe(
       "smtp",
     );

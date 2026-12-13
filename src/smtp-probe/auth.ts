@@ -1,7 +1,7 @@
 import { SMTP_PROBE_SIGNATURE_HEADERS, signatureInput } from "../assessment/smtp-probe-client";
 import type { SecretStoreBinding } from "../security/access";
 
-export const SMTP_PROBE_NONCE_RETENTION_SECONDS = 120;
+export const SMTP_PROBE_NONCE_RETENTION_SECONDS = 125;
 
 interface VerifyOptions {
   readonly verifyingIdentities: SecretStoreBinding;

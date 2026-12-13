@@ -282,6 +282,55 @@ describe("report ARC authentication", () => {
       expect(result.status).toBe("verified-pass");
     },
   );
+
+  it("verifies the highest Cloudflare-sealed ARC instance (i=max) on multi-hop chains", async () => {
+    const raw = await signedMessage({ priorHop: true });
+    const result = await verifyReportArcAuthentication(
+      bytes(raw),
+      "receiver.example.invalid",
+      "2026-08-20T00:00:00.000Z",
+      resolver(),
+    );
+
+    expect(result.status).toBe("verified-pass");
+    expect(result.evidence.senderAuthentication).toBe("pass");
+  });
+
+  it("requires a shared registrable domain for a non-exact ARC match", async () => {
+    const raw = await signedMessage({ headerFromDomain: "mail.receiver.example.invalid" });
+    const check = (domain: string) =>
+      verifyReportArcAuthentication(bytes(raw), domain, "2026-08-20T00:00:00.000Z", resolver(), {
+        loadPublicSuffixIndex: async () => ({
+          organisationalDomain: (value: string) =>
+            value.endsWith(".receiver.example.invalid") ? "receiver.example.invalid" : null,
+        }),
+      });
+    expect((await check("reports.receiver.example.invalid")).status).toBe("verified-pass");
+    expect((await check("example.invalid")).status).toBe("unavailable");
+  });
+
+  it("permits organisational-domain alignment between header.from and reporter email with a warning", async () => {
+    const raw = await signedMessage({ headerFromDomain: "mail.receiver.example.invalid" });
+    const result = await verifyReportArcAuthentication(
+      bytes(raw),
+      "receiver.example.invalid",
+      "2026-08-20T00:00:00.000Z",
+      resolver(),
+      {
+        loadPublicSuffixIndex: async () => ({
+          organisationalDomain: () => "receiver.example.invalid",
+        }),
+      },
+    );
+
+    expect(result.status).toBe("verified-pass");
+    expect(result.evidence.senderAuthentication).toBe("pass");
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "arc-reporter-organisational-alignment" }),
+      ]),
+    );
+  });
 });
 
 function duplicateArcSet(raw: string): string {

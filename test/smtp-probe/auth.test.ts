@@ -4,9 +4,15 @@ import {
   SMTP_PROBE_SIGNATURE_HEADERS,
   signatureInput,
 } from "../../src/assessment/smtp-probe-client";
-import { verifySignedProbeRequest } from "../../src/smtp-probe/auth";
+import {
+  SMTP_PROBE_NONCE_RETENTION_SECONDS,
+  verifySignedProbeRequest,
+} from "../../src/smtp-probe/auth";
 
 describe("SMTP probe request authentication", () => {
+  it("retains nonces for at least 125 seconds to exceed the +/-60s timestamp window", () => {
+    expect(SMTP_PROBE_NONCE_RETENTION_SECONDS).toBeGreaterThanOrEqual(125);
+  });
   it("rejects altered, stale, future and replayed requests before downstream work", async () => {
     const { privateKey, publicKey } = await generateKeyPair("Ed25519");
     const publicJwk = await exportJWK(publicKey);

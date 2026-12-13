@@ -148,6 +148,8 @@ async function runCopy(input: {
         ARCHIVE: { put: archive, get: async () => null, delete: async () => undefined },
         DB: database,
         INGEST_QUEUE: { send: async (message) => void queued.push(message) },
+        INGEST_RECIPIENT_WINDOW_LIMIT: "120",
+        INGEST_RATE_LIMITER: { limit: async () => ({ success: true }) },
         INBOUND_ANALYSIS_ENABLED: "true",
         INBOUND_ADMISSION_STATE: { getByName: () => ({ reserve }) } as never,
         // The admission helper reads these optional bindings from the raw environment.

@@ -224,6 +224,7 @@ function rawArchiveCandidateCte(predicate: string): string {
         CASE
           WHEN report.r2_key LIKE 'raw/dmarc-aggregate/%' THEN 'dmarc-aggregate'
           WHEN report.r2_key LIKE 'raw/tlsrpt/%' THEN 'tlsrpt'
+          WHEN report.r2_key LIKE 'raw/unknown/%' THEN report.report_type
         END AS archive_type
       FROM report
       WHERE ${predicate}
@@ -231,6 +232,7 @@ function rawArchiveCandidateCte(predicate: string): string {
         AND (
           report.r2_key LIKE 'raw/dmarc-aggregate/%'
           OR report.r2_key LIKE 'raw/tlsrpt/%'
+          OR report.r2_key LIKE 'raw/unknown/%'
         )
         AND report.report_type IN ('dmarc-aggregate', 'tlsrpt')
         AND NOT EXISTS (
@@ -317,7 +319,7 @@ function rawArchiveTarget(row: RawArchiveRetentionTarget): RawArchiveRetentionTa
 
 function rawArchiveKey(value: string, type: "dmarc-aggregate" | "tlsrpt"): boolean {
   return new RegExp(
-    `^raw/${type}/\\d{4}-\\d{2}-\\d{2}/[A-Za-z0-9._-]+\\.(?:eml|gz|zip|xml|json)$`,
+    `^raw/(?:${type}|unknown)/\\d{4}-\\d{2}-\\d{2}/[A-Za-z0-9._-]+\\.(?:eml|gz|zip|xml|json)$`,
     "u",
   ).test(value);
 }

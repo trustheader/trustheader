@@ -1,11 +1,15 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import processor from "../../src/workers/processor";
 
 // Reference refreshes normally fetch public datasets. Keep those inputs synthetic;
 // the scheduler, maintenance jobs and binding calls below are not mocked modules.
+const refreshAsn = vi.hoisted(() => vi.fn());
 vi.mock("../../src/enrichment/asn-index", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/enrichment/asn-index")>()),
-  refreshAsnIndex: async () => ({ status: "unchanged", ipv4Records: 0, ipv6Records: 0 }),
+  refreshAsnIndex: refreshAsn,
 }));
 vi.mock("../../src/assessment/checks/dmarc/public-suffix", async (importOriginal) => {
   const suffix =
@@ -43,19 +47,39 @@ function fixture(
     readonly portfolioDomains?: readonly string[];
     readonly capturePurgeDeferred?: boolean;
     readonly captureExpiryUnavailable?: boolean;
+    readonly tenantIds?: readonly string[];
+    readonly activeDomainsByTenant?: Readonly<Record<string, readonly string[]>>;
+    readonly referenceDataCurrentKeys?: readonly string[];
   } = {},
 ) {
   const lookalikeEnabled =
     overrides.failLookalikeCursor || overrides.communityEndpoint !== undefined;
+  const tenantIds = overrides.tenantIds ?? ["tenant-synthetic"];
   const prepare = vi.fn((sql: string) => {
+    let boundArgs: readonly unknown[] = [];
     const statement = {
-      bind: () => statement,
+      bind: (...args: readonly unknown[]) => {
+        boundArgs = args;
+        return statement;
+      },
       async all() {
         if (sql.includes("AS eligible_count")) {
           return { results: [{ eligible_count: 0, oldest_received_at: null }] };
         }
         if (sql === "SELECT tenant_id FROM tenant ORDER BY tenant_id") {
-          return { results: [{ tenant_id: "tenant-synthetic" }] };
+          return { results: tenantIds.map((tenant_id) => ({ tenant_id })) };
+        }
+        if (
+          overrides.activeDomainsByTenant !== undefined &&
+          sql.includes("SELECT domain FROM monitored_domain") &&
+          sql.includes("WHERE tenant_id = ? AND is_active = 1")
+        ) {
+          const tenantId = String(boundArgs[0] ?? "");
+          return {
+            results: (overrides.activeDomainsByTenant[tenantId] ?? []).map((domain) => ({
+              domain,
+            })),
+          };
         }
         if (overrides.portfolioDomains !== undefined && sql.includes("FROM monitored_domain")) {
           return {
@@ -90,6 +114,25 @@ function fixture(
     if (overrides.failAlertSchedule)
       throw new Error(`D1_ERROR: DB is overloaded\n${FIXTURE_DETAIL}`);
   });
+  const coordinatorsByTenant = new Map<
+    string,
+    {
+      enqueueSubject: ReturnType<typeof vi.fn>;
+      scheduleNextRun: ReturnType<typeof vi.fn>;
+    }
+  >();
+  const getCoordinator = (tenantId: string) => {
+    let coordinator = coordinatorsByTenant.get(tenantId);
+    if (coordinator === undefined) {
+      coordinator = {
+        enqueueSubject: vi.fn(async () => undefined),
+        scheduleNextRun: vi.fn(async () => scheduleNextRun()),
+      };
+      coordinatorsByTenant.set(tenantId, coordinator);
+    }
+    return coordinator;
+  };
+  const referenceDataCurrentKeys = new Set(overrides.referenceDataCurrentKeys ?? []);
   const env = {
     DB: {
       prepare,
@@ -114,13 +157,14 @@ function fixture(
       delete: async () => undefined,
     },
     INGEST_QUEUE: { metrics },
-    REFERENCE_DATA: {},
+    REFERENCE_DATA: {
+      async head(key: string) {
+        return referenceDataCurrentKeys.has(key) ? { key } : null;
+      },
+    },
     DEFAULT_TENANT_ID: "tenant-synthetic",
     TENANT_COORDINATOR: {
-      getByName: () => ({
-        enqueueSubject: vi.fn(async () => undefined),
-        scheduleNextRun,
-      }),
+      getByName: (name: string) => getCoordinator(name),
     },
     DNS_RESOLVER_PRIMARY: "https://resolver.example.invalid/primary",
     DNS_RESOLVER_SECONDARY: "https://resolver.example.invalid/secondary",
@@ -146,6 +190,7 @@ function fixture(
     lines
       .map((line) => JSON.parse(String(line)) as { event?: string })
       .filter((record) => record.event === event);
+  refreshAsn.mockReset().mockResolvedValue({ status: "unchanged", ipv4Records: 0, ipv6Records: 0 });
   refreshSpf
     .mockReset()
     .mockResolvedValue({ status: "unchanged", platformCount: 0, candidateRejected: false });
@@ -154,7 +199,7 @@ function fixture(
       waitUntil: vi.fn(),
     } as unknown as ExecutionContext);
   }
-  return { run, events, lines, metrics };
+  return { run, events, lines, metrics, coordinatorsByTenant };
 }
 
 function fixtureWithSupplementOutage(primaryStatus: 200 | 400) {
@@ -414,6 +459,260 @@ describe("native daily processor outcomes", () => {
     await run("0 0 * * *");
     expect(events("processor-daily-completed")).toEqual([]);
     expect(events("processor-daily-failed")).toEqual([]);
+  });
+
+  it("enqueues scheduled assessments for every active tenant rather than only DEFAULT_TENANT_ID", async () => {
+    const { run, events, coordinatorsByTenant } = fixture({
+      tenantIds: ["tenant-alpha", "tenant-beta"],
+      activeDomainsByTenant: {
+        "tenant-alpha": ["alpha.example.invalid"],
+        "tenant-beta": ["beta-one.example.invalid", "beta-two.example.invalid"],
+      },
+    });
+    await run(DAILY);
+    expect(events("processor-daily-completed")).toHaveLength(1);
+    expect(events("assessment-scheduling-completed")).toEqual([
+      expect.objectContaining({ subjects: 3 }),
+    ]);
+    expect(coordinatorsByTenant.get("tenant-alpha")?.enqueueSubject).toHaveBeenCalledWith(
+      "assessment",
+      "alpha.example.invalid",
+    );
+    expect(coordinatorsByTenant.get("tenant-beta")?.enqueueSubject).toHaveBeenCalledWith(
+      "assessment",
+      "beta-one.example.invalid",
+    );
+    expect(coordinatorsByTenant.get("tenant-beta")?.enqueueSubject).toHaveBeenCalledWith(
+      "assessment",
+      "beta-two.example.invalid",
+    );
+    expect(coordinatorsByTenant.get("tenant-alpha")?.scheduleNextRun).toHaveBeenCalledWith(
+      "alert-evaluation",
+      expect.any(Number),
+    );
+    expect(coordinatorsByTenant.get("tenant-beta")?.scheduleNextRun).toHaveBeenCalledWith(
+      "alert-evaluation",
+      expect.any(Number),
+    );
+  });
+
+  it("completes the daily cycle as degraded when optional reference-data feeds retain a prior good version", async () => {
+    const { run, events } = fixture({
+      referenceDataCurrentKeys: ["iptoasn/current.v1.bin"],
+    });
+    refreshAsn.mockRejectedValueOnce(new Error("upstream 503"));
+    refreshSpf.mockResolvedValueOnce({
+      status: "retained",
+      candidateRejected: true,
+      platformCount: 12,
+    });
+    await run(DAILY);
+    expect(events("processor-daily-failed")).toEqual([]);
+    expect(events("processor-daily-completed")).toEqual([
+      expect.objectContaining({
+        cron: DAILY,
+        scheduledTime: SCHEDULED_AT,
+        degradedJobs: expect.arrayContaining([
+          { job: "iptoasn", reason: "reference-data-retained" },
+          { job: "sending-platform-spf", reason: "reference-data-retained" },
+        ]),
+      }),
+    ]);
+  });
+
+  it("suppresses unhandled late rejections when a daily job times out", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(SCHEDULED_AT);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    const lateReject = Promise.withResolvers<never>();
+    const { run, events } = fixture();
+    refreshSpf.mockImplementationOnce(() => lateReject.promise);
+    try {
+      const pending = run(DAILY);
+      const settled = pending.catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(120_000);
+      const outcome = await settled;
+      expect(outcome).toBeInstanceOf(Error);
+      expect((outcome as Error).message).toBe("Scheduled processor work failed.");
+      lateReject.reject(new Error("late failure after timeout"));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(events("processor-daily-failed")).toHaveLength(1);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});
+
+function createAppliedSqliteD1(): { readonly db: D1Database; readonly sqlite: DatabaseSync } {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec("PRAGMA foreign_keys = ON;");
+  const migrationsDir = join(import.meta.dirname, "..", "..", "migrations");
+  for (const file of readdirSync(migrationsDir)
+    .filter((entry) => entry.endsWith(".sql"))
+    .sort()) {
+    sqlite.exec(readFileSync(join(migrationsDir, file), "utf8"));
+  }
+  const prepare = (sql: string) => {
+    const createBound = (params: readonly SQLInputValue[]) => ({
+      async all() {
+        const statement = sqlite.prepare(sql);
+        return { results: statement.all(...params) };
+      },
+      async first() {
+        const statement = sqlite.prepare(sql);
+        return statement.get(...params) ?? null;
+      },
+      async run() {
+        const statement = sqlite.prepare(sql);
+        const info = statement.run(...params);
+        return { meta: { changes: Number(info.changes) }, results: [] };
+      },
+      execSync() {
+        const statement = sqlite.prepare(sql);
+        if (sql.trimStart().toUpperCase().startsWith("SELECT") || sql.includes("RETURNING")) {
+          return { results: statement.all(...params), meta: { changes: 0 } };
+        }
+        const info = statement.run(...params);
+        return { results: [], meta: { changes: Number(info.changes) } };
+      },
+    });
+    return {
+      bind: (...params: SQLInputValue[]) => createBound(params),
+      ...createBound([]),
+    };
+  };
+  const db = {
+    prepare,
+    async batch(
+      statements: readonly { execSync(): { results: unknown[]; meta: { changes: number } } }[],
+    ) {
+      sqlite.exec("BEGIN");
+      try {
+        const out = statements.map((statement) => statement.execSync());
+        sqlite.exec("COMMIT");
+        return out;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  } as unknown as D1Database;
+  return { db, sqlite };
+}
+
+describe("scheduled export wiring", () => {
+  it("rejects blank WEBHOOK_SIGNING_SECRET_STORE values with nonBlankStoreValue validation", async () => {
+    const { runScheduledExportWork } = await import("../../src/workers/processor");
+    const env = {
+      DB: { prepare: vi.fn(), batch: vi.fn() },
+      ARCHIVE: {},
+      EMAIL: { send: vi.fn() },
+      WEBHOOK_SIGNING_SECRET_STORE: { get: async () => "   " },
+      REPORTING_DOMAIN: "example.invalid",
+      NOTIFICATION_FROM_ADDRESS: "notify@example.invalid",
+      APPLICATION_BASE_URL: "https://app.example.invalid",
+      ALERT_CHANNEL_APPROVED_HOSTS: "[]",
+    } as unknown as Cloudflare.ProcessorEnv;
+    await expect(runScheduledExportWork(env)).rejects.toMatchObject({
+      name: "AccessConfigurationError",
+      secretName: "WEBHOOK_SIGNING_SECRET",
+    });
+  });
+
+  it("passes durable chatCeiling to createAlertChannelDelivery during scheduled export delivery", async () => {
+    const { runScheduledExportWork } = await import("../../src/workers/processor");
+    const { db, sqlite } = createAppliedSqliteD1();
+    try {
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-export", "Tenant Export", "2025-12-01T00:00:00.000Z");
+      sqlite
+        .prepare(
+          `INSERT INTO alert_channel (tenant_id, channel_id, kind, enabled, target, created_at)
+           VALUES (?, ?, 'slack', 1, ?, ?)`,
+        )
+        .run(
+          "tenant-export",
+          "chan-slack",
+          "https://hooks.example.com/services/T00000000/B00000000/synthetic",
+          "2025-12-01T00:00:00.000Z",
+        );
+      sqlite
+        .prepare(
+          `INSERT INTO export_schedule (
+            tenant_id, schedule_id, scope_kind, policy_domain,
+            cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
+            anchor_at, enabled, last_completed_period_end, email_channel_id,
+            output_format, created_at, updated_at
+          ) VALUES (?, ?, 'all-domains', NULL, 'day', 1, '00:00', NULL, NULL, ?, 1, NULL, ?, 'json', ?, ?)`,
+        )
+        .run(
+          "tenant-export",
+          "sched-1",
+          "2026-01-01T00:00:00.000Z",
+          "chan-slack",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-01T00:00:00.000Z",
+        );
+
+      const claimEvent = vi.fn(async () => ({ claimed: true, claimToken: "tok-1" }));
+      const confirmEvent = vi.fn(async () => true);
+      const releaseClaim = vi.fn(async () => true);
+      const getByName = vi.fn(() => ({ claimEvent, confirmEvent, releaseClaim }));
+      const fetchSpy = vi.fn(async () => new Response("ok", { status: 200 }));
+      vi.stubGlobal("fetch", fetchSpy);
+      const archiveObjects = new Map<string, Uint8Array>();
+      const env = {
+        DB: db,
+        ARCHIVE: {
+          put: vi.fn(async (key: string, body: ArrayBuffer | Uint8Array | string) => {
+            const encoded =
+              typeof body === "string"
+                ? new TextEncoder().encode(body)
+                : body instanceof Uint8Array
+                  ? body.slice()
+                  : new Uint8Array(body);
+            archiveObjects.set(key, encoded);
+            return { key, etag: "etag-1", size: encoded.byteLength };
+          }),
+          get: vi.fn(async (key: string) => {
+            const bytes = archiveObjects.get(key);
+            return bytes === undefined
+              ? null
+              : {
+                  body: new ReadableStream({
+                    start(controller) {
+                      controller.enqueue(bytes);
+                      controller.close();
+                    },
+                  }),
+                  arrayBuffer: async () => bytes.slice().buffer,
+                };
+          }),
+        },
+        EMAIL: { send: vi.fn() },
+        TENANT_COORDINATOR: { getByName },
+        REPORTING_DOMAIN: "example.invalid",
+        NOTIFICATION_FROM_ADDRESS: "notify@example.invalid",
+        APPLICATION_BASE_URL: "https://app.example.invalid",
+        ALERT_CHANNEL_APPROVED_HOSTS: JSON.stringify(["hooks.example.com"]),
+      } as unknown as Cloudflare.ProcessorEnv;
+
+      const result = await runScheduledExportWork(env);
+      expect(result.tenants).toBe(1);
+      expect(result.failures).toEqual([]);
+      expect(result.results["tenant-export"]?.failures).toEqual([]);
+      expect(getByName).toHaveBeenCalledWith("tenant-export");
+      expect(claimEvent).toHaveBeenCalled();
+    } finally {
+      sqlite.close();
+    }
   });
 });
 

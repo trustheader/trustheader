@@ -5,9 +5,12 @@ import {
   createOperatorUploadAuthenticationEvidence,
   type TrustedAuthenticationEvidence,
 } from "../ingest/authenticity-provenance";
-import { ReceiptIngestBudget, ReceiptIngestBudgetError } from "../ingest/budget";
 import {
-  assertNoDoctypeOrEntity,
+  pushBenignParseWarning,
+  ReceiptIngestBudget,
+  ReceiptIngestBudgetError,
+} from "../ingest/budget";
+import {
   concatBytes,
   DEFAULT_MAX_COMPRESSED_BYTES,
   type DecodedReport,
@@ -20,14 +23,22 @@ import {
   unwrapPayload,
 } from "../ingest/decode";
 import { parseAggregateReport, parseFailureReport, parseTlsRptReport } from "../ingest/parse";
-import { verifyReportArcAuthentication } from "../ingest/report-arc-authentication";
+import {
+  type ReportArcAuthenticationOptions,
+  verifyReportArcAuthentication,
+} from "../ingest/report-arc-authentication";
 import { ExternalDependencyFailure, InternalFailure, MalformedInput } from "../shared/errors";
 import { correlationFromR2Key, createLogger, type OperationContext } from "../shared/logging";
 import type { Resolver } from "../shared/resolver";
 import type { IngestMessage, ParseWarning, ReportType } from "../shared/types";
 import { recordDmarcAggregateArrival } from "./aggregate-arrivals";
 import type { AnalyticsWriter } from "./analytics";
-import { PermanentQueueFailure } from "./queue-consumer";
+import {
+  closedFailureCode,
+  PermanentQueueFailure,
+  redactFailureSensitiveMessage,
+  isFailureSensitiveIngestMessage,
+} from "./queue-consumer";
 import {
   claimPendingAuthenticityReplay,
   finishAuthenticityReplay,
@@ -78,6 +89,7 @@ export interface ArchivedReportProcessorOptions {
     readonly reportPeriodEnd: string;
   }) => Promise<void>;
   readonly arcAuthenticationResolver?: Resolver;
+  readonly arcOptions?: ReportArcAuthenticationOptions;
   readonly now?: () => Date;
   readonly logger?: ReturnType<typeof createLogger>;
   readonly telemetry?: ArchivedReportProcessorTelemetry;
@@ -123,8 +135,8 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
       let decodedReports: readonly DecodedReport[];
       let decodedMime: MimeParseResult | null = null;
       let rawMessageBytes: Uint8Array | null = null;
-      if (isDirectArchiveKey(message.r2Key)) {
-        try {
+      try {
+        if (isDirectArchiveKey(message.r2Key)) {
           decodedReports = await decodeDirectArchive(
             archived.body,
             message.r2Key,
@@ -132,42 +144,43 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             options.maxDecompressedBytes,
             ingestBudget,
           );
-        } catch (error: unknown) {
-          if (!(error instanceof DecodeError)) throw error;
-          await safeTelemetry(() => options.telemetry?.failed(message, "decode"));
-          await recordTriage(options.triage, {
-            message:
-              message.reportTypeHint === "dmarc-failure"
-                ? minimizedFailureTriageMessage(message)
-                : message,
-            policyDomain: null,
-            kind: "malformed",
-            detectedReportType: message.reportTypeHint,
-            attachmentIndex: 0,
-            attachmentFilename: null,
-            attachmentContentType: null,
-            errorCode: error.code,
-            errorDetail: error.message,
-            attempts,
-            observedAt: now().toISOString(),
+        } else {
+          rawMessageBytes = await readBoundedArchive(
+            archived.body,
+            options.maxRawBytes ?? DEFAULT_MAX_COMPRESSED_BYTES,
+          );
+          const decoded = await decodeMessage(rawMessageBytes, {
+            maxDecompressedBytes: options.maxDecompressedBytes,
+            ingestBudget,
           });
-          throw new PermanentQueueFailure(error.code, error.message);
+          decodedMime = decoded.mime;
+          decodedReports = decoded.reports;
         }
-      } else {
-        rawMessageBytes = await readBoundedArchive(
-          archived.body,
-          options.maxRawBytes ?? DEFAULT_MAX_COMPRESSED_BYTES,
-        );
-        const decoded = await decodeMessage(rawMessageBytes, {
-          maxDecompressedBytes: options.maxDecompressedBytes,
-          ingestBudget,
+      } catch (error: unknown) {
+        if (!(error instanceof DecodeError)) throw error;
+        await safeTelemetry(() => options.telemetry?.failed(message, "decode"));
+        const isFailureHint = isFailureSensitiveIngestMessage(message);
+        const errorCode = isFailureHint ? closedFailureCode(error.code) : error.code;
+        const errorDetail = isFailureHint ? errorCode : error.message;
+        await recordTriage(options.triage, {
+          message: isFailureHint ? redactFailureSensitiveMessage(message) : message,
+          policyDomain: null,
+          kind: "malformed",
+          detectedReportType: message.reportTypeHint,
+          attachmentIndex: 0,
+          attachmentFilename: null,
+          attachmentContentType: null,
+          errorCode,
+          errorDetail,
+          attempts,
+          observedAt: now().toISOString(),
         });
-        decodedMime = decoded.mime;
-        decodedReports = decoded.reports;
+        throw new PermanentQueueFailure(errorCode, errorDetail, isFailureHint);
       }
-      const detectedFailureIndex = decodedReports.findIndex(
-        (report) => report.reportType === "dmarc-failure",
-      );
+      const detectedFailureIndex =
+        message.ingestOrigin === "http-tlsrpt"
+          ? -1
+          : decodedReports.findIndex((report) => report.reportType === "dmarc-failure");
       const hintedFailureMissingChild =
         message.reportTypeHint === "dmarc-failure" && detectedFailureIndex < 0;
       const failureChildMissingDetail =
@@ -179,7 +192,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             ? 0
             : null;
       const privacyScopedMessage =
-        failureSensitiveIndex === null ? message : minimizedFailureTriageMessage(message);
+        failureSensitiveIndex === null ? message : redactFailureSensitiveMessage(message);
       const indexedReports = [...decodedReports.entries()] as readonly (readonly [
         number,
         DecodedReport,
@@ -192,7 +205,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             ]
           : indexedReports;
       let permanentFailure: PermanentQueueFailure | null = hintedFailureMissingChild
-        ? new PermanentQueueFailure("failure-child-missing", failureChildMissingDetail)
+        ? new PermanentQueueFailure("failure-child-missing", failureChildMissingDetail, true)
         : null;
       let permanentFailureStage: "parse" | "storage" = "parse";
       let failureRejected = false;
@@ -202,6 +215,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         // Mailed queue pointers intentionally carry an unknown hint. MIME metadata may select the
         // TLS parser only after magic-byte unwrapping; the parser still validates the JSON schema.
         const tlsRptParserHint =
+          message.ingestOrigin === "http-tlsrpt" ||
           message.reportTypeHint === "tlsrpt" ||
           isTlsRptReportPart(attachment?.mimeType) ||
           (decodedMime !== null && isTlsRptMessage(decodedMime));
@@ -220,8 +234,11 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             attachmentIndex,
             attachmentFilename: isFailureTriage ? null : (attachment?.filename ?? null),
             attachmentContentType: isFailureTriage ? null : (attachment?.mimeType ?? null),
-            errorCode,
-            errorDetail,
+            errorCode: isFailureTriage ? closedFailureCode(errorCode) : errorCode,
+            errorDetail:
+              isFailureTriage && errorCode !== "failure-parse-failed"
+                ? closedFailureCode(errorCode)
+                : errorDetail,
             attempts,
             observedAt: now().toISOString(),
           });
@@ -235,8 +252,9 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             attachmentFilename: null,
             attachmentContentType: null,
             errorCode: "duplicate-report",
-            errorDetail:
-              "The report content was already stored; this raw receipt remains referenced for expiry.",
+            errorDetail: isFailureTriage
+              ? "duplicate-report"
+              : "The report content was already stored; this raw receipt remains referenced for expiry.",
             attempts,
             observedAt: now().toISOString(),
           });
@@ -268,16 +286,56 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           });
           continue;
         }
+        if (
+          detectedFailureIndex >= 0 &&
+          !failureRejected &&
+          decodedReport.reportType !== "dmarc-failure" &&
+          decodedReport.error?.code === "doctype-or-entity" &&
+          (attachment?.mimeType.toLowerCase() === "message/rfc822" ||
+            attachment?.mimeType.toLowerCase() === "text/rfc822-headers")
+        ) {
+          // Part 3 of an ARF failure report is the original failing email (often HTML with
+          // <!DOCTYPE html>) and is discarded by the failure parser rather than parsed as XML.
+          await resolveClassifiedTriage(options.triage, {
+            tenantId: message.tenantId,
+            r2Key: message.r2Key,
+            attachmentIndex,
+            resolvedAt: now().toISOString(),
+          });
+          continue;
+        }
         if (decodedReport.error !== null) {
-          await triage("malformed", decodedReport.error.code, decodedReport.error.message);
-          permanentFailure ??= new PermanentQueueFailure(
-            decodedReport.error.code,
-            decodedReport.error.message,
-          );
+          const errorCode = isFailureTriage
+            ? closedFailureCode(decodedReport.error.code)
+            : decodedReport.error.code;
+          const errorDetail = isFailureTriage ? errorCode : decodedReport.error.message;
+          await triage("malformed", errorCode, errorDetail);
+          permanentFailure ??= new PermanentQueueFailure(errorCode, errorDetail, isFailureTriage);
           if (decodedReport.reportType === "dmarc-failure") {
             failureRejected = true;
           }
           continue;
+        }
+        // The generic classifier recognises fewer valid TLS variants than the TLS parser.
+        // Only a successful schema parse may promote unclassified HTTPS JSON.
+        let validatedTls: ReturnType<typeof parseTlsRptReport> | undefined;
+        if (message.ingestOrigin === "http-tlsrpt" && decodedReport.reportType !== "tlsrpt") {
+          if (decodedReport.reportType === "unknown" && decodedReport.payload?.format === "json") {
+            try {
+              validatedTls = parseTlsRptReport(decodedReport.payload.bytes, ingestBudget);
+            } catch (error) {
+              if (!(error instanceof ReceiptIngestBudgetError)) throw error;
+            }
+          }
+          if (!validatedTls?.ok) {
+            const detail = "HTTP TLS-RPT ingest accepts only TLS-RPT payloads.";
+            await triage("malformed", "http-tlsrpt-non-tlsrpt-payload", detail);
+            permanentFailure ??= new PermanentQueueFailure(
+              "http-tlsrpt-non-tlsrpt-payload",
+              detail,
+            );
+            continue;
+          }
         }
         if (
           decodedReport.payload === null ||
@@ -295,29 +353,21 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             attachment?.mimeType.toLowerCase() === "message/feedback-report"
               ? (rawMessageBytes ?? decodedReport.payload.bytes)
               : decodedReport.payload.bytes;
-          try {
-            assertNoDoctypeOrEntity(failureBytes);
-          } catch (error: unknown) {
-            if (!(error instanceof DecodeError)) throw error;
-            await triage("malformed", error.code, error.message);
-            permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
-            failureRejected = true;
-            continue;
-          }
           let parsed: Awaited<ReturnType<typeof parseFailureReport>>;
           try {
             parsed = await parseFailureReport(failureBytes, ingestBudget);
           } catch (error: unknown) {
             if (!(error instanceof ReceiptIngestBudgetError)) throw error;
-            await triage("malformed", error.code, error.message);
-            permanentFailure ??= new PermanentQueueFailure(error.code, error.message);
+            const errorCode = closedFailureCode(error.code);
+            await triage("malformed", errorCode, errorCode);
+            permanentFailure ??= new PermanentQueueFailure(errorCode, errorCode, true);
             failureRejected = true;
             continue;
           }
           if (!parsed.ok || parsed.data === null) {
-            const detail = failureParseDetail(parsed.error, parsed.warnings);
+            const detail = failureParseDetail(parsed.warnings);
             await triage("malformed", "failure-parse-failed", detail);
-            permanentFailure ??= new PermanentQueueFailure("failure-parse-failed", detail);
+            permanentFailure ??= new PermanentQueueFailure("failure-parse-failed", detail, true);
             failureRejected = true;
             continue;
           }
@@ -343,9 +393,10 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           } catch (error: unknown) {
             if (!(error instanceof MalformedInput) && !(error instanceof ReceiptIngestBudgetError))
               throw error;
-            await triage("malformed", error.code, error.message, failurePolicyDomain);
+            const errorCode = closedFailureCode(error.code);
+            await triage("malformed", errorCode, errorCode, failurePolicyDomain);
             if (permanentFailure === null) {
-              permanentFailure = new PermanentQueueFailure(error.code, error.message);
+              permanentFailure = new PermanentQueueFailure(errorCode, errorCode, true);
               permanentFailureStage = "storage";
             }
             failureRejected = true;
@@ -384,7 +435,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         ) {
           let parsed: ReturnType<typeof parseTlsRptReport>;
           try {
-            parsed = parseTlsRptReport(decodedReport.payload.bytes, ingestBudget);
+            parsed = validatedTls ?? parseTlsRptReport(decodedReport.payload.bytes, ingestBudget);
           } catch (error: unknown) {
             if (!(error instanceof ReceiptIngestBudgetError)) throw error;
             await triage("malformed", error.code, error.message);
@@ -500,6 +551,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
         const aggregatePolicyDomain = parsed.data.policyPublished.domain;
         const aggregateReporterEmail = parsed.data.reportMetadata.email;
         await safeTelemetry(() => options.telemetry?.parsed(message, "dmarc-aggregate"));
+        const reportWarnings: ParseWarning[] = [...parsed.warnings];
         let authenticationEvidence: Promise<TrustedAuthenticationEvidence> | null = null;
         const resolveAuthenticationEvidence = (): Promise<TrustedAuthenticationEvidence> => {
           authenticationEvidence ??= resolveMessageAuthenticationEvidence(
@@ -507,6 +559,8 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             rawMessageBytes,
             aggregateReporterEmail,
             options.arcAuthenticationResolver,
+            options.arcOptions,
+            (arcWarning) => pushBenignParseWarning(ingestBudget, reportWarnings, arcWarning),
           );
           return authenticationEvidence;
         };
@@ -525,7 +579,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
               envelopeFrom: privacyScopedMessage.envelopeFrom,
               resolveAuthenticationEvidence,
               authenticityAssessedAt: now().toISOString(),
-              warnings: parsed.warnings,
+              warnings: reportWarnings,
               report: parsed.data,
             },
             { ingestBudget },
@@ -726,6 +780,10 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
       }
       if (permanentFailure !== null) {
         await safeTelemetry(() => options.telemetry?.failed(message, permanentFailureStage));
+        if (failureSensitiveIndex !== null) {
+          const code = closedFailureCode(permanentFailure.code);
+          throw new PermanentQueueFailure(code, code, true);
+        }
         throw permanentFailure;
       }
     },
@@ -750,6 +808,8 @@ async function resolveMessageAuthenticationEvidence(
   rawMessageBytes: Uint8Array | null,
   reporterEmail: string | null,
   resolver?: Resolver,
+  arcOptions?: ReportArcAuthenticationOptions,
+  onWarning?: (warning: ParseWarning) => void,
 ): Promise<TrustedAuthenticationEvidence> {
   if (message.ingestOrigin === "operator-upload") {
     return createOperatorUploadAuthenticationEvidence(message.receivedAt);
@@ -762,14 +822,17 @@ async function resolveMessageAuthenticationEvidence(
   };
   const reporterDomain = domainFromAddress(reporterEmail);
   if (resolver !== undefined && rawMessageBytes !== null && reporterDomain !== null) {
-    return (
-      await verifyReportArcAuthentication(
-        rawMessageBytes,
-        reporterDomain,
-        message.receivedAt,
-        resolver,
-      )
-    ).evidence;
+    const verified = await verifyReportArcAuthentication(
+      rawMessageBytes,
+      reporterDomain,
+      message.receivedAt,
+      resolver,
+      arcOptions,
+    );
+    for (const warning of verified.warnings ?? []) {
+      onWarning?.(warning);
+    }
+    return verified.evidence;
   }
   return createEmailRoutingReceiptAuthenticationEvidence(envelope);
 }
@@ -809,11 +872,12 @@ export async function decodeDirectArchiveBytes(
   const reports: DecodedReport[] = [];
   for (const payload of payloads) {
     ingestBudget.charge("parsedChildren");
+    const reportType = disambiguateReport({
+      bytes: payload.bytes,
+      filename: payload.diagnostics.filename,
+    }).reportType;
     reports.push({
-      reportType: disambiguateReport({
-        bytes: payload.bytes,
-        filename: payload.diagnostics.filename,
-      }).reportType,
+      reportType,
       payload,
       attachment: null,
       error: null,
@@ -826,39 +890,14 @@ function isDirectArchiveKey(r2Key: string): boolean {
   return /\.(?:gz|zip|xml|json)$/u.test(r2Key);
 }
 
-function minimizedFailureTriageMessage(message: IngestMessage): IngestMessage {
-  return {
-    ...message,
-    envelopeFrom: addressDomain(message.envelopeFrom),
-    envelopeTo: addressDomain(message.envelopeTo),
-    messageId: null,
-  };
-}
-
-function addressDomain(value: string): string {
-  const normalized = value.trim().toLowerCase();
-  const separator = normalized.lastIndexOf("@");
-  const domain = (separator >= 0 ? normalized.slice(separator + 1) : normalized)
-    .replace(/\.$/u, "")
-    .trim();
-  return domain.length > 0 && !/[\s@<>]/u.test(domain) ? domain : "unknown.invalid";
-}
-
-function failureParseDetail(error: string | null, warnings: readonly ParseWarning[]): string {
-  void error;
-  const summaries = warnings.slice(0, 12).map((item) => {
-    const code = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(item.code)
-      ? item.code
-      : "invalid-parser-warning";
-    const path =
-      item.path !== null && /^message\/feedback-report\/[a-z0-9/-]+$/u.test(item.path)
-        ? ` (${item.path})`
-        : "";
-    return `${code}${path}`;
-  });
-  return summaries.length === 0
-    ? "Failure report parsing failed."
-    : `Failure report parsing failed; warnings: ${summaries.join(", ")}.`;
+function failureParseDetail(warnings: readonly ParseWarning[]): string {
+  // The failure parser owns these codes. Neither paths nor input-derived text are retained.
+  return (
+    warnings
+      .slice(0, 12)
+      .map(({ code }) => code)
+      .join(",") || "failure-parse-failed"
+  );
 }
 
 async function readBoundedArchive(
@@ -867,11 +906,15 @@ async function readBoundedArchive(
 ): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let done = false;
   const reader = body.getReader();
   try {
     for (;;) {
       const next = await reader.read();
-      if (next.done) break;
+      if (next.done) {
+        done = true;
+        break;
+      }
       total += next.value.byteLength;
       if (total > maxBytes) {
         throw new DecodeError(
@@ -882,6 +925,9 @@ async function readBoundedArchive(
       chunks.push(new Uint8Array(next.value));
     }
   } finally {
+    if (!done) {
+      await reader.cancel().catch(() => undefined);
+    }
     reader.releaseLock();
   }
   return concatBytes(chunks);
