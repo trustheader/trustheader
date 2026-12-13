@@ -36,8 +36,10 @@ export async function loadDiagnostics(request = defaultFetch, signal = undefined
 }
 
 export default function DiagnosticsPage() {
-  const [state, setState] = useState({ status: "loading" });
-  const refresh = useCallback(async (signal) => {
+  const [state, setState] = useState(
+    /** @type {{status:string,diagnostics?:object,detail?:string}} */ ({ status: "loading" }),
+  );
+  const refresh = useCallback(async (signal = undefined) => {
     setState({ status: "loading" });
     try {
       setState({
@@ -467,7 +469,7 @@ function Explanation({ id, summary, children }) {
   );
 }
 
-function StatCard({ label, value, trend, tone = "neutral" }) {
+function StatCard({ label, value, trend = undefined, tone = "neutral" }) {
   const toneClass =
     tone === "warn" ? "border-l-2 border-warn" : tone === "fail" ? "border-l-2 border-fail" : "";
   return (

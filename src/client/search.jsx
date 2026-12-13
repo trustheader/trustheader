@@ -1,3 +1,4 @@
+import { navigate } from "./routes.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -28,9 +29,11 @@ export async function loadSearch(query, request = defaultFetch) {
 
 export default function SearchPage({ search = "", request = defaultFetch }) {
   const query = queryFromSearch(search);
-  const [state, setState] = useState({
-    status: query === null ? "idle" : "loading",
-  });
+  const [state, setState] = useState(
+    /** @type {{status:string,result?:object,message?:string}} */ ({
+      status: query === null ? "idle" : "loading",
+    }),
+  );
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     if (query === null) {
@@ -63,7 +66,12 @@ export default function SearchPage({ search = "", request = defaultFetch }) {
   );
 }
 
-export function SearchView({ query = "", state = { status: "ready" }, result = null, onRetry }) {
+export function SearchView({
+  query = "",
+  state = /** @type {{status:string,message?:string}} */ ({ status: "ready" }),
+  result = null,
+  onRetry,
+}) {
   const [draft, setDraft] = useState(() => query || readSearchDraft());
   const previousQuery = useRef(query);
   const focusQuery = useCallback((input) => input?.focus(), []);
@@ -94,6 +102,10 @@ export function SearchView({ query = "", state = { status: "ready" }, result = n
       </header>
       <form
         action="/search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          navigate("/search?q=" + encodeURIComponent(draft));
+        }}
         aria-label="Search monitored data"
         className="grid min-w-0 items-end gap-3 border-y border-border bg-surface px-6 py-2 sm:grid-cols-[minmax(0,1fr)_auto]"
         method="get"

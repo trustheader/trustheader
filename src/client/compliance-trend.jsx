@@ -1,3 +1,4 @@
+import { utcDate } from "./utc-date.ts";
 import { lazy, Suspense } from "react";
 
 const Chart = lazy(() => import("./chart.jsx").then((module) => ({ default: module.Chart })));
@@ -89,10 +90,10 @@ export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
                   className="h-9 px-2 text-left align-top font-mono text-sm font-medium tabular-nums text-ink"
                   scope="row"
                 >
-                  {point.date}
+                  <time dateTime={point.date}>{utcDate(point.date)} UTC</time>
                 </th>
                 {point.gap ? (
-                  <td className="h-9 px-2 text-left align-top text-sm text-ink-soft" colSpan="3">
+                  <td className="h-9 px-2 text-left align-top text-sm text-ink-soft" colSpan={3}>
                     No reports
                   </td>
                 ) : (

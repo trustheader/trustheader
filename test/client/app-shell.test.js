@@ -19,6 +19,15 @@ const appShellSource = readFileSync(
 import { resolveAppRoute } from "../../src/client/routes.js";
 
 describe("authenticated application shell", () => {
+  it("identifies the current domain and section in the breadcrumb", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AppShell, { pathname: "/domains/example.invalid/probe" }),
+    );
+    const crumb = markup.match(/aria-label="Breadcrumb".*?<\/nav>/u)?.[0];
+    expect(crumb).toContain("example.invalid");
+    expect(crumb).toContain("Authentication probe");
+  });
+
   it("keeps every destination while regrouping navigation into the v2 sections", () => {
     expect(navigation.map((group) => group.label)).toEqual([
       "Monitoring",

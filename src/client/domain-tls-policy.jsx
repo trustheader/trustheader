@@ -1,3 +1,4 @@
+import { formatPeriod } from "./utc-date.ts";
 import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
@@ -11,7 +12,9 @@ export function domainTlsPolicyHref(domain) {
 }
 
 export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,data?:object,message?:string}} */ ({ status: "loading" }),
+  );
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     const normalized = domain?.trim().toLowerCase() ?? "";
@@ -303,15 +306,6 @@ function failureCategoryLabel(category) {
 }
 function formatTimestamp(value) {
   return formatOperatorTimestamp(value);
-}
-function formatPeriod(start, end) {
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return `${formatter.format(new Date(start * 1_000))} – ${formatter.format(new Date(end * 1_000))} UTC`;
 }
 function formatDuration(seconds) {
   const days = seconds / 86_400;

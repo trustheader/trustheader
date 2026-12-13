@@ -194,7 +194,7 @@ function AddressEvidence({ entity }) {
       </ul>
       {entity.attribution === "unresolved" ? (
         <p className="mt-2 text-xs text-ink-muted">
-          Per-address decisions remain available here as an attribution escape hatch.
+          You can still review and classify each address separately.
         </p>
       ) : null}
     </details>
@@ -204,7 +204,7 @@ function AddressEvidence({ entity }) {
 export default function SourceInventory({
   sources,
   truncated = false,
-  selectedAsn = "all",
+  selectedAsn = /** @type {import("./model").AsnFilter} */ ("all"),
   onAsnChange,
   selectedSourceIps = [],
   onSelectionChange,
@@ -424,12 +424,14 @@ function filterLabel(filter, sources) {
   return `AS${filter}${source?.networkOperator ? ` - ${source.networkOperator}` : ""}`;
 }
 
+/** @returns {{label:string,status:"ok"|"warn"}} */
 function sourceStatus(source) {
   return source.automaticClassification === "authorised-sender"
     ? { label: "Aligned", status: "ok" }
     : { label: "Needs review", status: "warn" };
 }
 
+/** @returns {{note:string,status:"ok"|"warn"|"fail"}} */
 function entityStatus(entity) {
   if (entity.decisionConflict !== null) return { status: "warn", note: "Decision conflict" };
   if (entity.decision === "authorized") return { status: "ok", note: "Authorized" };

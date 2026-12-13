@@ -51,7 +51,7 @@ export default function DomainSubdomainsPage({ domain }) {
         </p>
       </header>
       {state.status !== "ready" ? (
-        <SurfaceState state={state} onRetry={state.retry} />
+        <SurfaceState state={state} />
       ) : (
         <SubdomainInventory
           data={subdomainInventoryState(state.data)}

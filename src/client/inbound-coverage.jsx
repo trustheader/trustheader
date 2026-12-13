@@ -40,7 +40,11 @@ export function InboundCoverageDisclosure() {
   );
 }
 
-export function InboundEvidenceNotes({ quality, extractionLoss, channelDirectory }) {
+export function InboundEvidenceNotes({
+  quality = undefined,
+  extractionLoss = undefined,
+  channelDirectory = undefined,
+}) {
   return (
     <details className="min-w-0 border-y border-border bg-surface" data-inbound-evidence-notes="">
       <summary className="min-h-10 cursor-pointer px-4 py-2 text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 sm:px-6">

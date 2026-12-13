@@ -64,9 +64,7 @@ export default function DomainReportersPage({ pathname = globalThis.location?.pa
           Open this section from a monitored domain.
         </ErrorState>
       ) : null}
-      {domain !== null && state.status !== "ready" ? (
-        <SurfaceState state={state} onRetry={state.retry} />
-      ) : null}
+      {domain !== null && state.status !== "ready" ? <SurfaceState state={state} /> : null}
       {domain !== null && state.status === "ready" ? (
         <ReporterCoverage
           data={reporterCoverageState(state.data)}

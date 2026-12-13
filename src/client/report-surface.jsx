@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { DomainScopeSelector, ownedPolicyDomain } from "./assessment-surface.jsx";
+import { DomainScopeSelector, ownedPolicyDomain } from "./domain-scope.jsx";
 import ReportsPage from "./reports.jsx";
-import { ForwardedMailExplanation, sourceEntityForIp } from "./source-surface.jsx";
+import { ForwardedMailExplanation, sourceEntityForIp } from "./forwarded-mail.jsx";
 import {
   isDomainList,
   parameter,
@@ -82,9 +82,12 @@ function dateEpoch(value, offsetSeconds = 0) {
     : undefined;
 }
 
-export function ReportSurfacePage({ search = "", onDomainScope = undefined }) {
+export function ReportSurfacePage({
+  search = "",
+  onDomainScope = undefined,
+  domains = /** @type {ReturnType<typeof useSurface>} */ ({ status: "loading" }),
+}) {
   const policyDomain = parameter(search, "policyDomain");
-  const domains = useSurface("/api/v1/domains");
   const scopedPolicyDomain = ownedPolicyDomain(policyDomain, domains);
   const filters = reportFilters(search, scopedPolicyDomain);
   const path = scopedPolicyDomain === null ? null : reportSurfacePath(filters);

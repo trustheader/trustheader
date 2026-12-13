@@ -1,3 +1,4 @@
+import { Timestamp } from "./presentation.jsx";
 import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -14,7 +15,11 @@ const MIN_TIMEOUT_MS = 1_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export default function InboundCaptureWindow({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,retryable?:boolean,window?:{expiresAt:string},detail?:string}} */ ({
+      status: "loading",
+    }),
+  );
   const [durationSeconds, setDurationSeconds] = useState(300);
   const [busy, setBusy] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
@@ -147,7 +152,7 @@ export function InboundCaptureWindowState({
       ) : null}
       {state.status === "ready" && state.window !== null ? (
         <p className="font-mono text-xs text-warn" data-inbound-capture-window="active">
-          ◆ ACTIVE UNTIL {state.window.expiresAt}
+          ◆ ACTIVE UNTIL <Timestamp value={state.window.expiresAt} />
         </p>
       ) : null}
       {state.status === "ready" && state.window === null ? (

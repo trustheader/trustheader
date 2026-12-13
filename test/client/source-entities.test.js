@@ -25,9 +25,7 @@ describe("named source inventory", () => {
     expect(markup).toMatch(/<th[^>]*scope="col"/u);
     expect(markup).toContain('aria-label="Scrollable sending sources"');
     expect(markup).toContain("focus-visible:outline-2");
-    expect(markup).toContain(
-      "Per-address decisions remain available here as an attribution escape hatch.",
-    );
+    expect(markup).toContain("You can still review and classify each address separately.");
     expect(markup).not.toContain("Sources by network");
   });
 });

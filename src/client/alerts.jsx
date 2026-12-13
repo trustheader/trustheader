@@ -1,11 +1,4 @@
-import {
-  StatusWord,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  Button as UiButton,
-} from "@m7kni/ui";
+import { StatusWord, Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
 import {
   ChartBarIcon,
   GitDiffIcon,
@@ -20,50 +13,16 @@ import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { alertRuleDisplayName } from "../shared/operator-copy.ts";
 import { Timestamp } from "./presentation.jsx";
-import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import {
+  Button,
+  Surface,
+  EmptySurface,
+  FieldError,
+  calloutClass,
+  ErrorState,
+  RouteLoadingState,
+} from "./shell-primitives.jsx";
 import { readJsonResponse } from "./surface-shared.jsx";
-
-function Button({ intent = "primary", as = undefined, href = undefined, children, ...props }) {
-  const variant = intent === "primary" ? "default" : intent;
-  if (as === "a") {
-    return (
-      <UiButton
-        nativeButton={false}
-        render={<a href={href} {...props} />}
-        size="sm"
-        variant={variant}
-      >
-        {children}
-      </UiButton>
-    );
-  }
-  return (
-    <UiButton size="sm" variant={variant} {...props}>
-      {children}
-    </UiButton>
-  );
-}
-
-function Surface({ as: Tag = "section", className = "", variant = "default", children, ...props }) {
-  return (
-    <Tag
-      className={`${variant === "flush" ? "" : "border border-border bg-surface p-5"} ${className}`.trim()}
-      {...props}
-    >
-      {children}
-    </Tag>
-  );
-}
-
-function EmptySurface({ title, action = null, children }) {
-  return (
-    <section className={calloutClass()} role="status">
-      <h2 className="text-sm font-semibold text-ink">{title}</h2>
-      <div className="mt-1 text-sm text-ink-soft">{children}</div>
-      {action === null ? null : <div className="mt-3">{action}</div>}
-    </section>
-  );
-}
 
 function StatusLabel({ tone = "neutral", children }) {
   if (tone === "success" || tone === "ok") return <StatusWord note={children} status="ok" />;
@@ -315,7 +274,7 @@ export default function AlertsPage() {
   }
 
   if (model === null) {
-    return <RouteLoadingState count={4} label="Loading alerts and notifications" />;
+    return <RouteLoadingState label="Loading alerts and notifications" />;
   }
 
   return (
@@ -402,7 +361,7 @@ export function AlertsDashboard({
   onTestChannel,
   onRemoveChannel,
   onReplaceHeaders = () => {},
-  sectionErrors = {},
+  sectionErrors = /** @type {Record<string,string>} */ ({}),
   loadDomains = loadAlertDomains,
 }) {
   const [activeTab, setActiveTab] = useState("rules");
@@ -1046,7 +1005,7 @@ function AlertDialog({ labelledBy, describedBy, critical = false, busy, onClose,
   );
 }
 
-function Field({ id, label, error, children }) {
+function Field({ id, label, error = undefined, children }) {
   return (
     <div className="grid min-w-0 content-start gap-1">
       <label className="text-sm font-medium text-ink" htmlFor={id}>
@@ -1059,14 +1018,6 @@ function Field({ id, label, error, children }) {
       })}
       {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null}
     </div>
-  );
-}
-
-function FieldError({ id, children }) {
-  return (
-    <p className="m-0 text-sm font-medium text-fail" id={id} role="alert">
-      {children}
-    </p>
   );
 }
 
@@ -1092,7 +1043,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
   const [channelIds, setChannelIds] = useState(rule.config.channelIds);
   const [threshold, setThreshold] = useState(String(rule.config.threshold));
   const [draftParameters, setDraftParameters] = useState({});
-  const [errors, setErrors] = useState({});
+  const [errors, setErrors] = useState(/** @type {Record<string,string>} */ ({}));
   const [busy, setBusy] = useState(false);
   const fields = parameterFields[rule.ruleType] ?? [];
   const storedParameters = rule.config.parameters;
@@ -1477,7 +1428,7 @@ function AddChannelForm({ channels, onAdd }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState("webhook");
   const [target, setTarget] = useState("");
-  const [errors, setErrors] = useState({});
+  const [errors, setErrors] = useState(/** @type {Record<string,string>} */ ({}));
   const [busy, setBusy] = useState(false);
   const channelId = channelIdFromName(name);
 
@@ -1490,7 +1441,10 @@ function AddChannelForm({ channels, onAdd }) {
       invalid.name = "Shorten the name so its channel ID is at most 64 characters.";
     else if (channels.some((channel) => channel.channelId === channelId))
       invalid.name = "That channel ID is already in use. Choose a different name.";
-    if (!isValidAlertChannelTarget(kind, target)) {
+    if (
+      (kind !== "webhook" && kind !== "email" && kind !== "slack" && kind !== "teams") ||
+      !isValidAlertChannelTarget(kind, target)
+    ) {
       invalid.target =
         kind === "email"
           ? "Enter a valid email address."

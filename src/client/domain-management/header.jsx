@@ -1,4 +1,4 @@
-import { ArrowLeftIcon } from "@phosphor-icons/react";
+import { ArrowLeftIcon, CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 
 import { DOMAIN_SECTIONS } from "../domain-sections.js";
@@ -14,7 +14,7 @@ const gradeLabels = new Set(["A", "B", "C", "D", "F"]);
 
 export const delegationExitHref = (domain) => `/domains/${encodeURIComponent(domain)}/exit`;
 
-export function DomainHeader({ domain, health, healthFailed = false, section = "" }) {
+export function DomainHeader({ domain, health = undefined, healthFailed = false, section = "" }) {
   const base = `/domains/${encodeURIComponent(domain)}`;
   const [loadedHealth, setLoadedHealth] = useState(null);
   const [latestGrade, setLatestGrade] = useState(null);
@@ -62,6 +62,11 @@ export function DomainHeader({ domain, health, healthFailed = false, section = "
       strip.scrollLeft += middle.left - bounds.left;
   }, [section]);
 
+  function scrollSections(direction) {
+    const strip = nav.current;
+    strip.scrollBy({ left: direction * strip.clientWidth * 0.8 });
+  }
+
   const resolvedHealth =
     needsHealth && loadedHealth?.domain === domain ? loadedHealth.health : health;
   const healthUnavailable =
@@ -101,21 +106,38 @@ export function DomainHeader({ domain, health, healthFailed = false, section = "
         </div>
       </div>
       <nav
-        className="flex min-w-0 max-w-full gap-1 overflow-x-auto border-b border-border px-1 pt-1 pb-2"
+        className="flex min-w-0 max-w-full items-center gap-1 border-b border-border pb-2"
         aria-label="Domain sections"
-        ref={nav}
       >
-        {tabs.map(({ path, label }) => (
-          <a
-            aria-current={section === path ? "page" : undefined}
-            className="shrink-0 rounded-sm border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink hover:bg-hover aria-[current=page]:border-primary aria-[current=page]:bg-accent-soft aria-[current=page]:font-semibold"
-            href={path === "exit" ? delegationExitHref(domain) : path ? `${base}/${path}` : base}
-            key={path}
-            ref={section === path ? currentLink : undefined}
-          >
-            {label}
-          </a>
-        ))}
+        <button
+          type="button"
+          aria-label="Show earlier domain sections"
+          onClick={() => scrollSections(-1)}
+          className="shrink-0 rounded-sm border border-border p-2 hover:bg-hover"
+        >
+          <CaretLeftIcon aria-hidden="true" size={16} />
+        </button>
+        <div className="flex min-w-0 gap-1 overflow-x-auto px-1 py-1" ref={nav}>
+          {tabs.map(({ path, label }) => (
+            <a
+              aria-current={section === path ? "page" : undefined}
+              className="shrink-0 rounded-sm border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink hover:bg-hover aria-[current=page]:border-primary aria-[current=page]:bg-accent-soft aria-[current=page]:font-semibold"
+              href={path === "exit" ? delegationExitHref(domain) : path ? `${base}/${path}` : base}
+              key={path}
+              ref={section === path ? currentLink : undefined}
+            >
+              {label}
+            </a>
+          ))}
+        </div>
+        <button
+          type="button"
+          aria-label="Show later domain sections"
+          onClick={() => scrollSections(1)}
+          className="shrink-0 rounded-sm border border-border p-2 hover:bg-hover"
+        >
+          <CaretRightIcon aria-hidden="true" size={16} />
+        </button>
       </nav>
     </header>
   );

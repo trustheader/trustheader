@@ -23,7 +23,11 @@ const labels = {
 };
 
 export default function InboundSignalsPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,signals?:{receivingChannelId:string}[],quality?:{channels:object[]},extractionLoss?:object,detail?:string}} */ ({
+      status: "loading",
+    }),
+  );
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let cancelled = false;

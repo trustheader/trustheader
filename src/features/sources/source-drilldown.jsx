@@ -55,8 +55,8 @@ export default function SourceDrilldown({
             {source.ip}
           </h1>
           <p className="mt-1 text-sm text-ink-soft">
-            Full retained detail history. Permanent raw reports remain in the archive, while this
-            view follows the rolling D1 detail window.
+            Full retained detail history. This view shows recent activity. Older reports remain
+            available in the archive.
           </p>
           {decision === null ? null : <DecisionStatus decision={decision.decision} />}
         </div>

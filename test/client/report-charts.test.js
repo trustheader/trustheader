@@ -63,7 +63,7 @@ describe("report charts", () => {
     expect(markup).toContain('aria-label="Report charts"');
     expect(markup).toContain('aria-label="Authentication outcome chart"');
     expect(markup).toContain('aria-label="Top sending sources chart"');
-    expect(markup).toContain("full bounded projection remains in the accessible table below");
+    expect(markup).toContain("table below lists all sources in these results");
 
     const pageMarkup = renderToStaticMarkup(
       createElement(ReportsPage, {

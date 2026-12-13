@@ -1,3 +1,4 @@
+import { CopyButton } from "./copy-button.jsx";
 import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -13,7 +14,11 @@ import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-pri
 const relayPath = "/api/v1/relay";
 
 export default function RelayPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,credentials?:{credentialId:string,fromDomain:string,state:string,rateLimitPerMinute:number,envelopeAllowlist:string[]}[],message?:string}} */ ({
+      status: "loading",
+    }),
+  );
   const [message, setMessage] = useState(null);
   const [domainOptions, setDomainOptions] = useState({ status: "loading", domains: [] });
   const [domainReload, setDomainReload] = useState(0);
@@ -280,6 +285,11 @@ export default function RelayPage({ request = defaultFetch }) {
           >
             <h3 className="text-sm font-semibold text-ink">New credential</h3>
             <p className="mt-1 font-mono text-xs text-ink break-all">{issuedCredential}</p>
+            <CopyButton
+              key={issuedCredential}
+              label="Copy relay credential"
+              value={issuedCredential}
+            />
           </section>
         )}
       </section>

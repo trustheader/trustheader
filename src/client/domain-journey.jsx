@@ -76,7 +76,7 @@ export default function DomainJourneyPage({ domain }) {
         </p>
       </header>
       {state.status !== "ready" ? (
-        <SurfaceState state={state} onRetry={state.retry} />
+        <SurfaceState state={state} />
       ) : (
         <SetupJourney
           data={setupJourneyState(state.data)}

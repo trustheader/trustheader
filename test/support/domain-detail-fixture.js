@@ -4,6 +4,7 @@ export const recordsPath = `/domains/${domain}`;
 export const detailApi = `/api/v1${recordsPath}`;
 export const domainApis = {
   detail: detailApi,
+  viewer: "/api/v1/overview",
   preview: `/api/v1/mta-sts/preview?policyDomain=${domain}`,
   policy: `${detailApi}/mta-sts`,
   journey: `/api/v1/setup-journey?policyDomain=${domain}`,
@@ -60,6 +61,7 @@ export const detail = {
 };
 
 export const fixtures = new Map([
+  [domainApis.viewer, { viewer: { identity: "operator@example.invalid", role: "operator" } }],
   [domainApis.detail, { domain: detail }],
   [domainApis.grade, { assessments: [{ policyDomain: domain, grade: "B" }] }],
   [domainApis.journey, { policyDomain: domain, mtaStsApplicability: "applicable", steps: [] }],

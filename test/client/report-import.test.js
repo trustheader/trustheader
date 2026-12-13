@@ -4,7 +4,7 @@ import {
   contentTypeForReportFile,
   importReportFile,
   reprocessArchivedReport,
-} from "../../src/client/product-surfaces.jsx";
+} from "../../src/client/report-surface.jsx";
 
 describe("report import client", () => {
   it("submits raw bytes for the selected policy domain and preserves ImportOutcome", async () => {

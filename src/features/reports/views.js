@@ -247,7 +247,8 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
     h(
       "label",
       {
-        onDragOver: (event) => event.preventDefault(),
+        onDragOver: /** @param {import("react").DragEvent} event */ (event) =>
+          event.preventDefault(),
         onDrop: dropFiles,
         style: {
           display: "block",
@@ -295,9 +296,9 @@ export function ReportBrowserView({
   reports,
   triageItems,
   onReprocess,
-  onReviewEvidence,
+  onReviewEvidence = undefined,
   reviewingEvidenceReportId = null,
-  onAuthenticityOverride,
+  onAuthenticityOverride = undefined,
   authenticityOverrideResults = {},
   reprocessingReportId = null,
   reprocessResults = {},
@@ -487,7 +488,8 @@ function reportTable(
                       type: "button",
                       "aria-controls": "report-evidence-detail",
                       "aria-expanded": reviewingEvidenceReportId === report.id,
-                      onClick: (event) => onReviewEvidence(report, event.currentTarget),
+                      onClick: /** @param {import("react").MouseEvent} event */ (event) =>
+                        onReviewEvidence(report, event.currentTarget),
                     },
                     "Review receipt evidence",
                   )
@@ -580,8 +582,9 @@ function authenticityOverrideForm(report, onAuthenticityOverride) {
       onSubmit: (event) => {
         event.preventDefault();
         const submitter = event.nativeEvent?.submitter;
-        const decision = submitter?.value;
+        const decision = submitter?.getAttribute("value");
         if (decision !== "include" && decision !== "exclude") return;
+        if (!(event.currentTarget instanceof globalThis.HTMLFormElement)) return;
         const reason = new globalThis.FormData(event.currentTarget).get("reason");
         if (typeof reason === "string" && reason.trim() !== "") {
           onAuthenticityOverride(report, decision, reason.trim());

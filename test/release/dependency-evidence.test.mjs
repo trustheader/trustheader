@@ -274,9 +274,13 @@ describe("exact-lockfile release dependency evidence", () => {
 
   it("covers every resolved package in the repository lockfile", () => {
     const lockfileText = readFileSync(path.join(repositoryRoot, "package-lock.json"), "utf8");
+    const expectedPackageCount = Object.keys(JSON.parse(lockfileText).packages).filter(
+      (packagePath) => packagePath.startsWith("node_modules/"),
+    ).length;
     const inventory = inventoryFromLockfile(lockfileText);
 
-    expect(inventory.packageCount).toBe(653);
+    expect(inventory.packageCount).toBeGreaterThan(0);
+    expect(inventory.packageCount).toBe(expectedPackageCount);
     expect(
       inventory.packages.filter(({ licence }) => licence.status !== "policy-compatible"),
     ).toEqual([]);

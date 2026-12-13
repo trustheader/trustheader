@@ -1,6 +1,6 @@
-import { ArrowsClockwiseIcon, CopyIcon, TrashIcon } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { CopyButton } from "../copy-button.jsx";
 
 import { recommendationDisplayText, recordsCopy } from "../../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "../presentation.jsx";
@@ -54,28 +54,6 @@ function AlertDialog({ children, busy = false, onClose = () => {}, className = "
     >
       {children}
     </dialog>
-  );
-}
-function CopyButton({ value, name, label = `Copy the value for ${name}` }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      className={`inline-flex items-center gap-1 ${actionClass}`}
-      onClick={async () => {
-        try {
-          await globalThis.navigator.clipboard.writeText(value);
-          setCopied(true);
-        } catch {
-          setCopied(false);
-          toast.error("Could not copy the value. Select and copy it directly instead.");
-        }
-      }}
-      aria-label={label}
-    >
-      <CopyIcon aria-hidden="true" size={14} />
-      {copied ? "Copied" : "Copy value"}
-    </button>
   );
 }
 export function ExternalAuthorizationNotice({
@@ -251,13 +229,13 @@ export function MtastsInitialPreparation({
   applicability,
   busy,
   onPrepare = () => {},
-  onConfirmPublished = () => {},
-  onRefresh = () => {},
-  onPromote = () => {},
-  onRevert = () => {},
-  onEnforceBeforeFirstPublication = () => {},
-  onEnforceWithoutReadableIncumbent = () => {},
-  onSetEnforceMaxAge = () => {},
+  onConfirmPublished = (_id, _revision) => {},
+  onRefresh = (_id, _revision, _maxAge) => {},
+  onPromote = (_id, _revision) => {},
+  onRevert = (_id, _revision) => {},
+  onEnforceBeforeFirstPublication = (_id, _revision, _maxAge) => {},
+  onEnforceWithoutReadableIncumbent = (_maxAge) => {},
+  onSetEnforceMaxAge = (_id, _revision, _maxAge) => {},
 }) {
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [initialEnforceConfirmationOpen, setInitialEnforceConfirmationOpen] = useState(false);
@@ -1084,13 +1062,13 @@ export function DomainDetail({
   mtastsPreview,
   mtastsInitial = null,
   onPrepareMtasts = () => {},
-  onConfirmMtastsPublished = () => {},
-  onRefreshMtasts = () => {},
-  onPromoteMtasts = () => {},
-  onRevertMtasts = () => {},
-  onEnforceMtastsBeforeFirstPublication = () => {},
-  onEnforceMtastsWithoutReadableIncumbent = () => {},
-  onSetMtastsEnforceMaxAge = () => {},
+  onConfirmMtastsPublished = (_id, _revision) => {},
+  onRefreshMtasts = (_id, _revision, _maxAge) => {},
+  onPromoteMtasts = (_id, _revision) => {},
+  onRevertMtasts = (_id, _revision) => {},
+  onEnforceMtastsBeforeFirstPublication = (_id, _revision, _maxAge) => {},
+  onEnforceMtastsWithoutReadableIncumbent = (_maxAge) => {},
+  onSetMtastsEnforceMaxAge = (_id, _revision, _maxAge) => {},
   onAcknowledge,
   changeConfirmationOpen = false,
   onOpenChangeConfirmation = () => {},
@@ -1126,7 +1104,8 @@ export function DomainDetail({
               DNS records for {detail.domain}
             </h2>
             <p>
-              Reports are sent to <code className="break-all">{detail.reportAddress}</code>.
+              Reports are sent to <code className="break-all">{detail.reportAddress}</code>.{" "}
+              <CopyButton label="Copy report address" value={detail.reportAddress} />
             </p>
             <details id="domain-records-help">
               <summary>What these records do</summary>

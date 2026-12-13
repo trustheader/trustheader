@@ -1,3 +1,4 @@
+import { navigate } from "./routes.js";
 import { Button, Skeleton } from "@m7kni/ui";
 import { useEffect, useId, useState } from "react";
 
@@ -30,6 +31,8 @@ export async function readJsonResponse(
   return body;
 }
 
+/** @param {string} path
+ * @param {RequestInit & {request?:typeof fetch, fallbackError?:string, invalidResponseError?:string}} [options] */
 export async function fetchJson(
   path,
   {
@@ -41,8 +44,9 @@ export async function fetchJson(
   } = {},
 ) {
   const incomingHeaders = options.headers;
-  const headers =
-    incomingHeaders instanceof globalThis.Headers
+  const headers = Array.isArray(incomingHeaders)
+    ? Object.fromEntries(incomingHeaders)
+    : incomingHeaders instanceof globalThis.Headers
       ? Object.fromEntries(incomingHeaders.entries())
       : { ...(incomingHeaders ?? {}) };
   if (!Object.keys(headers).some((key) => key.toLowerCase() === "accept")) {
@@ -58,9 +62,11 @@ export async function fetchJson(
 
 export function useSurface(path) {
   const [retryToken, setRetryToken] = useState(0);
-  const [state, setState] = useState({
-    status: path === null ? "idle" : "loading",
-  });
+  const [state, setState] = useState(
+    /** @type {{status:string,data?:any,detail?:string}} */ ({
+      status: path === null ? "idle" : "loading",
+    }),
+  );
   useEffect(() => {
     if (path === null) {
       setState({ status: "idle" });
@@ -172,7 +178,7 @@ export function DomainPicker({ surface, path, policyDomain = null, domains }) {
       onSubmit={(event) => {
         event.preventDefault();
         if (domains.some(({ domain }) => domain === selected))
-          globalThis.location.assign(policyDomainHref(path, selected));
+          navigate(policyDomainHref(path, selected));
       }}
     >
       <label className="text-xs font-medium text-ink-muted" htmlFor={id}>

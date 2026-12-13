@@ -1,3 +1,4 @@
+import { utcDate } from "../../client/utc-date.ts";
 import { Button, StatStrip, StatusWord } from "@m7kni/ui";
 import {
   ActivityIcon,
@@ -396,7 +397,7 @@ function ActivityPanel({ items, daily }) {
                 <div className="col-start-2 text-xs xl:col-start-3">
                   {isDailySummary ? (
                     <time dateTime={day} className="font-mono text-ink-muted">
-                      {day} UTC
+                      {utcDate(day)} UTC
                     </time>
                   ) : (
                     <Timestamp value={item.occurredAt} />

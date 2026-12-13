@@ -113,9 +113,9 @@ beforeAll(async () => {
     stdin: {
       contents: `
         import { createRoot } from 'react-dom/client';
-        import Page from './src/client/rollout.jsx';
+        import AppShell from './src/client/app-shell.jsx';
         import { createElement } from 'react';
-        createRoot(document.getElementById('root')).render(createElement(Page));
+        createRoot(document.getElementById('root')).render(createElement(AppShell, {pathname: location.pathname, search: location.search}));
       `,
       resolveDir: process.cwd(),
     },
@@ -152,6 +152,9 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
       if (pathname === "/rollout-test.js") {
         return route.fulfill({ contentType: "text/javascript", body: script });
       }
+      if (pathname === "/api/v1/overview" && request.method() === "GET") {
+        return route.fulfill({ json: { status: "ok", data: {} } });
+      }
       apiRequests.push(`${request.method()} ${pathname}${search}`);
       return pathname === "/api/v1/rollout" && search === "" && request.method() === "GET"
         ? route.fulfill({ json: { status: "ok", data: { assessments } } })
@@ -186,6 +189,15 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
     const blockers = screen.getByRole("heading", { name: "Blockers and prerequisites" });
     expect(recordBox.y).toBeLessThan((await observation.boundingBox()).y);
     expect(recordBox.y).toBeLessThan((await blockers.boundingBox()).y);
+    expect(apiRequests).toEqual(["GET /api/v1/rollout"]);
+
+    const sidebar = page.getByRole("navigation", { name: "Primary navigation" });
+    await sidebar.getByRole("link", { name: "Rollout & enforcement" }).click();
+    expect(new URL(page.url()).search).toBe("");
+    await summary.waitFor({ timeout: 3000 });
+    expect(await summary.getByRole("link").count()).toBe(domainCount);
+    await page.goBack();
+    await screen.getByRole("heading", { level: 1, name: firstDomain }).waitFor();
     expect(apiRequests).toEqual(["GET /api/v1/rollout"]);
 
     await page.goBack();

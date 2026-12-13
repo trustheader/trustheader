@@ -19,7 +19,11 @@ export function inboundCorrespondentsResponse(value) {
 }
 
 export default function InboundPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,data?:{quality:{channels:object[]},correspondents:object[],extractionLoss:object},detail?:string}} */ ({
+      status: "loading",
+    }),
+  );
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     let cancelled = false;

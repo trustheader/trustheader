@@ -1,13 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  AssessmentSurfaceGuidance,
-  DomainPicker,
-  DomainSelection,
-  ReportSurfaceGuidance,
-  TlsSurfacePage,
-} from "../../src/client/product-surfaces.jsx";
+import { AssessmentSurfaceGuidance } from "../../src/client/assessment-surface.jsx";
+import { ReportSurfaceGuidance } from "../../src/client/report-surface.jsx";
+import { DomainPicker, DomainSelection } from "../../src/client/surface-shared.jsx";
+import { TlsSurfacePage } from "../../src/client/tls-surface.jsx";
 import ReportsPage, {
   CompactReportBrowser,
   EvidenceAvailabilityNotice,

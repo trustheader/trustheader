@@ -80,8 +80,8 @@ export default function ReportCharts({ alignment, sourceVolume }) {
       {sourceOption.series.length === 0 ? null : (
         <>
           <p className="text-sm text-ink-soft">
-            The source chart shows up to six sources. The full bounded projection remains in the
-            accessible table below.
+            The source chart shows up to six sources. The table below lists all sources in these
+            results.
           </p>
           <Suspense fallback={<ChartFallback label="Top sending sources chart" />}>
             <Chart

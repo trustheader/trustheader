@@ -1,3 +1,4 @@
+import { formatPeriod } from "../../client/utc-date";
 import { createElement as h, type ReactElement, type ReactNode } from "react";
 
 import type { TlsRptAnalytics } from "./analytics-model";
@@ -399,17 +400,6 @@ function tableHead(labels: readonly string[]): ReactElement {
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat("en").format(value);
-}
-
-function formatPeriod(start: number, end: number): string {
-  return `${formatDate(start)}–${formatDate(end)}`;
-}
-
-function formatDate(epochSeconds: number): string {
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(new Date(epochSeconds * 1_000));
 }
 
 function formatRate(successful: number, failed: number): string {

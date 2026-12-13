@@ -12,6 +12,7 @@ describe("TLS-RPT analytics view", () => {
     );
 
     expect(markup).toContain("Reported TLS delivery");
+    expect(markup).toContain("18 Aug 2026 - 19 Aug 2026 UTC");
     expect(markup).toContain('data-v2-list="tls"');
     expect(markup).toContain(
       "Public TLS-RPT submissions are not sender-verified and may be forged.",

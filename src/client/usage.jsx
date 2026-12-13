@@ -153,8 +153,8 @@ export function UsageView({ usage }) {
             Largest monitored-domain consumers
           </h2>
           <p className="mt-1 text-sm text-ink-soft">
-            These are measured D1 report-record counts. Raw archive objects and KV keys do not carry
-            a monitored-domain identity, so this page does not infer an allocation for them.
+            These counts include only report records. Archived files and stored settings cannot be
+            linked to individual domains.
           </p>
           {usage.largestConsumers.length === 0 ? (
             <p className="mt-4 text-sm text-ink-soft">

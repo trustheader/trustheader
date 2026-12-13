@@ -134,7 +134,12 @@ export function SpfActivityResults({ activity }) {
 
 export default function DomainSpfActivityPage({ domain, request = defaultFetch }) {
   const [rangeDays, setRangeDays] = useState(30);
-  const [state, setState] = useState({ status: "loading", activity: null });
+  const [state, setState] = useState(
+    /** @type {{status:string,activity?:object,message?:string,retryable?:boolean}} */ ({
+      status: "loading",
+      activity: null,
+    }),
+  );
   const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {

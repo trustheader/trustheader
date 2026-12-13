@@ -255,9 +255,9 @@ export function IncidentsView({
   status = "ready",
   error = "",
   notice = "",
-  onSelect = () => undefined,
+  onSelect = (_value) => {},
   onSave = () => undefined,
-  onDownload = () => undefined,
+  onDownload = (_value) => {},
 }) {
   return (
     <section

@@ -1,22 +1,9 @@
+import { utcDate } from "./utc-date.ts";
+
 /**
  * Operator timestamp contract: absolute UTC, minute precision, English abbreviated month.
  * Timestamp elements retain the machine-readable source value for inspection and assistive tools.
  */
-const UTC_MONTHS = Object.freeze([
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-]);
-
 function twoDigits(value) {
   return String(value).padStart(2, "0");
 }
@@ -25,12 +12,9 @@ export function formatOperatorTimestamp(value) {
   const date = new Date(value);
   if (Number.isNaN(date.valueOf())) return String(value);
 
-  const day = twoDigits(date.getUTCDate());
-  const month = UTC_MONTHS[date.getUTCMonth()];
-  const year = String(date.getUTCFullYear()).padStart(4, "0");
   const hour = twoDigits(date.getUTCHours());
   const minute = twoDigits(date.getUTCMinutes());
-  return `${day} ${month} ${year}, ${hour}:${minute} UTC`;
+  return `${utcDate(date)}, ${hour}:${minute} UTC`;
 }
 
 export function Timestamp({ value, className = undefined }) {

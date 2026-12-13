@@ -1,3 +1,4 @@
+import { CopyButton } from "./copy-button.jsx";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 
@@ -26,9 +27,7 @@ export async function loadHostedSpf(domain, request = defaultFetch, signal = und
     const error = new Error(
       body?.error?.message ?? `Hosted SPF data could not be loaded (${response.status}).`,
     );
-    error.status = response.status;
-    error.code = body?.error?.code ?? null;
-    throw error;
+    throw Object.assign(error, { status: response.status, code: body?.error?.code ?? null });
   }
   if (!validHostedSpfData(body.data, normalized)) {
     throw new Error("Hosted SPF response was invalid.");
@@ -340,9 +339,12 @@ function RecordValue({ label, value, unavailable }) {
     <div className="grid gap-1">
       <h3 className="text-xs font-medium tracking-label text-ink-muted uppercase">{label}</h3>
       {value ? (
-        <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-ink">
-          {value}
-        </pre>
+        <>
+          <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-ink">
+            {value}
+          </pre>
+          <CopyButton key={value} label={`Copy ${label}`} value={value} />
+        </>
       ) : (
         <p className="text-sm text-ink-soft">{unavailable}</p>
       )}
@@ -359,6 +361,7 @@ function ProjectionMetric({ label, value }) {
   );
 }
 
+/** @returns {{status:string, message?:string, data?:object}} */
 function initialState(domain) {
   if (typeof document === "undefined") {
     return { status: "ready", data: { policyDomain: domain, state: "absent" } };

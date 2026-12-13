@@ -1,10 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import {
-  SenderOnboardingQueue,
-  SourceMutationFeedback,
-} from "../../src/client/product-surfaces.jsx";
+import { SenderOnboardingQueue, SourceMutationFeedback } from "../../src/client/source-surface.jsx";
 import {
   fetchSourceDecisionHistory,
   SourceClassificationGuidance,

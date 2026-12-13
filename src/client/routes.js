@@ -58,3 +58,18 @@ export function routeLabel(pathname) {
   }
   return "/domains/new";
 }
+
+export function navigate(href) {
+  globalThis.history.pushState(null, "", href);
+  globalThis.dispatchEvent(new Event("console-navigation"));
+}
+
+export function isViewer(value) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof value.identity === "string" &&
+    value.identity.trim() !== "" &&
+    ["admin", "operator", "viewer"].includes(value.role)
+  );
+}

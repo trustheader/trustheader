@@ -1,3 +1,4 @@
+import { CopyButton } from "./copy-button.jsx";
 import { Button, Skeleton, StatusWord } from "@m7kni/ui";
 import { useEffect, useState } from "react";
 
@@ -34,7 +35,11 @@ export default function DomainLockdownPage({
   search = globalThis.location?.search ?? "",
   request = defaultFetch,
 }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,guide?:object,detail?:string,retryable?:boolean}} */ ({
+      status: "loading",
+    }),
+  );
   const [busy, setBusy] = useState(false);
   const [retryToken, setRetryToken] = useState(0);
   const requestedSubdomain = subdomainContextFromSearch(domain, search);
@@ -181,6 +186,7 @@ export function LockdownGuide({ guide, busy, onVerify }) {
                     </dt>
                     <dd className="mt-1 break-all text-sm">
                       <code>{record.name}</code>
+                      <CopyButton key={record.name} label="Copy DNS name" value={record.name} />
                     </dd>
                   </div>
                   <div>
@@ -189,6 +195,7 @@ export function LockdownGuide({ guide, busy, onVerify }) {
                     </dt>
                     <dd className="mt-1 break-all text-sm">
                       <code>{record.value}</code>
+                      <CopyButton key={record.value} label="Copy DNS value" value={record.value} />
                     </dd>
                   </div>
                 </dl>

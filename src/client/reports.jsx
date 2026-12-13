@@ -1,12 +1,5 @@
-import {
-  StatStrip,
-  StatusWord,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  Button as UiButton,
-} from "@m7kni/ui";
+import { navigate } from "./routes.js";
+import { StatStrip, StatusWord, Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
 import {
   DownloadSimpleIcon,
   FileTextIcon,
@@ -24,7 +17,7 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import * as PhoneTable from "./phone-table.jsx";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import ReportCharts from "./report-charts.jsx";
-import { calloutClass } from "./shell-primitives.jsx";
+import { Button, calloutClass } from "./shell-primitives.jsx";
 
 const reportTabs = [
   { id: "reports", label: "Ingested reports" },
@@ -32,36 +25,7 @@ const reportTabs = [
   { id: "triage", label: "Needs triage" },
 ];
 
-function Button({ as = "button", intent = "primary", children, ...props }) {
-  const variant =
-    intent === "primary"
-      ? "default"
-      : intent === "danger"
-        ? "destructive"
-        : intent === "secondary"
-          ? "outline"
-          : intent;
-  if (as === "a") {
-    const { href, download, ...buttonProps } = props;
-    return (
-      <UiButton
-        {...buttonProps}
-        nativeButton={false}
-        render={<a download={download} href={href} />}
-        size="sm"
-        variant={variant}
-      >
-        {children}
-      </UiButton>
-    );
-  }
-  return (
-    <UiButton size="sm" type="button" variant={variant} {...props}>
-      {children}
-    </UiButton>
-  );
-}
-
+/** @param {React.HTMLAttributes<HTMLElement> & {as?: "section" | "div"}} props */
 function Panel({ as: Element = "section", className = "", children, ...props }) {
   return (
     <Element className={`min-w-0 border-y border-border bg-surface ${className}`.trim()} {...props}>
@@ -129,7 +93,7 @@ export default function ReportsPage({
   onReprocess,
   reprocessingReportId = null,
   reprocessResults = {},
-  reportIndex = { status: "idle" },
+  reportIndex = { status: "idle", retry: undefined },
   onRetryReportIndex = undefined,
   evidenceAvailability = "available",
   request = defaultFetch,
@@ -137,7 +101,11 @@ export default function ReportsPage({
   const [activeTab, setActiveTab] = useState("reports");
   const [authenticityOverrideResults, setAuthenticityOverrideResults] = useState({});
   const [authenticityViews, setAuthenticityViews] = useState({});
-  const [reportEvidenceState, setReportEvidenceState] = useState({ state: "idle" });
+  const [reportEvidenceState, setReportEvidenceState] = useState(
+    /** @type {{state:string,reportId?:number,summary?:object,evidence?:{evidenceRecorded:boolean},detail?:string}} */ ({
+      state: "idle",
+    }),
+  );
   const reportEvidenceRequestSequence = useRef(0);
   const reportEvidenceRef = useRef(null);
   const reportEvidenceTriggerRef = useRef(null);
@@ -539,6 +507,14 @@ export function CompactReportBrowser({
           className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1fr_auto]"
           role="search"
           aria-label="Filter reports"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const params = new URLSearchParams();
+            for (const [name, value] of new FormData(event.currentTarget)) {
+              if (typeof value === "string") params.append(name, value);
+            }
+            navigate(`/reports?${params}`);
+          }}
         >
           <input type="hidden" name="policyDomain" value={filters.policyDomain ?? ""} />
           <label className="grid gap-1 text-xs text-ink-muted">
@@ -581,7 +557,7 @@ export function CompactReportBrowser({
               <option value="unknown">Unknown</option>
             </select>
           </label>
-          <Button intent="secondary" type="submit">
+          <Button intent="outline" type="submit">
             Apply filters
           </Button>
         </form>
@@ -680,7 +656,7 @@ function CompactReportRow({ report, onReviewEvidence, reviewingEvidence }) {
       <PhoneTable.Cell className={tableCellLastClass}>
         {typeof onReviewEvidence === "function" ? (
           <Button
-            intent="secondary"
+            intent="outline"
             aria-controls="report-evidence-detail"
             aria-expanded={reviewingEvidence}
             title="Receipt evidence"
@@ -735,13 +711,13 @@ function ReportListEvidence({
         <div className="mt-2 flex flex-wrap gap-2">
           {report.archive?.state === "available" &&
           typeof report.archive.downloadHref === "string" ? (
-            <Button as="a" intent="secondary" href={report.archive.downloadHref} download>
+            <Button as="a" intent="outline" href={report.archive.downloadHref} download>
               <DownloadSimpleIcon aria-hidden="true" /> Download
             </Button>
           ) : null}
           {canReprocess ? (
             <Button
-              intent="secondary"
+              intent="outline"
               disabled={reprocessingReportId !== null}
               onClick={() => onReprocess(report)}
             >
@@ -775,7 +751,7 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
       onSubmit={(event) => {
         event.preventDefault();
         if (pending) return;
-        const decision = event.nativeEvent?.submitter?.value;
+        const decision = event.nativeEvent?.submitter?.getAttribute("value");
         const reason = new globalThis.FormData(event.currentTarget).get("reason");
         if (typeof reason !== "string" || reason.trim() === "") {
           setReasonError("Enter a non-empty operator reason before saving an override.");
@@ -806,16 +782,16 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button disabled={pending} intent="secondary" type="submit" name="decision" value="include">
+        <Button disabled={pending} intent="outline" type="submit" name="decision" value="include">
           Include in future analytics
         </Button>
-        <Button disabled={pending} intent="secondary" type="submit" name="decision" value="exclude">
+        <Button disabled={pending} intent="outline" type="submit" name="decision" value="exclude">
           Exclude from future analytics
         </Button>
         {authenticity.override === null || authenticity.override === undefined ? null : (
           <Button
             disabled={pending}
-            intent="secondary"
+            intent="outline"
             type="button"
             onClick={() => onAuthenticityOverride(report, "clear", "")}
           >
@@ -1278,10 +1254,14 @@ export function FailureReportControls({
   policyDomain,
   request = defaultFetch,
   onDeleted,
-  onPurged = () => {},
+  onPurged = (_value) => {},
 }) {
   const [selectedId, setSelectedId] = useState(null);
-  const [detailState, setDetailState] = useState({ state: "idle" });
+  const [detailState, setDetailState] = useState(
+    /** @type {{state:"idle"|"loading"}|{state:"ready",detail:object}|{state:"error",detail:string}} */ ({
+      state: "idle",
+    }),
+  );
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deletionStatus, setDeletionStatus] = useState(null);
@@ -1561,7 +1541,7 @@ export function FailureReportControls({
               Keep domain reports
             </Button>
             <Button
-              intent="danger"
+              intent="destructive"
               disabled={
                 purging ||
                 !matchesFailureReportPurgeConfirmation(policyDomain, purgeConfirmationText)
@@ -1583,7 +1563,7 @@ export function FailureReportControls({
         >
           <p className="text-sm text-ink-soft">{FAILURE_REPORT_DOMAIN_PURGE_NOTICE}</p>
           <Button
-            intent="danger"
+            intent="destructive"
             onClick={() => {
               setPurgeConfirmationText("");
               setPurgeConfirming(true);
@@ -1675,7 +1655,7 @@ export function FailureReportDetailView({
             <Button intent="ghost" onClick={onCancelDelete}>
               Keep report
             </Button>
-            <Button intent="danger" disabled={deleting} onClick={onConfirmDelete}>
+            <Button intent="destructive" disabled={deleting} onClick={onConfirmDelete}>
               {deleting ? "Deleting…" : "Permanently delete report"}
             </Button>
           </div>
@@ -1690,7 +1670,7 @@ export function FailureReportDetailView({
           })}
         >
           <p className="text-sm text-ink-soft">{FAILURE_REPORT_DELETION_NOTICE}</p>
-          <Button intent="danger" onClick={onRequestDelete}>
+          <Button intent="destructive" onClick={onRequestDelete}>
             Delete failure report
           </Button>
         </div>
@@ -1948,7 +1928,7 @@ export function projectAuthenticityViewFromEvidence(current, evidence) {
 
 export function RawDownloadLink({ reportId }) {
   return (
-    <Button as="a" intent="secondary" href={`/api/v1/reports/${String(reportId)}/raw`} download>
+    <Button as="a" intent="outline" href={`/api/v1/reports/${String(reportId)}/raw`} download>
       <DownloadSimpleIcon aria-hidden="true" />
       Download
     </Button>

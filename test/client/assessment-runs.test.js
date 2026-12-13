@@ -1,3 +1,4 @@
+import { ownedPolicyDomain } from "../../src/client/domain-scope.jsx";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -8,11 +9,10 @@ import {
   fetchAssessmentRun,
   fetchAssessmentRuns,
   mergeAssessmentRuns,
-  ownedPolicyDomain,
   pollForTerminalAssessment,
   recordTerminalAssessment,
   triggerAssessmentRun,
-} from "../../src/client/product-surfaces.jsx";
+} from "../../src/client/assessment-surface.jsx";
 
 const policyDomain = "example.invalid";
 

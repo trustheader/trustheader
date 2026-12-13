@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import AssessmentSurface from "../features/assessments/assessment-surface.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { calloutClass } from "./shell-primitives.jsx";
+import { DomainScopeSelector, ownedPolicyDomain } from "./domain-scope.jsx";
 import {
   isDomainList,
   parameter,
@@ -13,11 +13,14 @@ import {
   useSurface,
 } from "./surface-shared.jsx";
 
-export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }) {
+export function AssessmentSurfacePage({
+  search = "",
+  onDomainScope = undefined,
+  domains = /** @type {ReturnType<typeof useSurface>} */ ({ status: "loading" }),
+}) {
   const policyDomain = parameter(search, "policyDomain");
   const selectedRun = parameter(search, "runId");
   const [rangeDays, setRangeDays] = useState(30);
-  const domains = useSurface("/api/v1/domains");
   const scopedPolicyDomain = ownedPolicyDomain(policyDomain, domains);
   const selectedDomainIsOwned = scopedPolicyDomain !== null;
   const path =
@@ -85,7 +88,7 @@ export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }
           policyDomain={policyDomain}
           state={domains}
         />
-        <SurfaceState state={state} onRetry={state.retry} />
+        <SurfaceState state={state} />
       </div>
     );
   }
@@ -115,97 +118,6 @@ export function AssessmentSurfacePage({ search = "", onDomainScope = undefined }
   );
 }
 
-export function DomainScopeSelector({
-  surface,
-  path,
-  policyDomain = null,
-  state,
-  onDomainScope = undefined,
-}) {
-  const validDomains = state.status === "ready" && isDomainList(state.data?.domains);
-  const selectedDomain = validDomains ? ownedPolicyDomain(policyDomain, state) : null;
-  useEffect(() => {
-    if (selectedDomain !== null) onDomainScope?.(selectedDomain);
-    else if (validDomains && policyDomain !== null) onDomainScope?.(null);
-  }, [onDomainScope, policyDomain, selectedDomain, validDomains]);
-
-  if (state.status === "error") {
-    return <SurfaceError detail={state.detail} onRetry={state.retry} />;
-  }
-  if (state.status !== "ready") {
-    return (
-      <p className="flex items-center gap-2 font-mono text-xs text-ink-muted" role="status">
-        <CircleNotchIcon aria-hidden="true" className="size-3.5 animate-spin" />
-        Loading monitored domains…
-      </p>
-    );
-  }
-  if (!isDomainList(state.data?.domains)) {
-    return (
-      <SurfaceError detail="The monitored domains response was invalid." onRetry={state.retry} />
-    );
-  }
-  if (state.data.domains.length === 0) {
-    return (
-      <section className={calloutClass()} role="status">
-        <h2 className="text-sm font-semibold text-ink">No monitored domains yet</h2>
-        <p className="mt-1 text-sm text-ink-soft">
-          Add a monitored domain before viewing {surface.toLowerCase()}.
-        </p>
-        <div className="mt-3">
-          <Button nativeButton={false} render={<a href="/domains/new" />} size="sm">
-            Add a domain
-          </Button>
-        </div>
-      </section>
-    );
-  }
-  return (
-    <section
-      aria-label={`${surface} domain scope`}
-      className="domain-scope-selector flex min-w-0 flex-wrap items-end gap-3 border-y border-border bg-surface px-4 py-2 sm:px-6"
-      data-domain-scope="compact"
-    >
-      <form
-        action={path}
-        className="flex min-w-0 max-w-full flex-wrap items-end gap-2"
-        method="get"
-      >
-        <label
-          className="grid gap-1 font-mono text-2xs font-medium tracking-label text-ink-muted uppercase"
-          htmlFor={`${path.slice(1)}-policy-domain`}
-        >
-          Domain scope
-        </label>
-        <select
-          name="policyDomain"
-          className="h-7 min-h-0 min-w-0 max-w-full rounded-md border border-border bg-canvas px-2 py-0 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring sm:min-w-56"
-          defaultValue={selectedDomain ?? ""}
-          id={`${path.slice(1)}-policy-domain`}
-          required
-        >
-          <option disabled value="">
-            Select a monitored domain
-          </option>
-          {state.data.domains.map(({ domain }) => (
-            <option key={domain} value={domain}>
-              {domain}
-            </option>
-          ))}
-        </select>
-        <Button size="sm" type="submit">
-          Apply scope
-        </Button>
-      </form>
-      <p className="min-w-0 text-xs text-ink-muted sm:ml-auto">
-        {selectedDomain === null
-          ? `Choose a domain to view ${surface} evidence.`
-          : `Viewing ${selectedDomain}. This scope carries across Reports, Assessments and TLS delivery.`}
-      </p>
-    </section>
-  );
-}
-
 export const ASSESSMENT_TRIGGER_BOUND =
   "At most one assessment can be queued or running for this domain at a time.";
 export const ASSESSMENT_TERMINAL_POLL_ATTEMPTS = 60;
@@ -213,26 +125,13 @@ export const ASSESSMENT_TERMINAL_POLL_INTERVAL_MS = 5_000;
 
 const terminalAssessmentOutcomes = new Set(["complete", "partial", "failed"]);
 
-export function ownedPolicyDomain(policyDomain, domainState) {
-  if (
-    policyDomain === null ||
-    domainState.status !== "ready" ||
-    !isDomainList(domainState.data?.domains)
-  ) {
-    return null;
-  }
-  return domainState.data.domains.some(({ domain }) => domain === policyDomain)
-    ? policyDomain
-    : null;
-}
-
 export function AssessmentRunControls({ policyDomain, state }) {
   const feedback = state.trigger;
   const retryHistory = state.onRetryHistory ?? state.onRetry;
   const retryDetail = state.onRetryDetail;
   return (
     <section
-      aria-busy={String(state.busy)}
+      aria-busy={Boolean(state.busy)}
       aria-labelledby="assessment-run-controls-heading"
       className="grid justify-items-end gap-2"
       data-v2-assessment-action=""
@@ -550,7 +449,12 @@ function useAssessmentRunControls(policyDomain, { onCompleted = undefined } = {}
 export async function recordTerminalAssessment(
   policyDomain,
   terminal,
-  { fetchDetail = fetchAssessmentRun, isActive = () => true, onCompleted = undefined, setState },
+  {
+    fetchDetail = fetchAssessmentRun,
+    isActive = /** @returns {boolean} */ () => true,
+    onCompleted = undefined,
+    setState,
+  },
 ) {
   setState((current) => ({
     ...current,
@@ -598,7 +502,7 @@ export async function triggerAssessmentRun(policyDomain, request = defaultFetch)
 
 export async function fetchAssessmentRuns(
   policyDomain,
-  { cursor = null, request = defaultFetch, signal } = {},
+  { cursor = null, request = defaultFetch, signal = undefined } = {},
 ) {
   const parameters = new globalThis.URLSearchParams({ policyDomain, limit: "100" });
   if (cursor !== null) parameters.set("cursor", cursor);
@@ -626,7 +530,7 @@ export async function fetchAssessmentRuns(
 export async function fetchAssessmentRun(
   policyDomain,
   runId,
-  { request = defaultFetch, signal } = {},
+  { request = defaultFetch, signal = undefined } = {},
 ) {
   const response = await request(`/api/v1/assessments/${String(runId)}`, {
     headers: { accept: "application/json" },
@@ -655,8 +559,8 @@ export async function pollForTerminalAssessment(
     wait = waitFor,
     maxAttempts = ASSESSMENT_TERMINAL_POLL_ATTEMPTS,
     intervalMs = ASSESSMENT_TERMINAL_POLL_INTERVAL_MS,
-    isActive = () => true,
-    onPage = () => {},
+    isActive = /** @returns {boolean} */ () => true,
+    onPage = (_page) => {},
   } = {},
 ) {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {

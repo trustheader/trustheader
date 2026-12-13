@@ -35,7 +35,7 @@ function abortableWait(delay, signal) {
     };
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", abort);
-      resolve();
+      resolve(undefined);
     }, delay);
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();

@@ -30,10 +30,12 @@ import {
 } from "@phosphor-icons/react";
 import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { useSurface } from "./surface-shared.jsx";
+import { scheduleDomainRead } from "./domain-management/requests.js";
 import { DomainHeader } from "./domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
-import { resolveAppRoute } from "./routes";
+import { isViewer, navigate, resolveAppRoute } from "./routes";
 import { Avatar, Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import {
   applyThemePreference,
@@ -69,27 +71,27 @@ const domainSectionPages = new Map(
   DOMAIN_SECTIONS.map((section) => [section.path, lazy(section.load)]),
 );
 const ReportSurfacePage = lazy(() =>
-  import("./product-surfaces.jsx").then((module) => ({
+  import("./report-surface.jsx").then((module) => ({
     default: module.ReportSurfacePage,
   })),
 );
 const AssessmentSurfacePage = lazy(() =>
-  import("./product-surfaces.jsx").then((module) => ({
+  import("./assessment-surface.jsx").then((module) => ({
     default: module.AssessmentSurfacePage,
   })),
 );
 const SourceInventoryPage = lazy(() =>
-  import("./product-surfaces.jsx").then((module) => ({
+  import("./source-surface.jsx").then((module) => ({
     default: module.SourceInventoryPage,
   })),
 );
 const SourceDrilldownPage = lazy(() =>
-  import("./product-surfaces.jsx").then((module) => ({
+  import("./source-surface.jsx").then((module) => ({
     default: module.SourceDrilldownPage,
   })),
 );
 const TlsSurfacePage = lazy(() =>
-  import("./product-surfaces.jsx").then((module) => ({
+  import("./tls-surface.jsx").then((module) => ({
     default: module.TlsSurfacePage,
   })),
 );
@@ -192,11 +194,19 @@ const domainScopeRoutes = new Set(["/reports", "/assessments", "/tls"]);
 export const POLICY_DOMAIN_SCOPE_STORAGE_KEY = "trustheader-policy-domain-scope";
 
 export default function AppShell({
-  pathname = "/",
-  search = "",
+  pathname: initialPath = "/",
+  search: initialSearch = "",
   instanceRequest = defaultFetch,
   inboundNavigationVisible = false,
 }) {
+  const [{ pathname, search }, setLocation] = useState({
+    pathname: initialPath,
+    search: initialSearch,
+  });
+  useEffect(() => {
+    setLocation({ pathname: initialPath, search: initialSearch });
+  }, [initialPath, initialSearch]);
+  const main = useRef(null);
   const [theme, setTheme] = useState(readThemePreference);
   const [resolvedTheme, setResolvedTheme] = useState(() => resolveThemePreference(theme));
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -209,9 +219,49 @@ export default function AppShell({
   const navigationTriggerRef = useRef(null);
   const sidebarWasOpen = useRef(false);
   const route = resolveAppRoute(pathname);
+  const domains = useSurface(domainScopeRoutes.has(route) ? "/api/v1/domains" : null);
   const domainScope = resolvePolicyDomainScope(pathname, search);
   const policyDomain = domainScope.policyDomain;
-  const currentLabel = findCurrentLabel(route);
+  const currentLabel = breadcrumbLabel(pathname, route);
+  // Rollout selects a domain from the loaded assessments without reloading the evidence.
+  const routeKey =
+    route === "/rollout"
+      ? route
+      : `${route === "/domains/:domain/:section" ? route : pathname}:${domainScope.search}`;
+
+  useEffect(() => {
+    function followLocation() {
+      const { pathname, search } = globalThis.location;
+      setSidebarOpen(false);
+      setLocation({ pathname, search });
+    }
+    document.addEventListener("click", followLink);
+    globalThis.addEventListener("popstate", followLocation);
+    globalThis.addEventListener("console-navigation", followLocation);
+    return () => {
+      document.removeEventListener("click", followLink);
+      globalThis.removeEventListener("popstate", followLocation);
+      globalThis.removeEventListener("console-navigation", followLocation);
+    };
+  }, []);
+
+  const awayFromOverview = route !== "/";
+  useEffect(() => {
+    if (!awayFromOverview || overviewViewer !== null) return;
+    return scheduleDomainRead(async (signal) => {
+      try {
+        const response = await defaultFetch("/api/v1/overview", {
+          signal,
+          headers: { accept: "application/json" },
+        });
+        const body = response.ok ? await response.json() : null;
+        if (!signal.aborted && body?.status === "ok" && isViewer(body.data?.viewer))
+          setOverviewViewer(body.data.viewer);
+      } catch {
+        // A failed viewer lookup leaves the explicit unavailable state in place.
+      }
+    });
+  }, [awayFromOverview, overviewViewer]);
 
   useEffect(() => writeThemePreference(undefined, theme), [theme]);
   useEffect(() => {
@@ -256,6 +306,15 @@ export default function AppShell({
     }
     sidebarWasOpen.current = sidebarOpen;
   }, [sidebarOpen]);
+  const previousPage = useRef({ pathname, search });
+  useEffect(() => {
+    if (previousPage.current.pathname === pathname && previousPage.current.search === search)
+      return;
+    previousPage.current = { pathname, search };
+    if (!main.current?.contains(document.activeElement))
+      main.current?.focus({ preventScroll: true });
+    main.current?.scrollTo(0, 0);
+  }, [pathname, search]);
   useEffect(() => {
     const sidebar = sidebarRef.current;
     if (!sidebarOpen || sidebar === null) return undefined;
@@ -303,7 +362,7 @@ export default function AppShell({
       </a>
       <aside
         ref={sidebarRef}
-        tabIndex="-1"
+        tabIndex={-1}
         className={`app-sidebar ${sidebarOpen ? "app-sidebar-open" : ""}`}
         aria-label="Application navigation"
       >
@@ -367,33 +426,23 @@ export default function AppShell({
             </div>
           ))}
         </nav>
-        {route === "/" ? (
-          <div className="sidebar-footer">
-            <Avatar name={overviewViewer?.identity ?? "Access"} />
-            <div className="min-w-0 wrap-anywhere">
-              {overviewViewer === null ? (
-                <span>Identity unavailable</span>
-              ) : (
-                <>
-                  <strong className="font-mono" data-sidebar-identity="true">
-                    {overviewViewer.identity}
-                  </strong>
-                  <span className="capitalize" data-sidebar-role="true">
-                    {overviewViewer.role}
-                  </span>
-                </>
-              )}
-            </div>
+        <div className="sidebar-footer">
+          <Avatar name={overviewViewer?.identity ?? "Access"} />
+          <div className="min-w-0 wrap-anywhere">
+            {overviewViewer === null ? (
+              <span>Identity unavailable</span>
+            ) : (
+              <>
+                <strong className="font-mono" data-sidebar-identity="true">
+                  {overviewViewer.identity}
+                </strong>
+                <span className="capitalize" data-sidebar-role="true">
+                  {overviewViewer.role}
+                </span>
+              </>
+            )}
           </div>
-        ) : (
-          <div className="sidebar-footer">
-            <Avatar name="Operator" />
-            <div>
-              <strong>Operator</strong>
-              <span>Signed in via Access</span>
-            </div>
-          </div>
-        )}
+        </div>
       </aside>
 
       {sidebarOpen ? (
@@ -422,7 +471,7 @@ export default function AppShell({
             <nav className="breadcrumb" aria-label="Breadcrumb">
               <a href="/">TrustHeader</a>
               <CaretRightIcon aria-hidden="true" size={14} />
-              <span>{currentLabel}</span>
+              {currentLabel}
             </nav>
             <div className="header-actions">
               <a className="search-trigger" href="/search" aria-label="Search">
@@ -455,8 +504,8 @@ export default function AppShell({
           </div>
         </header>
 
-        <main id="main-content" className="main-content" tabIndex="-1">
-          <RouteErrorBoundary key={`${route}:${domainScope.search}`}>
+        <main ref={main} id="main-content" className="main-content" tabIndex={-1}>
+          <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<RouteLoadingState />}>
               {route === "/" ? <OverviewPage onViewer={setOverviewViewer} /> : null}
               {route === "/domains/:domain/exit" ? <DomainExitRoute pathname={pathname} /> : null}
@@ -468,12 +517,14 @@ export default function AppShell({
               ) : null}
               {route === "/reports" ? (
                 <ReportSurfacePage
+                  domains={domains}
                   onDomainScope={writeRememberedPolicyDomain}
                   search={domainScope.search}
                 />
               ) : null}
               {route === "/assessments" ? (
                 <AssessmentSurfacePage
+                  domains={domains}
                   onDomainScope={writeRememberedPolicyDomain}
                   search={domainScope.search}
                 />
@@ -482,6 +533,7 @@ export default function AppShell({
               {route === "/sources/:source" ? <SourceDrilldownPage pathname={pathname} /> : null}
               {route === "/tls" ? (
                 <TlsSurfacePage
+                  domains={domains}
                   onDomainScope={writeRememberedPolicyDomain}
                   search={domainScope.search}
                 />
@@ -489,7 +541,7 @@ export default function AppShell({
               {route === "/alerts" ? <AlertsPage /> : null}
               {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
               {route === "/data-export" ? <BulkExportPage /> : null}
-              {route === "/rollout" ? <RolloutPage /> : null}
+              {route === "/rollout" ? <RolloutPage search={search} /> : null}
               {route === "/diagnostics" ? <DiagnosticsPage /> : null}
               {route === "/roles" ? <RolesPage /> : null}
               {route === "/audit" ? <AuditPage /> : null}
@@ -589,15 +641,15 @@ export async function loadDelegationExitBundle(domain, request = defaultFetch, s
           ? "The exit bundle response was invalid."
           : `The request failed with ${response.status}.`),
     );
-    error.status = response.status;
-    error.code = body?.error?.code ?? null;
-    throw error;
+    throw Object.assign(error, { status: response.status, code: body?.error?.code ?? null });
   }
   return body.data.bundle;
 }
 
 function DelegationExitRoute({ domain }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,bundle?:object, message?:string}} */ ({ status: "loading" }),
+  );
   const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
@@ -891,4 +943,47 @@ function findCurrentLabel(route) {
     if (item !== undefined) return item.label;
   }
   return "Overview";
+}
+
+function breadcrumbLabel(pathname, route) {
+  if (!route.startsWith("/domains/:domain")) return <span>{findCurrentLabel(route)}</span>;
+  const [, , encoded, section] = pathname.split("/");
+  const label =
+    DOMAIN_SECTIONS.find((item) => item.path === section)?.label ??
+    (section === "exit" ? "Exit and portability" : "Records");
+  try {
+    return (
+      <>
+        <span>{decodeURIComponent(encoded)}</span>
+        <CaretRightIcon aria-hidden="true" size={14} />
+        <span>{label}</span>
+      </>
+    );
+  } catch {
+    return "Domains";
+  }
+}
+function followLink(event) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return;
+  const link = event.target.closest?.("a[href]");
+  if (
+    !link ||
+    link.hasAttribute("download") ||
+    (link.target && link.target !== "_self") ||
+    link.origin !== globalThis.location.origin ||
+    link.hash ||
+    link.getAttribute("href").startsWith("#") ||
+    resolveAppRoute(link.pathname) === "/not-found"
+  )
+    return;
+  event.preventDefault();
+  navigate(link.href);
 }

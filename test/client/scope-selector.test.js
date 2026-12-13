@@ -8,7 +8,7 @@ import {
   resolvePolicyDomainScope,
   writeRememberedPolicyDomain,
 } from "../../src/client/app-shell.jsx";
-import { DomainScopeSelector } from "../../src/client/assessment-surface.jsx";
+import { DomainScopeSelector } from "../../src/client/domain-scope.jsx";
 
 describe("persistent domain scope", () => {
   it("restores a remembered domain into scoped URLs and leaves unrelated URLs unchanged", () => {

@@ -1,3 +1,4 @@
+import { formatOperatorTimestamp } from "./presentation.jsx";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -33,7 +34,11 @@ export function inboundSetupResponse(value) {
 }
 
 export default function InboundSetupPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,setup?:{enabled:boolean,extractionLoss:object},detail?:string}} */ ({
+      status: "loading",
+    }),
+  );
   const [retryToken, setRetryToken] = useState(0);
   const [providerPath, setProviderPath] = useState("microsoft-365");
   const [busy, setBusy] = useState(false);
@@ -308,7 +313,7 @@ export function ReceiptVerification({ verification }) {
       </p>
       <p className="mt-1 text-sm text-ink-soft" data-receipt-verification={verification.state}>
         {observed
-          ? `A receipt was observed at ${verification.receiptObservedAt}. This does not independently verify copied authentication headers.`
+          ? `A receipt was observed at ${formatOperatorTimestamp(verification.receiptObservedAt)}. This does not independently verify copied authentication headers.`
           : "No receipt has been observed yet. Provider configuration is not end-to-end receipt proof."}
       </p>
     </section>

@@ -9,7 +9,7 @@ import {
 import {
   ForwardedMailExplanation,
   forwardedMailPresentation,
-} from "../../src/client/source-surface.jsx";
+} from "../../src/client/forwarded-mail.jsx";
 
 describe("forwarded-mail operator guidance", () => {
   it("explains benign forwarding when aligned DKIM survives the SPF-breaking hop", () => {

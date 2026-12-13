@@ -98,13 +98,7 @@ export function useFormValidation() {
 }
 
 // Reserve two lines for a short error. At high zoom the text can still wrap; no clipping.
-export function FieldError({ id, message }) {
-  return (
-    <p id={id} className="min-h-[2lh] min-w-0 wrap-anywhere text-xs text-fail">
-      {message}
-    </p>
-  );
-}
+export { FieldError } from "./shell-primitives.jsx";
 
 export function FormError({ feedback, announcement }) {
   return (

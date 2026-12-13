@@ -36,7 +36,11 @@ export function retryInboundCorrespondent(setState, setRetryToken) {
 }
 
 export default function InboundCorrespondentPage({ domain, request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,data?:{correspondent:object,quality:object,extractionLoss:object},detail?:string}} */ ({
+      status: "loading",
+    }),
+  );
   const [postureState, setPostureState] = useState({ status: "loading", posture: null });
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {

@@ -1,3 +1,4 @@
+/** @type {{path:string,label:string,load:()=>Promise<{default:import("react").ComponentType<{domain:string,pathname:string,search:string}>}>}[]} */
 export const DOMAIN_SECTIONS = [
   { path: "journey", label: "Setup journey", load: () => import("./domain-journey.jsx") },
   { path: "spf-activity", label: "SPF activity", load: () => import("./domain-spf-activity.jsx") },

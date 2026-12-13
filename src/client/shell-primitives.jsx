@@ -1,12 +1,55 @@
 import { Skeleton, Button as UiButton } from "@m7kni/ui";
 import { CircleNotchIcon, WarningIcon } from "@phosphor-icons/react";
 
-export function Button({ intent = "primary", className = "", children, ...props }) {
+/** @param {React.ButtonHTMLAttributes<HTMLButtonElement> & {intent?: "primary"|"secondary"|"destructive"|"ghost"|"outline", as?: "a"|"button", href?:string, download?:boolean}} props */
+export function Button({ intent = "primary", as, href, download, children, ...props }) {
   const variant = intent === "primary" ? "default" : intent;
   return (
-    <UiButton className={className} size="sm" variant={variant} {...props}>
+    <UiButton
+      size="sm"
+      variant={variant}
+      {...props}
+      {...(as === "a"
+        ? {
+            nativeButton: false,
+            render: (
+              <a href={href} download={download}>
+                {children}
+              </a>
+            ),
+          }
+        : {})}
+    >
       {children}
     </UiButton>
+  );
+}
+
+/** @param {React.ComponentPropsWithRef<"form"> & {as?: "section" | "form", variant?:string}} props */
+export function Surface({
+  as: Tag = "section",
+  className = "",
+  variant = "default",
+  children,
+  ...props
+}) {
+  return (
+    <Tag
+      className={`${variant === "flush" ? "" : "border border-border bg-surface p-5"} ${className}`.trim()}
+      {...props}
+    >
+      {children}
+    </Tag>
+  );
+}
+
+export function EmptySurface({ title, action = null, children }) {
+  return (
+    <section className={calloutClass()} role="status">
+      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+      <div className="mt-1 text-sm text-ink-soft">{children}</div>
+      {action === null ? null : <div className="mt-3">{action}</div>}
+    </section>
   );
 }
 
@@ -67,7 +110,12 @@ export function calloutClass({
 }
 
 /** The same thing as an element, for new callers. */
-export function Callout({ as: Element = "div", className = "", children, ...options }) {
+export function Callout({
+  as: Element = /** @type {React.ElementType} */ ("div"),
+  className = "",
+  children,
+  ...options
+}) {
   const { tone, density, surface, ...rest } = options;
   return (
     <Element className={calloutClass({ tone, density, surface, className })} {...rest}>
@@ -76,24 +124,24 @@ export function Callout({ as: Element = "div", className = "", children, ...opti
   );
 }
 
-/**
- * The inline form error: `border-l-2 border-fail px-3 text-fail` with `role="alert"`, which three
- * screens had written out identically. Not a Callout - it carries no background, sits against the
- * field it describes, and its role is always alert.
- *
- * Deliberately no `text-sm`: two of the three sites inherit the base size and one sets `text-sm`,
- * and folding that in would shrink two error messages with no deployed browser evidence available
- * to check the result. The size is worth settling once this is visible in a browser; until then
- * roles.jsx keeps passing its own.
- */
-export function FieldError({ className = "", children, ...props }) {
+export function FieldError({
+  className = "",
+  children = undefined,
+  message = undefined,
+  ...props
+}) {
+  const validation = message !== undefined;
   return (
     <p
-      className={["border-l-2 border-fail px-3 text-fail", className].filter(Boolean).join(" ")}
-      role="alert"
       {...props}
+      className={
+        validation
+          ? "min-h-[2lh] min-w-0 wrap-anywhere text-xs text-fail"
+          : ["border-l-2 border-fail px-3 text-fail", className].filter(Boolean).join(" ")
+      }
+      role={validation ? undefined : "alert"}
     >
-      {children}
+      {message ?? children}
     </p>
   );
 }

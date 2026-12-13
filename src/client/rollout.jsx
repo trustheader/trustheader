@@ -1,46 +1,18 @@
-import { StatusWord, Button as UiButton } from "@m7kni/ui";
+import { StatusWord } from "@m7kni/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { rolloutRecordCopy } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import {
+  Button,
+  Surface,
+  EmptySurface,
+  calloutClass,
+  ErrorState,
+  RouteLoadingState,
+} from "./shell-primitives.jsx";
 
-function Button({ intent = "primary", as = undefined, href = undefined, children, ...props }) {
-  const variant = intent === "primary" ? "default" : intent;
-  if (as === "a")
-    return (
-      <UiButton
-        nativeButton={false}
-        render={<a href={href} {...props} />}
-        size="sm"
-        variant={variant}
-      >
-        {children}
-      </UiButton>
-    );
-  return (
-    <UiButton size="sm" variant={variant} {...props}>
-      {children}
-    </UiButton>
-  );
-}
-function Surface({ as: Tag = "section", className = "", children, ...props }) {
-  return (
-    <Tag className={`border border-border bg-surface p-5 ${className}`.trim()} {...props}>
-      {children}
-    </Tag>
-  );
-}
-function EmptySurface({ title, action = null, children }) {
-  return (
-    <section className={calloutClass()} role="status">
-      <h2 className="text-sm font-semibold text-ink">{title}</h2>
-      <div className="mt-1 text-sm text-ink-soft">{children}</div>
-      {action === null ? null : <div className="mt-3">{action}</div>}
-    </section>
-  );
-}
 function StatusLabel({ tone = "neutral", children }) {
   if (tone === "neutral" || tone === "info") {
     return (
@@ -135,12 +107,14 @@ export async function loadRollout(request = defaultFetch, signal = undefined) {
   return assessments;
 }
 
-export default function RolloutPage() {
-  const [state, setState] = useState({ status: "loading" });
+export default function RolloutPage({ search }) {
+  const [state, setState] = useState(
+    /** @type {{status:string,assessments?:object[],detail?:string}} */ ({ status: "loading" }),
+  );
   const [attempt, setAttempt] = useState(0);
-  const [selectedDomain, setSelectedDomain] = useState(readRolloutDomain);
+  const selectedDomain = new globalThis.URLSearchParams(search).get("domain");
   const heading = useRef(null);
-  const restoreFocus = useRef(false);
+  const previousDomain = useRef(selectedDomain);
 
   useEffect(() => {
     const controller = new globalThis.AbortController();
@@ -159,44 +133,17 @@ export default function RolloutPage() {
     return () => controller.abort();
   }, [attempt]);
   useEffect(() => {
-    function onPopState() {
-      const domain = readRolloutDomain();
-      if (domain !== selectedDomain) {
-        restoreFocus.current = true;
-        setSelectedDomain(domain);
-      }
-    }
-    globalThis.addEventListener("popstate", onPopState);
-    return () => globalThis.removeEventListener("popstate", onPopState);
-  }, [selectedDomain]);
-  useEffect(() => {
-    if (restoreFocus.current && heading.current !== null) {
+    if (previousDomain.current !== selectedDomain && heading.current !== null) {
       heading.current.focus({ preventScroll: true });
       heading.current.closest('[data-screen="rollout"]')?.scrollIntoView({ block: "start" });
-      restoreFocus.current = false;
+      previousDomain.current = selectedDomain;
     }
   }, [selectedDomain, state.status]);
-
-  function navigate(event) {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
-    event.preventDefault();
-    globalThis.history.pushState(null, "", event.currentTarget.href);
-    restoreFocus.current = true;
-    setSelectedDomain(readRolloutDomain());
-  }
 
   if (state.status === "loading") {
     return (
       <div data-screen="rollout">
-        <RouteLoadingState count={4} label="Loading rollout guidance" />
+        <RouteLoadingState label="Loading rollout guidance" />
       </div>
     );
   }
@@ -225,17 +172,12 @@ export default function RolloutPage() {
     <RolloutView
       assessments={state.assessments}
       selectedDomain={selectedDomain}
-      onNavigate={navigate}
       heading={heading}
     />
   );
 }
 
-function readRolloutDomain() {
-  return new globalThis.URLSearchParams(globalThis.location?.search).get("domain");
-}
-
-export function RolloutView({ assessments, selectedDomain = null, onNavigate, heading }) {
+export function RolloutView({ assessments, selectedDomain = null, heading }) {
   const assessment =
     selectedDomain === null
       ? undefined
@@ -244,7 +186,7 @@ export function RolloutView({ assessments, selectedDomain = null, onNavigate, he
     <div className="grid min-w-0 gap-4 text-ink" data-screen="rollout" data-v2-findings="rollout">
       {selectedDomain !== null ? (
         <>
-          <a className="inline-link w-fit" href="/rollout" onClick={onNavigate}>
+          <a className="inline-link w-fit" href="/rollout">
             <span aria-hidden="true">← </span>All rollout domains
           </a>
           {assessment === undefined ? (
@@ -276,7 +218,7 @@ export function RolloutView({ assessments, selectedDomain = null, onNavigate, he
               <p>Add and verify a domain before TrustHeader can assess a policy change.</p>
             </EmptySurface>
           ) : (
-            <RolloutSummary assessments={assessments} onNavigate={onNavigate} />
+            <RolloutSummary assessments={assessments} />
           )}
         </>
       )}
@@ -287,7 +229,7 @@ export function RolloutView({ assessments, selectedDomain = null, onNavigate, he
 const summaryRow =
   "min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)_5rem]";
 
-function RolloutSummary({ assessments, onNavigate }) {
+function RolloutSummary({ assessments }) {
   return (
     <div
       className="min-w-0 border border-border bg-surface"
@@ -315,7 +257,6 @@ function RolloutSummary({ assessments, onNavigate }) {
                   <a
                     className="inline-link font-mono [overflow-wrap:anywhere]"
                     href={`/rollout?domain=${encodeURIComponent(assessment.policyDomain)}`}
-                    onClick={onNavigate}
                   >
                     {assessment.policyDomain}
                     <span aria-hidden="true"> →</span>

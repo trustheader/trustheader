@@ -154,7 +154,7 @@ export function BulkExportForm({
   disabled = false,
   onExport,
   draft = initialDraft,
-  onDraftChange = () => {},
+  onDraftChange = (_value) => {},
 }) {
   const findingsSelected = draft.resource === "findings";
 

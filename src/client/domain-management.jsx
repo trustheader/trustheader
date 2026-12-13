@@ -1,3 +1,4 @@
+import { navigate } from "./routes.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -80,7 +81,7 @@ export function domainManagementView(pathname) {
   }
   return { kind: "list", domain: null };
 }
-const navigateTo = (path) => globalThis.location?.assign?.(path);
+
 const headerActionClass =
   "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 export async function loadDomainList(request = defaultFetch) {
@@ -402,7 +403,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     if (state.status === "ready") setDomains(state.domains);
     else setDomainListError(state.error);
   }, []);
-  const openDomain = useCallback(async (domain, signal) => {
+  const openDomain = useCallback(async (domain, signal = undefined) => {
     const state = await loadDomainDetailState(domain, undefined, signal);
     if (signal?.aborted || !mounted.current || selectedDomain.current !== domain) return;
     if (state.status === "error") throw new Error(state.error);
@@ -416,7 +417,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
     );
   }, []);
   const loadDetail = useCallback(
-    async (domain, signal) => {
+    async (domain, signal = undefined) => {
       setDetail(null);
       setDetailError("");
       try {
@@ -688,7 +689,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
       setMtastsInitial(null);
       setRemoveConfirmationOpen(false);
       setNotice({ tone: "info", text: data.removal.summary });
-      navigateTo("/domains");
+      navigate("/domains");
     });
   const editDraft =
     detail === null

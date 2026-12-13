@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { TlsRptAnalyticsView } from "../features/tls/analytics-view";
-import { DomainScopeSelector, ownedPolicyDomain } from "./assessment-surface.jsx";
+import { DomainScopeSelector, ownedPolicyDomain } from "./domain-scope.jsx";
 import {
   isDomainList,
   parameter,
@@ -10,10 +10,13 @@ import {
   useSurface,
 } from "./surface-shared.jsx";
 
-export function TlsSurfacePage({ search = "", onDomainScope = undefined }) {
+export function TlsSurfacePage({
+  search = "",
+  onDomainScope = undefined,
+  domains = /** @type {ReturnType<typeof useSurface>} */ ({ status: "loading" }),
+}) {
   const policyDomain = parameter(search, "policyDomain");
   const [rangeDays, setRangeDays] = useState(30);
-  const domains = useSurface("/api/v1/domains");
   const scopedPolicyDomain = ownedPolicyDomain(policyDomain, domains);
   const path =
     scopedPolicyDomain === null

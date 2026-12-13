@@ -95,6 +95,10 @@ describe("domain detail in Chromium", () => {
       await browserExpect(
         page.getByRole("heading", { name: "Prepare an MTA-STS testing policy" }),
       ).toBeVisible();
+      await browserExpect(page.locator("[data-sidebar-identity]")).toHaveText(
+        "operator@example.invalid",
+      );
+      await browserExpect(page.locator("[data-sidebar-role]")).toHaveText("operator");
       const counts = Object.fromEntries(
         requests.map((request) => [request, requests.filter((item) => item === request).length]),
       );
@@ -116,6 +120,9 @@ describe("domain detail in Chromium", () => {
         page.getByRole("heading", { name: "No subdomains observed" }),
       ).toBeVisible();
       const nav = navFor(page);
+      await browserExpect(
+        page.getByRole("button", { name: "Show later domain sections" }),
+      ).toBeVisible();
       await browserExpect(
         nav.getByRole("link", { name: "Subdomains", exact: true }),
       ).toHaveAttribute("aria-current", "page");

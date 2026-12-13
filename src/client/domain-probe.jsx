@@ -1,3 +1,5 @@
+import { Timestamp } from "./presentation.jsx";
+import { CopyButton } from "./copy-button.jsx";
 import { Button, Skeleton } from "@m7kni/ui";
 import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -40,7 +42,11 @@ export function createDomainProbeRequestCoordinator(request) {
 }
 
 export default function DomainProbePage({ domain, request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,message?:string,data?:{address:{expiresAt:string},results:{receivedAt:string,explanations:string[]}[]}}} */ ({
+      status: "loading",
+    }),
+  );
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [issuedAddress, setIssuedAddress] = useState(null);
@@ -135,7 +141,9 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
             {state.data.address === null ? (
               <p>No active probe address.</p>
             ) : (
-              <p>Active until {state.data.address.expiresAt}.</p>
+              <p>
+                Active until <Timestamp value={state.data.address.expiresAt} />.
+              </p>
             )}
             <V2Button disabled={busy} onClick={() => void mutate("issue")}>
               {busy ? "Working…" : "Issue address"}
@@ -151,6 +159,7 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
               <h2>New probe address</h2>
               <p>This address is shown once. Copy it before leaving this page.</p>
               <code>{issuedAddress}</code>
+              <CopyButton key={issuedAddress} label="Copy probe address" value={issuedAddress} />
             </V2Region>
           )}
           {state.data.results.length === 0 ? (
@@ -163,7 +172,9 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
               <ul>
                 {state.data.results.map((result, resultIndex) => (
                   <li key={`${result.receivedAt ?? "unknown"}-${resultIndex}`}>
-                    <strong>{result.receivedAt}</strong>
+                    <strong>
+                      <Timestamp value={result.receivedAt} />
+                    </strong>
                     <ul>
                       {(Array.isArray(result.explanations) ? result.explanations : []).map(
                         (explanation, explanationIndex) => (

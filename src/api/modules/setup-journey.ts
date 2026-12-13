@@ -315,7 +315,7 @@ function sourceClassificationStep(candidate: SourceClassificationStats | null): 
       id: "source-classification",
       title: "Classify sending sources",
       state: "waiting",
-      detail: `${String(stats.mapped_source_count)} of ${String(stats.observed_source_count)} observed source addresses have reached the named-source projection.`,
+      detail: `${String(stats.mapped_source_count)} of ${String(stats.observed_source_count)} observed source addresses have been matched to a sender.`,
       action,
     });
   }

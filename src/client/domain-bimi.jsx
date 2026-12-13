@@ -1,3 +1,5 @@
+import { Timestamp } from "./presentation.jsx";
+import { CopyButton } from "./copy-button.jsx";
 import { Button, Skeleton, StatusWord } from "@m7kni/ui";
 import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useEffect, useState } from "react";
@@ -14,8 +16,16 @@ export function domainBimiReportingHref(domain) {
 }
 
 export default function DomainBimiPage({ domain, request = defaultFetch }) {
-  const [hostedState, setHostedState] = useState({ status: "loading" });
-  const [reportingState, setReportingState] = useState({ status: "loading" });
+  const [hostedState, setHostedState] = useState(
+    /** @type {{status:string,message?:string,retryable?:boolean,data?:object}} */ ({
+      status: "loading",
+    }),
+  );
+  const [reportingState, setReportingState] = useState(
+    /** @type {{status:string,message?:string,retryable?:boolean,data?:object}} */ ({
+      status: "loading",
+    }),
+  );
 
   const refreshHosted = useCallback(async () => {
     const normalized = normalizeDomainInput(domain);
@@ -192,6 +202,7 @@ function HostedBimiAssets({ data, request, refresh }) {
         ) : (
           <>
             <code>{data.record}</code>
+            <CopyButton key={data.record} label="Copy BIMI record" value={data.record} />
             <p>{data.publishing}</p>
           </>
         )}
@@ -241,7 +252,7 @@ export function BimiReportingState({ data }) {
       </ReportingStatus>
       {malformed ? (
         <p>
-          The stored typed projection is malformed. Review the issues below; this is not a posture
+          The saved report could not be read. Review the issues below; this is not a posture
           verdict.
         </p>
       ) : null}
@@ -253,7 +264,9 @@ export function BimiReportingState({ data }) {
         <dt>Report ID</dt>
         <dd>{data.reportId}</dd>
         <dt>Observed at</dt>
-        <dd>{data.observedAt}</dd>
+        <dd>
+          <Timestamp value={data.observedAt} />
+        </dd>
       </dl>
       {data.issues.length === 0 ? null : (
         <div>

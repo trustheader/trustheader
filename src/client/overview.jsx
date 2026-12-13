@@ -1,3 +1,4 @@
+import { isViewer } from "./routes.js";
 import { useCallback, useEffect, useState } from "react";
 
 import Overview from "../features/overview/overview.jsx";
@@ -75,8 +76,10 @@ export function collapseConsecutiveAssessmentActivity(items) {
   );
 }
 
-export default function OverviewPage({ onViewer } = {}) {
-  const [state, setState] = useState({ status: "loading" });
+export default function OverviewPage({ onViewer = undefined } = {}) {
+  const [state, setState] = useState(
+    /** @type {{status:string,overview?:object,message?:string}} */ ({ status: "loading" }),
+  );
   const refresh = useCallback(
     async (signal = undefined) => {
       setState({ status: "loading" });
@@ -125,16 +128,6 @@ export default function OverviewPage({ onViewer } = {}) {
       <OverviewGuidance />
       <Overview overview={state.overview} />
     </div>
-  );
-}
-
-function isViewer(value) {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    typeof value.identity === "string" &&
-    value.identity.trim() !== "" &&
-    ["admin", "operator", "viewer"].includes(value.role)
   );
 }
 

@@ -106,7 +106,12 @@ export function DualSelectorRotationGuidance() {
   );
 }
 export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading", keys: [] });
+  const [state, setState] = useState(
+    /** @type {{status:string,message?:string,retryable?:boolean,keys?:object[],hiddenCount?:number}} */ ({
+      status: "loading",
+      keys: [],
+    }),
+  );
   const [retryToken, setRetryToken] = useState(0);
   useEffect(() => {
     const normalizedDomain = domain?.trim().toLowerCase() ?? "";

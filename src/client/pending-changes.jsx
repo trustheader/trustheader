@@ -1,3 +1,4 @@
+import { Timestamp } from "./presentation.jsx";
 import { Button } from "@m7kni/ui";
 import { useEffect, useRef, useState } from "react";
 
@@ -150,7 +151,7 @@ export default function PendingChangesPage() {
 export function PendingChangeReview({
   change,
   busy = false,
-  onDecide = () => {},
+  onDecide = (_value) => {},
   onClose = undefined,
 }) {
   const review = useRef(null);
@@ -198,8 +199,9 @@ export function PendingChangeReview({
         </section>
       </div>
       <p className="text-xs text-ink-muted">
-        Evidence: managed-record drift changed between {change.evidence.previousObservedAt} and{" "}
-        {change.evidence.currentObservedAt}.
+        Evidence: managed-record drift changed between{" "}
+        <Timestamp value={change.evidence.previousObservedAt} /> and{" "}
+        <Timestamp value={change.evidence.currentObservedAt} />.
       </p>
       {change.state === "pending" ? (
         <div className="grid gap-3 border-t border-border pt-4">

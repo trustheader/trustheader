@@ -1,4 +1,3 @@
-import { Button as UiButton } from "@m7kni/ui";
 import {
   ArrowClockwiseIcon,
   DownloadSimpleIcon,
@@ -19,42 +18,14 @@ import {
   validationControlClass,
 } from "./form-validation.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import {
+  Button,
+  Surface,
+  EmptySurface,
+  ErrorState,
+  RouteLoadingState,
+} from "./shell-primitives.jsx";
 
-function Button({ intent = "primary", as = undefined, href = undefined, children, ...props }) {
-  const variant = intent === "primary" ? "default" : intent;
-  if (as === "a")
-    return (
-      <UiButton
-        nativeButton={false}
-        render={<a href={href} {...props} />}
-        size="sm"
-        variant={variant}
-      >
-        {children}
-      </UiButton>
-    );
-  return (
-    <UiButton size="sm" variant={variant} {...props}>
-      {children}
-    </UiButton>
-  );
-}
-function Surface({ as: Tag = "section", className = "", children, ...props }) {
-  return (
-    <Tag className={`border border-border bg-surface p-5 ${className}`.trim()} {...props}>
-      {children}
-    </Tag>
-  );
-}
-function EmptySurface({ title, children }) {
-  return (
-    <section className={calloutClass()} role="status">
-      <h2 className="text-sm font-semibold text-ink">{title}</h2>
-      <div className="mt-1 text-sm text-ink-soft">{children}</div>
-    </section>
-  );
-}
 function Guidance({ id, summary, children }) {
   return (
     <details className="border-y border-border bg-surface px-6 py-3" id={id}>
@@ -120,7 +91,11 @@ export function createScheduledExportsRequestCoordinator(request) {
 }
 
 export default function ScheduledExportsPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading" });
+  const [state, setState] = useState(
+    /** @type {{status:string,schedules?:{scheduleId:string,enabled:boolean,scope:object,cadence:object}[],details?:Record<string,{status:string}>,message?:string}} */ ({
+      status: "loading",
+    }),
+  );
   const [selectedScheduleId, setSelectedScheduleId] = useState(null);
   const [actionState, setActionState] = useState({
     busy: false,
@@ -156,7 +131,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   useEffect(() => () => requestCoordinator.invalidate(), [requestCoordinator]);
 
   const runAction = useCallback(
-    async (action, successMessage, onError) => {
+    async (action, successMessage, onError = undefined) => {
       setActionState({ busy: true, error: "", notice: "" });
       try {
         await action();
@@ -227,7 +202,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
   if (state.status === "loading") {
     return (
       <div data-screen="scheduled-exports">
-        <RouteLoadingState count={3} label="Loading scheduled exports" />
+        <RouteLoadingState label="Loading scheduled exports" />
       </div>
     );
   }
@@ -914,6 +889,8 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
 
 const scheduleFieldClass = "grid min-w-0 content-start gap-1 text-sm";
 const scheduleControlClass = `min-w-0 w-full max-w-full rounded-sm border border-strong bg-raised px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-ring ${validationControlClass}`;
+
+// Expand the month in the date control's accessible description.
 const scheduleDateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
 
 function dateInWords(value) {

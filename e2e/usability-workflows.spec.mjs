@@ -2434,3 +2434,20 @@ mss0437Test(MSS0437_DOMAIN_TEST_NAME, async ({ page, mss0437Observer }) => {
     refreshedRow.getByRole("group", { name: `Domain health: ${stateName}`, exact: true }),
   ).toBeVisible();
 });
+
+test("console links and history preserve the document, scope and main focus", async ({ page }) => {
+  await page.goto("/reports?policyDomain=example.invalid");
+  const shell = page.getByRole("navigation", { name: "Primary navigation" });
+  await shell.evaluate((element) => element.setAttribute("data-history-test", "original"));
+  await shell.getByRole("link", { name: "Assessments", exact: true }).click();
+  await expect(page).toHaveURL(/\/assessments\?policyDomain=example\.invalid$/);
+  await expect(shell).toHaveAttribute("data-history-test", "original");
+  await expect(page.getByRole("main")).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/reports\?policyDomain=example\.invalid$/);
+  await expect(shell.getByRole("link", { name: "Reports", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByRole("main")).toBeFocused();
+});
