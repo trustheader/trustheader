@@ -3,14 +3,14 @@
 Inbound analysis is an opt-in way to see authentication results and sender-domain posture from
 copies of mail your organisation receives. The authenticated app exposes these views:
 
-- **Inventory and evidence:** open [Inbound analysis](../../src/client/inbound.jsx) (`/inbound`)
+- **Inventory and evidence:** open **Inbound analysis** (`/inbound`, `src/client/inbound.jsx`)
   for the correspondent inventory. Select a sender domain to open its
-  [header-derived evidence](../../src/client/inbound-correspondent.jsx).
+  header-derived evidence (`src/client/inbound-correspondent.jsx`).
 - **Posture:** read the DNS posture summaries through the authenticated
-  [inbound posture endpoint](../../src/api/modules/inbound-posture.ts) (`GET /api/v1/inbound/posture`).
+  inbound posture endpoint (`GET /api/v1/inbound/posture`, `src/api/modules/inbound-posture.ts`).
   These summaries are separate from the inbound verdict-quality score.
-- **Signals:** open the [inbound signals view](../../src/client/inbound-signals.jsx)
-  (`/inbound/signals`) for observed signals with receiving-channel and evidence-quality labels.
+- **Signals:** open the **Inbound signals** view (`/inbound/signals`, `src/client/inbound-signals.jsx`)
+  for observed signals with receiving-channel and evidence-quality labels.
 - **Verdict-quality score:** see **Verdict quality** in the inventory or a correspondent's detail.
   It shows channel states, exclusions, the eligible-observation rate and the tenant score when
   available. See [how the score is calculated](#when-inbound-verdicts-are-not-assessable).
@@ -59,14 +59,14 @@ provenance of the evidence. It is not assigned to SMTP copies.
 
 ### When inbound verdicts are not assessable
 
-The [quality check](../../src/features/inbound/verdict-quality.ts) marks a copy **not assessable**
+The quality check (`src/features/inbound/verdict-quality.ts`) marks a copy **not assessable**
 when it has only wrapper evidence, has forwarding or ARC evidence, lacks expected authentication
 headers, indicates an unapproved gateway, or has no evaluable authentication result. The check is
 **unavailable** without a usable, current MX observation. Channel quality is also unavailable
 without a current trusted receiving route and a channel assessment for that route. Neither state
 is a pass or a fail. Channel status includes a reason and guidance when available.
 
-The [score](../../src/features/inbound/read-model-quality.ts) uses only recorded DMARC pass or fail
+The score (`src/features/inbound/read-model-quality.ts`) uses only recorded DMARC pass or fail
 observations that were assessable at receipt and are still on an enabled, assessable channel's
 current route. Forwarding and mailing-list evidence, missing or invalid scoring metadata, and
 unattributed observations do not count. The eligible-observation rate is eligible passes divided
@@ -148,7 +148,7 @@ addresses, subjects, message identifiers, receipt identifiers, header values, or
 
 ### Equivalent copies and historical counts
 
-Starting in [v0.39.0](../../CHANGELOG.md#0390-2026-12-08), the service counts equivalent copies
+Starting in v0.39.0, the service counts equivalent copies
 of an original once when they arrive within 30 minutes. Counts recorded by earlier releases are
 inflated by one per extra copy. Historical rows and their counts are not corrected: they do not
 contain the original Message-ID.

@@ -1,11 +1,43 @@
-# No runtime secrets are currently required.
-# These non-secret values configure local Access JWT validation. The
-# placeholders intentionally fail closed until replaced in an untracked file.
+# Example local / self-hosted runtime secret shapes.
+# Do NOT commit real credentials, tokens, account IDs, or email addresses.
+#
+# Local development (`just run` / `npx vite dev`) uses `scripts/dev/local-app.ts`
+# and local Wrangler emulation with synthetic assertions, so no live secrets are
+# required for local development.
+#
+# In production, every secret below is resolved store-first from Cloudflare
+# Secrets Store (when bound in `wrangler.jsonc`) and falls back to plain Worker
+# secrets (`wrangler secret put`) for self-hosted deployments without Secrets Store.
+# All placeholder values intentionally fail closed until replaced.
+
+# --- app Worker (required) ---
 ACCESS_TEAM_DOMAIN="https://<team-name>.cloudflareaccess.com"
 ACCESS_POLICY_AUD="<access-application-aud-tag>"
-# Zone-scoped Cloudflare API token with DNS:Edit + DNS:Read on the reporting
-# zone ONLY. Writes the <policy-domain>._report._dmarc.<reporting-domain>
-# external authorisation records, which live in the destination zone this
-# platform controls, never in the customer's zone.
+# Comma-separated Cloudflare Access identity keys granted the admin role.
+ACCESS_ADMIN_IDENTITIES="<admin-identity-1>,<admin-identity-2>"
+
+# --- report_auth_dns Worker (required for external DMARC auth & hosted SPF) ---
+# Zone-scoped Cloudflare API token with DNS:Read + DNS:Edit on the reporting
+# zone ONLY, never a monitored customer's zone.
 REPORT_AUTH_DNS_TOKEN="<zone-scoped-dns-edit-token>"
 REPORT_AUTH_ZONE_ID="<reporting-zone-id>"
+
+# --- processor & app Workers (required when outbound alerts/webhooks are enabled) ---
+WEBHOOK_SIGNING_SECRET="<high-entropy-hmac-secret>"
+ALERT_CHANNEL_APPROVED_HOSTS="<comma-separated-approved-webhook-hostnames>"
+
+# --- mcp Worker (required when deploying the read-only MCP endpoint) ---
+MCP_AUTH_TOKEN="<high-entropy-bearer-token>"
+
+# --- optional feature & telemetry secrets ---
+# Required on processor only when BLOCKLIST_ENABLED="true" and blocklist checks run.
+BLOCKLIST_DQS_KEY="<provider-dqs-key>"
+# Required on ingest only when OUT_OF_SCOPE_MAIL_DISPOSITION="forward".
+OUT_OF_SCOPE_MAIL_FORWARD_TO="<verified-email-routing-destination>"
+# Optional HMAC key for opaque telemetry dimensions (ingest, processor).
+TELEMETRY_SUBJECT_KEY_SECRET="<high-entropy-hmac-secret>"
+# Optional direct OTLP HTTP Authorization header value.
+OTLP_EXPORT_AUTHORIZATION="<otlp-authorization-header-value>"
+# Optional signed-probe keys (processor signing / smtp_probe verifying).
+SMTP_PROBE_SIGNING_IDENTITIES="<json-signing-key-map>"
+SMTP_PROBE_VERIFYING_IDENTITIES="<json-verifying-key-map>"

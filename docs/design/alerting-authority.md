@@ -1,7 +1,8 @@
 # Alert rule authority and D1 event bridge
 
-Status: root-reviewed frozen architecture and frozen no-report product semantics. Implementation
-remains a separate phase.
+Status: implemented. The frozen architecture and per-domain no-report product semantics below are
+wired in D1, the processor alert evaluator (`src/alerting/evaluators/no-report.ts`), the domain
+lifecycle and the authenticated console. The sections below remain the authoritative contract record.
 
 ## Decision
 

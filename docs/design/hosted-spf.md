@@ -1,5 +1,9 @@
 # Hosted dynamic SPF serving
 
+Status: implemented in the control plane, reporting-zone publisher (`report_auth_dns`), D1 storage
+and authenticated domain UI. Live DNS publication remains gated on each deployment configuring its
+own reporting-zone credentials (`REPORT_AUTH_DNS_TOKEN` and `REPORT_AUTH_ZONE_ID`).
+
 ## Frozen product shape
 
 Hosted SPF is a **tail-only include** in a customer's existing SPF record. The
@@ -366,6 +370,6 @@ delivery path, the controlled proof target and the accountable incident owner.
 - The owner decision records the existing reporting-zone authority, inherited
   DNSSEC posture and operational accountability.
 
-These sources establish the design and contract layer only. No code, binding,
-credential, DNS answer, DNSSEC state, monitor, rollback or mail-path outcome is
-proved live by this document.
+These sources establish the design and contract layer. The control-plane code, storage, RPC seam
+and authenticated UI are implemented against this contract; live DNS answers, DNSSEC state,
+monitoring and rollback still depend on each operator's configured reporting zone and credentials.

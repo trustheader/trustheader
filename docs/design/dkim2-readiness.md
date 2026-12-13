@@ -4,10 +4,10 @@
 
 DKIM2 is tracked but **not implemented**. This assessment does not add a
 parser, storage schema, DNS check, endpoint, migration, or change to DKIM1
-assessment behaviour. The present platform can report its readiness honestly:
-it has selector-related DNS and report-derived evidence, but it has no
-inbound-message analysis capability from which to evaluate the new signed
-message chain.
+assessment behaviour. Opt-in metadata-only inbound analysis now exists in
+`src/ingest/inbound/`, but it retains only allowlisted header-derived dimensions
+and does not parse or verify `Message-Instance` / `DKIM2-Signature` chains, so
+the platform still reports `no DKIM2 evidence observed`.
 
 The decision is deliberately reversible. Reconsider implementation only when
 the trigger in [Implementation trigger](#implementation-trigger) is met.
@@ -34,11 +34,13 @@ the existing DKIM-related report fields. Neither format supplies the raw
 message headers needed to inspect a `Message-Instance` / `DKIM2-Signature`
 chain, hash values, modification recipes, or envelope fields.
 
-There is no `src/ingest/inbound/` capability in this repository at the time of
-writing. Report-authenticity handling concerns whether a received report is
-trusted; it is not message-authentication analysis and must not be repurposed
-as DKIM2 evidence. The platform must therefore distinguish “no DKIM2 evidence
-observed” from either a DKIM2 failure or a successful verification.
+The opt-in inbound-analysis pipeline (`src/ingest/inbound/`) is intentionally
+metadata-only and does not retain or verify `Message-Instance` /
+`DKIM2-Signature` chains, content hashes or modification recipes.
+Report-authenticity handling concerns whether a received report is trusted; it
+is not message-authentication analysis and must not be repurposed as DKIM2
+evidence. The platform must therefore continue to distinguish "no DKIM2 evidence
+observed" from either a DKIM2 failure or a successful verification.
 
 ## Platform seam map
 

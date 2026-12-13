@@ -7,9 +7,11 @@ Routing rules, Access policies, custom hostnames, secrets or remote Cloudflare
 resources.
 
 For a production installation, follow the
-[self-hosting guide](./self-hosting.md). Production needs four separately
-deployed Workers, real Cloudflare resources, Access and Email Routing; a local
-success does not prove any of those external parts are correct.
+[self-hosting guide](./self-hosting.md). Production deploys the full nine-Worker
+topology from `wrangler.jsonc` (with five core Workers bootstrapped by default
+and optional SMTP probe, MCP, and relay Workers), real Cloudflare resources,
+Access and Email Routing; a local success does not prove any of those external
+parts are correct.
 
 ## Run locally
 
@@ -37,7 +39,7 @@ The command persists emulated D1, R2, KV and Queue state under the ignored
 | Public       | `http://127.0.0.1:8790` |
 
 In a second terminal, apply every migration and load the repository's
-[reserved-domain seed](../../test/fixtures/dx/seed.sql):
+reserved-domain seed (`test/fixtures/dx/seed.sql`):
 
 ```sh
 just seed
@@ -91,7 +93,7 @@ npx wrangler d1 execute DB \
 ```
 
 To exercise the local email-handler entrypoint with the repository's
-[synthetic message](../../test/fixtures/dx/email-message.eml), run:
+synthetic message (`test/fixtures/dx/email-message.eml`), run:
 
 ```sh
 just trigger-email
@@ -114,12 +116,12 @@ remote bindings in any local config.
 
 The four checked-in files are the working local example:
 
-| Worker       | Configuration                                                                    |
-| ------------ | -------------------------------------------------------------------------------- |
-| App          | [`scripts/dev/config/app.jsonc`](../../scripts/dev/config/app.jsonc)             |
-| Email ingest | [`scripts/dev/config/ingest.jsonc`](../../scripts/dev/config/ingest.jsonc)       |
-| Processor    | [`scripts/dev/config/processor.jsonc`](../../scripts/dev/config/processor.jsonc) |
-| Public       | [`scripts/dev/config/public.jsonc`](../../scripts/dev/config/public.jsonc)       |
+| Worker       | Configuration                        |
+| ------------ | ------------------------------------ |
+| App          | `scripts/dev/config/app.jsonc`       |
+| Email ingest | `scripts/dev/config/ingest.jsonc`    |
+| Processor    | `scripts/dev/config/processor.jsonc` |
+| Public       | `scripts/dev/config/public.jsonc`    |
 
 They use separate Worker names and ports but share one local D1 database, R2
 archive, KV namespace and ingest Queue. All resource names are synthetic; all
@@ -170,7 +172,7 @@ underlying Cloudflare resource name.
 
 Local files also declare extra inert D1, KV or Queue bindings where the
 emulator needs a shared persistence shape. The production contract is the
-[root configuration](../../wrangler.jsonc), and the self-hosting guide explains
+root configuration (`wrangler.jsonc`), and the self-hosting guide explains
 how to inject deployment-specific D1 and KV identifiers without committing
 them.
 
@@ -196,13 +198,13 @@ deploy can overwrite the secret with the committed value.
 | `ACCESS_TEAM_DOMAIN`            | App secret                | No default                                          | Complete `https://<team-name>.cloudflareaccess.com` origin, without a path. Placeholder values fail closed.                                   |
 | `ACCESS_POLICY_AUD`             | App secret                | No default                                          | Exact Access application AUD tag. Placeholder and all-zero values fail closed.                                                                |
 | `LOCAL_ACCESS_ASSERTION`        | Local app only            | `synthetic-local-assertion`                         | Public fixture value accepted only by `scripts/dev/local-app.ts`; never add it to production configuration.                                   |
-| `REPORT_AUTH_DNS_TOKEN`         | App secret                | No default                                          | Zone-scoped token with DNS Read and DNS Edit on the reporting zone only.                                                                      |
-| `REPORT_AUTH_ZONE_ID`           | App secret                | No default                                          | Identifier for the same reporting zone; never a monitored customer's zone.                                                                    |
-| `WEBHOOK_SIGNING_SECRET`        | App secret, optional      | Unset                                               | High-entropy HMAC key. Leave webhook channels disabled until this secret is configured.                                                       |
+| `REPORT_AUTH_DNS_TOKEN`         | `report_auth_dns` secret  | No default                                          | Zone-scoped token with DNS Read and DNS Edit on the reporting zone only.                                                                      |
+| `REPORT_AUTH_ZONE_ID`           | `report_auth_dns` secret  | No default                                          | Identifier for the same reporting zone; never a monitored customer's zone.                                                                    |
+| `WEBHOOK_SIGNING_SECRET`        | Processor, app secret     | Unset                                               | High-entropy HMAC key. Leave webhook channels disabled until this secret is configured.                                                       |
 
-The expected secret value shapes are also annotated in
-[`.dev.vars.example`](../../.dev.vars.example). Its placeholders are not usable
-credentials and must remain that way in version control.
+The expected secret value shapes are also annotated in `.dev.vars.example`. Its
+placeholders are not usable credentials and must remain that way in version
+control.
 
 ## Moving from local to production
 

@@ -7,17 +7,14 @@ specific ingest failure rather than reading this reference, start at
 
 ## Destinations
 
-All seven Worker environments (`smtp_probe`, `ingest`, `processor`, `report_auth_dns`, `app`, `public`, `mcp`)
-declare an `observability` block in `wrangler.jsonc`, and every one is configured identically:
-
-| Signal | Destination slug | `head_sampling_rate` | `persist` |
-| ------ | ---------------- | -------------------- | --------- |
-| Logs   | `grafana-logs`   | `1` (100 percent)    | `true`    |
-| Traces | `grafana-traces` | `1` (100 percent)    | `true`    |
-
-`persist: true` retains events in the Cloudflare dashboard in addition to exporting them; `persist:
-false` would export without retaining them there. Sampling is currently unthrottled across every
-environment — every log line and every trace is exported, not a fraction of them.
+All nine Worker environments (`smtp_probe`, `ingest`, `processor`, `report_auth_dns`, `app`,
+`public`, `mcp`, `relay_control`, `relay`) declare an `observability` block in `wrangler.jsonc`.
+All nine enable native log export to `grafana-logs` (`head_sampling_rate: 1`, `persist: false`).
+The seven Workers that run the direct OTLP exporter (`smtp_probe`, `ingest`, `processor`,
+`report_auth_dns`, `app`, `public`, `mcp`) keep native trace export disabled (`enabled: false`) so
+direct traces carry `deployment.environment.name` without creating duplicate trace services. The
+two relay Workers (`relay_control`, `relay`) do not run the in-code exporter yet and keep native
+trace export enabled to `grafana-traces` (`head_sampling_rate: 1`, `persist: false`).
 
 **Enabling logs does not enable traces.** They are two independent `enabled: true` switches under one
 `observability` key, each with its own `destinations` array. A typo under this key — a misspelled
@@ -84,10 +81,9 @@ identifiers, request bodies, response bodies, the endpoint, or either authorizat
 4. Check the collector's rejected-data and authentication diagnostics if one signal is absent. Do not
    print the authorization value while doing so.
 
-For ingest and processor, direct export uses the deployed `TELEMETRY_SERVICE_NAME` binding, just
-as the ingest telemetry does. Other Workers without this binding keep their existing direct-export
-names. Mimir exposes the operation count as `dmarc_worker_operations_total`; use the `service_name`
-label for the production Workers:
+Direct export uses each Worker's deployed `TELEMETRY_SERVICE_NAME` binding (`prd-trustheader-<worker>`),
+matching the ingest telemetry service naming. Mimir exposes the operation count as
+`dmarc_worker_operations_total`; use the `service_name` label for the production Workers:
 
 ```promql
 sum by (service_name, dmarc_operation) (
@@ -191,7 +187,7 @@ the `code` field is what a caller should branch on; the `message` is not guarant
 ## Apply the Grafana alerts and dashboard
 
 Worker releases do not apply Grafana configuration. After releasing changes to the operational
-[rules](../../src/observability/alerts.ts) or [dashboard](../../src/observability/dashboard.ts),
+rules (`src/observability/alerts.ts`) or dashboard (`src/observability/dashboard.ts`),
 re-apply them from the released checkout. The recipe manages the **TrustHeader** top-level folder
 (UID `trustheader`), its **TrustHeader operations** alert group and the **Ingest diagnostics**
 dashboard. Grafana evaluates these operational rules independently of D1 product alerts. The old

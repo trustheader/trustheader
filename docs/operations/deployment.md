@@ -40,6 +40,20 @@ result and emits `wrangler.production.json` and `wrangler.bootstrap.json` under 
 later step in the job operates on those resolved files, never on tracked `wrangler.jsonc`. See
 [configuration](configuration.md) for what else this step validates or strips.
 
+### Migrate notification email destinations before the next release
+
+Add `sendEmailAllowedDestinationAddresses` at the top level of the existing
+`DEPLOYMENT_PROTECTED_CONFIG` JSON. Keep the other fields intact. Use a non-empty array
+of verified recipient addresses shared by `app` and `processor`, or an object with both
+`app` and `processor` keys, each holding its own non-empty array. This setting leaves
+`relay` unchanged.
+
+Update the `release` environment secret and its same-named rollback variable from the
+same private JSON. Use the updated JSON for manual production resolution too. Keep
+recipients out of the repository and logs. If either Worker lacks a list, production
+resolution stops before writing the file. The tracked `.invalid` address is for
+credential-free preflight only.
+
 ### Preflight before any deploy
 
 Before touching Cloudflare, `production-deploy` dry-runs all nine Worker bundles (`smtp_probe`,
@@ -208,10 +222,12 @@ Upgrade a self-hosted installation from a release tag, never from an arbitrary m
    and run `just check`. Resolve the operator's private D1 and KV identifiers to a temporary
    Wrangler configuration with `scripts/ci/resolve-config.mjs`; do not put those identifiers in the
    repository.
-4. Preflight each Worker against the resolved configuration:
+4. Preflight each Worker you deploy against the resolved configuration (omit `smtp_probe` if your
+   deployment does not run the Cloudflare Container SMTP prober, and omit `mcp`, `relay_control`
+   and `relay` if unused):
 
    ```sh
-   for worker_env in ingest processor report_auth_dns app mcp public; do
+   for worker_env in smtp_probe ingest processor report_auth_dns app mcp public relay_control relay; do
      npx wrangler deploy --dry-run \
        --config "$SELF_HOST_CONFIG" \
        --env "$worker_env"
@@ -233,12 +249,12 @@ Upgrade a self-hosted installation from a release tag, never from an arbitrary m
 
    The second command must report no unapplied migration files. Do not enable a feature or deploy a
    Worker that expects a schema until this check is clean.
-6. Preflight all seven environments. Build and deploy `smtp_probe` with `wrangler deploy`, then
-   upload the other six and deploy them in dependency order: `processor`, `report_auth_dns`,
-   `ingest`, `public`, `app`, then `mcp`. Use the upload/deploy sequence described above when the
-   installation is already bootstrapped. Then
-   apply and verify routes, custom domains and cron triggers for every environment before smoke
-   testing.
+6. Preflight all nine environments (or the subset enabled in your self-hosted configuration).
+   Build and deploy `smtp_probe` with `wrangler deploy` when enabled, then deploy the remaining
+   Workers in Durable Object and service-binding dependency order: `public`, `processor`,
+   `ingest`, `report_auth_dns`, `app`, `mcp`, `relay_control`, then `relay`. Use the upload/deploy
+   sequence described above when the installation is already bootstrapped. Then apply and verify
+   routes, custom domains and cron triggers for every environment before smoke testing.
 7. Run the authenticated smoke check, wait for the deployed assets, and exercise the relevant
    operator workflow. Re-check anonymous policy and TLS-report endpoints whenever the public Worker
    changed. Record the deployed Worker version IDs, migration output and verification results with

@@ -5,7 +5,7 @@ A data source error is not a missed job, and a silent exporter is not proof that
 Use the configured production selectors. Do not tail or export raw application lines into an incident
 report; record UTC times, closed outcomes and aggregate counts only.
 
-The thresholds live in the [Grafana rule inventory](../../src/observability/alerts.ts).
+The thresholds live in the Grafana rule inventory (`src/observability/alerts.ts`).
 Apply from the released revision using the
 [confirmed provisioning recipe](../operations/observability.md#apply-the-grafana-alerts-and-dashboard).
 For the first liveness apply, complete the existing provisioning acceptance first. Then confirm

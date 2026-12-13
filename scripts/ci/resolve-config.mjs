@@ -26,10 +26,20 @@ const kvNamespaceIdPattern =
 const RETIRED_STAGING_PREFIX = "sta-trustheader";
 const PRODUCTION_RESOURCE_PREFIX = "prd-trustheader";
 const PRODUCTION_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
-  ingestTelemetryServiceName: "prd-trustheader-ingest",
-  processorTelemetryServiceName: "prd-trustheader-processor",
+  telemetryServiceNames: Object.freeze({
+    ingest: "prd-trustheader-ingest",
+    processor: "prd-trustheader-processor",
+    app: "prd-trustheader-app",
+    report_auth_dns: "prd-trustheader-report-authorization-dns",
+    mcp: "prd-trustheader-mcp",
+    smtp_probe: "prd-trustheader-smtp-probe",
+    public: "prd-trustheader-public",
+    relay_control: "prd-trustheader-relay-control",
+    relay: "prd-trustheader-relay",
+  }),
   analyticsDataset: "prd-trustheader",
 });
+const EMAIL_ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
 function fail(message) {
   throw new Error(message);
@@ -166,7 +176,6 @@ function assertProductionResourcePrefix(config, expectedPrefix) {
 }
 
 function assertTrackedProductionCompatibilityAssignments(config) {
-  const ingest = requiredWorker(config, "ingest");
   const processor = requiredWorker(config, "processor");
   const app = requiredWorker(config, "app");
   const processorDataset = processor.analytics_engine_datasets?.find(
@@ -175,11 +184,15 @@ function assertTrackedProductionCompatibilityAssignments(config) {
   const appDataset = app.analytics_engine_datasets?.find(
     (dataset) => dataset?.binding === "ANALYTICS",
   );
+  for (const [workerName, expectedServiceName] of Object.entries(
+    PRODUCTION_COMPATIBILITY_ASSIGNMENTS.telemetryServiceNames,
+  )) {
+    const worker = requiredWorker(config, workerName);
+    if (worker.vars?.TELEMETRY_SERVICE_NAME !== expectedServiceName) {
+      fail("tracked compatibility assignments must use the production assignments");
+    }
+  }
   if (
-    ingest.vars?.TELEMETRY_SERVICE_NAME !==
-      PRODUCTION_COMPATIBILITY_ASSIGNMENTS.ingestTelemetryServiceName ||
-    processor.vars?.TELEMETRY_SERVICE_NAME !==
-      PRODUCTION_COMPATIBILITY_ASSIGNMENTS.processorTelemetryServiceName ||
     processorDataset?.dataset !== PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset ||
     appDataset?.dataset !== PRODUCTION_COMPATIBILITY_ASSIGNMENTS.analyticsDataset
   ) {
@@ -360,6 +373,58 @@ function resolveEnvironmentConfig(config, values, repositoryRoot) {
   delete app.vars.ACCESS_POLICY_AUD;
 }
 
+function validateAllowedEmailAddresses(addresses, label) {
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    fail(`${label} must be a non-empty array of email addresses`);
+  }
+  const normalized = [];
+  const seen = new Set();
+  for (const entry of addresses) {
+    if (typeof entry !== "string") {
+      fail(`${label} must contain valid email addresses`);
+    }
+    const trimmed = entry.trim();
+    if (
+      trimmed !== entry ||
+      trimmed.length === 0 ||
+      trimmed.length > 320 ||
+      !EMAIL_ADDRESS_PATTERN.test(trimmed) ||
+      trimmed.toLowerCase().endsWith(".invalid") ||
+      [...trimmed].some((character) => {
+        const code = character.codePointAt(0) ?? 0;
+        return code < 32 || code === 127;
+      })
+    ) {
+      fail(`${label} must contain valid email addresses`);
+    }
+    const canonical = trimmed.toLowerCase();
+    if (seen.has(canonical)) {
+      fail(`${label} must not contain duplicate email addresses`);
+    }
+    seen.add(canonical);
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
+function protectedEmailDestinationsFor(protectedConfig, workerName) {
+  const configured = protectedConfig.sendEmailAllowedDestinationAddresses;
+  if (Array.isArray(configured)) {
+    return validateAllowedEmailAddresses(
+      configured,
+      "protected sendEmailAllowedDestinationAddresses",
+    );
+  }
+  if (configured === null || typeof configured !== "object") {
+    fail("protected sendEmailAllowedDestinationAddresses must be an array or worker map");
+  }
+  const workerConfigured = configured[workerName];
+  return validateAllowedEmailAddresses(
+    workerConfigured,
+    `protected sendEmailAllowedDestinationAddresses.${workerName}`,
+  );
+}
+
 function resolveProtectedValues(config, protectedConfig) {
   applyProtectedRoutes(config, protectedConfig);
   for (const [workerName, worker] of Object.entries(config.env)) {
@@ -382,6 +447,14 @@ function resolveProtectedValues(config, protectedConfig) {
         secret.binding,
         secret.secret_name,
       );
+    }
+    for (const emailBinding of worker.send_email ?? []) {
+      if ((workerName === "app" || workerName === "processor") && emailBinding.name === "EMAIL") {
+        emailBinding.allowed_destination_addresses = protectedEmailDestinationsFor(
+          protectedConfig,
+          workerName,
+        );
+      }
     }
     for (const [variableName, value] of Object.entries(worker.vars ?? {})) {
       if (typeof value === "string" && HOST_VARIABLE_NAMES.has(variableName)) {

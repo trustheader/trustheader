@@ -2,169 +2,149 @@
 
 TrustHeader is the product built in this repository; the repository keeps the load-bearing name `dmarc-reporties`.
 
-This project is an email-security reporting and posture platform for DMARC
-aggregate reports, DMARC failure reports and SMTP TLS reports. It keeps the
-original payload, parses and normalises report details, enriches observed
-sources, and exposes report data through an authenticated API.
+TrustHeader is an email-security reporting and posture platform running on Cloudflare Workers. It
+ingests DMARC aggregate reports, DMARC failure reports and SMTP TLS reports, keeps original
+payloads in an immutable archive, normalises parsed report detail, enriches observed sending
+sources, runs scheduled DNS and mail-posture assessments, delivers alerts and digests, hosts
+MTA-STS, BIMI and dynamic SPF policies, analyses opt-in inbound mail copies, monitors lookalike
+domains, blocklists and RDAP registration state, exports compliance evidence, and exposes both an
+authenticated React dashboard and a read-only MCP endpoint.
 
-It also serves hosted MTA-STS policy files and accepts TLS reports over HTTPS.
-Those anonymous endpoints are deliberately separate from the protected
-dashboard. The service is designed for operators who want explainable findings
-and an auditable report history, rather than a single unexplained score.
+Anonymous mail-infrastructure endpoints (hosted policies, TLS-report HTTPS ingest and chat
+callbacks) live on a separate deployable Worker from the Cloudflare Access protected dashboard.
+The platform is designed for operators who want explainable findings and an auditable report
+history rather than an unexplained score.
 
-The repository is private and under active development. Ingest, hostile-input
-hardening, report storage, parsers, source enrichment, the report API and the
-public policy/report endpoints are implemented. The authenticated browser is
-currently a shell, the assessment checks are not yet connected to their
-scheduler, and alert delivery is not yet wired. Treat the architecture below
-as the product boundary, not as a claim that every surface is complete.
-
-This repository is licensed under the GNU Affero General Public License,
-version 3. The complete licence text is in [LICENSE](LICENSE). AGPL-3.0 covers
-network use as well as redistribution: someone hosting a modified version for
-users must make the corresponding source and build configuration available to
-those users. The authenticated application has a `/source` notice surface for
-that offer.
+This repository is licensed under the GNU Affero General Public License, version 3. The complete
+licence text is in [LICENSE](LICENSE). AGPL-3.0 covers network use as well as redistribution:
+anyone hosting a modified version for users must make the corresponding source and build
+configuration available to those users. The authenticated application exposes `/source` for that
+offer.
 
 ## What it does
 
-- Receives DMARC aggregate and failure reports through the email ingest path,
-  and SMTP TLS reports through both email and the anonymous HTTPS endpoint.
-- Archives accepted raw payloads immutably, including non-failure-sensitive
-  unknown or malformed content, so derived stores can be rebuilt and failures
-  can be triaged. Failure-sensitive raw messages are the privacy exception and
-  expire with the applicable derived failure and triage rows after the
-  configured bounded window. Valid aggregate or TLS children from a mixed
-  message remain as derived rows after their shared raw object expires and can
-  no longer be rebuilt from that raw evidence.
-- Detects formats by content, unwraps nested compression within bounded limits,
-  rejects XML entity-expansion constructs, and records non-fatal parser
-  deviations instead of silently discarding them.
-- Stores tenant-scoped report detail and rollups, with duplicate report
-  suppression enforced by the relational database.
-- Contains assessment modules for DMARC, SPF, DKIM, DNSSEC, MX hygiene,
-  MTA-STS, TLS reporting, DANE, BIMI and related hygiene signals. Their finding
-  contract retains `pass`, `fail`, `warn`, `info`, `skipped` and `error` as
-  distinct outcomes; coordinator and application integration remain work in
-  progress.
-- Enriches observed sending sources with bounded reverse-DNS, forward-confirmed
-  reverse-DNS and ASN lookups. Enrichment is best effort and does not prevent a
-  report from being stored.
-- Provides an authenticated report API and dashboard shell plus hosted MTA-STS
-  policy responses. Alert and digest delivery remain planned surfaces.
+- **Report ingestion and archival:** receives DMARC aggregate and failure reports over Cloudflare
+  Email Routing and SMTP TLS reports over both email and the anonymous `POST /v1/tls` HTTPS
+  endpoint. Archives accepted raw payloads immutably in R2 before parsing, so derived stores can be
+  rebuilt and failures can be triaged. Failure-sensitive raw messages are the privacy exception and
+  expire raw-first after the configured bounded window.
+- **Hostile-input hardening and parsing:** detects formats by content, unwraps nested compression
+  within strict streaming ceilings, rejects XML `DOCTYPE` and `ENTITY` declarations before parsing,
+  suppresses duplicates through D1 uniqueness constraints, and preserves non-fatal parser deviations
+  and unknown payloads for triage.
+- **Domain assessment and live SMTP probing:** runs scheduled and on-demand assessments across
+  DMARC, SPF, DKIM, DNSSEC, MX hygiene, MTA-STS, TLS reporting, DANE, BIMI, blocklist, lookalike
+  and RDAP registration checks. Outcomes retain `pass`, `fail`, `warn`, `info`, `skipped` and
+  `error` as distinct states; a skipped check is never a pass. Live port-25 STARTTLS, certificate
+  and DANE checks run through the built-in Cloudflare Container SMTP prober (`smtp_probe`) over a
+  private service binding.
+- **Source enrichment and inbound analysis:** enriches observed sending sources with bounded
+  reverse-DNS, forward-confirmed reverse-DNS and ASN lookups. Supports opt-in, metadata-only
+  inbound mail copy analysis without storing message bodies, subjects or local parts.
+- **Hosted policies and outbound relay:** hosts MTA-STS policy files and BIMI assets on the
+  anonymous `public` Worker, publishes external DMARC report-authorisation and dynamic hosted-SPF
+  TXT records through the isolated `report_auth_dns` Worker, and isolates outbound relay sending
+  across `relay` and `relay_control`.
+- **Dashboard, alerting, compliance and MCP:** serves the full authenticated React console and
+  `/api/v1` API from `app`, delivers immediate and digest alerts plus scheduled summary exports,
+  generates deterministic point-in-time compliance evidence packs, and serves a read-only
+  Streamable HTTP MCP endpoint from `mcp`.
 
 ## Current DMARC standards
 
-The implementation targets the May 2026 DMARC standards rather than treating
-the obsolete RFC 7489 as the current contract:
+The implementation targets the May 2026 DMARC standards rather than treating the obsolete RFC 7489
+as the current contract:
 
-- [RFC 9989](https://www.rfc-editor.org/rfc/rfc9989.html) defines the core
-  protocol. Current policy tags and the bounded DNS tree walk are covered by
-  the [record tests](test/assessment/checks/dmarc/record.test.ts) and
+- [RFC 9989](https://www.rfc-editor.org/rfc/rfc9989.html) defines the core protocol. Current policy
+  tags and the bounded DNS tree walk are covered by the
+  [record tests](test/assessment/checks/dmarc/record.test.ts) and
   [tree-walk tests](test/assessment/checks/dmarc/discovery.test.ts).
-- [RFC 9990](https://www.rfc-editor.org/rfc/rfc9990.html) defines aggregate
-  reporting. Current-schema fields and extension preservation are covered by
-  the [aggregate parser tests](test/ingest/parse/aggregate.test.mjs) and the
+- [RFC 9990](https://www.rfc-editor.org/rfc/rfc9990.html) defines aggregate reporting.
+  Current-schema fields and extension preservation are covered by the
+  [aggregate parser tests](test/ingest/parse/aggregate.test.mjs) and the
   [extension fixture](test/fixtures/ingest/rfc9990-extensions.xml).
-- [RFC 9991](https://www.rfc-editor.org/rfc/rfc9991.html) defines failure
-  reporting. Its field and privacy handling are covered by the
-  [failure-report parser tests](test/ingest/parse/failure.test.ts).
+- [RFC 9991](https://www.rfc-editor.org/rfc/rfc9991.html) defines failure reporting. Its field and
+  privacy handling are covered by the [failure-report parser tests](test/ingest/parse/failure.test.ts).
 
-The exact implemented and deliberately unimplemented boundaries are recorded
-in [Current DMARC RFC support](docs/assessment/current-rfc-support.md). This is
-a claim about linked behavior, not blanket conformance with every optional
-feature in those documents.
+The exact implemented and deliberately unimplemented boundaries are recorded in
+[Current DMARC RFC support](docs/assessment/current-rfc-support.md).
 
 ## Deliberate boundaries and constraints
 
-### Live SMTP probing is external
+### Live SMTP probing runs in an isolated Cloudflare Container
 
-The Worker runtime cannot open outbound TCP connections on port 25. No plan,
-setting or submission-port substitution changes that limitation. Consequently,
-the Workers cannot perform a live MX greeting, STARTTLS or certificate probe.
-
-The assessment layer has an optional, authenticated external-prober seam for
-that evidence. A configured prober can return SMTP, TLS and DANE observations
-over the versioned HTTP contract; without one, dependent checks are reported as
-`skipped` and are excluded from the score. A skipped check is never a pass.
-The platform does not send test mail, perform open-relay tests or issue
-arbitrary SMTP commands.
+The Workers JavaScript isolate cannot open outbound TCP connections on port 25. TrustHeader solves
+this with the dedicated `smtp_probe` Worker backed by a singleton Cloudflare Container
+(`container/smtp-probe/Dockerfile`) invoked only through a private service binding from
+`processor`. Requests are signed and replay-protected, private and loopback targets are refused,
+and only passive handshake evidence is collected - the prober never sends test mail or tests open
+relays. Self-hosters without Docker can omit `smtp_probe`; dependent checks report `skipped` and
+are excluded from the score.
 
 ### Reports are observations, not proof of absence
 
-Aggregate reports describe what participating reporters observed. TLS reports
-are likewise dependent on senders reporting their failures. Silence does not
-prove that a domain is healthy, that mail was delivered, or that a certificate
-is trusted everywhere. Live-prober evidence is point-in-time evidence and does
-not replace the passive report history.
-
-The assessment score shows its derivation and excludes checks that could not
-run. Unknown payloads, parser warnings, partial runs and unavailable
-enrichment remain visible rather than being converted into reassuring results.
+Aggregate and TLS reports describe what participating senders and receivers observed. Silence does
+not prove that a domain is healthy, that mail was delivered, or that a certificate is trusted
+everywhere. Live-prober evidence is point-in-time evidence and does not replace passive history.
+The assessment score shows its derivation and excludes checks that could not run.
 
 ### Anonymous and authenticated traffic never share a Worker
 
-The policy and report-receiving endpoints must be reachable by unrelated mail
-infrastructure, while the dashboard must not be reachable anonymously. The
-public and app Workers therefore have separate entrypoints, bindings and host
-surfaces. The app verifies its access token in code on every request; an
-edge-only hostname policy is not considered sufficient because a Worker can
-also be reached through other configured hostnames.
+Hosted policy files and the TLS-report endpoint must be reachable by unrelated mail infrastructure,
+while the dashboard must not be reachable anonymously. The `public` and `app` Workers are separate
+deployables with separate host surfaces. The `app` Worker verifies its Cloudflare Access JWT in
+code on every request and handler; a hostname-scoped edge Access policy alone is not relied on.
 
 ### Input and runtime limits are part of the design
 
-Every ingest payload is hostile input. The pipeline rejects `DOCTYPE` and
-`ENTITY`, enforces decompressed-size and container-nesting ceilings while
-streaming, and treats the queue as at-least-once and unordered. The email
-handler only archives bytes and enqueues a pointer; parsing and derived writes
-run in the retryable queue consumer. Raw bodies are never placed in queue
-messages or buffered solely to perform a second read.
-
-DNS access is DoH-over-HTTPS through the shared bounded resolver. The runtime
-has no raw UDP path and no inbound TCP listener for this service. Persistent
-outbound connections are not used for work that can be scheduled or polled.
+Every ingest payload is hostile input. The pipeline rejects `DOCTYPE` and `ENTITY`, enforces
+decompressed-size and container-nesting ceilings while streaming, and treats the queue as
+at-least-once and unordered. Raw bodies are never placed in queue messages. DNS queries from
+Workers use DNS-over-HTTPS through the shared bounded resolver (`src/shared/resolver.ts`).
 
 ## Architecture
 
-### Six Workers
+### Nine Workers
 
-| Worker      | Trigger and responsibility                                                                                                                                                                                                                | Public access         |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `ingest`    | Email handler. Streams the original message into the raw archive and sends an `IngestMessage` containing only its pointer and envelope metadata.                                                                                          | No HTTP surface       |
-| `processor` | Queue consumer. Reads archived bytes, applies hostile-input limits, detects and parses reports, writes detail and rollups, performs bounded enrichment, and records dead letters. A scheduled handler refreshes versioned reference data. | No public surface     |
-| `app`       | Authenticated dashboard shell and `/api/v1` report API. Reads tenant-scoped report detail and serves the source-availability notice.                                                                                                      | Protected             |
-| `public`    | Anonymous MTA-STS policy serving and `POST /v1/tls` TLS-report ingestion. It archives accepted HTTPS reports and enqueues the same pointer shape used by email ingest.                                                                    | Public by requirement |
-| `mcp`       | Read-only Streamable HTTP MCP endpoint for bounded tenant-scoped domains, reports, sources, assessments and alert history.                                                                                                                   | Dedicated `workers.dev`; bearer-token protected |
-| `report_auth_dns` | Publishes and reconciles the external report-authorisation DNS records in the reporting zone. `fetch` answers 404 unconditionally; it is reachable only through a service binding from `app`, with its tenant fixed at bind time. | No reachable surface |
+All nine Workers are deployed from `wrangler.jsonc`:
 
-The public Worker has no dashboard route, and the app Worker has no public
-policy or report-ingest route. Keeping these as separate deployables makes the
-boundary structural rather than dependent on a route check.
+| Worker (`env`) | Responsibility | Reachability |
+| --- | --- | --- |
+| `ingest` | Email Routing handler. Admits or rejects inbound report and inbound-analysis mail, writes raw report bytes to R2 or extracts bounded inbound metadata, and enqueues pointer messages. | Anonymous SMTP via Cloudflare Email Routing; no HTTP surface |
+| `processor` | Queue consumer and scheduled Worker (`0 12 * * *` and `*/5 * * * *`). Hardens, decodes, parses, stores and enriches reports; runs scheduled assessments, lookalike/blocklist/RDAP checks, alert evaluation, digests, exports and retention expiry. | No public HTTP surface |
+| `app` | Authenticated React console, `/api/v1` API, `/source` AGPL notice, `PendingChangeWorkflow`, and daily authorisation-cleanup cron. | Cloudflare Access plus mandatory in-code JWT verification |
+| `public` | Anonymous HTTPS surface for hosted MTA-STS policies, hosted BIMI assets, `POST /v1/tls` TLS-report ingest, and signed chat callbacks (`CHAT_PRODUCT` RPC to `app`). | Public by requirement; no dashboard routes |
+| `mcp` | Read-only Streamable HTTP MCP endpoint (`/mcp`) for tenant-scoped domains, reports, sources, assessments and alerts. | Dedicated `workers.dev`; bearer-token protected |
+| `report_auth_dns` | Non-HTTP reporting-zone DNS publisher for external DMARC report-authorisation and dynamic hosted-SPF TXT records. `fetch` returns 404 unconditionally; reachable only via `app`'s `REPORT_AUTH_DNS` service binding with a bind-time tenant. | No external surface |
+| `smtp_probe` | Route-less singleton Cloudflare Container Worker (`SmtpProbeContainer`) performing signed port-25 STARTTLS, certificate and DANE probes. Reachable only via `processor`'s `SMTP_PROBE` service binding. | No external surface |
+| `relay_control` | Route-less D1-backed control plane for secure relay admission, policy checks and state. Reachable only via `relay`'s `RELAY_CONTROL` service binding. | No external surface |
+| `relay` | Isolated outbound email relay Worker with its own custom domain, `EMAIL` send binding and fixed `RELAY_FROM_ADDRESS`; holds no D1 or Secrets Store bindings. | Dedicated custom domain; calls `relay_control` over RPC |
 
-The local development harness starts four of these (`app`, `ingest`, `processor` and
-`public`). `report_auth_dns` and `mcp` have no local surface to exercise and are not run there.
+The local development harness starts four of these (`app`, `ingest`, `processor` and `public`).
+The remaining Workers (`report_auth_dns`, `mcp`, `smtp_probe`, `relay_control` and `relay`) are
+validated by unit tests and `just deploy-dry-run`.
 
 ### Storage and delivery split
 
-| Resource                                       | Role                                                                                                                                                        | Retention and authority                                                                                                                                                                                                    |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R2 `ARCHIVE`                                   | Immutable raw archive under `raw/{report_type}/{received_date}/{ulid}.{ext}`. Object metadata carries envelope, message, size, timestamp and digest fields. | System of record. Only non-failure-sensitive aggregate, TLS and unknown objects are permanent. A shared raw object with any failure-sensitive child expires raw-first; its failure-derived rows are cleaned up afterwards. |
-| D1 `DB`                                        | Tenant-scoped relational detail: reports, parsed rows, authentication results, sources and triage. The schema also reserves assessment and alert history.   | Rolling detail window. Uniqueness constraints provide durable deduplication.                                                                                                                                               |
-| Analytics Engine `ANALYTICS`                   | Sampled report rollups for trend and volume views.                                                                                                          | Derived data. Queries weight `_sample_interval`; a bare row count is not exact.                                                                                                                                            |
-| R2 `REFERENCE_DATA`                            | Versioned public-suffix and IP-to-ASN reference data used by the processor.                                                                                 | Mutable, refreshable reference data; separate from raw report evidence.                                                                                                                                                    |
-| KV `CACHE`                                     | Bounded DNS and enrichment cache.                                                                                                                           | Non-authoritative. It is never used for counters, locks or deduplication.                                                                                                                                                  |
-| Queue `INGEST_QUEUE` and its dead-letter queue | Carries small pointers to archived objects and retry metadata.                                                                                              | At-least-once delivery; processing is idempotent and repeated failures are retained for triage.                                                                                                                            |
-| `EMAIL`                                        | Reserved outbound binding for the planned alert and digest delivery surface.                                                                                | Delivery is not wired yet; report evidence remains in the archive and database.                                                                                                                                            |
+| Resource | Role | Retention and authority |
+| --- | --- | --- |
+| R2 `ARCHIVE` | Immutable raw archive under `raw/{report_type}/{received_date}/{ulid}.{ext}` bound to `ingest`, `processor`, `app` and `public`. | System of record for non-failure aggregate, TLS and unknown reports. Failure-sensitive raw objects expire raw-first under `FAILURE_REPORT_RETENTION_DAYS`. |
+| R2 `HOSTED_ASSETS` | Hosted BIMI asset storage bound to `app` and `public`. | Separate from raw report evidence and inbound copies. |
+| R2 `REFERENCE_DATA` | Versioned Public Suffix List and IP-to-ASN datasets bound to `processor` and `app`. | Mutable, refreshable reference data; previous good version is retained on refresh failure. |
+| D1 `DB` | Tenant-scoped relational state bound to every Worker except `relay`: reports, sources, domains, assessments, alerts, hosted policies, inbound metadata, audit log and triage. | Rolling detail windows with D1 uniqueness constraints for durable deduplication. |
+| Analytics Engine `ANALYTICS` | Sampled report rollups bound to `processor` and `app`. | Derived trend and volume data; queries weight `_sample_interval`. |
+| KV `CACHE` | Bounded DNS and enrichment cache bound to `processor` and `app`. | Non-authoritative; never used for counters, locks or deduplication. |
+| Queues `INGEST_QUEUE` / `INGEST_DLQ` | Pointer queue and dead-letter queue carrying R2 keys and metadata from `ingest`, `public` and `app` to `processor`. | At-least-once delivery; idempotent processing with dead-letter triage. |
+| Durable Objects & Workflow | `TenantCoordinator`, `InboundAdmissionState`, `PreQueueDurableInbox`, `InboundExtractionCounterState`, `AuthenticatedApiRateLimiter`, `MtaStsPublicationCoordinator`, `ChatThreadState`, `ReleaseProofState`, `SmtpProbeContainer`, and `PendingChangeWorkflow`. | Serialised per-tenant state, admission control, rate limiting, container lifecycle and approval workflows. |
+| `EMAIL` | Outbound Send Email binding on `processor`, `app` (destination allowlisted) and `relay`. | Used for alert/digest notifications, scheduled summaries and isolated relay delivery. |
 
-Every D1 table is tenant-scoped, including single-tenant deployments. The
-single-tenant default is a value of `default`, not an excuse to remove the
-tenant key from storage or queries.
+Every D1 table is tenant-scoped, including single-tenant deployments (`default` is a real tenant
+key, never a reason to omit tenant predicates).
 
 ## Ingest pipeline
 
-Both input paths converge on the same immutable archive and pointer message.
-The processor re-verifies the report type; hints supplied by an edge handler
-are not trusted as parser authority.
+Both report-receiving paths converge on the same immutable R2 archive and pointer queue. The
+processor re-verifies report types from content rather than trusting edge hints.
 
 ```text
   DMARC aggregate/failure email                  SMTP TLS report over HTTPS
@@ -178,38 +158,34 @@ are not trusted as parser authority.
                +----------------------+----------------------+
                                       v
                            +-----------------------+
-                           | R2 immutable archive |
+                           | R2 immutable archive  |
                            +-----------+-----------+
                                        |
                          pointer + envelope metadata
                                        v
                            +-----------------------+
-                           | ingest queue / DLQ   |
+                           | ingest queue / DLQ    |
                            +-----------+-----------+
                                        v
                            +-----------------------+
-                           | processor Worker     |
+                           | processor Worker      |
                            | harden -> unwrap ->   |
                            | detect -> parse       |
                            +-----+--------+--------+
                                  |        |        \
-                                 |        |         +--> R2 reference data
-                                 |        +------------> KV DNS/enrichment cache
-                                 +---------------------> D1 report detail and triage
+                                 |        |         +--> R2 reference data / SMTP_PROBE
+                                 |        +------------> KV DNS & enrichment cache
+                                 +---------------------> D1 report detail, assessments & alerts
                                           \
-                                           +------------> Analytics rollups
+                                           +-----------> Analytics rollups & EMAIL alerts
 
-                    authenticated dashboard/API
+                    authenticated dashboard & /api/v1
                                ^
                                |
-                         +-----+-----+
-                         | app Worker |
-                         +-----------+
+                         +-----+-----+     RPC     +------------------------+
+                         | app Worker +----------->| report_auth_dns Worker |
+                         +-----------+             +------------------------+
 ```
-
-The processor records warnings and unknown outcomes alongside the report
-pointer. A failure that can be retried stays on the queue; a permanently
-unusable message is sent to the dead-letter path with its failure context.
 
 ## Local development
 
@@ -218,37 +194,29 @@ unusable message is sent to the dead-letter path with its failure context.
 The demo dataset uses a dedicated `demo` tenant and reserved example domains and addresses. Seed it
 locally with:
 
-```bash
+```sh
 just demo-seed
 ```
 
-Run the authenticated app Worker with `DEMO_MODE=true`. That flag selects only the `demo` tenant for
-app reads and adds a persistent fictional-data banner; ingest and processor Workers keep their
-normal tenant and the demo seed creates no ingest address. `DEMO_MODE` stays unset in production.
-
+Run the authenticated `app` Worker with `DEMO_MODE=true`. That flag selects only the `demo` tenant
+for app reads and adds a persistent fictional-data banner; `DEMO_MODE` stays unset in production.
 Remove the fictional dataset with:
 
-```bash
+```sh
 just demo-teardown
 ```
 
-Remote seed or teardown additionally requires `--remote --confirm-demo-tenant=demo`; the explicit
-confirmation prevents an accidental remote tenant deletion.
+Remote seed or teardown additionally requires `--remote --confirm-demo-tenant=demo`.
 
-Use Node.js 24 or newer. The local harness starts four separate Worker
-processes, disables remote bindings, and persists synthetic D1, R2, KV and
-queue state under the ignored `.wrangler/dx-state` directory.
+### Running the local harness
 
-Install dependencies and build the client bundle:
+Use Node.js 24 or newer. The local harness starts four separate Worker processes, disables remote
+bindings, and persists synthetic D1, R2, KV and Queue state under the ignored `.wrangler/dx-state`
+directory:
 
 ```sh
 just setup
 just build
-```
-
-Start the four local Workers in one terminal:
-
-```sh
 just run
 ```
 
@@ -258,8 +226,8 @@ In a second terminal, apply migrations and load the reserved-domain fixture:
 just seed
 ```
 
-In a third terminal, send the synthetic email fixture through local email
-ingest. The fixture is `test/fixtures/dx/email-message.eml`:
+In a third terminal, send the synthetic email fixture (`test/fixtures/dx/email-message.eml`)
+through local email ingest:
 
 ```sh
 just trigger-email
@@ -267,70 +235,48 @@ just trigger-email
 
 The local Worker ports are:
 
-| Surface   |   Port |
-| --------- | -----: |
-| app       | `8787` |
-| ingest    | `8788` |
-| processor | `8789` |
-| public    | `8790` |
+| Surface | Port |
+| --- | ---: |
+| `app` | `8787` |
+| `ingest` | `8788` |
+| `processor` | `8789` |
+| `public` | `8790` |
 
-The fixture uses only reserved `.invalid` addresses. The app still rejects
-requests without a valid access JWT; that fail-closed behaviour is expected in
-the local configuration. To run the client development loop, start the
-repository's frontend development command after the local Workers are running:
+To run the client development loop after the local Workers are running:
 
 ```sh
 npx vite dev
 ```
 
-The local configs deliberately contain no account, zone or remote-resource
-identifiers. Do not turn on remote bindings for local development.
+Local configs contain no account, zone or remote-resource identifiers. Do not enable remote
+bindings for local development.
 
-## Operator setup
+## Self-hosting and operator setup
 
-Production configuration supplies the resource identifiers and secrets outside
-the tracked repository. At minimum, an operator must provide:
+See [docs/operators/self-hosting.md](docs/operators/self-hosting.md) for the one-command
+`just bootstrap` flow and full manual checklist, and
+[docs/operations/configuration.md](docs/operations/configuration.md) for every variable, binding
+and secret.
 
-- the reporting domain and tenant configuration;
-- authenticated access issuer and audience values for the app Worker;
-- the raw-report and decompressed-payload ceilings;
-- the D1, R2, queue, cache and rollup resources named by the bindings above;
-- DNS credentials only where the deployment is authorised to publish external
-  report-destination authorisation records; and
-- an external SMTP prober if live port-25 evidence is required.
-
-For each monitored domain, publish its generated report address in the domain's
-DMARC reporting settings. Central addresses have the shape
-`<report-token>@<reporting-domain>`; per-zone routing uses the monitored domain
-as the route. Configure TLS reporting to the public `POST /v1/tls` endpoint and
-serve MTA-STS policy at `/.well-known/mta-sts.txt` on the public policy hostname.
-
-Never commit secrets, real monitored domains, report addresses, tenant values,
-account or zone identifiers, or custom production hostnames to this repository.
-The tracked configuration is a shape for deployment; deployment-specific
-values belong in the operator's secret and resource configuration.
+Never commit secrets, real monitored domains, report addresses, tenant values, account or zone
+identifiers, or custom production hostnames to this repository. Tracked `wrangler.jsonc` carries
+placeholder identifiers and `.example.invalid` hostnames; live values are injected at deploy time.
 
 ## Verification
 
-The proportionate repository checks are:
+Run the standing local gate and bundle preflight:
 
 ```sh
-npm run typecheck
-npm run lint
-npm test
-npm run deploy:dry-run
+just check
+just deploy-dry-run
 ```
 
-The dry-run command validates all six Worker entrypoints against the pinned
-root configuration. A successful bundle does not prove that an external SMTP
-prober is configured or that live DNS, mail routing and access policy are
-correctly provisioned. It also does not make the unfinished assessment, browser
-or alert surfaces complete.
+`just deploy-dry-run` validates all nine Worker environments against the preflight-resolved
+configuration without cloud credentials. See [docs/operations/deployment.md](docs/operations/deployment.md)
+for the full CI and release pipeline.
 
 ## Bundled data and licensing
 
-This repository bundles small project-authored factual catalogues and fetches
-the larger third-party reference datasets at runtime. The complete inventory,
-licences, provenance, redistribution verdicts and contribution process are in
-[docs/data-sources/README.md](docs/data-sources/README.md). Refreshable reference
-data retains the previous good version when a refresh fails.
+This repository bundles small project-authored factual catalogues and fetches larger third-party
+reference datasets at runtime. The complete inventory, licences, provenance and redistribution
+verdicts are in [docs/data-sources/README.md](docs/data-sources/README.md).

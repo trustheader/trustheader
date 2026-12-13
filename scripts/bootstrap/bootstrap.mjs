@@ -11,14 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import { parseJsonc as parseJsoncText } from "../shared/jsonc.mjs";
 
-const WORKER_DEPLOY_ORDER = [
-  "smtp_probe",
-  "processor",
-  "ingest",
-  "report_auth_dns",
-  "app",
-  "public",
-];
+const CORE_WORKER_DEPLOY_ORDER = ["public", "processor", "ingest", "report_auth_dns", "app"];
+const R2_BUCKET_SUFFIXES = ["archive", "reference-data", "hosted-assets"];
 const PREFIX_PATTERN = /^[a-z](?:[a-z0-9-]{0,31}[a-z0-9])?$/;
 const HOST_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const D1_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -26,6 +20,12 @@ const KV_ID_PATTERN = /^(?:[0-9a-f]{32}|[0-9a-f-]{36})$/i;
 
 function fail(message) {
   throw new Error(message);
+}
+
+function workerDeployOrder(options) {
+  return options.with_smtp_probe
+    ? ["smtp_probe", ...CORE_WORKER_DEPLOY_ORDER]
+    : [...CORE_WORKER_DEPLOY_ORDER];
 }
 
 function isLocalContainerImagePath(value) {
@@ -37,7 +37,12 @@ function isLocalContainerImagePath(value) {
 }
 
 function parseArguments(argumentsList) {
-  const options = { jurisdiction: null, output: null };
+  const options = {
+    jurisdiction: null,
+    output: null,
+    skip_gate: false,
+    with_smtp_probe: false,
+  };
   const valueFlags = new Set([
     "--config",
     "--output",
@@ -48,9 +53,14 @@ function parseArguments(argumentsList) {
     "--public-host",
     "--jurisdiction",
   ]);
+  const booleanFlags = new Set(["--skip-gate", "--with-smtp-probe"]);
   for (let index = 0; index < argumentsList.length; index += 1) {
     const flag = argumentsList[index];
     if (flag === "--help" || flag === "-h") return { help: true };
+    if (booleanFlags.has(flag)) {
+      options[flag.slice(2).replaceAll("-", "_")] = true;
+      continue;
+    }
     if (!valueFlags.has(flag)) fail(`unknown argument: ${flag}`);
     const value = argumentsList[index + 1];
     if (value === undefined || value.startsWith("--")) fail(`missing value for ${flag}`);
@@ -104,10 +114,16 @@ function usage() {
     --application-host <app-host> \\
     --admin-identities-file <private-mode-0600-file> \\
     --public-host <public-host> \\
-    [--jurisdiction eu] [--output <ephemeral-config.json>]
+    [--jurisdiction eu] [--with-smtp-probe] [--skip-gate] [--output <resolved-config.json>]
 
-The command validates the repository, discovers or creates D1, R2, KV, and Queue resources,
-renders an ephemeral resolved configuration, applies migrations, and deploys all six core Workers.
+The command builds client assets (unless --skip-gate is passed), discovers or creates D1, R2
+(archive, reference-data, hosted-assets), KV, and Queue resources, writes a durable resolved
+configuration (.wrangler/wrangler.selfhost.json by default), preflights each selected Worker,
+applies migrations, and deploys the five core Workers in dependency order (public before processor).
+Bootstrap defers CHAT_PRODUCT on public and PENDING_CHANGE_DETECTOR on processor until app
+is available, then redeploys each affected Worker with its callback.
+Pass --with-smtp-probe (requires Docker for Cloudflare Containers) to include smtp_probe; without
+it, SMTP_PROBE is omitted cleanly and port-25 checks report skipped.
 The administrator source must be a mode-0600 private file containing a nonempty comma-separated list;
 the command uses it only to create an ephemeral app secrets file. It never writes the input configuration.
 Re-run the same command after any failure.`;
@@ -130,9 +146,9 @@ function asArray(value) {
   return Array.isArray(value) ? value : [];
 }
 
-function requireEnvironments(config) {
+function requireEnvironments(config, deployOrder) {
   if (config.env === null || typeof config.env !== "object") fail("configuration must define env");
-  for (const name of WORKER_DEPLOY_ORDER) {
+  for (const name of deployOrder) {
     if (config.env[name] === null || typeof config.env[name] !== "object") {
       fail(`configuration is missing env.${name}`);
     }
@@ -168,17 +184,20 @@ function stableNamespace(prefix, ordinal) {
 }
 
 function resolvedConfiguration(config, options, identifiers) {
-  requireEnvironments(config);
+  const deployOrder = workerDeployOrder(options);
+  requireEnvironments(config, deployOrder);
   const configDirectory = path.dirname(path.resolve(options.config));
   const names = {
     database: options.prefix,
     archive: `${options.prefix}-archive`,
     reference: `${options.prefix}-reference-data`,
+    hostedAssets: `${options.prefix}-hosted-assets`,
     ingestQueue: `${options.prefix}-ingest`,
     dlq: `${options.prefix}-ingest-dlq`,
     cache: `${options.prefix}-cache`,
     processor: `${options.prefix}-processor`,
     reportAuth: `${options.prefix}-report-authorization-dns`,
+    pendingChangesWorkflow: `${options.prefix}-pending-changes`,
   };
   const workerNames = {
     ingest: `${options.prefix}-ingest`,
@@ -187,7 +206,14 @@ function resolvedConfiguration(config, options, identifiers) {
     smtp_probe: `${options.prefix}-smtp-probe`,
     app: `${options.prefix}-app`,
     public: `${options.prefix}-public`,
+    mcp: `${options.prefix}-mcp`,
+    relay_control: `${options.prefix}-relay-control`,
+    relay: `${options.prefix}-relay`,
   };
+
+  if (!options.with_smtp_probe) {
+    delete config.env.smtp_probe;
+  }
 
   for (const [environmentName, environment] of Object.entries(config.env)) {
     if (environment === null || typeof environment !== "object") continue;
@@ -230,6 +256,7 @@ function resolvedConfiguration(config, options, identifiers) {
     for (const binding of asArray(environment.r2_buckets)) {
       if (binding?.binding === "ARCHIVE") binding.bucket_name = names.archive;
       if (binding?.binding === "REFERENCE_DATA") binding.bucket_name = names.reference;
+      if (binding?.binding === "HOSTED_ASSETS") binding.bucket_name = names.hostedAssets;
       if (options.jurisdiction === null) delete binding.jurisdiction;
       else binding.jurisdiction = options.jurisdiction;
     }
@@ -247,11 +274,34 @@ function resolvedConfiguration(config, options, identifiers) {
     }
     for (const binding of asArray(environment.durable_objects?.bindings)) {
       if (binding?.name === "TENANT_COORDINATOR" && binding.script_name !== undefined) {
-        binding.script_name = names.processor;
+        binding.script_name = workerNames.processor;
+      }
+      if (binding?.name === "RELEASE_PROOF_STATE" && binding.script_name !== undefined) {
+        binding.script_name = workerNames.public;
       }
     }
-    for (const service of asArray(environment.services)) {
-      if (service?.binding === "REPORT_AUTH_DNS") service.service = names.reportAuth;
+    for (const workflow of asArray(environment.workflows)) {
+      if (workflow?.binding === "PENDING_CHANGES_WORKFLOW") {
+        workflow.name = names.pendingChangesWorkflow;
+      }
+    }
+    if (Array.isArray(environment.services)) {
+      const updatedServices = [];
+      for (const service of environment.services) {
+        if (service?.binding === "SMTP_PROBE") {
+          if (!options.with_smtp_probe) continue;
+          service.service = workerNames.smtp_probe;
+        } else if (service?.binding === "REPORT_AUTH_DNS") {
+          service.service = workerNames.report_auth_dns;
+        } else if (service?.binding === "CHAT_PRODUCT") {
+          service.service = workerNames.app;
+        } else if (service?.binding === "RELAY_CONTROL") {
+          service.service = workerNames.relay_control;
+        }
+        updatedServices.push(service);
+      }
+      if (updatedServices.length === 0) delete environment.services;
+      else environment.services = updatedServices;
     }
     for (const dataset of asArray(environment.analytics_engine_datasets)) {
       if (dataset?.binding === "ANALYTICS") dataset.dataset = options.prefix;
@@ -269,6 +319,14 @@ function resolvedConfiguration(config, options, identifiers) {
       if ("APPLICATION_BASE_URL" in environment.vars) {
         environment.vars.APPLICATION_BASE_URL = `https://${options.application_host}`;
       }
+      if ("PUBLIC_HOSTED_ASSET_ORIGIN" in environment.vars) {
+        environment.vars.PUBLIC_HOSTED_ASSET_ORIGIN = `https://${options.public_host}`;
+      }
+      if ("TELEMETRY_SERVICE_NAME" in environment.vars) {
+        environment.vars.TELEMETRY_SERVICE_NAME =
+          workerNames[environmentName] ?? `${options.prefix}-${environmentName}`;
+      }
+      delete environment.vars.OTLP_EXPORT_ENDPOINT;
       if (environmentName === "ingest") {
         environment.vars.OUT_OF_SCOPE_MAIL_DISPOSITION = "reject";
       }
@@ -279,7 +337,7 @@ function resolvedConfiguration(config, options, identifiers) {
   }
   delete config.env.app.routes;
   delete config.env.public.routes;
-  return { config, names };
+  return { config, deployOrder, names };
 }
 
 async function readAdministratorIdentities(fileName) {
@@ -323,6 +381,22 @@ async function writeAppSecretsFile(prefix, administratorIdentities) {
     throw error;
   }
   return { directory, fileName };
+}
+
+// Processor needs public's Durable Object and app needs processor's. Defer the callback to app.
+async function stagePublicConfig(config, directory) {
+  const services = asArray(config.env.public.services);
+  const retained = services.filter(
+    (service) => service?.binding !== "CHAT_PRODUCT" || service.service !== config.env.app.name,
+  );
+  if (retained.length === services.length) return null;
+
+  const staged = structuredClone(config);
+  if (retained.length === 0) delete staged.env.public.services;
+  else staged.env.public.services = retained;
+  const fileName = path.join(directory, "public.json");
+  await writeFile(fileName, JSON.stringify(staged), { mode: 0o600, flag: "wx" });
+  return fileName;
 }
 
 async function defaultRunCommand(command, args, { quiet = false } = {}) {
@@ -474,7 +548,7 @@ async function ensureResources(options, runCommand, write) {
   const d1 = await ensureD1(options, runCommand, write);
   const r2ListArgs = ["r2", "bucket", "list"];
   if (options.jurisdiction !== null) r2ListArgs.push("--jurisdiction", options.jurisdiction);
-  for (const suffix of ["archive", "reference-data"]) {
+  for (const suffix of R2_BUCKET_SUFFIXES) {
     const name = `${options.prefix}-${suffix}`;
     const createArgs = ["r2", "bucket", "create", name];
     if (options.jurisdiction !== null) createArgs.push("--jurisdiction", options.jurisdiction);
@@ -502,6 +576,9 @@ function manualSteps(options, outputPath) {
     options.jurisdiction === "eu"
       ? "D1 and R2 were created with EU jurisdiction. This is storage-layer only: KV and Worker compute are not covered, and this release's existing getByName Durable Object path is not EU-pinned."
       : "No storage jurisdiction was requested. Jurisdiction cannot be retrofitted; create replacement resources if this choice changes.";
+  const smtpProbeNote = options.with_smtp_probe
+    ? "smtp_probe was deployed alongside the five core Workers. Configure SMTP_PROBE_SIGNING_IDENTITIES on processor and SMTP_PROBE_VERIFYING_IDENTITIES on smtp_probe to enable signed live probes."
+    : "smtp_probe was skipped (omit Docker/Containers by default). Port-25 STARTTLS/DANE checks report skipped until you re-run bootstrap with --with-smtp-probe.";
   return `
 Bootstrap completed. Resolved configuration: ${outputPath}
 
@@ -510,8 +587,9 @@ Manual steps still required:
 2. Access policy and roles: create and test an allow policy for ${options.application_host}. Keep in-code JWT verification enabled and do not cover the public Worker. Authenticate as the configured administrator, then use the product roles route to grant automation its role and read the result back.
 3. Email Routing: onboard ${options.reporting_domain}, route its catch-all to ${options.prefix}-ingest, and add exact human-address rules first if the zone also receives personal mail.
 4. DNS/custom hostnames: attach ${options.application_host} only to the authenticated app Worker and ${options.public_host} only to the anonymous public Worker, then confirm valid certificates. Bootstrap deliberately creates no DNS records.
-5. Outbound email and telemetry: the bootstrap intentionally removes account-specific send_email, Secrets Store, and OTLP destination bindings from the ephemeral config. Add deployment-specific bindings in your private config and redeploy when ready.
-6. Live proof: add a monitored domain, publish the generated DMARC records, and run the guide's synthetic ingest plus anonymous public-boundary checks.
+5. Outbound email and telemetry: the bootstrap intentionally removes account-specific send_email, Secrets Store, OTLP_EXPORT_ENDPOINT, and OTLP destination bindings from the resolved config. Add deployment-specific bindings in your private config and redeploy when ready.
+6. Optional Workers: ${smtpProbeNote} Deploy mcp, relay_control and relay separately only if you use those surfaces.
+7. Live proof: add a monitored domain, publish the generated DMARC records, and run the guide's synthetic ingest plus anonymous public-boundary checks.
 
 Jurisdiction boundary: ${jurisdiction}
 
@@ -532,27 +610,29 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
   const administratorIdentities = await readAdministratorIdentities(options.admin_identities_file);
   const appSecrets = await writeAppSecretsFile(options.prefix, administratorIdentities);
   try {
-    write("Running the repository gate before creating remote resources");
-    await runCommand("npm", ["run", "gate"]);
+    if (options.skip_gate) {
+      write("Skipping pre-bootstrap client build (--skip-gate)");
+    } else {
+      write("Building client assets before creating remote resources");
+      await runCommand("npm", ["run", "build"]);
+    }
     const identifiers = await ensureResources(options, runCommand, write);
     const source = await readFile(options.config, "utf8");
-    const { config } = resolvedConfiguration(
+    const { config, deployOrder } = resolvedConfiguration(
       parseJsonc(options.config, source),
       options,
       identifiers,
     );
-    let outputPath;
-    if (options.output === null) {
-      const directory = await mkdtemp(path.join(os.tmpdir(), `${options.prefix}-bootstrap-`));
-      outputPath = path.join(directory, "wrangler.resolved.json");
-    } else {
-      outputPath = path.resolve(options.output);
-      await mkdir(path.dirname(outputPath), { recursive: true });
-    }
+    const outputPath =
+      options.output === null
+        ? path.resolve(path.dirname(options.config), ".wrangler", "wrangler.selfhost.json")
+        : path.resolve(options.output);
+    await mkdir(path.dirname(outputPath), { recursive: true });
     await writeFile(outputPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
     await chmod(outputPath, 0o600);
+    const stagedPublic = await stagePublicConfig(config, appSecrets.directory);
 
-    for (const environment of WORKER_DEPLOY_ORDER) {
+    for (const environment of deployOrder) {
       await runCommand("wrangler", [
         "deploy",
         "--dry-run",
@@ -584,8 +664,9 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
       "--env",
       "processor",
     ]);
-    for (const environment of WORKER_DEPLOY_ORDER) {
-      const argumentsForEnvironment = ["deploy", "--config", outputPath, "--env", environment];
+    for (const environment of deployOrder) {
+      const configPath = environment === "public" ? (stagedPublic ?? outputPath) : outputPath;
+      const argumentsForEnvironment = ["deploy", "--config", configPath, "--env", environment];
       if (environment === "app") {
         argumentsForEnvironment.push("--secrets-file", appSecrets.fileName);
       }
@@ -597,6 +678,9 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
       if (environment === "app" && stagedProcessor) {
         await runCommand("wrangler", ["deploy", "--config", outputPath, "--env", "processor"]);
       }
+    }
+    if (stagedPublic) {
+      await runCommand("wrangler", ["deploy", "--config", outputPath, "--env", "public"]);
     }
     write(manualSteps(options, outputPath));
   } finally {

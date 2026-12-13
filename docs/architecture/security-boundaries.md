@@ -4,12 +4,18 @@ This is the first page a security reviewer should read. It covers where the dash
 reachable, how a request is authenticated, how a tenant is isolated at the database layer, and how
 the authenticated API is rate limited.
 
-## The two-Worker separation
+## The nine-Worker separation
 
-TrustHeader separates mail infrastructure from the dashboard. The `public` Worker serves the SMTP
-TLS report endpoint and hosted MTA-STS policies without credentials. The `ingest` Worker receives
-mail through Email Routing, not HTTP. The dashboard and `/api/v1` live on a separate Worker, `app`,
-gated by Cloudflare Access.
+TrustHeader separates anonymous mail infrastructure, private control-plane Workers and the
+authenticated dashboard across nine separate deployable Workers (`wrangler.jsonc`). The `public`
+Worker serves hosted MTA-STS policies, hosted BIMI assets, the anonymous `POST /v1/tls` SMTP TLS
+report endpoint and signed chat callbacks (`CHAT_PRODUCT` RPC to `app`). The `ingest` Worker
+receives mail through Email Routing, not HTTP. The dashboard and `/api/v1` live on `app`, gated by
+Cloudflare Access and in-code JWT verification. `mcp` serves read-only `/mcp` over bearer-token
+authentication on its dedicated `workers.dev` hostname. `report_auth_dns`, `smtp_probe` and
+`relay_control` have no public HTTP surface and are reachable only over private service bindings;
+`relay` handles isolated outbound relay traffic on its own custom domain with no D1 or Secrets
+Store bindings.
 
 These are separate deployables so that mixing an anonymous route into the authenticated Worker, or a
 dashboard route into the anonymous one, is impossible rather than merely discouraged.
@@ -17,7 +23,8 @@ dashboard route into the anonymous one, is impossible rather than merely discour
 !!! danger "Standing rule"
     No route on the dashboard hostname may be served by the `public` Worker, and no public path may
     be served by the `app` Worker, however convenient it looks. The public and authenticated Workers
-    never converge.
+    never converge. `public` reaches `app` only through the typed `CHAT_PRODUCT` RPC entrypoint for
+    signed chat callbacks, never for dashboard or session traffic.
 
 ## Why Access alone is not sufficient, and never was
 
@@ -143,17 +150,18 @@ rejected with 500 `configuration-error` rather than silently admitted. A rejecte
 429 `rate-limit-exceeded` with a `retry-after` header carrying the admission's advised wait, in
 seconds.
 
-## The unreachable Worker
+## The unreachable Workers
 
-`report_auth_dns` publishes external report-authorisation DNS records and holds the API token and
-zone ID needed to do it. Its `fetch` handler is hard-coded to return 404 to every HTTP request
-(`src/workers/report-authorization-dns.ts:41-43`) — it has no route, no `workers.dev` address, and no
-preview URL to attach one to. The only way to invoke it is a service binding from `app`, which calls
-its RPC methods (`reconcile`, `processDue`) directly rather than over HTTP.
+Three Workers have no external HTTP surface and are reachable only over private service bindings:
 
-The tenant this Worker acts on is fixed at bind time through the service binding's static `props`
-(`ReportAuthorizationDnsProps.tenantId`), not read from the request. A caller with access to the
-service binding cannot select a different tenant than the one the binding was configured with. This
-narrows what the DNS-publishing credential — the API token and zone ID resolved inside
-`serviceFor` (`src/workers/report-authorization-dns.ts:64-92`) — can be made to do: there is no
-request shape that gets it to act on a tenant other than the one baked into the binding.
+- `report_auth_dns` publishes external report-authorisation and dynamic hosted-SPF DNS records and
+  holds the reporting-zone API token and zone ID. Its `fetch` handler returns 404 to every HTTP
+  request (`src/workers/report-authorization-dns.ts`), with no route, `workers.dev` address or
+  preview URL. Only `app` can invoke its RPC methods through `REPORT_AUTH_DNS`, with `tenantId`
+  fixed at bind time in static `props`.
+- `smtp_probe` runs the singleton Cloudflare Container (`SmtpProbeContainer`) for live port-25
+  STARTTLS, certificate and DANE checks. It has no routes, no `workers.dev` address and no preview
+  URL, and is reachable only through `processor`'s signed `SMTP_PROBE` service binding.
+- `relay_control` owns D1 admission and state for outbound relay traffic. It has no routes, no
+  `workers.dev` address and no `EMAIL` binding, and is reachable only through `relay`'s
+  `RELAY_CONTROL` service binding.

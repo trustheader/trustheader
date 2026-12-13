@@ -34,6 +34,13 @@ Only non-failure-sensitive `dmarc-aggregate`, `tlsrpt` and `unknown` raw objects
 Failure-sensitive raw messages are the deliberate exception: they expire under the failure-report
 retention window described below, raw-first, ahead of their derived rows.
 
+Two additional R2 buckets stay separate from `ARCHIVE`:
+
+- `HOSTED_ASSETS` (`app`, `public`) stores hosted BIMI assets, never raw reports or inbound mail
+  copies.
+- `REFERENCE_DATA` (`processor`, `app`) stores versioned Public Suffix List and IP-to-ASN datasets
+  that can be refreshed without touching raw report evidence.
+
 ## D1
 
 Every table is tenant-scoped, including single-tenant deployments (the default tenant value is the
@@ -78,8 +85,8 @@ compare-and-swap (`src/storage/cache.ts:1-6`).
 
 | Queue | Role | Retry configuration |
 |---|---|---|
-| `dmarc-reporties-ingest` (`INGEST_QUEUE`) | Main pointer queue. Producers: `ingest`, `public`, and `app` for operator report import (`reportImportFor`, `src/workers/app.ts:491`). Consumer: `processor`. | `max_retries: 5`, `retry_delay: 30` seconds, dead-letters to `dmarc-reporties-ingest-dlq` |
-| `dmarc-reporties-ingest-dlq` (`INGEST_DLQ`) | Dead-letter queue. Consumer: `processor`. | `max_retries: 5`, `retry_delay: 30` seconds, **no `dead_letter_queue` configured** |
+| `prd-trustheader-ingest` (`INGEST_QUEUE`) | Main pointer queue. Producers: `ingest`, `processor`, `public`, and `app` for operator report import (`src/workers/app.ts`). Consumer: `processor`. | `max_retries: 5`, `retry_delay: 30` seconds, dead-letters to `prd-trustheader-ingest-dlq` |
+| `prd-trustheader-ingest-dlq` (`INGEST_DLQ`) | Dead-letter queue. Producer and consumer: `processor`. | `max_retries: 5`, `retry_delay: 30` seconds, **no `dead_letter_queue` configured** |
 
 The dead-letter queue has no further dead-letter destination (`wrangler.jsonc`, `processor` env,
 `queues.consumers`): a message that exhausts its retries on the DLQ itself is not automatically moved

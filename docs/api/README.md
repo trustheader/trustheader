@@ -40,20 +40,23 @@ and the artifact.
 
 | Group | Covers |
 |---|---|
-| Overview | `/api/v1/overview` — the dashboard landing summary. |
-| Domains | `/api/v1/domains` and `/api/v1/domains/:domain` — monitored-domain CRUD, verification, and the delegation-exit bundle. |
+| Overview | `/api/v1/overview` - the dashboard landing summary. |
+| Domains | `/api/v1/domains` and `/api/v1/domains/:domain` - monitored-domain CRUD, verification, hosted SPF, MTA-STS transitions, RDAP registration and the delegation-exit bundle. |
 | Reports | `/api/v1/reports`, its detail, raw and evidence sub-routes, and the authenticity-override toggle. |
 | Failure reports | `/api/v1/failure-reports` tenant-scoped listing/detail and per-report complete raw-plus-derived deletion; domain purge is separately bounded. |
 | Report import | `/api/v1/reports/import` and `/api/v1/reports/reprocess`. |
 | Assessments | `/api/v1/assessments` list and trigger, and `/api/v1/assessments/:runId` detail. |
-| Export | `/api/v1/export` — the streamed bulk data-exit route (see below). |
+| Inbound analysis | `/api/v1/inbound/*` - opt-in inbound-copy setup, correspondent inventory, header-derived evidence, posture summaries and signals. |
+| Compliance | `/api/v1/compliance-evidence` - deterministic point-in-time posture evidence pack export. |
+| Export | `/api/v1/export` - the streamed bulk data-exit route (see below). |
 | Scheduled exports | `/api/v1/scheduled-exports` CRUD and its artifact sub-route. |
-| Product surfaces | `/api/v1/report-surface` and `/api/v1/assessment-surface` — aggregated read surfaces behind the reports and assessments detail pages. |
+| Product surfaces | `/api/v1/report-surface` and `/api/v1/assessment-surface` - aggregated read surfaces behind the reports and assessments detail pages. |
 | Sources | `/api/v1/sources` and its detail, onboarding, decision, history and observation sub-routes. |
-| TLS | `/api/v1/tls` — SMTP TLS reporting analytics. |
-| MTA-STS | `/api/v1/mta-sts/preview`. |
+| TLS | `/api/v1/tls` - SMTP TLS reporting analytics. |
+| MTA-STS & BIMI | `/api/v1/mta-sts/*` and hosted BIMI asset management routes. |
 | Alerts | `/api/v1/alerts/rules`, `/channels`, `/history`, `/digests` and `/template-trigger`. |
-| Rollout | `/api/v1/rollout` — enforcement rollout state. |
+| Roles & audit | `/api/v1/roles` and `/api/v1/audit` - Access role assignments and append-only audit log reads. |
+| Rollout | `/api/v1/rollout` - enforcement rollout state. |
 | Diagnostics | `/api/v1/diagnostics`. |
 
 The Reports interface uses the collection route to state whether another archive-index page exists,

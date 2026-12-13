@@ -120,19 +120,27 @@ The following boundaries are intentional:
 | Browser or API client to the `app` Worker                       | A request is untrusted until the Worker has verified the access token. Hostname-level access controls are not sufficient because the Worker can have several reachable hostnames. | Verify the JWT in code for every request and handler, including issuer, audience, signature, algorithm, and time claims. Keep `workers_dev` disabled, require Worker-level access controls, authenticate before asset or storage work, and return no public route from this Worker.                                      |
 | Queue and scheduled work to the `processor` Worker              | Queue delivery is at-least-once and unordered. A message may point at attacker-controlled content already stored in the archive.                                                  | Make processing idempotent, use tenant-scoped database uniqueness for deduplication, retry through the queue and dead-letter path, and preserve unknown or malformed payloads for triage rather than dropping them.                                                                                                      |
 | Workers to storage and external services                        | Bindings and configured services are operator-controlled, but their responses can be stale, unavailable, malformed, or more privileged than needed.                               | Use least-privilege bindings, bounded I/O, freshness assertions for feeds, fail open only for non-security enrichment, and fail closed for authentication and authorisation. Never let a request-scoped value live in module scope.                                                                                      |
-| Authenticated service to an optional SMTP prober                | A prober is a high-impact network primitive and must not become an SSRF or mail-sending service.                                                                                  | Require signed, replay-protected requests; enforce tenant and target allowlists; resolve and pin a public address; reject private, loopback, link-local, multicast, and unspecified addresses; allow only port 25 and the defined handshake evidence; and apply per-principal, per-target, concurrency, and time limits. |
+| Authenticated service to the SMTP prober (`smtp_probe`)         | A prober is a high-impact network primitive and must not become an SSRF or mail-sending service.                                                                                  | Run the prober in a route-less singleton Cloudflare Container Worker reachable only via `processor`'s private `SMTP_PROBE` service binding; require signed, replay-protected requests; enforce tenant and target allowlists; resolve and pin a public address; reject private, loopback, link-local, multicast, and unspecified addresses; allow only port 25 and the defined handshake evidence; and apply per-principal, per-target, concurrency, and time limits. |
+| Read-only MCP client to the `mcp` Worker                        | Exposed on a dedicated `workers.dev` hostname; any internet client can attempt to connect.                                                                                        | Verify `Authorization: Bearer <token>` in code with timing-safe comparison before routing; fail closed when `MCP_AUTH_TOKEN` is missing or unreadable; restrict to read-only tenant-scoped queries; keep preview URLs and custom routes disabled. |
+| Isolated outbound mail relay (`relay` and `relay_control`)      | Outbound relay sending must not expose D1 data or Secrets Store credentials on a public route, and caller input must never choose the sender address.                             | Keep `relay` on its own custom domain with `EMAIL` and a fixed `RELAY_FROM_ADDRESS` and zero D1 or Secrets Store bindings; keep `relay_control` route-less with D1 access, reachable only through `relay`'s private `RELAY_CONTROL` service binding. |
 
-The five Workers are separate deployables and are security boundaries:
+The nine Workers are separate deployables and are security boundaries:
 
-- `ingest` receives email events and does the minimum archive-and-enqueue work.
-- `processor` has queue and scheduled responsibilities and no public surface.
-- `app` serves the authenticated dashboard and API only.
-- `report_auth_dns` exposes only a tenant-fixed RPC capability and is the sole holder of report-authorization DNS credentials.
-- `public` serves hosted policy and anonymous TLS-report ingress only.
+- `ingest` receives email events and handles admission, archival and metadata-only inbound extraction.
+- `processor` has queue and scheduled responsibilities and no public HTTP surface.
+- `app` serves the authenticated dashboard, `/api/v1` API, `/source` notice and approval workflows only.
+- `report_auth_dns` exposes only tenant-fixed RPC capabilities and is the sole holder of report-authorisation and hosted-SPF DNS credentials.
+- `public` serves hosted MTA-STS policies, hosted BIMI assets, anonymous TLS-report ingress and signed chat callbacks only.
+- `mcp` serves the read-only, bearer-token-protected Streamable HTTP MCP endpoint on its dedicated `workers.dev` hostname.
+- `smtp_probe` is a route-less singleton Cloudflare Container Worker reachable only via `processor`'s private `SMTP_PROBE` service binding.
+- `relay_control` is a route-less D1-backed relay control plane reachable only via `relay`'s private `RELAY_CONTROL` service binding.
+- `relay` serves isolated outbound email relay traffic with no database or Secrets Store access.
 
 The public and authenticated Workers must not converge for convenience. In
 particular, a route on one Worker must not be used to bypass the access model
-of the other.
+of the other. `public` may call `app`'s `ChatProductEntrypoint` over the private
+`CHAT_PRODUCT` service binding only after signature verification for chat
+callbacks; it exposes no dashboard route or session authentication surface.
 
 ## Required controls
 
@@ -195,8 +203,8 @@ has a rolling retention window; that does not make the raw archive transient.
 
 Review dependency, Worker action, migration, and configuration changes before
 deployment, and keep the lockfile consistent with the declared dependency
-graph. Keep production configuration explicit and validate each of the four
-Worker bundles with the repository's configured dry-run command.
+graph. Keep production configuration explicit and validate all nine
+Worker bundles with the repository's configured dry-run command (`just deploy-dry-run`).
 
 Reference datasets are input to security-relevant enrichment and must be
 treated as supply-chain input. Record the licence and redistribution terms for
@@ -216,13 +224,14 @@ is responsible for:
 - setting `MAX_RAW_REPORT_BYTES` and `MAX_DECOMPRESSED_BYTES` to values that
   fit the deployment's memory and retention budget, and monitoring rejected,
   dead-lettered, unknown, and skipped work;
-- deploying the five Workers as separate environments, disabling unintended
-  development and preview surfaces, and confirming that the app Worker is
+- deploying the nine Workers as separate environments (or the five core Workers
+  when self-hosting without optional SMTP probe, MCP or relay services), disabling
+  unintended development and preview surfaces, and confirming that the app Worker is
   protected by both edge access policy and in-code JWT verification;
-- granting the app, ingest, processor, `report_auth_dns`, and public Workers
-  only the bindings they need; keeping the report-authorization service binding
-  private to app; protecting storage and log destinations; and rotating the
-  isolated DNS credentials without widening their reach;
+- granting every Worker only the bindings it needs; keeping private service bindings
+  (`REPORT_AUTH_DNS`, `SMTP_PROBE`, `CHAT_PRODUCT`, `RELAY_CONTROL`) isolated;
+  protecting storage and log destinations; and rotating isolated DNS and relay
+  credentials without widening their reach;
 - controlling tenant onboarding, dashboard membership, report-token issuance,
   custom-hostname or certificate validation, and the DNS records used for
   hosted policy and external report authorisation;
@@ -272,10 +281,12 @@ operators where they affect a conclusion:
   provide targeted diagnostic evidence rather than a complete independent
   validation implementation; a broken-chain differential is more useful than
   treating an unavailable query as a pass.
-- **SMTP probing is optional and external to the Worker isolate.** The Worker
-  cannot open outbound TCP port 25. Without an authorised prober, dependent
-  checks are `skipped`, not passed. Passive TLS-report evidence is useful but
-  is not equivalent to an active probe.
+- **SMTP probing runs outside the JavaScript Worker isolate.** A Worker isolate
+  cannot open outbound TCP port 25, so live probing runs in the built-in
+  `smtp_probe` Cloudflare Container Worker over a private service binding. When
+  `smtp_probe` is omitted in a self-hosted deployment without Docker, dependent
+  checks are `skipped`, not passed. Passive TLS-report evidence is useful but is
+  not equivalent to an active probe.
 - **Blocklist results are not a safe default through public DNS resolvers.**
   Some lists return resolver-use sentinels or misleading answers, and those
   sentinels can share the same address range as real listings. The service must
@@ -305,7 +316,7 @@ separate control and document it as part of that deployment's threat model.
 
 ## Scope and updates
 
-This policy covers the repository, its five Workers, the documented ingestion
+This policy covers the repository, its nine Workers, the documented ingestion
 and application interfaces, and the deployment configuration needed to run
 them. It does not authorise testing of the infrastructure of mail operators,
 DNS providers, identity providers, or other connected services.

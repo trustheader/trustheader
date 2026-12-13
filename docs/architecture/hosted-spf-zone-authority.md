@@ -2,16 +2,15 @@
 
 ## Status and authority
 
-**Decided on 2026-08-25.** Hosted SPF records live inside the existing
-reporting-domain authoritative zone. They use that zone's existing DNSSEC
-posture; this decision neither changes DNSSEC nor claims a new DNSSEC state.
-The repository and product owner is the accountable operations and incident
-role.
+**Decided on 2026-08-25; control plane implemented.** Hosted SPF records live inside the existing
+reporting-domain authoritative zone. They use that zone's existing DNSSEC posture; this decision
+neither changes DNSSEC nor claims a new DNSSEC state. The repository and product owner is the
+accountable operations and incident role.
 
-This public-safe record authorises the hosted-SPF control-plane contract in
-`MSS-0264.02` only. It does not authorise a DNS mutation, credential creation or
-rotation, resource creation, production record, or customer-zone access.
-Implementation and any live credential remain parked in `MSS-0264.03`.
+This public-safe record defines the authority boundary implemented by the hosted-SPF control plane
+and `report_auth_dns` publisher. It does not by itself authorise a DNS mutation, credential creation
+or rotation, resource creation, production record, or customer-zone access - every deployment
+provisions and authorises its own reporting-zone credentials outside the repository.
 
 ## Authoritative boundary
 

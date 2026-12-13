@@ -1,9 +1,11 @@
 # Self-hosting TrustHeader
 
 This guide deploys one TrustHeader instance to a Cloudflare account. It covers the repository's
-current six-Worker topology, every production binding, the initial bootstrap that CI deliberately
-does not perform, and a live report-ingest check. The bootstrap deploys five core Workers; the
-separately authenticated MCP Worker is the sixth deployable and is deployed manually.
+nine-Worker topology, every production binding, the initial bootstrap that CI deliberately
+does not perform, and a live report-ingest check. Bootstrap deploys the five core Workers by
+default (`public`, `processor`, `ingest`, `report_auth_dns`, `app`), optionally includes the
+Cloudflare Container `smtp_probe` Worker when `--with-smtp-probe` is passed, and leaves the
+separately configured `mcp`, `relay_control` and `relay` Workers to manual deployment when needed.
 
 ## Prerequisites
 
@@ -26,23 +28,29 @@ Have all of these before starting:
   Worker also verifies every Access JWT in code.
 - Node.js 24 or newer, npm, Git, and a local browser. Bootstrap commands use Wrangler through the
   repository's pinned dependency, so a global Wrangler installation is not required.
+- **Docker (optional):** required only if you pass `--with-smtp-probe` to build and deploy the
+  `smtp_probe` Cloudflare Container Worker for live port-25 STARTTLS, certificate and DANE checks.
+  Without Docker, omit `--with-smtp-probe`; bootstrap strips the `SMTP_PROBE` service binding
+  cleanly and dependent checks report `skipped`.
 - An external OTLP-compatible destination if you keep the tracked log and trace destinations. If
   you do not want external export, remove the `destinations` arrays before deployment and retain
-  Cloudflare dashboard persistence.
+  Cloudflare dashboard persistence (bootstrap strips owner-specific `destinations` and
+  `OTLP_EXPORT_ENDPOINT` automatically).
 
 Do not put account IDs, resource IDs, monitored domains, report addresses, Access identifiers or
 secrets in a public fork. The examples below use reserved domains and placeholders.
 
 ## Bootstrap in one command
 
-After `npm ci` and `npx wrangler login`, bootstrap the storage, Queues, migrations and the five core
-Workers with one command. The sixth deployable, the MCP Worker, is not part of this bootstrap and is
-deployed separately. The instance prefix becomes the private resource-name prefix. The command
-records the intended reporting, app and public hostnames in its generated configuration and manual
-handoff, but deliberately creates no DNS records or custom-hostname routes.
+After `just setup` (or `npm ci`) and `npx wrangler login`, bootstrap storage, Queues, migrations
+and the five core Workers (`public`, `processor`, `ingest`, `report_auth_dns`, `app`) with one
+command. Pass `--with-smtp-probe` (requires local Docker for Cloudflare Containers) to deploy
+`smtp_probe` alongside them, or `--skip-gate` to skip the pre-bootstrap client asset build if
+`dist/client` is already current. The `mcp`, `relay_control` and `relay` Workers are not part of
+this bootstrap and are deployed separately only if you use them.
 
 ```sh
-just bootstrap -- \
+just bootstrap \
   --config wrangler.jsonc \
   --prefix <instance-prefix> \
   --reporting-domain <reporting-domain> \
@@ -64,14 +72,24 @@ KV or Worker compute, or make this release's existing `TenantCoordinator.getByNa
 path EU-pinned. The full storage-layer boundary is documented under **EU storage jurisdiction
 (storage layer only)** below.
 
-The bootstrap runs the repository gate before creating anything remote. It then discovers or
-creates one D1 database, two R2 buckets, one KV namespace and two Queues; writes their resolved IDs
-only to a mode-0600 temporary configuration outside the checkout; preflights each of the five core
-Workers; applies pending D1 migrations; and deploys them in dependency order. It never edits
-`wrangler.jsonc`. Resource
-creation, migrations and Worker deploys are all safe to repeat. If any command fails, fix the
-reported cause and run the same command again; already-created resources are discovered and reused,
-and no cleanup or state file repair is needed.
+Bootstrap builds client assets (`npm run build`, unless `--skip-gate` is passed) rather than running
+the full developer test and policy gate. It then discovers or creates one D1 database, three R2
+buckets (`<prefix>-archive`, `<prefix>-reference-data`, `<prefix>-hosted-assets`), one KV namespace
+and two Queues; rewrites all cross-Worker Durable Object, service and Workflow bindings plus
+`PUBLIC_HOSTED_ASSET_ORIGIN` and `TELEMETRY_SERVICE_NAME`; strips owner-specific
+`OTLP_EXPORT_ENDPOINT`, `destinations`, `send_email` and `secrets_store_secrets`; writes the
+resolved configuration to a durable, gitignored mode-`0600` file
+(`.wrangler/wrangler.selfhost.json` by default, or `--output <path>`); preflights each selected
+Worker with `wrangler deploy --dry-run`; applies pending D1 migrations; and deploys them in valid
+Durable Object dependency order (`public` before `processor`, with `smtp_probe` first when
+`--with-smtp-probe` is enabled). Bootstrap temporarily omits `CHAT_PRODUCT` from `public`
+and `PENDING_CHANGE_DETECTOR` from `processor`. Once `app` exists, it redeploys `processor`
+and then `public` with the full configuration. If deployment stops between these steps,
+rerun bootstrap to restore the missing callbacks.
+Bootstrap never edits `wrangler.jsonc`. Resource creation, migrations and
+Worker deploys are all safe to repeat. If any command fails, fix the reported cause and run the same
+command again; already-created resources are discovered and reused, and no cleanup or state file
+repair is needed.
 
 The command finishes by printing these genuinely manual steps:
 
@@ -87,10 +105,13 @@ The command finishes by printing these genuinely manual steps:
 4. Attach the app custom hostname only to the authenticated app Worker and the public hostname only
    to the anonymous public Worker, then confirm valid certificates for both. This DNS/custom-host
    step is manual by design.
-5. Add account-specific outbound-email, Secrets Store and OTLP destination bindings to a private
-   deployment config if those capabilities are required, then redeploy. Bootstrap deliberately
-   removes the repository owner's account-specific copies from its temporary config.
-6. Add a monitored domain, publish its generated DMARC and external-authorization DNS records, and
+5. Add account-specific outbound-email, Secrets Store and OTLP bindings to your private
+   configuration if those capabilities are required, then redeploy. Bootstrap deliberately removes
+   the repository owner's account-specific copies from the resolved config.
+6. If you passed `--with-smtp-probe`, configure `SMTP_PROBE_SIGNING_IDENTITIES` on `processor` and
+   `SMTP_PROBE_VERIFYING_IDENTITIES` on `smtp_probe`. Deploy `mcp`, `relay_control` and `relay`
+   separately only if you use those surfaces.
+7. Add a monitored domain, publish its generated DMARC and external-authorization DNS records, and
    perform the synthetic ingest and anonymous public-boundary checks in **Verify ingest end to end**.
 
 Sections 1 through 6 below remain the detailed configuration and manual-command reference. They are
@@ -102,19 +123,22 @@ provisioning procedure that must be completed after the command.
 The binding names are code contracts. Keep them unchanged even when you rename the underlying
 Cloudflare resources.
 
-| Worker      | Triggers and bindings                                                                                                                                                                                                                                 |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ingest`    | Email handler; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; reporting and tenant variables; optional out-of-scope forwarding secret                                                                                                                   |
-| `processor` | Consumers for `INGEST_QUEUE` and `INGEST_DLQ`; producers for both queues; D1 `DB`; R2 `ARCHIVE` and `REFERENCE_DATA`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; SQLite-backed Durable Object `TENANT_COORDINATOR`; daily cron |
-| `app`       | Authenticated HTTP and static assets `ASSETS`; D1 `DB`; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; cross-Worker `TENANT_COORDINATOR`; service binding to `report_auth_dns`; daily cron; app secrets |
-| `report_auth_dns` | No HTTP surface (`fetch` is hard-coded to return 404); D1 `DB`; DNS-publication secrets; reachable only through `app`'s service binding                                                                                                        |
-| `public`    | Anonymous HTTP; D1 `DB`; R2 `ARCHIVE`; Queue producer `INGEST_QUEUE`; rate limiter `TLSRPT_RATE_LIMITER`                                                                                                                                              |
-| `mcp`       | Read-only Streamable HTTP `/mcp`; D1 `DB`; fixed `DEFAULT_TENANT_ID`; `MCP_AUTH_TOKEN`; optional direct OTLP export                                                                                                                                    |
+| Worker | Triggers and bindings |
+| --- | --- |
+| `ingest` | Email handler; D1 `DB`; R2 `ARCHIVE`; Durable Objects `INBOUND_ADMISSION_STATE`, `DURABLE_INBOX`, `INBOUND_EXTRACTION_COUNTER`; Queue producer `INGEST_QUEUE`; rate limiter `INGEST_RATE_LIMITER`; reporting, inbound and tenant variables |
+| `processor` | Consumers for `INGEST_QUEUE` and `INGEST_DLQ`; producers for both queues; D1 `DB`; R2 `ARCHIVE` and `REFERENCE_DATA`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; SQLite Durable Object `TENANT_COORDINATOR`; cross-Worker `RELEASE_PROOF_STATE` on `public`; optional `SMTP_PROBE` service binding; daily (`0 12 * * *`) and five-minute (`*/5 * * * *`) crons |
+| `app` | Authenticated HTTP and static assets `ASSETS`; D1 `DB`; R2 `ARCHIVE`, `HOSTED_ASSETS` and `REFERENCE_DATA`; Queue producer `INGEST_QUEUE`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; Workflow `PENDING_CHANGES_WORKFLOW`; Durable Objects `AUTHENTICATED_API_RATE_LIMITER`, `MTA_STS_PUBLICATION_COORDINATOR` and cross-Worker `TENANT_COORDINATOR`; service binding to `report_auth_dns`; daily cron; app secrets |
+| `report_auth_dns` | No HTTP surface (`fetch` returns 404); D1 `DB`; DNS-publication secrets; reachable only through `app`'s `REPORT_AUTH_DNS` service binding |
+| `public` | Anonymous HTTP; D1 `DB`; R2 `ARCHIVE` and `HOSTED_ASSETS`; Queue producer `INGEST_QUEUE`; rate limiter `TLSRPT_RATE_LIMITER`; Durable Objects `CHAT_THREAD_STATE` and `RELEASE_PROOF_STATE`; `CHAT_PRODUCT` RPC service binding to `app` |
+| `smtp_probe` | Optional route-less singleton Cloudflare Container (`SmtpProbeContainer`); D1 `DB`; probe-verifying secret; reachable only through `processor`'s `SMTP_PROBE` service binding |
+| `mcp` | Optional read-only Streamable HTTP `/mcp` on dedicated `workers.dev`; D1 `DB`; `DEFAULT_TENANT_ID`; `MCP_AUTH_TOKEN` |
+| `relay_control` | Optional route-less D1-backed relay control plane; reachable only through `relay`'s `RELAY_CONTROL` service binding |
+| `relay` | Optional isolated outbound relay Worker on its own custom domain with `EMAIL`, `RELAY_FROM_ADDRESS` and `RELAY_CONTROL` service binding (no D1 or Secrets Store) |
 
-`ARCHIVE` is the raw-report system of record. `REFERENCE_DATA` holds refreshable public-suffix and
-IP-to-ASN data. D1 holds tenant-scoped derived detail. KV is only a cache. Analytics Engine holds
-sampled rollups. The queue transports small R2 pointers and is at-least-once; its dead-letter queue
-retains repeatedly failed work for triage.
+`ARCHIVE` is the raw-report system of record. `HOSTED_ASSETS` holds hosted BIMI assets.
+`REFERENCE_DATA` holds refreshable public-suffix and IP-to-ASN data. D1 holds tenant-scoped derived
+detail. KV is only a cache. Analytics Engine holds sampled rollups. The queue transports small R2
+pointers and is at-least-once; its dead-letter queue retains repeatedly failed work for triage.
 
 The non-binding configuration is also part of the deployment contract:
 
@@ -148,10 +172,14 @@ npx wrangler login
 Review `wrangler.jsonc` before creating anything. Replace every deployment-specific value while
 keeping the binding names above. In particular:
 
-- give all seven deployable Workers names unique to your account; the bootstrap derives names for the six core Workers, so choose the MCP Worker name separately before its manual deployment;
-- set the D1 database name, both R2 bucket names, both Queue names, the KV-backed `CACHE`, and the
-  Analytics Engine dataset name;
-- make `env.app.durable_objects.bindings[0].script_name` exactly match the processor Worker name;
+- give all nine deployable Workers (or the subset you deploy) names unique to your account; bootstrap
+  derives names for the five core Workers plus optional `smtp_probe` (and rewrites `mcp`,
+  `relay_control` and `relay` when present);
+- set the D1 database name, all three R2 bucket names (`archive`, `reference-data`, `hosted-assets`),
+  both Queue names, the KV-backed `CACHE`, and the Analytics Engine dataset name;
+- make `env.app.durable_objects.bindings[0].script_name` match the processor Worker name, and
+  `env.processor.durable_objects.bindings[1].script_name` (`RELEASE_PROOF_STATE`) match the public
+  Worker name;
 - set `REPORTING_DOMAIN` to the Email Routing domain and `APPLICATION_BASE_URL` to the app's HTTPS
   origin;
 - replace the app and public custom-domain routes;
@@ -178,7 +206,7 @@ where a Worker is invoked, where a user connects from, or every service used by
 this application.
 
 For a fresh EU-pinned installation, add `--jurisdiction eu` to the bootstrap
-command above. Bootstrap creates or reuses the D1 database and both R2 buckets
+command above. Bootstrap creates or reuses the D1 database and all three R2 buckets
 with that jurisdiction, and refuses to reuse a resource outside it. The choice
 must be made before any production data is written. If resources are being
 created manually instead, use:
@@ -187,6 +215,7 @@ created manually instead, use:
 npx wrangler d1 create <d1-database-name> --jurisdiction=eu
 npx wrangler r2 bucket create <archive-bucket-name> --jurisdiction=eu
 npx wrangler r2 bucket create <reference-data-bucket-name> --jurisdiction=eu
+npx wrangler r2 bucket create <hosted-assets-bucket-name> --jurisdiction=eu
 ```
 
 Every Worker R2 binding for a jurisdictional bucket must also name that
@@ -239,14 +268,15 @@ Primary references: [D1 data location](https://developers.cloudflare.com/d1/conf
 and [Regional Services](https://developers.cloudflare.com/data-localization/regional-services/).
 
 Choose private resource names. If you did not choose the EU jurisdiction above, create one D1
-database and two R2 buckets now; otherwise those three resources already exist. Every installation
+database and three R2 buckets now; otherwise those four resources already exist. Every installation
 then creates one KV namespace and two Queues:
 
 ```sh
-# Omit these three commands when the EU-jurisdiction commands above created them.
+# Omit these four commands when the EU-jurisdiction commands above created them.
 npx wrangler d1 create <d1-database-name>
 npx wrangler r2 bucket create <archive-bucket-name>
 npx wrangler r2 bucket create <reference-data-bucket-name>
+npx wrangler r2 bucket create <hosted-assets-bucket-name>
 
 npx wrangler kv namespace create <cache-namespace-name>
 npx wrangler queues create <ingest-queue-name>
@@ -268,6 +298,7 @@ DMARC authorization records.
 
 ## 3. Resolve private resource IDs and validate all bundles
 
+Before resolving production configuration, [set the required notification email destinations](../operations/deployment.md#migrate-notification-email-destinations-before-the-next-release).
 The repository resolver injects private production identifiers and hostnames from
 `DEPLOYMENT_PROTECTED_CONFIG` into an ephemeral file outside the repository (or `--preflight` for a
 credential-free local dry run):
@@ -313,24 +344,39 @@ Confirm that Wrangler reports no unapplied migrations before enabling inbound ma
 applied migration. Repair a schema by adding a new forward migration; see `migrations/README.md` for
 the destructive-recovery boundary.
 
-## 5. Bootstrap the five core Workers; deploy MCP separately
+## 5. Bootstrap the core Workers; deploy optional Workers separately
 
 The checked-in CI workflow uploads versions without reconciling routes or custom domains. It is for
-routine releases after bootstrap, not the first deployment. Deploy the processor first because it
-owns `TenantCoordinator`; the app binds to that class by processor script name. Deploy
-`report_auth_dns` before `app` so the service binding target already exists.
+routine releases after bootstrap, not the first deployment. Deploy `public` before `processor`
+because `processor` binds `RELEASE_PROOF_STATE` owned by `public`; deploy `processor` and
+`report_auth_dns` before `app` because `app` binds `TENANT_COORDINATOR` on `processor` and
+`REPORT_AUTH_DNS` on `report_auth_dns`. If you enable live port-25 probing (requires Docker), deploy
+`smtp_probe` first.
+
+For a manual installation with the standard bindings, use `jq` to make a private copy without
+the two callbacks to `app`. Use that copy only for the first deployments of `public` and
+`processor`. The final two deployments connect both callbacks to the new `app` Worker.
 
 ```sh
-npx wrangler deploy --config "$SELF_HOST_CONFIG" --env processor
+# Optional (requires Docker / Cloudflare Containers):
+# npx wrangler deploy --config "$SELF_HOST_CONFIG" --env smtp_probe
+STAGED_CONFIG="$SELF_HOST_DIR/staged.json"
+(umask 077 && jq 'del(.env.public.services[] | select(.binding == "CHAT_PRODUCT")) |
+  del(.env.processor.services[] | select(.binding == "PENDING_CHANGE_DETECTOR")) |
+  del(.env.public.services, .env.processor.services | select(. == []))' \
+  "$SELF_HOST_CONFIG" > "$STAGED_CONFIG")
+npx wrangler deploy --config "$STAGED_CONFIG" --env public
+npx wrangler deploy --config "$STAGED_CONFIG" --env processor
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env ingest
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env report_auth_dns
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env app
+npx wrangler deploy --config "$SELF_HOST_CONFIG" --env processor
 npx wrangler deploy --config "$SELF_HOST_CONFIG" --env public
 ```
 
-These five commands are the intentional core bootstrap order. MCP is the sixth deployable and is not
-included in `scripts/bootstrap/bootstrap.mjs`; after setting `MCP_AUTH_TOKEN` on the private `mcp`
-environment, deploy it separately and verify its dedicated endpoint as described in
+These commands are the core bootstrap order. `mcp`, `relay_control` and `relay` are optional and
+not included in `scripts/bootstrap/bootstrap.mjs`; after setting `MCP_AUTH_TOKEN` on the private
+`mcp` environment, deploy it separately and verify its dedicated endpoint as described in
 [Read-only MCP access](mcp.md):
 
 ```sh
@@ -544,22 +590,23 @@ census.
 
 ## 11. Enable routine CI deployment
 
-After the bootstrap is working, add these secrets to the private fork's protected `production`
+After the bootstrap is working, add these secrets to the private fork's protected `release`
 environment:
 
 - `CLOUDFLARE_ACCOUNT_ID`
 - `CLOUDFLARE_API_TOKEN`
-- `D1_DATABASE_ID`
-- `KV_NAMESPACE_ID`
+- `DEPLOYMENT_PROTECTED_CONFIG` with the database and namespace identifiers and the
+  [notification email destinations](../operations/deployment.md#migrate-notification-email-destinations-before-the-next-release)
 
-Use a least-privilege deployment token capable of uploading all seven Workers and managing their
-declared bindings, Queues and D1 migrations. The application and ingest runtime secrets remain on
-their Workers; they do not belong in GitHub.
+Use a least-privilege deployment token capable of uploading all nine Workers (or the subset you
+deploy) and managing their declared bindings, Queues and D1 migrations. The application and ingest
+runtime secrets remain on their Workers; they do not belong in GitHub.
 
-On every push, `.github/workflows/ci.yml` runs the complete gate. On `main`, it then builds assets,
-resolves the D1 and KV IDs into an ephemeral configuration, preflights all seven bundles, applies D1
-migrations, uploads all seven versions, and deploys them at 100 percent. Its version-only release path
-does not create resources, custom domains, Email Routing rules or Access policies.
+On every push, `.github/workflows/ci.yml` runs the complete gate. On `main`, `.github/workflows/release.yml`
+builds assets, resolves protected identifiers and hostnames into an ephemeral configuration,
+preflights all nine bundles, applies D1 migrations, uploads versions, and deploys them in dependency
+order. Its version-only release path does not create resources, custom domains, Email Routing rules
+or Access policies.
 
 For a public-Worker change, verify the existing anonymous policy and TLS-report endpoints before
 deploying the new public version, then check them again afterward. A public endpoint is used by

@@ -125,8 +125,15 @@ message is acknowledged rather than retried, because an unclassifiable payload w
 classifiable on redelivery. Non-failure-sensitive unknown objects remain in the archive permanently,
 which is what makes later re-derivation or manual triage of a misclassified report possible.
 
-## The daily cron
+## Scheduled crons
 
-The `processor` Worker's scheduled handler (cron `0 12 * * *`, `src/workers/processor.ts`) is what
-drives retention expiry and other maintenance work — it is not a side effect of ordinary queue
-processing. See [Storage and queues](storage.md) for what each retention window actually does.
+The `processor` Worker runs two schedules declared in `wrangler.jsonc` (`src/workers/processor.ts`):
+
+- `0 12 * * *` (daily at 12:00 UTC) drives scheduled assessments, lookalike/RDAP checks, reference
+  data refresh, alert maintenance, scheduled exports and retention expiry.
+- `*/5 * * * *` (every five minutes) drives frequent maintenance including bounded inbound-evidence
+  retention and queue-backlog telemetry.
+
+The `app` Worker also runs a daily `0 12 * * *` cron (`src/workers/app.ts`) to retry pending
+cleanup of stale external DMARC report-authorisation DNS records. See
+[Storage and queues](storage.md) for what each retention window actually does.

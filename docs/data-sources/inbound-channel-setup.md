@@ -152,7 +152,7 @@ discard of outbound copies does not reduce provider-side copying or SMTP transit
    Online mailbox.
 3. Select the intended recipients and choose **Global** for the message scope.
 4. Review full-copy privacy and
-   [journal non-delivery handling](../operators/inbound-analysis.md#microsoft-365--exchange-online),
+   [journal non-delivery handling](../operators/inbound-analysis.md#microsoft-365-exchange-online),
    then enable the rule.
 5. Send a controlled inbound message. Keep the state unverified until the product observes receipt.
 

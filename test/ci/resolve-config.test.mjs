@@ -21,6 +21,7 @@ const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const resolverScript = path.join(repositoryRoot, "scripts/ci/resolve-config.mjs");
 const temporaryPaths = [];
 const productionValues = {
+  sendEmailAllowedDestinationAddresses: ["notifications@example.test"],
   identifiers: {
     d1DatabaseId: "abcdef12-1234-4234-8234-123456789abc",
     kvNamespaceId: "abcdefabcdefabcdefabcdefabcdefab",
@@ -175,6 +176,11 @@ describe("deployment configuration resolution", () => {
     expect(statSync(output).mode & 0o777).toBe(0o600);
     const resolved = JSON.parse(readFileSync(output, "utf8"));
     expect(resolved.env.app.name).toBe("prd-trustheader-app");
+    for (const name of ["app", "processor"]) {
+      expect(resolved.env[name].send_email[0].allowed_destination_addresses).toEqual([
+        "alerts@example.invalid",
+      ]);
+    }
     expect(resolved.env.app.d1_databases[0].database_id).toBe(
       "00000000-0000-4000-8000-000000000001",
     );
@@ -305,6 +311,23 @@ describe("deployment configuration resolution", () => {
     expect(resolved.env.app.analytics_engine_datasets[0].dataset).toBe("prd-trustheader");
     expect(resolved.env.ingest.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-ingest");
     expect(resolved.env.processor.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-processor");
+    expect(resolved.env.app.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-app");
+    expect(resolved.env.report_auth_dns.vars.TELEMETRY_SERVICE_NAME).toBe(
+      "prd-trustheader-report-authorization-dns",
+    );
+    expect(resolved.env.mcp.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-mcp");
+    expect(resolved.env.smtp_probe.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-smtp-probe");
+    expect(resolved.env.public.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-public");
+    expect(resolved.env.relay_control.vars.TELEMETRY_SERVICE_NAME).toBe(
+      "prd-trustheader-relay-control",
+    );
+    expect(resolved.env.relay.vars.TELEMETRY_SERVICE_NAME).toBe("prd-trustheader-relay");
+    expect(resolved.env.processor.send_email[0].allowed_destination_addresses).toEqual([
+      "notifications@example.test",
+    ]);
+    expect(resolved.env.app.send_email[0].allowed_destination_addresses).toEqual([
+      "notifications@example.test",
+    ]);
     for (const workerName of ["ingest", "processor", "app", "report_auth_dns", "mcp", "public"]) {
       expect(resolved.env[workerName].secrets.required).toEqual(
         parseJsonc(readFileSync(input, "utf8"), input).env[workerName].secrets.required,
@@ -447,5 +470,95 @@ describe("deployment configuration resolution", () => {
       expect(result.status).toBe(1);
       expect(existsSync(output)).toBe(false);
     }
+  });
+
+  it.each([
+    ["missing list", undefined],
+    ["missing processor", { app: ["private-sentinel@example.test"] }],
+    ["missing app", { processor: ["private-sentinel@example.test"] }],
+    ["empty list", []],
+    ["empty app", { processor: ["private-sentinel@example.test"], app: [] }],
+    ["preflight placeholder", ["alerts@example.invalid"]],
+  ])("rejects %s before writing production email destinations", (_, destinations) => {
+    const input = path.join(repositoryRoot, "wrangler.jsonc");
+    const output = path.join(temporaryDirectory("dmarc-reporties-config-output-"), "resolved.json");
+    const result = runResolver(input, output, {
+      DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify({
+        ...productionValues,
+        sendEmailAllowedDestinationAddresses: destinations,
+      }),
+    });
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("sendEmailAllowedDestinationAddresses");
+    expect(result.error + result.output).not.toContain("@");
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it("injects shared sendEmailAllowedDestinationAddresses from protected config without touching relay", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    const output = path.join(outputRoot, "wrangler.resolved.json");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+
+    const values = structuredClone(productionValues);
+    values.sendEmailAllowedDestinationAddresses = ["ops-alerts@example.test"];
+    const result = runResolver(
+      input,
+      output,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values) },
+      "production",
+    );
+
+    expect(result).toMatchObject({ error: "", output: "", status: 0 });
+    const resolved = JSON.parse(readFileSync(output, "utf8"));
+    expect(resolved.env.processor.send_email[0].allowed_destination_addresses).toEqual([
+      "ops-alerts@example.test",
+    ]);
+    expect(resolved.env.app.send_email[0].allowed_destination_addresses).toEqual([
+      "ops-alerts@example.test",
+    ]);
+    expect(resolved.env.relay.send_email[0].allowed_destination_addresses).toBeUndefined();
+  });
+
+  it("supports per-worker sendEmailAllowedDestinationAddresses maps and rejects malformed values without disclosing them", () => {
+    const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
+    const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
+    const input = path.join(inputRoot, "wrangler.jsonc");
+    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+
+    const perWorker = structuredClone(productionValues);
+    perWorker.sendEmailAllowedDestinationAddresses = {
+      processor: ["processor-alerts@example.test"],
+      app: ["app-alerts@example.test"],
+    };
+    const okOutput = path.join(outputRoot, "per-worker.json");
+    const okResult = runResolver(
+      input,
+      okOutput,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(perWorker) },
+      "production",
+    );
+    expect(okResult).toMatchObject({ error: "", output: "", status: 0 });
+    const resolved = JSON.parse(readFileSync(okOutput, "utf8"));
+    expect(resolved.env.processor.send_email[0].allowed_destination_addresses).toEqual([
+      "processor-alerts@example.test",
+    ]);
+    expect(resolved.env.app.send_email[0].allowed_destination_addresses).toEqual([
+      "app-alerts@example.test",
+    ]);
+
+    const invalid = structuredClone(productionValues);
+    invalid.sendEmailAllowedDestinationAddresses = ["not-an-email-private-sentinel"];
+    const badOutput = path.join(outputRoot, "invalid.json");
+    const badResult = runResolver(
+      input,
+      badOutput,
+      { DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(invalid) },
+      "production",
+    );
+    expect(badResult.status).toBe(1);
+    expect(existsSync(badOutput)).toBe(false);
+    expect(`${badResult.output}${badResult.error}`).not.toContain("private-sentinel");
   });
 });

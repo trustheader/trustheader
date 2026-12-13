@@ -1,129 +1,156 @@
 # Architecture
 
 TrustHeader is an email-security reporting and posture platform for DMARC aggregate reports, DMARC
-failure reports and SMTP TLS reports. It receives these reports, keeps the original payload,
-normalises the parsed detail, enriches observed sending sources, assesses a domain's DNS and mail
-posture, and hosts MTA-STS policy files. This page is the map for a reader who has not seen the
-system before.
+failure reports and SMTP TLS reports. It receives these reports, keeps original payloads,
+normalises parsed detail, enriches observed sending sources, runs scheduled domain assessments,
+delivers alerts and digests, analyses opt-in inbound mail copies, hosts MTA-STS, BIMI and dynamic
+SPF policies, and exposes an authenticated dashboard plus a read-only MCP endpoint. This page is
+the map for a reader who has not seen the system before.
 
-## Six Workers, one deployable boundary each
+## Nine Workers, one deployable boundary each
 
-TrustHeader is six Cloudflare Workers, deployed from a single `wrangler.jsonc` with six `env` blocks.
-The split keeps the anonymous mail/report surfaces separate from the authenticated dashboard and
-token-protected MCP surface; `processor` and `report_auth_dns` have no public HTTP surface.
+TrustHeader is nine Cloudflare Workers, deployed from a single `wrangler.jsonc` with nine `env`
+blocks. The split keeps anonymous mail and policy surfaces separate from the authenticated
+dashboard, isolates DNS-publishing, SMTP-probing and outbound-relay capabilities behind private
+service bindings, and gives MCP its own bearer-token surface.
 
 | Worker (`env`) | Responsibility | Reachability |
-|---|---|---|
-| `ingest` | Email handler for the reporting domain. Admits or rejects inbound mail, archives the raw payload, enqueues a pointer. No HTTP surface. | Anonymous — Email Routing delivers third-party mail to it |
-| `processor` | Queue consumer and daily cron. Decodes, parses, stores, rolls up and enriches report data, and runs expiry and maintenance. No HTTP surface. | Not reachable over HTTP |
-| `app` | Authenticated dashboard and `/api/v1` report API. | Cloudflare Access, plus mandatory in-code JWT verification |
-| `public` | Anonymous HTTPS surface: the SMTP TLS report endpoint (`POST /v1/tls`) and hosted MTA-STS policy responses. | Anonymous — third-party mail infrastructure |
-| `mcp` | Read-only Streamable HTTP MCP endpoint for bounded tenant-scoped report and posture data. | Dedicated `workers.dev`; bearer-token protected |
-| `report_auth_dns` | Publishes external report-authorisation DNS records. Its `fetch` handler is hard-coded to return 404; it is reachable only through a service binding from `app`. | Not reachable externally |
+| --- | --- | --- |
+| `ingest` | Email handler for the reporting domain. Admits or rejects inbound report and inbound-analysis mail, writes raw report payloads to R2 or extracts bounded inbound metadata, and enqueues pointers. No HTTP surface. | Anonymous - Email Routing delivers third-party mail to it |
+| `processor` | Queue consumer and scheduled Worker (`0 12 * * *` and `*/5 * * * *`). Decodes, parses, stores, rolls up and enriches report data; runs scheduled assessments, lookalike/blocklist/RDAP checks, alerts, digests, exports and retention expiry. | Not reachable over HTTP |
+| `app` | Authenticated React dashboard, `/api/v1` API, `/source` notice, `PendingChangeWorkflow`, and daily authorisation-cleanup cron. | Cloudflare Access, plus mandatory in-code JWT verification |
+| `public` | Anonymous HTTPS surface: `POST /v1/tls` SMTP TLS report ingest, hosted MTA-STS policies, hosted BIMI assets, and signed chat callbacks (`CHAT_PRODUCT` RPC to `app`). | Anonymous - third-party mail infrastructure and chat webhooks |
+| `mcp` | Read-only Streamable HTTP MCP endpoint (`/mcp`) for bounded tenant-scoped report, domain, source, assessment and alert data. | Dedicated `workers.dev`; bearer-token protected |
+| `report_auth_dns` | Publishes external DMARC report-authorisation and dynamic hosted-SPF TXT records in the reporting zone. Its `fetch` handler returns 404 unconditionally; reachable only through `app`'s `REPORT_AUTH_DNS` service binding. | Not reachable externally |
+| `smtp_probe` | Route-less singleton Cloudflare Container Worker (`SmtpProbeContainer`) performing signed port-25 STARTTLS, certificate and DANE probes. Reachable only through `processor`'s `SMTP_PROBE` service binding. | Not reachable externally |
+| `relay_control` | Route-less D1-backed control plane for secure relay admission, policy and state. Reachable only through `relay`'s `RELAY_CONTROL` service binding. | Not reachable externally |
+| `relay` | Isolated outbound email relay Worker with its own custom domain, `EMAIL` send binding and fixed `RELAY_FROM_ADDRESS`; holds no D1 or Secrets Store bindings. | Dedicated custom domain; calls `relay_control` over RPC |
 
 The public/authenticated separation is a structural guarantee, not a policy preference. The `public`
-Worker has no dashboard route and the `app` Worker has no policy-serving or report-ingest route, so
-mixing the two surfaces is impossible rather than merely discouraged. `app` additionally verifies its
-Access JWT in code on every request, because a Worker is simultaneously reachable at its
-`workers.dev` subdomain, preview URLs, routes and custom domains, and a hostname-scoped Access policy
-enforces nothing on the others (`wrangler.jsonc`'s `app` env is bound to a single custom domain, but
-that is not the only hostname the Worker answers on). The Access JWT boundary and the API surface
-itself are documented on their own page, not here.
+Worker has no dashboard route and the `app` Worker has no policy-serving or anonymous report-ingest
+route, so mixing the two surfaces is impossible rather than merely discouraged. `app` additionally
+verifies its Access JWT in code on every request, because a Worker can be reached through multiple
+hostnames and a hostname-scoped Access policy enforces nothing on the others. See
+[Security boundaries](security-boundaries.md) for the Access JWT boundary and
+[Application API](../api/README.md) for the API surface.
 
 ## Backing services
 
 | Binding | Kind | Used by | Role |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `ARCHIVE` | R2 bucket | `ingest`, `processor`, `app`, `public` | Immutable raw-payload archive, the system of record |
-| `REFERENCE_DATA` | R2 bucket | `processor`, `app` | Versioned public-suffix and IP-to-ASN reference data |
-| `DB` | D1 database | `processor`, `app`, `report_auth_dns` | Tenant-scoped relational report detail, triage, sources, domains, assessment runs |
+| `HOSTED_ASSETS` | R2 bucket | `app`, `public` | Hosted BIMI asset storage, separate from report archives |
+| `REFERENCE_DATA` | R2 bucket | `processor`, `app` | Versioned Public Suffix List and IP-to-ASN reference data |
+| `DB` | D1 database | `ingest`, `processor`, `app`, `report_auth_dns`, `mcp`, `smtp_probe`, `public`, `relay_control` | Tenant-scoped relational state: reports, triage, sources, domains, assessments, alerts, hosted policies, inbound metadata and audit log |
 | `CACHE` | KV namespace | `processor`, `app` | Non-authoritative DNS and enrichment cache |
-| `INGEST_QUEUE` / dead-letter queue | Queues | `ingest`, `processor`, `public` | Carries pointers to archived objects from producer Workers to the `processor` consumer |
+| `INGEST_QUEUE` / `INGEST_DLQ` | Queues | `ingest`, `processor`, `app`, `public` | Carries pointers to archived objects from producer Workers to the `processor` consumer, with dead-letter triage |
 | `ANALYTICS` | Analytics Engine dataset | `processor`, `app` | Sampled report rollups |
-| `TENANT_COORDINATOR` | Durable Object | `processor` (hosts the class), `app` (binds via service reference) | Per-tenant coordination state |
-| `AUTHENTICATED_API_RATE_LIMITER` | Durable Object | `app` | Rate limiting for the authenticated API |
-| `EMAIL` | Send-email binding | `processor`, `app` | Outbound alert/digest delivery, scoped to an allowlist of verified destination addresses |
-| `REPORT_AUTH_DNS` | Service binding | `app` → `report_auth_dns` | The only path that can reach the DNS-publishing Worker |
-| Secrets Store bindings | Secrets Store | all Workers that need them | Named secrets (Access team domain, webhook signing key, DNS API token, and others); never a plaintext var |
-| `INGEST_RATE_LIMITER`, `TLSRPT_RATE_LIMITER` | Workers Rate Limiting | `ingest`, `public` | Per-Worker admission limits |
+| `TENANT_COORDINATOR` | Durable Object | `processor` (owns class), `app` (binds by `script_name`) | Per-tenant coordination, assessment and alert scheduling state |
+| `INBOUND_ADMISSION_STATE`, `DURABLE_INBOX`, `INBOUND_EXTRACTION_COUNTER` | Durable Objects | `ingest` | Inbound-copy admission quotas, bounded pre-queue durable inbox and extraction counters |
+| `AUTHENTICATED_API_RATE_LIMITER`, `MTA_STS_PUBLICATION_COORDINATOR` | Durable Objects | `app` | Per-identity API rate limiting and serialised MTA-STS publication transitions |
+| `CHAT_THREAD_STATE`, `RELEASE_PROOF_STATE` | Durable Objects | `public` (owns both), `processor` (`RELEASE_PROOF_STATE` by `script_name`) | Chat callback thread/replay state and isolated release-ingest proof permits |
+| `SMTP_PROBE_CONTAINER` | Durable Object + Container | `smtp_probe` | Singleton container runtime for live port-25 SMTP/STARTTLS/DANE probing |
+| `PENDING_CHANGES_WORKFLOW` | Workflow | `app` | Durable approval-gated pending-change orchestration (`PendingChangeWorkflow`) |
+| `EMAIL` | Send Email binding | `processor`, `app`, `relay` | Outbound alert/digest delivery (destination allowlisted on `processor` and `app`) and isolated relay sending |
+| `REPORT_AUTH_DNS` | Service binding | `app` -> `report_auth_dns` | Private RPC path for reporting-zone DNS publication with bind-time tenant |
+| `SMTP_PROBE` | Service binding | `processor` -> `smtp_probe` | Private signed RPC path to the SMTP prober container |
+| `CHAT_PRODUCT` | Service binding | `public` -> `app` (`ChatProductEntrypoint`) | Private RPC path forwarding verified chat callbacks without exposing dashboard routes on `public` |
+| `RELAY_CONTROL` | Service binding | `relay` -> `relay_control` | Private RPC path keeping D1 state off the public-facing relay Worker |
+| Secrets Store bindings | Secrets Store | `ingest`, `processor`, `app`, `report_auth_dns`, `mcp`, `smtp_probe`, `public` | Store-first secret resolution (Access, webhooks, DNS token, blocklist key, probe keys, OTLP auth) |
+| `INGEST_RATE_LIMITER`, `TLSRPT_RATE_LIMITER` | Workers Rate Limiting | `ingest`, `public` | Edge admission rate limits |
 
 ## Platform constraints that shaped the design
 
 Two runtime limits of the Workers platform are load-bearing for this architecture, and both are
-recorded as comments beside the configuration keys they explain in `wrangler.jsonc`:
+documented beside the configuration keys they explain in `wrangler.jsonc`:
 
-- **No outbound TCP on port 25.** The Worker runtime cannot open outbound TCP connections on port
-  25, so a live SMTP greeting, STARTTLS negotiation or certificate probe cannot be performed from
-  this runtime, under any plan or port substitution (`README.md`). The assessment layer's TLS and
-  DANE checks depend on an optional external prober for that evidence; without one they are reported
-  as `skipped`, never as a pass.
-- **A Worker cannot subrequest a Cloudflare-owned IP.** This is Cloudflare error 1024. It rules out
-  `cloudflare-dns.com` as the primary DNS-over-HTTPS resolver from inside this runtime, which is why
-  `DNS_RESOLVER_PRIMARY` is set to `https://dns.google/resolve` and `cloudflare-dns.com` is kept only
-  as `DNS_RESOLVER_SECONDARY` (`wrangler.jsonc`, `processor` and `app` env blocks).
+- **No outbound TCP on port 25 inside a Worker isolate.** A JavaScript Worker isolate cannot open
+  outbound TCP connections on port 25. Live MX greeting, STARTTLS and DANE certificate checks
+  therefore run inside the built-in `smtp_probe` Cloudflare Container Worker over the private
+  `SMTP_PROBE` service binding. Self-hosted deployments that omit `smtp_probe` (for example without
+  Docker) report dependent checks as `skipped`, never as a pass.
+- **A Worker cannot subrequest a Cloudflare-owned IP.** This is Cloudflare error 1024. Both DNS
+  resolvers therefore use independent, non-Cloudflare networks: `DNS_RESOLVER_PRIMARY` is
+  `https://dns.google/resolve` and `DNS_RESOLVER_SECONDARY` is `https://dns.quad9.net/dns-query`
+  (`wrangler.jsonc`, `processor`, `app`, `report_auth_dns` and `smtp_probe` environments).
 
 ## System diagram
 
 ```mermaid
 flowchart LR
     thirdPartyMail["Third-party mail<br/>infrastructure"] -->|SMTP| ingest["ingest Worker<br/>(anonymous)"]
-    thirdPartyHttps["Third-party HTTPS<br/>clients"] -->|"POST /v1/tls"| public["public Worker<br/>(anonymous)"]
-    thirdPartyHttps -->|MTA-STS policy fetch| public
+    thirdPartyHttps["Third-party HTTPS<br/>clients"] -->|"POST /v1/tls & hosted policy"| public["public Worker<br/>(anonymous)"]
 
     ingest -->|archive raw bytes| archive[("R2 ARCHIVE")]
     public -->|archive raw bytes| archive
+    ingest -->|directory & inbound metadata| db[("D1 DB")]
+    public -->|policy lookup & chat state| db
+    public -->|hosted BIMI assets| hosted[("R2 HOSTED_ASSETS")]
     ingest -->|enqueue pointer| queue[["INGEST_QUEUE"]]
     public -->|enqueue pointer| queue
 
     queue --> processor["processor Worker<br/>(queue consumer + cron)"]
     processor -->|read raw bytes| archive
-    processor -->|write detail, triage, sources| db[("D1 DB")]
+    processor -->|write detail, triage, assessments, alerts| db
     processor -->|write rollups| analytics[("Analytics Engine")]
-    processor -->|DNS + enrichment cache| kv[("KV CACHE")]
-    queue -.->|retries exhausted| dlq[["dead-letter queue"]]
+    processor -->|DNS & enrichment cache| kv[("KV CACHE")]
+    processor -->|signed RPC| smtpProbe["smtp_probe Worker<br/>(Container, private)"]
+    queue -.->|retries exhausted| dlq[["INGEST_DLQ"]]
     dlq --> processor
 
     operator["Operator (browser)"] -->|Access-authenticated| app["app Worker<br/>(protected)"]
-    app -->|read report detail| db
+    app -->|read & write tenant state| db
+    app -->|read archives / write BIMI| archive
+    app -->|write BIMI assets| hosted
     app -->|enqueue operator import| queue
-    app -->|service binding| reportAuthDns["report_auth_dns Worker<br/>(not externally reachable)"]
-    reportAuthDns -->|read/write| db
+    app -->|service binding| reportAuthDns["report_auth_dns Worker<br/>(private)"]
+    reportAuthDns -->|read & write| db
+    public -->|CHAT_PRODUCT RPC| app
+
     mcpClient["MCP client"] -->|Bearer token| mcp["mcp Worker<br/>(read-only)"]
     mcp -->|read-only tenant data| db
 
+    relayClient["Relay caller"] -->|custom domain| relay["relay Worker<br/>(isolated sender)"]
+    relay -->|RELAY_CONTROL RPC| relayControl["relay_control Worker<br/>(private)"]
+    relayControl -->|read & write| db
+
     classDef anon fill:#ffe9e9,stroke:#c0392b;
     classDef protected fill:#e9f3ff,stroke:#2166ac;
-    class ingest,public anon;
-    class app,mcp,reportAuthDns protected;
+    class ingest,public,relay anon;
+    class app,mcp,reportAuthDns,smtpProbe,relayControl protected;
 ```
 
-Note what this diagram does *not* show: there is no edge from `public` or `ingest` into `DB`, `CACHE`
-or `ANALYTICS` — those Workers only write to R2 and the queue. There is no edge from `app` into
-`ARCHIVE` for writing, only reading (the dashboard's export and reprocessing surfaces read the
-archive; they do not write raw payloads to it). And there is no edge at all between `public`/`ingest`
-and `app` — the only thing that connects the anonymous and authenticated sides of the system is
-shared storage, never a request path.
+Key boundary invariants visible in `wrangler.jsonc`:
+
+- `ingest` and `public` both bind `DB` for narrow, bounded lookups (directory/inbound admission on
+  `ingest`, MTA-STS policy lookup and chat state on `public`), while neither binds `CACHE` or
+  `ANALYTICS`.
+- `public` connects to `app` exclusively through the typed `CHAT_PRODUCT` RPC binding
+  (`ChatProductEntrypoint`) for signed chat callbacks; `public` never serves dashboard HTML, session
+  cookies or `/api/v1` routes.
+- `relay` holds no `DB` or Secrets Store bindings at all; all state checks go through
+  `relay_control`.
 
 ## What is and is not built
 
-Status drawn from `README.md` and cross-checked against source at documentation time.
+Status cross-checked against source and `wrangler.jsonc`:
 
-- Ingest, hostile-input hardening, report archival, decoding and parsing — <span class="status-implemented">Implemented</span>
-- Tenant-scoped report storage, duplicate suppression, rollups — <span class="status-implemented">Implemented</span>
-- Source enrichment (reverse DNS, forward-confirmed reverse DNS, ASN) — <span class="status-implemented">Implemented</span>
-- Hosted MTA-STS policy responses and the anonymous TLS report endpoint — <span class="status-implemented">Implemented</span>
-- Authenticated report API — <span class="status-implemented">Implemented</span>
+- Ingest, hostile-input hardening, report archival, decoding and parsing - <span class="status-implemented">Implemented</span>
+- Tenant-scoped report storage, duplicate suppression and rollups - <span class="status-implemented">Implemented</span>
+- Source enrichment (reverse DNS, forward-confirmed reverse DNS, ASN) - <span class="status-implemented">Implemented</span>
+- Hosted MTA-STS policies, hosted BIMI assets, dynamic hosted SPF and anonymous TLS-report ingest - <span class="status-implemented">Implemented</span>
+- Authenticated report API and read-only MCP endpoint - <span class="status-implemented">Implemented</span>
 - Assessment orchestration runs the registered checks for active domains from the processor's daily
   schedule and persists the resulting assessment through the tenant coordinator
-  (`src/workers/processor.ts:561`, `src/coordination/handlers.ts:382`) — <span class="status-implemented">Implemented</span>
-- Authenticated console routes mount the assessment, alert and scheduled-export surfaces in the
-  application shell, with their tenant-scoped API routes served by `app`
-  (`src/client/app-shell.jsx:439`, `src/api/routes.ts:154`) — <span class="status-implemented">Implemented</span>
+  (`src/workers/processor.ts`, `src/coordination/handlers.ts`) - <span class="status-implemented">Implemented</span>
+- Authenticated console routes mount the assessment, alert, inbound-analysis, compliance-evidence
+  and scheduled-export surfaces in the React application shell, with their tenant-scoped API routes
+  served by `app` (`src/client/app-shell.jsx`, `src/api/routes.ts`) - <span class="status-implemented">Implemented</span>
 - Alert and digest delivery uses the processor's mounted channel-delivery adapter and `EMAIL`
   binding; the authenticated API exposes alert rules, channels, history and digests
-  (`src/workers/processor.ts:220`, `src/api/routes.ts:185`) — <span class="status-implemented">Implemented</span>
-- External SMTP/STARTTLS/DANE probing — architecturally impossible from this runtime; an optional
-  authenticated external-prober seam exists for operators who want that evidence, and dependent
-  checks are `skipped` without one — <span class="status-disabled">Disabled by default</span>
-- Blocklist checking — implemented but gated off until a deployment supplies its own provider key
-  (`BLOCKLIST_ENABLED: "false"` in `wrangler.jsonc`) — <span class="status-disabled">Disabled by default</span>
+  (`src/workers/processor.ts`, `src/api/routes.ts`) - <span class="status-implemented">Implemented</span>
+- Built-in Cloudflare Container SMTP/STARTTLS/DANE probing (`smtp_probe`) - <span class="status-implemented">Implemented</span> (opt-in via `--with-smtp-probe` during self-host bootstrap; dependent checks report `skipped` when omitted)
+- Blocklist checking - <span class="status-implemented">Implemented</span> (`BLOCKLIST_ENABLED: "true"` in tracked `wrangler.jsonc`; requires `BLOCKLIST_DQS_KEY` via Secrets Store or Worker secret to execute)
+- Opt-in metadata-only inbound mail analysis (`INBOUND_ANALYSIS_ENABLED: "true"` in tracked `wrangler.jsonc`) - <span class="status-implemented">Implemented</span>
+- Lookalike domain and RDAP registration monitoring - <span class="status-implemented">Implemented</span>
+- DKIM2 chain verification - <span class="status-planned">Planned</span> (specification remains draft; see [DKIM2 readiness](../design/dkim2-readiness.md))

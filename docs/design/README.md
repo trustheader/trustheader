@@ -18,5 +18,6 @@ things must be redone every time a new bundle lands**, because neither survives 
   observed mail is data, not comparison, and a source table that anonymises its senders cannot tell
   an operator which platform sends their mail. Do not sanitise those.
 
-`.prettierignore` covers this directory. That is deliberate: reformatting an export would make every
-future bundle produce a spurious diff against a file nobody here authored.
+`biome.json` excludes this directory (`!!docs/design/trustheader` under `files.includes`). That is
+deliberate: reformatting an export would make every future bundle produce a spurious diff against
+a file nobody here authored.
