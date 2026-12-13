@@ -2,8 +2,8 @@ import { defaultFetch } from "../../../shared/fetcher";
 import { defineCheck } from "../../registry";
 import { narrowAssessmentContext } from "../../context";
 import { parseBimiAssertion, txtRecords } from "./shared";
-import { parseMarkCertificateChain } from "./certificate-parser";
-import { readBoundedBody } from "./media";
+import { markIssue, parseMarkCertificateChain } from "./certificate-parser";
+import { fetchAndValidateLogo, readBoundedBody } from "./media";
 
 const CHECK_ID = "bimi-certificate";
 const MAX_CERTIFICATE_BYTES = 256 * 1024;
@@ -103,8 +103,16 @@ const plugin = defineCheck(
       const expired = certificate.notAfter <= now;
       const notYetValid = certificate.notBefore > now;
       const expiring = !expired && certificate.notAfter - now <= warningWindow;
-      const unknownType = certificate.type === "unknown";
-      const status = expired || notYetValid ? "fail" : expiring || unknownType ? "warn" : "pass";
+
+      let issue = markIssue(certificate, context.domain);
+      if (!issue && !expired && !notYetValid) {
+        const logo =
+          assertion.location &&
+          (await fetchAndValidateLogo(assertion.location, context.fetcher ?? defaultFetch));
+        if (!logo?.ok || logo.sha256 !== certificate.logoSha256)
+          issue = "Served SVG does not match the certificate Logotype SHA-256 hash.";
+      }
+      const status = expired || notYetValid || issue ? "fail" : expiring ? "warn" : "pass";
       const support =
         certificate.type === "VMC"
           ? "VMC has the broadest certificate-profile support."
@@ -122,6 +130,7 @@ const plugin = defineCheck(
           `type=${certificate.type}`,
         expected: "A currently valid VMC or CMC appropriate for the target receiver",
         detail:
+          (issue ? issue + " " : "") +
           (expired ? "The certificate has expired. " : "") +
           (notYetValid ? "The certificate is not yet valid. " : "") +
           (expiring ? "The certificate is within the configured expiry warning window. " : "") +

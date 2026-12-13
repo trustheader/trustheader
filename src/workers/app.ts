@@ -76,7 +76,7 @@ import {
 } from "../features/exports/persistence";
 import { hostedBimiDnsRecord, publicHostedBimiPath } from "../features/hosted-bimi";
 import { createD1HostedBimiRepository } from "../features/hosted-bimi/repository";
-import { createD1HostedSpfService } from "../features/hosted-spf/service";
+import { refreshHostedSpf, createD1HostedSpfService } from "../features/hosted-spf/service";
 import { createD1InboundCaptureDispositionStore } from "../features/inbound/capture-disposition";
 import { createD1InboundCaptureWindowStore } from "../features/inbound/capture-window";
 import { createD1InboundChannelStore } from "../features/inbound/channel";
@@ -437,6 +437,28 @@ export async function handleAppScheduled(
     throw new Error("Authorization cleanup schedule is not configured.");
   }
   const result = await authorizationDns.processDue();
+  if (
+    env.REPORT_AUTH_DNS?.applyExactValue &&
+    env.REPORT_AUTH_DNS.readBack &&
+    env.REPORTING_DOMAIN &&
+    env.DNS_RESOLVER_PRIMARY &&
+    env.DNS_RESOLVER_SECONDARY
+  ) {
+    const database = env.DB as D1Database;
+    await refreshHostedSpf(
+      database,
+      resolveDefaultTenantId(env.DEFAULT_TENANT_ID),
+      createD1HostedSpfService({
+        database,
+        reportingDomain: env.REPORTING_DOMAIN,
+        publisher: env.REPORT_AUTH_DNS as ExactValueDnsRpc,
+        resolver: createResolver({
+          primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+          secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+        }),
+      }),
+    );
+  }
   if (result.unavailable > 0) {
     console.error(
       JSON.stringify({
@@ -518,6 +540,15 @@ export async function handleAppRequest(
             archive as R2Bucket,
           );
     const reportingDomain = env.REPORTING_DOMAIN?.trim();
+    const resolverEndpoints =
+      primaryEndpoint === undefined || secondaryEndpoint === undefined
+        ? null
+        : {
+            primaryEndpoint,
+            secondaryEndpoint,
+            allowInsecureLoopback: env.ALLOW_INSECURE_LOCAL_RESOLVER === "true",
+            ...(env.DNS_RESOLVER_FETCH === undefined ? {} : { fetch: env.DNS_RESOLVER_FETCH }),
+          };
     const hostedSpf =
       reportingDomain === undefined ||
       reportingDomain === "" ||
@@ -528,6 +559,7 @@ export async function handleAppRequest(
         : createD1HostedSpfService({
             database: env.DB as D1Database,
             reportingDomain,
+            ...(resolverEndpoints ? { resolver: createResolver(resolverEndpoints) } : {}),
             publisher: env.REPORT_AUTH_DNS as ExactValueDnsRpc,
           });
     const relayEmailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
@@ -545,15 +577,6 @@ export async function handleAppRequest(
         ? {}
         : { workflow: env.PENDING_CHANGES_WORKFLOW }),
     });
-    const resolverEndpoints =
-      primaryEndpoint === undefined || secondaryEndpoint === undefined
-        ? null
-        : {
-            primaryEndpoint,
-            secondaryEndpoint,
-            allowInsecureLoopback: env.ALLOW_INSECURE_LOCAL_RESOLVER === "true",
-            ...(env.DNS_RESOLVER_FETCH === undefined ? {} : { fetch: env.DNS_RESOLVER_FETCH }),
-          };
     const initialMtaSts = createMtaStsInitialPreparationService({
       repository: mtaStsRepository,
       domains,
@@ -646,6 +669,7 @@ export async function handleAppRequest(
       captureWindow: createD1InboundCaptureWindowStore(env.DB as D1Database),
       captureDisposition: createD1InboundCaptureDispositionStore(env.DB as D1Database),
       inboundExtractionLoss: createD1InboundExtractionLossReader(env.DB as D1Database),
+      lookalikeDatabase: env.DB as D1Database,
       hostedBimiRepository: createD1HostedBimiRepository(env.DB as D1Database),
       ...(env.HOSTED_ASSETS === undefined ? {} : { hostedBimiAssets: env.HOSTED_ASSETS }),
       ...(env.PUBLIC_HOSTED_ASSET_ORIGIN === undefined

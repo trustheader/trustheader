@@ -121,6 +121,14 @@ const rulePresentation = {
     description:
       "Fires when an active sending domain has no admitted DMARC aggregate report by its configured interval.",
   },
+  lookalike: {
+    Icon: WarningIcon,
+    description: "Alerts on undismissed lookalike certificates with live DNS records.",
+  },
+  "bimi-expiry": {
+    Icon: WarningIcon,
+    description: "Warns when a mark certificate has 30, 14 or 7 days left.",
+  },
   "registration-change": {
     Icon: GitDiffIcon,
     description: "Tracks material registration changes for monitored domains.",

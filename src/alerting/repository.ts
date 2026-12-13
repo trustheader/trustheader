@@ -974,6 +974,8 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
 
 const domainScopedRuleTypes = new Set([
   "no-report",
+  "lookalike",
+  "bimi-expiry",
   "registration-change",
   "dependency-failure",
   "lockdown-drift",

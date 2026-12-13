@@ -1,3 +1,6 @@
+import { ulid } from "ulid";
+import type { Resolver } from "../../shared/resolver";
+import { resolveHostedSpf } from "./resolve";
 import {
   type HostedSpfGraphNode,
   type HostedSpfTailProposal,
@@ -8,6 +11,8 @@ import {
 } from ".";
 
 const OPERATION_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
+// Allow the exact-value publisher's operation lock to expire before reclaiming an interrupted refresh.
+const REFRESH_LOCK_MS = 10 * 60 * 1000;
 const EXIT_GRACE_MS = 30 * 24 * 60 * 60 * 1_000;
 
 export interface HostedSpfExactValueRpc {
@@ -65,9 +70,10 @@ export interface HostedSpfService {
     readonly tenantId: string;
     readonly policyDomain: string;
     readonly operationId: string;
-    readonly sourceCidrs: readonly string[];
-    readonly parentSpfRecords: readonly string[];
-    readonly graphNodes: readonly HostedSpfGraphNode[];
+    readonly automatic?: boolean;
+    readonly sourceCidrs?: readonly string[];
+    readonly parentSpfRecords?: readonly string[];
+    readonly graphNodes?: readonly HostedSpfGraphNode[];
     readonly actor: string;
   }): Promise<HostedSpfView>;
   stageExit(
@@ -87,6 +93,7 @@ export class HostedSpfPublicationError extends Error {
 export function createD1HostedSpfService(options: {
   readonly database: D1Database;
   readonly reportingDomain: string;
+  readonly resolver?: Resolver;
   readonly publisher: HostedSpfExactValueRpc;
 }): HostedSpfService {
   const reportingDomain = requiredDomain(options.reportingDomain);
@@ -104,7 +111,7 @@ export function createD1HostedSpfService(options: {
       const policyDomain = requiredDomain(input.policyDomain);
       const operationId = requiredOperationId(input.operationId);
       const actor = requiredActor(input.actor);
-      const packed = packHostedSpfCidrs(input.sourceCidrs);
+
       const monitored = await options.database
         .prepare(
           "SELECT 1 AS present FROM monitored_domain WHERE tenant_id = ? AND domain = ? AND is_active = 1",
@@ -143,21 +150,57 @@ export function createD1HostedSpfService(options: {
         persistedTarget?.target_id ??
         (await reserveTargetName(options.database, tenantId, policyDomain, reportingDomain));
       const activeBeforeRequest = await activeRevision(options.database, tenantId, policyDomain);
-      const proposal = proposalForCurrentParent(
-        input.parentSpfRecords,
-        targetName,
-        activeBeforeRequest,
-      );
-      const proof = await proveHostedSpfGraph({
-        root: policyDomain,
-        nodes: graphNodesForProposal(
-          input.graphNodes,
+      let resolved;
+      if (input.automatic) {
+        if (!options.resolver) throw new HostedSpfPublicationError("unavailable");
+        if (activeBeforeRequest && activeBeforeRequest.automatic !== 1)
+          throw new HostedSpfValidationError("Manual target cannot refresh automatically");
+        // A published RPC may still be waiting for DNS verification. Resume its
+        // exact fingerprint even if provider records changed in the meantime.
+        // The first publication has no active revision and a UI retry supplies a new ID.
+        if (persistedTarget) {
+          const pending = await options.database
+            .prepare(
+              `SELECT r.revision_id, r.txt_value FROM hosted_spf_target t
+             JOIN hosted_spf_revision r ON r.tenant_id=t.tenant_id AND r.target_id=t.target_id
+               AND r.revision_id=t.desired_revision_id
+             WHERE t.tenant_id=? AND t.target_id=? AND t.status='pending'
+               AND r.automatic=1 AND r.previous_active_revision_id IS t.active_revision_id
+               AND (t.active_revision_id IS NULL OR r.revision_id=?)`,
+            )
+            .bind(tenantId, targetName, operationId)
+            .first<{ revision_id: string; txt_value: string }>();
+          if (pending) return applyRevision(pending.revision_id, pending.txt_value);
+        }
+        resolved = await resolveHostedSpf(
+          options.resolver,
           policyDomain,
           targetName,
-          input.parentSpfRecords,
-          proposal,
-        ),
-      });
+          activeBeforeRequest,
+        );
+      } else {
+        const proposal = proposalForCurrentParent(
+          input.parentSpfRecords ?? [],
+          targetName,
+          activeBeforeRequest,
+        );
+        const proof = await proveHostedSpfGraph({
+          root: policyDomain,
+          nodes: graphNodesForProposal(
+            input.graphNodes ?? [],
+            policyDomain,
+            targetName,
+            input.parentSpfRecords ?? [],
+            proposal,
+          ),
+        });
+        resolved = { proposal, proof, packed: packHostedSpfCidrs(input.sourceCidrs ?? []) };
+      }
+      const { proposal, proof, packed } = resolved;
+      if (input.automatic && activeBeforeRequest?.txt_value === packed.txtValue) {
+        const view = await loadView(options.database, tenantId, policyDomain);
+        if (view?.status === "active") return viewFromRow(view, policyDomain);
+      }
       const txtSha256 = await sha256(packed.txtValue);
       const now = new Date().toISOString();
 
@@ -189,8 +232,8 @@ export function createD1HostedSpfService(options: {
                  (tenant_id, revision_id, target_id, source_cidrs_json, txt_value, txt_sha256, ttl,
                   parent_spf_before, parent_spf_after, graph_proof_sha256,
                   graph_lookup_count_before, graph_lookup_count_after, graph_void_lookup_count,
-                  previous_active_revision_id, requested_at, requested_by)
-               VALUES (?, ?, ?, ?, ?, ?, 300, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  previous_active_revision_id, requested_at, requested_by, automatic)
+               VALUES (?, ?, ?, ?, ?, ?, 300, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .bind(
               tenantId,
@@ -208,6 +251,7 @@ export function createD1HostedSpfService(options: {
               active?.revision_id ?? null,
               now,
               actor,
+              input.automatic ? 1 : 0,
             ),
           changeStatement(options.database, {
             tenantId,
@@ -240,96 +284,148 @@ export function createD1HostedSpfService(options: {
         }
       }
 
-      const active = await activeRevision(options.database, tenantId, policyDomain);
-      const result = await options.publisher.applyExactValue({
-        operationId,
-        tenantId,
-        name: targetName,
-        type: "TXT",
-        expectedCurrent: active?.txt_value === undefined ? [] : [active.txt_value],
-        proposed: [packed.txtValue],
-      });
-      if (result.status !== "verified" && result.status !== "already-verified") {
-        await markPublicationFailure(options.database, {
-          tenantId,
-          targetName,
-          revisionId: operationId,
-          actor,
-          failureCode: result.status,
-          detail: "Exact-value publication did not verify.",
-          retryable: result.status === "unavailable",
-        });
-        throw new HostedSpfPublicationError(result.status);
-      }
+      return applyRevision(operationId, packed.txtValue);
 
-      let readBack: Awaited<ReturnType<HostedSpfExactValueRpc["readBack"]>>;
-      try {
-        readBack = await options.publisher.readBack({ name: targetName, type: "TXT" });
-      } catch {
-        await markPublicationFailure(options.database, {
-          tenantId,
-          targetName,
-          revisionId: operationId,
-          actor,
-          failureCode: "read-back-unavailable",
-          detail: "Exact-value DNS read-back was unavailable.",
-          retryable: true,
-        });
-        throw new HostedSpfPublicationError("read-back-unavailable");
-      }
-      const readBackFailure =
-        readBack.status !== "verified"
-          ? `read-back-${readBack.status}`
-          : sameValues(readBack.values, [packed.txtValue])
-            ? null
-            : "read-back-mismatch";
-      if (readBackFailure !== null) {
-        await markPublicationFailure(options.database, {
-          tenantId,
-          targetName,
-          revisionId: operationId,
-          actor,
-          failureCode: readBackFailure,
-          detail:
-            readBackFailure === "read-back-mismatch"
-              ? "Exact-value DNS read-back did not match the proposed record."
-              : "Exact-value DNS read-back did not verify.",
-          retryable: readBackFailure === "read-back-unavailable",
-        });
-        throw new HostedSpfPublicationError(readBackFailure);
-      }
+      async function applyRevision(operationId: string, txtValue: string): Promise<HostedSpfView> {
+        const active = await activeRevision(options.database, tenantId, policyDomain);
+        const result = await options.publisher
+          .applyExactValue({
+            operationId,
+            tenantId,
+            name: targetName,
+            type: "TXT",
+            expectedCurrent: active?.txt_value === undefined ? [] : [active.txt_value],
+            proposed: [txtValue],
+          })
+          .catch(() => ({ status: "unavailable" as const }));
+        if (result.status !== "verified" && result.status !== "already-verified") {
+          await markPublicationFailure(options.database, {
+            tenantId,
+            targetName,
+            revisionId: operationId,
+            actor,
+            failureCode: result.status,
+            detail: "Exact-value publication did not verify.",
+            retryable: result.status === "unavailable",
+          });
+          throw new HostedSpfPublicationError(result.status);
+        }
 
-      const completedAt = new Date().toISOString();
-      await options.database.batch([
-        options.database
-          .prepare(
-            `UPDATE hosted_spf_revision SET activated_at = ?, authoritative_verified_at = ?,
+        const readBack = await options.publisher
+          .readBack({ name: targetName, type: "TXT" })
+          .catch(() => ({ status: "unavailable" as const }));
+        const readBackFailure =
+          readBack.status !== "verified"
+            ? `read-back-${readBack.status}`
+            : sameValues(readBack.values, [txtValue])
+              ? null
+              : "read-back-mismatch";
+        if (readBackFailure !== null) {
+          const restore =
+            input.automatic && active && active.txt_value !== txtValue ? active : null;
+          await markPublicationFailure(options.database, {
+            tenantId,
+            targetName,
+            revisionId: operationId,
+            actor,
+            failureCode: readBackFailure,
+            detail:
+              readBackFailure === "read-back-mismatch"
+                ? "Exact-value DNS read-back did not match the proposed record."
+                : "Exact-value DNS read-back did not verify.",
+            retryable: restore !== null || readBackFailure === "read-back-unavailable",
+          });
+          if (restore) {
+            // Compare against the exact attempted value so a concurrent edit cannot be overwritten.
+            let restored = false;
+            try {
+              const rollback = await options.publisher.applyExactValue({
+                operationId: ulid(),
+                tenantId,
+                name: targetName,
+                type: "TXT",
+                expectedCurrent: [txtValue],
+                proposed: [restore.txt_value],
+              });
+              // A previous rollback may have restored DNS before its verification failed.
+              if (
+                rollback.status === "verified" ||
+                rollback.status === "already-verified" ||
+                rollback.status === "stale-current"
+              ) {
+                const verified = await options.publisher.readBack({
+                  name: targetName,
+                  type: "TXT",
+                });
+                restored =
+                  verified.status === "verified" &&
+                  sameValues(verified.values, [restore.txt_value]);
+              }
+            } catch {
+              restored = false;
+            }
+            const at = new Date().toISOString();
+            await options.database.batch([
+              changeStatement(options.database, {
+                tenantId,
+                targetName,
+                revisionId: operationId,
+                action: "rollback",
+                outcome: restored ? "succeeded" : "failed",
+                actor,
+                at,
+                failureCode: restored ? null : "rollback-unverified",
+              }),
+              options.database
+                .prepare(
+                  "UPDATE hosted_spf_target SET status=?,failure_code=?,updated_at=?,desired_revision_id=CASE WHEN ? THEN active_revision_id ELSE desired_revision_id END WHERE tenant_id=? AND target_id=? AND desired_revision_id=?",
+                )
+                .bind(
+                  restored ? "rollback" : "pending",
+                  restored ? readBackFailure : "rollback-unverified",
+                  at,
+                  restored ? 1 : 0,
+                  tenantId,
+                  targetName,
+                  operationId,
+                ),
+            ]);
+          }
+          throw new HostedSpfPublicationError(readBackFailure);
+        }
+
+        const completedAt = new Date().toISOString();
+        await options.database.batch([
+          options.database
+            .prepare(
+              `UPDATE hosted_spf_revision SET activated_at = ?, authoritative_verified_at = ?,
                recursive_verified_at = ?, provider_version = 'exact-value-rpc',
                failure_code = NULL, failure_detail = NULL
              WHERE tenant_id = ? AND revision_id = ?`,
-          )
-          .bind(completedAt, completedAt, completedAt, tenantId, operationId),
-        options.database
-          .prepare(
-            `UPDATE hosted_spf_target SET active_revision_id = ?, status = 'active',
+            )
+            .bind(completedAt, completedAt, completedAt, tenantId, operationId),
+          options.database
+            .prepare(
+              `UPDATE hosted_spf_target SET active_revision_id = ?, status = 'active',
                failure_code = NULL, last_verified_at = ?, updated_at = ?
              WHERE tenant_id = ? AND target_id = ? AND desired_revision_id = ?`,
-          )
-          .bind(operationId, completedAt, completedAt, tenantId, targetName, operationId),
-        changeStatement(options.database, {
-          tenantId,
-          targetName,
-          revisionId: operationId,
-          action: "activate",
-          outcome: "succeeded",
-          actor,
-          at: completedAt,
-          failureCode: null,
-        }),
-      ]);
-      const view = await loadView(options.database, tenantId, policyDomain);
-      if (view === null) throw new HostedSpfPublicationError("state-unavailable");
-      return viewFromRow(view, policyDomain);
+            )
+            .bind(operationId, completedAt, completedAt, tenantId, targetName, operationId),
+          changeStatement(options.database, {
+            tenantId,
+            targetName,
+            revisionId: operationId,
+            action: "activate",
+            outcome: "succeeded",
+            actor,
+            at: completedAt,
+            failureCode: null,
+          }),
+        ]);
+        const view = await loadView(options.database, tenantId, policyDomain);
+        if (view === null) throw new HostedSpfPublicationError("state-unavailable");
+        return viewFromRow(view, policyDomain);
+      }
     },
     async stageExit(tenantIdValue, policyDomainValue, actorValue, now = new Date()) {
       const tenantId = requiredTenant(tenantIdValue);
@@ -366,7 +462,13 @@ export function createD1HostedSpfService(options: {
              VALUES (?, ?, ?, ?, ?)
              ON CONFLICT (tenant_id, target_id) DO NOTHING`,
           )
-          .bind(tenantId, active.target_id, active.txt_value, stagedAt, cleanupAfter),
+          .bind(
+            tenantId,
+            active.target_id,
+            active.automatic ? active.parent_spf_before : active.txt_value,
+            stagedAt,
+            cleanupAfter,
+          ),
       ]);
       const row = await options.database
         .prepare(
@@ -382,6 +484,7 @@ export function createD1HostedSpfService(options: {
 }
 
 interface HostedSpfViewRow {
+  readonly automatic: number | null;
   readonly policy_domain: string;
   readonly target_id: string;
   readonly status: HostedSpfView["status"];
@@ -406,6 +509,7 @@ interface ExistingRevisionRow {
 }
 
 interface ActiveRevisionRow {
+  readonly automatic: number;
   readonly target_id: string;
   readonly revision_id: string;
   readonly txt_value: string;
@@ -419,7 +523,7 @@ function loadView(database: D1Database, tenantId: string, policyDomain: string) 
       `SELECT target.policy_domain, target.target_id, target.status, target.failure_code,
               target.active_revision_id, revision.txt_value, revision.parent_spf_after,
               target.last_verified_at, target.updated_at, revision.source_cidrs_json,
-              revision.graph_lookup_count_before, revision.graph_lookup_count_after,
+              revision.automatic,revision.graph_lookup_count_before, revision.graph_lookup_count_after,
               revision.graph_void_lookup_count
        FROM hosted_spf_target AS target
        LEFT JOIN hosted_spf_revision AS revision
@@ -434,7 +538,7 @@ function loadView(database: D1Database, tenantId: string, policyDomain: string) 
 function activeRevision(database: D1Database, tenantId: string, policyDomain: string) {
   return database
     .prepare(
-      `SELECT target.target_id, revision.revision_id, revision.txt_value,
+      `SELECT target.target_id, revision.revision_id,revision.automatic, revision.txt_value,
               revision.parent_spf_before, revision.parent_spf_after
        FROM hosted_spf_target AS target
        INNER JOIN hosted_spf_revision AS revision
@@ -491,15 +595,20 @@ function viewFromRow(row: HostedSpfViewRow, expectedDomain: string): HostedSpfVi
   if (row.policy_domain !== requiredDomain(expectedDomain)) {
     throw new HostedSpfPublicationError("domain-boundary");
   }
+  // Dynamic mechanisms left in the parent depend on the sender. Their
+  // transitive DNS cost is unknown until evaluation.
+  const dynamic = row.automatic === 1 && (row.graph_lookup_count_before ?? 0) > 0;
   const activeProjection =
     row.active_revision_id === null || row.source_cidrs_json === null || row.txt_value === null
       ? null
       : {
           sourceCount: sourceCountFromJson(row.source_cidrs_json),
           packedLength: new TextEncoder().encode(row.txt_value).byteLength,
-          lookupCountBefore: nonNegativeIntegerOrNull(row.graph_lookup_count_before),
-          lookupCountAfter: nonNegativeIntegerOrNull(row.graph_lookup_count_after),
-          voidLookupCount: nonNegativeIntegerOrNull(row.graph_void_lookup_count),
+          lookupCountBefore: dynamic
+            ? null
+            : nonNegativeIntegerOrNull(row.graph_lookup_count_before),
+          lookupCountAfter: dynamic ? null : nonNegativeIntegerOrNull(row.graph_lookup_count_after),
+          voidLookupCount: dynamic ? null : nonNegativeIntegerOrNull(row.graph_void_lookup_count),
         };
   return {
     policyDomain: row.policy_domain,
@@ -547,7 +656,7 @@ function changeStatement(
     readonly tenantId: string;
     readonly targetName: string;
     readonly revisionId: string;
-    readonly action: "request" | "publish" | "activate";
+    readonly action: "request" | "publish" | "activate" | "rollback";
     readonly outcome: "accepted" | "failed" | "succeeded";
     readonly actor: string;
     readonly at: string;
@@ -707,4 +816,56 @@ function requiredActor(value: string): string {
     throw new HostedSpfValidationError("Hosted SPF actor is invalid");
   }
   return actor;
+}
+
+export async function refreshHostedSpf(
+  database: D1Database,
+  tenantId: string,
+  service: HostedSpfService,
+) {
+  const cutoff = new Date(Date.now() - REFRESH_LOCK_MS).toISOString();
+  const batchSize = 10;
+  let failures = 0;
+  // Publication changes updated_at and eligibility. Page on the stable tenant-local domain instead.
+  let after: string = "";
+  for (;;) {
+    const rows = await database
+      .prepare(
+        `SELECT t.policy_domain, CASE WHEN t.status='pending' THEN t.desired_revision_id END AS resume_id
+       FROM hosted_spf_target t
+       JOIN hosted_spf_revision r ON t.tenant_id=r.tenant_id AND t.active_revision_id=r.revision_id
+       JOIN monitored_domain d ON d.tenant_id=t.tenant_id AND d.domain=t.policy_domain
+       WHERE t.tenant_id=? AND r.automatic=1 AND d.is_active=1
+         AND (t.status IN ('active','failed','stale','rollback')
+           OR (t.status='pending' AND (t.failure_code IS NOT NULL OR t.updated_at <= ?)
+             AND EXISTS (
+               SELECT 1 FROM hosted_spf_revision pending
+               WHERE pending.tenant_id=t.tenant_id AND pending.target_id=t.target_id
+                 AND pending.revision_id=t.desired_revision_id AND pending.automatic=1
+             )))
+         AND NOT EXISTS (
+           SELECT 1 FROM hosted_spf_portability_bundle b
+           WHERE b.tenant_id=t.tenant_id AND b.target_id=t.target_id AND b.cleaned_at IS NULL
+         )
+       AND t.policy_domain > ? ORDER BY t.policy_domain LIMIT ?`,
+      )
+      .bind(tenantId, cutoff, after, batchSize)
+      .all<{ policy_domain: string; resume_id: string | null }>();
+    for (const { policy_domain: policyDomain, resume_id } of rows.results) {
+      try {
+        await service.publish({
+          tenantId,
+          policyDomain,
+          automatic: true,
+          operationId: resume_id ?? ulid(),
+          actor: "scheduled-refresh",
+        });
+      } catch {
+        failures++;
+      }
+      after = policyDomain;
+    }
+    if (rows.results.length < batchSize) break;
+  }
+  if (failures) throw new HostedSpfPublicationError("refresh-failed");
 }

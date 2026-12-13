@@ -14,7 +14,7 @@ const domain = "brand.example.invalid";
 const validLogo =
   '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><rect width="100" height="100"/></svg>';
 const VALID_MARK_CERTIFICATE = `-----BEGIN CERTIFICATE-----
-MIIDrDCCApSgAwIBAgIUa9RuOgdpmMd2Ccs+LC2n4KlW+SowDQYJKoZIhvcNAQEL
+MIIELTCCAxWgAwIBAgIUa9RuOgdpmMd2Ccs+LC2n4KlW+SowDQYJKoZIhvcNAQEL
 BQAwWDEWMBQGA1UEAwwNYnJhbmQuZXhhbXBsZTEdMBsGA1UECgwURXhhbXBsZSBP
 cmdhbmlzYXRpb24xHzAdBgorBgEEAYOeXwENDA9SZWdpc3RlcmVkIE1hcmswHhcN
 MjYwODE4MDA1MzE1WhcNMzYwODE1MDA1MzE1WjBYMRYwFAYDVQQDDA1icmFuZC5l
@@ -25,15 +25,18 @@ q2DUhqQplCisbn14AkbxMnvY/nTbvf0MuudUEUHmiDC8EUauTK5a6MLwEiCxxMva
 jCNzQrGg59lBWerjdkW/RkyHImTDutdSAbyzWCLM4U+SMRrCAfFZMR1JyKtQaZiL
 NffHPJIVcjt2pYcM9tzp0oAFl14F5YjlJgzCyi4y8fiRorDbPQB4LLQJjXCtlh1c
 iPFBkCmRTkkPynMNuqkjC0s/cUHzwBbcl1rOic2GwsmaHdFIJc1jtzjN3rWkKqbC
-2UFj2e91/YCrWaQkhnYV2Ez30qxVchECAwEAAaNuMGwwDAYDVR0TAQH/BAIwADAO
-BgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAx8wGAYDVR0RBBEwD4IN
-YnJhbmQuZXhhbXBsZTAdBgNVHQ4EFgQUpaqqSddxKgZsxL7REaYVqppuTacwDQYJ
-KoZIhvcNAQELBQADggEBAHld/QYqzEPE3wQh8W+cpcLdIDwBJWMtJmVxGZ7VqhRc
-uL2+4eKgmQJoCMjkq/Ko5ejT9ccwEC/ADLSrq6mjQYL5b5DDLnPjAnkNGZDR6wtW
-sC6g6zcO+BFB1r8RVdHX8CYQDpHuv7OIb619uXXbYdVFtrrSrrOmeWih6mvdITlx
-lUG0FiQpcUyt+f9H5Z4J3yOrH7OlgXonNJFvvFKZz3q1n5j+d+hrEndzfT5tJLDw
-0DFJYy3baxtTnM7koPVMndfXwjXpv+d961qScvvr6Ajm3PYz0dxwiZ1X+28Y4j6r
-NRKj3YbwLyfyRqmkyqr3ZGY26UDaFdSLvGEUZ0YNpl8=
+2UFj2e91/YCrWaQkhnYV2Ez30qxVchECAwEAAaOB7jCB6zAMBgNVHRMBAf8EAjAA
+MA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDHzAYBgNVHREEETAP
+gg1icmFuZC5leGFtcGxlMB0GA1UdDgQWBBSlqqpJ13EqBmzEvtERphWqmm5NpzB9
+BggrBgEFBQcBDARxMG+ibaBrMGkwZzBlFg1pbWFnZS9zdmcreG1sMDEwLzALBglg
+hkgBZQMEAgEEIEA/O6nmQilQ4vrd6DxciEbKD12RYHVwzDFEFY1L/cQaMCEWH2h0
+dHBzOi8vYXNzZXRzLmV4YW1wbGUvbG9nby5zdmcwDQYJKoZIhvcNAQELBQADggEB
+AHld/QYqzEPE3wQh8W+cpcLdIDwBJWMtJmVxGZ7VqhRcuL2+4eKgmQJoCMjkq/Ko
+5ejT9ccwEC/ADLSrq6mjQYL5b5DDLnPjAnkNGZDR6wtWsC6g6zcO+BFB1r8RVdHX
+8CYQDpHuv7OIb619uXXbYdVFtrrSrrOmeWih6mvdITlxlUG0FiQpcUyt+f9H5Z4J
+3yOrH7OlgXonNJFvvFKZz3q1n5j+d+hrEndzfT5tJLDw0DFJYy3baxtTnM7koPVM
+ndfXwjXpv+d961qScvvr6Ajm3PYz0dxwiZ1X+28Y4j6rNRKj3YbwLyfyRqmkyqr3
+ZGY26UDaFdSLvGEUZ0YNpl8=
 -----END CERTIFICATE-----`;
 
 describe("hosted BIMI asset admission", () => {
@@ -61,6 +64,14 @@ describe("hosted BIMI asset admission", () => {
   it("stores a structurally valid domain-matching certificate under the tenant-owned key", async () => {
     const bucket = memoryBucket();
     const repository = memoryRepository("brand.example");
+    await storeHostedBimiAsset({
+      tenantId: "tenant-a",
+      domain: "brand.example",
+      kind: "logo",
+      request: upload(validLogo, "image/svg+xml"),
+      assets: bucket,
+      repository,
+    });
     const result = await storeHostedBimiAsset({
       tenantId: "tenant-a",
       domain: "brand.example",
@@ -70,13 +81,40 @@ describe("hosted BIMI asset admission", () => {
       repository,
     });
 
-    expect(result).toMatchObject({ ok: true });
-    expect([...bucket.objects.keys()]).toEqual([
-      "hosted-bimi/tenant-a/brand.example/certificate.pem",
-    ]);
+    expect(result).toMatchObject({
+      ok: true,
+      record: { certificateExpiresAt: "2036-08-15T00:53:15.000Z" },
+    });
     expect(repository.records.get("tenant-a\u0000brand.example")?.certificateSha256).toMatch(
       /^[a-f0-9]{64}$/u,
     );
+    const changed = await storeHostedBimiAsset({
+      tenantId: "tenant-a",
+      domain: "brand.example",
+      kind: "logo",
+      request: upload(validLogo.replace("Brand", "Changed"), "image/svg+xml"),
+      assets: bucket,
+      repository,
+    });
+    expect(changed).toMatchObject({
+      ok: true,
+      record: { certificateKey: null, certificateExpiresAt: null },
+    });
+    expect(
+      await storeHostedBimiAsset({
+        tenantId: "tenant-a",
+        domain: "brand.example",
+        kind: "certificate",
+        request: upload(VALID_MARK_CERTIFICATE, "application/pem-certificate-chain"),
+        assets: bucket,
+        repository,
+      }),
+    ).toMatchObject({ ok: false });
+    expect([...bucket.objects.keys()]).toEqual([
+      "hosted-bimi/tenant-a/brand.example/logo.svg",
+      "hosted-bimi/tenant-a/brand.example/certificate.pem",
+    ]);
+    expect(result.ok && result.record.certificateSha256).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   it.each([
@@ -284,6 +322,26 @@ describe("hosted BIMI asset admission", () => {
     ).resolves.toMatchObject({ ok: false });
   });
 
+  it("checks the issuer validity window even when the leaf is current", async () => {
+    const mark = {
+      cn: "brand.example",
+      markType: "Registered Mark",
+      sans: ["brand.example"],
+      includeBimiEku: true,
+    };
+    const chain =
+      buildSyntheticCert(mark) + "\n" + buildSyntheticCert({ ...mark, expires: "270101000000Z" });
+    const check = (now: string) =>
+      validateHostedBimiUpload("certificate", upload(chain, "application/pem-certificate-chain"), {
+        domain: "brand.example",
+        now: Date.parse(now),
+      });
+    await expect(check("2026-12-31")).resolves.toMatchObject({ ok: true });
+    await expect(check("2027-01-01")).resolves.toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("expired"),
+    });
+  });
   it("accepts a wildcard dNSName SAN alongside the apex domain and rejects ordinary non-BIMI TLS certs", async () => {
     const wildcardCert = buildSyntheticCert({
       cn: "brand.example",
@@ -302,6 +360,18 @@ describe("hosted BIMI asset admission", () => {
       ),
     ).resolves.toMatchObject({ ok: true });
 
+    for (const [domain, ok] of [
+      ["mail.brand.example", true],
+      ["a.mail.brand.example", false],
+    ] as const) {
+      await expect(
+        validateHostedBimiUpload(
+          "certificate",
+          upload(wildcardCert, "application/pem-certificate-chain"),
+          { domain, now: Date.parse("2027-01-01") },
+        ),
+      ).resolves.toMatchObject({ ok });
+    }
     const ordinaryTlsCert = buildSyntheticCert({
       cn: "brand.example",
       markType: null,
@@ -337,6 +407,7 @@ function buildSyntheticCert(input: {
   markType: string | null;
   sans: readonly string[];
   includeBimiEku: boolean;
+  expires?: string;
 }): string {
   const derLen = (length: number): number[] =>
     length < 0x80
@@ -376,9 +447,16 @@ function buildSyntheticCert(input: {
   const name = tlv(0x30, concat(...nameParts));
   const validity = tlv(
     0x30,
-    concat(tlv(0x17, ascii("260101000000Z")), tlv(0x17, ascii("360101000000Z"))),
+    concat(tlv(0x17, ascii("260101000000Z")), tlv(0x17, ascii(input.expires ?? "360101000000Z"))),
   );
-  const extensions: Uint8Array[] = [];
+  const extensions: Uint8Array[] = [
+    Uint8Array.from(
+      atob(
+        "MH0GCCsGAQUFBwEMBHEwb6JtoGswaTBnMGUWDWltYWdlL3N2Zyt4bWwwMTAvMAsGCWCGSAFlAwQCAQQgQD87qeZCKVDi+t3oPFyIRsoPXZFgdXDMMUQVjUv9xBowIRYfaHR0cHM6Ly9hc3NldHMuZXhhbXBsZS9sb2dvLnN2Zw==",
+      ),
+      (c) => c.charCodeAt(0),
+    ),
+  ];
   const sanValues = tlv(0x30, concat(...input.sans.map((san) => tlv(0x82, ascii(san)))));
   extensions.push(tlv(0x30, concat(tlv(0x06, [0x55, 0x1d, 0x11]), tlv(0x04, sanValues))));
   if (input.includeBimiEku) {

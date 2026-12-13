@@ -20,6 +20,10 @@ export interface ParsedMarkCertificate {
   readonly notBefore: number;
   readonly notAfter: number;
   readonly type: "VMC" | "CMC" | "unknown";
+  readonly logoSha256: string | null;
+  readonly dnsNames: readonly string[];
+  readonly issuerDer: string;
+  readonly subjectDer: string;
   readonly hasBimiEku: boolean;
 }
 
@@ -52,7 +56,16 @@ export function parseMarkCertificateChain(source: string): ParsedMarkCertificate
     }
     parsedBlocks.push(parsed);
   }
-  return parsedBlocks[0] ?? null;
+
+  const leaf = parsedBlocks[0];
+  if (!leaf) return null;
+  if (parsedBlocks.some((cert, i) => i > 0 && parsedBlocks[i - 1]?.issuerDer !== cert.subjectDer))
+    return null;
+  return {
+    ...leaf,
+    notBefore: Math.max(...parsedBlocks.map((c) => c.notBefore)),
+    notAfter: Math.min(...parsedBlocks.map((c) => c.notAfter)),
+  };
 }
 
 function parseSingleCertificate(encoded: string): ParsedMarkCertificate | null {
@@ -96,6 +109,9 @@ function parseSingleCertificate(encoded: string): ParsedMarkCertificate | null {
     const hasBimiEku = certificateHasBimiEku(bytes, fields);
 
     return Object.freeze({
+      issuerDer: hex(bytes.subarray(issuerNode.start, issuerNode.end)),
+      subjectDer: hex(bytes.subarray(subjectNode.start, subjectNode.end)),
+      ...markExtensions(bytes, fields),
       subject: subject.display,
       issuer: issuer.display,
       notBefore,
@@ -351,4 +367,84 @@ function certificateType(markType: string | null): "VMC" | "CMC" | "unknown" {
     return "CMC";
   }
   return "unknown";
+}
+
+function hex(bytes: Uint8Array) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+export async function logoDigest(bytes: Uint8Array) {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+function markExtensions(bytes: Uint8Array, fields: readonly DerNode[]) {
+  const dnsNames: string[] = [];
+  let logoSha256: string | null = null;
+  const wrapper = fields.find((n) => n.tag === 0xa3);
+  const extensions = wrapper && children(bytes, wrapper)[0];
+  const seen = new Set<string>();
+  function child(parent: DerNode, index: number, tag: number) {
+    const node = children(bytes, parent)[index];
+    if (node?.tag !== tag) throw new Error("Invalid mark extension");
+    return node;
+  }
+  function oid(node: DerNode) {
+    return decodeOid(bytes.subarray(node.start, node.end));
+  }
+  for (const ext of extensions ? children(bytes, extensions) : []) {
+    const id = oid(child(ext, 0, 6));
+    if (seen.has(id)) throw new Error("Duplicate extension");
+    seen.add(id);
+    if (id !== "2.5.29.17" && id !== "1.3.6.1.5.5.7.1.12") continue;
+    const value = children(bytes, ext).at(-1);
+    if (value?.tag !== 4) throw new Error("Invalid extension");
+    const root = readNode(bytes, value.start);
+    if (root.tag !== 48 || root.end !== value.end) throw new Error("Invalid extension sequence");
+    if (id === "2.5.29.17") {
+      for (const name of children(bytes, root)) {
+        if (name.tag !== 0x82) continue;
+        const raw = bytes.subarray(name.start, name.end);
+        if (!raw.every((b) => b < 128)) throw new Error("Invalid SAN");
+        const dns = new TextDecoder().decode(raw).toLowerCase();
+        if (!/^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{1,63}$/u.test(dns))
+          throw new Error("Invalid SAN");
+        dnsNames.push(dns);
+      }
+      continue;
+    }
+    // Only direct subject logos bind the assertion to an SVG.
+    const subject = children(bytes, root).find((n) => n.tag === 0xa2);
+    if (!subject) continue;
+    const images = child(child(subject, 0, 0xa0), 0, 48);
+    for (const image of children(bytes, images)) {
+      const details = child(image, 0, 48),
+        media = child(details, 0, 22);
+      if (new TextDecoder().decode(bytes.subarray(media.start, media.end)) !== "image/svg+xml")
+        continue;
+      for (const hash of children(bytes, child(details, 1, 48))) {
+        if (oid(child(child(hash, 0, 48), 0, 6)) !== "2.16.840.1.101.3.4.2.1") continue;
+        const digest = child(hash, 1, 4);
+        if (digest.end - digest.start !== 32 || logoSha256 !== null)
+          throw new Error("Ambiguous SVG digest");
+        logoSha256 = hex(bytes.subarray(digest.start, digest.end));
+      }
+    }
+  }
+  return { dnsNames, logoSha256 };
+}
+export function markIssue(leaf: ParsedMarkCertificate, domain: string): string | null {
+  if (leaf.type === "unknown")
+    return "Leaf certificate is not a recognized VMC or CMC mark certificate.";
+  if (!leaf.hasBimiEku)
+    return "Leaf certificate is missing the BIMI Extended Key Usage OID (1.3.6.1.5.5.7.3.31).";
+  if (
+    !leaf.dnsNames.some(
+      (name) =>
+        name === domain ||
+        (name.startsWith("*.") &&
+          domain.includes(".") &&
+          domain.slice(domain.indexOf(".")) === name.slice(1)),
+    )
+  )
+    return "Leaf certificate DNS SAN does not match " + domain + ".";
+  if (!leaf.logoSha256) return "Certificate lacks a subject SVG SHA-256 Logotype hash.";
+  return null;
 }

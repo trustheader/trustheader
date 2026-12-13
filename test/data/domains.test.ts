@@ -81,7 +81,7 @@ describe("D1 monitored-domain store", () => {
     );
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(batch.mock.calls[0]?.[0]).toHaveLength(11);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(13);
     const domainInsert = statements.find((item) =>
       item.sql.includes("INSERT INTO monitored_domain"),
     );
@@ -116,7 +116,13 @@ describe("D1 monitored-domain store", () => {
       parameters: { severity: "critical" },
     });
     expect(pipelineRuleInsert?.sql).toContain("SELECT ?1, 'ingest-pipeline-quiet', NULL, ?2, 0");
-    for (const ruleType of ["registration-change", "dependency-failure", "lockdown-drift"]) {
+    for (const ruleType of [
+      "lookalike",
+      "bimi-expiry",
+      "registration-change",
+      "dependency-failure",
+      "lockdown-drift",
+    ]) {
       const wave24RuleInsert = ruleInserts.find((item) => item.values[1] === ruleType);
       expect(wave24RuleInsert?.values).toEqual([
         "tenant-a",

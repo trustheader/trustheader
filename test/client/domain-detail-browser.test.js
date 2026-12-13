@@ -77,6 +77,7 @@ const sections = [
   ["/dependencies", "Dependencies"],
   ["/lockdown", "Non-sending lockdown"],
   ["/tls-policy", "MTA-STS effectiveness"],
+  ["/lookalikes", "Lookalikes"],
   ["/bimi", "Hosted BIMI"],
   ["/managed-records", "Managed records and rollback"],
   ["/hosted-spf", "Hosted SPF"],
@@ -85,6 +86,73 @@ const sections = [
 ];
 
 describe("domain detail in Chromium", () => {
+  it("retries automatic publication on a reserved target without an active revision", async () => {
+    await openFixture(async (page) => {
+      const url = origin + detailApi + "/hosted-spf";
+      let published = false;
+      const parent = "v=spf1 include:target.example.invalid -all";
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          value: { writeText: async (value) => window.sessionStorage.setItem("clipboard", value) },
+        });
+      });
+      await page.route(url, async (route) => {
+        if (route.request().method() === "PUT") {
+          published = route.request().postDataJSON().automatic === true;
+          return route.fulfill({ json: { status: "ok" } });
+        }
+        return route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              policyDomain: domain,
+              targetName: "target.example.invalid",
+              status: published ? "active" : "pending",
+              activeRevisionId: published ? "revision" : null,
+              parentSpfAfter: published ? parent : null,
+            },
+          },
+        });
+      });
+      await page.goto(origin + recordsPath + "/hosted-spf");
+      const button = page.getByRole("button", { name: "Publish automatic hosted target" });
+      await browserExpect(button).toBeVisible();
+      await button.click();
+      await browserExpect(page.locator('[data-screen="domain-hosted-spf"]')).toHaveAttribute(
+        "data-hosted-spf-status",
+        "active",
+      );
+      await browserExpect(button).toHaveCount(0);
+      await page.getByRole("button", { name: "Copy Customer SPF after hosted include" }).click();
+      expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(parent);
+    });
+  }, 30000);
+  it("reviews CT liveness and dismisses the selected issuance", async () => {
+    const path = "/api/v1/domains/" + domain + "/lookalikes",
+      id = "a".repeat(32);
+    await openFixture(
+      async (page, requests) => {
+        await page.route(origin + path, (route) =>
+          route.fulfill({
+            json: {
+              status: "ok",
+              data: {
+                findings: [{ id, candidate: "similar.invalid", mx: 1, a: 0, spf: null, dmarc: 1 }],
+              },
+            },
+          }),
+        );
+        await page.goto(origin + recordsPath + "/lookalikes");
+        await browserExpect(
+          page.getByText(/MX present.*A absent.*SPF unknown.*DMARC present/),
+        ).toBeVisible();
+        await page.getByRole("button", { name: "Dismiss certificate for similar.invalid" }).click();
+        await browserExpect(page.getByText("No open findings.")).toBeVisible();
+        expect(requests).toContain("POST " + path + "/" + id + "/dismiss");
+      },
+      (route) => route.fulfill({ json: { status: "ok", data: { dismissed: true } } }),
+    );
+  }, 30000);
   it("loads Records without duplicate API requests", async () => {
     await openFixture(async (page, requests) => {
       await page.goto(`${origin}${recordsPath}`);

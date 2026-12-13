@@ -105,10 +105,11 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
       </p>
       <h1 className="text-lg font-semibold text-ink">Hosted BIMI for {domain}</h1>
       <p className="text-sm text-ink-soft">
-        Upload SVG Tiny P/S and a mark certificate. The logo profile and the certificate’s PEM
-        structure, validity window, chain linkage, and leaf DNS name are checked before storage.
-        Certificate authority trust is not established because this runtime has no receiver trust
-        store.
+        Upload the SVG Tiny P/S logo first, then its matching mark certificate. Changing the logo
+        clears the certificate. The logo profile and the certificate’s PEM structure, validity
+        window, chain linkage, and leaf DNS name are checked before storage. The certificate must
+        contain the BIMI extended key usage and the SHA-256 hash of this logo. Certificate authority
+        trust is not established because this runtime has no receiver trust store.
       </p>
       {hostedState.status === "loading" ? (
         <p aria-live="polite" className="text-sm text-ink-muted">

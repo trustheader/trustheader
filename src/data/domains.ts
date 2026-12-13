@@ -403,7 +403,13 @@ function wave24RuleReconcile(
   domain: string,
   createdAt: string,
 ): readonly TenantStatement[] {
-  return ["registration-change", "dependency-failure", "lockdown-drift"].map((ruleType) => {
+  return [
+    "lookalike",
+    "bimi-expiry",
+    "registration-change",
+    "dependency-failure",
+    "lockdown-drift",
+  ].map((ruleType) => {
     const config = JSON.stringify({
       configVersion: 1,
       delivery: "digest",

@@ -1,3 +1,5 @@
+import { createResolver } from "../shared/resolver";
+import { persistFindings } from "../features/lookalike";
 import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
 import {
   type CachedCommunitySupplement,
@@ -26,6 +28,8 @@ export interface ScheduledLookalikeEnvironment {
   readonly CACHE: KVNamespace;
   readonly REFERENCE_DATA: R2Bucket;
   readonly DEFAULT_TENANT_ID: string;
+  readonly DNS_RESOLVER_PRIMARY?: string;
+  readonly DNS_RESOLVER_SECONDARY?: string;
   readonly LOOKALIKE_ENABLED?: string;
   readonly LOOKALIKE_MAX_DOMAINS?: string;
   readonly LOOKALIKE_CT_QUERY_BUDGET?: string;
@@ -214,6 +218,18 @@ export async function runScheduledLookalikeMonitoring(
                 },
               }),
         });
+        await persistFindings(
+          env.DB,
+          tenantId,
+          domain,
+          result.findings,
+          env.DNS_RESOLVER_PRIMARY && env.DNS_RESOLVER_SECONDARY
+            ? createResolver({
+                primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+                secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+              })
+            : undefined,
+        );
         await persistReturnedCtSubdomains(
           createD1SubdomainObservationRepository(env.DB),
           tenantId,

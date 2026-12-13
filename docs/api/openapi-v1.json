@@ -742,6 +742,48 @@
         }
       }
     },
+    "/api/v1/domains/{domain}/lookalikes": {
+      "get": {
+        "operationId": "listLookalikes",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 100 open findings with nullable MX, A, SPF and DMARC signals."
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
+    "/api/v1/domains/{domain}/lookalikes/{id}/dismiss": {
+      "post": {
+        "operationId": "dismissLookalike",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Domain" }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[a-f0-9]{32}$" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Dismiss this issuance for this monitored domain." },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/domains/{domain}/hosted-spf": {
       "get": {
         "operationId": "getHostedSpf",
@@ -938,6 +980,7 @@
       },
       "put": {
         "operationId": "putHostedSpf",
+        "description": "Send operationId with automatic set to true to resolve provider ranges and refresh daily. Publish the returned parent proposal in your own zone.",
         "parameters": [
           {
             "name": "domain",

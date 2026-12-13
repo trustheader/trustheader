@@ -31,6 +31,22 @@ describe("hosted SPF API", () => {
     );
   });
 
+  it("requests automatic resolution without accepting caller-supplied ranges", async () => {
+    const publish = vi.fn(async () => view());
+    const context = dependencies({ publish } as unknown as HostedSpfService);
+    expect(
+      (
+        await handle(
+          request("PUT", { operationId: validBody().operationId, automatic: true }),
+          context,
+        )
+      )?.status,
+    ).toBe(200);
+    expect(
+      (await handle(request("PUT", { ...validBody(), automatic: true }), context))?.status,
+    ).toBe(400);
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
   it("rejects malformed and oversized bodies before publication", async () => {
     const publish = vi.fn();
     const context = dependencies({ publish } as unknown as HostedSpfService);

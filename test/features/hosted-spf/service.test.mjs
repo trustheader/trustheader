@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
+import { ulid } from "ulid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createD1HostedSpfService,
+  refreshHostedSpf,
   HostedSpfPublicationError,
 } from "../../../src/features/hosted-spf/service";
 
@@ -19,6 +21,9 @@ describe("D1 hosted SPF service", () => {
     sqlite = new DatabaseSync(":memory:");
     sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
     sqlite.exec(readFileSync("migrations/0049_hosted_spf_state.sql", "utf8"));
+    for (const file of ["0024_no_report_alerts", "0042_hosted_bimi_asset"])
+      sqlite.exec(readFileSync("migrations/" + file + ".sql", "utf8"));
+    sqlite.exec(readFileSync("migrations/0101_lookalike_findings.sql", "utf8"));
     sqlite.exec(`
       INSERT INTO tenant (tenant_id, name, created_at)
       VALUES ('tenant-a', 'Tenant A', '2026-08-26T00:00:00.000Z');
@@ -31,6 +36,314 @@ describe("D1 hosted SPF service", () => {
 
   afterEach(() => sqlite.close());
 
+  function automaticService(records, publisher) {
+    return createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher,
+      resolver: {
+        query: async (name) => ({
+          transport: "json",
+          message: { Status: 0, Answer: [{ type: 16, data: records[name] }] },
+        }),
+      },
+    });
+  }
+  const automaticInput = {
+    tenantId: "tenant-a",
+    policyDomain: "example.invalid",
+    actor: "operator",
+    operationId: FIRST_OPERATION,
+    automatic: true,
+  };
+  it("bounds retained provider paths including redirect and repeated dynamic lookups", async () => {
+    const records = {
+      "example.invalid": "v=spf1 ip4:8.8.8.0/24 include:outer.invalid -all",
+      "outer.invalid": "v=spf1 redirect=inner.invalid",
+      "inner.invalid": "v=spf1 " + "exists:%{i}.example.invalid ".repeat(8) + "-all",
+    };
+    const publisher = exactPublisher(vi.fn().mockResolvedValue({ status: "verified" }));
+    const service = automaticService(records, publisher);
+    await expect(service.publish(automaticInput)).rejects.toThrow(/lookup limit/);
+    expect(publisher.applyExactValue).not.toHaveBeenCalled();
+    records["inner.invalid"] = "v=spf1 " + "exists:%{i}.example.invalid ".repeat(7) + "-all";
+    expect((await service.publish(automaticInput)).status).toBe("active");
+    expect(
+      sqlite.prepare("SELECT graph_lookup_count_after AS cost FROM hosted_spf_revision").get().cost,
+    ).toBe(10);
+  });
+  it.each([
+    "include:%{i}.example.invalid -all",
+    "redirect=%{i}.example.invalid",
+    "exists:%{i}.example.invalid include:outer.invalid -all",
+  ])("rejects an unbounded retained provider %s", async (terms) => {
+    const records = {
+      "example.invalid": "v=spf1 ip4:8.8.8.0/24 include:outer.invalid -all",
+      "outer.invalid": "v=spf1 " + terms,
+    };
+    const publisher = exactPublisher(vi.fn().mockResolvedValue({ status: "verified" }));
+    await expect(automaticService(records, publisher).publish(automaticInput)).rejects.toThrow(
+      /unbounded|cycle/,
+    );
+    expect(publisher.applyExactValue).not.toHaveBeenCalled();
+  });
+
+  it("reconciles the published revision after read-back and rollback both fail", async () => {
+    const records = {
+      "example.invalid": "v=spf1 include:provider.invalid -all",
+      "provider.invalid": "v=spf1 ip6:3fff:1::/48 -all",
+    };
+    let dns = [];
+    const verified = new Set();
+    const publisher = {
+      async applyExactValue(input) {
+        if (verified.has(input.operationId)) return { status: "already-verified" };
+        if (input.expectedCurrent[0] !== dns[0]) return { status: "stale-current" };
+        if (dns[0]?.includes("3fff:2:")) throw Error("rollback unavailable");
+        dns = input.proposed;
+        verified.add(input.operationId);
+        return { status: "verified" };
+      },
+      readBack: vi.fn(async () => ({ status: "verified", values: dns })),
+    };
+    const service = automaticService(records, publisher);
+    const first = await service.publish(automaticInput);
+    records["example.invalid"] = first.parentSpfAfter;
+    records["provider.invalid"] = "v=spf1 ip6:3fff:2::/48 -all";
+    publisher.readBack.mockResolvedValueOnce({ status: "unavailable" });
+    const refresh = () => refreshHostedSpf(d1(sqlite), automaticInput.tenantId, service);
+    await expect(refresh()).rejects.toThrow("refresh-failed");
+    expect(dns).toEqual(["v=spf1 ip6:3fff:2::/48 -all"]);
+    expect((await service.load("tenant-a", "example.invalid")).activeRevisionId).toBe(
+      FIRST_OPERATION,
+    );
+    records["provider.invalid"] = "v=spf1 ip6:3fff:3::/48 -all";
+    await refresh();
+    expect(await service.load("tenant-a", "example.invalid")).toMatchObject({
+      status: "active",
+      activeRevisionId: [...verified][1],
+      txtValue: dns[0],
+    });
+  });
+
+  it("checks every automatic target once in one daily refresh despite an early failure", async () => {
+    const records = { "provider.invalid": "v=spf1 ip6:3fff:1::/48 -all" };
+    const service = automaticService(records, {
+      applyExactValue: async () => ({ status: "verified" }),
+      readBack: async () => ({ status: "verified", values: [records["provider.invalid"]] }),
+    });
+    const domains = Array.from({ length: 21 }, (_, i) => "domain" + i + ".invalid");
+    const checked = [];
+    for (const policyDomain of domains) {
+      sqlite
+        .prepare(
+          "INSERT INTO monitored_domain (tenant_id,domain,added_at,ingest_mode,report_token,is_active) VALUES ('tenant-a',?,CURRENT_TIMESTAMP,'central',?,1)",
+        )
+        .run(policyDomain, policyDomain);
+      records[policyDomain] = "v=spf1 include:provider.invalid -all";
+      const first = await service.publish({ ...automaticInput, policyDomain, operationId: ulid() });
+      Object.defineProperty(records, policyDomain, {
+        get() {
+          checked.push(policyDomain);
+          return policyDomain === domains[0] ? "invalid" : first.parentSpfAfter;
+        },
+      });
+    }
+    await expect(refreshHostedSpf(d1(sqlite), automaticInput.tenantId, service)).rejects.toThrow(
+      "refresh-failed",
+    );
+    expect(checked.sort()).toEqual(domains.sort());
+  });
+  it("resumes the first automatic publication when the operator retries with a new ID", async () => {
+    const records = {
+      "example.invalid": "v=spf1 include:provider.invalid -all",
+      "provider.invalid": "v=spf1 ip6:3fff:1::/48 -all",
+    };
+    let published;
+    const publisher = {
+      applyExactValue: vi.fn(async (input) => {
+        if (!published) {
+          published = input;
+          return { status: "unavailable" };
+        }
+        if (input.operationId !== published.operationId) return { status: "conflict" };
+        return { status: "verified" };
+      }),
+      readBack: async () => ({ status: "verified", values: published.proposed }),
+    };
+    const service = automaticService(records, publisher);
+    await expect(service.publish(automaticInput)).rejects.toMatchObject({ code: "unavailable" });
+    expect(await service.load("tenant-a", "example.invalid")).toMatchObject({
+      status: "pending",
+      activeRevisionId: null,
+    });
+    records["provider.invalid"] = "v=spf1 ip6:3fff:2::/48 -all";
+    const retry = automaticService(records, publisher);
+    const view = await retry.publish({ ...automaticInput, operationId: SECOND_OPERATION });
+    expect(publisher.applyExactValue.mock.calls[1][0]).toEqual(published);
+    expect(view).toMatchObject({
+      status: "active",
+      activeRevisionId: FIRST_OPERATION,
+      txtValue: "v=spf1 ip6:3fff:1::/48 -all",
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM hosted_spf_revision").get().n).toBe(1);
+  });
+
+  it("resumes a published refresh after internal verification fails, even if providers drift", async () => {
+    const records = {
+      "example.invalid": "v=spf1 include:provider.invalid -all",
+      "provider.invalid": "v=spf1 ip4:8.8.8.0/24 -all",
+    };
+    let dns = [];
+    let published;
+    const publisher = {
+      applyExactValue: vi.fn(async (input) => {
+        if (published) {
+          if (published.operationId !== input.operationId) return { status: "conflict" };
+          expect(input).toEqual(published);
+          published = undefined;
+          return { status: "verified" };
+        }
+        expect(input.expectedCurrent).toEqual(dns);
+        dns = input.proposed;
+        if (input.expectedCurrent.length && dns[0].includes("8.8.4.0")) {
+          published = input;
+          return { status: "unavailable" };
+        }
+        return { status: "verified" };
+      }),
+      readBack: vi.fn(async () => ({ status: "verified", values: dns })),
+    };
+    const service = automaticService(records, publisher);
+    const first = await service.publish(automaticInput);
+    records["example.invalid"] = first.parentSpfAfter;
+    records["provider.invalid"] = "v=spf1 ip4:8.8.4.0/24 -all";
+    const refresh = () => refreshHostedSpf(d1(sqlite), automaticInput.tenantId, service);
+    await expect(refresh()).rejects.toThrow("refresh-failed");
+    const pendingId = published.operationId;
+    expect((await service.load("tenant-a", "example.invalid")).activeRevisionId).toBe(
+      FIRST_OPERATION,
+    );
+    records["provider.invalid"] = "v=spf1 ip4:1.1.1.0/24 -all";
+    await refresh();
+    expect(publisher.readBack).toHaveBeenCalledTimes(2);
+    expect(await service.load("tenant-a", "example.invalid")).toMatchObject({
+      status: "active",
+      activeRevisionId: pendingId,
+      txtValue: "v=spf1 ip4:8.8.4.0/24 -all",
+    });
+    expect(sqlite.prepare("SELECT count(*) AS n FROM hosted_spf_revision").get().n).toBe(2);
+    await refresh();
+    expect((await service.load("tenant-a", "example.invalid")).txtValue).toBe(
+      "v=spf1 ip4:1.1.1.0/24 -all",
+    );
+  });
+  it.each(["rejection", "interruption"])(
+    "recovers scheduled publication after %s",
+    async (mode) => {
+      const records = {
+        "example.invalid": "v=spf1 include:provider.invalid -all",
+        "provider.invalid": "v=spf1 ip4:8.8.8.0/24 -all",
+      };
+      let txt;
+      const publisher = {
+        applyExactValue: vi.fn(async (input) => {
+          txt = input.proposed[0];
+          return { status: "verified" };
+        }),
+        readBack: async () => ({ status: "verified", values: [txt] }),
+      };
+      const service = automaticService(records, publisher);
+      const first = await service.publish(automaticInput);
+      records["example.invalid"] = first.parentSpfAfter;
+      records["provider.invalid"] = "v=spf1 ip4:8.8.4.0/24 -all";
+      publisher.applyExactValue.mockRejectedValueOnce(new Error("binding unavailable"));
+      const refresh = () => refreshHostedSpf(d1(sqlite), automaticInput.tenantId, service);
+      await expect(refresh()).rejects.toThrow("refresh-failed");
+      if (mode === "interruption") {
+        sqlite.exec(
+          "UPDATE hosted_spf_target SET failure_code=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        );
+        await refresh();
+        expect(publisher.applyExactValue).toHaveBeenCalledTimes(2);
+        sqlite.exec("UPDATE hosted_spf_target SET updated_at='2020-01-01T00:00:00.000Z'");
+      }
+      await refresh();
+      expect(
+        await service.load(automaticInput.tenantId, automaticInput.policyDomain),
+      ).toMatchObject({ status: "active", txtValue: "v=spf1 ip4:8.8.4.0/24 -all" });
+    },
+  );
+  it("resolves providers, keeps macros in the parent and refreshes only on drift", async () => {
+    let range = "8.8.8.0/24",
+      parent = "v=spf1 include:provider.invalid exists:%{i}.example.invalid -all",
+      txt;
+    const publisher = {
+      applyExactValue: vi.fn(async (input) => {
+        txt = input.proposed[0];
+        return { status: "verified" };
+      }),
+      readBack: async () => ({ status: "verified", values: [txt] }),
+    };
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher,
+      resolver: {
+        query: async (name) => ({
+          transport: "json",
+          message: {
+            Status: 0,
+            Answer: [
+              {
+                type: 16,
+                data:
+                  name === "example.invalid"
+                    ? parent
+                    : name === "provider.invalid"
+                      ? "v=spf1 redirect=range.invalid"
+                      : "v=spf1 ip4:" + range + " -all",
+              },
+            ],
+          },
+        }),
+      },
+    });
+    const input = {
+      tenantId: "tenant-a",
+      policyDomain: "example.invalid",
+      actor: "operator",
+      operationId: FIRST_OPERATION,
+      automatic: true,
+    };
+    const first = await service.publish(input);
+    expect(first.txtValue).toBe("v=spf1 ip4:8.8.8.0/24 -all");
+    expect(first.parentSpfAfter).toBe(
+      "v=spf1 include:" + first.targetName + " exists:%{i}.example.invalid -all",
+    );
+    expect(first.lookupCountAfter).toBeNull();
+    parent = first.parentSpfAfter;
+    await refreshHostedSpf(d1(sqlite), input.tenantId, service);
+    expect(publisher.applyExactValue).toHaveBeenCalledTimes(1);
+    range = "8.8.4.0/24";
+    expect((await service.publish({ ...input, operationId: SECOND_OPERATION })).txtValue).toBe(
+      "v=spf1 ip4:8.8.4.0/24 -all",
+    );
+    range = "8.8.8.0/24";
+    publisher.readBack = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "unavailable" })
+      .mockImplementation(async () => ({ status: "verified", values: [txt] }));
+    await expect(refreshHostedSpf(d1(sqlite), input.tenantId, service)).rejects.toThrow(
+      "refresh-failed",
+    );
+    expect(txt).toBe("v=spf1 ip4:8.8.4.0/24 -all");
+    range = "bad";
+    await expect(service.publish({ ...input, operationId: FIRST_OPERATION })).rejects.toThrow();
+    expect((await service.load(input.tenantId, input.policyDomain)).activeRevisionId).toBe(
+      SECOND_OPERATION,
+    );
+  });
   it("replays an activated matching operation without republishing or changing its projection", async () => {
     const applyExactValue = vi
       .fn()
@@ -441,6 +754,9 @@ function statement(sqlite, sql, params) {
   return {
     bind(...next) {
       return statement(sqlite, sql, next);
+    },
+    async all() {
+      return { results: sqlite.prepare(sql).all(...params) };
     },
     async first() {
       return sqlite.prepare(sql).get(...params) ?? null;

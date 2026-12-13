@@ -95,7 +95,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(110);
+      expect(foreignProbes).toHaveLength(112);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -275,7 +275,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
       expect(countDeltas(aBeforeCreates, tenantCounts(sqlite, TENANT_A))).toEqual({
         alert_channel: 1,
-        alert_rule: 9,
+        alert_rule: 11,
         audit_event: 11,
         diagnostics_daily_counters: 60,
         dkim_key_observation: 6,
@@ -399,6 +399,20 @@ function foreignAndCollectionProbes(ids) {
     foreignGet(
       `/api/v1/domains/${FOREIGN_DOMAIN}/bimi-reporting`,
       `/api/v1/domains/${ABSENT_DOMAIN}/bimi-reporting`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    filteredRequest(
+      "GET",
+      "/api/v1/domains/" + FOREIGN_DOMAIN + "/lookalikes",
+      "/api/v1/domains/" + ABSENT_DOMAIN + "/lookalikes",
+      200,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    filteredRequest(
+      "POST",
+      "/api/v1/domains/" + FOREIGN_DOMAIN + "/lookalikes/" + "a".repeat(32) + "/dismiss",
+      "/api/v1/domains/" + ABSENT_DOMAIN + "/lookalikes/" + "a".repeat(32) + "/dismiss",
+      404,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
     filteredRequest(
@@ -1037,6 +1051,11 @@ function routePath(path) {
       /^\/api\/v1\/domains\/[^/]+\/bimi-reporting$/u,
       "/api/v1/domains/:domain/bimi-reporting",
     )
+    .replace(/^\/api\/v1\/domains\/[^/]+\/lookalikes$/u, "/api/v1/domains/:domain/lookalikes")
+    .replace(
+      /^\/api\/v1\/domains\/[^/]+\/lookalikes\/[^/]+\/dismiss$/u,
+      "/api/v1/domains/:domain/lookalikes/:id/dismiss",
+    )
     .replace(/^\/api\/v1\/domains\/[^/]+\/hosted-spf$/u, "/api/v1/domains/:domain/hosted-spf")
     .replace(/^\/api\/v1\/domains\/[^/]+\/mta-sts$/u, "/api/v1/domains/:domain/mta-sts")
     .replace(/^\/api\/v1\/domains\/[^/]+\/probe$/u, "/api/v1/domains/:domain/probe")
@@ -1604,6 +1623,21 @@ function seedWave27ForeignState(sqlite) {
        VALUES (?, 'not-assessable', ?, ?)`,
     )
     .run(TENANT_B, NOW, FOREIGN_MARKER);
+  sqlite
+    .prepare(
+      "INSERT INTO lookalike_finding(tenant_id,domain,id,candidate,issuance_id,observed_at,expires_at,techniques,source) VALUES(?,?,?,?,?,?,?,?,?)",
+    )
+    .run(
+      TENANT_B,
+      FOREIGN_DOMAIN,
+      "a".repeat(32),
+      FOREIGN_MARKER,
+      "ct",
+      NOW,
+      NOW,
+      "replacement",
+      "primary",
+    );
   sqlite
     .prepare(
       `INSERT INTO hosted_spf_target (

@@ -147,6 +147,8 @@ describe("API v1 routing and authentication", () => {
       { method: "POST", path: "/api/v1/inbound/setup" },
       { method: "PATCH", path: "/api/v1/inbound/setup" },
       { method: "GET", path: "/api/v1/domains/:domain/bimi-reporting" },
+      { method: "GET", path: "/api/v1/domains/:domain/lookalikes" },
+      { method: "POST", path: "/api/v1/domains/:domain/lookalikes/:id/dismiss" },
       { method: "GET", path: "/api/v1/domains/:domain/hosted-spf" },
       { method: "PUT", path: "/api/v1/domains/:domain/hosted-spf" },
       { method: "DELETE", path: "/api/v1/domains/:domain/hosted-spf" },

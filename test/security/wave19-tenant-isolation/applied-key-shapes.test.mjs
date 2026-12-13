@@ -49,6 +49,7 @@ const TENANT_FIRST_PRIMARY_KEYS = [
   "inbound_signal",
   "ingest_address",
   "lockdown_state",
+  "lookalike_finding",
   "monitored_domain",
   "mta_sts_policy",
   "probe_address",
@@ -143,7 +144,7 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
         inventory.tenantFirstPrimaryKeys.length +
           inventory.globalIntegerPrimaryKeys.length +
           inventory.withoutPrimaryKeys.length,
-      ).toBe(95);
+      ).toBe(96);
     } finally {
       closeAndProveTeardown(database);
     }

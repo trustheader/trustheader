@@ -1,3 +1,4 @@
+import * as lookalikes from "./modules/lookalikes";
 import type { ChannelDeliveryLogStore } from "../alerting/channels/delivery-log";
 import type { AuditEventStore } from "../audit/recorder";
 import { createAuditRecorder } from "../audit/recorder";
@@ -109,6 +110,7 @@ export const API_V1_ROUTES = [
   ...wave27InboundPosture.routes,
   ...wave27InboundSetup.routes,
   ...wave27BimiReporting.routes,
+  ...lookalikes.routes,
   ...wave27HostedSpf.routes,
   ...wave57InitialMtaSts.routes,
   ...wave27Relay.routes,
@@ -206,6 +208,7 @@ export interface ApiAssessmentCoordinator {
 export interface ApiHandlerDependencies
   extends Omit<ProductSurfaceDependencies, "reportSurfaces">,
     HostedBimiApiDependencies,
+    lookalikes.LookalikeDependencies,
     HostedSpfApiDependencies,
     wave57InitialMtaSts.MtaStsInitialPreparationApiDependencies,
     wave27BimiReporting.BimiReportingApiDependencies,
@@ -405,6 +408,8 @@ async function dispatchApiV1Request(
   if (inboundSetupResponse !== null) return inboundSetupResponse;
   const bimiReportingResponse = await wave27BimiReporting.handle(request, dependencies);
   if (bimiReportingResponse !== null) return bimiReportingResponse;
+  const findings = await lookalikes.handle(request, dependencies);
+  if (findings) return findings;
   const hostedSpfResponse = await wave27HostedSpf.handle(request, dependencies);
   if (hostedSpfResponse !== null) return hostedSpfResponse;
   const initialMtaStsResponse = await wave57InitialMtaSts.handle(request, dependencies);

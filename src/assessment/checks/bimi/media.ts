@@ -1,3 +1,4 @@
+import { logoDigest } from "./certificate-parser";
 import { SaxesParser, type SaxesAttributeNS, type SaxesTagNS } from "saxes";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
@@ -26,6 +27,7 @@ const DISALLOWED_ELEMENTS = new Set([
 
 export interface LogoValidation {
   readonly ok: boolean;
+  readonly sha256?: string;
   readonly issue: string | null;
   readonly size: number;
 }
@@ -89,7 +91,7 @@ export async function fetchAndValidateLogo(
 
   const issue = validateSvgProfileSubset(source);
   return issue === null
-    ? { ok: true, issue: null, size: bytes.byteLength }
+    ? { ok: true, issue: null, size: bytes.byteLength, sha256: await logoDigest(bytes) }
     : invalidLogo(issue, bytes.byteLength);
 }
 

@@ -12,6 +12,7 @@ export const DOMAIN_SECTIONS = [
     label: "MTA-STS effectiveness",
     load: () => import("./domain-tls-policy.jsx"),
   },
+  { path: "lookalikes", label: "Lookalikes", load: () => import("./domain-lookalikes.jsx") },
   { path: "bimi", label: "Hosted BIMI", load: () => import("./domain-bimi.jsx") },
   {
     path: "managed-records",

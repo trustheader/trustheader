@@ -94,14 +94,24 @@ function parsePath(pathname: string): string | null {
   }
 }
 
-function parsePublishBody(body: Record<string, unknown> | null): {
-  readonly operationId: string;
-  readonly sourceCidrs: readonly string[];
-  readonly parentSpfRecords: readonly string[];
-  readonly graphNodes: readonly HostedSpfGraphNode[];
-} | null {
+function parsePublishBody(body: Record<string, unknown> | null):
+  | {
+      readonly operationId: string;
+      readonly sourceCidrs: readonly string[];
+      readonly parentSpfRecords: readonly string[];
+      readonly graphNodes: readonly HostedSpfGraphNode[];
+    }
+  | { operationId: string; automatic: true }
+  | null {
+  if (
+    body?.automatic === true &&
+    typeof body.operationId === "string" &&
+    Object.keys(body).length === 2
+  )
+    return { operationId: body.operationId, automatic: true };
   if (
     body === null ||
+    body.automatic !== undefined ||
     typeof body.operationId !== "string" ||
     !stringArray(body.sourceCidrs) ||
     !stringArray(body.parentSpfRecords) ||

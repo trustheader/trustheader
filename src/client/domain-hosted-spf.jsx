@@ -1,3 +1,4 @@
+import { ulid } from "ulid";
 import { CopyButton } from "./copy-button.jsx";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
@@ -97,9 +98,9 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
           Hosted SPF
         </h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Hosted SPF adds one tail include to a customer-controlled record. It does not flatten or
-          replace the customer policy: their terms and final <code>all</code> mechanism remain in
-          place, while the hosted target contains only packed IP ranges and <code>-all</code>.
+          Automatic mode resolves provider ranges and refreshes the hosted TXT record daily. Dynamic
+          terms stay in the parent policy. Review and publish the proposed parent record in your DNS
+          zone. Manual targets keep their configured ranges.
         </p>
       </header>
       <section className="border-y border-border bg-surface px-6 py-4">
@@ -109,6 +110,30 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
           fails, the last known-good record remains active and no customer-zone record is changed.
         </p>
       </section>
+      {(pageData?.state === "absent" || pageData?.activeRevisionId === null) && (
+        <Button
+          onClick={async () => {
+            setState({ status: "loading" });
+            try {
+              const response = await request(hostedSpfHref(normalizedDomain), {
+                method: "PUT",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ automatic: true, operationId: ulid() }),
+              });
+              if (!response.ok) throw new Error();
+              retry();
+            } catch {
+              setState({
+                status: "error",
+                message:
+                  "Could not publish the hosted record. Check that the current SPF policy has eligible ranges and a terminal all.",
+              });
+            }
+          }}
+        >
+          Publish automatic hosted target
+        </Button>
+      )}
       <HostedSpfState
         domain={normalizedDomain}
         data={state.status === "ready" ? state.data : undefined}
@@ -361,7 +386,7 @@ function ProjectionMetric({ label, value }) {
   );
 }
 
-/** @returns {{status:string, message?:string, data?:object}} */
+/** @returns {{status:string, message?:string, data?:{policyDomain:string,state?:'absent',activeRevisionId?:string|null}}} */
 function initialState(domain) {
   if (typeof document === "undefined") {
     return { status: "ready", data: { policyDomain: domain, state: "absent" } };

@@ -42,6 +42,8 @@ const alertRuleNames = new Map([
   ["ingest-pipeline-health", "Unexpected report formats or errors"],
   ["ingest-pipeline-quiet", "Incoming reports stopped"],
   ["no-report", "No DMARC aggregate report"],
+  ["lookalike", "Lookalike certificate"],
+  ["bimi-expiry", "BIMI certificate expiry"],
   ["registration-change", "Registration change"],
   ["dependency-failure", "Dependency failure"],
   ["lockdown-drift", "Non-sending DNS protection changed"],

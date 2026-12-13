@@ -1,3 +1,4 @@
+import { postureEvaluators } from "../alerting/evaluators/posture";
 import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
@@ -252,6 +253,7 @@ function defaultAlertEvaluators(
   reportingDomain: string,
 ): readonly AlertRuleEvaluatorV1[] {
   return [
+    ...postureEvaluators(database),
     createRegistrationChangeEvaluator(createD1RegistrationChangeProvider(database)),
     createDependencyFailureEvaluator(createD1DependencyStateStore(database)),
     createLockdownDriftEvaluator(

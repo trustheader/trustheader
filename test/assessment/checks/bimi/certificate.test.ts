@@ -5,7 +5,7 @@ import { parseMarkCertificateChain } from "../../../../src/assessment/checks/bim
 import type { DnsResponse, Resolver } from "../../../../src/shared/resolver";
 
 const REGISTERED_MARK_CERTIFICATE = `-----BEGIN CERTIFICATE-----
-MIIDrDCCApSgAwIBAgIUa9RuOgdpmMd2Ccs+LC2n4KlW+SowDQYJKoZIhvcNAQEL
+MIIELTCCAxWgAwIBAgIUa9RuOgdpmMd2Ccs+LC2n4KlW+SowDQYJKoZIhvcNAQEL
 BQAwWDEWMBQGA1UEAwwNYnJhbmQuZXhhbXBsZTEdMBsGA1UECgwURXhhbXBsZSBP
 cmdhbmlzYXRpb24xHzAdBgorBgEEAYOeXwENDA9SZWdpc3RlcmVkIE1hcmswHhcN
 MjYwODE4MDA1MzE1WhcNMzYwODE1MDA1MzE1WjBYMRYwFAYDVQQDDA1icmFuZC5l
@@ -16,19 +16,22 @@ q2DUhqQplCisbn14AkbxMnvY/nTbvf0MuudUEUHmiDC8EUauTK5a6MLwEiCxxMva
 jCNzQrGg59lBWerjdkW/RkyHImTDutdSAbyzWCLM4U+SMRrCAfFZMR1JyKtQaZiL
 NffHPJIVcjt2pYcM9tzp0oAFl14F5YjlJgzCyi4y8fiRorDbPQB4LLQJjXCtlh1c
 iPFBkCmRTkkPynMNuqkjC0s/cUHzwBbcl1rOic2GwsmaHdFIJc1jtzjN3rWkKqbC
-2UFj2e91/YCrWaQkhnYV2Ez30qxVchECAwEAAaNuMGwwDAYDVR0TAQH/BAIwADAO
-BgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAx8wGAYDVR0RBBEwD4IN
-YnJhbmQuZXhhbXBsZTAdBgNVHQ4EFgQUpaqqSddxKgZsxL7REaYVqppuTacwDQYJ
-KoZIhvcNAQELBQADggEBAHld/QYqzEPE3wQh8W+cpcLdIDwBJWMtJmVxGZ7VqhRc
-uL2+4eKgmQJoCMjkq/Ko5ejT9ccwEC/ADLSrq6mjQYL5b5DDLnPjAnkNGZDR6wtW
-sC6g6zcO+BFB1r8RVdHX8CYQDpHuv7OIb619uXXbYdVFtrrSrrOmeWih6mvdITlx
-lUG0FiQpcUyt+f9H5Z4J3yOrH7OlgXonNJFvvFKZz3q1n5j+d+hrEndzfT5tJLDw
-0DFJYy3baxtTnM7koPVMndfXwjXpv+d961qScvvr6Ajm3PYz0dxwiZ1X+28Y4j6r
-NRKj3YbwLyfyRqmkyqr3ZGY26UDaFdSLvGEUZ0YNpl8=
+2UFj2e91/YCrWaQkhnYV2Ez30qxVchECAwEAAaOB7jCB6zAMBgNVHRMBAf8EAjAA
+MA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDHzAYBgNVHREEETAP
+gg1icmFuZC5leGFtcGxlMB0GA1UdDgQWBBSlqqpJ13EqBmzEvtERphWqmm5NpzB9
+BggrBgEFBQcBDARxMG+ibaBrMGkwZzBlFg1pbWFnZS9zdmcreG1sMDEwLzALBglg
+hkgBZQMEAgEEIEA/O6nmQilQ4vrd6DxciEbKD12RYHVwzDFEFY1L/cQaMCEWH2h0
+dHBzOi8vYXNzZXRzLmV4YW1wbGUvbG9nby5zdmcwDQYJKoZIhvcNAQELBQADggEB
+AHld/QYqzEPE3wQh8W+cpcLdIDwBJWMtJmVxGZ7VqhRcuL2+4eKgmQJoCMjkq/Ko
+5ejT9ccwEC/ADLSrq6mjQYL5b5DDLnPjAnkNGZDR6wtWsC6g6zcO+BFB1r8RVdHX
+8CYQDpHuv7OIb619uXXbYdVFtrrSrrOmeWih6mvdITlxlUG0FiQpcUyt+f9H5Z4J
+3yOrH7OlgXonNJFvvFKZz3q1n5j+d+hrEndzfT5tJLDw0DFJYy3baxtTnM7koPVM
+ndfXwjXpv+d961qScvvr6Ajm3PYz0dxwiZ1X+28Y4j6rNRKj3YbwLyfyRqmkyqr3
+ZGY26UDaFdSLvGEUZ0YNpl8=
 -----END CERTIFICATE-----`;
 
 const PRIOR_USE_MARK_CERTIFICATE = `-----BEGIN CERTIFICATE-----
-MIIDqjCCApKgAwIBAgIUTgwqj3nWWaPttLxNgc3AOQx02kQwDQYJKoZIhvcNAQEL
+MIIEKzCCAxOgAwIBAgIUTgwqj3nWWaPttLxNgc3AOQx02kQwDQYJKoZIhvcNAQEL
 BQAwVzEWMBQGA1UEAwwNYnJhbmQuZXhhbXBsZTEdMBsGA1UECgwURXhhbXBsZSBP
 cmdhbmlzYXRpb24xHjAcBgorBgEEAYOeXwENDA5QcmlvciBVc2UgTWFyazAeFw0y
 NjA4MTgwMTAwNThaFw0zNjA4MTUwMTAwNThaMFcxFjAUBgNVBAMMDWJyYW5kLmV4
@@ -39,17 +42,25 @@ EM13wu5IZUWLFXCQRjpY5/v0QMAcDo9fFSTaqwOeGnEK6wTu11KdaTrY9yp13ajV
 R3CubTEYMWpe/Glq8XTOOSfcW4f5cozEgTiin5oo35k0BMEmZ7c4ZUO//11WKHp2
 K65+1R6OaMLAXteivGkya4kAfsVWrNSp5rdfhH0ozGTWxX93G3SB6hgAYS6jaRBG
 VZAWZF3sVQibWslLd+qXjuqdwvzNo1DFu4QTTdbgkcpASNJm7u0Rh52WqWNha9E4
-gnALWThw2EqDBx6jz3JzqNbJsj/jAgMBAAGjbjBsMAwGA1UdEwEB/wQCMAAwDgYD
-VR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMfMBgGA1UdEQQRMA+CDWJy
-YW5kLmV4YW1wbGUwHQYDVR0OBBYEFDNQgtYUS7d3V9tG/FhvLUyGTF06MA0GCSqG
-SIb3DQEBCwUAA4IBAQA5QW5uz4YYm5dPtCmM4qAQaw8fQfoPD1q2Yk/iMOn1zf95
-UX8CdJ2pN4/gNiEsyGNlz+6HUkaaODZxXRHGZCYxXuctow5PH8opjqWu/vGgd9DO
-/eCw+hrBKaZPN6TfT1uy/2eS3mRnUyRSU+FJTbkiebTDxQ410T7KuFApYC4+Uv/G
-/sHwR/DAnqMOrNqEF9+T2nR6fIg6XxwQ5GJft4Zhcas7LCZblk0QyJ/ctBvSLvHB
-DSmxgb4asYE4BOfA8bxTCJyJOShZDVpX0I46kK9svCijKa5GZM1amfMoHZgSwyw0
-mNuuQcck6Z04RAhtw8pIsfNzvZ/GAvaZKiYQG6ge
+gnALWThw2EqDBx6jz3JzqNbJsj/jAgMBAAGjge4wgeswDAYDVR0TAQH/BAIwADAO
+BgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUHAx8wGAYDVR0RBBEwD4IN
+YnJhbmQuZXhhbXBsZTAdBgNVHQ4EFgQUM1CC1hRLt3dX20b8WG8tTIZMXTowfQYI
+KwYBBQUHAQwEcTBvom2gazBpMGcwZRYNaW1hZ2Uvc3ZnK3htbDAxMC8wCwYJYIZI
+AWUDBAIBBCBAPzup5kIpUOL63eg8XIhGyg9dkWB1cMwxRBWNS/3EGjAhFh9odHRw
+czovL2Fzc2V0cy5leGFtcGxlL2xvZ28uc3ZnMA0GCSqGSIb3DQEBCwUAA4IBAQA5
+QW5uz4YYm5dPtCmM4qAQaw8fQfoPD1q2Yk/iMOn1zf95UX8CdJ2pN4/gNiEsyGNl
+z+6HUkaaODZxXRHGZCYxXuctow5PH8opjqWu/vGgd9DO/eCw+hrBKaZPN6TfT1uy
+/2eS3mRnUyRSU+FJTbkiebTDxQ410T7KuFApYC4+Uv/G/sHwR/DAnqMOrNqEF9+T
+2nR6fIg6XxwQ5GJft4Zhcas7LCZblk0QyJ/ctBvSLvHBDSmxgb4asYE4BOfA8bxT
+CJyJOShZDVpX0I46kK9svCijKa5GZM1amfMoHZgSwyw0mNuuQcck6Z04RAhtw8pI
+sfNzvZ/GAvaZKiYQG6ge
 -----END CERTIFICATE-----`;
 
+const svg =
+  '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><rect width="100" height="100"/></svg>';
+function logoResponse() {
+  return new Response(svg, { headers: { "content-type": "image/svg+xml" } });
+}
 function txtResponse(record: string): DnsResponse {
   return {
     transport: "json",
@@ -73,6 +84,37 @@ function resolverFor(record: string): Resolver {
 }
 
 describe("BIMI mark certificate check", () => {
+  it("rejects an otherwise valid mark when the served SVG differs", async () => {
+    const result = await certificatePlugin.check.run({
+      domain: "brand.example",
+      resolver: resolverFor(
+        "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
+      ),
+      fetcher: async (url: RequestInfo | URL) =>
+        String(url).endsWith(".svg")
+          ? new Response(svg.replace("Brand", "Changed"), {
+              headers: { "content-type": "image/svg+xml" },
+            })
+          : new Response(REGISTERED_MARK_CERTIFICATE),
+      now: Date.parse("2027-01-01"),
+    });
+    expect(result.status).toBe("fail");
+    expect(result.detail).toContain("Logotype");
+  });
+  it("rejects a mark issued for a different domain", async () => {
+    expect(
+      (
+        await certificatePlugin.check.run({
+          domain: "wrong.example",
+          resolver: resolverFor(
+            "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
+          ),
+          fetcher: async () => new Response(REGISTERED_MARK_CERTIFICATE),
+          now: Date.parse("2027-01-01"),
+        })
+      ).status,
+    ).toBe("fail");
+  });
   it.each([
     [
       "302",
@@ -100,28 +142,34 @@ describe("BIMI mark certificate check", () => {
       () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
       "subject=CN=brand.example",
     ],
-  ] as const)("handles certificate %s in one bounded fetch", async (_case, respond, observed) => {
-    const fetcher = vi.fn<typeof fetch>(respond);
-    const result = await certificatePlugin.check.run({
-      domain: "example.test",
-      resolver: resolverFor(
-        "v=BIMI1; l=https://assets.example.invalid/logo.svg; a=https://assets.example.invalid/mark.pem",
-      ),
-      fetcher,
-      now: Date.parse("2026-08-18T12:00:00Z"),
-    });
-    expect(result.status).toBe(_case === "200" ? "pass" : "fail");
-    expect(result.observed).toContain(observed);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher).toHaveBeenCalledWith("https://assets.example.invalid/mark.pem", {
-      redirect: "manual",
-      signal: expect.any(AbortSignal),
-    });
-  });
+  ] as const)(
+    "handles certificate %s with bounded asset fetches",
+    async (_case, respond, observed) => {
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementationOnce(respond)
+        .mockImplementation(async () => logoResponse());
+      const result = await certificatePlugin.check.run({
+        domain: "brand.example",
+        resolver: resolverFor(
+          "v=BIMI1; l=https://assets.example.invalid/logo.svg; a=https://assets.example.invalid/mark.pem",
+        ),
+        fetcher,
+        now: Date.parse("2026-08-18T12:00:00Z"),
+      });
+      expect(result.status).toBe(_case === "200" ? "pass" : "fail");
+      expect(result.observed).toContain(observed);
+      expect(fetcher).toHaveBeenCalledTimes(_case === "200" ? 2 : 1);
+      expect(fetcher).toHaveBeenCalledWith("https://assets.example.invalid/mark.pem", {
+        redirect: "manual",
+        signal: expect.any(AbortSignal),
+      });
+    },
+  );
   it("flags a missing certificate where receiver display requires one", async () => {
     await expect(
       certificatePlugin.check.run({
-        domain: "example.test",
+        domain: "brand.example",
         resolver: resolverFor("v=BIMI1; l=https://assets.example/logo.svg; a="),
       }),
     ).resolves.toMatchObject({
@@ -134,7 +182,7 @@ describe("BIMI mark certificate check", () => {
   it("skips certificate assessment for an explicit no-logo declaration", async () => {
     await expect(
       certificatePlugin.check.run({
-        domain: "example.test",
+        domain: "brand.example",
         resolver: resolverFor("v=BIMI1; l=; a=;"),
       }),
     ).resolves.toMatchObject({
@@ -146,15 +194,15 @@ describe("BIMI mark certificate check", () => {
   it("parses certificate identity, type and validity without claiming chain trust", async () => {
     const timeoutSignal = new AbortController().signal;
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeoutSignal);
-    const fetcher = vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        new Response(REGISTERED_MARK_CERTIFICATE, {
-          headers: { "content-type": "application/pem-certificate-chain" },
-        }),
-      ),
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith(".svg")
+        ? logoResponse()
+        : new Response(REGISTERED_MARK_CERTIFICATE, {
+            headers: { "content-type": "application/pem-certificate-chain" },
+          }),
     );
     const finding = await certificatePlugin.check.run({
-      domain: "example.test",
+      domain: "brand.example",
       resolver: resolverFor(
         "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
@@ -187,7 +235,7 @@ describe("BIMI mark certificate check", () => {
 
     await expect(
       certificatePlugin.check.run({
-        domain: "example.test",
+        domain: "brand.example",
         resolver: resolverFor(
           "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
         ),
@@ -213,11 +261,12 @@ describe("BIMI mark certificate check", () => {
 
   it("identifies a common mark certificate and states its narrower support", async () => {
     const finding = await certificatePlugin.check.run({
-      domain: "example.test",
+      domain: "brand.example",
       resolver: resolverFor(
         "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
-      fetcher: () => Promise.resolve(new Response(PRIOR_USE_MARK_CERTIFICATE)),
+      fetcher: async (url: RequestInfo | URL) =>
+        String(url).endsWith(".svg") ? logoResponse() : new Response(PRIOR_USE_MARK_CERTIFICATE),
       now: Date.parse("2026-08-18T12:00:00Z"),
     });
 
@@ -229,11 +278,12 @@ describe("BIMI mark certificate check", () => {
 
   it("warns inside the configured certificate expiry window", async () => {
     const finding = await certificatePlugin.check.run({
-      domain: "example.test",
+      domain: "brand.example",
       resolver: resolverFor(
         "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
-      fetcher: () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      fetcher: async (url: RequestInfo | URL) =>
+        String(url).endsWith(".svg") ? logoResponse() : new Response(REGISTERED_MARK_CERTIFICATE),
       now: Date.parse("2036-08-10T00:53:15Z"),
     });
 
@@ -245,11 +295,12 @@ describe("BIMI mark certificate check", () => {
 
   it("fails an expired certificate", async () => {
     const finding = await certificatePlugin.check.run({
-      domain: "example.test",
+      domain: "brand.example",
       resolver: resolverFor(
         "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
-      fetcher: () => Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      fetcher: async (url: RequestInfo | URL) =>
+        String(url).endsWith(".svg") ? logoResponse() : new Response(REGISTERED_MARK_CERTIFICATE),
       now: Date.parse("2036-08-16T00:53:15Z"),
     });
 
@@ -276,7 +327,7 @@ describe("BIMI mark certificate check", () => {
     ],
   ] as const)("rejects %s as hostile certificate input", async (_caseName, body, headers) => {
     const finding = await certificatePlugin.check.run({
-      domain: "example.test",
+      domain: "brand.example",
       resolver: resolverFor(
         "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
       ),
