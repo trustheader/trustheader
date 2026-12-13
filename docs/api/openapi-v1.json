@@ -3919,6 +3919,116 @@
         }
       }
     },
+    "/api/v1/domains/{domain}/provider-dns": {
+      "post": {
+        "operationId": "publishCustomerDns",
+        "description": "Requires an assigned operator or admin role. Publish customer TXT records with a configured provider or return raw records. Confirmation requires recursive DNS evidence.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Onboarding result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["publication"],
+                          "properties": {
+                            "publication": {
+                              "type": "object"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Monitored domain not found"
+          }
+        }
+      }
+    },
+    "/api/v1/domains/{domain}/hosted-mta-sts": {
+      "post": {
+        "operationId": "verifyHostedMtaSts",
+        "description": "Requires an assigned operator or admin role. Check delegated CNAMEs through recursive DNS. Ownership and certificate status remain pending without provisioning evidence.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Domain"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Onboarding result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["onboarding"],
+                          "properties": {
+                            "onboarding": {
+                              "type": "object"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "404": {
+            "description": "Monitored domain not found"
+          }
+        }
+      }
+    },
     "/api/v1/domains/{domain}/verify": {
       "post": {
         "operationId": "verifyDomain",

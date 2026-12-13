@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
 import { runBootstrap } from "../../scripts/bootstrap/bootstrap.mjs";
 
 const D1_ID = "11111111-1111-4111-8111-111111111111";
@@ -390,3 +391,62 @@ describe("self-host bootstrap", () => {
     );
   });
 });
+
+it.each([false, true])(
+  "defers the processor detector until its own app exists (app failure %s)",
+  async (failApp) => {
+    const config = parseJsonc(await readFile("wrangler.jsonc", "utf8"));
+    const { administratorSourcePath, configPath, directory } = await fixture(config);
+    const outputPath = path.join(directory, "resolved.json");
+    const cloud = fakeCloud();
+    const deploys = [];
+    const install = runBootstrap(argumentsFor(configPath, outputPath, administratorSourcePath), {
+      write: () => {},
+      async runCommand(command, args) {
+        if (args[0] === "deploy" && !args.includes("--dry-run")) {
+          const worker = args[args.indexOf("--env") + 1];
+          const file = args[args.indexOf("--config") + 1];
+          const { env } = JSON.parse(await readFile(file, "utf8"));
+          deploys.push({
+            worker,
+            file,
+            mode: (await stat(file)).mode & 0o777,
+            settings: env[worker],
+          });
+          if (worker === "app" && failApp) throw new Error("app unavailable");
+        }
+        return cloud.runCommand(command, args);
+      },
+    });
+    if (failApp) await expect(install).rejects.toThrow("app unavailable");
+    else await install;
+    const { env } = JSON.parse(await readFile(outputPath, "utf8"));
+    const detector = {
+      binding: "PENDING_CHANGE_DETECTOR",
+      service: "scratch-instance-app",
+      entrypoint: "PendingChangeDetector",
+    };
+    expect(env.processor.services).toContainEqual(detector);
+    expect(env.app.durable_objects.bindings).toContainEqual(
+      expect.objectContaining({ name: "TENANT_COORDINATOR", script_name: env.processor.name }),
+    );
+    const processors = deploys.filter((d) => d.worker === "processor");
+    expect(processors).toHaveLength(failApp ? 1 : 2);
+    expect(deploys.indexOf(processors[0])).toBeLessThan(
+      deploys.findIndex((d) => d.worker === "app"),
+    );
+    const staged = structuredClone(env.processor);
+    staged.services = staged.services.filter((s) => s.binding !== "PENDING_CHANGE_DETECTOR");
+    if (!staged.services.length) delete staged.services;
+    expect(processors[0].settings).toEqual(staged);
+    expect(processors[0].mode).toBe(0o600);
+    await expect(stat(processors[0].file)).rejects.toThrow();
+    if (!failApp) {
+      expect(deploys.indexOf(processors[1])).toBeGreaterThan(
+        deploys.findIndex((d) => d.worker === "app"),
+      );
+      expect(processors[1].file).toBe(outputPath);
+      expect(processors[1].settings).toEqual(env.processor);
+    }
+  },
+);

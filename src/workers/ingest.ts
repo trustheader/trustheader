@@ -2,6 +2,9 @@ import { createD1ProbeAddressStore } from "../features/probe/repository";
 import {
   isRecipientWithinReportingDomain,
   isValidEnvelopeAddress,
+  isDnsName,
+  normalizeDomain,
+  parseRecipientEnvelopeAddress,
   parseIngestRecipientIdentity,
 } from "../ingest/addressing";
 import { PreQueueDurableInbox } from "../ingest/durable-inbox/object";
@@ -147,7 +150,14 @@ export function createIngestHandler({
         throw error;
       }
 
-      if (!isRecipientWithinReportingDomain(message.to, reportingDomain)) {
+      // Keep the published dmarc mailbox alongside the reports alias.
+      // The consumer resolves active directory membership after archive.
+      const recipient = parseRecipientEnvelopeAddress(message.to);
+      const perZone =
+        (recipient?.localPart === "reports" || recipient?.localPart === "dmarc") &&
+        recipient.domain.includes(".") &&
+        isDnsName(normalizeDomain(reportingDomain));
+      if (!perZone && !isRecipientWithinReportingDomain(message.to, reportingDomain)) {
         try {
           const disposition = resolveOutOfScopeDisposition(env.OUT_OF_SCOPE_MAIL_DISPOSITION);
           logger.info("request-received", edgeContext, {

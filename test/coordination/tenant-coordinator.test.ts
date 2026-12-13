@@ -778,10 +778,16 @@ describe("TenantCoordinator dispatch invariants", () => {
       )
       .run();
     const fetchSpy = mockEmptyDnsResponses();
-
+    const detect = vi.fn(async (tenantId: string, domain: string) => {
+      return database
+        .prepare("SELECT COUNT(*) AS n FROM assessment_run WHERE tenant_id=? AND domain=?")
+        .bind(tenantId, domain)
+        .first("n");
+    });
     try {
       await createLeaseKindHandlerRegistry({
         DB: database,
+        PENDING_CHANGE_DETECTOR: { detect },
         CACHE: required(env.CACHE),
         REFERENCE_DATA: required(env.REFERENCE_DATA),
         DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
@@ -814,6 +820,8 @@ describe("TenantCoordinator dispatch invariants", () => {
 
       expect(snapshots.results).toHaveLength(1);
       expect(snapshots.results[0]).toMatchObject({ trigger: "scheduled" });
+      expect(detect).toHaveBeenCalledExactlyOnceWith("default", "scheduled.invalid");
+      await expect(detect.mock.results[0]?.value).resolves.toBe(1);
       expect(runs.results).toHaveLength(1);
     } finally {
       fetchSpy.mockRestore();

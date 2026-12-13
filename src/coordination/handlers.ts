@@ -91,6 +91,9 @@ import type { TenantCoordinator } from "./tenant-coordinator";
 export type LeaseKindHandlerRegistry = Record<LeaseKind, LeaseKindHandler>;
 
 export interface LeaseHandlerEnvironment {
+  readonly PENDING_CHANGE_DETECTOR?:
+    | Fetcher
+    | { detect(tenantId: string, domain: string): Promise<unknown> };
   readonly DB: D1Database;
   readonly CACHE: KVNamespace;
   readonly REFERENCE_DATA: R2Bucket;
@@ -538,6 +541,22 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
         );
 
         completed = true;
+        // One subject per lease. Detection failure must not turn a saved run into a failed run.
+        if (
+          monitoredDomain?.is_active === 1 &&
+          env.PENDING_CHANGE_DETECTOR &&
+          !deadline.signal.aborted
+        ) {
+          timing.step("pending-changes");
+          const detector = env.PENDING_CHANGE_DETECTOR as {
+            detect(tenantId: string, domain: string): Promise<unknown>;
+          };
+          try {
+            await resolveBeforeAbort(() => detector.detect(ctx.tenantId, domain), deadline.signal);
+          } catch {
+            console.warn("pending-change-detection-failed");
+          }
+        }
         return { outcome, cursor: null, errorCode: null };
       } finally {
         deadline.cancel();

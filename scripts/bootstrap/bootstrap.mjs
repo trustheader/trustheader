@@ -139,6 +139,19 @@ function requireEnvironments(config) {
   }
 }
 
+// App needs the processor's TenantCoordinator before it can expose the detector.
+async function stageProcessorConfig(config, directory) {
+  const services = asArray(config.env.processor.services);
+  const retained = services.filter((service) => service?.binding !== "PENDING_CHANGE_DETECTOR");
+  if (retained.length === services.length) return null;
+  const staged = structuredClone(config);
+  if (retained.length === 0) delete staged.env.processor.services;
+  else staged.env.processor.services = retained;
+  const fileName = path.join(directory, "processor.json");
+  await writeFile(fileName, JSON.stringify(staged), { mode: 0o600, flag: "wx" });
+  return fileName;
+}
+
 function setAbsolutePath(environment, key, configDirectory) {
   if (typeof environment[key] === "string" && !path.isAbsolute(environment[key])) {
     environment[key] = path.resolve(configDirectory, environment[key]);
@@ -260,6 +273,9 @@ function resolvedConfiguration(config, options, identifiers) {
         environment.vars.OUT_OF_SCOPE_MAIL_DISPOSITION = "reject";
       }
     }
+  }
+  for (const service of asArray(config.env.processor.services)) {
+    if (service?.binding === "PENDING_CHANGE_DETECTOR") service.service = workerNames.app;
   }
   delete config.env.app.routes;
   delete config.env.public.routes;
@@ -546,6 +562,17 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
         environment,
       ]);
     }
+    const stagedProcessor = await stageProcessorConfig(config, appSecrets.directory);
+    if (stagedProcessor) {
+      await runCommand("wrangler", [
+        "deploy",
+        "--dry-run",
+        "--config",
+        stagedProcessor,
+        "--env",
+        "processor",
+      ]);
+    }
     await runCommand("wrangler", [
       "d1",
       "migrations",
@@ -562,7 +589,14 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
       if (environment === "app") {
         argumentsForEnvironment.push("--secrets-file", appSecrets.fileName);
       }
+      if (environment === "processor" && stagedProcessor) {
+        await runCommand("wrangler", ["deploy", "--config", stagedProcessor, "--env", "processor"]);
+        continue;
+      }
       await runCommand("wrangler", argumentsForEnvironment);
+      if (environment === "app" && stagedProcessor) {
+        await runCommand("wrangler", ["deploy", "--config", outputPath, "--env", "processor"]);
+      }
     }
     write(manualSteps(options, outputPath));
   } finally {

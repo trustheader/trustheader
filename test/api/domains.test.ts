@@ -1,3 +1,4 @@
+import { attachAccessAuthorization } from "../../src/security/roles";
 import { describe, expect, it, type Mock, vi } from "vitest";
 import type { DomainHandlerDependencies } from "../../src/api/domains";
 import { handleDomainsRequest } from "../../src/api/domains";
@@ -1147,5 +1148,87 @@ describe("domain management API", () => {
     const response = await handleDomainsRequest(request("/api/v1/domains", "PUT"), dependencies());
     expect(response.status).toBe(405);
     expect(response.headers.get("allow")).toBe("GET, POST");
+  });
+});
+
+describe("domain onboarding actions", () => {
+  function setup(role: "operator" | "admin" | "viewer", verified = false) {
+    const createRecord = vi.fn(async () => {});
+    const query = vi.fn(async (name: string, type: string) => ({
+      transport: "json",
+      message: {
+        Status: 0,
+        Answer: verified
+          ? [
+              {
+                name,
+                type: type === "TXT" ? 16 : 5,
+                TTL: 60,
+                data:
+                  type === "TXT"
+                    ? "v=DMARC1; p=none; rua=mailto:" + TOKEN + "@" + REPORTING
+                    : name + "." + REPORTING,
+              },
+            ]
+          : [],
+      },
+    }));
+    const deps = dependencies({
+      domains: store([row()]),
+      accessVerification: {
+        verifyToken: async () =>
+          attachAccessAuthorization(
+            {},
+            { identityKey: "test", role, source: "identity-role", bootstrapOpen: false },
+          ),
+      },
+      createVerificationResolver: () => ({ query }) as unknown as Resolver,
+      providerDns: {
+        listZones: async () => [{ name: "other.invalid", id: "zone" }],
+        listRecords: async () => [],
+        createRecord,
+      },
+    });
+    return {
+      createRecord,
+      query,
+      post: (action: string) =>
+        handleDomainsRequest(request("/api/v1/domains/other.invalid/" + action, "POST"), deps),
+    };
+  }
+  it.each(["provider-dns", "hosted-mta-sts"])("denies viewers before %s", async (action) => {
+    const { post, query, createRecord } = setup("viewer");
+    expect((await post(action)).status).toBe(403);
+    expect(query).not.toHaveBeenCalled();
+    expect(createRecord).not.toHaveBeenCalled();
+  });
+  it("publishes only customer records and requires recursive evidence", async () => {
+    const { post, query, createRecord } = setup("operator");
+    const response = await post("provider-dns");
+    expect(response.status).toBe(200);
+    expect(createRecord).toHaveBeenCalledExactlyOnceWith("zone", {
+      type: "TXT",
+      name: "_dmarc.other.invalid",
+      value: "v=DMARC1; p=none; rua=mailto:" + TOKEN + "@" + REPORTING,
+    });
+    expect(query).toHaveBeenCalledWith("_dmarc.other.invalid", "TXT");
+    expect(await response.json()).toMatchObject({
+      data: { publication: { status: "unconfirmed" } },
+    });
+  });
+  it("confirms a matching recursive TXT answer", async () => {
+    const { post } = setup("admin", true);
+    expect(await (await post("provider-dns")).json()).toMatchObject({
+      data: { publication: { status: "confirmed" } },
+    });
+  });
+  it("reads all delegated names without assuming certificate readiness", async () => {
+    const { post, query } = setup("admin", true);
+    const response = await post("hosted-mta-sts");
+    expect(response.status).toBe(200);
+    expect(query).toHaveBeenCalledTimes(3);
+    expect(await response.json()).toMatchObject({
+      data: { onboarding: { verification: { status: "verified" }, progress: { ready: false } } },
+    });
   });
 });

@@ -145,6 +145,7 @@ These controls are intentionally absent from `wrangler.jsonc`; the code applies 
 | `HOSTED_ASSETS` | R2 bucket | Hosted BIMI assets, never report archive or inbound-copy storage. | `src/workers/public.ts` |
 | `PENDING_CHANGES_WORKFLOW` | Workflow | Durable approval-gated pending-change orchestration. | `src/workers/app.ts` |
 | `MTA_STS_PUBLICATION_COORDINATOR` | Durable Object | Serializes MTA-STS publication transitions. | `src/workers/app.ts` |
+| `PENDING_CHANGE_DETECTOR` | Service binding | After a scheduled assessment the processor calls the app's `PendingChangeDetector` to propose managed DNS changes for approval. Bootstrap attaches this binding after the app is deployed. | `src/coordination/handlers.ts` |
 | `SMTP_PROBE` | Service binding | Private processor-to-probe RPC. | `src/coordination/handlers.ts` |
 | `SMTP_PROBE_CONTAINER` | Durable Object and Container | Singleton SMTP STARTTLS probe runtime. | `src/workers/smtp-probe.ts` |
 | `SMTP_PROBE_SIGNING_IDENTITIES_STORE` | Secrets Store secret | Processor signing-identity reader for probe requests. | `src/coordination/handlers.ts` |
@@ -166,7 +167,7 @@ remains. It deliberately records source paths, not deployment identifiers or val
 | `CACHE`, `REFERENCE_DATA`, `ANALYTICS`, `EMAIL`, `INGEST_DLQ`, `TENANT_COORDINATOR`, `TELEMETRY_SUBJECT_KEY_SECRET_STORE`, `RELEASE_PROOF_STATE` | `src/workers/processor.ts` |
 | `WEBHOOK_SIGNING_SECRET_STORE` | `src/workers/processor.ts` |
 | `ALERT_CHANNEL_APPROVED_HOSTS_STORE` | `src/alerting/channels/approval.ts` |
-| `SMTP_PROBE`, `BLOCKLIST_DQS_KEY_STORE`, `SMTP_PROBE_SIGNING_IDENTITIES_STORE` | `src/coordination/handlers.ts` |
+| `PENDING_CHANGE_DETECTOR`, `SMTP_PROBE`, `BLOCKLIST_DQS_KEY_STORE`, `SMTP_PROBE_SIGNING_IDENTITIES_STORE` | `src/coordination/handlers.ts` |
 | `ASSETS`, `AUTHENTICATED_API_RATE_LIMITER`, `MTA_STS_PUBLICATION_COORDINATOR`, `REPORT_AUTH_DNS`, `PENDING_CHANGES_WORKFLOW`, `HOSTED_ASSETS`, `DEMO_MODE` | `src/workers/app.ts` |
 | `ACCESS_TEAM_DOMAIN_STORE`, `ACCESS_POLICY_AUD_STORE` | `src/security/access.ts` |
 | `REPORT_AUTH_DNS_TOKEN_STORE`, `REPORT_AUTH_ZONE_ID_STORE`, `DNS_PROOF_ALLOWLIST`, `HOSTED_SPF_PROOF_PARENT_ALLOWLIST` | `src/workers/report-authorization-dns.ts` |

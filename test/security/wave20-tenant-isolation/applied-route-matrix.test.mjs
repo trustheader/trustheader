@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import { API_V1_ROUTES } from "../../../src/api/routes";
-import { handleAppRequest } from "../../../src/workers/app";
+import { handleAppRequest, PendingChangeDetector } from "../../../src/workers/app";
 import { routeInventory, routeKey } from "../wave17-tenant-isolation/route-inventory.mjs";
 
 const TENANT_A = "synthetic-tenant-a";
@@ -95,7 +95,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(108);
+      expect(foreignProbes).toHaveLength(110);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -794,6 +794,18 @@ function foreignAndCollectionProbes(ids) {
       `/api/v1/domains/${ABSENT_DOMAIN}/verify`,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
     ),
+    foreignRequest(
+      "POST",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/provider-dns`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/provider-dns`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "POST",
+      `/api/v1/domains/${FOREIGN_DOMAIN}/hosted-mta-sts`,
+      `/api/v1/domains/${ABSENT_DOMAIN}/hosted-mta-sts`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
     foreignGet(`/api/v1/domains/${FOREIGN_DOMAIN}/exit`, `/api/v1/domains/${ABSENT_DOMAIN}/exit`, [
       FOREIGN_DOMAIN,
       ABSENT_DOMAIN,
@@ -1015,6 +1027,11 @@ function routePath(path) {
       "/api/v1/inbound/correspondents/:domain",
     )
     .replace(/^\/api\/v1\/domains\/[^/]+\/verify$/u, "/api/v1/domains/:domain/verify")
+    .replace(/^\/api\/v1\/domains\/[^/]+\/provider-dns$/u, "/api/v1/domains/:domain/provider-dns")
+    .replace(
+      /^\/api\/v1\/domains\/[^/]+\/hosted-mta-sts$/u,
+      "/api/v1/domains/:domain/hosted-mta-sts",
+    )
     .replace(/^\/api\/v1\/domains\/[^/]+\/exit$/u, "/api/v1/domains/:domain/exit")
     .replace(
       /^\/api\/v1\/domains\/[^/]+\/bimi-reporting$/u,
@@ -1904,3 +1921,59 @@ function teardownSyntheticState(sqlite, archive, referenceData, queue, coordinat
   queue.clear();
   coordinators.clear();
 }
+
+it("creates one approval workflow for scheduled managed drift in the bound tenant", async () => {
+  const sqlite = migratedDatabase();
+  try {
+    sqlite
+      .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+      .run(TENANT_A, "Synthetic tenant", NOW);
+    seedDomain(sqlite, TENANT_A, SHARED_DOMAIN, "own");
+    for (const [id, time, state, value] of [
+      ["previous", ANCHOR, "present", "v=DMARC1;"],
+      ["current", NOW, "absent", null],
+    ]) {
+      sqlite
+        .prepare(
+          "INSERT INTO domain_dns_snapshot (tenant_id,id,domain,observed_at,trigger) VALUES (?,?,?,?,'scheduled')",
+        )
+        .run(TENANT_A, id, SHARED_DOMAIN, time);
+      sqlite
+        .prepare(
+          "INSERT INTO domain_dns_snapshot_record (tenant_id,snapshot_id,record_kind,lookup_name,record_type,selector_key,answer_index,state,value) VALUES (?,?,'external-authorization',?,'TXT','',0,?,?)",
+        )
+        .run(TENANT_A, id, SHARED_DOMAIN + "._report._dmarc.reports.example.invalid", state, value);
+    }
+    const create = vi.fn(async () => {});
+    const applyExactValue = vi.fn();
+    const detector = new PendingChangeDetector(
+      {},
+      {
+        DB: d1Database(sqlite),
+        DEFAULT_TENANT_ID: TENANT_A,
+        REPORTING_DOMAIN: "reports.example.invalid",
+        REPORT_AUTH_DNS: { applyExactValue, readBack: vi.fn() },
+        PENDING_CHANGES_WORKFLOW: { create },
+      },
+    );
+    await expect(detector.detect(TENANT_B, SHARED_DOMAIN)).rejects.toThrow();
+    expect(await detector.detect(TENANT_A, SHARED_DOMAIN)).toBe(1);
+    expect(await detector.detect(TENANT_A, SHARED_DOMAIN)).toBe(0);
+    expect(create).toHaveBeenCalledOnce();
+    expect(applyExactValue).not.toHaveBeenCalled();
+    expect(
+      sqlite
+        .prepare("SELECT tenant_id,policy_domain,state,proposed_values_json FROM pending_change")
+        .all(),
+    ).toEqual([
+      {
+        tenant_id: TENANT_A,
+        policy_domain: SHARED_DOMAIN,
+        state: "pending",
+        proposed_values_json: '["v=DMARC1;"]',
+      },
+    ]);
+  } finally {
+    sqlite.close();
+  }
+});

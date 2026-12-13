@@ -1,4 +1,11 @@
-import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import type { ProviderDnsClient } from "../onboarding/provider-dns";
+import type { HostedMtaStsProvisioning } from "../onboarding/hosted-mta-sts";
+import {
+  WorkerEntrypoint,
+  WorkflowEntrypoint,
+  type WorkflowEvent,
+  type WorkflowStep,
+} from "cloudflare:workers";
 import {
   createAlertChannelDelivery,
   createAlertChannelRelayMailer,
@@ -152,10 +159,29 @@ export type { Finding, ReportType } from "../shared/types";
 export class AuthenticatedApiRateLimiter extends AuthenticatedApiRateLimiterBase {}
 export class MtaStsPublicationCoordinator extends MtaStsPublicationCoordinatorBase {}
 
-/**
- * Fail-closed composition seam for the Wave 25 implementation lane. No route
- * invokes this binding until the approval-gated remediation workflow lands.
- */
+/** Internal processor binding. Only the app owns the approval workflow and DNS publishers. */
+export class PendingChangeDetector extends WorkerEntrypoint<AppEnvironment> {
+  async detect(tenantId: string, domain: string): Promise<number> {
+    const { DB, PENDING_CHANGES_WORKFLOW } = this.env;
+    if (
+      !DB ||
+      !PENDING_CHANGES_WORKFLOW ||
+      tenantId !== resolveDefaultTenantId(this.env.DEFAULT_TENANT_ID)
+    )
+      throw new Error("Pending detection unavailable");
+    const service = createPendingChangeService({
+      store: createD1PendingChangeStore(DB),
+      managedRecords: createManagedRecordService(
+        createD1ManagedRecordRepository(DB as D1Database),
+        managedRecordPublishers(this.env, tenantId),
+      ),
+      audit: createAuditRecorder({ tenantId, audit: createD1AuditStore(DB) }),
+      workflow: PENDING_CHANGES_WORKFLOW,
+    });
+    return (await service.detect(tenantId, domain, "system")).length;
+  }
+}
+
 export class PendingChangeWorkflow extends WorkflowEntrypoint<
   AppEnvironment,
   PendingChangeWorkflowParams
@@ -298,6 +324,9 @@ interface AppEnvironment extends AccessEnvironment, OtlpExportEnvironment {
   DEFAULT_TENANT_ID?: string;
   DEMO_MODE?: string;
   REPORTING_DOMAIN?: string;
+  PROVIDER_DNS?: ProviderDnsClient;
+  HOSTED_MTA_STS_DELEGATION_DOMAIN?: string;
+  HOSTED_MTA_STS_PROVISIONING?: { read(domain: string): Promise<HostedMtaStsProvisioning> };
   DNS_RESOLVER_PRIMARY?: string;
   DNS_RESOLVER_SECONDARY?: string;
   DNS_RESOLVER_FETCH?: typeof fetch;
@@ -567,6 +596,17 @@ export async function handleAppRequest(
       ),
       managedRecords,
       pendingChanges,
+      ...(env.PROVIDER_DNS ? { providerDns: env.PROVIDER_DNS } : {}),
+      ...(env.HOSTED_MTA_STS_DELEGATION_DOMAIN
+        ? { hostedDelegationDomain: env.HOSTED_MTA_STS_DELEGATION_DOMAIN }
+        : {}),
+      ...(env.HOSTED_MTA_STS_PROVISIONING
+        ? {
+            hostedProvisioning: env.HOSTED_MTA_STS_PROVISIONING.read.bind(
+              env.HOSTED_MTA_STS_PROVISIONING,
+            ),
+          }
+        : {}),
       ...(env.REPORT_AUTH_DNS !== undefined &&
       typeof env.REPORT_AUTH_DNS.proofScratchWrite === "function" &&
       typeof env.REPORT_AUTH_DNS.proofTeardown === "function"

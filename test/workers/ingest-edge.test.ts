@@ -163,7 +163,56 @@ describe("ingest email edge", () => {
     expect(queued).toHaveLength(1);
   });
 
+  it("rejects per-zone mail before archive when the recipient budget is exhausted", async () => {
+    const archive = memoryArchive();
+    const send = vi.fn(async () => {});
+    const rejected: string[] = [];
+    await handlerFor("01K2EDGE000000000000000001").email(
+      email(new TextEncoder().encode("report"), "reports@other.invalid", (reason) =>
+        rejected.push(reason),
+      ),
+      environment(archive.bucket, send, {
+        INGEST_RATE_LIMITER: { limit: async () => ({ success: false }) },
+      }),
+    );
+    expect(rejected).toEqual(["recipient admission budget exceeded"]);
+    expect(archive.objects.size).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+  it.each(["reports", "dmarc"])("archives %s per-zone mail after admission", async (local) => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const raw = new TextEncoder().encode(
+      "Content-Transfer-Encoding: base64\r\n\r\n" + "A".repeat(2000),
+    );
+    const limit = vi.fn(async () => ({ success: true }));
+    await handlerFor("01K2EDGE000000000000000001").email(
+      email(raw, local + "@other.invalid"),
+      environment(
+        archive.bucket,
+        async (message) => {
+          queued.push(message);
+        },
+        { INGEST_RATE_LIMITER: { limit } },
+      ),
+    );
+    expect(limit).toHaveBeenCalledOnce();
+    expect([...archive.objects.values()]).toEqual([raw]);
+    expect(queued).toMatchObject([
+      {
+        sha256: await sha256(raw),
+        recipientIdentity: {
+          kind: "per-zone-domain",
+          recipientDomain: "other.invalid",
+          reportToken: null,
+        },
+      },
+    ]);
+  });
+
   it.each([
+    ["an invalid per-zone address", "reports@bad..invalid"],
+    ["an unrelated plus address", "reports+copy@other.invalid"],
     ["an apex address", "person@example.invalid"],
     ["another zone subdomain", "person@notifications.example.invalid"],
   ])("rejects %s before archive or queue side effects", async (_description, recipient) => {

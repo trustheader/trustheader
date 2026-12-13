@@ -277,6 +277,8 @@ export const routeInventory = [
   route("PATCH", "/api/v1/domains/:domain", "domains", "foreign-mutation", [404]),
   route("DELETE", "/api/v1/domains/:domain", "domains", "foreign-mutation", [404]),
   route("POST", "/api/v1/domains/:domain/verify", "domains", "foreign-mutation", [404]),
+  route("POST", "/api/v1/domains/:domain/provider-dns", "domains", "foreign-mutation", [404]),
+  route("POST", "/api/v1/domains/:domain/hosted-mta-sts", "domains", "foreign-mutation", [404]),
   route("GET", "/api/v1/domains/:domain/exit", "domains", "foreign-detail", [404]),
   route("GET", "/api/v1/alerts/rules", "alerts", "tenant-collection"),
   route("PATCH", "/api/v1/alerts/rules/:ruleId", "alerts", "foreign-mutation", [404]),

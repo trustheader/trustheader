@@ -232,6 +232,11 @@
       ],
       "services": [
         {
+          "binding": "PENDING_CHANGE_DETECTOR",
+          "service": "prd-trustheader-app",
+          "entrypoint": "PendingChangeDetector"
+        },
+        {
           "binding": "SMTP_PROBE",
           "service": "prd-trustheader-smtp-probe"
         }

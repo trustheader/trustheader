@@ -1,3 +1,10 @@
+import { accessAuthorizationFromPayload } from "../security/roles";
+import { readTxtAnswer } from "../assessment/checks/txt";
+import { publishCustomerDnsRecords, type ProviderDnsClient } from "../onboarding/provider-dns";
+import {
+  createHostedMtaStsOnboarding,
+  type HostedMtaStsProvisioning,
+} from "../onboarding/hosted-mta-sts";
 import { cleanupCandidate, type DomainCleanupStore } from "../data/domain-cleanup";
 import type { DomainDnsSnapshotStore } from "../data/domain-snapshots";
 import type { MonitoredDomainStore } from "../data/domains";
@@ -51,6 +58,9 @@ export interface DomainHandlerDependencies {
   readonly accessVerification: AccessVerificationOptions;
   readonly tenantId: string;
   readonly reportingDomain?: string;
+  readonly providerDns?: ProviderDnsClient;
+  readonly hostedDelegationDomain?: string;
+  readonly hostedProvisioning?: (domain: string) => Promise<HostedMtaStsProvisioning>;
   readonly domains?: MonitoredDomainStore;
   readonly snapshots?: DomainDnsSnapshotStore;
   readonly cleanup?: DomainCleanupStore;
@@ -80,8 +90,9 @@ export async function handleDomainsRequest(
   request: Request,
   dependencies: DomainHandlerDependencies,
 ): Promise<Response> {
+  let identity;
   try {
-    await authenticateAccessRequest(
+    identity = await authenticateAccessRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
@@ -110,13 +121,23 @@ export async function handleDomainsRequest(
   }
 
   const remainder = url.pathname.slice(DOMAIN_DETAIL_PREFIX.length);
+  const action = ["/provider-dns", "/hosted-mta-sts"].find((suffix) => remainder.endsWith(suffix));
+  if (action) {
+    if (request.method !== "POST") return methodNotAllowed("POST");
+    const auth = accessAuthorizationFromPayload(identity);
+    if (!auth || auth.bootstrapOpen || (auth.role !== "operator" && auth.role !== "admin"))
+      return apiError(403, "access-denied", "Access denied");
+    if (hasRequestBody(request)) return invalidRequest();
+  }
   const isVerify = remainder.endsWith(VERIFY_SUFFIX);
   const isExit = remainder.endsWith(EXIT_SUFFIX);
-  const encoded = isVerify
-    ? remainder.slice(0, -VERIFY_SUFFIX.length)
-    : isExit
-      ? remainder.slice(0, -EXIT_SUFFIX.length)
-      : remainder;
+  const encoded = action
+    ? remainder.slice(0, -action.length)
+    : isVerify
+      ? remainder.slice(0, -VERIFY_SUFFIX.length)
+      : isExit
+        ? remainder.slice(0, -EXIT_SUFFIX.length)
+        : remainder;
   let decoded: string;
   try {
     decoded = decodeURIComponent(encoded);
@@ -135,6 +156,61 @@ export async function handleDomainsRequest(
     return apiError(404, "resource-not-found", "Monitored domain not found");
   }
 
+  if (action) {
+    if (row.is_active !== 1)
+      return apiError(404, "resource-not-found", "Monitored domain not found");
+    const resolver = dependencies.createVerificationResolver?.();
+    if (!resolver) return apiError(500, "configuration-error", "Internal configuration error");
+    try {
+      if (action === "/provider-dns") {
+        const publication = await publishCustomerDnsRecords({
+          domain,
+          records: requiredRecordsFor(
+            domain,
+            row.ingest_mode as IngestMode,
+            row.report_token,
+            reportingDomain,
+          ),
+          ...(dependencies.providerDns ? { client: dependencies.providerDns } : {}),
+          resolver: {
+            async query(name, type) {
+              const { records } = readTxtAnswer(await resolver.query(name, type));
+              return { status: records.length ? "present" : "absent", values: records };
+            },
+          },
+        });
+        return apiSuccess({ publication });
+      }
+      const onboarding = await createHostedMtaStsOnboarding({
+        domain,
+        delegationDomain: dependencies.hostedDelegationDomain ?? reportingDomain,
+        provisioning: (await dependencies.hostedProvisioning?.(domain)) ?? {
+          ownership: { status: "pending" },
+          certificate: { status: "pending" },
+        },
+        resolver: {
+          async query(name) {
+            const response = await resolver.query(name, "CNAME");
+            if (response.transport !== "json" || response.message.TC)
+              return { status: "unresolved" };
+            if (response.message.Status === 3) return { status: "absent" };
+            if (response.message.Status !== 0) return { status: "unresolved" };
+            const answers =
+              response.message.Answer?.filter(
+                (a) => a.type === 5 && a.name.toLowerCase().replace(/\.$/u, "") === name,
+              ) ?? [];
+            if (answers.length > 1) return { status: "unresolved" };
+            return answers[0]
+              ? { status: "present", target: answers[0].data }
+              : { status: "absent" };
+          },
+        },
+      });
+      return apiSuccess({ onboarding });
+    } catch {
+      return apiError(500, "internal-error", "Internal server error");
+    }
+  }
   if (isVerify) {
     if (request.method !== "POST") return methodNotAllowed("POST");
     return verifyDomain(dependencies, snapshots, row, reportingDomain);

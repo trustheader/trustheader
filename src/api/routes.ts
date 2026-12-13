@@ -181,6 +181,8 @@ export const API_V1_ROUTES = [
   { method: "PATCH", path: "/api/v1/domains/:domain" },
   { method: "DELETE", path: "/api/v1/domains/:domain" },
   { method: "POST", path: "/api/v1/domains/:domain/verify" },
+  { method: "POST", path: "/api/v1/domains/:domain/provider-dns" },
+  { method: "POST", path: "/api/v1/domains/:domain/hosted-mta-sts" },
   { method: "GET", path: "/api/v1/domains/:domain/exit" },
   { method: "GET", path: "/api/v1/alerts/rules" },
   { method: "PATCH", path: "/api/v1/alerts/rules/:ruleId" },

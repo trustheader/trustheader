@@ -11,6 +11,18 @@ import {
 
 export const PROGRAMMATIC_ONLY_ROUTES = [
   {
+    method: "POST",
+    path: "/api/v1/domains/:domain/provider-dns",
+    reason:
+      "Operator onboarding automation publishes customer TXT records through a configured provider and checks recursive DNS before confirmation.",
+  },
+  {
+    method: "POST",
+    path: "/api/v1/domains/:domain/hosted-mta-sts",
+    reason:
+      "Operator onboarding automation checks delegated CNAMEs and provisioning progress before switching hosted policy traffic.",
+  },
+  {
     method: "GET",
     path: "/api/v1/inbound/capture-disposition",
     reason:

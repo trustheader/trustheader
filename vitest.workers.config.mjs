@@ -31,6 +31,7 @@ export default defineConfig(async () => {
           },
           serviceBindings: {
             SMTP_PROBE: smtpProbeUnavailable,
+            PENDING_CHANGE_DETECTOR: () => new Response(null, { status: 503 }),
           },
         },
       }),
