@@ -240,18 +240,26 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
       });
       const events = rows.map((row) => historyFromRow(row, tenant));
       if (events.length === 0) return events;
-      const placeholders = events.map(() => "?").join(", ");
-      const attemptRows = await database.all({
-        sql: `
-          SELECT
-            tenant_id, attempt_id, event_id, digest_id, channel_id,
-            attempt_number, at, outcome, status_code, detail, idempotency_key
-          FROM alert_delivery_attempt
-          WHERE tenant_id = ? AND event_id IN (${placeholders})
-          ORDER BY at, attempt_number, attempt_id
-        `,
-        params: [tenant, ...events.map((event) => event.eventId)],
-      });
+      // Cloudflare D1 caps bound parameters at 100 per statement; chunk event IDs
+      // at 90 so `tenant_id` + `IN (...)` stays at <=91 parameters.
+      const D1_EVENT_ID_CHUNK_SIZE = 90;
+      const attemptRows: Record<string, unknown>[] = [];
+      for (let offset = 0; offset < events.length; offset += D1_EVENT_ID_CHUNK_SIZE) {
+        const chunk = events.slice(offset, offset + D1_EVENT_ID_CHUNK_SIZE);
+        const placeholders = chunk.map(() => "?").join(", ");
+        const chunkRows = await database.all({
+          sql: `
+            SELECT
+              tenant_id, attempt_id, event_id, digest_id, channel_id,
+              attempt_number, at, outcome, status_code, detail, idempotency_key
+            FROM alert_delivery_attempt
+            WHERE tenant_id = ? AND event_id IN (${placeholders})
+            ORDER BY at, attempt_number, attempt_id
+          `,
+          params: [tenant, ...chunk.map((event) => event.eventId)],
+        });
+        attemptRows.push(...chunkRows);
+      }
       const attemptsByEvent = new Map<number, AlertDeliveryAttempt[]>();
       for (const row of attemptRows) {
         const attempt = attemptFromRow(row, tenant);

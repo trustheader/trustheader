@@ -1,7 +1,12 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { TLS_RPT_RESULT_TYPE_MEANINGS } from "../../ingest/parse/tlsrpt";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
-import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
+import type {
+  AlertEvaluationSignal,
+  AlertRuleEvaluation,
+  AlertRuleEvaluationContext,
+  AlertRuleEvaluatorV1,
+} from "../evaluation";
 import { detectFailureSpikeOrTlsIssue } from "../rules";
 
 export interface FailureSpikeEvaluationInput {
@@ -332,10 +337,22 @@ export function createFailureSpikeEvaluator(provider: FailureSpikeProvider): Ale
 }
 
 function addPopulationDisclosure(
-  signal: Awaited<ReturnType<typeof detectFailureSpikeOrTlsIssue>>,
+  signal: AlertRuleEvaluation | null,
   counts: ReportInclusionMessageCounts | undefined,
-) {
+): AlertRuleEvaluation | null {
   if (signal === null) return null;
+  return {
+    ...withPopulationDisclosure(signal, counts),
+    ...(signal.additionalSignal === undefined
+      ? {}
+      : { additionalSignal: withPopulationDisclosure(signal.additionalSignal, counts) }),
+  };
+}
+
+function withPopulationDisclosure(
+  signal: AlertEvaluationSignal,
+  counts: ReportInclusionMessageCounts | undefined,
+): AlertEvaluationSignal {
   return {
     ...signal,
     detail: JSON.stringify({

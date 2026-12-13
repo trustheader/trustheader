@@ -5,6 +5,13 @@ export const MAX_CHAT_RESPONSE_TEXT_BYTES = 1_500;
 export const MAX_TEAMS_HTTP_RESPONSE_BYTES = 16 * 1024;
 export const TEAMS_BOT_TOKEN_URL =
   "https://login.microsoftonline.com/botframework.com/oauth2/v2.0/token";
+export const DEFAULT_TEAMS_SERVICE_HOST_SUFFIXES = [
+  "botframework.com",
+  "teams.microsoft.com",
+  "skype.com",
+] as const;
+const DEFAULT_TEAMS_SERVICE_EXACT_HOSTS = new Set<string>(["smba.trafficmanager.net"]);
+const HOSTNAME_LABEL_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const TEAMS_BOT_SCOPE = "https://api.botframework.com/.default";
 const TEAMS_HTTP_TIMEOUT_MS = 5_000;
 const encoder = new TextEncoder();
@@ -58,12 +65,20 @@ export function createTeamsReplyCapability(input: {
   readonly appId: string;
   readonly getClientSecret: () => Promise<string>;
   readonly fetch?: typeof fetch;
+  readonly allowedServiceHostSuffixes?: readonly string[];
 }): TeamsReplyCapability {
   const appId = requiredText(input.appId, 256, "Teams app ID");
   const request = input.fetch ?? defaultFetch;
+  const allowedSuffixes = [
+    ...DEFAULT_TEAMS_SERVICE_HOST_SUFFIXES,
+    ...(input.allowedServiceHostSuffixes ?? []).map(normalizedServiceHostSuffix),
+  ];
   return {
     async reply(replyInput) {
       try {
+        // Validate the Teams Bot Framework serviceUrl against the host
+        // allowlist before reading credentials or minting a Bearer token.
+        const replyUrl = activityReplyUrl(replyInput, allowedSuffixes);
         const clientSecret = requiredText(
           await input.getClientSecret(),
           8_192,
@@ -86,7 +101,6 @@ export function createTeamsReplyCapability(input: {
           return { status: "unavailable" };
         }
         const token = botAccessToken(await readBoundedResponse(tokenResponse));
-        const replyUrl = activityReplyUrl(replyInput);
         const response = await request(replyUrl, {
           method: "POST",
           redirect: "manual",
@@ -109,18 +123,23 @@ export function createTeamsReplyCapability(input: {
   };
 }
 
-function activityReplyUrl(input: {
-  readonly serviceUrl: string;
-  readonly conversationId: string;
-  readonly activityId: string;
-}): string {
+function activityReplyUrl(
+  input: {
+    readonly serviceUrl: string;
+    readonly conversationId: string;
+    readonly activityId: string;
+  },
+  allowedSuffixes: readonly string[],
+): string {
   const serviceUrl = new URL(input.serviceUrl);
   if (
     serviceUrl.protocol !== "https:" ||
+    serviceUrl.port !== "" ||
     serviceUrl.username !== "" ||
     serviceUrl.password !== "" ||
     serviceUrl.search !== "" ||
-    serviceUrl.hash !== ""
+    serviceUrl.hash !== "" ||
+    !isAllowedTeamsServiceHost(serviceUrl.hostname, allowedSuffixes)
   ) {
     throw new Error("Teams service URL is invalid");
   }
@@ -131,6 +150,27 @@ function activityReplyUrl(input: {
     `v3/conversations/${encodeURIComponent(conversationId)}/activities/${encodeURIComponent(activityId)}`,
     base,
   ).href;
+}
+
+function isAllowedTeamsServiceHost(hostname: string, allowedSuffixes: readonly string[]): boolean {
+  const normalized = hostname.toLowerCase();
+  if (normalized === "" || normalized.endsWith(".")) return false;
+  if (DEFAULT_TEAMS_SERVICE_EXACT_HOSTS.has(normalized)) return true;
+  return allowedSuffixes.some((suffix) => normalized.endsWith(`.${suffix}`));
+}
+
+function normalizedServiceHostSuffix(value: string): string {
+  const suffix = value.trim().toLowerCase().replace(/^\./u, "");
+  const labels = suffix.split(".");
+  if (
+    suffix.length === 0 ||
+    suffix.length > 253 ||
+    labels.length < 2 ||
+    !labels.every((label) => HOSTNAME_LABEL_PATTERN.test(label))
+  ) {
+    throw new Error("Teams service host suffix is invalid");
+  }
+  return suffix;
 }
 
 async function readBoundedResponse(response: Response): Promise<Uint8Array> {

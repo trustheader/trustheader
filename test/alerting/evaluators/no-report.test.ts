@@ -114,6 +114,41 @@ describe("no-report evaluator", () => {
     },
   );
 
+  it("falls back to DEFAULT_EXPECTED_REPORT_INTERVAL_SECONDS when expectedReportIntervalSeconds is omitted", async () => {
+    const provider = fixedObservation({
+      expectationStartedAt: "2026-08-22T12:00:00.000Z",
+      lastQualifyingReceivedAt: null,
+    });
+    const base = evaluationContext(new Date("2026-08-23T12:00:00.000Z"));
+    const contextWithoutInterval: AlertRuleEvaluationContext = {
+      ...base,
+      config: {
+        ...base.config,
+        parameters: { severity: "warn" },
+      },
+      rule: {
+        ...base.rule,
+        config: {
+          ...base.rule.config,
+          parameters: { severity: "warn" },
+        },
+      },
+    };
+
+    await expect(
+      createNoReportEvaluator(provider).evaluate(contextWithoutInterval),
+    ).resolves.toEqual({
+      value: 1,
+      eventType: "no-report",
+      severity: "warn",
+      detail: JSON.stringify({
+        expectedReportIntervalSeconds: 86_400,
+        expectationStartedAt: "2026-08-22T12:00:00.000Z",
+        lastQualifyingReceivedAt: null,
+      }),
+    });
+  });
+
   it("rejects a rule whose durable subject disagrees with the evaluated domain", async () => {
     const base = evaluationContext(new Date("2026-08-23T12:00:00.000Z"));
     const context = { ...base, rule: { ...base.rule, subjectDomain: "other.invalid" } };

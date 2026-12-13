@@ -66,6 +66,30 @@ describe("compliance and posture regression detection", () => {
     });
   });
 
+  it("preserves both assessment-score and aligned-pass-rate regressions when simultaneous", () => {
+    const result = detectComplianceOrPostureRegression({
+      baseline: period([["steady", 950, 1_000]]),
+      comparison: period([["steady", 700, 1_000]]),
+      previousAssessmentScore: 91,
+      currentAssessmentScore: 76,
+      responsibleSources: ["192.0.2.1"],
+      responsibleFindings: ["dmarc-policy"],
+      minimumDropPercentagePoints: 10,
+      minimumComparedMessages: 100,
+    });
+
+    expect(result).toMatchObject({
+      value: 25,
+      eventType: "aligned-pass-rate-regression",
+      severity: "critical",
+      additionalSignal: {
+        value: 15,
+        eventType: "assessment-score-regression",
+        severity: "critical",
+      },
+    });
+  });
+
   it("does not divide by zero when comparable reporters have no messages", () => {
     expect(
       detectComplianceOrPostureRegression({
@@ -148,6 +172,38 @@ describe("failure spike and TLS delivery detection", () => {
     });
     expect(JSON.parse(result?.detail ?? "{}")).toMatchObject({
       mxHosts: ["mx.example.invalid"],
+    });
+  });
+
+  it("preserves both tls-certificate-expired and authentication-failure-spike when simultaneous", () => {
+    const result = detectFailureSpikeOrTlsIssue({
+      baseline: Array.from({ length: 14 }, () => ({
+        failedMessages: 10,
+        evaluatedMessages: 1_000,
+      })),
+      comparison: { failedMessages: 200, evaluatedMessages: 1_000 },
+      tlsFailures: [
+        {
+          resultType: "certificate-expired",
+          failedSessions: 12,
+          mxHost: "mx.example.invalid",
+        },
+      ],
+      responsibleSources: ["192.0.2.1"],
+      minimumBaselineDays: 7,
+      minimumSpikePercentagePoints: 5,
+      minimumComparedMessages: 100,
+    });
+
+    expect(result).toMatchObject({
+      value: 12,
+      eventType: "tls-certificate-expired",
+      severity: "critical",
+      additionalSignal: {
+        value: 19,
+        eventType: "authentication-failure-spike",
+        severity: "warn",
+      },
     });
   });
 

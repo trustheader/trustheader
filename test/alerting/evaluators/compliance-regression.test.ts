@@ -107,12 +107,13 @@ describe("compliance regression evaluator", () => {
     await expect(evaluator.evaluate(context())).resolves.toBeNull();
   });
 
-  it("uses completed UTC periods and documented defaults", async () => {
+  it("uses current UTC evaluation time without midnight truncation and documented defaults", async () => {
     const load = vi.fn<ComplianceRegressionProvider["load"]>(() => Promise.resolve(data()));
     const evaluator = createComplianceRegressionEvaluator({ load });
 
     await evaluator.evaluate(context());
 
+    const expectedEndEpoch = Math.floor(now.getTime() / 1_000);
     expect(COMPLIANCE_REGRESSION_DEFAULTS).toEqual({
       baselineWindowDays: 14,
       comparisonWindowDays: 1,
@@ -120,9 +121,9 @@ describe("compliance regression evaluator", () => {
       minimumComparedMessages: 100,
     });
     expect(load).toHaveBeenCalledWith("tenant-a", "example.invalid", {
-      baselineStartEpoch: 1_785_801_600,
-      comparisonStartEpoch: 1_787_011_200,
-      endEpoch: 1_787_097_600,
+      baselineStartEpoch: expectedEndEpoch - 15 * 86_400,
+      comparisonStartEpoch: expectedEndEpoch - 86_400,
+      endEpoch: expectedEndEpoch,
     });
   });
 
@@ -148,14 +149,15 @@ describe("compliance regression evaluator", () => {
       }),
     );
 
+    const expectedEndEpoch = Math.floor(now.getTime() / 1_000);
     expect(result).toMatchObject({
       value: 20,
       eventType: "aligned-pass-rate-regression",
     });
     expect(load).toHaveBeenCalledWith("tenant-a", "example.invalid", {
-      baselineStartEpoch: 1_786_320_000,
-      comparisonStartEpoch: 1_786_924_800,
-      endEpoch: 1_787_097_600,
+      baselineStartEpoch: expectedEndEpoch - 9 * 86_400,
+      comparisonStartEpoch: expectedEndEpoch - 2 * 86_400,
+      endEpoch: expectedEndEpoch,
     });
   });
 });
@@ -215,6 +217,8 @@ describe("D1 compliance regression provider", () => {
       expect(capture.bindings[0]).toBe("tenant-a");
       expect(capture.bindings[1]).toBe("example.invalid");
     }
+    // Findings query is bounded to the same comparison window as assessments.
+    expect(captures[3]?.bindings).toEqual(["tenant-a", "example.invalid", 200, 300]);
   });
 
   it("rejects a storage row that crosses the tenant boundary", async () => {

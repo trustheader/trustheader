@@ -244,18 +244,25 @@ function answerSortKey(answer: ExactAnswer): string {
 interface DmarcPosture {
   readonly policy: number;
   readonly subdomainPolicy: number;
+  readonly nonExistentSubdomainPolicy: number;
   readonly percentage: number;
+  readonly testing: boolean;
 }
 
 function dmarcDowngraded(before: readonly ExactAnswer[], after: readonly ExactAnswer[]): boolean {
   const previous = dmarcPosture(before);
+  if (previous === null) return false;
   const current = dmarcPosture(after);
+  // Deleting or breaking an existing DMARC record removes DMARC enforcement.
+  if (current === null) return true;
+  const hadEnforcedPolicy =
+    previous.policy > 0 || previous.subdomainPolicy > 0 || previous.nonExistentSubdomainPolicy > 0;
   return (
-    previous !== null &&
-    current !== null &&
-    (current.policy < previous.policy ||
-      current.subdomainPolicy < previous.subdomainPolicy ||
-      current.percentage < previous.percentage)
+    current.policy < previous.policy ||
+    current.subdomainPolicy < previous.subdomainPolicy ||
+    current.nonExistentSubdomainPolicy < previous.nonExistentSubdomainPolicy ||
+    current.percentage < previous.percentage ||
+    (!previous.testing && current.testing && hadEnforcedPolicy)
   );
 }
 
@@ -280,7 +287,17 @@ function dmarcPosture(answers: readonly ExactAnswer[]): DmarcPosture | null {
   if (tags.get("v")?.toLowerCase() !== "dmarc1") return null;
   const policy = policyStrength(tags.get("p"));
   if (policy === null) return null;
-  const subdomainPolicy = policyStrength(tags.get("sp")) ?? policy;
+  const rawSp = tags.get("sp");
+  const subdomainPolicy = rawSp === undefined ? policy : policyStrength(rawSp);
+  if (subdomainPolicy === null) return null;
+  const rawNp = tags.get("np");
+  const nonExistentSubdomainPolicy = rawNp === undefined ? subdomainPolicy : policyStrength(rawNp);
+  if (nonExistentSubdomainPolicy === null) return null;
+  const rawTesting = tags.get("t");
+  if (rawTesting !== undefined && rawTesting !== "y" && rawTesting !== "n") {
+    return null;
+  }
+  const testing = rawTesting === "y";
   const percentageText = tags.get("pct");
   const percentage =
     percentageText === undefined
@@ -291,7 +308,7 @@ function dmarcPosture(answers: readonly ExactAnswer[]): DmarcPosture | null {
   if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) {
     return null;
   }
-  return { policy, subdomainPolicy, percentage };
+  return { policy, subdomainPolicy, nonExistentSubdomainPolicy, percentage, testing };
 }
 
 function policyStrength(policy: string | undefined): number | null {
@@ -314,6 +331,7 @@ function driftSignal(
     detail: JSON.stringify({
       previousObservedAt: comparison.previous.observedAt,
       currentObservedAt: comparison.current.observedAt,
+      trustheaderInitiated: false,
       changes,
     }),
   };

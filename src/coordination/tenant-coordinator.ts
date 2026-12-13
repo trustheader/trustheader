@@ -124,7 +124,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         PRIMARY KEY (kind, subject)
       );
     `);
-    this.#handlers = createLeaseKindHandlerRegistry(this.env);
+    this.#handlers = createLeaseKindHandlerRegistry(this.env, this.ctx.storage);
   }
 
   acquireLease(kind: LeaseKind, ttlMs: number): Promise<LeaseResult> {
@@ -351,7 +351,9 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       (tracedEnv) =>
         this.#runAlarm(
           alarmInfo,
-          tracedEnv === this.env ? this.#handlers : createLeaseKindHandlerRegistry(tracedEnv),
+          tracedEnv === this.env
+            ? this.#handlers
+            : createLeaseKindHandlerRegistry(tracedEnv, this.ctx.storage),
         ),
     );
   }

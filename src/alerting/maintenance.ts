@@ -1,9 +1,15 @@
-import type { AlertDispatchRequest } from "./engine";
-import type { AlertAttemptOutcome, AlertDatabase, AlertQuery } from "./repository";
 import type { AlertSeverity } from "../shared/types";
 import { deliveryIdempotencyKey } from "./channels/webhook-delivery";
+import {
+  type AlertDispatchRequest,
+  isChatCeilingDeferral,
+  isRateLimitedFailure,
+  MAX_CAPACITY_DEFERRAL_MS,
+} from "./engine";
+import type { AlertAttemptOutcome, AlertDatabase, AlertQuery } from "./repository";
 
 const RETRY_BASE_MS = 5_000;
+const RATE_LIMIT_RETRY_DELAY_MS = 61_000;
 const MAX_ATTEMPTS = 3;
 
 export interface RetryableEventChannel {
@@ -16,6 +22,9 @@ export interface RetryableEventChannel {
   readonly attemptNumber: number;
   readonly lastAttemptAt: string | null;
   readonly lastOutcome: AlertAttemptOutcome | null;
+  readonly lastStatusCode?: number | null;
+  readonly lastDetail?: string | null;
+  readonly createdAt?: string;
   readonly anotherChannelDelivered: boolean;
 }
 
@@ -27,6 +36,8 @@ export interface PendingAlertDigest {
   readonly attemptNumber: number;
   readonly lastAttemptAt: string | null;
   readonly lastOutcome: AlertAttemptOutcome | null;
+  readonly lastStatusCode?: number | null;
+  readonly lastDetail?: string | null;
 }
 
 export interface OpenAlertDigest {
@@ -85,6 +96,14 @@ export interface AlertMaintenanceStore {
 }
 
 export interface AlertMaintenanceCoordinator {
+  claimEvent?(
+    key: string,
+    withinMs: number,
+  ): Promise<{
+    claimed: boolean;
+    claimToken: string | null;
+    suppressedUntil: number | null;
+  }>;
   confirmEvent(key: string, claimToken: string): Promise<boolean>;
   scheduleNextRun(kind: "alert-evaluation", atEpochMs: number): Promise<void>;
 }
@@ -137,6 +156,7 @@ export class AlertMaintenanceProcessor {
   ): Promise<void> {
     const work = await this.#store.listEventDeliveryObligations(tenantId);
     const byEvent = groupByEvent(work);
+    const deferredChannels = new Set<string>();
     let nextRunAt: number | null = null;
     for (const obligations of byEvent.values()) {
       let delivered = obligations.some(
@@ -157,10 +177,23 @@ export class AlertMaintenanceProcessor {
         }
         if (obligation.attemptNumber > MAX_ATTEMPTS) continue;
         const now = this.#now();
+        if (
+          deferredChannels.has(obligation.channelId) &&
+          !capacityDeferralExpired(obligation.createdAt, now)
+        ) {
+          retryable = true;
+          nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
+          continue;
+        }
         if (obligation.lastOutcome === "retryable-failure") {
           const lastAttemptAt = obligation.lastAttemptAt;
           if (lastAttemptAt !== null) {
-            const readyAt = Date.parse(lastAttemptAt) + retryDelayMs(obligation.attemptNumber - 1);
+            const rateLimited = isRateLimitedFailure(
+              obligation.lastStatusCode,
+              obligation.lastDetail,
+            );
+            const readyAt =
+              Date.parse(lastAttemptAt) + retryDelayMs(obligation.attemptNumber - 1, rateLimited);
             if (Number.isFinite(readyAt) && now.getTime() < readyAt) {
               retryable = true;
               nextRunAt = earliest(nextRunAt, readyAt);
@@ -173,6 +206,15 @@ export class AlertMaintenanceProcessor {
             eventId: obligation.eventId,
           }),
         );
+        if (
+          isChatCeilingDeferral(result.outcome, result.statusCode, result.detail) &&
+          !capacityDeferralExpired(obligation.createdAt, now)
+        ) {
+          deferredChannels.add(obligation.channelId);
+          retryable = true;
+          nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
+          continue;
+        }
         await this.#store.appendAttempt(tenantId, {
           attemptId: this.#id(),
           eventId: obligation.eventId,
@@ -189,7 +231,11 @@ export class AlertMaintenanceProcessor {
         delivered ||= result.outcome === "delivered";
         if (result.outcome === "retryable-failure" && obligation.attemptNumber < MAX_ATTEMPTS) {
           retryable = true;
-          nextRunAt = earliest(nextRunAt, now.getTime() + retryDelayMs(obligation.attemptNumber));
+          const rateLimited = isRateLimitedFailure(result.statusCode, result.detail);
+          nextRunAt = earliest(
+            nextRunAt,
+            now.getTime() + retryDelayMs(obligation.attemptNumber, rateLimited),
+          );
         }
       }
       const first = obligations[0];
@@ -238,6 +284,10 @@ export class AlertMaintenanceProcessor {
         }
         const frozen = await this.#store.freezeDigest(tenantId, open.digestId, frozenAt);
         alreadyFrozen.add(frozen.digestId);
+        if (frozen.members.length === 0) {
+          await this.#store.setDigestDelivered(tenantId, frozen.digestId);
+          continue;
+        }
         pending.push({
           digestId: frozen.digestId,
           channelId: frozen.channelId,
@@ -249,6 +299,7 @@ export class AlertMaintenanceProcessor {
         });
       }
     }
+    const deferredChannels = new Set<string>();
     let nextRunAt: number | null = null;
     for (const candidate of pending) {
       if (deadlineReached(this.#now(), options.deadlineAt)) {
@@ -272,7 +323,9 @@ export class AlertMaintenanceProcessor {
         if (lastAttemptAt === null) {
           throw new Error("retryable digest has no attempt timestamp");
         }
-        const readyAt = Date.parse(lastAttemptAt) + retryDelayMs(candidate.attemptNumber);
+        const rateLimited = isRateLimitedFailure(candidate.lastStatusCode, candidate.lastDetail);
+        const readyAt =
+          Date.parse(lastAttemptAt) + retryDelayMs(candidate.attemptNumber, rateLimited);
         if (now.getTime() < readyAt) {
           nextRunAt = earliest(nextRunAt, readyAt);
           continue;
@@ -284,8 +337,27 @@ export class AlertMaintenanceProcessor {
         !alreadyFrozen.has(candidate.digestId)
           ? await this.#store.freezeDigest(tenantId, candidate.digestId, now.toISOString())
           : await this.#store.loadDigest(tenantId, candidate.digestId);
+      if (digest.members.length === 0) {
+        await this.#store.setDigestDelivered(tenantId, digest.digestId);
+        continue;
+      }
+      if (
+        deferredChannels.has(digest.channelId) &&
+        !capacityDeferralExpired(digest.periodEnd, now)
+      ) {
+        nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
+        continue;
+      }
       const attemptNumber = candidate.attemptNumber + 1;
       const result = await safeDeliver(() => this.#digestDelivery.deliver(digest));
+      if (
+        isChatCeilingDeferral(result.outcome, result.statusCode, result.detail) &&
+        !capacityDeferralExpired(digest.periodEnd, now)
+      ) {
+        deferredChannels.add(digest.channelId);
+        nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
+        continue;
+      }
       await this.#store.appendAttempt(tenantId, {
         attemptId: this.#id(),
         eventId: null,
@@ -302,7 +374,8 @@ export class AlertMaintenanceProcessor {
       if (result.outcome === "delivered") {
         await this.#store.setDigestDelivered(tenantId, digest.digestId);
       } else if (result.outcome === "retryable-failure" && attemptNumber < MAX_ATTEMPTS) {
-        nextRunAt = earliest(nextRunAt, now.getTime() + retryDelayMs(attemptNumber));
+        const rateLimited = isRateLimitedFailure(result.statusCode, result.detail);
+        nextRunAt = earliest(nextRunAt, now.getTime() + retryDelayMs(attemptNumber, rateLimited));
       } else {
         await this.#store.failDigestAndCarryForward(tenantId, digest.digestId, this.#id());
       }
@@ -315,7 +388,20 @@ export class AlertMaintenanceProcessor {
   async #confirm(event: RetryableEventChannel): Promise<void> {
     if (event.eventKey === null || event.claimToken === null) return;
     const confirmed = await this.#coordinator.confirmEvent(event.eventKey, event.claimToken);
-    if (!confirmed) throw new Error("alert claim confirmation failed");
+    if (confirmed) return;
+    // The alert event is already durably persisted and resolved in D1. If the
+    // 60-second unconfirmed grace period elapsed before retry completed,
+    // re-claim and confirm the dedupe window idempotently instead of throwing
+    // and aborting subsequent retries and digests in this batch.
+    if (this.#coordinator.claimEvent !== undefined) {
+      const reclaimed = await this.#coordinator.claimEvent(
+        event.eventKey,
+        event.request.dedupeWindowSeconds * 1_000,
+      );
+      if (reclaimed.claimed && reclaimed.claimToken !== null) {
+        await this.#coordinator.confirmEvent(event.eventKey, reclaimed.claimToken);
+      }
+    }
   }
 }
 
@@ -345,10 +431,10 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
               ELSE event.delivery_state
             END AS delivery_state,
             event.alert_rule_id, event.domain,
-            event.event_type, event.severity, event.detail, rule.rule_type,
+            event.event_type, event.severity, event.detail, event.created_at, rule.rule_type,
             rule.config_json, obligation.channel_id,
             COALESCE(latest.attempt_number, 0) + 1 AS attempt_number,
-            latest.at, latest.outcome,
+            latest.at, latest.outcome, latest.status_code, latest.detail AS attempt_detail,
             EXISTS (
               SELECT 1 FROM alert_event_channel AS delivered
               WHERE delivered.tenant_id = event.tenant_id
@@ -389,7 +475,7 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
           SELECT digest.tenant_id, digest.digest_id, digest.channel_id,
                  digest.period_start, digest.period_end,
                  COALESCE(ranked.attempt_number, 0) AS attempt_number,
-                 ranked.at, ranked.outcome
+                 ranked.at, ranked.outcome, ranked.status_code, ranked.detail
           FROM alert_digest AS digest
           LEFT JOIN ranked
             ON ranked.digest_id = digest.digest_id AND ranked.rank = 1
@@ -409,6 +495,11 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
                  open.period_start
           FROM alert_digest AS open
           WHERE open.tenant_id = ? AND open.state = 'open'
+            AND EXISTS (
+              SELECT 1 FROM alert_digest_member AS member
+              WHERE member.tenant_id = open.tenant_id
+                AND member.digest_id = open.digest_id
+            )
             AND NOT EXISTS (
               SELECT 1 FROM alert_digest AS frozen
               WHERE frozen.tenant_id = open.tenant_id
@@ -426,30 +517,15 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
       const tenant = requiredTenant(tenantId);
       const id = requiredValue(digestId, "digest id");
       const at = validTimestamp(periodEnd, "digest period end");
-      const result = await database.batch([
-        {
-          sql: `
+      const row = await database.first({
+        sql: `
           UPDATE alert_digest
           SET state = 'pending', period_end = ?
           WHERE tenant_id = ? AND digest_id = ? AND state = 'open'
           RETURNING tenant_id, digest_id, channel_id, period_start, period_end
         `,
-          params: [at, tenant, id],
-        },
-        {
-          sql: `
-            INSERT INTO alert_digest (
-              tenant_id, digest_id, channel_id, period_start, period_end, state
-            )
-            SELECT tenant_id, ?, channel_id, ?, NULL, 'open'
-            FROM alert_digest
-            WHERE tenant_id = ? AND digest_id = ? AND state = 'pending'
-              AND period_end = ?
-          `,
-          params: [crypto.randomUUID(), at, tenant, id, at],
-        },
-      ]);
-      const row = result[0]?.[0] ?? null;
+        params: [at, tenant, id],
+      });
       if (row === null) throw new Error("open digest not found");
       return loadFrozenDigest(database, tenant, digestBaseFromRow(row, tenant));
     },
@@ -566,9 +642,10 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
       });
       if (row?.tenant_id !== tenant) throw new Error("pending digest not found");
     },
-    async failDigestAndCarryForward(tenantId, digestId) {
+    async failDigestAndCarryForward(tenantId, digestId, nextDigestId) {
       const tenant = requiredTenant(tenantId);
       const failedId = requiredValue(digestId, "digest id");
+      const carryDigestId = requiredValue(nextDigestId, "next digest id");
       const results = await database.batch([
         {
           sql: `
@@ -580,7 +657,29 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
         },
         {
           sql: `
-            INSERT INTO alert_digest_member (
+            INSERT INTO alert_digest (
+              tenant_id, digest_id, channel_id, period_start, period_end, state
+            )
+            SELECT failed.tenant_id, ?, failed.channel_id, failed.period_end, NULL, 'open'
+            FROM alert_digest AS failed
+            WHERE failed.tenant_id = ? AND failed.digest_id = ? AND failed.state = 'failed'
+              AND EXISTS (
+                SELECT 1 FROM alert_digest_member AS member
+                WHERE member.tenant_id = failed.tenant_id
+                  AND member.digest_id = failed.digest_id
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM alert_digest AS existing
+                WHERE existing.tenant_id = failed.tenant_id
+                  AND existing.channel_id = failed.channel_id
+                  AND existing.state = 'open'
+              )
+          `,
+          params: [carryDigestId, tenant, failedId],
+        },
+        {
+          sql: `
+            INSERT OR IGNORE INTO alert_digest_member (
               tenant_id, digest_id, event_id, channel_id
             )
             SELECT member.tenant_id, open.digest_id,
@@ -620,10 +719,9 @@ async function loadFrozenDigest(
       INNER JOIN alert_rule AS rule
         ON rule.tenant_id = event.tenant_id AND rule.id = event.alert_rule_id
       WHERE member.tenant_id = ? AND member.digest_id = ?
-        AND event.created_at >= ? AND event.created_at < ?
       ORDER BY event.created_at, event.id
     `,
-    params: [tenantId, digest.digestId, digest.periodStart, digest.periodEnd],
+    params: [tenantId, digest.digestId],
   });
   return {
     ...digest,
@@ -646,12 +744,15 @@ function retryableEventFromRow(
     typeof row.event_type !== "string" ||
     !severity(row.severity) ||
     !nullableString(row.detail) ||
+    (row.created_at !== undefined && typeof row.created_at !== "string") ||
     typeof row.rule_type !== "string" ||
     typeof row.config_json !== "string" ||
     typeof row.channel_id !== "string" ||
     !positiveInteger(row.attempt_number) ||
     !nullableString(row.at) ||
     !nullableAttemptOutcome(row.outcome) ||
+    !nullableStatusCode(row.status_code) ||
+    !nullableString(row.attempt_detail === undefined ? null : row.attempt_detail) ||
     (row.another_channel_delivered !== 0 && row.another_channel_delivered !== 1)
   ) {
     throw new Error("retryable alert query returned an invalid row");
@@ -686,6 +787,9 @@ function retryableEventFromRow(
     attemptNumber: row.attempt_number,
     lastAttemptAt: row.at,
     lastOutcome: row.outcome,
+    lastStatusCode: (row.status_code ?? null) as number | null,
+    lastDetail: (row.attempt_detail ?? null) as string | null,
+    ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
     anotherChannelDelivered: row.another_channel_delivered === 1,
   };
 }
@@ -701,7 +805,9 @@ function pendingDigestFromRow(row: Record<string, unknown>, tenantId: string): P
     !Number.isSafeInteger(row.attempt_number) ||
     row.attempt_number < 0 ||
     !nullableString(row.at) ||
-    !nullableAttemptOutcome(row.outcome)
+    !nullableAttemptOutcome(row.outcome) ||
+    !nullableStatusCode(row.status_code) ||
+    !nullableString(row.detail === undefined ? null : row.detail)
   ) {
     throw new Error("pending digest query returned an invalid row");
   }
@@ -713,6 +819,8 @@ function pendingDigestFromRow(row: Record<string, unknown>, tenantId: string): P
     attemptNumber: row.attempt_number,
     lastAttemptAt: row.at,
     lastOutcome: row.outcome,
+    lastStatusCode: (row.status_code ?? null) as number | null,
+    lastDetail: (row.detail ?? null) as string | null,
   };
 }
 
@@ -806,8 +914,15 @@ async function safeDeliver(
   }
 }
 
-function retryDelayMs(previousAttemptNumber: number): number {
-  return RETRY_BASE_MS * 2 ** Math.max(0, previousAttemptNumber - 1);
+function retryDelayMs(previousAttemptNumber: number, rateLimited = false): number {
+  const baseDelay = RETRY_BASE_MS * 2 ** Math.max(0, previousAttemptNumber - 1);
+  return rateLimited ? Math.max(baseDelay, RATE_LIMIT_RETRY_DELAY_MS) : baseDelay;
+}
+
+function capacityDeferralExpired(createdAt: string | undefined, now: Date): boolean {
+  if (createdAt === undefined) return false;
+  const startedAt = Date.parse(createdAt);
+  return Number.isFinite(startedAt) && now.getTime() - startedAt >= MAX_CAPACITY_DEFERRAL_MS;
 }
 
 function earliest(current: number | null, candidate: number): number {
@@ -840,6 +955,14 @@ function positiveInteger(value: unknown): value is number {
 
 function nullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
+}
+
+function nullableStatusCode(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "number" && Number.isSafeInteger(value))
+  );
 }
 
 function severity(value: unknown): value is AlertSeverity {

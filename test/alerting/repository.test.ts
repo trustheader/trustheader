@@ -691,6 +691,78 @@ describe("alert repository", () => {
       database.close();
     }
   });
+
+  it("chunks attempt lookups below D1's 100-bound-parameter limit when listing 100 events", async () => {
+    const database = migratedDatabase();
+    try {
+      const base = sqliteAlertDatabase(database);
+      let maxBoundParams = 0;
+      const guarded: AlertDatabase = {
+        all(query) {
+          maxBoundParams = Math.max(maxBoundParams, query.params.length);
+          if (query.params.length > 100) {
+            return Promise.reject(new Error("D1_ERROR: too many SQL variables"));
+          }
+          return base.all(query);
+        },
+        first(query) {
+          maxBoundParams = Math.max(maxBoundParams, query.params.length);
+          if (query.params.length > 100) {
+            return Promise.reject(new Error("D1_ERROR: too many SQL variables"));
+          }
+          return base.first(query);
+        },
+        batch(queries) {
+          for (const query of queries) {
+            maxBoundParams = Math.max(maxBoundParams, query.params.length);
+            if (query.params.length > 100) {
+              return Promise.reject(new Error("D1_ERROR: too many SQL variables"));
+            }
+          }
+          return base.batch(queries);
+        },
+      };
+      const repository = createAlertRepository(guarded);
+      const ruleId = seededRuleId(database);
+      const eventIds: number[] = [];
+      for (let index = 1; index <= 105; index += 1) {
+        const created = await repository.createEvent("default", {
+          ruleId,
+          eventKey: `bulk-${String(index)}`,
+          policyDomain: "example.invalid",
+          eventType: "bulk-event",
+          severity: "warn",
+          detail: null,
+          createdAt: new Date(Date.UTC(2026, 7, 19, 10, 0, index)).toISOString(),
+          deliveryState: "pending",
+        });
+        eventIds.push(created.eventId);
+        if (index === 1 || index === 50 || index === 105) {
+          await repository.appendAttempt("default", {
+            attemptId: `attempt-bulk-${String(index)}`,
+            eventId: created.eventId,
+            digestId: null,
+            channelId: "primary",
+            attemptNumber: 1,
+            at: new Date(Date.UTC(2026, 7, 19, 10, 5, index)).toISOString(),
+            outcome: "delivered",
+            statusCode: 204,
+            detail: null,
+          });
+        }
+      }
+
+      const history = await repository.listHistory("default", { limit: 100 });
+      expect(history).toHaveLength(100);
+      expect(maxBoundParams).toBeLessThanOrEqual(91);
+      // Newest event (index 105) and middle event (index 50) carry their attempts across chunks.
+      expect(history[0]?.attempts).toHaveLength(1);
+      const middle = history.find((entry) => entry.eventId === eventIds[49]);
+      expect(middle?.attempts).toHaveLength(1);
+    } finally {
+      database.close();
+    }
+  });
 });
 
 function seededRuleId(database: DatabaseSync): number {

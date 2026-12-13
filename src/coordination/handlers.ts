@@ -7,7 +7,11 @@ import {
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
 import { AlertEventDispatcher } from "../alerting/engine";
-import { AlertEvaluationEngine, type AlertRuleEvaluatorV1 } from "../alerting/evaluation";
+import {
+  type AlertEvaluationContinuation,
+  AlertEvaluationEngine,
+  type AlertRuleEvaluatorV1,
+} from "../alerting/evaluation";
 import {
   createComplianceRegressionEvaluator,
   createD1ComplianceRegressionProvider,
@@ -120,10 +124,11 @@ interface AlertingLeaseHandlerEnvironment extends LeaseHandlerEnvironment {
 
 export function createLeaseKindHandlerRegistry(
   env: AlertingLeaseHandlerEnvironment,
+  storage?: DurableObjectStorage,
 ): LeaseKindHandlerRegistry {
   return {
     assessment: createAssessmentHandler(env),
-    "alert-evaluation": createAlertEvaluationHandler(env),
+    "alert-evaluation": createAlertEvaluationHandler(env, { storage }),
     "index-refresh": unavailableHandler("index-refresh"),
     backfill: unavailableHandler("backfill"),
   };
@@ -132,6 +137,7 @@ export function createLeaseKindHandlerRegistry(
 export function createAlertEvaluationHandler(
   env: AlertingLeaseHandlerEnvironment,
   services: Partial<{
+    readonly storage: DurableObjectStorage | undefined;
     readonly evaluators: readonly AlertRuleEvaluatorV1[];
     readonly listPolicyDomains: (tenantId: string) => Promise<readonly string[]>;
   }> = {},
@@ -206,11 +212,19 @@ export function createAlertEvaluationHandler(
         services.listPolicyDomains === undefined
           ? await listAlertPolicyDomains(env.DB, ctx.tenantId)
           : await services.listPolicyDomains(ctx.tenantId);
+      const batchKey = "alert-evaluation:pending";
+      const continuation = await services.storage?.get<AlertEvaluationContinuation>(batchKey);
       const result = await evaluation.evaluate({
+        continuation: continuation ?? null,
         tenantId: ctx.tenantId,
         policyDomains: [...policyDomains, null],
         deadlineAt: ctx.deadlineAt,
       });
+      if (result.continuation !== null) {
+        await services.storage?.put(batchKey, result.continuation);
+      } else if (continuation !== undefined) {
+        await services.storage?.delete(batchKey);
+      }
       const maintenance = new AlertMaintenanceProcessor({
         store: createD1AlertMaintenanceStore(database),
         coordinator,
@@ -225,8 +239,8 @@ export function createAlertEvaluationHandler(
         deadlineAt: ctx.deadlineAt,
       });
       return {
-        outcome: result.errors.length === 0 ? "complete" : "partial",
-        cursor: null,
+        outcome: result.errors.length === 0 && !result.deadlineReached ? "complete" : "partial",
+        cursor: result.deadlineReached ? "alert-evaluation" : null,
         errorCode: result.errors.length === 0 ? null : "rule-evaluation-error",
       };
     },

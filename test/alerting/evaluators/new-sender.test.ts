@@ -159,6 +159,65 @@ describe("new-sender evaluator", () => {
     );
     expect(prepare).not.toHaveBeenCalled();
   });
+
+  it("emits multiple new senders in one evaluation pass without LIMIT 1 suppression", async () => {
+    const capturedSql: string[] = [];
+    const all = vi.fn(() =>
+      Promise.resolve({
+        results: [
+          {
+            source_ip: "192.0.2.44",
+            message_count: 15,
+            ptr: "sender-a.example.invalid",
+            fcrdns_ok: 1,
+            asn: 64_496,
+            as_org: "Example Network A",
+            provider_key: null,
+            classification: null,
+            decision: "unreviewed",
+            muted_until: null,
+            dkim_pass_messages: 15,
+            spf_pass_messages: 15,
+          },
+          {
+            source_ip: "192.0.2.45",
+            message_count: 8,
+            ptr: "sender-b.example.invalid",
+            fcrdns_ok: 1,
+            asn: 64_497,
+            as_org: "Example Network B",
+            provider_key: null,
+            classification: null,
+            decision: "unreviewed",
+            muted_until: null,
+            dkim_pass_messages: 8,
+            spf_pass_messages: 8,
+          },
+        ],
+      }),
+    );
+    const prepare = vi.fn((sql: string) => {
+      capturedSql.push(sql);
+      return { bind: () => ({ all, first: () => Promise.resolve(null) }) };
+    });
+    const evaluator = createNewSenderEvaluator(
+      createD1NewSenderProvider({ prepare } as unknown as D1Database),
+    );
+
+    const result = await evaluator.evaluate(context());
+    expect(result).toMatchObject({
+      value: 15,
+      eventType: "new-sender",
+      eventKey: "17:example.invalid:new-sender:192.0.2.44",
+    });
+    expect(result?.additionalSignals).toHaveLength(1);
+    expect(result?.additionalSignals?.[0]).toMatchObject({
+      value: 8,
+      eventType: "new-sender",
+      eventKey: "17:example.invalid:new-sender:192.0.2.45",
+    });
+    expect(capturedSql[0]).not.toMatch(/LIMIT\s+1\b/u);
+  });
 });
 
 function context(

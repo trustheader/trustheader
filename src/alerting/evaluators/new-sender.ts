@@ -2,9 +2,12 @@ import { prepareTenantScoped } from "../../data/tenant";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type {
   AlertEvaluationSignal,
+  AlertRuleEvaluation,
   AlertRuleEvaluationContext,
   AlertRuleEvaluatorV1,
 } from "../evaluation";
+
+const NEW_SENDER_BATCH_LIMIT = 50;
 
 /**
  * Five aggregate-report messages is deliberately conservative: DMARC rows
@@ -18,6 +21,7 @@ export const DEFAULT_NEW_SENDER_COMPARISON_DAYS = 1;
 
 export interface NewSenderProvider {
   load(context: AlertRuleEvaluationContext): Promise<NewSenderObservation | null>;
+  loadAll?(context: AlertRuleEvaluationContext): Promise<readonly NewSenderObservation[]>;
 }
 
 export interface NewSenderObservation {
@@ -59,22 +63,39 @@ export function createD1NewSenderProvider(database: D1Database): NewSenderProvid
   return {
     async load(context) {
       if (context.policyDomain === null) return null;
-      const comparisonDays =
-        context.config.comparisonWindowDays ?? DEFAULT_NEW_SENDER_COMPARISON_DAYS;
-      if (!Number.isSafeInteger(comparisonDays) || comparisonDays < 1) {
-        throw new Error("new-sender comparison window must be a positive integer");
-      }
-      const comparisonStart = new Date(context.now.getTime() - comparisonDays * 86_400_000);
-      const row = (await prepareTenantScoped(database, context.tenantId, NEW_SENDER_QUERY, [
-        context.policyDomain,
-        comparisonStart.toISOString(),
-        context.now.toISOString(),
-        context.config.threshold,
-        context.rule.ruleId,
-      ]).first()) as NewSenderRow | null;
+      const params = newSenderQueryParams(context);
+      const row = (await prepareTenantScoped(
+        database,
+        context.tenantId,
+        NEW_SENDER_QUERY,
+        params,
+      ).first()) as NewSenderRow | null;
       return row === null ? null : observationFromRow(row);
     },
+    async loadAll(context) {
+      if (context.policyDomain === null) return [];
+      const params = newSenderQueryParams(context);
+      const result = await prepareTenantScoped(
+        database,
+        context.tenantId,
+        NEW_SENDER_BATCH_QUERY,
+        params,
+      ).all();
+      return (result.results as NewSenderRow[]).map(observationFromRow);
+    },
   };
+}
+
+function newSenderQueryParams(context: AlertRuleEvaluationContext): unknown[] {
+  const days = comparisonDays(context.config);
+  const comparisonStart = new Date(context.now.getTime() - days * 86_400_000);
+  return [
+    context.policyDomain,
+    comparisonStart.toISOString(),
+    context.now.toISOString(),
+    context.config.threshold,
+    context.rule.ruleId,
+  ];
 }
 
 export function createNewSenderEvaluator(provider: NewSenderProvider): AlertRuleEvaluatorV1 {
@@ -82,49 +103,61 @@ export function createNewSenderEvaluator(provider: NewSenderProvider): AlertRule
     ruleType: "new-sender",
     async evaluate(context) {
       if (context.policyDomain === null) return null;
-      const observation = await provider.load(context);
-      if (observation === null) return null;
-      validateObservation(observation);
-      if (
-        observation.seenBeforeWindow ||
-        observation.messageCount < context.config.threshold ||
-        observation.decision === "approved" ||
-        isActivelyMuted(observation.mutedUntil, context.now)
-      ) {
-        return null;
+      const observations =
+        provider.loadAll !== undefined
+          ? await provider.loadAll(context)
+          : await (async () => {
+              const single = await provider.load(context);
+              return single === null ? [] : [single];
+            })();
+      const signals: AlertEvaluationSignal[] = [];
+      for (const observation of observations) {
+        validateObservation(observation);
+        if (
+          observation.seenBeforeWindow ||
+          observation.messageCount < context.config.threshold ||
+          observation.decision === "approved" ||
+          isActivelyMuted(observation.mutedUntil, context.now)
+        ) {
+          continue;
+        }
+        signals.push({
+          value: observation.messageCount,
+          eventType: "new-sender",
+          eventKey: `${String(context.rule.ruleId)}:${context.policyDomain}:new-sender:${observation.sourceIp}`,
+          severity: context.rule.severity,
+          detail: JSON.stringify({
+            sourceIp: observation.sourceIp,
+            messageCount: observation.messageCount,
+            enrichment: {
+              ptr: observation.ptr,
+              fcrdnsOk: observation.fcrdnsOk,
+              asn: observation.asn,
+              asOrg: observation.asOrg,
+              providerKey: observation.providerKey,
+              classification: observation.classification,
+            },
+            authentication: {
+              dkimPassMessages: observation.dkimPassMessages,
+              spfPassMessages: observation.spfPassMessages,
+            },
+            reportInclusion: reportInclusionDetail(observation.reportInclusionMessageCounts),
+            observationHours: comparisonDays(context.config) * 24,
+            previouslyObserved: observation.seenBeforeWindow,
+            onboardingUrl: onboardingUrl(observation.sourceIp),
+          }),
+        });
       }
-      const signal: AlertEvaluationSignal = {
-        value: observation.messageCount,
-        eventType: "new-sender",
-        eventKey: `${String(context.rule.ruleId)}:${context.policyDomain}:new-sender:${observation.sourceIp}`,
-        severity: context.rule.severity,
-        detail: JSON.stringify({
-          sourceIp: observation.sourceIp,
-          messageCount: observation.messageCount,
-          enrichment: {
-            ptr: observation.ptr,
-            fcrdnsOk: observation.fcrdnsOk,
-            asn: observation.asn,
-            asOrg: observation.asOrg,
-            providerKey: observation.providerKey,
-            classification: observation.classification,
-          },
-          authentication: {
-            dkimPassMessages: observation.dkimPassMessages,
-            spfPassMessages: observation.spfPassMessages,
-          },
-          reportInclusion: reportInclusionDetail(observation.reportInclusionMessageCounts),
-          observationHours: comparisonDays(context.config) * 24,
-          previouslyObserved: observation.seenBeforeWindow,
-          onboardingUrl: onboardingUrl(observation.sourceIp),
-        }),
-      };
-      return signal;
+      const [first, ...rest] = signals;
+      if (first === undefined) return null;
+      const evaluation: AlertRuleEvaluation =
+        rest.length === 0 ? first : { ...first, additionalSignals: rest };
+      return evaluation;
     },
   };
 }
 
-const NEW_SENDER_QUERY = `
+const NEW_SENDER_QUERY_BASE = `
   WITH candidate AS (
     SELECT
       row.tenant_id,
@@ -213,8 +246,10 @@ const NEW_SENDER_QUERY = `
           ':new-sender:' || candidate.source_ip
     )
   ORDER BY candidate.message_count DESC, candidate.source_ip
-  LIMIT 1
 `;
+
+const NEW_SENDER_QUERY = `${NEW_SENDER_QUERY_BASE}  LIMIT 1`;
+const NEW_SENDER_BATCH_QUERY = `${NEW_SENDER_QUERY_BASE}  LIMIT ${String(NEW_SENDER_BATCH_LIMIT)}`;
 
 function observationFromRow(row: NewSenderRow): NewSenderObservation {
   return {

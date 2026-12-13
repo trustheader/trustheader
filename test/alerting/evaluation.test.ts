@@ -319,6 +319,105 @@ describe("alert evaluation engine", () => {
     expect(dispatch).not.toHaveBeenCalled();
     expect(result).toMatchObject({ evaluated: 1, skipped: 3, suppressed: 1, dispatched: 0 });
   });
+
+  it("resumes only undispatched signals after the deadline in a fresh engine", async () => {
+    const store = evaluationStore([rule(1, "burst", { dedupeWindowSeconds: 0 })]);
+    let time = now.getTime();
+    const keys: (string | null)[] = [];
+    const signals = Array.from({ length: 50 }, (_, index) => ({
+      value: 1,
+      eventType: "burst",
+      eventKey: String(index),
+      severity: "warn" as const,
+      detail: null,
+    }));
+    const evaluate = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...signals[0],
+        additionalSignals: signals.slice(1),
+      })
+      .mockResolvedValue(null);
+    const engine = () =>
+      new AlertEvaluationEngine({
+        store,
+        evaluators: [{ ruleType: "burst", evaluate }],
+        now: () => new Date(time),
+        dispatcher: {
+          dispatch(request) {
+            keys.push(request.eventKey);
+            time += 1_000;
+            return Promise.resolve({ state: "delivered", delivered: 1 });
+          },
+        },
+      });
+    const request = { tenantId: "default", policyDomains: ["example.invalid"] };
+    const first = await engine().evaluate({ ...request, deadlineAt: time + 29_000 });
+    expect(first).toMatchObject({ dispatched: 29, deadlineReached: true, errors: [] });
+    expect(store.markEvaluated).not.toHaveBeenCalled();
+    const second = await engine().evaluate({
+      ...request,
+      deadlineAt: time + 29_000,
+      continuation: structuredClone(first.continuation),
+    });
+    expect(second).toMatchObject({ dispatched: 21, deadlineReached: false, errors: [] });
+    expect(keys).toEqual(signals.map((signal) => signal.eventKey));
+    expect(store.markEvaluated).toHaveBeenCalledOnce();
+  });
+
+  it("dispatches every signal in additionalSignals alongside the primary signal", async () => {
+    const dispatch = vi.fn((_request: { readonly eventKey: string | null }) =>
+      Promise.resolve({ state: "delivered" as const, delivered: 1 }),
+    );
+    const engine = new AlertEvaluationEngine({
+      store: evaluationStore([rule(1, "multi-signal")]),
+      dispatcher: { dispatch },
+      evaluators: [
+        {
+          ruleType: "multi-signal",
+          evaluate: () =>
+            Promise.resolve({
+              value: 10,
+              eventType: "signal-a",
+              eventKey: "1:example.invalid:signal-a",
+              severity: "warn" as const,
+              detail: null,
+              additionalSignals: [
+                {
+                  value: 8,
+                  eventType: "signal-b",
+                  eventKey: "1:example.invalid:signal-b",
+                  severity: "warn" as const,
+                  detail: null,
+                },
+                {
+                  value: 6,
+                  eventType: "signal-c",
+                  eventKey: "1:example.invalid:signal-c",
+                  severity: "warn" as const,
+                  detail: null,
+                },
+              ],
+            }),
+        },
+      ],
+      now: () => now,
+    });
+
+    const result = await engine.evaluate({
+      tenantId: "default",
+      policyDomains: ["example.invalid"],
+      deadlineAt: now.getTime() + 60_000,
+    });
+
+    expect(result).toMatchObject({ evaluated: 1, dispatched: 3, errors: [] });
+    expect(dispatch).toHaveBeenCalledTimes(3);
+    expect(dispatch.mock.calls.map(([arg]) => arg.eventKey)).toEqual([
+      "1:example.invalid:signal-a",
+      "1:example.invalid:signal-b",
+      "1:example.invalid:signal-c",
+    ]);
+  });
 });
 
 function rule(

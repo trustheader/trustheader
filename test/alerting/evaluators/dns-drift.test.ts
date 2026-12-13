@@ -42,15 +42,66 @@ describe("DNS drift evaluator", () => {
     });
   });
 
-  it("does not treat an empty DMARC pct tag as a zero-percent downgrade", async () => {
+  it("fires critical dns-policy-downgrade when a valid DMARC record becomes malformed", async () => {
     const provider = comparisonProvider(
       [record("dmarc", "present", "v=DMARC1; p=reject; pct=100")],
       [record("dmarc", "present", "v=DMARC1; p=reject; pct=")],
     );
 
     await expect(createDnsDriftEvaluator(provider).evaluate(context())).resolves.toMatchObject({
-      eventType: "dns-record-drift",
-      severity: "warn",
+      eventType: "dns-policy-downgrade",
+      severity: "critical",
+    });
+  });
+
+  it("fires critical dns-policy-downgrade when a DMARC record is deleted", async () => {
+    const provider = comparisonProvider(
+      [record("dmarc", "present", "v=DMARC1; p=reject")],
+      [record("dmarc", "absent")],
+    );
+
+    const signal = await createDnsDriftEvaluator(provider).evaluate(context());
+    expect(signal).toMatchObject({
+      eventType: "dns-policy-downgrade",
+      severity: "critical",
+    });
+    expect(JSON.parse(signal?.detail ?? "{}")).toMatchObject({
+      trustheaderInitiated: false,
+    });
+  });
+
+  it("detects RFC 9989 t=y and np= DMARC policy downgrades as critical", async () => {
+    const testModeProvider = comparisonProvider(
+      [record("dmarc", "present", "v=DMARC1; p=reject; sp=reject; np=reject")],
+      [record("dmarc", "present", "v=DMARC1; p=reject; sp=reject; np=reject; t=y")],
+    );
+    await expect(
+      createDnsDriftEvaluator(testModeProvider).evaluate(context()),
+    ).resolves.toMatchObject({
+      eventType: "dns-policy-downgrade",
+      severity: "critical",
+    });
+
+    const npDowngradeProvider = comparisonProvider(
+      [record("dmarc", "present", "v=DMARC1; p=reject; sp=reject; np=reject")],
+      [record("dmarc", "present", "v=DMARC1; p=reject; sp=reject; np=none")],
+    );
+    await expect(
+      createDnsDriftEvaluator(npDowngradeProvider).evaluate(context()),
+    ).resolves.toMatchObject({
+      eventType: "dns-policy-downgrade",
+      severity: "critical",
+    });
+
+    const implicitNpDowngradeProvider = comparisonProvider(
+      [record("dmarc", "present", "v=DMARC1; p=reject")],
+      [record("dmarc", "present", "v=DMARC1; p=reject; np=quarantine")],
+    );
+    await expect(
+      createDnsDriftEvaluator(implicitNpDowngradeProvider).evaluate(context()),
+    ).resolves.toMatchObject({
+      eventType: "dns-policy-downgrade",
+      severity: "critical",
     });
   });
 

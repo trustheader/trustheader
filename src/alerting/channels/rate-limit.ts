@@ -4,19 +4,20 @@ export interface ChannelRateLimit {
 }
 
 export interface ChannelRateLimiter {
+  readonly maxPerWindow: number;
   readonly windowMs: number;
   canAllow(key: string, nowMs: number): boolean;
   allow(key: string, nowMs: number): boolean;
 }
 
-const DEFAULT_RATE_LIMIT: ChannelRateLimit = {
+export const DEFAULT_CHANNEL_RATE_LIMIT: ChannelRateLimit = {
   maxPerWindow: 10,
   windowMs: 60_000,
 };
 const MAX_TRACKED_WINDOWS = 256;
 
 export function createChannelRateLimiter(
-  configured: ChannelRateLimit = DEFAULT_RATE_LIMIT,
+  configured: ChannelRateLimit = DEFAULT_CHANNEL_RATE_LIMIT,
 ): ChannelRateLimiter {
   validateRateLimit(configured);
   const windows = new Map<string, { startedAt: number; count: number }>();
@@ -30,6 +31,7 @@ export function createChannelRateLimiter(
     );
   };
   return {
+    maxPerWindow: configured.maxPerWindow,
     windowMs: configured.windowMs,
     canAllow,
     allow(key, nowMs) {

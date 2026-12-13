@@ -357,6 +357,294 @@ it("freezes a digest once, retries it as a whole, then carries its members", asy
   expect(operations.at(-1)).toBe("carry:digest-1:digest-2");
 });
 
+it("handles expired claim grace-period confirmation without aborting subsequent retries in the batch", async () => {
+  const operations: string[] = [];
+  const firstEvent: RetryableEventChannel = {
+    ...retryWork(),
+    eventId: 17,
+    eventKey: "event-key-1",
+    claimToken: "expired-claim-token",
+    lastAttemptAt: "2026-08-19T09:58:00.000Z",
+  };
+  const secondEvent: RetryableEventChannel = {
+    ...retryWork(),
+    eventId: 18,
+    eventKey: "event-key-2",
+    claimToken: "fresh-claim-token",
+    lastAttemptAt: "2026-08-19T09:59:50.000Z",
+  };
+  const store: AlertMaintenanceStore = {
+    listEventDeliveryObligations: () => Promise.resolve([firstEvent, secondEvent]),
+    listPendingDigests: () => Promise.resolve([]),
+    freezeDigest: () => Promise.reject(new Error("digest path")),
+    loadDigest: () => Promise.reject(new Error("digest path")),
+    appendAttempt(_tenantId, attempt) {
+      operations.push(`attempt:${String(attempt.eventId)}:${attempt.outcome}`);
+      return Promise.resolve();
+    },
+    setEventDeliveryState(_tenantId, eventId, state) {
+      operations.push(`state:${String(eventId)}:${state}`);
+      return Promise.resolve();
+    },
+    setDigestDelivered: () => Promise.reject(new Error("digest path")),
+    failDigestAndCarryForward: () => Promise.reject(new Error("digest path")),
+  };
+  const processor = new AlertMaintenanceProcessor({
+    store,
+    coordinator: {
+      claimEvent(key) {
+        operations.push(`reclaim:${key}`);
+        return Promise.resolve({
+          claimed: true,
+          claimToken: "reclaimed-token",
+          suppressedUntil: null,
+        });
+      },
+      confirmEvent(key, token) {
+        operations.push(`confirm:${key}:${token}`);
+        // First event's original claim expired past CLAIM_GRACE_MS (60s).
+        return Promise.resolve(token !== "expired-claim-token");
+      },
+      scheduleNextRun: () => Promise.resolve(),
+    },
+    eventDelivery: {
+      deliver(_channelId, _event, identity) {
+        operations.push(`deliver:${String(identity.eventId)}`);
+        return Promise.resolve({ outcome: "delivered", statusCode: 204, detail: null });
+      },
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date("2026-08-19T10:00:05.000Z"),
+    id: () => `attempt-${String(operations.length)}`,
+  });
+
+  await expect(processor.processEventRetries("default")).resolves.toBeUndefined();
+  expect(operations).toEqual([
+    "deliver:17",
+    "attempt:17:delivered",
+    "state:17:delivered",
+    "confirm:event-key-1:expired-claim-token",
+    "reclaim:event-key-1",
+    "confirm:event-key-1:reclaimed-token",
+    "deliver:18",
+    "attempt:18:delivered",
+    "state:18:delivered",
+    "confirm:event-key-2:fresh-claim-token",
+  ]);
+});
+
+it("never delivers a digest with zero members", async () => {
+  const operations: string[] = [];
+  const emptyDigest: FrozenAlertDigest = {
+    digestId: "empty-digest",
+    channelId: "email-primary",
+    periodStart: "2026-08-19T00:00:00.000Z",
+    periodEnd: "2026-08-19T11:00:00.000Z",
+    attemptNumber: 0,
+    lastAttemptAt: null,
+    lastOutcome: null,
+    members: [],
+  };
+  const processor = new AlertMaintenanceProcessor({
+    store: {
+      listEventDeliveryObligations: () => Promise.resolve([]),
+      listPendingDigests: () => Promise.resolve([emptyDigest]),
+      freezeDigest: () => Promise.resolve(emptyDigest),
+      loadDigest: () => Promise.resolve(emptyDigest),
+      appendAttempt: () => {
+        operations.push("append");
+        return Promise.resolve();
+      },
+      setEventDeliveryState: () => Promise.reject(new Error("event path")),
+      setDigestDelivered: () => {
+        operations.push("delivered");
+        return Promise.resolve();
+      },
+      failDigestAndCarryForward: () => {
+        operations.push("carry");
+        return Promise.resolve();
+      },
+    },
+    coordinator: {
+      confirmEvent: () => Promise.resolve(true),
+      scheduleNextRun: () => Promise.resolve(),
+    },
+    eventDelivery: { deliver: () => Promise.reject(new Error("event path")) },
+    digestDelivery: {
+      deliver: () => {
+        operations.push("deliver");
+        return Promise.resolve({ outcome: "delivered", statusCode: 200, detail: null });
+      },
+    },
+    now: () => new Date("2026-08-19T11:00:00.000Z"),
+  });
+
+  await processor.processDigests("default");
+  expect(operations).not.toContain("deliver");
+  expect(operations).not.toContain("append");
+});
+
+it("waits past the 60s window reset before retrying a rate-limited event obligation", async () => {
+  let now = Date.parse("2026-08-19T10:00:15.000Z");
+  const operations: string[] = [];
+  const work: RetryableEventChannel = {
+    ...retryWork(),
+    lastAttemptAt: "2026-08-19T10:00:00.000Z",
+    lastOutcome: "retryable-failure",
+    lastStatusCode: null,
+    lastDetail: "Slack notifications are rate limited; retry will be coordinated.",
+  };
+  const processor = new AlertMaintenanceProcessor({
+    store: eventStore(work, operations),
+    coordinator: {
+      confirmEvent: () => Promise.resolve(true),
+      scheduleNextRun(_kind, at) {
+        operations.push(`schedule:${String(at)}`);
+        return Promise.resolve();
+      },
+    },
+    eventDelivery: {
+      deliver() {
+        operations.push("deliver");
+        return Promise.resolve({ outcome: "delivered", statusCode: 204, detail: null });
+      },
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date(now),
+    id: () => "attempt-2",
+  });
+
+  // At t+15s it is still inside the 60s window, so it must reschedule past t+60s without delivering.
+  await processor.processEventRetries("default");
+  expect(operations).toEqual([`schedule:${String(Date.parse("2026-08-19T10:01:01.000Z"))}`]);
+
+  // At t+61s the window has reset, so delivery proceeds.
+  now = Date.parse("2026-08-19T10:01:01.000Z");
+  await processor.processEventRetries("default");
+  expect(operations.slice(1)).toEqual(["deliver", "attempt:2:delivered", "state:delivered"]);
+});
+
+it("short-circuits remaining obligations on a capacity-deferred chat channel without burning attempts", async () => {
+  const operations: string[] = [];
+  const firstSlack: RetryableEventChannel = {
+    ...retryWork(),
+    eventId: 21,
+    eventKey: "event-21",
+    channelId: "slack-primary",
+    attemptNumber: 1,
+    lastAttemptAt: null,
+    lastOutcome: null,
+    createdAt: "2026-08-19T10:00:00.000Z",
+  };
+  const secondSlack: RetryableEventChannel = {
+    ...firstSlack,
+    eventId: 22,
+    eventKey: "event-22",
+  };
+  const otherWebhook: RetryableEventChannel = {
+    ...retryWork(),
+    eventId: 23,
+    eventKey: "event-23",
+    channelId: "webhook-primary",
+    attemptNumber: 1,
+    lastAttemptAt: null,
+    lastOutcome: null,
+    createdAt: "2026-08-19T10:00:00.000Z",
+  };
+  const processor = new AlertMaintenanceProcessor({
+    store: {
+      listEventDeliveryObligations: () => Promise.resolve([firstSlack, secondSlack, otherWebhook]),
+      listPendingDigests: () => Promise.resolve([]),
+      freezeDigest: () => Promise.reject(new Error("digest path")),
+      loadDigest: () => Promise.reject(new Error("digest path")),
+      appendAttempt(_tenantId, attempt) {
+        operations.push(
+          `attempt:${String(attempt.eventId)}:${attempt.channelId}:${attempt.outcome}`,
+        );
+        return Promise.resolve();
+      },
+      setEventDeliveryState(_tenantId, eventId, state) {
+        operations.push(`state:${String(eventId)}:${state}`);
+        return Promise.resolve();
+      },
+      setDigestDelivered: () => Promise.reject(new Error("digest path")),
+      failDigestAndCarryForward: () => Promise.reject(new Error("digest path")),
+    },
+    coordinator: {
+      confirmEvent: () => Promise.resolve(true),
+      scheduleNextRun(_kind, at) {
+        operations.push(`schedule:${String(at)}`);
+        return Promise.resolve();
+      },
+    },
+    eventDelivery: {
+      deliver(channelId, _event, identity) {
+        operations.push(`deliver:${String(identity.eventId)}:${channelId}`);
+        if (channelId === "slack-primary") {
+          return Promise.resolve({
+            outcome: "retryable-failure",
+            statusCode: null,
+            detail: "Slack notifications are rate limited; retry will be coordinated.",
+          });
+        }
+        return Promise.resolve({ outcome: "delivered", statusCode: 204, detail: null });
+      },
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date("2026-08-19T10:01:00.000Z"),
+    id: () => `attempt-${String(operations.length)}`,
+  });
+
+  await processor.processEventRetries("default");
+  expect(operations).toEqual([
+    "deliver:21:slack-primary",
+    "deliver:23:webhook-primary",
+    "attempt:23:webhook-primary:delivered",
+    "state:23:delivered",
+    `schedule:${String(Date.parse("2026-08-19T10:02:01.000Z"))}`,
+  ]);
+});
+
+it("bounds capacity deferrals with a safety age ceiling so stuck channels still terminate", async () => {
+  const operations: string[] = [];
+  const staleObligation: RetryableEventChannel = {
+    ...retryWork(),
+    eventId: 31,
+    eventKey: "event-31",
+    channelId: "slack-primary",
+    attemptNumber: 3,
+    lastAttemptAt: "2026-08-19T11:00:00.000Z",
+    lastOutcome: "retryable-failure",
+    lastStatusCode: null,
+    lastDetail: "Slack notifications are rate limited; retry will be coordinated.",
+    createdAt: "2026-08-19T10:00:00.000Z",
+  };
+  const processor = new AlertMaintenanceProcessor({
+    store: eventStore(staleObligation, operations),
+    coordinator: {
+      confirmEvent: () => Promise.resolve(true),
+      scheduleNextRun(_kind, at) {
+        operations.push(`schedule:${String(at)}`);
+        return Promise.resolve();
+      },
+    },
+    eventDelivery: {
+      deliver: () =>
+        Promise.resolve({
+          outcome: "retryable-failure",
+          statusCode: null,
+          detail: "Slack notifications are rate limited; retry will be coordinated.",
+        }),
+    },
+    digestDelivery: unreachableDigestDelivery(),
+    now: () => new Date("2026-08-19T11:01:05.000Z"),
+    id: () => "attempt-3",
+  });
+
+  await processor.processEventRetries("default");
+  expect(operations).toEqual(["attempt:3:retryable-failure", "state:failed"]);
+});
+
 function retryWork(): RetryableEventChannel {
   return {
     eventId: 17,

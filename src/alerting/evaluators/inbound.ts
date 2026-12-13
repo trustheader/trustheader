@@ -1,6 +1,13 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { InboundSignal } from "../../features/inbound/read-model";
-import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
+import type {
+  AlertEvaluationSignal,
+  AlertRuleEvaluation,
+  AlertRuleEvaluationContext,
+  AlertRuleEvaluatorV1,
+} from "../evaluation";
+
+const INBOUND_ALERT_BATCH_LIMIT = 50;
 
 export const INBOUND_SPOOF_RULE_TYPE = "inbound-spoof-observed" as const;
 export const CORRESPONDENT_POSTURE_RULE_TYPE = "correspondent-posture-regression" as const;
@@ -42,17 +49,25 @@ export interface InboundAlertObservationProvider {
     correspondentDomain: string | null,
     kind: InboundSignalKind,
   ): Promise<InboundAlertSignalObservation | null>;
+  listSignals?(
+    tenantId: string,
+    correspondentDomain: string | null,
+    kind: InboundSignalKind,
+  ): Promise<readonly InboundAlertSignalObservation[]>;
   loadPosture(
     tenantId: string,
     correspondentDomain: string | null,
   ): Promise<InboundAlertPostureObservation | null>;
+  listRegressedPostures?(
+    tenantId: string,
+    correspondentDomain: string | null,
+  ): Promise<readonly InboundAlertPostureObservation[]>;
 }
 
 /**
- * Reads only the bounded metadata already admitted by the inbound seams. The
- * provider intentionally returns one current observation; event identity is
- * retained in the signal id or posture assessment timestamp and is used by
- * the evaluator as the durable dedupe key.
+ * Reads only the bounded metadata already admitted by the inbound seams. Event
+ * identity is retained in the signal id or posture assessment timestamp and is
+ * used by the evaluator as the durable dedupe key.
  */
 export function createD1InboundAlertObservationProvider(
   database: TenantDatabase,
@@ -84,6 +99,34 @@ export function createD1InboundAlertObservationProvider(
       ).first()) as InboundSignalRow | null;
       return row === null ? null : signalFromRow(row, tenantId, domain, kind);
     },
+    async listSignals(tenantId, correspondentDomain, kind) {
+      const domain = correspondentDomain === null ? null : normalizedDomain(correspondentDomain);
+      const result = await prepareTenantScoped(
+        database,
+        tenantId,
+        domain === null
+          ? `/* inbound-alert:signal-tenant-batch */
+         SELECT tenant_id, signal_id, kind, subject_correspondent_domain,
+                evidence_json, observed_at
+           FROM inbound_signal
+          WHERE tenant_id = ? AND kind = ?
+          ORDER BY observed_at DESC, signal_id DESC
+          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`
+          : `/* inbound-alert:signal-domain-batch */
+         SELECT tenant_id, signal_id, kind, subject_correspondent_domain,
+                evidence_json, observed_at
+           FROM inbound_signal
+          WHERE tenant_id = ?
+            AND subject_correspondent_domain = ?
+            AND kind = ?
+          ORDER BY observed_at DESC, signal_id DESC
+          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`,
+        domain === null ? [kind] : [domain, kind],
+      ).all();
+      return (result.results as InboundSignalRow[]).map((row) =>
+        signalFromRow(row, tenantId, domain, kind),
+      );
+    },
     async loadPosture(tenantId, correspondentDomain) {
       const domain = correspondentDomain === null ? null : normalizedDomain(correspondentDomain);
       const row = (await prepareTenantScoped(
@@ -95,7 +138,7 @@ export function createD1InboundAlertObservationProvider(
                 dmarc_record_validity, dmarc_policy_strength, mta_sts_state,
                 score, previous_score, regression_detected
            FROM correspondent_posture
-          WHERE tenant_id = ?
+          WHERE tenant_id = ? AND regression_detected = 1
           ORDER BY assessed_at DESC, correspondent_domain
           LIMIT 1`
           : `/* inbound-alert:posture-domain */
@@ -108,6 +151,34 @@ export function createD1InboundAlertObservationProvider(
         domain === null ? [] : [domain],
       ).first()) as InboundPostureRow | null;
       return row === null ? null : postureFromRow(row, tenantId, domain);
+    },
+    async listRegressedPostures(tenantId, correspondentDomain) {
+      const domain = correspondentDomain === null ? null : normalizedDomain(correspondentDomain);
+      const result = await prepareTenantScoped(
+        database,
+        tenantId,
+        domain === null
+          ? `/* inbound-alert:posture-tenant-batch */
+         SELECT tenant_id, correspondent_domain, assessed_at,
+                dmarc_record_validity, dmarc_policy_strength, mta_sts_state,
+                score, previous_score, regression_detected
+           FROM correspondent_posture
+          WHERE tenant_id = ? AND regression_detected = 1
+          ORDER BY assessed_at DESC, correspondent_domain
+          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`
+          : `/* inbound-alert:posture-domain-batch */
+         SELECT tenant_id, correspondent_domain, assessed_at,
+                dmarc_record_validity, dmarc_policy_strength, mta_sts_state,
+                score, previous_score, regression_detected
+           FROM correspondent_posture
+          WHERE tenant_id = ? AND correspondent_domain = ? AND regression_detected = 1
+          ORDER BY assessed_at DESC, correspondent_domain
+          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`,
+        domain === null ? [] : [domain],
+      ).all();
+      return (result.results as InboundPostureRow[]).map((row) =>
+        postureFromRow(row, tenantId, domain),
+      );
     },
   };
 }
@@ -157,42 +228,49 @@ export function createCorrespondentPostureRegressionEvaluator(
     async evaluate(context) {
       evaluationTenant(context, CORRESPONDENT_POSTURE_RULE_TYPE);
       const minimumDrop = nonnegativeThreshold(context, CORRESPONDENT_POSTURE_RULE_TYPE);
-      const posture = await provider.loadPosture(context.tenantId, null);
-      if (posture === null || !posture.regressionDetected) return null;
-      if (!Number.isFinite(Date.parse(posture.assessedAt))) {
-        throw new Error("correspondent posture provider returned an invalid observation");
+      const postures =
+        provider.listRegressedPostures !== undefined
+          ? await provider.listRegressedPostures(context.tenantId, null)
+          : await singleAsArray(() => provider.loadPosture(context.tenantId, null));
+      const emitted: AlertEvaluationSignal[] = [];
+      for (const posture of postures) {
+        if (!posture.regressionDetected) continue;
+        if (!Number.isFinite(Date.parse(posture.assessedAt))) {
+          throw new Error("correspondent posture provider returned an invalid observation");
+        }
+        if (posture.score === null || posture.previousScore === null) {
+          throw new Error("correspondent posture regression has no comparable scores");
+        }
+        const drop = posture.previousScore - posture.score;
+        if (!Number.isSafeInteger(drop) || drop <= 0) {
+          throw new Error("correspondent posture regression scores are inconsistent");
+        }
+        if (drop < minimumDrop) continue;
+        emitted.push({
+          value: drop,
+          eventType: CORRESPONDENT_POSTURE_EVENT_TYPE,
+          severity: context.rule.severity,
+          eventKey: eventKey(
+            context,
+            normalizedDomain(posture.correspondentDomain),
+            CORRESPONDENT_POSTURE_EVENT_TYPE,
+            posture.assessedAt,
+          ),
+          detail: JSON.stringify({
+            evidence: {
+              correspondentDomain: posture.correspondentDomain,
+              assessedAt: posture.assessedAt,
+            },
+            previousScore: posture.previousScore,
+            score: posture.score,
+            drop,
+            dmarcRecordValidity: posture.dmarcRecordValidity,
+            dmarcPolicyStrength: posture.dmarcPolicyStrength,
+            mtaStsState: posture.mtaStsState,
+          }),
+        });
       }
-      if (posture.score === null || posture.previousScore === null) {
-        throw new Error("correspondent posture regression has no comparable scores");
-      }
-      const drop = posture.previousScore - posture.score;
-      if (!Number.isSafeInteger(drop) || drop <= 0) {
-        throw new Error("correspondent posture regression scores are inconsistent");
-      }
-      if (drop < minimumDrop) return null;
-      return {
-        value: drop,
-        eventType: CORRESPONDENT_POSTURE_EVENT_TYPE,
-        severity: context.rule.severity,
-        eventKey: eventKey(
-          context,
-          normalizedDomain(posture.correspondentDomain),
-          CORRESPONDENT_POSTURE_EVENT_TYPE,
-          posture.assessedAt,
-        ),
-        detail: JSON.stringify({
-          evidence: {
-            correspondentDomain: posture.correspondentDomain,
-            assessedAt: posture.assessedAt,
-          },
-          previousScore: posture.previousScore,
-          score: posture.score,
-          drop,
-          dmarcRecordValidity: posture.dmarcRecordValidity,
-          dmarcPolicyStrength: posture.dmarcPolicyStrength,
-          mtaStsState: posture.mtaStsState,
-        }),
-      };
+      return collapseSignals(emitted);
     },
   };
 }
@@ -222,46 +300,63 @@ function createSignalEvaluator(
       const domain = scopeKind === "domain" ? evaluationDomain(context, ruleType) : null;
       if (scopeKind === "tenant") evaluationTenant(context, ruleType);
       const threshold = nonnegativeThreshold(context, ruleType);
-      const signal = await provider.latestSignal(context.tenantId, domain, kind);
-      if (signal === null) return null;
-      if (
-        (domain !== null && signal.subjectCorrespondentDomain !== domain) ||
-        signal.kind !== kind
-      ) {
-        throw new Error(`${ruleType} provider returned an unrelated inbound signal`);
-      }
-      if (signal.signalId.trim() === "" || signal.signalId.length > 512) {
-        throw new Error(`${ruleType} provider returned an invalid signal id`);
-      }
-      if (!Number.isFinite(Date.parse(signal.observedAt))) {
-        throw new Error(`${ruleType} provider returned an invalid signal timestamp`);
-      }
-      const evidence = safeEvidence(signal.evidence);
-      const value = signalValue(kind, evidence);
-      if (value === null || value < threshold) return null;
-      return {
-        value,
-        eventType,
-        severity: context.rule.severity,
-        eventKey: eventKey(
-          context,
-          normalizedDomain(signal.subjectCorrespondentDomain),
-          eventType,
-          signal.signalId,
-        ),
-        detail: JSON.stringify({
-          evidence: {
-            signalId: signal.signalId,
-            kind: signal.kind,
-            subjectCorrespondentDomain: signal.subjectCorrespondentDomain,
-            observedAt: signal.observedAt,
-          },
+      const observations =
+        provider.listSignals !== undefined
+          ? await provider.listSignals(context.tenantId, domain, kind)
+          : await singleAsArray(() => provider.latestSignal(context.tenantId, domain, kind));
+      const emitted: AlertEvaluationSignal[] = [];
+      for (const signal of observations) {
+        if (
+          (domain !== null && signal.subjectCorrespondentDomain !== domain) ||
+          signal.kind !== kind
+        ) {
+          throw new Error(`${ruleType} provider returned an unrelated inbound signal`);
+        }
+        if (signal.signalId.trim() === "" || signal.signalId.length > 512) {
+          throw new Error(`${ruleType} provider returned an invalid signal id`);
+        }
+        if (!Number.isFinite(Date.parse(signal.observedAt))) {
+          throw new Error(`${ruleType} provider returned an invalid signal timestamp`);
+        }
+        const evidence = safeEvidence(signal.evidence);
+        const value = signalValue(kind, evidence);
+        if (value === null || value < threshold) continue;
+        emitted.push({
           value,
-          signal: evidence,
-        }),
-      };
+          eventType,
+          severity: context.rule.severity,
+          eventKey: eventKey(
+            context,
+            normalizedDomain(signal.subjectCorrespondentDomain),
+            eventType,
+            signal.signalId,
+          ),
+          detail: JSON.stringify({
+            evidence: {
+              signalId: signal.signalId,
+              kind: signal.kind,
+              subjectCorrespondentDomain: signal.subjectCorrespondentDomain,
+              observedAt: signal.observedAt,
+            },
+            value,
+            signal: evidence,
+          }),
+        });
+      }
+      return collapseSignals(emitted);
     },
   };
+}
+
+async function singleAsArray<T>(loader: () => Promise<T | null>): Promise<readonly T[]> {
+  const item = await loader();
+  return item === null ? [] : [item];
+}
+
+function collapseSignals(signals: readonly AlertEvaluationSignal[]): AlertRuleEvaluation | null {
+  const [first, ...rest] = signals;
+  if (first === undefined) return null;
+  return rest.length === 0 ? first : { ...first, additionalSignals: rest };
 }
 
 function evaluationTenant(context: AlertRuleEvaluationContext, ruleType: string): void {

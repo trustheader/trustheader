@@ -53,6 +53,7 @@ export interface FailureSpikeEmail extends IncidentEmailBase {
 
 export interface TlsDeliveryEmail extends IncidentEmailBase {
   readonly kind: "tls-delivery";
+  readonly severity?: "warn" | "critical";
   readonly resultType: string;
   readonly mxHost: string | null;
   readonly failedSessions: number | null;
@@ -290,7 +291,9 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
       currentPolicy: policyFromRecord(change?.currentRecord ?? null),
       previousRecord: change?.previousRecord ?? null,
       currentRecord: change?.currentRecord ?? null,
-      trustheaderInitiated: booleanField(detail, "trustheaderInitiated"),
+      trustheaderInitiated:
+        booleanField(detail, "trustheaderInitiated") ??
+        (event.ruleType === "dns-drift-policy-downgrade" ? false : null),
       ...domainLinks(event, links),
     };
   }
@@ -311,6 +314,12 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
     return {
       kind: "tls-delivery",
       policyDomain: event.policyDomain ?? "All monitored domains",
+      severity:
+        event.severity === "warn" || event.severity === "critical"
+          ? event.severity
+          : event.eventType === "tls-certificate-expired"
+            ? "critical"
+            : "warn",
       resultType: stringArrayField(detail, "resultTypes")[0] ?? "Unavailable",
       mxHost: stringArrayField(detail, "mxHosts")[0] ?? null,
       failedSessions: numberField(detail, "failedSessions"),
@@ -531,6 +540,7 @@ function failureSpikeBody(input: FailureSpikeEmail): EmailBody {
 
 function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
   const reporters = integerOrUnavailable(input.reportingSenders);
+  const tone = input.severity ?? (input.resultType === "certificate-expired" ? "critical" : "warn");
   const reporterIntroduction =
     input.reportingSenders === null
       ? `The number of reporting senders is unavailable. A ${input.resultType} result was submitted.`
@@ -539,7 +549,7 @@ function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
     subject: `TLS delivery issue reported for ${input.policyDomain}`,
     preheader: `Senders reported ${input.resultType} for ${input.policyDomain}.`,
     category: "TLS delivery issue",
-    tone: "critical",
+    tone,
     heading: `TLS delivery issue reported for ${input.policyDomain}`,
     introduction: `${reporterIntroduction} Reports may lag a real-world fix; this is submitted evidence, not a live probe.`,
     evidenceHtml: detailList([
@@ -784,7 +794,7 @@ function htmlDocument(body: EmailBody): string {
 <body style="margin:0;padding:0;background-color:#f9f6f2;"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#f9f6f2;">${escapeHtml(body.preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f9f6f2;"><tr><td align="center" style="padding:32px 16px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#ffffff;border:1px solid #e0ded9;border-radius:12px;">
-<tr><td style="padding:28px 40px 20px;border-bottom:1px solid #e0ded9;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:28px;height:28px;background-color:#ece2ff;border-radius:7px;text-align:center;vertical-align:middle;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#7b50b9;">L</td><td style="padding-left:10px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#11161f;">TrustHeader</td></tr></table></td></tr>
+<tr><td style="padding:28px 40px 20px;border-bottom:1px solid #e0ded9;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:28px;height:28px;background-color:#ece2ff;border-radius:7px;text-align:center;vertical-align:middle;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:bold;color:#7b50b9;">T</td><td style="padding-left:10px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#11161f;">TrustHeader</td></tr></table></td></tr>
 <tr><td style="padding:32px 40px 8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:${tone.background};color:${tone.foreground};border-radius:999px;padding:4px 12px;font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;">${escapeHtml(body.category)}</td></tr></table><h1 style="margin:16px 0 12px;font-family:Arial,Helvetica,sans-serif;font-size:21px;line-height:1.35;color:#11161f;">${escapeHtml(body.heading)}</h1><p style="margin:0 0 20px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#343b45;">${escapeHtml(body.introduction)}</p></td></tr>
 <tr><td style="padding:0 40px 4px;">${body.evidenceHtml}</td></tr>
 <tr><td style="padding:20px 40px 4px;"><p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.6;color:#6c727b;">${escapeHtml(body.reassurance)}</p></td></tr>

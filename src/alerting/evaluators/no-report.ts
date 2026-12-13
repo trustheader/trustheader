@@ -136,6 +136,7 @@ const NO_REPORT_QUERY = `
 
 function expectedIntervalSeconds(context: AlertRuleEvaluationContext): number {
   const value = context.config.parameters.expectedReportIntervalSeconds;
+  if (value === undefined) return DEFAULT_EXPECTED_REPORT_INTERVAL_SECONDS;
   if (
     typeof value !== "number" ||
     !Number.isSafeInteger(value) ||

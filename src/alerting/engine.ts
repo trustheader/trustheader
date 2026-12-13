@@ -1,6 +1,39 @@
 import type { AlertSeverity } from "../shared/types";
 import { deliveryIdempotencyKey } from "./channels/webhook-delivery";
 
+const RETRY_BASE_MS = 5_000;
+const RATE_LIMIT_RETRY_DELAY_MS = 61_000;
+export const MAX_CAPACITY_DEFERRAL_MS = 60 * 60 * 1_000;
+
+export function isRateLimitedFailure(
+  statusCode: number | null | undefined,
+  detail: string | null | undefined,
+): boolean {
+  return (
+    statusCode === 429 || (typeof detail === "string" && /\brate limit(?:ed)?\b/iu.test(detail))
+  );
+}
+
+/**
+ * Capacity-only deferrals from the local/durable Slack or Teams chat ceiling
+ * never contact the destination, so they are paced across windows rather than
+ * burning the 3-attempt delivery failure budget.
+ */
+export function isChatCeilingDeferral(
+  outcome: AttemptOutcome,
+  statusCode: number | null | undefined,
+  detail: string | null | undefined,
+): boolean {
+  return (
+    outcome === "retryable-failure" &&
+    (statusCode === null || statusCode === undefined) &&
+    typeof detail === "string" &&
+    /^(?:Slack|Microsoft Teams) notifications are rate limited; retry will be coordinated\.$/u.test(
+      detail,
+    )
+  );
+}
+
 export type AlertDeliveryMode = "immediate" | "digest";
 
 export interface AlertRuleConfigV1 {
@@ -198,12 +231,13 @@ export class AlertEventDispatcher {
       throw error;
     }
     if (request.delivery === "digest") {
-      await this.#confirm(request.eventKey, claimToken);
+      await this.#confirm(request.eventKey, claimToken, request.dedupeWindowSeconds);
       return { state: "digested", delivered: 0 };
     }
 
     let delivered = 0;
     let retryable = 0;
+    let retryDelayMs: number | null = null;
     for (const channelId of request.channelIds) {
       let result: Awaited<ReturnType<DispatchDelivery["deliver"]>>;
       try {
@@ -216,6 +250,14 @@ export class AlertEventDispatcher {
           statusCode: null,
           detail: error instanceof Error ? error.message : "Delivery failed.",
         };
+      }
+      if (isChatCeilingDeferral(result.outcome, result.statusCode, result.detail)) {
+        retryable += 1;
+        retryDelayMs =
+          retryDelayMs === null
+            ? RATE_LIMIT_RETRY_DELAY_MS
+            : Math.min(retryDelayMs, RATE_LIMIT_RETRY_DELAY_MS);
+        continue;
       }
       await this.#store.appendAttempt(request.tenantId, {
         attemptId: this.#id(),
@@ -231,7 +273,13 @@ export class AlertEventDispatcher {
         ...result,
       });
       if (result.outcome === "delivered") delivered += 1;
-      if (result.outcome === "retryable-failure") retryable += 1;
+      if (result.outcome === "retryable-failure") {
+        retryable += 1;
+        const delay = isRateLimitedFailure(result.statusCode, result.detail)
+          ? RATE_LIMIT_RETRY_DELAY_MS
+          : RETRY_BASE_MS;
+        retryDelayMs = retryDelayMs === null ? delay : Math.min(retryDelayMs, delay);
+      }
     }
     if (delivered > 0) {
       await this.#store.setEventDeliveryState(
@@ -240,14 +288,20 @@ export class AlertEventDispatcher {
         "delivered",
         this.#now().toISOString(),
       );
-      await this.#confirm(request.eventKey, claimToken);
+      await this.#confirm(request.eventKey, claimToken, request.dedupeWindowSeconds);
       if (retryable > 0) {
-        await this.#coordinator.scheduleNextRun("alert-evaluation", this.#now().getTime() + 5_000);
+        await this.#coordinator.scheduleNextRun(
+          "alert-evaluation",
+          this.#now().getTime() + (retryDelayMs ?? RETRY_BASE_MS),
+        );
       }
       return { state: "delivered", delivered };
     }
     if (retryable > 0) {
-      await this.#coordinator.scheduleNextRun("alert-evaluation", this.#now().getTime() + 5_000);
+      await this.#coordinator.scheduleNextRun(
+        "alert-evaluation",
+        this.#now().getTime() + (retryDelayMs ?? RETRY_BASE_MS),
+      );
       return { state: "pending", delivered: 0 };
     }
     await this.#store.setEventDeliveryState(
@@ -256,14 +310,24 @@ export class AlertEventDispatcher {
       "failed",
       this.#now().toISOString(),
     );
-    await this.#confirm(request.eventKey, claimToken);
+    await this.#confirm(request.eventKey, claimToken, request.dedupeWindowSeconds);
     return { state: "failed", delivered: 0 };
   }
 
-  async #confirm(eventKey: string | null, claimToken: string | null): Promise<void> {
-    if (eventKey !== null && claimToken !== null) {
-      const confirmed = await this.#coordinator.confirmEvent(eventKey, claimToken);
-      if (!confirmed) throw new Error("alert claim confirmation failed");
+  async #confirm(
+    eventKey: string | null,
+    claimToken: string | null,
+    dedupeWindowSeconds = 0,
+  ): Promise<void> {
+    if (eventKey === null || claimToken === null) return;
+    const confirmed = await this.#coordinator.confirmEvent(eventKey, claimToken);
+    if (confirmed) return;
+    // The event is already durably persisted in D1. If the unconfirmed grace
+    // period elapsed during slow channel attempts, re-claim and confirm the
+    // dedupe window idempotently instead of throwing after persistence.
+    const reclaimed = await this.#coordinator.claimEvent(eventKey, dedupeWindowSeconds * 1_000);
+    if (reclaimed.claimed && reclaimed.claimToken !== null) {
+      await this.#coordinator.confirmEvent(eventKey, reclaimed.claimToken);
     }
   }
 }

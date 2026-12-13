@@ -249,6 +249,110 @@ describe("D1 inbound alert observation provider", () => {
       regressionDetected: false,
     });
   });
+
+  it("filters tenant posture reads by regression_detected = 1 and returns multi-correspondent batches without LIMIT 1 drops", async () => {
+    const captures: QueryCapture[] = [];
+    const db: TenantDatabase = {
+      prepare(sql: string): TenantStatement {
+        let bindings: readonly unknown[] = [];
+        const statement: TenantStatement = {
+          bind(...values: unknown[]) {
+            bindings = values;
+            return statement;
+          },
+          first: async () => {
+            captures.push({ sql, tenantId: bindings[0], bindings });
+            return null;
+          },
+          all: async () => {
+            captures.push({ sql, tenantId: bindings[0], bindings });
+            if (sql.includes("inbound-alert:posture")) {
+              return {
+                results: [
+                  {
+                    tenant_id: "tenant-a",
+                    correspondent_domain: "alpha.example.invalid",
+                    assessed_at: "2026-08-26T11:30:00.000Z",
+                    dmarc_record_validity: "valid",
+                    dmarc_policy_strength: "none",
+                    mta_sts_state: "testing",
+                    score: 65,
+                    previous_score: 90,
+                    regression_detected: 1,
+                  },
+                  {
+                    tenant_id: "tenant-a",
+                    correspondent_domain: "beta.example.invalid",
+                    assessed_at: "2026-08-26T11:00:00.000Z",
+                    dmarc_record_validity: "valid",
+                    dmarc_policy_strength: "none",
+                    mta_sts_state: "none",
+                    score: 50,
+                    previous_score: 85,
+                    regression_detected: 1,
+                  },
+                ],
+              };
+            }
+            return {
+              results: [
+                {
+                  tenant_id: "tenant-a",
+                  signal_id: "lookalike-1",
+                  kind: "lookalike",
+                  subject_correspondent_domain: "alpha-lookalike.example.invalid",
+                  evidence_json: JSON.stringify({ matches: ["monitored.example.invalid"] }),
+                  observed_at: "2026-08-26T11:30:00.000Z",
+                },
+                {
+                  tenant_id: "tenant-a",
+                  signal_id: "lookalike-2",
+                  kind: "lookalike",
+                  subject_correspondent_domain: "beta-lookalike.example.invalid",
+                  evidence_json: JSON.stringify({ matches: ["monitored.example.invalid"] }),
+                  observed_at: "2026-08-26T11:25:00.000Z",
+                },
+              ],
+            };
+          },
+          run: async () => ({}),
+        };
+        return statement;
+      },
+    };
+    const provider = createD1InboundAlertObservationProvider(db);
+
+    await provider.loadPosture("tenant-a", null);
+    expect(captures[0]?.sql).toMatch(/regression_detected\s*=\s*1/u);
+
+    const postureResult = await createCorrespondentPostureRegressionEvaluator(provider).evaluate(
+      context("correspondent-posture-regression"),
+    );
+    expect(postureResult).toMatchObject({
+      value: 25,
+      eventType: "correspondent-posture-regression",
+    });
+    expect(postureResult?.additionalSignals).toHaveLength(1);
+    expect(postureResult?.additionalSignals?.[0]).toMatchObject({
+      value: 35,
+      eventType: "correspondent-posture-regression",
+    });
+    expect(postureResult?.additionalSignals?.[0]?.eventKey).toContain("beta.example.invalid");
+
+    const lookalikeResult = await createLookalikeCorrespondentEvaluator(provider).evaluate(
+      context("lookalike-correspondent-observed"),
+    );
+    expect(lookalikeResult?.eventKey).toContain("lookalike-1");
+    expect(lookalikeResult?.additionalSignals).toHaveLength(1);
+    expect(lookalikeResult?.additionalSignals?.[0]?.eventKey).toContain("lookalike-2");
+
+    // Verify neither batch query uses LIMIT 1.
+    const batchQueries = captures.slice(1);
+    expect(batchQueries).toHaveLength(2);
+    for (const query of batchQueries) {
+      expect(query.sql).not.toMatch(/LIMIT\s+1\b/u);
+    }
+  });
 });
 
 describe("inbound alert local harness", () => {

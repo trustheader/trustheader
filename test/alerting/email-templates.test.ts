@@ -692,6 +692,90 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).not.toContain("hostile raw report detail");
     expect(rendered.text).not.toContain('{"');
   });
+
+  it("renders the TrustHeader T monogram instead of the stale L glyph", () => {
+    const sample = inputs[0];
+    if (sample === undefined) throw new Error("email template fixture missing");
+    const rendered = renderAlertEmail(sample);
+    expect(rendered.html).toContain(">T</td>");
+    expect(rendered.html).not.toContain(">L</td>");
+  });
+
+  it("respects warn vs critical severity tone in TLS delivery emails", () => {
+    const warnEvent = {
+      tenantId: "default",
+      ruleId: 8,
+      ruleType: "failure-spike-delivery-health",
+      eventKey: null,
+      policyDomain: "example.invalid",
+      eventType: "tls-delivery-failure",
+      severity: "warn" as const,
+      detail: JSON.stringify({
+        resultTypes: ["starttls-not-supported"],
+        mxHosts: ["mx1.example.invalid"],
+        failedSessions: 5,
+        reportingSenders: 1,
+      }),
+      delivery: "digest" as const,
+      channelIds: ["primary"],
+      dedupeWindowSeconds: 300,
+    };
+    const warnRendered = renderAlertDispatchEmail(warnEvent, links);
+    expect(warnRendered.html).toContain("#f8eace");
+    expect(warnRendered.html).toContain("#905e00");
+    expect(warnRendered.html).not.toContain("#fbe2df");
+
+    const criticalRendered = renderAlertDispatchEmail(
+      {
+        ...warnEvent,
+        eventType: "tls-certificate-expired",
+        severity: "critical",
+        detail: JSON.stringify({
+          resultTypes: ["certificate-expired"],
+          mxHosts: ["mx1.example.invalid"],
+          failedSessions: 5,
+          reportingSenders: 1,
+        }),
+      },
+      links,
+    );
+    expect(criticalRendered.html).toContain("#fbe2df");
+    expect(criticalRendered.html).toContain("#c21725");
+  });
+
+  it("populates trustheaderInitiated cleanly for unattributed dns-drift policy downgrades", () => {
+    const rendered = renderAlertDispatchEmail(
+      {
+        tenantId: "default",
+        ruleId: 3,
+        ruleType: "dns-drift-policy-downgrade",
+        eventKey: "dns-drift-policy-downgrade:example.invalid:snap-2",
+        policyDomain: "example.invalid",
+        eventType: "dns-policy-downgrade",
+        severity: "critical",
+        detail: JSON.stringify({
+          changes: [
+            {
+              recordKind: "dmarc",
+              policyDowngrade: true,
+              before: [{ state: "present", value: "v=DMARC1; p=reject" }],
+              after: [{ state: "absent", value: null }],
+            },
+          ],
+        }),
+        delivery: "immediate",
+        channelIds: ["primary"],
+        dedupeWindowSeconds: 300,
+      },
+      links,
+    );
+    expect(rendered.text).toContain(
+      "No TrustHeader-initiated change is recorded for this observation.",
+    );
+    expect(rendered.text).not.toContain(
+      "Whether TrustHeader initiated this change is unavailable.",
+    );
+  });
 });
 
 function scheduledSummaryEvent(

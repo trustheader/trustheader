@@ -51,6 +51,7 @@ describe("chat platform responses", () => {
       appId: "app-test",
       getClientSecret: async () => clientSecret,
       fetch: request as typeof fetch,
+      allowedServiceHostSuffixes: ["example.invalid"],
     });
 
     await expect(
@@ -71,12 +72,81 @@ describe("chat platform responses", () => {
     );
   });
 
+  it("rejects untrusted Teams serviceUrl hostnames before requesting or sending a Bearer token", async () => {
+    const getClientSecret = vi.fn(async () => crypto.randomUUID());
+    const request = vi.fn(async () =>
+      Response.json({ token_type: "Bearer", access_token: "x".repeat(32) }),
+    );
+    const replies = createTeamsReplyCapability({
+      appId: "app-test",
+      getClientSecret,
+      fetch: request as typeof fetch,
+    });
+
+    const rejectedOrigins = [
+      "https://attacker.example.invalid/uk/",
+      "https://evilbotframework.example/uk/",
+      "https://botframework.com.evil.example/uk/",
+      "https://attacker.trafficmanager.example/uk/",
+      "https://botframework.com/uk/",
+      "https://smba.botframework.com:8443/uk/",
+      "http://smba.botframework.com/uk/",
+    ];
+    for (const candidate of rejectedOrigins) {
+      await expect(
+        replies.reply({
+          serviceUrl: candidate,
+          conversationId: "conversation-test",
+          activityId: "activity-test",
+          text: "Operation completed.",
+        }),
+      ).resolves.toEqual({ status: "unavailable" });
+    }
+    expect(getClientSecret).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("allows Microsoft Teams Bot Framework hosts and optional configured cloud suffixes", async () => {
+    const accessToken = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+    const clientSecret = crypto.randomUUID();
+    const request = vi.fn(async (url: string | URL | Request) =>
+      String(url) === TEAMS_BOT_TOKEN_URL
+        ? Response.json({ token_type: "Bearer", access_token: accessToken })
+        : new Response(null, { status: 201 }),
+    );
+    const replies = createTeamsReplyCapability({
+      appId: "app-test",
+      getClientSecret: async () => clientSecret,
+      fetch: request as typeof fetch,
+      allowedServiceHostSuffixes: ["cloud.example.invalid"],
+    });
+
+    const allowedOrigins = [
+      "https://smba.botframework.com/uk/",
+      "https://api.teams.microsoft.com/emea/",
+      "https://smba.skype.com/amer/",
+      "https://smba.trafficmanager.net/uk/",
+      "https://smba.cloud.example.invalid/gov/",
+    ];
+    for (const candidate of allowedOrigins) {
+      await expect(
+        replies.reply({
+          serviceUrl: candidate,
+          conversationId: "conversation-test",
+          activityId: "activity-test",
+          text: "Operation completed.",
+        }),
+      ).resolves.toEqual({ status: "sent" });
+    }
+  });
+
   it("fails closed on redirects and oversized OAuth responses", async () => {
     const clientSecret = crypto.randomUUID();
     const redirecting = createTeamsReplyCapability({
       appId: "app-test",
       getClientSecret: async () => clientSecret,
       fetch: async () => new Response(null, { status: 302 }),
+      allowedServiceHostSuffixes: ["example.invalid"],
     });
     await expect(
       redirecting.reply({
@@ -95,6 +165,7 @@ describe("chat platform responses", () => {
           status: 200,
           headers: { "content-length": "16385" },
         }),
+      allowedServiceHostSuffixes: ["example.invalid"],
     });
     await expect(
       oversized.reply({

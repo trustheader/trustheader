@@ -2,7 +2,11 @@ import type { AlertChannelKind } from "../api/alerts";
 import { defaultFetch } from "../shared/fetcher";
 import { isApprovedAlertChannelTarget } from "./channels/approval";
 import type { ChatChannelCeiling } from "./channels/channel-ceiling";
-import { type ChannelRateLimit, createChannelRateLimiter } from "./channels/rate-limit";
+import {
+  type ChannelRateLimit,
+  createChannelRateLimiter,
+  DEFAULT_CHANNEL_RATE_LIMIT,
+} from "./channels/rate-limit";
 import { signWebhookPayload, stableJson } from "./channels/signature";
 import { renderSlackAlert, renderSlackDigest, type SlackWebhookPayload } from "./channels/slack";
 import { renderTeamsAlert, renderTeamsDigest, type TeamsWorkflowPayload } from "./channels/teams";
@@ -655,7 +659,14 @@ async function reserveChatSlot(options: {
     return "suppressed";
   }
   try {
-    const reserved = await options.ceiling.reserve(options.channelId, options.local.windowMs);
+    const reserved =
+      options.local.maxPerWindow === DEFAULT_CHANNEL_RATE_LIMIT.maxPerWindow
+        ? await options.ceiling.reserve(options.channelId, options.local.windowMs)
+        : await options.ceiling.reserve(
+            options.channelId,
+            options.local.windowMs,
+            options.local.maxPerWindow,
+          );
     if (!reserved) return "suppressed";
     // The durable coordinator is authoritative across isolates. This local
     // commit is a best-effort hot-isolate damper and occurs only after a

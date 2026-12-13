@@ -225,4 +225,85 @@ describe("durable chat channel ceiling", () => {
     expect(reserve).toHaveBeenCalledTimes(2);
     expect(request).toHaveBeenCalledTimes(1);
   });
+
+  it("allows up to maxPerWindow (10) burst messages per 60s window and suppresses the 11th until window reset", async () => {
+    let nowMs = Date.parse("2026-08-20T12:00:00.000Z");
+    const claims = new Map<string, { token: string; confirmedAt: number | null }>();
+    let tokenCounter = 0;
+    const coordinator = {
+      claimEvent: vi.fn(async (key: string, withinMs: number) => {
+        const existing = claims.get(key);
+        if (existing?.confirmedAt !== null && existing !== undefined) {
+          const suppressedUntil = existing.confirmedAt + withinMs;
+          if (suppressedUntil > nowMs) {
+            return { claimed: false, claimToken: null, suppressedUntil };
+          }
+        }
+        tokenCounter += 1;
+        const token = `claim-${String(tokenCounter)}`;
+        claims.set(key, { token, confirmedAt: null });
+        return { claimed: true, claimToken: token, suppressedUntil: null };
+      }),
+      confirmEvent: vi.fn(async (key: string, claimToken: string) => {
+        const existing = claims.get(key);
+        if (existing?.token !== claimToken || existing.confirmedAt !== null) return false;
+        claims.set(key, { token: claimToken, confirmedAt: nowMs });
+        return true;
+      }),
+      releaseClaim: vi.fn(async (key: string, claimToken: string) => {
+        const existing = claims.get(key);
+        if (existing?.token !== claimToken || existing.confirmedAt !== null) return false;
+        claims.delete(key);
+        return true;
+      }),
+    };
+
+    const request = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    const delivery = createAlertChannelDelivery({
+      channels: {
+        find: (_tenantId, channelId) =>
+          Promise.resolve({
+            channelId,
+            kind: channelId === "teams-primary" ? ("teams" as const) : ("slack" as const),
+            enabled: true,
+            target: "https://hooks.example.com/incoming",
+          }),
+      },
+      email: { send: () => Promise.reject(new Error("must not send email")) },
+      emailFrom: "alerts@example.invalid",
+      request,
+      chatCeiling: createDurableChatChannelCeiling(coordinator),
+      now: () => new Date(nowMs),
+    });
+
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(delivery.deliver("slack-primary", event, { eventId: i })).resolves.toMatchObject(
+        { outcome: "delivered" },
+      );
+    }
+    expect(request).toHaveBeenCalledTimes(10);
+
+    // 11th message within the same 60s window is suppressed.
+    await expect(delivery.deliver("slack-primary", event, { eventId: 11 })).resolves.toEqual({
+      outcome: "retryable-failure",
+      statusCode: null,
+      detail: "Slack notifications are rate limited; retry will be coordinated.",
+    });
+    expect(request).toHaveBeenCalledTimes(10);
+
+    // Another channel (Teams) has its own independent 10-message ceiling in the same window.
+    for (let i = 1; i <= 5; i += 1) {
+      await expect(
+        delivery.deliver("teams-primary", event, { eventId: 100 + i }),
+      ).resolves.toMatchObject({ outcome: "delivered" });
+    }
+    expect(request).toHaveBeenCalledTimes(15);
+
+    // After the 60s window resets, the Slack channel delivers again cleanly.
+    nowMs += 60_000;
+    await expect(delivery.deliver("slack-primary", event, { eventId: 11 })).resolves.toMatchObject({
+      outcome: "delivered",
+    });
+    expect(request).toHaveBeenCalledTimes(16);
+  });
 });

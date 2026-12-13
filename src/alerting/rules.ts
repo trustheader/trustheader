@@ -1,4 +1,4 @@
-import type { AlertEvaluationSignal } from "./evaluation";
+import type { AlertEvaluationSignal, AlertRuleEvaluation } from "./evaluation";
 
 export interface ReporterPeriod {
   readonly reporters: readonly ReporterMeasurement[];
@@ -23,12 +23,14 @@ export interface ComplianceRegressionInput {
 
 export function detectComplianceOrPostureRegression(
   input: ComplianceRegressionInput,
-): AlertEvaluationSignal | null {
+): AlertRuleEvaluation | null {
   const assessment = assessmentRegression(input);
   const compliance = complianceRegression(input);
   if (assessment === null) return compliance;
   if (compliance === null) return assessment;
-  return assessment.value >= compliance.value ? assessment : compliance;
+  return assessment.value >= compliance.value
+    ? { ...assessment, additionalSignal: compliance }
+    : { ...compliance, additionalSignal: assessment };
 }
 
 function complianceRegression(input: ComplianceRegressionInput): AlertEvaluationSignal | null {
@@ -120,13 +122,14 @@ export interface FailureSpikeInput {
   readonly minimumComparedMessages: number;
 }
 
-export function detectFailureSpikeOrTlsIssue(
-  input: FailureSpikeInput,
-): AlertEvaluationSignal | null {
+export function detectFailureSpikeOrTlsIssue(input: FailureSpikeInput): AlertRuleEvaluation | null {
   const tls = tlsFailure(input.tlsFailures, input.tlsReportingSenders);
-  if (tls?.severity === "critical") return tls;
   const spike = authenticationSpike(input);
-  return spike ?? tls;
+  if (tls === null) return spike;
+  if (spike === null) return tls;
+  return tls.severity === "critical"
+    ? { ...tls, additionalSignal: spike }
+    : { ...spike, additionalSignal: tls };
 }
 
 function authenticationSpike(input: FailureSpikeInput): AlertEvaluationSignal | null {

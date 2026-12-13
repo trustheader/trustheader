@@ -1,6 +1,10 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
-import type { AlertRuleEvaluatorV1 } from "../evaluation";
+import type {
+  AlertEvaluationSignal,
+  AlertRuleEvaluation,
+  AlertRuleEvaluatorV1,
+} from "../evaluation";
 import {
   type ComplianceRegressionInput,
   detectComplianceOrPostureRegression,
@@ -75,13 +79,7 @@ export function createComplianceRegressionEvaluator(
         COMPLIANCE_REGRESSION_DEFAULTS.minimumComparedMessages,
         "minimumComparedMessages",
       );
-      const endEpoch = Math.floor(
-        Date.UTC(
-          context.now.getUTCFullYear(),
-          context.now.getUTCMonth(),
-          context.now.getUTCDate(),
-        ) / 1_000,
-      );
+      const endEpoch = Math.floor(context.now.getTime() / 1_000);
       const comparisonStartEpoch = endEpoch - comparisonWindowDays * 86_400;
       const baselineStartEpoch = comparisonStartEpoch - baselineWindowDays * 86_400;
       const input = await provider.load(context.tenantId, context.policyDomain, {
@@ -227,7 +225,7 @@ export function createD1ComplianceRegressionProvider(
              AND score IS NOT NULL
              AND finished_at IS NOT NULL
              AND unixepoch(finished_at) >= ?4
-             AND unixepoch(finished_at) < ?5
+             AND unixepoch(finished_at) <= ?5
          )
          SELECT tenant_id, id, score
          FROM ranked
@@ -255,12 +253,14 @@ export function createD1ComplianceRegressionProvider(
                AND latest.domain = run.domain
                AND latest.score IS NOT NULL
                AND latest.finished_at IS NOT NULL
+               AND unixepoch(latest.finished_at) >= ?
+               AND unixepoch(latest.finished_at) <= ?
              ORDER BY unixepoch(latest.finished_at) DESC, latest.id DESC
              LIMIT 1
            )
          ORDER BY finding.check_id
          LIMIT 50`,
-        [domain],
+        [domain, range.comparisonStartEpoch, range.endEpoch],
       ).all();
 
       const periods = reporterPeriods(reporterRows.results, tenantId);
@@ -289,10 +289,22 @@ export function createD1ComplianceRegressionProvider(
 }
 
 function addPopulationDisclosure(
-  signal: Awaited<ReturnType<typeof detectComplianceOrPostureRegression>>,
+  signal: AlertRuleEvaluation | null,
   counts: ReportInclusionMessageCounts | undefined,
-) {
+): AlertRuleEvaluation | null {
   if (signal === null) return null;
+  return {
+    ...withPopulationDisclosure(signal, counts),
+    ...(signal.additionalSignal === undefined
+      ? {}
+      : { additionalSignal: withPopulationDisclosure(signal.additionalSignal, counts) }),
+  };
+}
+
+function withPopulationDisclosure(
+  signal: AlertEvaluationSignal,
+  counts: ReportInclusionMessageCounts | undefined,
+): AlertEvaluationSignal {
   return {
     ...signal,
     detail: JSON.stringify({

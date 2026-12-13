@@ -46,6 +46,8 @@ export interface AlertRuleEvaluationContext {
 export interface AlertRuleEvaluation extends AlertEvaluationSignal {
   /** An independent event from the same observation and rule evaluation. */
   readonly additionalSignal?: AlertEvaluationSignal;
+  /** Additional independent events from one bounded multi-item rule evaluation. */
+  readonly additionalSignals?: readonly AlertEvaluationSignal[];
 }
 
 export interface AlertRuleEvaluatorV1 {
@@ -61,7 +63,15 @@ export interface AlertEvaluationError {
   readonly message: string;
 }
 
+export interface AlertEvaluationContinuation {
+  readonly ruleId: number;
+  readonly ruleType: string;
+  readonly policyDomain: string | null;
+  readonly signals: readonly AlertEvaluationSignal[];
+}
+
 export interface AlertEvaluationRunResult {
+  readonly continuation: AlertEvaluationContinuation | null;
   readonly evaluated: number;
   readonly skipped: number;
   readonly suppressed: number;
@@ -101,6 +111,7 @@ export class AlertEvaluationEngine {
     readonly tenantId: string;
     readonly policyDomains: readonly (string | null)[];
     readonly deadlineAt: number;
+    readonly continuation?: AlertEvaluationContinuation | null;
   }): Promise<AlertEvaluationRunResult> {
     const tenantId = request.tenantId.trim();
     if (tenantId === "" || !Number.isFinite(request.deadlineAt)) {
@@ -116,6 +127,19 @@ export class AlertEvaluationEngine {
     let suppressed = 0;
     let dispatched = 0;
     let deadlineReached = false;
+    // Resume the interrupted rule first. Discard a batch if its rule or scope was removed.
+    const pending = request.continuation;
+    let continuation =
+      pending &&
+      scopes.includes(pending.policyDomain) &&
+      rules.some(
+        (rule) =>
+          rule.ruleId === pending.ruleId &&
+          rule.ruleType === pending.ruleType &&
+          inScope(rule.config.scope, pending.policyDomain),
+      )
+        ? pending
+        : null;
     let tenantPipelineQuiet = false;
     const pipelineQuietPreflight = new Map<
       number,
@@ -166,6 +190,13 @@ export class AlertEvaluationEngine {
           deadlineReached = true;
           break evaluation;
         }
+        if (
+          continuation &&
+          (continuation.ruleId !== rule.ruleId || continuation.policyDomain !== policyDomain)
+        )
+          continue;
+        const remaining = continuation?.signals;
+        continuation = null;
         if (!inScope(rule.config.scope, policyDomain)) {
           skipped += 1;
           continue;
@@ -180,12 +211,14 @@ export class AlertEvaluationEngine {
           continue;
         }
 
-        let previous: string | null;
-        try {
-          previous = await this.#store.lastEvaluatedAt(tenantId, rule.ruleId, policyDomain);
-        } catch (error: unknown) {
-          errors.push(evaluationError(rule, policyDomain, "schedule", error));
-          continue;
+        let previous: string | null = null;
+        if (!remaining) {
+          try {
+            previous = await this.#store.lastEvaluatedAt(tenantId, rule.ruleId, policyDomain);
+          } catch (error: unknown) {
+            errors.push(evaluationError(rule, policyDomain, "schedule", error));
+            continue;
+          }
         }
         if (!isDue(previous, at, rule.config.evaluationIntervalSeconds)) {
           skipped += 1;
@@ -207,6 +240,7 @@ export class AlertEvaluationEngine {
         }
         try {
           signals =
+            remaining ??
             preflight?.signals ??
             validatedSignals(
               await evaluator.evaluate({
@@ -222,8 +256,7 @@ export class AlertEvaluationEngine {
           await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
           continue;
         }
-        await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
-        for (const signal of signals) {
+        for (const [index, signal] of signals.entries()) {
           if (signal.value < rule.config.threshold) continue;
 
           if (isTenantPipelineQuietSignal(policyDomain, rule.ruleType, signal.eventType)) {
@@ -239,6 +272,16 @@ export class AlertEvaluationEngine {
             continue;
           }
 
+          if (this.#now().getTime() >= request.deadlineAt) {
+            deadlineReached = true;
+            continuation = {
+              ruleId: rule.ruleId,
+              ruleType: rule.ruleType,
+              policyDomain,
+              signals: signals.slice(index),
+            };
+            break evaluation;
+          }
           const dispatch: AlertDispatchRequest = {
             tenantId,
             ruleId: rule.ruleId,
@@ -262,10 +305,12 @@ export class AlertEvaluationEngine {
             errors.push(evaluationError(rule, policyDomain, "dispatch", error));
           }
         }
+        await markEvaluated(this.#store, tenantId, rule, policyDomain, at, errors);
       }
     }
 
     return {
+      continuation,
       evaluated,
       skipped,
       suppressed,
@@ -280,10 +325,13 @@ function validatedSignals(
   evaluation: AlertRuleEvaluation | null,
 ): readonly AlertEvaluationSignal[] {
   if (evaluation === null) return [];
-  const signals =
-    evaluation.additionalSignal === undefined
-      ? [evaluation]
-      : [evaluation, evaluation.additionalSignal];
+  const signals: AlertEvaluationSignal[] = [evaluation];
+  if (evaluation.additionalSignal !== undefined) {
+    signals.push(evaluation.additionalSignal);
+  }
+  if (evaluation.additionalSignals !== undefined) {
+    signals.push(...evaluation.additionalSignals);
+  }
   for (const signal of signals) {
     if (
       !Number.isFinite(signal.value) ||

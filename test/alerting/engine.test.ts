@@ -212,6 +212,57 @@ it("records a thrown channel as retryable and continues to a succeeding channel"
   expect(scheduled).toEqual([Date.parse("2026-08-19T07:00:05.000Z")]);
 });
 
+it("schedules a rate-limited chat retry past the 60s window reset instead of exhausting in 15s", async () => {
+  const operations: string[] = [];
+  const scheduled: number[] = [];
+  const now = new Date("2026-08-19T07:00:00.000Z");
+  const dispatcher = new AlertEventDispatcher({
+    coordinator: {
+      claimEvent: () =>
+        Promise.resolve({
+          claimed: true,
+          claimToken: "claim-1",
+          suppressedUntil: null,
+        }),
+      confirmEvent: () => Promise.resolve(true),
+      releaseClaim: () => Promise.resolve(true),
+      scheduleNextRun(_kind, at) {
+        scheduled.push(at);
+        return Promise.resolve();
+      },
+    },
+    store: dispatcherStore(operations),
+    delivery: {
+      deliver: () =>
+        Promise.resolve({
+          outcome: "retryable-failure" as const,
+          statusCode: null,
+          detail: "Slack notifications are rate limited; retry will be coordinated.",
+        }),
+    },
+    now: () => now,
+    id: () => `attempt-${String(operations.length)}`,
+  });
+
+  await expect(
+    dispatcher.dispatch({
+      tenantId: "default",
+      ruleId: 1,
+      ruleType: "synthetic",
+      eventKey: "1:example.invalid:rate-limited",
+      policyDomain: "example.invalid",
+      eventType: "synthetic",
+      severity: "critical",
+      detail: null,
+      delivery: "immediate",
+      channelIds: ["slack-primary"],
+      dedupeWindowSeconds: 300,
+    }),
+  ).resolves.toMatchObject({ state: "pending", delivered: 0 });
+  expect(scheduled).toHaveLength(1);
+  expect(scheduled[0]).toBeGreaterThan(now.getTime() + 60_000);
+});
+
 function dispatcherStore(operations: string[]) {
   return {
     createEvent(_tenantId: string, event: { deliveryState: string }) {
