@@ -1,10 +1,10 @@
+import { buttonVariants } from "@m7kni/ui";
 import { FieldError, FormError, validationControlClass } from "../form-validation.jsx";
 import { modeDetails } from "./model.js";
 
 const controlClass =
-  "min-h-0 w-full border border-border bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
-const actionClass =
-  "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+  "min-h-9 w-full rounded-md border border-strong bg-raised px-3 py-2 text-md text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+const actionClass = buttonVariants({ variant: "outline" });
 const normalizedExampleDomain = (value) => value.trim().toLowerCase() || "your-domain.example";
 const domainHelpId = "monitored-domain-help";
 
@@ -80,7 +80,7 @@ export function DomainAddForm({
     <form
       data-v2-editor="domain-add"
       aria-labelledby="domain-add-heading"
-      className="grid min-w-0 gap-5 text-sm text-ink"
+      className="grid min-w-0 max-w-2xl gap-5 pt-4 text-md text-ink"
       ref={validation.formRef}
       onSubmit={onSubmit}
     >
@@ -117,7 +117,7 @@ export function DomainAddForm({
         <legend className="font-medium">Ingest mode</legend>
         {Object.entries(modeDetails).map(([value, option]) => (
           <label
-            className="grid grid-cols-[auto_1fr] gap-x-3 border border-border p-3 has-[:checked]:border-primary has-[:checked]:bg-selected"
+            className="grid grid-cols-[auto_1fr] gap-x-3 rounded-md border border-border p-3 has-[:checked]:border-primary has-[:checked]:bg-selected"
             key={value}
           >
             <input
@@ -149,7 +149,11 @@ export function DomainAddForm({
         open={ingestModeHelpOpen}
         onDismiss={onHelpDismiss}
       />
-      <button className={actionClass} type="submit" disabled={busy}>
+      <button
+        className={buttonVariants({ className: "justify-self-start" })}
+        type="submit"
+        disabled={busy}
+      >
         Add domain
       </button>
       <FormError feedback={validation.feedback} announcement={validation.announcement} />

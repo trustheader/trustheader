@@ -175,7 +175,7 @@ describe("forwarded-mail operator guidance", () => {
     );
     expect(sourceMarkup).toContain('data-forwarded-mail-kind="benign-forwarding"');
     expect(sourceMarkup).toContain('data-forwarded-mail-status="info"');
-    expect(sourceMarkup).toContain("▫ INFO");
+    expect(sourceMarkup).toContain('data-status="info"');
     expect(sourceMarkup).toContain("Why SPF fails after forwarding");
     expect(sourceMarkup).toContain("Evidence behind this classification");
 
@@ -228,8 +228,9 @@ describe("forwarded-mail operator guidance", () => {
     );
 
     expect(markup).toContain('data-forwarded-mail-status="unresolved"');
-    expect(markup).toContain("○ UNRESOLVED");
-    expect(markup).not.toContain("■ OK");
+    expect(markup).toContain('data-status="info"');
+    expect(markup).toContain("</svg>Unresolved</span>");
+    expect(markup).not.toContain('data-status="ok"');
   });
 });
 

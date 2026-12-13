@@ -126,9 +126,9 @@ for (const theme of themes) {
       const error = page.getByRole("alert").filter({ hasText: expectedError });
       await expect(error).toBeVisible();
       await expect(error).toContainText(expectedError);
-      await expect(
-        error.getByRole("button", { name: "Retry loading this view", exact: true }),
-      ).toBeVisible();
+      const retry = error.getByRole("button", { name: "Try again to load this view", exact: true });
+      await expect(retry).toBeVisible();
+      await expect(retry).toHaveText("Try again");
       await expectReadable(error);
       expect(
         scopedRequests,

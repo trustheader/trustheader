@@ -2404,7 +2404,7 @@ mss0437Test(MSS0437_DOMAIN_TEST_NAME, async ({ page, mss0437Observer }) => {
   mss0437Observer.setPhase(null);
   await page.getByRole("link", { name: wave19Domain, exact: true }).first().click();
   const forceCheck = page.getByRole("button", {
-    name: `Force DNS check for ${wave19Domain}`,
+    name: `Verify DNS now for ${wave19Domain}`,
     exact: true,
   });
   await expect(forceCheck).toBeVisible();

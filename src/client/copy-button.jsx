@@ -3,7 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 const actionClass =
   "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
-export function CopyButton({ value, name = undefined, label = `Copy the value for ${name}` }) {
+export function CopyButton({ value, name = undefined, label = undefined }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -18,7 +18,7 @@ export function CopyButton({ value, name = undefined, label = `Copy the value fo
           toast.error("Could not copy the value. Select and copy it directly instead.");
         }
       }}
-      aria-label={label}
+      aria-label={label ?? `${copied ? "Copied" : "Copy"} value for ${name}`}
     >
       <CopyIcon aria-hidden="true" size={14} />
       {copied ? "Copied" : "Copy value"}

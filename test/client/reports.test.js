@@ -91,7 +91,7 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain("4,312");
     expect(markup).toContain("1 parse warning");
     expect(markup).not.toContain("Not evaluated");
-    expect(markup).not.toContain("UNKNOWN");
+    expect(markup).not.toContain("</svg>Unknown</span>");
     expect(markup.match(/<tr[ >]/gu)).toHaveLength(3); // header and two reports
   });
 
@@ -133,10 +133,11 @@ describe("TrustHeader reports screen", () => {
     );
 
     expect(markup.match(/data-v2-status-word="report"/gu)).toHaveLength(4);
-    expect(markup.match(/■ OK/gu)).toHaveLength(1);
-    expect(markup.match(/◆ WARN/gu)).toHaveLength(1);
-    expect(markup.match(/● FAIL/gu)).toHaveLength(1);
-    expect(markup.match(/○ UNKNOWN/gu)).toHaveLength(1);
+    expect(markup.match(/data-status="ok"/gu)).toHaveLength(1);
+    expect(markup.match(/data-status="warn"/gu)).toHaveLength(1);
+    expect(markup.match(/data-status="fail"/gu)).toHaveLength(1);
+    expect(markup.match(/data-status="info"/gu)).toHaveLength(1);
+    expect(markup).toContain("</svg>Unknown</span>");
     expect(markup).toContain("0 parse warnings · Medium · Archived");
     expect(markup).toContain("0 parse warnings · Not evaluated · Archived");
   });
@@ -242,11 +243,11 @@ describe("TrustHeader reports screen", () => {
     );
 
     expect(failed).toContain("Archive index unavailable.");
-    expect(failed).toContain('aria-label="Retry loading report archive index"');
+    expect(failed).toContain('aria-label="Try again to load report archive index"');
     expect(failed).toContain('type="button"');
     expect(loading).toContain("Loading report archive index");
     expect(ready).toContain("1 newest summaries loaded");
-    expect(ready).not.toContain("Retry loading report archive index");
+    expect(ready).not.toContain("Try again to load report archive index");
   });
 
   it("offers the same scoped retry when the archive-index payload is invalid", () => {
@@ -258,7 +259,7 @@ describe("TrustHeader reports screen", () => {
     );
 
     expect(markup).toContain("Report archive index response was invalid");
-    expect(markup).toContain('aria-label="Retry loading report archive index"');
+    expect(markup).toContain('aria-label="Try again to load report archive index"');
     expect(markup).not.toContain("newest summaries loaded");
   });
 

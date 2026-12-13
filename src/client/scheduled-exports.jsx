@@ -412,7 +412,7 @@ export function ScheduledExportDownloadState({ schedule, detailState, onRetry = 
         action={
           typeof onRetry === "function" ? (
             <Button
-              aria-label={`Retry loading downloads for ${scopeLabel(schedule.scope)}`}
+              aria-label={`Try again to load downloads for ${scopeLabel(schedule.scope)}`}
               onClick={onRetry}
             >
               Try again

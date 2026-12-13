@@ -145,10 +145,10 @@ describe("global search client", () => {
       }),
     );
 
-    expect(failed).toContain('aria-label="Retry loading this view"');
+    expect(failed).toContain('aria-label="Try again to load this view"');
     expect(failed).toContain("Synthetic search read failed.");
     expect(empty).toContain("No results for");
-    expect(empty).not.toContain("Retry loading this view");
+    expect(empty).not.toContain("Try again to load this view");
   });
 
   it("rejects malformed responses and non-local result links", async () => {

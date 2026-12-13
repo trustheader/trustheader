@@ -183,14 +183,14 @@ describe("inbound read surfaces", () => {
       "signals",
       InboundSignalsState,
       retryInboundSignals,
-      "Retry loading inbound signals",
+      "Try again to load inbound signals",
       "Loading inbound signals",
     ],
     [
       "correspondent evidence",
       InboundCorrespondentState,
       retryInboundCorrespondent,
-      "Retry loading correspondent evidence",
+      "Try again to load correspondent evidence",
       "Loading correspondent evidence",
     ],
   ])(

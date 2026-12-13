@@ -138,7 +138,7 @@ export function InboundSignalsState({ state, onRetry }) {
       <ErrorState
         title="Inbound signals are unavailable"
         action={
-          <Button aria-label="Retry loading inbound signals" onClick={onRetry}>
+          <Button aria-label="Try again to load inbound signals" onClick={onRetry}>
             Try again
           </Button>
         }

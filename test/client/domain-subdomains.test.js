@@ -89,7 +89,7 @@ describe("subdomain inventory domain section", () => {
     );
 
     expect(invalid).toContain("Subdomain inventory could not be read");
-    expect(invalid).toContain('aria-label="Retry loading subdomain inventory"');
+    expect(invalid).toContain('aria-label="Try again to load subdomain inventory"');
     expect(invalid).not.toContain("No subdomains observed");
     expect(empty).toContain("No subdomains observed");
     expect(empty).not.toContain("could not be read");

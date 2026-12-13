@@ -1,4 +1,4 @@
-import { Button } from "@m7kni/ui";
+import { Button, StatusWord } from "@m7kni/ui";
 import { CopyIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -313,11 +313,12 @@ function RecordValue({ title, observation, otherValues, difference }) {
     <section className="min-w-0" aria-label={title}>
       <h4 className="text-sm font-semibold">{title}</h4>
       <p className="mt-1 text-xs text-ink-muted">
-        <span
-          className="font-mono font-semibold uppercase"
-          data-observation-state={observation.state}
-        >
-          {observation.state === "unresolved" ? "○ SKIPPED unresolved" : observation.state}
+        <span className="font-semibold" data-observation-state={observation.state}>
+          {observation.state === "unresolved" ? (
+            <StatusWord status="info" label="Skipped" note="Unresolved" />
+          ) : (
+            observation.state
+          )}
         </span>{" "}
         at <Timestamp value={observation.observedAt} />
       </p>

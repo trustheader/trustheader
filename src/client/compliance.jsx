@@ -1,3 +1,4 @@
+import { StatusWord } from "@m7kni/ui";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -169,7 +170,7 @@ export default function CompliancePage({ request = defaultFetch }) {
         >
           <p>{state.error}</p>
           <Button
-            aria-label="Retry loading compliance evidence"
+            aria-label="Try again to load compliance evidence"
             className="w-fit"
             onClick={() => setRetryToken((current) => current + 1)}
             type="button"
@@ -399,24 +400,20 @@ function FindingDetail({ finding }) {
 }
 
 function EvidenceStatus({ status }) {
-  const [symbol, colour, label] =
+  /** @type {[import("@m7kni/ui").StatusWordStatus,string]} */
+  const [tone, label] =
     status === "pass"
-      ? ["■", "text-ok", "Checks passed"]
+      ? ["ok", "Checks passed"]
       : status === "fail"
-        ? ["●", "text-fail", "Checks failed"]
+        ? ["fail", "Checks failed"]
         : status === "error"
-          ? ["●", "text-fail", "Evidence unavailable"]
+          ? ["fail", "Evidence unavailable"]
           : status === "warn"
-            ? ["◆", "text-warn", "Warnings"]
+            ? ["warn", "Warnings"]
             : status === "skipped"
-              ? ["○", "text-ink-muted", "Not assessable"]
-              : ["▫", "text-ink-muted", "Informational"];
-  return (
-    <p className={`font-semibold ${colour}`}>
-      <span aria-hidden="true">{symbol} </span>
-      {label}
-    </p>
-  );
+              ? ["info", "Not assessable"]
+              : ["info", "Informational"];
+  return <StatusWord status={tone} label={label} />;
 }
 
 export function datetimeLocalValue(timestamp) {

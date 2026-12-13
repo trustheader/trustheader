@@ -176,42 +176,42 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       {
         path: "/roles",
         endpoint: "/api/v1/roles",
-        retryName: "Retry loading access roles",
+        retryName: "Try again to load access roles",
         loadingName: "Loading access roles",
         ready: page.getByRole("region", { name: "Access and roles" }),
       },
       {
         path: "/registration",
         endpoint: "/api/v1/registration",
-        retryName: "Retry loading registration data",
+        retryName: "Try again to load registration data",
         loadingName: "Loading registration state",
         ready: page.getByRole("region", { name: "Registrations" }),
       },
       {
         path: "/retention",
         endpoint: "/api/v1/retention",
-        retryName: "Retry loading retention data",
+        retryName: "Try again to load retention data",
         loadingName: "Loading retention policy",
         ready: page.locator('[data-screen="retention"]'),
       },
       {
         path: "/usage",
         endpoint: "/api/v1/usage",
-        retryName: "Retry loading storage and usage data",
+        retryName: "Try again to load storage and usage data",
         loadingName: "Loading storage and usage",
         ready: page.locator('[data-screen="usage"]'),
       },
       {
         path: "/inbound",
         endpoint: "/api/v1/inbound/correspondents",
-        retryName: "Retry loading inbound correspondents",
+        retryName: "Try again to load inbound correspondents",
         loadingName: "Loading inbound correspondents",
         ready: page.locator('[data-screen="inbound-correspondents"]'),
       },
       {
         path: "/inbound/setup",
         endpoint: "/api/v1/inbound/setup",
-        retryName: "Retry loading inbound setup",
+        retryName: "Try again to load inbound setup",
         loadingName: "Loading inbound setup",
         ready: page.locator('[data-screen="inbound-setup"]'),
       },
@@ -236,7 +236,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       {
         path: "/relay",
         endpoint: "/api/v1/relay",
-        retryName: "Retry loading relay credentials",
+        retryName: "Try again to load relay credentials",
         loadingName: "Loading relay credentials",
         ready: page
           .getByRole("heading", { name: "No relay credentials" })
@@ -245,7 +245,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       {
         path: "/pending-changes",
         endpoint: "/api/v1/pending-changes",
-        retryName: "Retry loading pending changes",
+        retryName: "Try again to load pending changes",
         loadingName: "Loading pending changes",
         ready: page
           .getByRole("heading", { name: "No pending changes" })
@@ -404,7 +404,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
       .getByRole("button", { name: "All monitored domains", exact: true })
       .click();
     const retry = page.getByRole("button", {
-      name: "Retry loading downloads for all monitored domains",
+      name: "Try again to load downloads for all monitored domains",
     });
     await expect(retry).toBeVisible();
     retryPhase = true;
@@ -469,7 +469,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await expect(posture).toBeVisible({ timeout: routeReadyTimeout });
     await expect(posture.getByRole("heading", { name: "Assessment history" })).toBeVisible();
     const retry = page.getByRole("button", {
-      name: "Retry loading selected assessment run",
+      name: "Try again to load selected assessment run",
     });
     await expect(retry).toBeVisible();
     await retry.focus();
@@ -535,7 +535,7 @@ test.describe("authenticated product surfaces on a narrow viewport", () => {
     await expect(reportRows.first()).toBeVisible({ timeout: routeReadyTimeout });
     const mountedRowCount = await reportRows.count();
     expect(mountedRowCount).toBeGreaterThan(0);
-    const retry = page.getByRole("button", { name: "Retry loading report archive index" });
+    const retry = page.getByRole("button", { name: "Try again to load report archive index" });
     await expect(retry).toBeVisible();
     await retry.focus();
     await expectVisibleFocus(retry);

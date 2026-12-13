@@ -242,7 +242,7 @@ function V2ErrorState({ title, children, onRetry }) {
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
         <div className="mt-1 text-sm text-ink-soft">{children}</div>
         {typeof onRetry === "function" ? (
-          <Button aria-label="Retry loading this view" className="mt-3 w-fit" onClick={onRetry}>
+          <Button aria-label="Try again to load this view" className="mt-3 w-fit" onClick={onRetry}>
             Try again
           </Button>
         ) : null}

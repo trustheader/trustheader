@@ -115,10 +115,10 @@ describe("diagnostics client surface", () => {
         expect(category).toBeDefined();
         expect(category).toContain(value === null ? ">Unknown<" : `>${value}<`);
         if (value === 0) {
-          expect(category).not.toContain("WARN");
+          expect(category).not.toContain('data-status="warn"');
           expect(category).not.toContain("Needs review");
         } else {
-          expect(category).toContain("WARN");
+          expect(category).toContain('data-status="warn"');
           expect(category).toContain("Needs review");
         }
       }
@@ -247,7 +247,7 @@ describe("diagnostics client surface", () => {
     );
 
     expect(markup).toContain('data-v2-status-word="diagnostics"');
-    expect(markup).toContain("● FAIL");
+    expect(markup).toContain('data-status="fail"');
     expect(markup).toContain("Critical");
     expect(markup).toContain("Pipeline Quiet");
   });

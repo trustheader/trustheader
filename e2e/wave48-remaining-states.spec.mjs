@@ -18,7 +18,7 @@ const surfaces = [
     patterns: ["**/api/v1/source-entities"],
     loading: "Loading tenant-scoped product data",
     error: "Synthetic sources state failure.",
-    retry: "Retry loading this view",
+    retry: "Try again to load this view",
     busy: true,
   },
   {
@@ -27,7 +27,7 @@ const surfaces = [
     patterns: ["**/api/v1/tls**"],
     loading: "Loading tenant-scoped product data",
     error: "Synthetic tls state failure.",
-    retry: "Retry loading this view",
+    retry: "Try again to load this view",
     busy: true,
     scoped: true,
   },
@@ -45,7 +45,7 @@ const surfaces = [
     patterns: ["**/api/v1/registration"],
     loading: "Loading registration state",
     error: "Registration data is unavailable.",
-    retry: "Retry loading registration data",
+    retry: "Try again to load registration data",
   },
   {
     name: "Compliance",
@@ -92,7 +92,7 @@ const surfaces = [
     patterns: ["**/api/v1/relay"],
     loading: "Loading relay credentials",
     error: "Synthetic relay state failure.",
-    retry: "Retry loading relay credentials",
+    retry: "Try again to load relay credentials",
   },
   {
     name: "Diagnostics",
@@ -108,7 +108,7 @@ const surfaces = [
     patterns: ["**/api/v1/roles"],
     loading: "Loading access roles",
     error: "Synthetic roles state failure.",
-    retry: "Retry loading access roles",
+    retry: "Try again to load access roles",
   },
   {
     name: "Audit",
@@ -124,7 +124,7 @@ const surfaces = [
     patterns: ["**/api/v1/usage"],
     loading: "Loading storage and usage",
     error: "Usage data is unavailable.",
-    retry: "Retry loading storage and usage data",
+    retry: "Try again to load storage and usage data",
   },
   {
     name: "Retention",
@@ -132,7 +132,7 @@ const surfaces = [
     patterns: ["**/api/v1/retention"],
     loading: "Loading retention policy",
     error: "Retention data is unavailable.",
-    retry: "Retry loading retention data",
+    retry: "Try again to load retention data",
   },
   {
     name: "Pending changes",
@@ -140,7 +140,7 @@ const surfaces = [
     patterns: ["**/api/v1/pending-changes"],
     loading: "Loading pending changes",
     error: "The protected change queue could not be loaded.",
-    retry: "Retry loading pending changes",
+    retry: "Try again to load pending changes",
   },
 ];
 

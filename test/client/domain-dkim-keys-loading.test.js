@@ -122,7 +122,7 @@ describe("DKIM keys real component API loading", () => {
           },
         }),
       );
-      await page.getByRole("button", { name: /retry/i }).click();
+      await page.getByRole("button", { name: "Try again to load this view", exact: true }).click();
       await page.getByText(/1 catalogue-only selector probe/).waitFor();
     } finally {
       await page.close();

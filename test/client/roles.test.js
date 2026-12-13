@@ -91,8 +91,9 @@ describe("roles client", () => {
       }),
     );
 
-    expect(markup).toContain("○ OPERATOR");
-    expect(markup).not.toContain("WARN");
+    expect(markup).toContain('data-status="info"');
+    expect(markup).toContain("</svg>Operator</span>");
+    expect(markup).not.toContain('data-status="warn"');
   });
 });
 

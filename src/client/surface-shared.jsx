@@ -121,7 +121,7 @@ export function SurfaceError({
       <h2 className="text-md font-semibold text-ink">{title}</h2>
       <p className="m-0 break-words">{detail}</p>
       {typeof onRetry === "function" ? (
-        <Button className="w-fit" aria-label="Retry loading this view" onClick={onRetry}>
+        <Button className="w-fit" aria-label="Try again to load this view" onClick={onRetry}>
           Try again
         </Button>
       ) : null}

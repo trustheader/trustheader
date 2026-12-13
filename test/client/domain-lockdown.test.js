@@ -32,7 +32,7 @@ describe("non-sending lockdown section", () => {
     expect(markup).toContain("Publish these values in your DNS provider");
     expect(markup).toContain("Verify lockdown now");
     expect(markup).toContain("Locked down");
-    expect(markup).toContain("■ OK");
+    expect(markup).toContain('data-status="ok"');
     expect(markup).toContain("Safe rollback before this domain sends again");
     expect(markup).toContain("disabled by default");
     expect(markup).not.toMatch(/<button[^>]*>Publish/u);

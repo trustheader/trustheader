@@ -187,7 +187,7 @@ export function AssessmentRunControls({ policyDomain, state }) {
             action={
               typeof retryDetail === "function" ? (
                 <Button
-                  aria-label="Retry loading selected assessment run"
+                  aria-label="Try again to load selected assessment run"
                   onClick={retryDetail}
                   size="sm"
                   variant="outline"
@@ -215,7 +215,7 @@ export function AssessmentRunControls({ policyDomain, state }) {
             action={
               typeof retryHistory === "function" ? (
                 <Button
-                  aria-label="Retry loading assessment history"
+                  aria-label="Try again to load assessment history"
                   onClick={retryHistory}
                   size="sm"
                   variant="outline"

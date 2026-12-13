@@ -489,13 +489,7 @@ function StatusPill({ tone = "neutral", children }) {
   if (tone === "ember") {
     return <StatusWord data-v2-status-word="diagnostics" note={children} status="fail" />;
   }
-  return (
-    <span className="inline-flex items-baseline gap-2" data-v2-status-word="diagnostics">
-      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-        ○ {children}
-      </span>
-    </span>
-  );
+  return <StatusWord data-v2-status-word="diagnostics" status="info" label={children} />;
 }
 
 function TableRegion({ label, children }) {

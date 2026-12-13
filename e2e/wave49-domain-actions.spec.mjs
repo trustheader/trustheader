@@ -34,7 +34,7 @@ for (const theme of themes) {
     await expect(detailScreen).toContainText("reports@example.invalid");
 
     await detailScreen
-      .getByRole("button", { name: `Force DNS check for ${state.domain}`, exact: true })
+      .getByRole("button", { name: `Verify DNS now for ${state.domain}`, exact: true })
       .click();
     await expect(page.locator(`[data-domain-verification="verified"]`)).toBeVisible();
     await expect(page.locator('p[role="status"]').filter({ hasText: "is verified" })).toBeVisible();

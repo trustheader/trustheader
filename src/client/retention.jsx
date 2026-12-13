@@ -62,7 +62,7 @@ export default function RetentionPage({ request = defaultFetch }) {
           title="Retention data could not load"
           action={
             <Button
-              aria-label="Retry loading retention data"
+              aria-label="Try again to load retention data"
               onClick={() => setRetryToken((current) => current + 1)}
             >
               Try again

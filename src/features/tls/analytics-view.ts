@@ -1,3 +1,4 @@
+import { StatusWord } from "@m7kni/ui";
 import { formatPeriod } from "../../client/utc-date";
 import { createElement as h, type ReactElement, type ReactNode } from "react";
 
@@ -210,14 +211,7 @@ export function TlsRptAnalyticsView({ analytics }: TlsRptAnalyticsViewProps): Re
                   key: host.mxHost,
                 },
                 h("code", { className: "font-mono text-xs text-ink" }, host.mxHost),
-                h(
-                  "span",
-                  {
-                    className:
-                      "font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted",
-                  },
-                  "○ Inconclusive",
-                ),
+                h(StatusWord, { status: "info", label: "Inconclusive" }),
                 h(
                   "span",
                   { className: "basis-full text-xs text-ink-muted" },

@@ -85,8 +85,8 @@ describe("source inventory component", () => {
     expect(markup).toContain("mail.example.invalid");
     expect(markup).toContain("120 messages - last seen 18 Aug 2026");
     expect(markup.match(/data-slot="status-word"/gu)).toHaveLength(2);
-    expect(markup).toContain("■ OK");
-    expect(markup).toContain("◆ WARN");
+    expect(markup).toContain('data-status="ok"');
+    expect(markup).toContain('data-status="warn"');
     expect(markup).toContain("No PTR record");
     expect(markup).toContain("Select 192.0.2.2");
   });
@@ -241,7 +241,8 @@ describe("source drilldown component", () => {
     expect(markup).toContain("Reject classification");
     expect(markup).toContain("Approve source");
     expect(markup).toContain("Mute 30d");
-    expect(markup).toContain("○ UNREVIEWED");
+    expect(markup).toContain('data-status="info"');
+    expect(markup).toContain("</svg>Unreviewed</span>");
     expect(markup).toContain("Mark third-party");
     expect(markup).toContain('aria-controls="source-context-editor"');
     expect(markup).toContain('id="source-context-editor"');

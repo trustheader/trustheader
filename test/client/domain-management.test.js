@@ -369,7 +369,7 @@ describe("domain health consumer", () => {
     expect(markup).toContain('data-domain-health-state="stale"');
     expect(markup).toContain('data-domain-health-field="state"');
     expect(markup).toContain('aria-label="Health state: Check is stale"');
-    expect(markup).toContain('aria-hidden="true">!</span>');
+    expect(markup).toContain('data-status="warn"');
     expect(markup).toContain('data-domain-health-field="verification"');
     expect(markup).toContain('aria-label="Verification state: Action needed"');
     expect(markup).toContain('data-domain-health-field="freshness"');
@@ -382,7 +382,9 @@ describe("domain health consumer", () => {
     expect(markup).toContain('aria-label="Records needing action: 2"');
     expect(markup).toContain('data-domain-health-field="unchecked-count"');
     expect(markup).toContain('aria-label="Records that could not be checked: 1"');
-    expect(markup).toMatch(/[!?✓◇]/);
+    expect(markup).toMatch(
+      /<svg[^>]+aria-hidden="true"[^>]*>[\s\S]*?<\/svg>Check is stale<\/span>/u,
+    );
   });
 
   it.each([null, undefined])(
@@ -394,7 +396,10 @@ describe("domain health consumer", () => {
       expect(markup).toContain('aria-label="Domain health: Not yet checked"');
       expect(markup).toContain('data-domain-health-state="unchecked"');
       expect(markup).toContain('aria-label="Health state: Not yet checked"');
-      expect(markup).toContain('aria-hidden="true">◇</span>');
+      expect(markup).toContain('data-status="info"');
+      expect(markup).toMatch(
+        /<svg[^>]+aria-hidden="true"[^>]*>[\s\S]*?<\/svg>Not yet checked<\/span>/u,
+      );
       expect(markup).not.toContain("Observed");
     },
   );
@@ -561,7 +566,7 @@ describe("domain records verification route", () => {
     );
 
     expect(markup).toContain("Verify DNS now");
-    expect(markup).toContain('aria-label="Force DNS check for customer.example.invalid"');
+    expect(markup).toContain('aria-label="Verify DNS now for customer.example.invalid"');
     expect(markup).toContain('id="domain-records-help"');
     expect(markup).toContain("A record that could not be checked is unknown, not missing.");
     const navigation = renderToStaticMarkup(

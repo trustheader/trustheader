@@ -37,8 +37,9 @@ describe("TLS-RPT analytics view", () => {
     expect(markup).toContain("Receiver Alpha");
     expect(markup).toContain("Reporting-sender coverage");
     expect(markup).toContain("Certificate health by MX host");
-    expect(markup).toContain("○ Inconclusive");
-    expect(markup).not.toContain("▫ Observed");
+    expect(markup).toContain('data-status="info"');
+    expect(markup).toContain("</svg>Inconclusive</span>");
+    expect(markup).not.toContain("</svg>Observed</span>");
     expect(markup).toContain("Observed TLS-RPT failure detail");
     expect(markup).toContain("does not safely join a certificate result type");
     expect(markup).toContain("Certificate health limitations");

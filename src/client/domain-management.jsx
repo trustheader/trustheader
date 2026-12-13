@@ -1,3 +1,4 @@
+import { buttonVariants } from "@m7kni/ui";
 import { navigate } from "./routes.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -82,8 +83,7 @@ export function domainManagementView(pathname) {
   return { kind: "list", domain: null };
 }
 
-const headerActionClass =
-  "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+const headerActionClass = buttonVariants({ variant: "outline" });
 export async function loadDomainList(request = defaultFetch) {
   const data = await fetchDomains(request);
   if (!Array.isArray(data?.domains)) throw new Error("The monitored domains response was invalid.");
@@ -829,7 +829,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
                 >
                   Refresh
                 </button>
-                <a className={headerActionClass} href="/domains/new">
+                <a className={buttonVariants()} href="/domains/new">
                   Add domain
                 </a>
               </>

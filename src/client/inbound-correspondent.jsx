@@ -1,3 +1,4 @@
+import { StatusWord } from "@m7kni/ui";
 import { useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -141,7 +142,7 @@ export function InboundCorrespondentState({ state, onRetry }) {
       <ErrorState
         title="Correspondent evidence is unavailable"
         action={
-          <Button aria-label="Retry loading correspondent evidence" onClick={onRetry}>
+          <Button aria-label="Try again to load correspondent evidence" onClick={onRetry}>
             Try again
           </Button>
         }
@@ -237,11 +238,12 @@ function VerdictMix({ verdictMix }) {
   const notAssessable = verdictMix?.notAssessable ?? 0;
   return (
     <p className="mt-2 text-sm text-ink-soft" data-verdict-quality="honest">
-      <span
-        className={`font-mono text-xs font-semibold ${notAssessable > 0 ? "text-warn" : "text-ink-muted"}`}
-      >
-        {notAssessable > 0 ? "◆ Includes not-assessable evidence" : "○ No not-assessable evidence"}
-      </span>{" "}
+      <StatusWord
+        status={notAssessable > 0 ? "warn" : "info"}
+        label={
+          notAssessable > 0 ? "Includes not-assessable evidence" : "No not-assessable evidence"
+        }
+      />{" "}
       {verdictMix?.pass ?? 0} pass, {verdictMix?.fail ?? 0} fail, {verdictMix?.none ?? 0} none, and{" "}
       {notAssessable} not assessable. Not-assessable evidence is excluded from pass and fail totals.
     </p>

@@ -2,41 +2,28 @@ import { utcDate } from "../../client/utc-date.ts";
 import { Button, StatStrip, StatusWord } from "@m7kni/ui";
 import {
   ActivityIcon,
-  ClockIcon,
+  CalendarBlankIcon,
   FileTextIcon,
   ShieldWarningIcon,
-  WarningIcon,
 } from "@phosphor-icons/react";
 
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
 import AlignmentTrendPanel from "./alignment-trend.jsx";
 
 const attentionPresentation = {
-  "action-needed": {
-    label: "Action needed",
-    status: "fail",
-    Icon: ShieldWarningIcon,
-  },
-  "could-not-check": {
-    label: "Could not check",
-    status: "warn",
-    Icon: WarningIcon,
-  },
-  stale: { label: "Stale", status: "warn", Icon: ClockIcon },
-  unchecked: {
-    label: "Not checked",
-    neutralWord: "NOT CHECKED",
-    status: null,
-    Icon: ClockIcon,
-  },
+  "action-needed": { label: "Action needed", status: "fail" },
+  "could-not-check": { label: "Could not check", status: "warn" },
+  stale: { label: "Stale", status: "warn" },
+  unchecked: { label: "Not checked", status: "info" },
 };
 
-const unknownAttentionPresentation = {
-  label: "Unknown state",
-  neutralWord: "UNKNOWN",
-  status: null,
-  Icon: ClockIcon,
-};
+const unknownAttentionPresentation = { label: "Unknown state", status: "info" };
+const dateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
 
 export default function Overview({ overview }) {
   if (overview.monitoredDomains === 0)
@@ -48,20 +35,32 @@ export default function Overview({ overview }) {
     );
 
   return (
-    <div className="grid gap-6" data-v2-dashboard="overview">
-      <header className="grid gap-1">
-        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-          Monitoring
-        </p>
-        <h1 className="text-lg font-semibold text-ink">Overview</h1>
-        <p className="text-sm text-ink-soft">
-          Current stored posture and observed mail activity across {overview.monitoredDomains}{" "}
-          monitored {overview.monitoredDomains === 1 ? "domain" : "domains"}.
+    <div className="grid min-w-0 gap-4" data-v2-dashboard="overview">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+        <h1>Overview</h1>
+        <p className="inline-flex items-center gap-2 text-md text-ink-soft">
+          <CalendarBlankIcon aria-hidden="true" size={18} />
+          {overview.alignmentTrend?.length === 30
+            ? dateFormat.formatRange(
+                new Date(overview.alignmentTrend[0].day),
+                new Date(overview.alignmentTrend.at(-1).day),
+              )
+            : "Last 30 days"}
         </p>
       </header>
 
+      <AlignmentTrendPanel
+        days={overview.alignmentTrend}
+        alignedPassRate={overview.alignedPassRate}
+        messageVolume={overview.messageVolume}
+        sendingSources={overview.sendingSources}
+      />
       <AlertDeliveryWarning count={overview.undeliverableAlertRules} />
 
+      <p className="text-sm text-ink-soft">
+        Current stored posture and observed mail activity across {overview.monitoredDomains}{" "}
+        monitored {overview.monitoredDomains === 1 ? "domain" : "domains"}.
+      </p>
       <StatStrip
         aria-label="Overview statistics"
         className="phone-stat-strip overview-statistics-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
@@ -77,16 +76,9 @@ export default function Overview({ overview }) {
         />
       </section>
 
-      <AlignmentTrendPanel
-        days={overview.alignmentTrend}
-        alignedPassRate={overview.alignedPassRate}
-      />
-
       <section aria-label="Report inclusion origin" className="grid gap-3">
         <div>
-          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-            Report inclusion origin
-          </p>
+          <p className="text-sm font-medium text-ink-muted">Report inclusion origin</p>
           <p className="text-xs text-ink-muted">
             These populations stay separate so operator-included and unassessed traffic cannot be
             mistaken for authentic evidence.
@@ -105,11 +97,15 @@ export default function Overview({ overview }) {
 function AlertDeliveryWarning({ count = 0 }) {
   if (count === 0) return null;
   return (
-    <section className="border-l-2 border-warn bg-surface px-6 py-4" role="alert">
+    <section
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-hover px-4 py-3"
+      role="alert"
+    >
+      <StatusWord status="warn" label="Needs setup" />
       <h2 className="text-sm font-semibold text-ink">
         {count} enabled alert {count === 1 ? "rule has" : "rules have"} no delivery channel
       </h2>
-      <p className="mt-1 text-sm text-ink-soft">
+      <p className="text-sm text-ink-soft">
         Alerts are recorded but will not be delivered.{" "}
         <a className="text-primary underline" href="/alerts">
           Configure alert delivery
@@ -178,9 +174,7 @@ export function FirstRunOverview() {
   return (
     <div className="grid max-w-3xl gap-6" data-v2-dashboard="overview">
       <header className="grid gap-1">
-        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-          First run
-        </p>
+        <p className="text-sm font-medium text-ink-muted">First run</p>
         <h1 className="text-lg font-semibold text-ink">Start by adding a monitored domain</h1>
         <p className="text-sm text-ink-soft">
           Publishing the required DNS records is the point at which reporting can begin. Until then,
@@ -210,9 +204,7 @@ export function FirstRunOverview() {
         aria-labelledby="setup-heading"
       >
         <div>
-          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-            Next action
-          </p>
+          <p className="text-sm font-medium text-ink-muted">Next action</p>
           <h2 id="setup-heading" className="text-md font-semibold text-ink">
             Set up reporting
           </h2>
@@ -261,9 +253,7 @@ function AttentionPanel({ items }) {
       aria-labelledby="attention-heading"
     >
       <div className="border-b border-border px-6 py-3">
-        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-          Review queue
-        </p>
+        <p className="text-sm font-medium text-ink-muted">Review queue</p>
         <h2 id="attention-heading" className="text-md font-semibold text-ink">
           Domains needing attention
         </h2>
@@ -286,11 +276,10 @@ function AttentionPanel({ items }) {
 
 function AttentionRow({ item }) {
   const presentation = attentionPresentation[item.state] ?? unknownAttentionPresentation;
-  const Icon = presentation.Icon;
+
   return (
     <li className="grid gap-2 px-6 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Icon aria-hidden="true" className="size-4 text-ink-muted" />
         <a
           className="min-w-0 font-mono text-sm font-medium break-all text-ink underline"
           href={item.href}
@@ -321,22 +310,13 @@ function AttentionRow({ item }) {
 }
 
 function AttentionStatus({ presentation, state }) {
-  if (presentation.status !== null) {
-    return (
-      <StatusWord
-        data-v2-status-word={state}
-        note={presentation.label}
-        status={presentation.status}
-      />
-    );
-  }
   return (
-    <span className="inline-flex items-baseline gap-2" data-v2-status-word={state}>
-      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-        ○ {presentation.neutralWord}
-      </span>
-      <span className="text-xs text-ink-muted">{presentation.label}</span>
-    </span>
+    <StatusWord
+      data-v2-status-word={state}
+      label={presentation.label}
+      status={presentation.status}
+      warning={state === "stale" ? "age" : "setup"}
+    />
   );
 }
 
@@ -361,9 +341,7 @@ function ActivityPanel({ items, daily }) {
       aria-labelledby="activity-heading"
     >
       <div className="border-b border-border px-6 py-3">
-        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-          Stored events
-        </p>
+        <p className="text-sm font-medium text-ink-muted">Stored events</p>
         <h2 id="activity-heading" className="text-md font-semibold text-ink">
           Recent activity
         </h2>
@@ -447,7 +425,7 @@ function formatInteger(value) {
 }
 
 function formatPercent(value) {
-  return Number(value).toLocaleString("en-GB", { maximumFractionDigits: 1 });
+  return Number(value).toLocaleString("en-GB", { maximumFractionDigits: 2 });
 }
 
 const onboardingSteps = [

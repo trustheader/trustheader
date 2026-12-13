@@ -149,7 +149,7 @@ export default function RolesPage({ request = defaultFetch }) {
           title="Access roles could not load"
           action={
             <Button
-              aria-label="Retry loading access roles"
+              aria-label="Try again to load access roles"
               onClick={() => setRetryToken((current) => current + 1)}
             >
               Try again
@@ -433,21 +433,12 @@ export function RolesView({
 }
 
 function RoleWord({ role }) {
-  if (role === "viewer") {
-    return (
-      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-        ○ VIEWER
-      </span>
-    );
-  }
-  if (role === "operator") {
-    return (
-      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-        ○ OPERATOR
-      </span>
-    );
-  }
-  return <StatusWord note={role} status="ok" />;
+  return (
+    <StatusWord
+      status="info"
+      label={role === "operator" ? "Operator" : role === "viewer" ? "Viewer" : role}
+    />
+  );
 }
 
 const controlClass =

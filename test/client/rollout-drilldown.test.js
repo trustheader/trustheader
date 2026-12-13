@@ -209,7 +209,7 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
     const source = screen.getByRole("region", { name: provider, exact: true });
     await source.waitFor();
     expect(await source.getByText("Decision needed", { exact: true }).isVisible()).toBe(true);
-    expect(await source.getByText("FAIL", { exact: true }).count()).toBe(0);
+    expect(await source.locator('[data-slot="status-word"][data-status="fail"]').count()).toBe(0);
     expect(await screen.getByRole("heading", { name: provider, exact: true }).count()).toBe(1);
     await source.getByText("Review 24 addresses", { exact: true }).click();
     expect(await source.getByRole("link", { name: "Review source decision" }).count()).toBe(24);

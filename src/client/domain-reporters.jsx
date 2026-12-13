@@ -83,7 +83,7 @@ export function ReporterCoverage({ data, domain, onRetry = undefined }) {
         title="Reporter coverage could not be read"
         action={
           typeof onRetry === "function" ? (
-            <Button aria-label="Retry loading reporter coverage" onClick={onRetry}>
+            <Button aria-label="Try again to load reporter coverage" onClick={onRetry}>
               Try again
             </Button>
           ) : null

@@ -72,7 +72,7 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
         {typeof onRetry === "function" ? (
           <button
             className={actionClass + " mt-3"}
-            aria-label="Retry loading subdomain inventory"
+            aria-label="Try again to load subdomain inventory"
             onClick={onRetry}
             type="button"
           >

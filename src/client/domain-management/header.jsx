@@ -20,7 +20,7 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
   const [latestGrade, setLatestGrade] = useState(null);
   const nav = useRef(null);
   const currentLink = useRef(null);
-  const headingClass = "break-all text-xl font-semibold text-ink";
+  const headingClass = "record-title break-all font-semibold text-ink";
   const needsHealth = section !== "";
   useEffect(() => {
     return scheduleDomainRead(async (signal) => {
@@ -78,7 +78,7 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
         className="inline-link inline-flex w-fit items-center gap-1 text-sm text-ink"
         href="/domains"
       >
-        <ArrowLeftIcon aria-hidden="true" size={14} />
+        <ArrowLeftIcon weight="bold" aria-hidden="true" size={14} />
         Back to domains
       </a>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -88,7 +88,7 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
           <p className={headingClass}>{domain}</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-border bg-surface px-2 py-1 text-xs text-ink">
+          <span className="rounded-sm border border-border bg-surface px-2 py-1 text-xs text-ink">
             {healthUnavailable ? (
               "DNS status unavailable"
             ) : resolvedHealth === undefined ? (
@@ -98,7 +98,7 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
             )}
           </span>
           <a
-            className="inline-link rounded-full border border-border bg-surface px-2 py-1 text-xs font-medium text-ink"
+            className="inline-link rounded-sm border border-border bg-surface px-2 py-1 text-xs font-medium text-ink"
             href={assessmentHref}
           >
             Latest grade: {latestGrade?.domain === domain ? latestGrade.text : "Loading…"}
@@ -113,15 +113,15 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
           type="button"
           aria-label="Show earlier domain sections"
           onClick={() => scrollSections(-1)}
-          className="shrink-0 rounded-sm border border-border p-2 hover:bg-hover"
+          className="shrink-0 rounded-md border border-strong p-2 hover:bg-hover"
         >
-          <CaretLeftIcon aria-hidden="true" size={16} />
+          <CaretLeftIcon weight="bold" aria-hidden="true" size={16} />
         </button>
         <div className="flex min-w-0 gap-1 overflow-x-auto px-1 py-1" ref={nav}>
           {tabs.map(({ path, label }) => (
             <a
               aria-current={section === path ? "page" : undefined}
-              className="shrink-0 rounded-sm border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap text-ink hover:bg-hover aria-[current=page]:border-primary aria-[current=page]:bg-accent-soft aria-[current=page]:font-semibold"
+              className="shrink-0 rounded-md px-3 py-2 text-md whitespace-nowrap text-ink hover:bg-hover aria-[current=page]:bg-nav aria-[current=page]:text-on-nav aria-[current=page]:font-semibold"
               href={path === "exit" ? delegationExitHref(domain) : path ? `${base}/${path}` : base}
               key={path}
               ref={section === path ? currentLink : undefined}
@@ -134,9 +134,9 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
           type="button"
           aria-label="Show later domain sections"
           onClick={() => scrollSections(1)}
-          className="shrink-0 rounded-sm border border-border p-2 hover:bg-hover"
+          className="shrink-0 rounded-md border border-strong p-2 hover:bg-hover"
         >
-          <CaretRightIcon aria-hidden="true" size={16} />
+          <CaretRightIcon weight="bold" aria-hidden="true" size={16} />
         </button>
       </nav>
     </header>

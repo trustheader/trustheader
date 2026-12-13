@@ -51,7 +51,7 @@ describe("inbound capture window refresh", () => {
       }),
     );
     expect(markup).toContain("Open capture window");
-    expect(markup).not.toContain("ACTIVE UNTIL");
+    expect(markup).not.toContain("Active until");
     dispose();
   });
 
@@ -168,8 +168,8 @@ describe("inbound capture window response helpers", () => {
       }),
     );
 
-    expect(retryable).toContain('aria-label="Retry loading capture status"');
-    expect(mutationFailure).not.toContain("Retry loading capture status");
+    expect(retryable).toContain('aria-label="Try again to load capture status"');
+    expect(mutationFailure).not.toContain("Try again to load capture status");
   });
 });
 

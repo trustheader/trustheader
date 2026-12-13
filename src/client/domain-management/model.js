@@ -37,14 +37,6 @@ export const domainHealthStateCopy = {
   "could-not-check": "Records could not be checked",
   unchecked: "Not yet checked",
 };
-const glyphs = {
-  healthy: "✓",
-  stale: "!",
-  "action-needed": "!",
-  "could-not-check": "?",
-  unchecked: "◇",
-};
-export const domainHealthGlyph = (health) => glyphs[domainHealthState(health)];
 export const healthCountCopy = (count, singular, plural = `${singular}s`) =>
   `${count} ${count === 1 ? singular : plural}`;
 export const formatObservationTime = (value) => formatOperatorTimestamp(value);

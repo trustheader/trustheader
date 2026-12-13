@@ -878,21 +878,12 @@ function reportRowStatus(report) {
 }
 
 function ReportRowStatus({ presentation }) {
-  if (presentation.status === null) {
-    return (
-      <span className="inline-flex items-baseline gap-2" data-v2-status-word="report">
-        <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-          ○ UNKNOWN
-        </span>
-        <span className="text-xs text-ink-muted">{presentation.note}</span>
-      </span>
-    );
-  }
   return (
     <StatusWord
       data-v2-status-word="report"
+      label={presentation.status === null ? "Unknown" : undefined}
       note={presentation.note}
-      status={presentation.status}
+      status={presentation.status ?? "info"}
     />
   );
 }
@@ -918,7 +909,7 @@ export function ReportIndexCoverage({ state, onRetry = undefined }) {
         title="Report archive index is unavailable"
         action={
           typeof onRetry === "function" ? (
-            <Button aria-label="Retry loading report archive index" onClick={onRetry}>
+            <Button aria-label="Try again to load report archive index" onClick={onRetry}>
               Try again
             </Button>
           ) : null
@@ -936,7 +927,7 @@ export function ReportIndexCoverage({ state, onRetry = undefined }) {
         title="Report archive index response was invalid"
         action={
           typeof onRetry === "function" ? (
-            <Button aria-label="Retry loading report archive index" onClick={onRetry}>
+            <Button aria-label="Try again to load report archive index" onClick={onRetry}>
               Try again
             </Button>
           ) : null

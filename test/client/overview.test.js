@@ -226,7 +226,8 @@ describe("overview client", () => {
 
     expect(html).toContain("Unknown state");
     expect(html).toContain('data-v2-status-word="future-state"');
-    expect(html).toContain("○ UNKNOWN");
+    expect(html).toContain('data-status="info"');
+    expect(html).toContain("</svg>Unknown state</span>");
     expect(html).toContain('href="/domains/example.com"');
   });
 

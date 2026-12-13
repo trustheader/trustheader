@@ -85,7 +85,8 @@ describe("hosted BIMI domain section", () => {
         },
       }),
     );
-    expect(markup).toContain("○ Available report evidence");
-    expect(markup).not.toContain(">OK<");
+    expect(markup).toContain('data-status="info"');
+    expect(markup).toContain("</svg>Available report evidence</span>");
+    expect(markup).not.toContain('data-status="ok"');
   });
 });

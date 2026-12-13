@@ -98,10 +98,11 @@ for (const [preference, colorScheme, resolvedTheme] of themeCases) {
 
       return {
         colorScheme: getComputedStyle(document.documentElement).colorScheme,
+        rail: background(".app-sidebar"),
         surfaces: [
           background("body"),
           background(".app"),
-          background(".app-sidebar"),
+
           background(".app-topbar"),
           background(".theme-picker"),
         ],
@@ -117,6 +118,7 @@ for (const [preference, colorScheme, resolvedTheme] of themeCases) {
     });
 
     expect(palette.colorScheme).toBe(resolvedTheme);
+    expect(palette.rail).toBe(resolvedTheme === "light" ? "rgb(0, 63, 64)" : "rgb(0, 46, 50)");
     for (const surface of palette.surfaces) {
       if (resolvedTheme === "light") {
         expect(relativeLuminance(surface), `${surface} must use the light palette`).toBeGreaterThan(

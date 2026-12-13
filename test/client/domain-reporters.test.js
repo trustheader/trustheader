@@ -149,7 +149,7 @@ describe("reporter coverage domain section", () => {
     );
 
     expect(markup).toContain("Reporter coverage could not be read");
-    expect(markup).toContain('aria-label="Retry loading reporter coverage"');
+    expect(markup).toContain('aria-label="Try again to load reporter coverage"');
     expect(markup).not.toContain("No aggregate or TLS report receipts observed");
   });
 });

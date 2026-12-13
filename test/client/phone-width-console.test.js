@@ -292,3 +292,81 @@ it.each([768, 1450])(
   },
   30_000,
 );
+
+it("keeps the current section readable in both themes and opens search from the keyboard", async () => {
+  await withPage(1440, async (page) => {
+    await open(page, "/", page.getByRole("heading", { name: "Overview", exact: true }));
+    const navigation = page.getByRole("complementary", { name: "Application navigation" });
+    const current = navigation.getByRole("link", { name: "Overview", exact: true });
+    await browserExpect(current).toHaveAttribute("aria-current", "page");
+    for (const [theme, background] of [
+      ["dark", "rgb(0, 46, 50)"],
+      ["light", "rgb(0, 63, 64)"],
+    ]) {
+      await page.getByRole("combobox", { name: "Theme" }).selectOption(theme);
+      await browserExpect(navigation).toHaveCSS("background-color", background, { timeout: 1500 });
+      await browserExpect(current).toHaveCSS("background-color", "rgb(140, 235, 210)");
+      await browserExpect(current).toHaveCSS("color", "rgb(0, 53, 50)");
+      await browserExpect(current).toHaveCSS("font-family", /Space Grotesk/u);
+    }
+    await page.keyboard.press("Control+k");
+    await browserExpect(page.getByRole("searchbox")).toBeFocused();
+    await page.goBack();
+    await browserExpect(current).toHaveAttribute("aria-current", "page");
+    await expectNoPageScroll(page);
+  });
+}, 30000);
+
+it("switches daily metrics without treating missing evidence as a zero pass rate", async () => {
+  await withPage(390, async (page) => {
+    const alignmentTrend = Array.from({ length: 30 }, (_, index) => ({
+      day: new Date(Date.UTC(2026, 7, index + 1)).toISOString().slice(0, 10),
+      evaluatedMessages: index === 1 || index === 3 ? 10 : 0,
+      alignedPassRate: index === 1 ? 0 : index === 3 ? 90 : null,
+    }));
+    const population = { messageVolume: 20, alignedPassRate: 45, sendingSources: 1 };
+    const empty = { messageVolume: 0, alignedPassRate: null, sendingSources: 0 };
+    await page.route("**/api/v1/overview", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          data: {
+            overview: {
+              ...population,
+              monitoredDomains: 1,
+              alignmentTrend,
+              attention: [],
+              recentActivity: [],
+              authenticityOrigins: {
+                authenticallyIncluded: population,
+                operatorIncluded: empty,
+                unassessed: empty,
+              },
+            },
+          },
+        },
+      }),
+    );
+    await open(page, "/", page.getByRole("heading", { name: "Aligned pass rate, all domains" }));
+    const metric = page.getByRole("button", { name: "Volume", exact: true });
+    await browserExpect(metric).toHaveCount(1, { timeout: 1500 });
+    await browserExpect(
+      page.getByRole("img", { name: /Daily aligned pass rate. 2 of 30/u }),
+    ).toBeVisible();
+    await metric.focus();
+    await page.keyboard.press("Enter");
+    await browserExpect(metric).toHaveAttribute("aria-pressed", "true");
+    await browserExpect(
+      page.getByRole("img", { name: /Daily evaluated messages. 2 of 30/u }),
+    ).toBeVisible();
+    await page.getByText("View daily alignment data").click();
+    const table = page.getByRole("table", { name: "Daily alignment data" });
+    await browserExpect(table.getByRole("row", { name: "2026-08-02 10 0%" })).toBeVisible();
+    await browserExpect(table.getByRole("row", { name: "2026-08-03 0 No data" })).toBeVisible();
+    await page.getByRole("button", { name: "Alignment", exact: true }).click();
+    await browserExpect(
+      page.getByRole("heading", { name: "Aligned pass rate, all domains" }),
+    ).toBeVisible();
+    await expectNoPageScroll(page);
+  });
+}, 30000);

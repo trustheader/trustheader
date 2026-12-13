@@ -123,8 +123,8 @@ describe("assessment run controls", () => {
 
     expect(markup).toContain("Assessment history unavailable.");
     expect(markup).toContain("Selected run detail unavailable.");
-    expect(markup).toContain('aria-label="Retry loading assessment history"');
-    expect(markup).toContain('aria-label="Retry loading selected assessment run"');
+    expect(markup).toContain('aria-label="Try again to load assessment history"');
+    expect(markup).toContain('aria-label="Try again to load selected assessment run"');
     expect(markup).toContain('type="button"');
   });
 

@@ -182,7 +182,7 @@ export default function RelayPage({ request = defaultFetch }) {
         <ErrorState
           title="Relay is unavailable"
           action={
-            <Button aria-label="Retry loading relay credentials" onClick={() => void refresh()}>
+            <Button aria-label="Try again to load relay credentials" onClick={() => void refresh()}>
               Try again
             </Button>
           }
@@ -239,7 +239,7 @@ export default function RelayPage({ request = defaultFetch }) {
                   type="button"
                   onClick={() => setDomainReload((value) => value + 1)}
                 >
-                  Retry loading monitored domains
+                  Try again to load monitored domains
                 </Button>
               ) : null}
               <FieldError {...validation.fieldError("fromDomain")} />

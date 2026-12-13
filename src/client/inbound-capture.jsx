@@ -1,3 +1,4 @@
+import { StatusWord } from "@m7kni/ui";
 import { Timestamp } from "./presentation.jsx";
 import { useEffect, useRef, useState } from "react";
 
@@ -140,7 +141,7 @@ export function InboundCaptureWindowState({
         <ErrorState
           action={
             state.retryable ? (
-              <Button aria-label="Retry loading capture status" onClick={onRetry} type="button">
+              <Button aria-label="Try again to load capture status" onClick={onRetry} type="button">
                 Try again
               </Button>
             ) : null
@@ -152,7 +153,8 @@ export function InboundCaptureWindowState({
       ) : null}
       {state.status === "ready" && state.window !== null ? (
         <p className="font-mono text-xs text-warn" data-inbound-capture-window="active">
-          ◆ ACTIVE UNTIL <Timestamp value={state.window.expiresAt} />
+          <StatusWord status="warn" warning="age" label="Active until" />{" "}
+          <Timestamp value={state.window.expiresAt} />
         </p>
       ) : null}
       {state.status === "ready" && state.window === null ? (

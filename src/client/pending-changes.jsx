@@ -56,7 +56,7 @@ export default function PendingChangesPage() {
           action={
             <Button
               size="sm"
-              aria-label="Retry loading pending changes"
+              aria-label="Try again to load pending changes"
               onClick={() => setReload((value) => value + 1)}
             >
               Try again

@@ -303,7 +303,7 @@ describe("rollout client surface", () => {
     expect(markup).toContain("Not ready · 1 blocker");
     expect(markup.match(/<h4[^>]*>Fictional Mail<\/h4>/gu)).toHaveLength(1);
     expect(markup).toContain("Decision needed");
-    expect(markup).not.toContain("FAIL");
+    expect(markup).not.toContain('data-status="fail"');
     expect(markup).toContain("Review remediation");
     expect(markup).toContain('href="/sources"');
   });

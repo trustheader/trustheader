@@ -1,3 +1,4 @@
+import { StatusWord } from "@m7kni/ui";
 export function sourceEntityForIp(entities, sourceIp) {
   return (
     entities.find((entity) => entity.addresses.some((address) => address.ip === sourceIp)) ?? null
@@ -102,9 +103,10 @@ export function ForwardedMailExplanation({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className={microLabelClass}>Forwarded-mail triage</p>
-        <span className="font-mono text-xs font-semibold tracking-label text-ink-muted">
-          {presentation.kind === "unresolved" ? "○ UNRESOLVED" : "▫ INFO"}
-        </span>
+        <StatusWord
+          status="info"
+          label={presentation.kind === "unresolved" ? "Unresolved" : "Information"}
+        />
       </div>
       <h2 className={findingHeadingClass} id={headingId}>
         {presentation.heading}

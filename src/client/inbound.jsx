@@ -79,7 +79,7 @@ export default function InboundPage({ request = defaultFetch }) {
           title="Inbound correspondents are unavailable"
           action={
             <Button
-              aria-label="Retry loading inbound correspondents"
+              aria-label="Try again to load inbound correspondents"
               onClick={() => setRetryToken((current) => current + 1)}
             >
               Try again

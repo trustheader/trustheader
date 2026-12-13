@@ -488,7 +488,7 @@ function V2ErrorState({ title, children, onRetry }) {
         <h2 className="text-sm font-semibold text-ink">{title}</h2>
         <div className="mt-1 text-sm text-ink-soft">{children}</div>
         {typeof onRetry === "function" ? (
-          <Button aria-label="Retry loading this view" className="mt-3 w-fit" onClick={onRetry}>
+          <Button aria-label="Try again to load this view" className="mt-3 w-fit" onClick={onRetry}>
             Try again
           </Button>
         ) : null}
@@ -512,9 +512,5 @@ function V2EmptyState({ title, children }) {
 function ReportingStatus({ tone, children }) {
   if (tone === "warn")
     return <StatusWord data-v2-status-word="bimi" note={children} status="warn" />;
-  return (
-    <span className="font-mono text-xs font-medium text-ink-muted" data-v2-status-word="bimi">
-      ○ {children}
-    </span>
-  );
+  return <StatusWord data-v2-status-word="bimi" status="info" label={children} />;
 }

@@ -1,3 +1,4 @@
+import { StatusWord } from "@m7kni/ui";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { useEffect, useState } from "react";
 
@@ -132,7 +133,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           title="Inbound setup could not load"
           action={
             <Button
-              aria-label="Retry loading inbound setup"
+              aria-label="Try again to load inbound setup"
               onClick={() => setRetryToken((current) => current + 1)}
             >
               Try again
@@ -308,9 +309,11 @@ export function ReceiptVerification({ verification }) {
       className="border-y border-border bg-surface px-6 py-4"
     >
       <h2 className="text-sm font-semibold text-ink">Receipt verification</h2>
-      <p className={`mt-2 font-mono text-xs font-semibold ${observed ? "text-ok" : "text-warn"}`}>
-        {observed ? "● RECEIPT OBSERVED" : "◆ RECEIPT UNVERIFIED"}
-      </p>
+      <StatusWord
+        className="mt-2"
+        label={observed ? "Receipt observed" : "Receipt unverified"}
+        status={observed ? "ok" : "warn"}
+      />
       <p className="mt-1 text-sm text-ink-soft" data-receipt-verification={verification.state}>
         {observed
           ? `A receipt was observed at ${formatOperatorTimestamp(verification.receiptObservedAt)}. This does not independently verify copied authentication headers.`

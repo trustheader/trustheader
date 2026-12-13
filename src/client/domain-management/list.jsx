@@ -1,6 +1,6 @@
+import { buttonVariants, StatusWord } from "@m7kni/ui";
 import * as PhoneTable from "../phone-table.jsx";
 import {
-  domainHealthGlyph,
   domainHealthState,
   domainHealthStateCopy,
   externalAuthorizationCopy,
@@ -10,10 +10,27 @@ import {
   verificationCopy,
 } from "./model.js";
 
-const actionClass =
-  "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+const actionClass = buttonVariants({ variant: "outline" });
 const rowLinkClass =
   "min-h-0 border-0 bg-transparent p-0 text-sm font-medium text-ink underline decoration-border hover:decoration-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+
+function HealthStatus({ state }) {
+  const tone =
+    state === "healthy"
+      ? "ok"
+      : state === "action-needed"
+        ? "fail"
+        : state === "unchecked"
+          ? "info"
+          : "warn";
+  return (
+    <StatusWord
+      status={tone}
+      warning={state === "stale" ? "age" : "setup"}
+      label={domainHealthStateCopy[state]}
+    />
+  );
+}
 
 export function DomainHealthIndicator({ health }) {
   const state = domainHealthState(health);
@@ -27,13 +44,12 @@ export function DomainHealthIndicator({ health }) {
         role="group"
         aria-label={`Domain health: ${stateName}`}
       >
-        <span aria-hidden="true">{domainHealthGlyph(health)}</span>
         <span
           data-domain-health-field="state"
           role="note"
           aria-label={`Health state: ${stateName}`}
         >
-          Not yet checked
+          <HealthStatus state={state} />
         </span>
       </span>
     );
@@ -95,13 +111,12 @@ export function DomainHealthIndicator({ health }) {
       aria-label={`Domain health: ${stateName}`}
     >
       <div className="col-span-2 flex items-center gap-2 font-medium text-ink">
-        <span aria-hidden="true">{domainHealthGlyph(health)}</span>
         <span
           data-domain-health-field="state"
           role="note"
           aria-label={`Health state: ${stateName}`}
         >
-          {stateName}
+          <HealthStatus state={state} />
         </span>
       </div>
       <dl className="contents">
@@ -125,8 +140,7 @@ export function DomainHealthChip({ health }) {
       role="group"
       aria-label={`Domain health: ${domainHealthStateCopy[state]}`}
     >
-      <span aria-hidden="true">{domainHealthGlyph(health)}</span>
-      {domainHealthStateCopy[state]}
+      <HealthStatus state={state} />
     </span>
   );
 }
@@ -134,26 +148,19 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
   return (
     <section
       data-v2-list="domains"
-      className="grid min-w-0 gap-4 text-sm text-ink"
-      aria-labelledby="monitored-heading"
+      className="grid min-w-0 gap-3 text-md text-ink"
+      aria-label="Monitored domains"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
-        <div>
-          <h2 id="monitored-heading" className="text-base font-medium">
-            Monitored domains
-          </h2>
-          <details>
-            <summary>When to verify DNS</summary>
-            <p className="mt-2 text-ink-muted">
-              Automatic checks run daily. Verify is shown when records need attention, could not be
-              checked, or are stale.
-            </p>
-          </details>
-        </div>
-      </div>
+      <details className="pt-3 text-sm text-ink-soft">
+        <summary>When to verify DNS</summary>
+        <p className="mt-2 text-ink-muted">
+          Automatic checks run daily. Verify is shown when records need attention, could not be
+          checked, or are stale.
+        </p>
+      </details>
       {error ? (
         <section className="border-s-2 border-fail bg-surface p-4" role="alert">
-          <h3 className="font-medium">Monitored domains could not load</h3>
+          <h2 className="font-medium">Monitored domains could not load</h2>
           <p>{error}</p>
           <button className={`mt-3 ${actionClass}`} type="button" onClick={onRetry} disabled={busy}>
             Try again
@@ -165,7 +172,7 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
         </p>
       ) : domains.length === 0 ? (
         <section className="border-t border-border pt-4" aria-label="No monitored domains yet">
-          <h3 className="font-medium">No monitored domains yet</h3>
+          <h2 className="font-medium">No monitored domains yet</h2>
           <p className="text-ink-muted">
             Add a domain to begin monitoring. Nothing is collected until its records are published.
           </p>
@@ -208,9 +215,11 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
                   </PhoneTable.Cell>
                   <PhoneTable.Cell className="phone-list-pair py-3 pr-4">
                     <PhoneTable.Label>Status</PhoneTable.Label>
-                    <span data-v2-status-word="domain-active">
-                      {domain.isActive ? "Active" : "Inactive"}
-                    </span>
+                    <StatusWord
+                      data-v2-status-word="domain-active"
+                      status={domain.isActive ? "info" : "retired"}
+                      label={domain.isActive ? "Active" : "Inactive"}
+                    />
                   </PhoneTable.Cell>
                   <PhoneTable.Cell className="py-3 pr-4">
                     <PhoneTable.Label>Health</PhoneTable.Label>

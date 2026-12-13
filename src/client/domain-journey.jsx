@@ -95,7 +95,7 @@ export function SetupJourney({ data, domain, onRetry = undefined }) {
         title="Setup journey could not be read"
         action={
           typeof onRetry === "function" ? (
-            <Button aria-label="Retry loading the setup journey" onClick={onRetry}>
+            <Button aria-label="Try again to load the setup journey" onClick={onRetry}>
               Try again
             </Button>
           ) : null
@@ -159,19 +159,8 @@ export function SetupJourney({ data, domain, onRetry = undefined }) {
 }
 
 function JourneyStatus({ state }) {
-  if (state === "complete") return <StatusWord note={stateLabels[state]} status="ok" />;
-  if (state === "action-needed") return <StatusWord note={stateLabels[state]} status="warn" />;
-  return (
-    <span
-      className="inline-flex items-baseline gap-2 text-xs text-ink-muted"
-      data-v2-status-word="journey"
-    >
-      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em]">
-        {state === "waiting" ? "▫ INFO" : "○ SKIPPED"}
-      </span>
-      <span>{stateLabels[state]}</span>
-    </span>
-  );
+  const status = state === "complete" ? "ok" : state === "action-needed" ? "warn" : "info";
+  return <StatusWord data-v2-status-word="journey" status={status} label={stateLabels[state]} />;
 }
 
 function validStepAction(state, action) {

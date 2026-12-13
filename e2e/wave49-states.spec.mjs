@@ -50,7 +50,9 @@ for (const theme of themes) {
     await screen.getByRole("combobox", { name: "Role" }).selectOption("operator");
     await screen.getByRole("button", { name: "Save role" }).click();
     await expect.poll(() => mutations.filter((item) => item.startsWith("PUT ")).length).toBe(1);
-    await expect(screen.getByText("○ OPERATOR", { exact: true })).toBeVisible();
+    await expect(
+      screen.locator('[data-status="info"]').getByText("Operator", { exact: true }),
+    ).toBeVisible();
     await assertContrast(screen);
     test.info().annotations.push({
       type: "renderer-only",

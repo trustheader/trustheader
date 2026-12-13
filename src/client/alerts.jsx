@@ -28,7 +28,7 @@ function StatusLabel({ tone = "neutral", children }) {
   if (tone === "success" || tone === "ok") return <StatusWord note={children} status="ok" />;
   if (tone === "ember" || tone === "critical") return <StatusWord note={children} status="fail" />;
   if (tone === "warn") return <StatusWord note={children} status="warn" />;
-  return <span className="font-mono text-xs font-medium text-ink-muted">○ {children}</span>;
+  return <StatusWord status="info" label={children} />;
 }
 
 function V2Tabs({ label, tabs }) {

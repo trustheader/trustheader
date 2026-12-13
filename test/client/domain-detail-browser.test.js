@@ -231,19 +231,46 @@ describe("domain detail in Chromium", () => {
           const row = table.getByRole("row").filter({ hasText: dmarcName });
           await browserExpect(row.getByText(dmarcObserved, { exact: true })).toBeVisible();
           await browserExpect(row.getByText(dmarcExpected, { exact: true })).toBeVisible();
-          await row.getByRole("button", { name: `Copy observed value 1 for ${dmarcName}` }).click();
+          const address = page.getByRole("button", {
+            name: "Copy value for report address",
+            exact: true,
+          });
+          await browserExpect(address).toHaveText("Copy value");
+          await address.click();
+          expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(
+            detail.reportAddress,
+          );
+          await browserExpect(
+            page.getByRole("button", { name: "Copied value for report address", exact: true }),
+          ).toHaveText("Copied");
+          const observed = row.getByRole("button", {
+            name: `Copy value for ${dmarcName} (observed 1)`,
+            exact: true,
+          });
+          await browserExpect(observed).toHaveText("Copy value");
+          await observed.click();
           expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(
             dmarcObserved,
           );
-          await row.getByRole("button", { name: `Copy expected value for ${dmarcName}` }).click();
+          const expected = row.getByRole("button", {
+            name: `Copy value for ${dmarcName} (expected)`,
+            exact: true,
+          });
+          await browserExpect(expected).toHaveText("Copy value");
+          await expected.click();
           expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(
             dmarcExpected,
           );
 
-          const verify = page.getByRole("button", { name: `Force DNS check for ${domain}` });
+          const verify = page.getByRole("button", { name: `Verify DNS now for ${domain}` });
+          await browserExpect(verify).toHaveText("Verify DNS now");
           await verify.click();
-          await browserExpect(verify).toBeDisabled();
-          await browserExpect(verify).toHaveText("Checking DNS…");
+          const checking = page.getByRole("button", {
+            name: `Checking DNS… for ${domain}`,
+            exact: true,
+          });
+          await browserExpect(checking).toBeDisabled();
+          await browserExpect(checking).toHaveText("Checking DNS…");
           answer.resolve();
           await browserExpect(
             page
@@ -254,7 +281,7 @@ describe("domain detail in Chromium", () => {
           const danger = page.getByRole("region", { name: "Remove monitored domain" });
           await browserExpect(danger.getByRole("button", { name: "Remove domain" })).toBeVisible();
           await browserExpect(
-            danger.getByRole("button", { name: `Force DNS check for ${domain}` }),
+            danger.getByRole("button", { name: `Verify DNS now for ${domain}` }),
           ).toHaveCount(0);
           await danger.getByRole("button", { name: "Remove domain" }).click();
           const confirmation = page.getByRole("alertdialog", { name: "Remove monitored domain" });

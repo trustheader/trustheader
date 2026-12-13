@@ -8,7 +8,7 @@ import { readJsonResponse } from "./surface-shared.jsx";
 
 export function OverviewGuidance() {
   return (
-    <details className="border-b border-border bg-surface px-6 py-3 text-sm text-ink-soft">
+    <details className="mt-4 border-t border-border py-3 text-sm text-ink-soft">
       <summary
         aria-controls="overview-guidance-content"
         className="w-fit cursor-pointer font-semibold text-primary underline decoration-dotted underline-offset-[0.2em] hover:decoration-solid focus-visible:outline-3 focus-visible:outline-ring focus-visible:outline-offset-3"
@@ -125,8 +125,8 @@ export default function OverviewPage({ onViewer = undefined } = {}) {
   }
   return (
     <div data-screen="overview">
-      <OverviewGuidance />
       <Overview overview={state.overview} />
+      <OverviewGuidance />
     </div>
   );
 }

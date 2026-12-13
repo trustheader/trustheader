@@ -684,11 +684,7 @@ function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
 function DecisionStatus({ decision }) {
   const status = decisionStatus(decision);
   if (status === null) {
-    return (
-      <span className="font-mono text-xs font-semibold tracking-label text-ink-muted">
-        ○ UNREVIEWED
-      </span>
-    );
+    return <StatusWord status="info" label="Unreviewed" />;
   }
   return <StatusWord note={decisionLabel(decision)} status={status} />;
 }

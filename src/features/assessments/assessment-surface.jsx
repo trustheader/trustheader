@@ -1,4 +1,4 @@
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
+import { StatusWord, Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
 import { InfoIcon } from "@phosphor-icons/react";
 
 import ComplianceTrend from "../../client/compliance-trend.jsx";
@@ -531,15 +531,7 @@ function revealCatalogueEntry(event) {
 
 function AssessmentStatusWord({ status }) {
   const outcome = outcomePresentation(status);
-  return (
-    <span className="inline-flex items-baseline" data-v2-status-word={status}>
-      <span
-        className={`font-mono text-[11.5px] font-semibold tracking-[0.04em] ${outcome.className}`}
-      >
-        {outcome.shape} {outcome.word}
-      </span>
-    </span>
-  );
+  return <StatusWord data-v2-status-word={status} status={outcome.tone} label={outcome.word} />;
 }
 
 export function SelectorHealth({ response }) {
@@ -746,22 +738,23 @@ function findingMatchesFilter(finding, filter) {
   }
 }
 
+/** @returns {{ tone: import("@m7kni/ui").StatusWordStatus, word: string }} */
 function outcomePresentation(status) {
   switch (status) {
     case "pass":
-      return { shape: "■", word: "PASS", className: "text-ok" };
+      return { tone: "ok", word: "Pass" };
     case "warn":
-      return { shape: "◆", word: "WARN", className: "text-warn" };
+      return { tone: "warn", word: "Warning" };
     case "fail":
-      return { shape: "●", word: "FAIL", className: "text-fail" };
+      return { tone: "fail", word: "Fail" };
     case "error":
-      return { shape: "●", word: "ERROR", className: "text-fail" };
+      return { tone: "fail", word: "Error" };
     case "skipped":
-      return { shape: "○", word: "SKIPPED", className: "text-ink-muted" };
+      return { tone: "info", word: "Skipped" };
     case "info":
-      return { shape: "▫", word: "INFO", className: "text-ink-muted" };
+      return { tone: "info", word: "Information" };
     default:
-      return { shape: "○", word: "UNKNOWN", className: "text-ink-muted" };
+      return { tone: "info", word: "Unknown" };
   }
 }
 

@@ -6,7 +6,6 @@ export function Button({ intent = "primary", as, href, download, children, ...pr
   const variant = intent === "primary" ? "default" : intent;
   return (
     <UiButton
-      size="sm"
       variant={variant}
       {...props}
       {...(as === "a"
@@ -35,7 +34,7 @@ export function Surface({
 }) {
   return (
     <Tag
-      className={`${variant === "flush" ? "" : "border border-border bg-surface p-5"} ${className}`.trim()}
+      className={`${variant === "flush" ? "" : "rounded-xl border border-border bg-surface p-5"} ${className}`.trim()}
       {...props}
     >
       {children}

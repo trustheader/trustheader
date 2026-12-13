@@ -168,7 +168,7 @@ function HostedSpfErrorState({ message, onRetry }) {
       title="Hosted SPF data could not load"
       action={
         typeof onRetry === "function" ? (
-          <Button aria-label="Retry loading hosted SPF data" onClick={onRetry}>
+          <Button aria-label="Try again to load hosted SPF data" onClick={onRetry}>
             Try again
           </Button>
         ) : null

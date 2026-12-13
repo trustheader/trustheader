@@ -299,9 +299,12 @@ function VerificationStatus({ verification }) {
     );
   }
   return (
-    <p className="text-sm text-ink-soft" data-lockdown-status={verification.status}>
-      ○ SKIPPED {verificationCopy[verification.status]}
-    </p>
+    <StatusWord
+      data-lockdown-status={verification.status}
+      status="info"
+      label="Skipped"
+      note={verificationCopy[verification.status]}
+    />
   );
 }
 
@@ -317,9 +320,12 @@ function RecordStatus({ observation }) {
   }
   if (observation.status === "unverifiable") {
     return (
-      <p className="text-sm text-ink-soft" data-lockdown-record-status={observation.status}>
-        ○ SKIPPED Current DNS: {recordStatusCopy[observation.status]}
-      </p>
+      <StatusWord
+        data-lockdown-record-status={observation.status}
+        status="info"
+        label="Skipped"
+        note={"Current DNS: " + recordStatusCopy[observation.status]}
+      />
     );
   }
   return (

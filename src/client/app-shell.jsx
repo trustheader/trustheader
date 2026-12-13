@@ -20,7 +20,7 @@ import {
   SealCheckIcon,
   ShieldCheckIcon,
   SirenIcon,
-  SquaresFourIcon,
+  ChartLineUpIcon,
   StethoscopeIcon,
   SunIcon,
   TrayArrowDownIcon,
@@ -103,7 +103,7 @@ export const navigation = [
       {
         href: "/",
         label: "Overview",
-        icon: SquaresFourIcon,
+        icon: ChartLineUpIcon,
         match: (route) => route === "/",
       },
       {
@@ -245,6 +245,29 @@ export default function AppShell({
     };
   }, []);
 
+  useEffect(() => {
+    function openSearch(event) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== "k" ||
+        sidebarOpen ||
+        document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]') ||
+        event.target?.closest?.('input, textarea, select, [contenteditable="true"]')
+      )
+        return;
+      event.preventDefault();
+      if (route === "/search") document.getElementById("global-search-query")?.focus();
+      else navigate("/search");
+    }
+    document.addEventListener("keydown", openSearch);
+    return () => document.removeEventListener("keydown", openSearch);
+  }, [route, sidebarOpen]);
+
   const awayFromOverview = route !== "/";
   useEffect(() => {
     if (!awayFromOverview || overviewViewer !== null) return;
@@ -367,9 +390,17 @@ export default function AppShell({
         aria-label="Application navigation"
       >
         <div className="sidebar-brand">
-          <span className="brand-mark" aria-hidden="true">
-            <ShieldCheckIcon size={18} />
-          </span>
+          <svg className="brand-mark" aria-hidden="true" width={32} height={32} viewBox="0 0 72 72">
+            <g fill="currentColor">
+              <path d="M5 29 27 46q4 3 8 0l22-17q6 1 9 0v23q0 11-11 11H16Q5 63 5 52ZM8 24q3-5 10-5h24q1 3 4 6l-15 12Z" />
+            </g>
+            <g fill="var(--color-bg-action)">
+              <path
+                fillRule="evenodd"
+                d="M69 14a12 12 0 1 1-24 0 12 12 0 1 1 24 0Zm-7 0a5 5 0 1 0-10 0 5 5 0 1 0 10 0Z"
+              />
+            </g>
+          </svg>
           <a href="/" aria-label="TrustHeader home">
             TrustHeader
           </a>
@@ -379,7 +410,7 @@ export default function AppShell({
             aria-label="Close navigation"
             onClick={() => setSidebarOpen(false)}
           >
-            <XIcon size={18} />
+            <XIcon weight="bold" size={18} />
           </button>
         </div>
         <nav className="primary-nav" aria-label="Primary navigation">
@@ -398,7 +429,7 @@ export default function AppShell({
                 }
               >
                 {group.label}
-                <CaretDownIcon aria-hidden="true" size={14} />
+                <CaretDownIcon weight="bold" aria-hidden="true" size={14} />
               </button>
               {expandedGroups[group.label] ? (
                 <ul id={`navigation-group-${group.label}`}>
@@ -415,7 +446,7 @@ export default function AppShell({
                             href={href}
                             title={item.label}
                           >
-                            <Icon aria-hidden="true" size={18} />
+                            <Icon weight="duotone" aria-hidden="true" size={18} />
                             <span>{item.label}</span>
                           </a>
                         </li>
@@ -466,24 +497,30 @@ export default function AppShell({
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
             >
-              <ListIcon size={18} />
+              <ListIcon weight="bold" size={18} />
             </button>
             <nav className="breadcrumb" aria-label="Breadcrumb">
               <a href="/">TrustHeader</a>
-              <CaretRightIcon aria-hidden="true" size={14} />
+              <CaretRightIcon weight="bold" aria-hidden="true" size={14} />
               {currentLabel}
             </nav>
             <div className="header-actions">
-              <a className="search-trigger" href="/search" aria-label="Search">
-                <MagnifyingGlassIcon aria-hidden="true" size={15} />
+              <a
+                className="search-trigger"
+                href="/search"
+                aria-label="Search"
+                aria-keyshortcuts="Control+k Meta+k"
+                title="Search (Ctrl or Command + K)"
+              >
+                <MagnifyingGlassIcon aria-hidden="true" size={18} />
                 <span>Search</span>
               </a>
               <label className="theme-picker" htmlFor="theme-preference">
                 <span className="visually-hidden">Theme</span>
                 {resolvedTheme === "dark" ? (
-                  <MoonIcon aria-hidden="true" size={15} />
+                  <MoonIcon aria-hidden="true" size={18} />
                 ) : (
-                  <SunIcon aria-hidden="true" size={15} />
+                  <SunIcon aria-hidden="true" size={18} />
                 )}
                 <select
                   id="theme-preference"
@@ -955,7 +992,7 @@ function breadcrumbLabel(pathname, route) {
     return (
       <>
         <span>{decodeURIComponent(encoded)}</span>
-        <CaretRightIcon aria-hidden="true" size={14} />
+        <CaretRightIcon weight="bold" aria-hidden="true" size={14} />
         <span>{label}</span>
       </>
     );

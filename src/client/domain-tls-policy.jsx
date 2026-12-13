@@ -76,7 +76,7 @@ export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) 
         <ErrorState
           title="TLS policy evidence could not load"
           action={
-            <Button aria-label="Retry loading TLS policy evidence" onClick={retry}>
+            <Button aria-label="Try again to load TLS policy evidence" onClick={retry}>
               Try again
             </Button>
           }
@@ -98,7 +98,7 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
         title="TLS policy evidence could not be read"
         action={
           typeof onRetry === "function" ? (
-            <Button aria-label="Retry loading TLS policy evidence" onClick={onRetry}>
+            <Button aria-label="Try again to load TLS policy evidence" onClick={onRetry}>
               Try again
             </Button>
           ) : null
@@ -242,7 +242,7 @@ function ReadinessState({ state }) {
   if (state === "not-ready") return <StatusWord note={label} status="fail" />;
   if (state === "ready-to-enforce" || state === "already-enforced")
     return <StatusWord note={label} status="ok" />;
-  return <p className="mt-2 text-sm text-ink-soft">○ {label}</p>;
+  return <StatusWord className="mt-2" status="info" label={label} />;
 }
 function Metric({ label, value }) {
   return (

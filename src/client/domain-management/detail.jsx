@@ -1,3 +1,4 @@
+import { buttonVariants, cn } from "@m7kni/ui";
 import { ArrowsClockwiseIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { CopyButton } from "../copy-button.jsx";
@@ -18,10 +19,13 @@ import {
 } from "./model.js";
 import { SendingIntentConfirmation, SendingIntentSuggestion } from "./intent.jsx";
 
-const actionClass =
-  "min-h-0 border border-border bg-raised px-3 py-1.5 text-sm font-medium text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+// Keep disabled record actions readable while an edit or confirmation is pending.
+const actionClass = cn(
+  buttonVariants({ variant: "outline" }),
+  "disabled:not-aria-busy:text-ink-muted",
+);
 const controlClass =
-  "min-h-0 w-full border border-border bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+  "min-h-9 w-full rounded-md border border-strong bg-raised px-3 py-2 text-md text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 
 function AlertDialog({ children, busy = false, onClose = () => {}, className = "", ...props }) {
   const ref = useRef(null);
@@ -1002,7 +1006,7 @@ function DnsRecordTable({ records, verification }) {
                           </code>
                           <CopyButton
                             value={value}
-                            label={`Copy observed value ${index + 1} for ${record.name}`}
+                            name={`${record.name} (observed ${index + 1})`}
                           />
                         </li>
                       ))}
@@ -1026,7 +1030,7 @@ function DnsRecordTable({ records, verification }) {
                       <CopyButton
                         key={expected}
                         value={expected}
-                        label={`Copy expected value for ${record.name}`}
+                        name={`${record.name} (expected)`}
                       />
                     </div>
                   ) : result?.status === "published" ? (
@@ -1077,6 +1081,7 @@ export function DomainDetail({
   onOpenRemoveConfirmation = () => {},
   onCancelRemoveConfirmation = () => {},
 }) {
+  const verifyLabel = verifying ? "Checking DNS…" : "Verify DNS now";
   const hasChanges = hasDomainChanges(detail, editDraft);
   const modeChanged = editDraft.ingestMode !== detail.ingestMode;
   const intentSelect = useRef(null);
@@ -1105,7 +1110,7 @@ export function DomainDetail({
             </h2>
             <p>
               Reports are sent to <code className="break-all">{detail.reportAddress}</code>.{" "}
-              <CopyButton label="Copy report address" value={detail.reportAddress} />
+              <CopyButton name="report address" value={detail.reportAddress} />
             </p>
             <details id="domain-records-help">
               <summary>What these records do</summary>
@@ -1118,13 +1123,13 @@ export function DomainDetail({
           </div>
           <Button
             type="button"
-            aria-label={`Force DNS check for ${detail.domain}`}
+            aria-label={`${verifyLabel} for ${detail.domain}`}
             onClick={onVerify}
             disabled={busy}
             aria-busy={verifying}
           >
             <ArrowsClockwiseIcon aria-hidden="true" size={14} />
-            {verifying ? "Checking DNS…" : "Verify DNS now"}
+            {verifyLabel}
           </Button>
         </header>
         <div className="grid min-w-0 gap-2">

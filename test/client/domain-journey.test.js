@@ -94,9 +94,9 @@ describe("domain setup journey", () => {
     expect(markup).toContain('href="/rollout"');
     expect(markup).not.toContain("score");
     expect(markup).not.toContain("Not yet available");
-    expect(markup).toContain("■ OK");
-    expect(markup).toContain("◆ WARN");
-    expect(markup).toContain("▫ INFO");
+    expect(markup).toContain('data-status="ok"');
+    expect(markup).toContain('data-status="warn"');
+    expect(markup).toContain('data-status="info"');
     expect(
       renderToStaticMarkup(createElement(DomainJourneyPage, { domain: "mail.example.invalid" })),
     ).toContain('data-v2-detail="domain-journey"');
@@ -140,7 +140,7 @@ describe("domain setup journey", () => {
     );
 
     expect(markup).toContain("Setup journey could not be read");
-    expect(markup).toContain('aria-label="Retry loading the setup journey"');
+    expect(markup).toContain('aria-label="Try again to load the setup journey"');
     expect(markup).not.toContain("No setup journey");
   });
 });

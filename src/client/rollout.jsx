@@ -15,12 +15,7 @@ import {
 
 function StatusLabel({ tone = "neutral", children }) {
   if (tone === "neutral" || tone === "info") {
-    return (
-      <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-        <span aria-hidden="true">○ </span>
-        <span>{children}</span>
-      </span>
-    );
+    return <StatusWord status="info" label={children} />;
   }
   const status =
     tone === "success" || tone === "ok"

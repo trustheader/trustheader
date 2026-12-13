@@ -120,7 +120,7 @@ describe("domain TLS policy effectiveness", () => {
     );
 
     expect(markup).toContain("Enforcement readiness unknown");
-    expect(markup).not.toContain("■ OK");
+    expect(markup).not.toContain('data-status="ok"');
   });
 
   it("renders cross-domain policy data as recoverable failure rather than empty evidence", () => {
@@ -146,7 +146,7 @@ describe("domain TLS policy effectiveness", () => {
     );
 
     expect(markup).toContain("TLS policy evidence could not be read");
-    expect(markup).toContain('aria-label="Retry loading TLS policy evidence"');
+    expect(markup).toContain('aria-label="Try again to load TLS policy evidence"');
     expect(markup).not.toContain("No TLS reports to correlate");
   });
 });

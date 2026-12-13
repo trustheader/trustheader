@@ -108,7 +108,7 @@ export default function RegistrationPage({ request = defaultFetch }) {
           title="Registration data could not load"
           action={
             <Button
-              aria-label="Retry loading registration data"
+              aria-label="Try again to load registration data"
               onClick={() => setRetryToken((current) => current + 1)}
             >
               Try again
@@ -224,12 +224,11 @@ function RegistrationStatus({ item }) {
   const note = registrationRefreshOutcomeMessage(item);
   if (item.refreshOutcome === "skipped" || item.refreshOutcome === "not-yet-observed") {
     return (
-      <span className="inline-flex items-baseline gap-2">
-        <span className="font-mono text-[11.5px] font-semibold tracking-[0.04em] text-ink-muted">
-          ○ {item.refreshOutcome === "skipped" ? "SKIPPED" : "UNOBSERVED"}
-        </span>
-        <span className="text-xs text-ink-muted">{note}</span>
-      </span>
+      <StatusWord
+        status="info"
+        label={item.refreshOutcome === "skipped" ? "Skipped" : "Unobserved"}
+        note={note}
+      />
     );
   }
   return (

@@ -58,7 +58,7 @@ export default function UsagePage({ request = defaultFetch }) {
           title="Storage and usage data could not load"
           action={
             <Button
-              aria-label="Retry loading storage and usage data"
+              aria-label="Try again to load storage and usage data"
               onClick={() => setRetryToken((current) => current + 1)}
             >
               Try again

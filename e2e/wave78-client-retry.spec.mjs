@@ -74,10 +74,10 @@ test("search repeats only its failed read and recovers", async ({ page }) => {
   const error = screen.getByRole("alert").filter({ hasText: "Synthetic read failure." });
   await expect(error).toBeVisible();
   await expect(
-    screen.getByRole("button", { name: "Retry loading this view", exact: true }),
+    screen.getByRole("button", { name: "Try again to load this view", exact: true }),
   ).toBeVisible();
 
-  await screen.getByRole("button", { name: "Retry loading this view", exact: true }).click();
+  await screen.getByRole("button", { name: "Try again to load this view", exact: true }).click();
   await expect.poll(() => reads).toBe(2);
   await expect(screen.locator("[data-search-results]")).toBeVisible();
   await expect(screen.getByRole("alert")).toHaveCount(0);

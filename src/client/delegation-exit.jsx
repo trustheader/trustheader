@@ -1,4 +1,4 @@
-import { Button } from "@m7kni/ui";
+import { Button, StatusWord } from "@m7kni/ui";
 import { CopyIcon, DownloadSimpleIcon } from "@phosphor-icons/react";
 import { useId, useState } from "react";
 
@@ -274,9 +274,7 @@ export function DelegationExitPage({ bundle = null, onDownload = downloadDelegat
       </p>
 
       <section className="border-y border-border bg-surface px-6 py-4">
-        <p className="font-mono text-xs font-semibold text-ink">
-          ▫ INFO No provider cooperation required
-        </p>
+        <StatusWord status="info" label="No provider cooperation required" />
         <p className="mt-2 text-sm text-ink-soft">
           This is a self-contained export. No provider cooperation is required beyond downloading
           and retaining it; the operator controls the replacement host and customer-owned DNS zone.
