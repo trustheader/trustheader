@@ -24,25 +24,31 @@ describe("overview repository", () => {
           run: () => Promise.resolve(),
           all: () =>
             Promise.resolve({
-              results: sql.includes("FROM dmarc_row")
+              results: sql.includes("COUNT(DISTINCT source_ip)")
                 ? [
                     {
                       tenant_id: "tenant-a",
-                      sample_interval: 1,
-                      message_count: 12,
-                      source_ip: "192.0.2.1",
-                      dkim_evaluated: "pass",
-                      spf_evaluated: "fail",
-                      inclusion_origin: "authentically-included",
+                      bucket: "total",
+                      message_volume: 15,
+                      aligned_messages: 15,
+                      evaluated_messages: 15,
+                      sending_sources: 1,
                     },
                     {
                       tenant_id: "tenant-a",
-                      sample_interval: 1,
-                      message_count: 3,
-                      source_ip: "192.0.2.1",
-                      dkim_evaluated: "pass",
-                      spf_evaluated: "fail",
-                      inclusion_origin: "operator-included",
+                      bucket: "authentically-included",
+                      message_volume: 12,
+                      aligned_messages: 12,
+                      evaluated_messages: 12,
+                      sending_sources: 1,
+                    },
+                    {
+                      tenant_id: "tenant-a",
+                      bucket: "operator-included",
+                      message_volume: 3,
+                      aligned_messages: 3,
+                      evaluated_messages: 3,
+                      sending_sources: 1,
                     },
                   ]
                 : [],
@@ -73,71 +79,90 @@ describe("overview repository", () => {
     const result = await repository.load("tenant-a");
 
     expect(result.undeliverableAlertRules).toBe(1);
-    expect(result.rollups).toEqual([
-      {
-        _sample_interval: 1,
-        messageCount: 12,
-        sourceIp: "192.0.2.1",
-        dkimEvaluated: "pass",
-        spfEvaluated: "fail",
-        inclusionOrigin: "authentically-included",
+    expect(result.rollupSummary).toEqual({
+      messageVolume: 15,
+      alignedPassRate: 100,
+      sendingSources: 1,
+      authenticityOrigins: {
+        authenticallyIncluded: { messageVolume: 12, alignedPassRate: 100, sendingSources: 1 },
+        operatorIncluded: { messageVolume: 3, alignedPassRate: 100, sendingSources: 1 },
+        unassessed: { messageVolume: 0, alignedPassRate: null, sendingSources: 0 },
       },
-      {
-        _sample_interval: 1,
-        messageCount: 3,
-        sourceIp: "192.0.2.1",
-        dkimEvaluated: "pass",
-        spfEvaluated: "fail",
-        inclusionOrigin: "operator-included",
-      },
-    ]);
-    const rollupQuery = queries.find(({ sql }) => sql.includes("FROM dmarc_row"));
-    expect(rollupQuery?.sql).toContain("SUM(row.count)");
-    expect(rollupQuery?.sql).not.toContain("COUNT(*)");
+    });
+    const rollupQuery = queries.find(({ sql }) => sql.includes("COUNT(DISTINCT source_ip)"));
+    expect(rollupQuery?.sql).toContain("SUM(count)");
+    expect(rollupQuery?.sql).toContain("report.report_type = 'dmarc-aggregate'");
     expect(rollupQuery?.sql).toContain("report_authenticity_override");
     expect(rollupQuery?.sql).toContain("ORDER BY override.commit_order DESC");
     expect(rollupQuery?.sql).toContain("'operator-included'");
-    expect(rollupQuery?.sql).toContain("LIMIT 5001");
     expect(rollupQuery?.values.slice(0, 2)).toEqual(["tenant-a", "tenant-a"]);
   });
 
-  it("uses the 5,001st grouped row as a fail-visible truncation sentinel", async () => {
-    const rollup = {
-      tenant_id: "tenant-a",
-      sample_interval: 1,
-      message_count: 1,
-      source_ip: "192.0.2.1",
-      dkim_evaluated: "pass",
-      spf_evaluated: "pass",
-    };
-    const database: TenantDatabase = {
-      prepare(sql) {
-        return {
-          bind() {
-            return this;
-          },
-          first: () => Promise.resolve(null),
-          run: () => Promise.resolve(),
-          all: () =>
-            Promise.resolve({
-              results: sql.includes("FROM dmarc_row") ? Array(5_001).fill(rollup) : [],
-            }),
-        };
-      },
-    };
-    const repository = createD1OverviewRepository({
-      database,
-      domains: { list: vi.fn(() => Promise.resolve([])) } as never,
-      snapshots: {} as never,
-      alerts: {
-        listRules: vi.fn(() => Promise.resolve([])),
-        listHistory: vi.fn(() => Promise.resolve([])),
-      } as never,
-      reportingDomain: "reports.example.invalid",
-      now: () => new Date("2026-08-19T12:00:00.000Z"),
-    });
+  it("aggregates more than 5,000 distinct source IPs in SQL without crashing", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      const migrations = fileURLToPath(new URL("../../../migrations", import.meta.url));
+      for (const name of readdirSync(migrations)
+        .filter((file) => file.endsWith(".sql"))
+        .sort()) {
+        sqlite.exec(readFileSync(join(migrations, name), "utf8"));
+      }
+      const period = Math.floor(Date.parse("2026-08-18T00:00:00.000Z") / 1_000);
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-a', 'Tenant A', '2026-08-01T00:00:00.000Z')
+        ON CONFLICT (tenant_id) DO NOTHING;
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('tenant-a', 'example.com', '2026-08-01T00:00:00.000Z', 'central', printf('%048x', 42), 1);
+        INSERT INTO report
+          (tenant_id, report_type, reporter_email, external_report_id, policy_domain,
+           period_start, period_end, r2_key, schema_generation, received_at, record_count)
+        VALUES ('tenant-a', 'dmarc-aggregate', 'noreply@reporter.example', 'many-sources',
+                'example.com', ${String(period)}, ${String(period + 86_400)}, 'raw/many', 1,
+                '2026-08-18T12:00:00.000Z', 5050);
+        WITH RECURSIVE seq(n) AS (
+          SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 5050
+        )
+        INSERT INTO dmarc_row
+          (tenant_id, report_id, source_ip, count, disposition, dkim_evaluated, spf_evaluated, header_from)
+        SELECT 'tenant-a', 1, printf('198.51.%d.%d', (n / 256) % 256, n % 256), 1, 'none', 'pass', 'fail', 'example.com'
+        FROM seq;
+      `);
+      const database: TenantDatabase = {
+        prepare(sql) {
+          let values: unknown[] = [];
+          return {
+            bind(...bound) {
+              values = bound;
+              return this;
+            },
+            first: () => Promise.resolve(sqlite.prepare(sql).get(...(values as never[])) ?? null),
+            run: () => Promise.resolve(),
+            all: () =>
+              Promise.resolve({ results: sqlite.prepare(sql).all(...(values as never[])) }),
+          };
+        },
+      };
+      const repository = createD1OverviewRepository({
+        database,
+        domains: createD1MonitoredDomainStore(database),
+        snapshots: { latest: async () => null } as never,
+        alerts: {
+          listRules: vi.fn(() => Promise.resolve([])),
+          listHistory: vi.fn(() => Promise.resolve([])),
+        } as never,
+        reportingDomain: "reports.example.invalid",
+        now: () => new Date("2026-08-19T12:00:00.000Z"),
+      });
 
-    await expect(repository.load("tenant-a")).rejects.toThrow("overview rollup row limit exceeded");
+      const overview = projectOverview(await repository.load("tenant-a"));
+      expect(overview.sendingSources).toBe(5_050);
+      expect(overview.messageVolume).toBe(5_050);
+      expect(overview.alignedPassRate).toBe(100);
+    } finally {
+      sqlite.close();
+    }
   });
   it("projects dated alignment, received reports and DNS review from stored evidence", async () => {
     const sqlite = new DatabaseSync(":memory:");
@@ -239,15 +264,16 @@ describe("overview repository", () => {
 
       const result = await repository.load("tenant-a");
 
-      expect(
-        result.rollups.map(({ messageCount, inclusionOrigin }) => ({
-          messageCount,
-          inclusionOrigin,
-        })),
-      ).toEqual([
-        { messageCount: 7, inclusionOrigin: "unassessed" },
-        { messageCount: 5, inclusionOrigin: "authentically-included" },
-      ]);
+      expect(result.rollupSummary).toEqual({
+        messageVolume: 12,
+        alignedPassRate: 41.67,
+        sendingSources: 1,
+        authenticityOrigins: {
+          authenticallyIncluded: { messageVolume: 5, alignedPassRate: 100, sendingSources: 1 },
+          operatorIncluded: { messageVolume: 0, alignedPassRate: null, sendingSources: 0 },
+          unassessed: { messageVolume: 7, alignedPassRate: 0, sendingSources: 1 },
+        },
+      });
       expect(projectOverview(result)).toMatchObject({
         alignmentTrend: [
           ...Array.from({ length: 28 }, () =>

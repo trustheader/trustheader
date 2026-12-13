@@ -8,6 +8,7 @@ import {
 
 import {
   type AccessRoleEnvironment,
+  accessAuthorizationFromPayload,
   attachAccessAuthorization,
   resolveAccessAuthorization,
   roleResolutionEnvironment,
@@ -265,12 +266,64 @@ export async function verifyAccessJwt(
   return payload;
 }
 
+const verifiedAccessSymbol = Symbol("verified-access-identity");
+
+interface VerifiedAccessEntry {
+  readonly request: Request;
+  readonly identity: JWTPayload;
+}
+
+type InternalAccessVerificationOptions = AccessVerificationOptions & {
+  readonly [verifiedAccessSymbol]?: VerifiedAccessEntry;
+};
+
+/**
+ * Attach a request-scoped verified identity to verification options so
+ * downstream route and module handlers reuse the single JWT and role lookup
+ * performed at the worker boundary.
+ */
+export function withVerifiedAccessIdentity(
+  options: AccessVerificationOptions,
+  request: Request,
+  identity: JWTPayload,
+): AccessVerificationOptions {
+  const wrapped: InternalAccessVerificationOptions = { ...options };
+  Object.defineProperty(wrapped, verifiedAccessSymbol, {
+    configurable: false,
+    enumerable: false,
+    value: Object.freeze({ request, identity }),
+    writable: false,
+  });
+  return wrapped;
+}
+
+function requiresGetRoleResolution(pathname: string): boolean {
+  return (
+    pathname.startsWith("/api/v1/roles") ||
+    pathname === "/api/v1/relay" ||
+    pathname === "/api/v1/inbound/capture-window" ||
+    pathname === "/api/v1/inbound/capture-disposition" ||
+    pathname === "/api/v1/inbound/setup" ||
+    pathname === "/api/v1/audit" ||
+    pathname === "/api/v1/report-surface" ||
+    pathname === "/api/v1/failure-reports" ||
+    pathname.startsWith("/api/v1/failure-reports/") ||
+    /^\/api\/v1\/reports\/[^/]+\/(?:raw|evidence)$/u.test(pathname)
+  );
+}
+
 export async function authenticateAccessRequest(
   request: Request,
   env: AccessEnvironment,
   options: AccessVerificationOptions = {},
 ): Promise<JWTPayload> {
-  const config = accessConfigFromEnv(await resolveAccessEnvironment(env));
+  const cached = (options as InternalAccessVerificationOptions)[verifiedAccessSymbol];
+  if (cached !== undefined && cached.request === request) {
+    return cached.identity;
+  }
+
+  const resolvedEnvironment = await resolveAccessEnvironment(env);
+  const config = accessConfigFromEnv(resolvedEnvironment);
   const token = request.headers.get(accessJwtHeader);
   if (token === null || token.trim() === "") {
     throw new AccessTokenMissingError();
@@ -278,16 +331,14 @@ export async function authenticateAccessRequest(
 
   const verifier = options.verifyToken ?? verifyAccessJwt;
   const payload = await verifier(token, config, options.keyResolver);
-  const roleEnvironment = roleResolutionEnvironment(env);
+  if (accessAuthorizationFromPayload(payload) !== null) {
+    return payload;
+  }
+  const roleEnvironment = roleResolutionEnvironment(resolvedEnvironment);
   const pathname = new URL(request.url).pathname;
   if (
     roleEnvironment === null ||
-    (request.method === "GET" &&
-      !pathname.startsWith("/api/v1/roles") &&
-      pathname !== "/api/v1/relay" &&
-      pathname !== "/api/v1/inbound/capture-window" &&
-      pathname !== "/api/v1/inbound/capture-disposition" &&
-      pathname !== "/api/v1/audit")
+    (request.method === "GET" && !requiresGetRoleResolution(pathname))
   ) {
     return payload;
   }

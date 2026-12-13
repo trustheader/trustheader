@@ -1,3 +1,5 @@
+import type { JWTPayload } from "jose";
+
 import type { MonitoredDomainStore } from "../data/domains";
 import { reportAddressFor } from "../domains/records";
 import type {
@@ -11,6 +13,7 @@ import {
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import { accessAuthorizationFromPayload } from "../security/roles";
 import type { IngestMessage, ReportType } from "../shared/types";
 import {
   type ArchiveBucket,
@@ -29,6 +32,7 @@ export const REPORT_REPROCESS_PATH = "/api/v1/reports/reprocess";
 export const REPORT_RAW_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/raw$/u;
 export const REPORT_EVIDENCE_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/evidence$/u;
 const OPERATOR_UPLOAD_FROM = "operator-upload@invalid";
+const PARSED_REPORT_TYPES = new Set<ReportType>(["dmarc-aggregate", "dmarc-failure", "tlsrpt"]);
 const archiveKeyPattern =
   /^raw\/(dmarc-aggregate|dmarc-failure|tlsrpt|unknown)\/(\d{4}-\d{2}-\d{2})\/([0-9A-HJKMNP-TV-Z]{26})\.(gz|zip|xml|json|eml)$/u;
 
@@ -41,6 +45,10 @@ const mediaTypes = new Map<string, ArchiveKeyInput["extension"]>([
   ["application/json", "json"],
 ]);
 
+export type ReportArchiveBucket = ArchiveBucket & {
+  head?(key: string): Promise<{ readonly customMetadata?: Record<string, string> } | null>;
+};
+
 export interface ReportImportDependencies {
   readonly accessEnvironment: AccessEnvironment;
   readonly accessVerification: AccessVerificationOptions;
@@ -48,7 +56,7 @@ export interface ReportImportDependencies {
   readonly reportingDomain: string;
   readonly domains: MonitoredDomainStore;
   readonly reports: Pick<ReportsFeatureRepository, "findReportArchiveReference">;
-  readonly archive: ArchiveBucket;
+  readonly archive: ReportArchiveBucket;
   readonly queue: { send(message: IngestMessage): Promise<unknown> };
   readonly maxRawBytes: number;
   readonly now?: () => Date;
@@ -69,8 +77,9 @@ export async function handleReportArchiveRequest(
   request: Request,
   dependencies: ReportArchiveDependencies,
 ): Promise<Response> {
+  let identity: JWTPayload;
   try {
-    await authenticateAccessRequest(
+    identity = await authenticateAccessRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
@@ -95,13 +104,14 @@ export async function handleReportArchiveRequest(
   const reportId = pathReportId((rawMatch ?? evidenceMatch)?.[1]);
   if (reportId === null) return invalidRequest();
   return rawMatch === null
-    ? reportEvidence(dependencies, reportId)
-    : rawReport(dependencies, reportId);
+    ? reportEvidence(dependencies, reportId, identity)
+    : rawReport(dependencies, reportId, identity);
 }
 
 async function rawReport(
   dependencies: ReportArchiveDependencies,
   reportId: number,
+  identity: JWTPayload,
 ): Promise<Response> {
   let reference;
   try {
@@ -113,6 +123,12 @@ async function rawReport(
     return internalError();
   }
   if (reference === null) return reportResourceNotFound();
+  if (
+    reference.reportType === "dmarc-failure" &&
+    accessAuthorizationFromPayload(identity)?.role !== "admin"
+  ) {
+    return apiError(403, "access-denied", "Access denied");
+  }
   if (reference.rawDeletedAt != null) return reportRetentionExpired();
   let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;
   try {
@@ -135,7 +151,24 @@ async function rawReport(
 async function reportEvidence(
   dependencies: ReportArchiveDependencies,
   reportId: number,
+  identity: JWTPayload,
 ): Promise<Response> {
+  let reference;
+  try {
+    reference = await dependencies.reports.findReportArchiveReference(
+      dependencies.tenantId,
+      reportId,
+    );
+  } catch {
+    return internalError();
+  }
+  if (reference === null) return reportResourceNotFound();
+  if (
+    reference.reportType === "dmarc-failure" &&
+    accessAuthorizationFromPayload(identity)?.role !== "admin"
+  ) {
+    return apiError(403, "access-denied", "Access denied");
+  }
   let evidence;
   try {
     evidence = await dependencies.reports.findReportEvidence(dependencies.tenantId, reportId);
@@ -319,15 +352,26 @@ async function reprocessReport(
   if (reference === null) return reportResourceNotFound();
   if (reference.rawDeletedAt != null) return reportRetentionExpired();
   const match = archiveKeyPattern.exec(reference.r2Key);
-  if (match === null || match[1] !== reference.reportType) return internalError();
-  let archived: Awaited<ReturnType<ArchiveBucket["get"]>>;
+  const keyMatchesReportType =
+    match !== null &&
+    (match[1] === reference.reportType ||
+      (match[1] === "unknown" && PARSED_REPORT_TYPES.has(reference.reportType)));
+  if (!keyMatchesReportType) return internalError();
+  let metadata: Record<string, string> | undefined;
   try {
-    archived = await dependencies.archive.get(reference.r2Key);
+    if (typeof dependencies.archive.head === "function") {
+      const headed = await dependencies.archive.head(reference.r2Key);
+      if (headed === null) return reportResourceNotFound();
+      metadata = headed.customMetadata;
+    } else {
+      const archived = await dependencies.archive.get(reference.r2Key);
+      if (archived === null) return reportResourceNotFound();
+      metadata = archived.customMetadata;
+      await archived.body?.cancel?.().catch(() => undefined);
+    }
   } catch {
     return internalError();
   }
-  if (archived === null) return reportResourceNotFound();
-  const metadata = archived.customMetadata;
   const message = ingestMessageFromMetadata(
     dependencies.tenantId,
     reference.r2Key,

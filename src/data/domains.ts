@@ -2,7 +2,7 @@ import { INBOUND_ALERT_RULE_DEFAULTS } from "../alerting/inbound-rules";
 import type { EvidenceAvailability } from "../features/reports/models";
 import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainRow, ReportInclusionMessageCounts } from "../shared/types";
-import { purgeDomainSnapshots, type SnapshotPurgeOptions } from "./domain-purge";
+import { type SnapshotPurgeOptions, snapshotPurgeStatements } from "./domain-purge";
 import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
 export type DomainDatabase = TenantDatabase;
@@ -168,38 +168,7 @@ export function createD1MonitoredDomainStore(
     },
 
     async remove(tenantId, domain) {
-      await purgeDomainSnapshots(database, tenantId, domain, options);
-      const updatedAt = new Date().toISOString();
-      const statements = [
-        prepareTenantScoped(
-          database,
-          tenantId,
-          `UPDATE ingest_address
-           SET state = 'removed', updated_at = ?2
-           WHERE tenant_id = ?1 AND policy_domain = ?3
-             AND state IN ('active', 'inactive')`,
-          [updatedAt, domain],
-        ),
-        prepareTenantScoped(
-          database,
-          tenantId,
-          `
-            DELETE FROM monitored_domain
-            WHERE tenant_id = ? AND domain = ?
-          `,
-          [domain],
-        ),
-        // No FK links the current policy to its domain; a leftover row without its version
-        // history would make a re-added domain unservable.
-        prepareTenantScoped(
-          database,
-          tenantId,
-          `DELETE FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?`,
-          [domain],
-        ),
-      ];
-      const results = await atomicBatch(database, statements);
-      return batchChanges(results[1]) > 0;
+      return removeMonitoredDomain(database, tenantId, domain, new Date().toISOString(), options);
     },
 
     /*
@@ -518,4 +487,86 @@ function batchChanges(result: unknown): number {
     return 0;
   }
   return result.meta.changes;
+}
+
+export async function removeMonitoredDomain(
+  database: TenantDatabase,
+  tenantId: string,
+  domain: string,
+  updatedAt: string,
+  options: SnapshotPurgeOptions,
+  enqueue?: TenantStatement,
+): Promise<boolean> {
+  const existing = await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT (SELECT COUNT(*) FROM domain_dns_snapshot
+         WHERE tenant_id = ?1 AND domain = ?2) AS snapshots
+       FROM monitored_domain WHERE tenant_id = ?1 AND domain = ?2`,
+    [domain],
+  ).first();
+  if (existing === null) return false;
+  const count = Number((existing as { snapshots?: number }).snapshots ?? 0);
+  const statements = [
+    ...snapshotPurgeStatements(database, tenantId, domain, count, options),
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `UPDATE ingest_address
+           SET state = 'removed', updated_at = ?2
+           WHERE tenant_id = ?1 AND policy_domain = ?3
+             AND state IN ('active', 'inactive')`,
+      [updatedAt, domain],
+    ),
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `UPDATE alert_rule
+           SET is_enabled = 0, updated_at = ?2
+           WHERE tenant_id = ?1 AND subject_domain = ?3`,
+      [updatedAt, domain],
+    ),
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `UPDATE export_schedule
+           SET enabled = 0, updated_at = ?2
+           WHERE tenant_id = ?1 AND scope_kind = 'policy-domain' AND policy_domain = ?3`,
+      [updatedAt, domain],
+    ),
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `DELETE FROM dkim_selector_provenance
+           WHERE tenant_id = ? AND policy_domain = ?`,
+      [domain],
+    ),
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `DELETE FROM domain_change
+           WHERE tenant_id = ? AND domain = ?`,
+      [domain],
+    ),
+    // No FK links the current policy to its domain; a leftover row without its version
+    // history would make a re-added domain unservable.
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `DELETE FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?`,
+      [domain],
+    ),
+    ...(enqueue === undefined ? [] : [enqueue]),
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `
+            DELETE FROM monitored_domain
+            WHERE tenant_id = ? AND domain = ?
+          `,
+      [domain],
+    ),
+  ];
+  const results = await atomicBatch(database, statements);
+  return batchChanges(results[results.length - 1]) > 0;
 }

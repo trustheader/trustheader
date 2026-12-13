@@ -59,7 +59,13 @@ export async function handle(
     if (result.state === "missing") {
       return apiError(404, "resource-not-found", "No expired capture window");
     }
-    return apiSuccess({ state: result.state }, 409);
+    return apiError(
+      409,
+      "invalid-request",
+      result.state === "active"
+        ? "Capture window is still active"
+        : "Capture cohort exceeds the disposal cap",
+    );
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }

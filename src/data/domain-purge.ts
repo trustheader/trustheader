@@ -1,55 +1,37 @@
-import { prepareTenantScoped, type TenantDatabase } from "./tenant";
+import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
-/**
- * Snapshots deleted per D1 round trip. Each statement in the batch deletes the domain's oldest
- * remaining snapshot, which cascades to its own records, DKIM observations and selector history
- * rows. Deleting the oldest snapshot never refills selector history (migration 0093), so each
- * statement reads about as many rows as one snapshot owns, however long the history is.
- */
-export const DEFAULT_SNAPSHOT_PURGE_BATCH_SIZE = 10;
+const DEFAULT_SNAPSHOT_PURGE_BATCH_SIZE = 10;
+const MAX_PURGE_STATEMENTS = 90;
 
 export interface SnapshotPurgeOptions {
   readonly snapshotPurgeBatchSize?: number;
 }
 
-/**
- * Deletes a domain's DNS snapshot history, and everything that cascades from it, oldest
- * snapshot first and one snapshot per statement. Callers run it before the final
- * `monitored_domain` delete, so that delete only cascades the small remainder and can stay
- * atomic with the cleanup enqueue.
- */
-export async function purgeDomainSnapshots(
+/** Prepare oldest-first deletes for the domain removal transaction. The foreign
+ * key cascade handles concurrent additions and history beyond the batch cap. */
+export function snapshotPurgeStatements(
   database: TenantDatabase,
   tenantId: string,
   domain: string,
-  options: SnapshotPurgeOptions = {},
-): Promise<void> {
-  if (database.batch === undefined) {
-    throw new Error("Snapshot purge requires D1 batch support.");
-  }
-  const batchSize = Math.max(
+  count: number,
+  options: SnapshotPurgeOptions,
+): TenantStatement[] {
+  // Prefer a single oldest snapshot per statement to avoid refilling selector
+  // history in delete triggers. Only widen pages for long histories.
+  const maxPageSize = Math.max(
     1,
     Math.floor(options.snapshotPurgeBatchSize ?? DEFAULT_SNAPSHOT_PURGE_BATCH_SIZE),
   );
-  for (;;) {
-    const statements = Array.from({ length: batchSize }, () =>
-      prepareTenantScoped(
-        database,
-        tenantId,
-        `DELETE FROM domain_dns_snapshot
-         WHERE tenant_id = ?1 AND id = (
-           SELECT id FROM domain_dns_snapshot
-           WHERE tenant_id = ?1 AND domain = ?2
-           ORDER BY observed_at ASC, id ASC
-           LIMIT 1
+  const size = Math.min(maxPageSize, Math.max(1, Math.ceil(count / MAX_PURGE_STATEMENTS)));
+  return Array.from({ length: Math.min(MAX_PURGE_STATEMENTS, Math.ceil(count / size)) }, () =>
+    prepareTenantScoped(
+      database,
+      tenantId,
+      `DELETE FROM domain_dns_snapshot WHERE tenant_id = ?1 AND id IN (
+           SELECT id FROM domain_dns_snapshot WHERE tenant_id = ?1 AND domain = ?2
+           ORDER BY observed_at, id LIMIT ?3
          )`,
-        [domain],
-      ),
-    );
-    const results = await database.batch(statements);
-    const deleted = results.filter(
-      (result) => ((result as { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0) > 0,
-    ).length;
-    if (deleted < batchSize) return;
-  }
+      [domain, size],
+    ),
+  );
 }

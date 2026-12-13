@@ -24,7 +24,7 @@ describe("audit retention", () => {
       },
       async run(command: AuditRetentionCommand) {
         commands.push(command);
-        return { changes: MAX_AUDIT_RETENTION_DELETES_PER_RUN };
+        return { changes: command.params.length - 1 };
       },
     };
 
@@ -42,8 +42,17 @@ describe("audit retention", () => {
       "2025-08-24T00:00:00.000Z",
       MAX_AUDIT_RETENTION_DELETES_PER_RUN + 1,
     ]);
-    expect(commands[1]?.sql).toContain("DELETE FROM audit_event");
-    expect(commands[1]?.params.at(-1)).toBe("2025-08-24T00:00:00.000Z");
+    const deletes = commands.slice(1);
+    expect(deletes.length).toBeGreaterThan(1);
+    for (const command of deletes) {
+      expect(command.sql).toContain("DELETE FROM audit_event");
+      expect(command.sql).toContain("AND occurred_at < ?");
+      expect(command.params.length).toBeLessThanOrEqual(90);
+      expect(command.params.at(-1)).toBe("2025-08-24T00:00:00.000Z");
+    }
+    expect(deletes.flatMap(({ params }) => params.slice(0, -1))).toEqual(
+      ids.slice(0, MAX_AUDIT_RETENTION_DELETES_PER_RUN).map(({ id }) => id),
+    );
   });
 
   it("rejects an invalid retention window without deleting", async () => {

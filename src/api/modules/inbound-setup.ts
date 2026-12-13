@@ -15,6 +15,7 @@ import {
   readInboundExtractionLoss,
 } from "../../features/inbound/extraction-loss";
 import { authenticateAccessRequest } from "../../security/access";
+import { accessAuthorizationFromPayload } from "../../security/roles";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -40,8 +41,13 @@ export async function handle(
   const context = baseContext as ApiHandlerDependencies &
     InboundSetupHandlerDependencies &
     InboundExtractionLossReadDependencies;
+  let identity;
   try {
-    await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
+    identity = await authenticateAccessRequest(
+      request,
+      context.accessEnvironment,
+      context.accessVerification,
+    );
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
@@ -51,11 +57,13 @@ export async function handle(
   if (store === undefined || reportingDomain === undefined || reportingDomain === "") {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
+  const authorization = accessAuthorizationFromPayload(identity);
   try {
     if (request.method === "GET") {
       if (hasRequestBody(request)) return invalidRequest();
+      const redactAddress = authorization?.role !== "admin" && authorization?.role !== "operator";
       return apiSuccess({
-        ...(await readSetupResponse(store, context.tenantId, reportingDomain)),
+        ...(await readSetupResponse(store, context.tenantId, reportingDomain, { redactAddress })),
         extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
       });
     }
@@ -87,12 +95,13 @@ async function readSetupResponse(
   store: InboundChannelStore,
   tenantId: string,
   reportingDomain: string,
+  options: { readonly redactAddress?: boolean } = {},
 ) {
   const [channels, receivingRoutes] = await Promise.all([
     store.list(tenantId),
     store.listReceivingRoutes(tenantId),
   ]);
-  return setupResponse(channels, receivingRoutes, reportingDomain);
+  return setupResponse(channels, receivingRoutes, reportingDomain, options);
 }
 
 async function resolvedRouteChannelId(
@@ -179,8 +188,12 @@ export function setupResponse(
   channels: readonly InboundChannel[],
   receivingRoutes: readonly InboundReceivingRoute[],
   reportingDomain: string,
+  options: { readonly redactAddress?: boolean } = {},
 ) {
-  const channelResponse = channels.map((channel) => channelForResponse(channel, reportingDomain));
+  const redactAddress = options.redactAddress === true;
+  const channelResponse = channels.map((channel) =>
+    channelForResponse(channel, reportingDomain, redactAddress),
+  );
   const routeResponse = receivingRoutes.map(routeForResponse);
   return Object.freeze({
     enabled: channels.some((channel) => channel.optInState === "enabled"),
@@ -190,10 +203,16 @@ export function setupResponse(
   });
 }
 
-function channelForResponse(channel: InboundChannel, reportingDomain: string) {
+function channelForResponse(
+  channel: InboundChannel,
+  reportingDomain: string,
+  redactAddress: boolean,
+) {
   return Object.freeze({
     channelId: channel.channelId,
-    address: inboundAddressFor(channel.addressToken, reportingDomain),
+    address: redactAddress
+      ? `inbound-[redacted]@${reportingDomain.trim().toLowerCase()}`
+      : inboundAddressFor(channel.addressToken, reportingDomain),
     providerPath: channel.providerPath,
     receiptVerification: Object.freeze({
       state: channel.receiptVerificationState,

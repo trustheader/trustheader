@@ -1,4 +1,5 @@
 const PAGE_SIZE = 1_000;
+const DEFAULT_MAX_LIST_PAGES = 10;
 const TREND_WINDOW_DAYS = 30;
 const BYTES_PER_GIGABYTE = 1_000_000_000;
 const R2_STANDARD_STORAGE_USD_PER_GB_MONTH = 0.015;
@@ -16,6 +17,7 @@ export interface UsageStoreMeasurement {
   readonly bytes: number | null;
   readonly trend: UsageTrend | null;
   readonly unavailable: string | null;
+  readonly truncated?: boolean;
 }
 
 export interface UsageTrend {
@@ -50,12 +52,17 @@ export interface UsageRepository {
 }
 
 interface UsageArchiveObject {
+  readonly key?: string;
   readonly size: number;
   readonly uploaded: Date;
 }
 
 export interface UsageArchiveBucket {
-  list(options?: { readonly limit?: number; readonly cursor?: string }): Promise<{
+  list(options?: {
+    readonly limit?: number;
+    readonly cursor?: string;
+    readonly prefix?: string;
+  }): Promise<{
     readonly objects: readonly UsageArchiveObject[];
     readonly truncated: boolean;
     readonly cursor?: string;
@@ -63,7 +70,11 @@ export interface UsageArchiveBucket {
 }
 
 export interface UsageCache {
-  list(options?: { readonly limit?: number; readonly cursor?: string | null }): Promise<{
+  list(options?: {
+    readonly limit?: number;
+    readonly cursor?: string | null;
+    readonly prefix?: string;
+  }): Promise<{
     readonly keys: readonly unknown[];
     readonly list_complete: boolean;
     readonly cursor?: string;
@@ -108,14 +119,28 @@ export function createUsageRepository(options: {
   readonly archive: UsageArchiveBucket;
   readonly cache: UsageCache;
   readonly database: UsageDatabase;
+  readonly maxListPages?: number;
+  readonly sharedBindings?: boolean;
 }): UsageRepository {
+  const maxListPages = requiredPositiveInteger(
+    options.maxListPages ?? DEFAULT_MAX_LIST_PAGES,
+    "maxListPages",
+  );
   return {
     async load(tenantId, measuredAt) {
       const tenant = requiredTenantId(tenantId);
       const at = requiredMeasurementTime(measuredAt);
-      const archive = await measureArchive(options.archive, at);
+      const archive = await measureArchive(
+        options.archive,
+        at,
+        maxListPages,
+        options.sharedBindings ? { database: options.database, tenant } : undefined,
+      );
+      const cachePrefix = options.sharedBindings
+        ? "portfolio-monitor:rotation:" + encodeURIComponent(tenant)
+        : undefined;
       const d1 = await measureD1(options.database, tenant, at);
-      const kv = await measureKv(options.cache);
+      const kv = await measureKv(options.cache, maxListPages, cachePrefix);
       const largestConsumers = await largestD1Consumers(options.database, tenant);
 
       return {
@@ -131,10 +156,13 @@ export function createUsageRepository(options: {
 async function measureArchive(
   archive: UsageArchiveBucket,
   measuredAt: Date,
+  maxListPages: number,
+  scope?: { database: UsageDatabase; tenant: string },
 ): Promise<UsageStoreMeasurement> {
   try {
     let cursor: string | undefined;
     let truncated = true;
+    let pages = 0;
     let count = 0;
     let bytes = 0;
     let recentCount = 0;
@@ -146,11 +174,30 @@ async function measureArchive(
       recentStart.valueOf() - TREND_WINDOW_DAYS * 24 * 60 * 60 * 1_000,
     );
 
-    while (truncated) {
-      const page = await archive.list(
-        cursor === undefined ? { limit: PAGE_SIZE } : { limit: PAGE_SIZE, cursor },
-      );
+    while (truncated && pages < maxListPages) {
+      pages += 1;
+      const page = await archive.list({
+        limit: PAGE_SIZE,
+        ...(cursor === undefined ? {} : { cursor }),
+        ...(scope === undefined ? {} : { prefix: "raw/" }),
+      });
+      // Raw archive keys contain the report type and date, never the tenant.
+      // Use the indexed report reference to establish ownership for each page.
+      const owned =
+        scope === undefined
+          ? null
+          : new Set(
+              (
+                await scope.database
+                  .prepare(
+                    `SELECT r2_key FROM report WHERE tenant_id = ? AND r2_key IN (SELECT value FROM json_each(?))`,
+                  )
+                  .bind(scope.tenant, JSON.stringify(page.objects.map((object) => object.key)))
+                  .all()
+              ).results.map((row) => row.r2_key),
+            );
       for (const object of page.objects) {
+        if (owned !== null && !owned.has(object.key)) continue;
         const size = requiredNonNegativeInteger(object.size, "R2 object size");
         if (!(object.uploaded instanceof Date) || Number.isNaN(object.uploaded.valueOf())) {
           throw new Error("R2 object upload time is invalid");
@@ -174,7 +221,7 @@ async function measureArchive(
 
     return {
       store: "r2",
-      label: "Archive (R2)",
+      label: scope === undefined ? "Archive (R2)" : "Tenant report archive (R2)",
       count,
       bytes,
       trend: {
@@ -183,9 +230,14 @@ async function measureArchive(
         recentBytes,
         previousBytes,
         windowDays: TREND_WINDOW_DAYS,
-        detail: "Current retained archive objects grouped by upload time.",
+        detail: truncated
+          ? "Bounded sample of retained archive objects grouped by upload time; listing reached the pagination cap."
+          : "Current retained archive objects grouped by upload time.",
       },
-      unavailable: null,
+      unavailable: truncated
+        ? "R2 listing reached the per-request pagination cap; counts and bytes reflect a partial scan."
+        : null,
+      ...(truncated ? { truncated: true } : {}),
     };
   } catch {
     return unavailableStore("r2", "Archive (R2)", "R2 object measurements are unavailable.");
@@ -227,29 +279,47 @@ async function measureD1(
   }
 }
 
-async function measureKv(cache: UsageCache): Promise<UsageStoreMeasurement> {
+async function measureKv(
+  cache: UsageCache,
+  maxListPages: number,
+  prefix?: string,
+): Promise<UsageStoreMeasurement> {
   try {
     let cursor: string | undefined;
     let complete = false;
+    let pages = 0;
     let count = 0;
-    while (!complete) {
-      const page = await cache.list(
-        cursor === undefined ? { limit: PAGE_SIZE } : { limit: PAGE_SIZE, cursor },
-      );
-      count += page.keys.length;
+    while (!complete && pages < maxListPages) {
+      pages += 1;
+      const page = await cache.list({
+        limit: PAGE_SIZE,
+        ...(cursor === undefined ? {} : { cursor }),
+        ...(prefix === undefined ? {} : { prefix }),
+      });
+      count +=
+        prefix === undefined
+          ? page.keys.length
+          : page.keys.filter(
+              (key) =>
+                typeof key === "object" && key !== null && "name" in key && key.name === prefix,
+            ).length;
       complete = page.list_complete;
       cursor = page.cursor;
       if (!complete && (cursor === undefined || cursor === "")) {
         throw new Error("KV list response omitted its continuation cursor");
       }
     }
+    const truncated = !complete;
     return {
       store: "kv",
-      label: "Cache (KV)",
+      label: prefix === undefined ? "Cache (KV)" : "Tenant rotation state (KV)",
       count,
       bytes: null,
       trend: null,
-      unavailable: "Workers KV list results do not include stored value sizes.",
+      unavailable: truncated
+        ? "Workers KV list results do not include stored value sizes; listing reached the per-request pagination cap."
+        : "Workers KV list results do not include stored value sizes.",
+      ...(truncated ? { truncated: true } : {}),
     };
   } catch {
     return unavailableStore("kv", "Cache (KV)", "Workers KV measurements are unavailable.");
@@ -365,6 +435,13 @@ function rowInteger(
   const row = result.results[0];
   if (row === undefined) throw new Error(`${field} result is absent`);
   return requiredNonNegativeInteger(row[field], field);
+}
+
+function requiredPositiveInteger(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${field} must be a positive safe integer`);
+  }
+  return value;
 }
 
 function requiredNonNegativeInteger(value: unknown, field: string): number {

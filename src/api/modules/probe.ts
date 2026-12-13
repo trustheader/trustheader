@@ -70,6 +70,12 @@ export async function handle(
     return apiError(400, "invalid-request", "Invalid request");
   if ((body as { action: string }).action === "issue") {
     try {
+      if (context.domains !== undefined) {
+        const monitored = await context.domains.find(context.tenantId, domain);
+        if (monitored === null || monitored.tenant_id !== context.tenantId) {
+          return apiError(404, "resource-not-found", "Monitored domain not found");
+        }
+      }
       const issued = await issueProbeAddress({
         store,
         tenantId: context.tenantId,
@@ -77,7 +83,10 @@ export async function handle(
         reportingDomain: context.reportingDomain,
       });
       return apiSuccess(issued, 201);
-    } catch {
+    } catch (error) {
+      if (isForeignKeyError(error)) {
+        return apiError(404, "resource-not-found", "Monitored domain not found");
+      }
       return apiError(500, "internal-error", "Internal server error");
     }
   }
@@ -92,6 +101,10 @@ export async function handle(
     }
   }
   return apiError(400, "invalid-request", "Invalid request");
+}
+
+function isForeignKeyError(error: unknown): boolean {
+  return error instanceof Error && /foreign key/iu.test(error.message);
 }
 
 function domainFromPath(pathname: string): string | null {

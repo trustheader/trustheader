@@ -15,7 +15,9 @@ import {
   authenticateAccessRequest,
   resolveAccessEnvironment,
   verifyAccessJwt,
+  withVerifiedAccessIdentity,
 } from "../../src/security/access";
+import { accessAuthorizationFromPayload } from "../../src/security/roles";
 import { handleAppRequest } from "../../src/workers/app";
 
 const issuer = "https://example-team.cloudflareaccess.com";
@@ -441,5 +443,61 @@ describe("Access-only authentication", () => {
       ),
     ).resolves.toBe(jwtPayload);
     expect(verifyToken).toHaveBeenCalledOnce();
+  });
+
+  it("preserves ACCESS_ADMIN_IDENTITIES_STORE during role resolution inside authenticateAccessRequest", async () => {
+    const adminStore = {
+      get: vi.fn(() => Promise.resolve("StoredAdmin@example.invalid")),
+    };
+    const verifyToken = vi.fn(() =>
+      Promise.resolve({ email: "storedadmin@example.invalid", sub: "u1" }),
+    );
+    const db = {
+      prepare: vi.fn(() => ({
+        bind: vi.fn(() => ({
+          first: vi.fn(() => Promise.resolve({ role: "viewer", assignment_count: 1 })),
+        })),
+      })),
+    };
+
+    const identity = await authenticateAccessRequest(
+      new Request("https://dashboard.example.invalid/api/v1/roles", {
+        method: "GET",
+        headers: { "cf-access-jwt-assertion": "signed-access-token" },
+      }),
+      {
+        ACCESS_TEAM_DOMAIN: issuer,
+        ACCESS_POLICY_AUD: audience,
+        ACCESS_ADMIN_IDENTITIES_STORE: adminStore,
+        DB: db as never,
+      },
+      { verifyToken },
+    );
+
+    expect(adminStore.get).toHaveBeenCalledOnce();
+    expect(accessAuthorizationFromPayload(identity)).toMatchObject({
+      identityKey: "storedadmin@example.invalid",
+      role: "admin",
+      source: "configured-admin",
+    });
+    expect(db.prepare).not.toHaveBeenCalled();
+  });
+
+  it("reuses a verified Access identity across nested handlers without re-verifying the JWT", async () => {
+    const request = new Request("https://dashboard.example.invalid/api/v1/report-surface", {
+      headers: { "cf-access-jwt-assertion": "signed-access-token" },
+    });
+    const verifyToken = vi.fn(() => Promise.resolve({ email: "user@example.invalid" }));
+    const env = {
+      ACCESS_TEAM_DOMAIN: issuer,
+      ACCESS_POLICY_AUD: audience,
+    };
+
+    const first = await authenticateAccessRequest(request, env, { verifyToken });
+    const cachedOptions = withVerifiedAccessIdentity({ verifyToken }, request, first);
+    const second = await authenticateAccessRequest(request, env, cachedOptions);
+
+    expect(second).toBe(first);
+    expect(verifyToken).toHaveBeenCalledTimes(1);
   });
 });

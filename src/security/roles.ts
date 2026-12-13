@@ -57,10 +57,16 @@ type AuthorizedPayload = JWTPayload & {
   readonly [resolvedAuthorization]?: AccessAuthorization;
 };
 
+export function normalizeIdentityKey(value: string): string {
+  const identity = value.trim();
+  return identity.includes("@") ? identity.toLowerCase() : identity;
+}
+
 export function identityKeyFromAccessPayload(payload: JWTPayload): string | null {
   const email = identityClaim(payload.email);
-  if (email !== null) return email;
-  return identityClaim(payload.common_name);
+  if (email !== null) return normalizeIdentityKey(email);
+  const commonName = identityClaim(payload.common_name);
+  return commonName === null ? null : normalizeIdentityKey(commonName);
 }
 
 export function attachAccessAuthorization(
@@ -89,7 +95,7 @@ export async function resolveAccessAuthorization(
   if (identityKey === null) {
     throw new Error("Access identity has no supported identity key");
   }
-  const tenantId = requiredIdentity(environment.tenantId);
+  const tenantId = requiredValue(environment.tenantId);
   const configuredAdmins = configuredAdminIdentities(environment.adminIdentities);
   if (configuredAdmins.has(identityKey)) {
     return {
@@ -130,7 +136,7 @@ export async function authorizationStatus(
 ): Promise<{ readonly authorizationBootstrapOpen: boolean }> {
   const configuredAdmins = configuredAdminIdentities(environment.adminIdentities);
   if (configuredAdmins.size > 0) return { authorizationBootstrapOpen: false };
-  const lookup = await environment.repository.lookup(requiredIdentity(environment.tenantId), "");
+  const lookup = await environment.repository.lookup(requiredValue(environment.tenantId), "");
   return { authorizationBootstrapOpen: lookup.assignmentCount === 0 };
 }
 
@@ -155,18 +161,49 @@ export function isAccessRole(value: unknown): value is AccessRole {
   return typeof value === "string" && (ACCESS_ROLES as readonly string[]).includes(value);
 }
 
+// Both mutations bind the tenant as ?1 and the normalised target as ?2.
+// Rank all roles before checking for admin: a canonical viewer hides a legacy admin.
+const hasOtherEffectiveAdmin = `EXISTS (
+  WITH assignments AS (
+    SELECT identity_key, role,
+           CASE WHEN instr(identity_key, '@') > 0 THEN lower(identity_key)
+                ELSE identity_key END AS normalized_key
+    FROM identity_role WHERE tenant_id = ?1
+  ), ranked AS (
+    SELECT role, row_number() OVER (
+      PARTITION BY normalized_key ORDER BY identity_key = normalized_key DESC, identity_key
+    ) AS priority
+    FROM assignments WHERE normalized_key <> ?2
+  )
+  SELECT 1 FROM ranked WHERE priority = 1 AND role = 'admin'
+)`;
+
 export function createD1IdentityRoleRepository(database: TenantDatabase): IdentityRoleRepository {
   return {
     async lookup(tenantId, identityKey) {
+      const normalizedKey = normalizeIdentityKey(identityKey);
+      const emailLookup = normalizedKey.includes("@");
       const row = await prepareTenantScoped(
         database,
         tenantId,
-        `
+        emailLookup
+          ? `
           SELECT
-            (SELECT role FROM identity_role WHERE tenant_id = ? AND identity_key = ?) AS role,
-            (SELECT COUNT(*) FROM identity_role WHERE tenant_id = ?) AS assignment_count
+            (
+              SELECT role FROM identity_role
+              WHERE tenant_id = ?1
+                AND (identity_key = ?2 OR (instr(identity_key, '@') > 0 AND lower(identity_key) = ?2))
+              ORDER BY identity_key = ?2 DESC, identity_key
+              LIMIT 1
+            ) AS role,
+            (SELECT COUNT(*) FROM identity_role WHERE tenant_id = ?3) AS assignment_count
+        `
+          : `
+          SELECT
+            (SELECT role FROM identity_role WHERE tenant_id = ?1 AND identity_key = ?2) AS role,
+            (SELECT COUNT(*) FROM identity_role WHERE tenant_id = ?3) AS assignment_count
         `,
-        [identityKey, tenantId],
+        [normalizedKey, tenantId],
       ).first();
       if (!isRecord(row)) return { role: null, assignmentCount: 0 };
       const role = isAccessRole(row.role) ? row.role : null;
@@ -197,24 +234,16 @@ export function createD1IdentityRoleRepository(database: TenantDatabase): Identi
           INSERT INTO identity_role (
             tenant_id, identity_key, role, updated_at, updated_by
           )
-          SELECT ?, ?, ?, ?, ?
-          WHERE ? = 0
-             OR ? = 'admin'
-             OR EXISTS (
-               SELECT 1 FROM identity_role
-               WHERE tenant_id = ? AND role = 'admin'
-             )
+          SELECT ?1, COALESCE((
+            SELECT identity_key FROM identity_role
+            WHERE tenant_id = ?1 AND instr(?2, '@') > 0 AND lower(identity_key) = ?2
+            ORDER BY identity_key = ?2 DESC, identity_key LIMIT 1
+          ), ?2), ?3, ?4, ?5
+          WHERE ?6 = 0 OR ?3 = 'admin' OR ${hasOtherEffectiveAdmin}
           ON CONFLICT (tenant_id, identity_key) DO UPDATE SET
-            role = excluded.role,
+            identity_key = ?2, role = excluded.role,
             updated_at = excluded.updated_at,
             updated_by = excluded.updated_by
-          WHERE ? = 0
-             OR excluded.role = 'admin'
-             OR identity_role.role <> 'admin'
-             OR (
-               SELECT COUNT(*) FROM identity_role
-               WHERE tenant_id = ? AND role = 'admin'
-             ) > 1
         `,
         [
           requiredIdentity(identityKey),
@@ -222,10 +251,6 @@ export function createD1IdentityRoleRepository(database: TenantDatabase): Identi
           updatedAt,
           requiredIdentity(updatedBy),
           preserveStoredAdmin ? 1 : 0,
-          role,
-          tenantId,
-          preserveStoredAdmin ? 1 : 0,
-          tenantId,
         ],
       ).run();
       return changes(result) > 0;
@@ -236,17 +261,11 @@ export function createD1IdentityRoleRepository(database: TenantDatabase): Identi
         tenantId,
         `
           DELETE FROM identity_role
-          WHERE tenant_id = ? AND identity_key = ?
-            AND (
-              ? = 0
-              OR role <> 'admin'
-              OR (
-                SELECT COUNT(*) FROM identity_role
-                WHERE tenant_id = ? AND role = 'admin'
-              ) > 1
-            )
+          WHERE tenant_id = ?1
+            AND (identity_key = ?2 OR (instr(?2, '@') > 0 AND lower(identity_key) = ?2))
+            AND (?3 = 0 OR ${hasOtherEffectiveAdmin})
         `,
-        [requiredIdentity(identityKey), preserveStoredAdmin ? 1 : 0, tenantId],
+        [requiredIdentity(identityKey), preserveStoredAdmin ? 1 : 0],
       ).run();
       return changes(result) > 0;
     },
@@ -270,10 +289,10 @@ function identityRoleAssignment(value: unknown): IdentityRoleAssignment {
     throw new Error("Identity role assignment is invalid");
   }
   return {
-    identityKey: value.identity_key,
+    identityKey: normalizeIdentityKey(value.identity_key),
     role: value.role,
     updatedAt: value.updated_at,
-    updatedBy: value.updated_by,
+    updatedBy: normalizeIdentityKey(value.updated_by),
   };
 }
 
@@ -281,7 +300,7 @@ function configuredAdminIdentities(value: string | undefined): ReadonlySet<strin
   return new Set(
     (value ?? "")
       .split(",")
-      .map((identity) => identity.trim())
+      .map((identity) => normalizeIdentityKey(identity))
       .filter((identity) => identity !== ""),
   );
 }
@@ -293,6 +312,10 @@ function identityClaim(value: unknown): string | null {
 }
 
 function requiredIdentity(value: string): string {
+  return normalizeIdentityKey(requiredValue(value));
+}
+
+function requiredValue(value: string): string {
   const identity = value.trim();
   if (identity === "" || identity.length > 320 || containsControlCharacter(identity)) {
     throw new Error("Identity key is invalid");

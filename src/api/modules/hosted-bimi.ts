@@ -5,12 +5,13 @@ import {
   normalizeDomain,
   storeHostedBimiAsset,
 } from "../../features/hosted-bimi";
-import { apiError, apiSuccess } from "../http";
+import { authenticateAccessRequest } from "../../security/access";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export interface HostedBimiApiDependencies {
   readonly hostedBimiRepository?: HostedBimiRepository;
-  readonly hostedBimiAssets?: HostedBimiObjectBucket;
+  readonly hostedBimiAssets?: HostedBimiObjectBucket & { delete?(key: string): Promise<void> };
   /** HTTPS origin of the separately deployed public Worker, never the dashboard origin. */
   readonly hostedBimiPublicBaseUrl?: string;
 }
@@ -27,6 +28,11 @@ export async function handle(
 ): Promise<Response | null> {
   const parsed = parsePath(new URL(request.url).pathname);
   if (parsed === null) return null;
+  try {
+    await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
   const domain = normalizeDomain(parsed.domain);
   if (domain === null) return apiError(404, "resource-not-found", "Resource not found");
   const repository = context.hostedBimiRepository;

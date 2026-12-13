@@ -5,7 +5,8 @@ import {
   RdapNoServicePublishedError,
   type RegistrationState,
 } from "../../domains/rdap";
-import { apiError, apiSuccess } from "../http";
+import { authenticateAccessRequest } from "../../security/access";
+import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const REGISTRATION_PATH = "/api/v1/registration";
@@ -41,6 +42,11 @@ export async function handle(
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== REGISTRATION_PATH) return null;
+  try {
+    await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
   if (request.method !== "GET")
     return apiError(405, "method-not-allowed", "Method not allowed", {
       allow: "GET",
@@ -69,9 +75,13 @@ export function createD1RegistrationStore(database: TenantDatabase): Registratio
                state.nameservers_json, state.registrant_handle, state.delegation_signed,
                state.changed_fields_json, state.rdap_url, outcome.outcome AS refresh_outcome,
                outcome.recorded_at AS refresh_outcome_at,
-               COALESCE((SELECT SUM(row.count) FROM report
+               EXISTS (
+                 SELECT 1 FROM report
                  INNER JOIN dmarc_row AS row ON row.tenant_id = report.tenant_id AND row.report_id = report.id
-                 WHERE report.tenant_id = domain.tenant_id AND report.policy_domain = domain.domain), 0) AS observed_mail
+                 WHERE report.tenant_id = domain.tenant_id
+                   AND report.policy_domain = domain.domain
+                   AND row.count > 0
+               ) AS observed_mail
         FROM monitored_domain AS domain
         LEFT JOIN registration_state AS state ON state.tenant_id = domain.tenant_id AND state.domain = domain.domain
         LEFT JOIN registration_refresh_outcome AS outcome ON outcome.tenant_id = domain.tenant_id AND outcome.domain = domain.domain

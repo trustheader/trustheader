@@ -1351,7 +1351,7 @@ describe("assessment API coordination round trip", () => {
       throw new Error("Assessment list response has an invalid shape.");
     }
     expect(["complete", "partial"]).toContain(body.data.assessments[0].outcome);
-    expect(verifyToken).toHaveBeenCalledTimes(5);
+    expect(verifyToken).toHaveBeenCalledTimes(2);
   }, 20_000);
 
   it("wires the D1-backed lockdown drift evaluator and refreshes eligible lockdown domains during alerting", async () => {

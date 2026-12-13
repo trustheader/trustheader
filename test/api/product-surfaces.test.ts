@@ -13,6 +13,7 @@ import type { AssessmentFeatureRepository } from "../../src/features/assessments
 import type { ReportsFeatureRepository } from "../../src/features/reports";
 import type { SourceDatabase, SourceQuery } from "../../src/features/sources/repository";
 import type { TlsRptAnalyticsRepository } from "../../src/features/tls/analytics-model";
+import { attachAccessAuthorization } from "../../src/security/roles";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -135,7 +136,26 @@ describe("authenticated product surface routes", () => {
       request(
         "/api/v1/report-surface?policyDomain=example.invalid&limit=25&reporter=Receiver&reportType=tlsrpt&periodStart=1787011200&periodEnd=1787097600",
       ),
-      { ...baseDependencies(), reportSurfaces, failureReports },
+      {
+        ...baseDependencies(),
+        accessVerification: {
+          verifyToken: vi.fn(() =>
+            Promise.resolve(
+              attachAccessAuthorization(
+                { email: "admin@example.invalid" },
+                {
+                  identityKey: "admin@example.invalid",
+                  role: "admin",
+                  source: "identity-role",
+                  bootstrapOpen: false,
+                },
+              ),
+            ),
+          ),
+        },
+        reportSurfaces,
+        failureReports,
+      },
     );
 
     expect(response.status).toBe(200);
@@ -166,6 +186,56 @@ describe("authenticated product surface routes", () => {
       },
     });
     expect(JSON.stringify(body)).toContain("local-part");
+  });
+
+  it("omits failure reports for viewer and operator roles on report-surface", async () => {
+    for (const role of ["viewer", "operator"] as const) {
+      const listFailureReports = vi.fn(() => Promise.resolve([{ id: 99 } as never]));
+      const reportSurfaces: ReportsFeatureRepository = {
+        getEvidenceAvailability: () => Promise.resolve("available"),
+        getSourceVolume: () =>
+          Promise.resolve({ rows: [], totalMessages: 0, limit: 25, longTail: null }),
+        listAlignmentObservations: () => Promise.resolve([]),
+        listReportBrowserItems: () => Promise.resolve([]),
+        listTriageBrowserItems: () => Promise.resolve([]),
+        findReportArchiveReference: () => Promise.resolve(null),
+      };
+      const response = await handleReportSurface(
+        request("/api/v1/report-surface?policyDomain=example.invalid"),
+        {
+          ...baseDependencies(),
+          accessVerification: {
+            verifyToken: vi.fn(() =>
+              Promise.resolve(
+                attachAccessAuthorization(
+                  { email: `${role}@example.invalid` },
+                  {
+                    identityKey: `${role}@example.invalid`,
+                    role,
+                    source: "identity-role",
+                    bootstrapOpen: false,
+                  },
+                ),
+              ),
+            ),
+          },
+          reportSurfaces,
+          failureReports: {
+            listFailureReports,
+            findFailureReport: () => Promise.resolve(null),
+          },
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(listFailureReports).not.toHaveBeenCalled();
+      await expect(response.json()).resolves.toMatchObject({
+        status: "ok",
+        data: {
+          failureReports: [],
+        },
+      });
+    }
   });
 
   it("returns explicit empty selector coverage and compliance gaps", async () => {

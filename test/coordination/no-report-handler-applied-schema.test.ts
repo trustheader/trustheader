@@ -315,7 +315,7 @@ it("reconciles one stable no-report rule across domain lifecycle changes", async
     createD1NoReportProvider(database).load(noReportContext(tenantId, policyDomain)),
   ).resolves.toBeNull();
   const retained = await noReportRule(database, tenantId, policyDomain);
-  expect(retained).toMatchObject({ id: firstRule.id, is_enabled: 1 });
+  expect(retained).toMatchObject({ id: firstRule.id, is_enabled: 0 });
 
   await store.insert(tenantId, policyDomain, "central", "d".repeat(48), readdedAt);
   const reconciled = await noReportRule(database, tenantId, policyDomain);

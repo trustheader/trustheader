@@ -9,16 +9,16 @@ import type {
   OverviewAlignmentDay,
   OverviewAssessmentActivityInput,
   OverviewAssessmentDayInput,
-  OverviewInput,
   OverviewReportActivityInput,
-  OverviewRollupInput,
+  OverviewTrafficPopulation,
 } from "./model";
+import type { OverviewInputWithSummary, OverviewTrafficSummary } from "./projection";
 
 const RANGE_DAYS = 30;
 const DAY_SECONDS = 86_400;
 
 export interface OverviewRepository {
-  load(tenantId: string): Promise<OverviewInput>;
+  load(tenantId: string): Promise<OverviewInputWithSummary>;
 }
 
 export function createD1OverviewRepository(options: {
@@ -69,53 +69,68 @@ export function createD1OverviewRepository(options: {
 
       const since = Math.floor(now.getTime() / 1_000) - RANGE_DAYS * DAY_SECONDS;
       const until = Math.floor(now.getTime() / 1_000);
-      const rollupRows = await prepareTenantScoped(
+      const summaryRows = await prepareTenantScoped(
         options.database,
         tenant,
-        `SELECT
-           row.tenant_id,
-           1 AS sample_interval,
-           SUM(row.count) AS message_count,
-           row.source_ip,
-           row.dkim_evaluated,
-           row.spf_evaluated,
-           CASE
-             WHEN (
-               SELECT override.decision
-               FROM report_authenticity_override AS override
-               WHERE override.tenant_id = report.tenant_id
-                 AND override.report_id = report.id
-               ORDER BY override.commit_order DESC
-               LIMIT 1
-             ) = 'include' THEN 'operator-included'
-             WHEN report.authenticity_effective_disposition = 'include' THEN 'authentically-included'
-             ELSE 'unassessed'
-           END AS inclusion_origin
-         FROM dmarc_row AS row
-         INNER JOIN report
-           ON report.tenant_id = row.tenant_id
-          AND report.id = row.report_id
-         INNER JOIN monitored_domain AS domain
-           ON domain.tenant_id = report.tenant_id
-          AND domain.domain = report.policy_domain
-          AND domain.is_active = 1
-         WHERE row.tenant_id = ?
-           AND report.tenant_id = ?
-           AND report.period_end >= ?
-           AND report.period_start < ?
-           AND (report.authenticity_effective_disposition IS NULL
-             OR report.authenticity_effective_disposition = 'include')
-         GROUP BY
-           row.tenant_id, row.source_ip,
-           row.dkim_evaluated, row.spf_evaluated, inclusion_origin
-         ORDER BY row.source_ip, row.dkim_evaluated, row.spf_evaluated, inclusion_origin
-         LIMIT 5001`,
+        `WITH evaluated AS (
+           SELECT
+             report.tenant_id,
+             row.source_ip,
+             row.count,
+             lower(trim(row.dkim_evaluated)) AS dkim,
+             lower(trim(row.spf_evaluated)) AS spf,
+             CASE
+               WHEN (
+                 SELECT override.decision
+                 FROM report_authenticity_override AS override
+                 WHERE override.tenant_id = report.tenant_id
+                   AND override.report_id = report.id
+                 ORDER BY override.commit_order DESC
+                 LIMIT 1
+               ) = 'include' THEN 'operator-included'
+               WHEN report.authenticity_effective_disposition = 'include' THEN 'authentically-included'
+               ELSE 'unassessed'
+             END AS inclusion_origin
+           FROM monitored_domain AS domain
+           INNER JOIN report
+             ON report.tenant_id = domain.tenant_id
+            AND domain.domain = report.policy_domain
+           INNER JOIN dmarc_row AS row
+             ON row.tenant_id = report.tenant_id
+            AND row.report_id = report.id
+           WHERE domain.tenant_id = ?
+             AND domain.is_active = 1
+             AND report.tenant_id = ?
+             AND report.report_type = 'dmarc-aggregate'
+             AND report.period_end >= ?
+             AND report.period_start < ?
+             AND (report.authenticity_effective_disposition IS NULL
+               OR report.authenticity_effective_disposition = 'include')
+         )
+         SELECT
+           tenant_id,
+           'total' AS bucket,
+           COALESCE(SUM(count), 0) AS message_volume,
+           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0 END), 0) AS aligned_messages,
+           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' OR (dkim = 'fail' AND spf = 'fail')
+               THEN count ELSE 0 END), 0) AS evaluated_messages,
+           COUNT(DISTINCT source_ip) AS sending_sources
+         FROM evaluated
+         GROUP BY tenant_id
+         UNION ALL
+         SELECT
+           tenant_id,
+           inclusion_origin AS bucket,
+           COALESCE(SUM(count), 0) AS message_volume,
+           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0 END), 0) AS aligned_messages,
+           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' OR (dkim = 'fail' AND spf = 'fail')
+               THEN count ELSE 0 END), 0) AS evaluated_messages,
+           COUNT(DISTINCT source_ip) AS sending_sources
+         FROM evaluated
+         GROUP BY tenant_id, inclusion_origin`,
         [tenant, since, until],
       ).all();
-      if (rollupRows.results.length > 5_000) {
-        throw new Error("overview rollup row limit exceeded");
-      }
-      const rollups = rollupRows.results.map((value) => rollupFromRow(value, tenant));
+      const rollupSummary = trafficSummaryFromRows(summaryRows.results, tenant);
 
       const rules = await options.alerts.listRules(tenant);
       const undeliverableAlertRules = rules.filter(
@@ -142,7 +157,8 @@ export function createD1OverviewRepository(options: {
         reports,
         assessmentDays,
         domains,
-        rollups,
+        rollups: [],
+        rollupSummary,
         alerts: history.map((event) => ({
           eventId: event.eventId,
           eventType: event.eventType,
@@ -276,27 +292,56 @@ function calendarDay(value: unknown): string {
   return value;
 }
 
-function rollupFromRow(value: unknown, tenantId: string): OverviewRollupInput {
-  const row = tenantRow(value, tenantId, "overview rollup");
-  return {
-    _sample_interval: positiveInteger(row.sample_interval, "sample interval"),
-    messageCount: nonnegativeInteger(row.message_count, "message count"),
-    sourceIp: nonemptyString(row.source_ip, "source IP"),
-    dkimEvaluated: nonemptyString(row.dkim_evaluated, "DKIM result"),
-    spfEvaluated: nonemptyString(row.spf_evaluated, "SPF result"),
-    inclusionOrigin: inclusionOrigin(row.inclusion_origin),
-  };
+function emptyTrafficPopulation(): OverviewTrafficPopulation {
+  return Object.freeze({
+    messageVolume: 0,
+    alignedPassRate: null,
+    sendingSources: 0,
+  });
 }
 
-function inclusionOrigin(value: unknown): OverviewRollupInput["inclusionOrigin"] {
-  if (
-    value === "authentically-included" ||
-    value === "operator-included" ||
-    value === "unassessed"
-  ) {
-    return value;
+function trafficSummaryFromRows(
+  rows: readonly unknown[],
+  tenantId: string,
+): OverviewTrafficSummary {
+  let total = emptyTrafficPopulation();
+  let authenticallyIncluded = emptyTrafficPopulation();
+  let operatorIncluded = emptyTrafficPopulation();
+  let unassessed = emptyTrafficPopulation();
+
+  for (const value of rows) {
+    const row = tenantRow(value, tenantId, "overview rollup summary");
+    const bucket = nonemptyString(row.bucket, "overview rollup bucket");
+    const messageVolume = nonnegativeInteger(row.message_volume, "message volume");
+    const alignedMessages = nonnegativeInteger(row.aligned_messages, "aligned messages");
+    const evaluatedMessages = nonnegativeInteger(row.evaluated_messages, "evaluated messages");
+    const sendingSources = nonnegativeInteger(row.sending_sources, "sending sources");
+    if (alignedMessages > evaluatedMessages) {
+      throw new Error("overview rollup summary aligned messages exceed evaluated messages");
+    }
+    const population: OverviewTrafficPopulation = Object.freeze({
+      messageVolume,
+      alignedPassRate:
+        evaluatedMessages === 0
+          ? null
+          : Math.round((alignedMessages / evaluatedMessages) * 10_000) / 100,
+      sendingSources,
+    });
+    if (bucket === "total") total = population;
+    else if (bucket === "authentically-included") authenticallyIncluded = population;
+    else if (bucket === "operator-included") operatorIncluded = population;
+    else if (bucket === "unassessed") unassessed = population;
+    else throw new Error("overview rollup inclusion origin is invalid");
   }
-  throw new Error("overview rollup inclusion origin is invalid");
+
+  return Object.freeze({
+    ...total,
+    authenticityOrigins: Object.freeze({
+      authenticallyIncluded,
+      operatorIncluded,
+      unassessed,
+    }),
+  });
 }
 
 function assessmentFromRow(value: unknown, tenantId: string): OverviewAssessmentActivityInput {

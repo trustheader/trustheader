@@ -1,4 +1,5 @@
 import { lookupTxt } from "../../assessment/checks/dmarc/dns";
+import { parseDmarcRecord } from "../../assessment/checks/dmarc/record";
 import { parseMxRecords } from "../../assessment/checks/mx/dns";
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { reportAddressFor } from "../../domains/records";
@@ -10,7 +11,8 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const LOCKDOWN_PATH = "/api/v1/lockdown";
 export const LOCKDOWN_VERIFY_PATH = "/api/v1/lockdown/verify";
-const allowedQueryKeys = new Set(["policyDomain"]);
+const allowedGetQueryKeys = new Set(["policyDomain", "subdomain"]);
+const allowedPostQueryKeys = new Set(["policyDomain"]);
 const MAX_REFRESH_DOMAINS = 32;
 
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -121,6 +123,7 @@ export async function handle(
   if (request.method !== expectedMethod) {
     return apiError(405, "method-not-allowed", "Method not allowed", { allow: expectedMethod });
   }
+  const allowedQueryKeys = request.method === "GET" ? allowedGetQueryKeys : allowedPostQueryKeys;
   if (
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key))
@@ -130,6 +133,13 @@ export async function handle(
   const values = url.searchParams.getAll("policyDomain");
   const policyDomain = values.length === 1 ? normalizeDomain(values[0] ?? "") : null;
   if (policyDomain === null) return invalidRequest();
+  const subdomainValues = url.searchParams.getAll("subdomain");
+  if (subdomainValues.length > 1) return invalidRequest();
+  const subdomain =
+    subdomainValues.length === 1
+      ? normalizeSubdomain(subdomainValues[0] ?? "", policyDomain)
+      : null;
+  if (subdomainValues.length === 1 && subdomain === null) return invalidRequest();
 
   const store = lockdownStore(context);
   if (store === null) return apiError(500, "configuration-error", "Internal configuration error");
@@ -157,7 +167,12 @@ export async function handle(
       return apiSuccess(guide(policyDomain, domain, verification));
     }
     return apiSuccess(
-      guide(policyDomain, domain, await store.load(context.tenantId, policyDomain)),
+      guide(
+        policyDomain,
+        domain,
+        subdomain === null ? await store.load(context.tenantId, policyDomain) : null,
+        subdomain,
+      ),
     );
   } catch {
     return apiError(500, "internal-error", "Internal server error");
@@ -173,21 +188,20 @@ export function createLockdownVerifier(options: {
   return {
     async verify(tenantId, policyDomain, reportAddress) {
       const domain = requiredDomain(policyDomain);
-      const expected = generatedLockdownRecords(domain, reportAddress);
+      const destination = requiredReportAddress(reportAddress);
+      const expected = generatedLockdownRecords(domain, destination);
       const [mx, spf, dmarc, count] = await Promise.allSettled([
         lookupMx(options.resolver, domain),
-        lookupTxt(options.resolver, domain).then((result) => result.records),
-        lookupTxt(options.resolver, `_dmarc.${domain}`).then((result) => result.records),
+        lookupTxt(options.resolver, domain).then((result) => result.records.filter(isSpfTxtRecord)),
+        lookupTxt(options.resolver, `_dmarc.${domain}`).then((result) =>
+          result.records.filter(isDmarcTxtRecord),
+        ),
         options.observedMessageCount(tenantId, domain),
       ]);
       const records = Object.freeze([
         observation("mx-null", expected[0]?.value ?? "0 .", mx),
-        observation("spf", expected[1]?.value ?? "v=spf1 -all", spf),
-        observation(
-          "dmarc",
-          expected[2]?.value ?? "v=DMARC1; p=reject; sp=reject; np=reject",
-          dmarc,
-        ),
+        spfObservation(spf),
+        dmarcObservation(destination, dmarc),
       ]);
       const observedMessageCount =
         count.status === "fulfilled" &&
@@ -372,14 +386,17 @@ function guide(
   policyDomain: string,
   domain: LockdownDomain,
   verification: LockdownVerification | null,
+  subdomain: string | null = null,
 ) {
   const eligible = domain.intentionallyNonSending === true;
+  const targetDomain = subdomain ?? policyDomain;
   return {
     policyDomain,
+    ...(subdomain === null ? {} : { subdomain }),
     eligible,
     active: domain.isActive,
     publicationMode: "instructions-only" as const,
-    records: eligible ? generatedLockdownRecords(policyDomain, domain.reportAddress) : [],
+    records: eligible ? generatedLockdownRecords(targetDomain, domain.reportAddress) : [],
     verification,
     alerting: { ruleType: "lockdown-drift" as const, enabledByDefault: false },
     rollback: [
@@ -402,6 +419,64 @@ async function lookupMx(resolver: Resolver, policyDomain: string): Promise<reado
       ? `${String(record.preference)} .`
       : `${String(record.preference)} ${record.host}`,
   );
+}
+
+function isSpfTxtRecord(value: string): boolean {
+  return /^v=spf1(?:\s|$)/iu.test(value.trim());
+}
+
+function isDmarcTxtRecord(value: string): boolean {
+  return /^v\s*=\s*DMARC1\s*(?:;|$)/u.test(value.trim());
+}
+
+function spfObservation(
+  result: PromiseSettledResult<readonly string[]>,
+): LockdownRecordObservation {
+  if (result.status === "rejected") return { kind: "spf", status: "unverifiable", observed: [] };
+  const observed = Object.freeze([...result.value]);
+  const normalized = observed[0]?.trim().replace(/\s+/gu, " ").toLowerCase();
+  return {
+    kind: "spf",
+    status:
+      observed.length === 0
+        ? "missing"
+        : observed.length === 1 && normalized === "v=spf1 -all"
+          ? "matching"
+          : "mismatch",
+    observed,
+  };
+}
+
+function dmarcObservation(
+  expectedReportAddress: string,
+  result: PromiseSettledResult<readonly string[]>,
+): LockdownRecordObservation {
+  if (result.status === "rejected") return { kind: "dmarc", status: "unverifiable", observed: [] };
+  const observed = Object.freeze([...result.value]);
+  return {
+    kind: "dmarc",
+    status:
+      observed.length === 0
+        ? "missing"
+        : observed.length === 1 && matchesLockdownDmarc(observed[0] ?? "", expectedReportAddress)
+          ? "matching"
+          : "mismatch",
+    observed,
+  };
+}
+
+function matchesLockdownDmarc(record: string, expectedReportAddress: string): boolean {
+  const { valid, tags } = parseDmarcRecord(record);
+  if (!valid || tags.t === "y" || tags.p !== "reject") return false;
+  if (tags.sp !== null && tags.sp !== "reject") return false;
+  if (tags.np !== null && tags.np !== "reject") return false;
+  const expectedUri = `mailto:${expectedReportAddress.toLowerCase()}`;
+  return tags.rua?.some(({ uri }) => uri.toLowerCase() === expectedUri) ?? false;
+}
+
+function normalizeSubdomain(value: string, policyDomain: string): string | null {
+  const candidate = normalizeDomain(value);
+  return candidate !== null && candidate.endsWith(`.${policyDomain}`) ? candidate : null;
 }
 
 function observation(

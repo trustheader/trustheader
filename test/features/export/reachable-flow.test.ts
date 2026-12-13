@@ -89,7 +89,7 @@ describe("reachable export flow", () => {
         record_count: reportRow.record_count,
       },
     ]);
-    expect(verifyToken).toHaveBeenCalledTimes(2);
+    expect(verifyToken).toHaveBeenCalledOnce();
     expect(captures).toHaveLength(1);
     expect(captures[0]?.sql).toContain("WHERE r.tenant_id = ?");
     expect(captures[0]?.values).toEqual(["default", "example.invalid", 1]);

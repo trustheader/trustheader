@@ -10,6 +10,7 @@ import {
   validNewAttempt,
 } from "../alerting/repository";
 import type { AlertSeverity } from "../shared/types";
+import { chunkArray } from "./d1-chunks";
 import type {
   AlertApiStore,
   AlertAttemptOutcome,
@@ -20,6 +21,20 @@ import type {
   DeletedAlertChannel,
   NewAlertChannel,
 } from "./alerts";
+
+export class AlertChannelConflictError extends Error {
+  constructor(message = "Alert channel already exists") {
+    super(message);
+    this.name = "AlertChannelConflictError";
+  }
+}
+
+export class AlertValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AlertValidationError";
+  }
+}
 
 export interface AlertStoreQuery {
   readonly sql: string;
@@ -223,18 +238,26 @@ export function createAlertApiStore(
       const tenant = requiredTenant(tenantId);
       validNewChannel(input, approvedExternalHosts);
       const createdAt = currentTime().toISOString();
-      const row = await database.first({
-        sql: `
-          INSERT INTO alert_channel (
-            tenant_id, channel_id, kind, enabled, target, created_at,
-            last_attempt_at, last_outcome
-          ) VALUES (?, ?, ?, 1, ?, ?, NULL, NULL)
-          RETURNING
-            tenant_id, channel_id, kind, enabled, target, created_at,
-            last_attempt_at, last_outcome
-        `,
-        params: [tenant, input.channelId, input.kind, input.target, createdAt],
-      });
+      let row: Record<string, unknown> | null;
+      try {
+        row = await database.first({
+          sql: `
+            INSERT INTO alert_channel (
+              tenant_id, channel_id, kind, enabled, target, created_at,
+              last_attempt_at, last_outcome
+            ) VALUES (?, ?, ?, 1, ?, ?, NULL, NULL)
+            RETURNING
+              tenant_id, channel_id, kind, enabled, target, created_at,
+              last_attempt_at, last_outcome
+          `,
+          params: [tenant, input.channelId, input.kind, input.target, createdAt],
+        });
+      } catch (error) {
+        if (isUniqueConstraintError(error)) {
+          throw new AlertChannelConflictError("Alert channel already exists");
+        }
+        throw error;
+      }
       if (row === null) throw new Error("alert channel insert returned no row");
       return publicChannelFromRow(row, tenant);
     },
@@ -265,7 +288,9 @@ export function createAlertApiStore(
       });
       if (enabledNoReport !== null) {
         assertTenantRow(enabledNoReport, tenant, "enabled no-report rule");
-        throw new Error("an enabled no-report rule must retain at least one channel");
+        throw new AlertValidationError(
+          "an enabled no-report rule must retain at least one channel",
+        );
       }
       const updatedAt = currentTime().toISOString();
       const [detachedRows = [], deletedRows = []] = await database.batch([
@@ -391,28 +416,34 @@ export function createAlertApiStore(
       });
       const digests = rows.map((row) => digestFromRow(row, tenant));
       if (digests.length === 0) return [];
-      const placeholders = digests.map(() => "?").join(", ");
       const digestIds = digests.map((digest) => digest.digestId);
-      const memberRows = await database.all({
-        sql: `
-          SELECT tenant_id, digest_id, event_id, channel_id
-          FROM alert_digest_member
-          WHERE tenant_id = ? AND digest_id IN (${placeholders})
-          ORDER BY digest_id, event_id
-        `,
-        params: [tenant, ...digestIds],
-      });
-      const attemptRows = await database.all({
-        sql: `
-          SELECT
-            tenant_id, attempt_id, event_id, digest_id, channel_id,
-            attempt_number, at, outcome, status_code, detail, idempotency_key
-          FROM alert_delivery_attempt
-          WHERE tenant_id = ? AND digest_id IN (${placeholders})
-          ORDER BY at, attempt_number, attempt_id
-        `,
-        params: [tenant, ...digestIds],
-      });
+      const memberRows: Record<string, unknown>[] = [];
+      const attemptRows: Record<string, unknown>[] = [];
+      for (const chunk of chunkArray(digestIds)) {
+        const placeholders = chunk.map(() => "?").join(", ");
+        const chunkMemberRows = await database.all({
+          sql: `
+            SELECT tenant_id, digest_id, event_id, channel_id
+            FROM alert_digest_member
+            WHERE tenant_id = ? AND digest_id IN (${placeholders})
+            ORDER BY digest_id, event_id
+          `,
+          params: [tenant, ...chunk],
+        });
+        const chunkAttemptRows = await database.all({
+          sql: `
+            SELECT
+              tenant_id, attempt_id, event_id, digest_id, channel_id,
+              attempt_number, at, outcome, status_code, detail, idempotency_key
+            FROM alert_delivery_attempt
+            WHERE tenant_id = ? AND digest_id IN (${placeholders})
+            ORDER BY at, attempt_number, attempt_id
+          `,
+          params: [tenant, ...chunk],
+        });
+        memberRows.push(...chunkMemberRows);
+        attemptRows.push(...chunkAttemptRows);
+      }
       const eventIdsByDigest = new Map<string, number[]>();
       for (const row of memberRows) {
         assertTenantRow(row, tenant, "alert digest member");
@@ -453,13 +484,13 @@ function mergedRule(
   patch: AlertRulePatch,
 ): Pick<AlertRuleRecord, "enabled" | "severity" | "config"> {
   if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") {
-    throw new Error("alert rule enabled state is invalid");
+    throw new AlertValidationError("alert rule enabled state is invalid");
   }
   if (patch.severity !== undefined && !isSeverity(patch.severity)) {
-    throw new Error("alert rule severity is invalid");
+    throw new AlertValidationError("alert rule severity is invalid");
   }
   if (patch.parameters !== undefined && !validParameters(patch.parameters)) {
-    throw new Error("alert rule parameters are invalid");
+    throw new AlertValidationError("alert rule parameters are invalid");
   }
   const severity = patch.severity ?? current.severity;
   const candidate = {
@@ -474,7 +505,14 @@ function mergedRule(
       severity,
     },
   };
-  const config = parseAlertRuleConfig(JSON.stringify(candidate), severity);
+  let config;
+  try {
+    config = parseAlertRuleConfig(JSON.stringify(candidate), severity);
+  } catch (error) {
+    throw new AlertValidationError(
+      error instanceof Error ? error.message : "alert rule configuration is invalid",
+    );
+  }
   return {
     enabled: patch.enabled ?? current.enabled,
     severity,
@@ -529,7 +567,7 @@ function validateNoReportMutation(
     mutation.config.scope.length !== 1 ||
     mutation.config.scope[0] !== subject
   ) {
-    throw new Error("no-report rule scope must match its subject domain");
+    throw new AlertValidationError("no-report rule scope must match its subject domain");
   }
   const interval = mutation.config.parameters.expectedReportIntervalSeconds;
   if (
@@ -538,10 +576,12 @@ function validateNoReportMutation(
     interval < 1 ||
     interval > 31_536_000
   ) {
-    throw new Error("expectedReportIntervalSeconds must be a whole number from 1 through 31536000");
+    throw new AlertValidationError(
+      "expectedReportIntervalSeconds must be a whole number from 1 through 31536000",
+    );
   }
   if (mutation.enabled && mutation.config.channelIds.length === 0) {
-    throw new Error("an enabled no-report rule requires at least one channel");
+    throw new AlertValidationError("an enabled no-report rule requires at least one channel");
   }
 }
 
@@ -653,8 +693,12 @@ function validNewChannel(
     !isChannelKind(channel.kind) ||
     !isApprovedAlertChannelTarget(channel.kind, channel.target, approvedExternalHosts)
   ) {
-    throw new Error("alert channel is invalid");
+    throw new AlertValidationError("alert channel is invalid");
   }
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return error instanceof Error && /unique constraint|primary key constraint/iu.test(error.message);
 }
 
 function targetPreview(kind: AlertChannelKind, target: string): string {

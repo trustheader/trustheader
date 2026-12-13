@@ -44,13 +44,14 @@ export function buildEvidencePack(incident: SpoofIncident, generatedAt: string):
   const verdicts = new Map<string, { verdict: string; quality: string; volume: number }>();
   const sources = new Map<string, { sourceIp: string; sourceNetwork: string }>();
   const affectedDomains = new Set<string>();
-  let totalVolume = 0;
+  if (!incident.aggregates && incident.observationCount > incident.evidence.length)
+    throw new Error("Incomplete incident evidence requires aggregates.");
   for (const observation of incident.evidence) {
-    totalVolume += observation.volume;
     sources.set(`${observation.sourceIp}\u0000${observation.sourceNetwork}`, {
       sourceIp: observation.sourceIp,
       sourceNetwork: observation.sourceNetwork,
     });
+    if (incident.aggregates) continue;
     affectedDomains.add(observation.policyDomain);
     if (observation.recipientDomain !== null) affectedDomains.add(observation.recipientDomain);
     const key = `${observation.verdict}\u0000${observation.verdictQuality}`;
@@ -61,6 +62,10 @@ export function buildEvidencePack(incident: SpoofIncident, generatedAt: string):
       volume: (current?.volume ?? 0) + observation.volume,
     });
   }
+  const totals = incident.aggregates ?? {
+    verdicts: [...verdicts.values()],
+    affectedDomains: [...affectedDomains],
+  };
   return {
     kind: "spoof-abuse-evidence-pack",
     generatedAt,
@@ -72,9 +77,9 @@ export function buildEvidencePack(incident: SpoofIncident, generatedAt: string):
       sourceEntity: incident.sourceEntity ?? null,
     },
     observedSources: [...sources.values()].sort((a, b) => a.sourceIp.localeCompare(b.sourceIp)),
-    totalVolume,
-    verdicts: [...verdicts.values()].sort((a, b) => a.verdict.localeCompare(b.verdict)),
-    affectedDomains: [...affectedDomains].sort(),
+    totalVolume: totals.verdicts.reduce((sum, item) => sum + item.volume, 0),
+    verdicts: [...totals.verdicts].sort((a, b) => a.verdict.localeCompare(b.verdict)),
+    affectedDomains: [...totals.affectedDomains].sort(),
     provenance: incident.evidence.map((observation) => ({
       reportId: observation.reportId,
       reporterOrg: observation.reporterOrg,

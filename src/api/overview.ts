@@ -6,6 +6,7 @@ import {
   type AccessVerificationOptions,
 } from "../security/access";
 import {
+  accessAuthorizationFromPayload,
   identityKeyFromAccessPayload,
   resolveAccessAuthorization,
   roleResolutionEnvironment,
@@ -50,9 +51,10 @@ export async function handleOverviewRequest(
     const input = await dependencies.overview.load(requiredTenant(dependencies.tenantId));
     const roles = roleResolutionEnvironment(dependencies.accessEnvironment);
     const authorization =
-      roles === null || identityKeyFromAccessPayload(payload) === null
+      accessAuthorizationFromPayload(payload) ??
+      (roles === null || identityKeyFromAccessPayload(payload) === null
         ? null
-        : await resolveAccessAuthorization(payload, roles).catch(() => null);
+        : await resolveAccessAuthorization(payload, roles).catch(() => null));
     return apiSuccess({
       overview: projectOverview(input),
       ...(authorization === null

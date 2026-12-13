@@ -64,10 +64,22 @@ interface SourceEntityRow {
   readonly unassessed_messages?: number;
 }
 
+export interface SourceEntitiesPage {
+  readonly entities: readonly SourceEntity[];
+  readonly truncated: boolean;
+}
+
 export async function loadSourceEntities(
   database: SourceDatabase,
   tenantId: string,
 ): Promise<readonly SourceEntity[]> {
+  return (await loadSourceEntitiesPage(database, tenantId)).entities;
+}
+
+export async function loadSourceEntitiesPage(
+  database: SourceDatabase,
+  tenantId: string,
+): Promise<SourceEntitiesPage> {
   const tenant = requiredTenant(tenantId);
   const rows = await database.all<SourceEntityRow>({
     sql: `
@@ -139,10 +151,19 @@ export async function loadSourceEntities(
   if (rows.some((row) => row.tenant_id !== tenant)) {
     throw new Error("Source entity query crossed the tenant boundary.");
   }
+  const rowLimitExceeded = rows.length > 1_000;
+  const boundedRows = rowLimitExceeded ? rows.slice(0, 1_000) : rows;
   const grouped = new Map<string, SourceEntityRow[]>();
-  for (const row of rows)
-    grouped.set(row.entity_key, [...(grouped.get(row.entity_key) ?? []), row]);
-  return Object.freeze(
+  for (const row of boundedRows) {
+    let bucket = grouped.get(row.entity_key);
+    if (bucket === undefined) {
+      bucket = [];
+      grouped.set(row.entity_key, bucket);
+    }
+    bucket.push(row);
+  }
+  const truncated = rowLimitExceeded || grouped.size > 100;
+  const entities = Object.freeze(
     [...grouped.values()].slice(0, 100).map((entityRows) => {
       const first = entityRows[0];
       if (first === undefined) throw new Error("Source entity projection is empty.");
@@ -171,6 +192,7 @@ export async function loadSourceEntities(
       });
     }),
   );
+  return Object.freeze({ entities, truncated });
 }
 
 export async function saveSourceEntityDecision(

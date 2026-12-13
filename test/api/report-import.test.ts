@@ -11,6 +11,7 @@ import {
 } from "../../src/api/report-import";
 import type { MonitoredDomainStore } from "../../src/data/domains";
 import type { ReportArchiveReference } from "../../src/features/reports/models";
+import { attachAccessAuthorization } from "../../src/security/roles";
 import type { MonitoredDomainRow } from "../../src/shared/types";
 import type { ArchiveBucket, ArchiveRawInput } from "../../src/storage/archive";
 
@@ -58,7 +59,9 @@ function dependencies(overrides: Partial<ReportImportDependencies> = {}): Report
   return {
     accessEnvironment,
     accessVerification: {
-      verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
+      verifyToken: vi.fn(
+        (): Promise<import("jose").JWTPayload> => Promise.resolve({ sub: "user-1" }),
+      ),
     },
     tenantId: "tenant-a",
     reportingDomain: "reports.example.invalid",
@@ -453,6 +456,63 @@ describe("archive reprocess API", () => {
     });
     expect(archive.get).not.toHaveBeenCalled();
   });
+
+  it("reprocesses raw/unknown keys for parsed report types using R2 head without get", async () => {
+    for (const reportType of ["dmarc-aggregate", "dmarc-failure", "tlsrpt"] as const) {
+      const unknownKey = "raw/unknown/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml";
+      const head = vi.fn(() =>
+        Promise.resolve({
+          customMetadata: {
+            "envelope-from": "operator-upload@invalid",
+            "envelope-to": `${TOKEN}@reports.example.invalid`,
+            "ingest-origin": "operator-upload",
+            "message-id": "",
+            "received-at": RECEIVED_AT,
+            "raw-size": "11",
+            sha256: SHA256,
+          },
+        }),
+      );
+      const archive = {
+        ...archiveBucket(),
+        head,
+      };
+      const send = vi.fn(() => Promise.resolve());
+      const response = await handleReportImportRequest(
+        new Request("https://dashboard.example.invalid/api/v1/reports/reprocess", {
+          method: "POST",
+          headers: {
+            "cf-access-jwt-assertion": "synthetic-access-token",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ reportId: 41 }),
+        }),
+        dependencies({
+          archive,
+          queue: { send },
+          reports: {
+            findReportArchiveReference: vi.fn(() =>
+              Promise.resolve<ReportArchiveReference>({
+                reportId: 41,
+                reportType,
+                r2Key: unknownKey,
+              }),
+            ),
+          },
+        }),
+      );
+
+      expect(response.status).toBe(202);
+      expect(head).toHaveBeenCalledWith(unknownKey);
+      expect(archive.get).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          r2Key: unknownKey,
+          reportTypeHint: reportType,
+        }),
+      );
+    }
+  });
 });
 
 describe("raw report retrieval and evidence API", () => {
@@ -460,7 +520,9 @@ describe("raw report retrieval and evidence API", () => {
     return {
       accessEnvironment,
       accessVerification: {
-        verifyToken: vi.fn(() => Promise.resolve({ sub: "user-1" })),
+        verifyToken: vi.fn(
+          (): Promise<import("jose").JWTPayload> => Promise.resolve({ sub: "user-1" }),
+        ),
       },
       tenantId: "tenant-a",
       reports: {
@@ -600,5 +662,68 @@ describe("raw report retrieval and evidence API", () => {
       status: "ok",
       data: { evidence: { reportId: 12, rawSize: 11 } },
     });
+  });
+
+  it("blocks viewer and operator from raw and evidence retrieval of dmarc-failure reports", async () => {
+    for (const role of ["viewer", "operator"] as const) {
+      for (const suffix of ["raw", "evidence"] as const) {
+        const deps = archiveDependencies();
+        deps.accessVerification.verifyToken = vi.fn(() =>
+          Promise.resolve(
+            attachAccessAuthorization(
+              { email: `${role}@example.invalid` },
+              {
+                identityKey: `${role}@example.invalid`,
+                role,
+                source: "identity-role",
+                bootstrapOpen: false,
+              },
+            ),
+          ),
+        );
+        deps.reports.findReportArchiveReference.mockResolvedValueOnce({
+          reportId: 12,
+          reportType: "dmarc-failure",
+          r2Key: "raw/dmarc-failure/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml",
+        });
+
+        const response = await handleReportArchiveRequest(retrievalRequest(suffix), deps);
+
+        expect(response.status).toBe(403);
+        await expect(response.json()).resolves.toMatchObject({
+          status: "error",
+          error: { code: "access-denied" },
+        });
+        expect(deps.archive.get).not.toHaveBeenCalled();
+        expect(deps.reports.findReportEvidence).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("allows admin to retrieve raw and evidence for dmarc-failure reports", async () => {
+    for (const suffix of ["raw", "evidence"] as const) {
+      const deps = archiveDependencies();
+      deps.accessVerification.verifyToken = vi.fn(() =>
+        Promise.resolve(
+          attachAccessAuthorization(
+            { email: "admin@example.invalid" },
+            {
+              identityKey: "admin@example.invalid",
+              role: "admin",
+              source: "identity-role",
+              bootstrapOpen: false,
+            },
+          ),
+        ),
+      );
+      deps.reports.findReportArchiveReference.mockResolvedValueOnce({
+        reportId: 12,
+        reportType: "dmarc-failure",
+        r2Key: "raw/dmarc-failure/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml",
+      });
+
+      const response = await handleReportArchiveRequest(retrievalRequest(suffix), deps);
+      expect(response.status).toBe(200);
+    }
   });
 });

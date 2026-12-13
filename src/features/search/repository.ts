@@ -65,8 +65,8 @@ export function createD1SearchRepository(database: TenantDatabase): SearchReposi
         read(
           database,
           tenantId,
-          `SELECT tenant_id, id, policy_domain FROM report WHERE tenant_id = ? AND CAST(id AS TEXT) LIKE ? ESCAPE '\\' ORDER BY received_at DESC, id DESC LIMIT ?`,
-          [pattern, SEARCH_RESULT_LIMIT + 1],
+          `SELECT tenant_id, id, policy_domain FROM report WHERE tenant_id = ? AND (CAST(id AS TEXT) LIKE ? ESCAPE '\\' OR external_report_id LIKE ? ESCAPE '\\' COLLATE NOCASE) ORDER BY received_at DESC, id DESC LIMIT ?`,
+          [pattern, pattern, SEARCH_RESULT_LIMIT + 1],
         ),
       ]);
       for (const rows of reads) assertTenantRows(tenantId, rows);

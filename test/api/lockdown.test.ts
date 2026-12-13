@@ -133,6 +133,22 @@ describe("non-sending lockdown API", () => {
     expect(verify).not.toHaveBeenCalled();
   });
 
+  it("reports DMARC drift when test mode relaxes an otherwise matching reject policy", async () => {
+    const verify = (tags: string) =>
+      createLockdownVerifier({
+        resolver: resolver({}, tags),
+        observedMessageCount: async () => 0,
+      }).verify("tenant-a", "example.invalid", "aggregate@reports.example.invalid");
+
+    await expect(verify("; t=n")).resolves.toMatchObject({ status: "locked" });
+    await expect(verify("; t = Y")).resolves.toMatchObject({
+      status: "record-drift",
+      records: expect.arrayContaining([
+        expect.objectContaining({ kind: "dmarc", status: "mismatch" }),
+      ]),
+    });
+  });
+
   it("keeps DNS uncertainty distinct from record drift", async () => {
     const verifier = createLockdownVerifier({
       resolver: resolver({ TXT: new Error("resolver unavailable") }),
@@ -250,7 +266,7 @@ function stateStore(overrides: Partial<LockdownStateStore> = {}): LockdownStateS
   };
 }
 
-function resolver(failures: Partial<Record<"MX" | "TXT", Error>>): Resolver {
+function resolver(failures: Partial<Record<"MX" | "TXT", Error>>, extraTags = ""): Resolver {
   return {
     query: vi.fn(async (name, type) => {
       const failure = failures[type === "MX" ? "MX" : "TXT"];
@@ -264,7 +280,7 @@ function resolver(failures: Partial<Record<"MX" | "TXT", Error>>): Resolver {
                 type: 16,
                 TTL: 60,
                 data: name.startsWith("_dmarc.")
-                  ? "v=DMARC1; p=reject; sp=reject; np=reject; rua=mailto:aggregate@reports.example.invalid"
+                  ? `v=DMARC1; p=reject; sp=reject; np=reject; rua=mailto:aggregate@reports.example.invalid${extraTags}`
                   : "v=spf1 -all",
               },
             ];

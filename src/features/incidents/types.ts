@@ -44,7 +44,13 @@ export interface IncidentTimelineEntry {
   readonly detail: string;
 }
 
+export interface IncidentAggregates {
+  readonly verdicts: readonly { verdict: string; quality: string; volume: number }[];
+  readonly affectedDomains: readonly string[];
+}
+
 export interface SpoofIncident extends IncidentSummary {
+  readonly aggregates?: IncidentAggregates;
   readonly evidence: readonly IncidentEvidenceObservation[];
   readonly timeline: readonly IncidentTimelineEntry[];
 }
@@ -62,7 +68,7 @@ export interface IncidentUpdate {
 
 export interface IncidentRepository {
   list(tenantId: string): Promise<readonly IncidentSummary[]>;
-  get(tenantId: string, incidentId: string): Promise<SpoofIncident | null>;
+  get(tenantId: string, incidentId: string, purpose?: "artifact"): Promise<SpoofIncident | null>;
   cluster(observation: SpoofObservationInput): Promise<SpoofIncident>;
   update(
     tenantId: string,

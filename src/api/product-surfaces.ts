@@ -1,3 +1,5 @@
+import type { JWTPayload } from "jose";
+
 import { createCheckCatalogue } from "../assessment/catalogue";
 import { assessmentRegistry } from "../assessment/index";
 import type {
@@ -35,6 +37,7 @@ import {
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import { accessAuthorizationFromPayload } from "../security/roles";
 import { parseIpv6 } from "../shared/ip";
 import { FAILURE_REPORT_PRIVACY_NOTICE } from "../storage/failure-retention";
 import { apiError, apiSuccess } from "./http";
@@ -60,8 +63,8 @@ export async function handleReportSurface(
   request: Request,
   dependencies: ProductSurfaceDependencies,
 ): Promise<Response> {
-  const rejected = await authenticate(request, dependencies);
-  if (rejected !== null) return rejected;
+  const auth = await authenticateIdentity(request, dependencies);
+  if ("error" in auth) return auth.error;
   if (request.method !== "GET") return methodNotAllowed();
   if (
     request.body !== null ||
@@ -102,11 +105,14 @@ export async function handleReportSurface(
       query.policyDomain,
       query.limit,
     );
-    const failureReports = await dependencies.failureReports.listFailureReports(
-      requiredTenantId(dependencies.tenantId),
-      query.policyDomain,
-      query.limit,
-    );
+    const canReadFailureReports = accessAuthorizationFromPayload(auth.identity)?.role === "admin";
+    const failureReports = canReadFailureReports
+      ? await dependencies.failureReports.listFailureReports(
+          requiredTenantId(dependencies.tenantId),
+          query.policyDomain,
+          query.limit,
+        )
+      : [];
     return apiSuccess({
       policyDomain: query.policyDomain,
       sourceVolume: {
@@ -329,24 +335,32 @@ export async function handleTlsSurface(
   }
 }
 
-async function authenticate(
+async function authenticateIdentity(
   request: Request,
   dependencies: ProductSurfaceDependencies,
-): Promise<Response | null> {
+): Promise<{ readonly identity: JWTPayload } | { readonly error: Response }> {
   try {
-    await authenticateAccessRequest(
+    const identity = await authenticateAccessRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
     );
-    return null;
+    return { identity };
   } catch (error) {
-    if (error instanceof AccessConfigurationError) return configurationError();
+    if (error instanceof AccessConfigurationError) return { error: configurationError() };
     if (error instanceof AccessTokenMissingError) {
-      return apiError(401, "authentication-required", "Authentication is required");
+      return { error: apiError(401, "authentication-required", "Authentication is required") };
     }
-    return apiError(403, "access-denied", "Access denied");
+    return { error: apiError(403, "access-denied", "Access denied") };
   }
+}
+
+async function authenticate(
+  request: Request,
+  dependencies: ProductSurfaceDependencies,
+): Promise<Response | null> {
+  const auth = await authenticateIdentity(request, dependencies);
+  return "error" in auth ? auth.error : null;
 }
 
 function reportSurfaceQuery(url: URL): ReportBrowserQuery | null {

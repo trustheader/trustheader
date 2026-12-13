@@ -52,7 +52,11 @@ export async function handle(
   const domain = url.pathname === collectionPath ? null : correspondentDomain(url.pathname);
   if (url.pathname !== collectionPath && domain === null) return invalidRequest();
   try {
-    const correspondents = await loadCorrespondents(context.sourceSurfaces, context.tenantId);
+    const correspondents = await loadCorrespondents(
+      context.sourceSurfaces,
+      context.tenantId,
+      domain,
+    );
     const quality = await loadInboundQuality(contextWithQuality, context.tenantId);
     const extractionLoss = await readInboundExtractionLoss(contextWithQuality, context.tenantId);
     if (url.pathname === collectionPath) {

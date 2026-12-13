@@ -97,6 +97,21 @@ describe("domain removal with large snapshot history", () => {
   const snapshotCount = 23;
   const batchSize = 5;
 
+  it("keeps snapshots when the domain delete fails", async () => {
+    const database = requiredDatabase();
+    const domain = "rollback.example.invalid";
+    await seedDomainWithSnapshots(database, domain, snapshotCount);
+    await database
+      .prepare(
+        "CREATE TRIGGER fail_removal BEFORE DELETE ON monitored_domain WHEN OLD.domain = 'rollback.example.invalid' BEGIN SELECT RAISE(ABORT, 'forced failure'); END",
+      )
+      .run();
+    await expect(createD1MonitoredDomainStore(database).remove(tenantId, domain)).rejects.toThrow(
+      /forced failure/,
+    );
+    await expect(countRows(database, "domain_dns_snapshot", domain)).resolves.toBe(snapshotCount);
+  });
+
   it("purges snapshot history in bounded batches before the final delete", async () => {
     const database = requiredDatabase();
     const domain = "bulk-cleanup.example.invalid";
@@ -114,7 +129,7 @@ describe("domain removal with large snapshot history", () => {
     });
 
     expect(removed).toBe(true);
-    // ceil(23 / 5) full or partial batches, plus the terminating empty one.
+    // Each statement takes at most one page within the removal transaction.
     expect(purgeStatements.purges()).toBeGreaterThanOrEqual(Math.ceil(snapshotCount / batchSize));
     await expect(countRows(database, "monitored_domain", domain)).resolves.toBe(0);
     await expect(countRows(database, "domain_dns_snapshot", domain)).resolves.toBe(0);

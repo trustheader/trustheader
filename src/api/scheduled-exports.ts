@@ -108,7 +108,8 @@ export async function handleScheduledExportsRequest(
     const detail = parseScheduleDetailPath(url.pathname);
     if (detail === null) return invalidRequest();
     if (detail.artifactId !== null) {
-      if (request.method !== "GET" || hasRequestBody(request) || hasQuery(url)) {
+      if (request.method !== "GET") return methodNotAllowed("GET");
+      if (hasRequestBody(request) || hasQuery(url)) {
         return invalidRequest();
       }
       const artifact = await store.get(tenantId, detail.artifactId);

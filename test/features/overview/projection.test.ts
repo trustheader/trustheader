@@ -159,13 +159,22 @@ describe("overview projection", () => {
     expect(overview.alignedPassRate).toBe(75);
   });
 
-  it("fails visibly when a 5,001st rollup row signals a truncated query", () => {
+  it("projects more than 5,000 rollup rows without crashing", () => {
     const row = input.rollups[0];
     if (row === undefined) throw new Error("rollup fixture missing");
 
-    expect(() => projectOverview({ ...input, rollups: Array(5_001).fill(row) })).toThrow(
-      "overview rollup row limit exceeded",
-    );
+    const overview = projectOverview({
+      ...input,
+      rollups: Array.from({ length: 5_001 }, (_, index) => ({
+        ...row,
+        sourceIp: `192.0.2.${String(index)}`,
+        messageCount: 1,
+        _sample_interval: 1,
+      })),
+    });
+
+    expect(overview.sendingSources).toBe(5_001);
+    expect(overview.messageVolume).toBe(5_001);
   });
 
   it("keeps stale, could-not-check and never-checked distinct from healthy", () => {

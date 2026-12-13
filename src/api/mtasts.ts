@@ -1,4 +1,5 @@
 import { generateMtastsPolicyPreview } from "../assessment/checks/mtasts/generation";
+import { parseMxRecords } from "../assessment/checks/mx/dns";
 import type { MonitoredDomainStore } from "../data/domains";
 import { normalizeMonitoredDomain } from "../domains/records";
 import {
@@ -80,6 +81,13 @@ export async function handleMtastsPreviewRequest(
     });
     return apiSuccess({ preview });
   } catch (error) {
+    if (isNullMxResponse(mxResponse)) {
+      return apiError(
+        422,
+        "invalid-request",
+        "MTA-STS is not applicable to domains publishing a null MX record (RFC 7505)",
+      );
+    }
     if (isUnresolvableMxResponse(mxResponse)) {
       return apiError(
         422,
@@ -92,6 +100,12 @@ export async function handleMtastsPreviewRequest(
     }
     return apiError(500, "internal-error", "Internal server error");
   }
+}
+
+function isNullMxResponse(response: DnsResponse | undefined): boolean {
+  if (response?.transport !== "json" || response.message.Status !== 0) return false;
+  const records = parseMxRecords(response.message);
+  return records.length === 1 && records[0]?.preference === 0 && records[0]?.host === "";
 }
 
 function isUnresolvableMxResponse(response: DnsResponse | undefined): boolean {

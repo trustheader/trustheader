@@ -1,3 +1,5 @@
+import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE } from "../api/d1-chunks";
+
 export const DEFAULT_AUDIT_RETENTION_DAYS = 365;
 export const MAX_AUDIT_RETENTION_DELETES_PER_RUN = 500;
 
@@ -94,15 +96,19 @@ export async function maintainAuditRetention(input: {
     .map(({ id }) => id)
     .filter((id) => Number.isSafeInteger(id) && id > 0);
   if (ids.length === 0) return { retentionDays, deleted: 0, deferred: false };
-  const result = await input.database.run({
-    sql: `DELETE FROM audit_event
-      WHERE id IN (${ids.map(() => "?").join(", ")})
-        AND occurred_at < ?`,
-    params: [...ids, cutoffAt],
-  });
+  let deleted = 0;
+  for (const chunk of chunkArray(ids, D1_IN_CLAUSE_CHUNK_SIZE - 1)) {
+    const result = await input.database.run({
+      sql: `DELETE FROM audit_event
+        WHERE id IN (${chunk.map(() => "?").join(", ")})
+          AND occurred_at < ?`,
+      params: [...chunk, cutoffAt],
+    });
+    deleted += result.changes;
+  }
   return {
     retentionDays,
-    deleted: result.changes,
+    deleted,
     deferred: candidates.length > MAX_AUDIT_RETENTION_DELETES_PER_RUN,
   };
 }

@@ -14,10 +14,24 @@ describe("domain authorization cleanup store", () => {
         { meta: { changes: 1 } },
         { meta: { changes: 1 } },
         { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
+        { meta: { changes: 1 } },
       ]),
     );
     const prepare = vi.fn((sql: string) => {
-      const statement = { sql, bind: vi.fn(() => statement), all: vi.fn(), first: vi.fn() };
+      const statement = {
+        sql,
+        bindings: [] as unknown[],
+        bind: vi.fn((...values: unknown[]) => {
+          statement.bindings = values;
+          return statement;
+        }),
+        all: vi.fn(),
+        first: vi.fn(() => Promise.resolve({ domain: "example.invalid" })),
+      };
       return statement;
     });
     const store = createD1DomainCleanupStore({ prepare, batch } as never);
@@ -31,18 +45,26 @@ describe("domain authorization cleanup store", () => {
         now: "2026-08-19T00:00:00.000Z",
       }),
     ).resolves.toBe(true);
-    // The snapshot purge runs in batches of its own first; the domain delete and the cleanup
-    // enqueue are in exactly one batch, the last, so they commit or fail together.
-    const batches = (batch.mock.calls as unknown as [{ sql: string }[]][]).map(([statements]) =>
-      statements.map((statement) => statement.sql),
+    // Snapshot deletion and the cleanup enqueue share the removal transaction.
+    const batches = (batch.mock.calls as unknown as [{ sql: string; bindings: unknown[] }[]][]).map(
+      ([statements]) => statements,
     );
     const holding = (pattern: RegExp) =>
       batches.flatMap((statements, index) =>
-        statements.some((sql) => pattern.test(sql)) ? [index] : [],
+        statements.some((statement) => pattern.test(statement.sql)) ? [index] : [],
       );
-    expect(batches.at(-1)).toHaveLength(4);
+    const finalBatch = batches.at(-1) ?? [];
+    expect(finalBatch).toHaveLength(8);
     expect(holding(/DELETE FROM monitored_domain/)).toEqual([batches.length - 1]);
     expect(holding(/INSERT INTO dns_authorization_cleanup/)).toEqual([batches.length - 1]);
+    expect(holding(/UPDATE alert_rule/)).toEqual([batches.length - 1]);
+    expect(holding(/UPDATE export_schedule/)).toEqual([batches.length - 1]);
+    expect(holding(/DELETE FROM dkim_selector_provenance/)).toEqual([batches.length - 1]);
+    expect(holding(/DELETE FROM domain_change/)).toEqual([batches.length - 1]);
+    const enqueueStatement = finalBatch.find((statement) =>
+      /INSERT INTO dns_authorization_cleanup/.test(statement.sql),
+    );
+    expect(enqueueStatement?.bindings[0]).toBe("tenant-a");
   });
 
   it("binds the tenant before cleanup status fields when marking a candidate complete", async () => {
@@ -56,6 +78,7 @@ describe("domain authorization cleanup store", () => {
     });
     const store = createD1DomainCleanupStore({ prepare } as never);
     const candidate = cleanupCandidate({
+      tenantId: "tenant-b",
       recordName: "example.invalid._report._dmarc.reports.example.invalid",
       recordValue: "v=DMARC1;",
       policyDomain: "example.invalid",
@@ -67,7 +90,7 @@ describe("domain authorization cleanup store", () => {
 
     expect(prepare.mock.calls[0]?.[0]).toContain("status = ?2");
     expect(statement.bind).toHaveBeenCalledWith(
-      "default",
+      "tenant-b",
       "completed",
       0,
       candidate.nextAttemptAt,

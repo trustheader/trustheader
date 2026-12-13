@@ -217,6 +217,36 @@ describe("spoof incident repository", () => {
     }
   });
 
+  it("returns the latest 500 timeline entries chronologically after an operator update", async () => {
+    const fixture = databaseFixture();
+    try {
+      let sequence = 0;
+      const repository = createD1IncidentRepository(fixture.database, () => String(++sequence));
+      const incident = await repository.cluster(
+        observation("tenant-a", "first", "2026-08-24T00:00:00.000Z"),
+      );
+      fixture.sqlite
+        .prepare(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<500)
+        INSERT INTO spoof_incident_timeline SELECT 'tenant-a',?,printf('event-%03d',n),'observation','2026-08-24T01:00:00.000Z','processor','observed' FROM ids`)
+        .run(incident.incidentId);
+      const updated = await repository.update(
+        "tenant-a",
+        incident.incidentId,
+        { note: "Latest note" },
+        "operator",
+        "2026-08-24T02:00:00.000Z",
+      );
+      for (const result of [updated, await repository.get("tenant-a", incident.incidentId)]) {
+        expect(result?.timeline).toHaveLength(500);
+        expect(result?.timeline.at(-1)).toMatchObject({ kind: "note", detail: "Latest note" });
+        expect(result?.timeline[0]?.eventId).toBe("event-002");
+        expect(result?.timeline.at(-2)?.eventId).toBe("event-500");
+      }
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
+
   it("generates aggregate-only artifacts with explicit provenance, quality and review-only state", async () => {
     const fixture = databaseFixture();
     try {

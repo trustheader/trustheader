@@ -1385,8 +1385,8 @@ function wrapDatabaseForFault(
     ) {
       return {
         sql: sql.replace(
-          /WHERE\s+tenant_id\s*=\s*\?1\s+AND\s+incident_id\s*=\s*\?6/iu,
-          "WHERE (?1 = ?1) AND incident_id = ?6",
+          /WHERE\s+tenant_id\s*=\s*\?1\s+AND\s+incident_id\s*=\s*\?(\d+)/iu,
+          "WHERE (?1 = ?1) AND incident_id = ?$1",
         ),
         values,
       };

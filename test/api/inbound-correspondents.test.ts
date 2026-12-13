@@ -96,7 +96,7 @@ describe("inbound correspondents API module", () => {
         correspondent: { domain: "second.invalid", volume: 1 },
       },
     });
-    expect(all).toHaveBeenCalledWith(expect.objectContaining({ params: ["tenant-a"] }));
+    expect(all).toHaveBeenCalledWith(expect.objectContaining({ params: ["tenant-a", 200, 2000] }));
   });
 
   it("returns an explicit unavailable quality state when no inbound assessment has been recorded", async () => {

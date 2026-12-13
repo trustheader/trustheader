@@ -6,6 +6,7 @@ import {
   createD1IdentityRoleRepository,
   type IdentityRoleRepository,
   isAccessRole,
+  normalizeIdentityKey,
 } from "../../security/roles";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
@@ -105,7 +106,7 @@ export async function handle(
     if (request.method === "DELETE") {
       if (hasRequestBody(request)) return apiError(400, "invalid-request", "Invalid request");
       const assignment = (await repository.list(tenantId)).find(
-        (candidate) => candidate.identityKey === identityKey,
+        (candidate) => normalizeIdentityKey(candidate.identityKey) === identityKey,
       );
       if (assignment === undefined) {
         return apiError(404, "resource-not-found", "Role assignment not found");
@@ -171,7 +172,7 @@ function requestedIdentityKey(pathname: string): string | null {
   const encoded = pathname.slice(`${ROLES_PATH}/`.length);
   if (encoded === "" || encoded.includes("/")) return null;
   try {
-    return requiredValue(decodeURIComponent(encoded));
+    return normalizeIdentityKey(requiredValue(decodeURIComponent(encoded)));
   } catch {
     return null;
   }

@@ -1,7 +1,7 @@
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 import {
   blockerCountBySource,
-  loadSourceEntities,
+  loadSourceEntitiesPage,
   saveSourceEntityDecision,
   type SourceEntityDecision,
 } from "../../features/sources/entities";
@@ -43,8 +43,12 @@ export async function handle(
     if (request.method !== "GET") return methodNotAllowed("GET");
     if (hasRequestBody(request) || [...url.searchParams].length !== 0) return invalidRequest();
     try {
-      const entities = await loadSourceEntities(database, context.tenantId);
-      return apiSuccess({ entities, blockerCountBySource: blockerCountBySource(entities) });
+      const { entities, truncated } = await loadSourceEntitiesPage(database, context.tenantId);
+      return apiSuccess({
+        entities,
+        blockerCountBySource: blockerCountBySource(entities),
+        truncated,
+      });
     } catch {
       return apiError(500, "internal-error", "Internal server error");
     }
@@ -52,7 +56,8 @@ export async function handle(
   if (request.method !== "PATCH") return methodNotAllowed("PATCH");
   if (
     [...url.searchParams].length !== 0 ||
-    !request.headers.get("content-type")?.startsWith("application/json")
+    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
+      "application/json"
   ) {
     return invalidRequest();
   }

@@ -26,6 +26,7 @@ import {
   domainHealthFromSnapshot,
   verificationFromSnapshot,
 } from "../domains/verification";
+import type { HostedBimiObjectBucket, HostedBimiRepository } from "../features/hosted-bimi";
 import { buildDomainPolicyRecommendation } from "../features/recommendations";
 import {
   createExternalAuthorizationRecord,
@@ -74,6 +75,8 @@ export interface DomainHandlerDependencies {
   ) => Promise<DelegationExitBundle | null>;
   readonly now?: () => Date;
   readonly createReportToken?: () => string;
+  readonly hostedBimiRepository?: HostedBimiRepository;
+  readonly hostedBimiAssets?: HostedBimiObjectBucket & { delete?(key: string): Promise<void> };
 }
 
 export const DOMAINS_PATH = "/api/v1/domains";
@@ -589,7 +592,13 @@ async function addDomain(
 
   try {
     await store.insert(dependencies.tenantId, domain, ingestMode, reportToken, addedAt);
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /unique constraint|primary key constraint/iu.test(error.message)
+    ) {
+      return apiError(409, "invalid-request", "That domain is already monitored");
+    }
     return apiError(500, "internal-error", "Internal server error");
   }
 
@@ -674,6 +683,13 @@ async function removeDomain(
 ): Promise<Response> {
   try {
     const retained = await store.retainedCounts(dependencies.tenantId, row.domain);
+    const hostedBimi =
+      dependencies.hostedBimiRepository === undefined
+        ? null
+        : await dependencies.hostedBimiRepository.find(dependencies.tenantId, row.domain);
+    const bimiObjectKeys = [hostedBimi?.logoKey, hostedBimi?.certificateKey].filter(
+      (key): key is string => typeof key === "string" && key.length > 0,
+    );
     const cleanupRequired =
       row.ingest_mode === "central" && requiresExternalAuthorization(row.domain, reportingDomain);
     const cleanup = dependencies.cleanup;
@@ -688,6 +704,7 @@ async function removeDomain(
       authorization === null
         ? null
         : cleanupCandidate({
+            tenantId: dependencies.tenantId,
             recordName: authorization.name,
             recordValue: authorization.value,
             policyDomain: row.domain,
@@ -698,6 +715,7 @@ async function removeDomain(
       candidate === null
         ? await store.remove(dependencies.tenantId, row.domain)
         : await cleanup?.removeAndEnqueue(dependencies.tenantId, row.domain, {
+            tenantId: dependencies.tenantId,
             recordName: candidate.recordName,
             recordValue: candidate.recordValue,
             policyDomain: candidate.policyDomain,
@@ -706,6 +724,17 @@ async function removeDomain(
           });
     if (!removed) {
       return apiError(404, "resource-not-found", "Monitored domain not found");
+    }
+    const bimiAssets = dependencies.hostedBimiAssets;
+    if (bimiObjectKeys.length > 0) {
+      const remove = bimiAssets?.delete?.bind(bimiAssets);
+      const results =
+        remove === undefined
+          ? []
+          : await Promise.allSettled(bimiObjectKeys.map((key) => remove(key)));
+      if (remove === undefined || results.some((result) => result.status === "rejected")) {
+        console.error(JSON.stringify({ event: "hosted-bimi-cleanup-failed" }));
+      }
     }
     if (candidate !== null) {
       await reconcileReportAuthorization(dependencies, row.domain);

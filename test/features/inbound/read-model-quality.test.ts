@@ -96,6 +96,76 @@ function insert(
   );
 }
 describe("per-channel inbound read model", () => {
+  it("includes channel 101 in eligibility and tenant status beyond the detail limit", async () => {
+    const db = fixture();
+    try {
+      // The existing channel C sorts after all 100 numbered channels.
+      db.exec(`
+        WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<100)
+        INSERT INTO inbound_channel_v2 (
+          tenant_id,channel_id,opt_in_state,address_token,provider_path,receipt_verification_state,enabled_at,updated_at
+        )
+        SELECT tenant_id,printf('%032x',n),'enabled',printf('%048x',n),provider_path,
+               receipt_verification_state,enabled_at,updated_at
+        FROM inbound_channel_v2 CROSS JOIN ids WHERE tenant_id='tenant-b';
+        INSERT INTO inbound_receiving_route_v2
+          (tenant_id,channel_id,receiving_domain,expected_mailbox_domains_json,approved_gateway_domains_json,updated_at)
+        SELECT c.tenant_id,c.channel_id,r.receiving_domain,r.expected_mailbox_domains_json,
+               r.approved_gateway_domains_json,r.updated_at
+        FROM inbound_channel_v2 c JOIN inbound_receiving_route_v2 r ON r.tenant_id=c.tenant_id
+        WHERE c.tenant_id='tenant-b' AND c.channel_id<>r.channel_id;
+        INSERT INTO inbound_channel_assessability (tenant_id,channel_id,status,assessed_at)
+        SELECT tenant_id,channel_id,'assessable',updated_at FROM inbound_channel_v2
+        WHERE tenant_id='tenant-b' AND channel_id LIKE '0%';
+      `);
+      insert(db, "tenant-b", "pass", "1".padStart(32, "0"), "assessable", "pass");
+      insert(db, "tenant-b", "fail", C, "assessable", "fail");
+      const quality = await loadInboundQuality(adapter(db), "tenant-b");
+      expect(quality.channels).toHaveLength(100);
+      expect.soft(quality).toMatchObject({
+        status: "assessable",
+        eligiblePass: 1,
+        eligibleFail: 1,
+        excludedCount: 0,
+        tenantScore: 0.5,
+      });
+
+      db.prepare(
+        "UPDATE inbound_receiving_route_v2 SET updated_at=? WHERE tenant_id='tenant-b' AND channel_id=?",
+      ).run("2026-09-09T02:00:00.000Z", C);
+      expect(await loadInboundQuality(adapter(db), "tenant-b")).toMatchObject({
+        status: "partial",
+        eligiblePass: 1,
+        eligibleFail: 0,
+        excludedCount: 1,
+        tenantScore: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("counts older failures and exclusions beyond the newest 2,000 passes", async () => {
+    const db = fixture();
+    try {
+      insert(db, "tenant-b", "excluded", C, null, "pass");
+      for (let i = 0; i < 2000; i++) {
+        insert(db, "tenant-b", "fail-" + i, C, "assessable", "fail");
+        insert(db, "tenant-b", "pass-" + i, C, "assessable", "pass");
+      }
+      db.prepare(
+        "UPDATE inbound_evidence SET received_at = ? WHERE evidence_id NOT LIKE 'pass-%'",
+      ).run(before);
+      expect(await loadInboundQuality(adapter(db), "tenant-b")).toMatchObject({
+        eligiblePass: 2000,
+        eligibleFail: 2000,
+        excludedCount: 1,
+        tenantScore: 0.5,
+      });
+    } finally {
+      db.close();
+    }
+  });
   it("sums only definite eligible observations and fails closed after a route update", async () => {
     const db = fixture();
     try {

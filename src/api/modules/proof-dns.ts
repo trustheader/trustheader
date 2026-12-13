@@ -48,7 +48,10 @@ export async function handle(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (request.method !== "POST" || [...url.searchParams].length !== 0) return invalidRequest();
+  if (request.method !== "POST") {
+    return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });
+  }
+  if ([...url.searchParams].length !== 0) return invalidRequest();
   const body = await readJsonObject(request, MAXIMUM_BODY_BYTES);
   const input = body === null ? null : proofInput(url.pathname, body);
   if (input === null) return invalidRequest();
@@ -71,7 +74,13 @@ export async function handle(
           : await proofDns.proofHostedSpfFixtureTeardown(input as HostedSpfFixtureTeardownInput);
     if (result.status === "denied") return apiError(403, "access-denied", "Access denied");
     if (result.status === "conflict" || result.status === "stale-current") {
-      return apiSuccess({ result }, 409);
+      return apiError(
+        409,
+        "invalid-request",
+        result.status === "stale-current"
+          ? "Proof DNS current record state is stale"
+          : "Proof DNS record state conflict",
+      );
     }
     if (result.status === "unavailable") {
       return apiError(503, "internal-error", unavailableMessage(result.stage));

@@ -3,6 +3,10 @@ import type { SourceDatabase } from "../sources/repository";
 import type { ArcEvidence, Correspondent } from "./read-model";
 
 interface EvidenceRow {
+  readonly forwarded?: number;
+  readonly mailing_list?: number;
+  readonly copies?: number;
+  readonly example_position?: number;
   readonly tenant_id: string;
   readonly sender_domain: string;
   readonly first_seen_at: string;
@@ -22,33 +26,85 @@ interface EvidenceDimensions {
 
 type VerdictBucket = keyof Correspondent["verdictMix"];
 
+const MAX_CORRESPONDENTS = 200;
+const MAX_ARC_EXAMPLES = 2_000;
+const MAX_ARC_EVIDENCE_PER_CORRESPONDENT = 32;
+
 export async function loadCorrespondents(
   database: SourceDatabase,
   tenantId: string,
+  domain: string | null = null,
 ): Promise<readonly Correspondent[]> {
   const tenant = requiredTenant(tenantId);
+  // Summarise all retained copies. Only the newest ARC and list examples need raw dimensions.
   const rows = await database.all<EvidenceRow>({
     sql: `
-      SELECT correspondent.tenant_id, correspondent.sender_domain,
-             correspondent.first_seen_at, correspondent.last_seen_at,
-             evidence.evidence_id, evidence.received_at,
-             evidence.dimensions_json, evidence.verdicts_json, evidence.first_contact
-      FROM correspondent
-      LEFT JOIN inbound_evidence AS evidence
-        ON evidence.tenant_id = correspondent.tenant_id
-       AND evidence.correspondent_sender_domain = correspondent.sender_domain
-      WHERE correspondent.tenant_id = ?
-      ORDER BY correspondent.sender_domain, evidence.received_at, evidence.evidence_id
+      WITH recent_correspondents AS (
+        SELECT tenant_id, sender_domain, first_seen_at, last_seen_at
+        FROM correspondent
+        WHERE tenant_id = ? ${domain === null ? "" : "AND sender_domain = ?"}
+        ORDER BY last_seen_at DESC, sender_domain ASC
+        LIMIT ?
+      ), classified AS (
+        SELECT c.tenant_id, c.sender_domain, c.first_seen_at, c.last_seen_at,
+               e.evidence_id, e.received_at, e.first_contact,
+               e.dimensions_json,
+               CASE WHEN length(CAST(e.verdicts_json AS BLOB)) <= 8192
+                 THEN e.verdicts_json END AS verdicts_json
+        FROM recent_correspondents AS c
+        LEFT JOIN inbound_evidence AS e INDEXED BY inbound_evidence_by_correspondent_received
+          ON e.tenant_id = c.tenant_id AND e.correspondent_sender_domain = c.sender_domain
+      ), buckets AS (
+        SELECT *,
+          (coalesce(json_array_length(dimensions_json,'$.arcAuthenticationResults'),0) > 0
+            OR coalesce(json_array_length(dimensions_json,'$.arcSeals'),0) > 0) AS forwarded,
+          coalesce(json_array_length(dimensions_json,'$.listIdDomains'),0) > 0 AS mailing_list,
+          (SELECT MAX(CASE lower(trim(json_extract(v.value,'$.result')))
+             WHEN 'fail' THEN 3 WHEN 'pass' THEN 2 WHEN 'none' THEN 1 ELSE 0 END)
+           FROM json_each(verdicts_json) AS v
+           WHERE v.type = 'object' AND lower(trim(json_extract(v.value,'$.method'))) = 'dmarc'
+          ) AS verdict
+        FROM classified
+      ), ranked AS (
+        SELECT tenant_id, sender_domain, evidence_id, first_contact, forwarded, mailing_list, verdict,
+          row_number() OVER (
+          PARTITION BY sender_domain ORDER BY (forwarded OR mailing_list) DESC,
+          received_at DESC, evidence_id DESC
+        ) AS position
+        FROM buckets
+      ), grouped AS (
+        SELECT tenant_id, sender_domain, forwarded, mailing_list, min(evidence_id) AS evidence_id,
+               max(first_contact) AS first_contact, count(evidence_id) AS copies,
+               CASE WHEN (forwarded OR mailing_list)
+                 AND position <= min(${MAX_ARC_EVIDENCE_PER_CORRESPONDENT}, ? / (SELECT count(*) FROM recent_correspondents))
+                 THEN position ELSE 0 END AS example_position
+        FROM ranked
+        GROUP BY tenant_id, sender_domain, forwarded, mailing_list, verdict, example_position
+      )
+      SELECT c.tenant_id, c.sender_domain, c.first_seen_at, c.last_seen_at,
+             g.evidence_id, g.first_contact, g.copies, g.forwarded, g.mailing_list, g.example_position, e.received_at,
+             CASE WHEN length(CAST(e.dimensions_json AS BLOB)) <= 8192 THEN e.dimensions_json END AS dimensions_json,
+             CASE WHEN length(CAST(e.verdicts_json AS BLOB)) <= 8192 THEN e.verdicts_json END AS verdicts_json
+      FROM recent_correspondents AS c
+      JOIN grouped AS g ON g.tenant_id = c.tenant_id AND g.sender_domain = c.sender_domain
+      LEFT JOIN inbound_evidence AS e ON e.tenant_id = g.tenant_id AND e.evidence_id = g.evidence_id
+      ORDER BY c.last_seen_at DESC, c.sender_domain, e.received_at DESC, g.evidence_id DESC
     `,
-    params: [tenant],
+    params: [tenant, ...(domain === null ? [] : [domain]), MAX_CORRESPONDENTS, MAX_ARC_EXAMPLES],
   });
   if (rows.some((row) => row.tenant_id !== tenant)) {
     throw new Error("Inbound correspondent query crossed the tenant boundary.");
   }
 
   const grouped = new Map<string, EvidenceRow[]>();
-  for (const row of rows)
-    grouped.set(row.sender_domain, [...(grouped.get(row.sender_domain) ?? []), row]);
+  for (const row of rows) {
+    let bucket = grouped.get(row.sender_domain);
+    if (bucket === undefined) {
+      bucket = [];
+      grouped.set(row.sender_domain, bucket);
+    }
+    bucket.push(row);
+  }
   return Object.freeze(
     [...grouped.values()]
       .map((evidence) => correspondentFromRows(evidence))
@@ -72,27 +128,33 @@ function correspondentFromRows(rows: readonly EvidenceRow[]): Correspondent {
 
   for (const row of rows) {
     if (row.evidence_id === null || row.received_at === null) continue;
-    volume += 1;
+    const copies = row.copies ?? 1;
+    volume += copies;
     if (row.first_contact === 1) firstContact = true;
     const dimensions = parseDimensions(row.dimensions_json);
+    // Classification survives even when oversized example data is omitted.
     const forwarded =
-      dimensions.arcAuthenticationResults.length > 0 || dimensions.arcSeals.length > 0;
-    const mailingList = dimensions.listIdDomains.length > 0;
-    if (forwarded) forwardedVolume += 1;
-    if (mailingList) listVolume += 1;
+      row.forwarded === 1 ||
+      dimensions.arcAuthenticationResults.length > 0 ||
+      dimensions.arcSeals.length > 0;
+    const mailingList = row.mailing_list === 1 || dimensions.listIdDomains.length > 0;
+    if (forwarded) forwardedVolume += copies;
+    if (mailingList) listVolume += copies;
     if (forwarded || mailingList) {
-      arcEvidence.push(
-        Object.freeze({
-          receivedAt: row.received_at,
-          authenticationResults: dimensions.arcAuthenticationResults,
-          seals: dimensions.arcSeals,
-          listIdDomains: dimensions.listIdDomains,
-          postureExclusion: exclusionFor(forwarded, mailingList),
-        }),
-      );
+      if (row.example_position !== 0 && arcEvidence.length < MAX_ARC_EVIDENCE_PER_CORRESPONDENT) {
+        arcEvidence.push(
+          Object.freeze({
+            receivedAt: row.received_at,
+            authenticationResults: dimensions.arcAuthenticationResults,
+            seals: dimensions.arcSeals,
+            listIdDomains: dimensions.listIdDomains,
+            postureExclusion: exclusionFor(forwarded, mailingList),
+          }),
+        );
+      }
       continue;
     }
-    verdictMix[verdictBucket(row.verdicts_json)] += 1;
+    verdictMix[verdictBucket(row.verdicts_json)] += copies;
   }
 
   return Object.freeze({

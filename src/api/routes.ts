@@ -14,6 +14,7 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
   authenticateAccessRequest,
+  withVerifiedAccessIdentity,
 } from "../security/access";
 import type { Resolver } from "../shared/resolver";
 import type { EnqueueResult } from "../shared/types";
@@ -311,7 +312,14 @@ export async function routeApiV1Request(
       await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
       return response;
     }
-    const response = await dispatchApiV1Request(request, dependencies);
+    const response = await dispatchApiV1Request(request, {
+      ...dependencies,
+      accessVerification: withVerifiedAccessIdentity(
+        dependencies.accessVerification,
+        request,
+        identity,
+      ),
+    });
     if (
       request.method !== "GET" &&
       !(route.path === RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH && response.status === 200)

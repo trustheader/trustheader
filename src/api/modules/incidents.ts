@@ -91,18 +91,41 @@ export async function handle(
     try {
       // The named acknowledge action must not reopen a resolved incident.
       // Generic PATCH retains its existing operator-selected status behavior.
+      const at = (context.incidentClock?.() ?? new Date()).toISOString();
+      let incident;
       if (actionMatch?.[2] === "acknowledge") {
-        const current = await context.incidents.get(context.tenantId, incidentId);
-        if (current === null) return apiError(404, "resource-not-found", "Incident not found");
-        if (current.status === "resolved") return apiSuccess({ incident: current });
+        const atomicRepository = context.incidents as IncidentRepository & {
+          readonly acknowledge?: (
+            tenantId: string,
+            incidentId: string,
+            update: IncidentUpdate,
+            actor: string,
+            at: string,
+          ) => ReturnType<IncidentRepository["update"]>;
+        };
+        if (typeof atomicRepository.acknowledge === "function") {
+          incident = await atomicRepository.acknowledge(
+            context.tenantId,
+            incidentId,
+            update,
+            actor,
+            at,
+          );
+        } else {
+          const current = await context.incidents.get(context.tenantId, incidentId);
+          if (current === null) return apiError(404, "resource-not-found", "Incident not found");
+          if (current.status === "resolved") return apiSuccess({ incident: current });
+          incident = await context.incidents.update(
+            context.tenantId,
+            incidentId,
+            update,
+            actor,
+            at,
+          );
+        }
+      } else {
+        incident = await context.incidents.update(context.tenantId, incidentId, update, actor, at);
       }
-      const incident = await context.incidents.update(
-        context.tenantId,
-        incidentId,
-        update,
-        actor,
-        (context.incidentClock?.() ?? new Date()).toISOString(),
-      );
       return incident === null
         ? apiError(404, "resource-not-found", "Incident not found")
         : apiSuccess({ incident });
@@ -114,7 +137,11 @@ export async function handle(
     return methodNotAllowed(detailMatch === null ? "GET" : "GET, PATCH");
   if (hasRequestBody(request)) return invalidRequest();
   try {
-    const incident = await context.incidents.get(context.tenantId, incidentId);
+    const incident = await context.incidents.get(
+      context.tenantId,
+      incidentId,
+      detailMatch === null ? "artifact" : undefined,
+    );
     if (incident === null) return apiError(404, "resource-not-found", "Incident not found");
     const generatedAt = (context.incidentClock?.() ?? new Date()).toISOString();
     if (evidenceMatch !== null)

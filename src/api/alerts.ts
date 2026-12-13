@@ -12,6 +12,7 @@ import {
   authenticateAccessRequest,
 } from "../security/access";
 import type { AlertSeverity } from "../shared/types";
+import { AlertChannelConflictError, AlertValidationError } from "./alert-store";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export const ALERTS_PATH = "/api/v1/alerts";
@@ -186,7 +187,16 @@ export async function handleAlertsRequest(
       return apiSuccess({ digests: await alerts.listDigests(tenantId, limit) });
     }
     return apiError(404, "route-not-found", "API route not found");
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof AlertChannelConflictError ||
+      (error instanceof Error && /unique constraint|primary key constraint/iu.test(error.message))
+    ) {
+      return apiError(409, "invalid-request", "Alert channel already exists");
+    }
+    if (error instanceof AlertValidationError) {
+      return apiError(400, "invalid-request", error.message);
+    }
     return internalError();
   }
 }

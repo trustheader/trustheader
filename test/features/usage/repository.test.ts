@@ -3,6 +3,48 @@ import { describe, expect, it, vi } from "vitest";
 import { createUsageRepository } from "../../../src/features/usage/repository";
 
 describe("usage repository", () => {
+  it("counts only owned raw keys and exact tenant rotation keys on shared bindings", async () => {
+    const at = new Date("2026-08-20T00:00:00Z");
+    const archive = {
+      list: vi.fn(async () => ({
+        objects: ["raw/a", "raw/b"].map((key) => ({ key, size: 42, uploaded: at })),
+        truncated: false,
+      })),
+    };
+    const cache = {
+      list: vi.fn(async () => ({
+        keys: [{ name: "portfolio-monitor:rotation:a" }, { name: "portfolio-monitor:rotation:ab" }],
+        list_complete: true,
+      })),
+    };
+    const database = databaseForUsage();
+    const scoped = {
+      prepare(sql: string) {
+        if (!sql.includes("json_each")) return database.prepare(sql);
+        return {
+          bind(tenant: unknown, keys: unknown) {
+            expect(tenant).toBe("a");
+            expect(keys).toBe(JSON.stringify(["raw/a", "raw/b"]));
+            return { all: async () => ({ results: [{ r2_key: "raw/a" }] }) };
+          },
+        };
+      },
+    };
+    const usage = await createUsageRepository({
+      archive,
+      cache,
+      database: scoped,
+      sharedBindings: true,
+    }).load("a", at);
+    expect(archive.list).toHaveBeenCalledWith({ limit: 1000, prefix: "raw/" });
+    expect(cache.list).toHaveBeenCalledWith({
+      limit: 1000,
+      prefix: "portfolio-monitor:rotation:a",
+    });
+    expect(usage.stores.find((row) => row.store === "r2")).toMatchObject({ count: 1, bytes: 42 });
+    expect(usage.stores.find((row) => row.store === "kv")).toMatchObject({ count: 1 });
+  });
+
   it("measures every R2 page, keeps KV bytes unavailable, and derives a retained-object trend", async () => {
     const archive = {
       list: vi

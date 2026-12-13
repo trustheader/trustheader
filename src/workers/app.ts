@@ -132,6 +132,7 @@ import {
   resolveStoreFirstSecret,
   type SecretSource,
   type SecretStoreBinding,
+  withVerifiedAccessIdentity,
 } from "../security/access";
 import { createLogger, createOperationContext, type OperationContext } from "../shared/logging";
 import { createResolver } from "../shared/resolver";
@@ -371,13 +372,8 @@ export async function loadDelegationExitBundle(
     createD1MtaStsPolicyRepository(database).findCurrent(tenantId, domain),
     createD1HostedBimiRepository(database).find(tenantId, domain),
   ]);
-  const publishedAt = current?.publishedAt;
-  if (
-    current === null ||
-    publishedAt === undefined ||
-    publishedAt === null ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(publishedAt)
-  ) {
+  const publishedAt = normalizePublishedAt(current?.publishedAt);
+  if (current === null || publishedAt === null) {
     return null;
   }
   const normalizedHostedOrigin = hostedOrigin?.trim();
@@ -419,6 +415,19 @@ export async function loadDelegationExitBundle(
   });
 }
 
+function normalizePublishedAt(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(trimmed)) {
+    return Number.isFinite(Date.parse(trimmed)) ? trimmed : null;
+  }
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{3})?$/u.test(trimmed)) {
+    const normalized = `${trimmed.replace(" ", "T")}Z`;
+    return Number.isFinite(Date.parse(normalized)) ? normalized : null;
+  }
+  return null;
+}
+
 export async function handleAppScheduled(
   env: AppEnvironment,
   dependencies: AppScheduledDependencies = {},
@@ -451,10 +460,15 @@ export async function handleAppRequest(
   const url = new URL(request.url);
 
   if (url.pathname === "/api/v1" || url.pathname.startsWith("/api/v1/")) {
+    const demoMode = isDemoModeEnabled(env.DEMO_MODE);
+    const tenantId = demoMode ? "demo" : resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
     let identity;
     let accessEnvironment: ResolvedAccessEnvironment;
     try {
-      accessEnvironment = await resolveAccessEnvironment(env);
+      accessEnvironment = {
+        ...(await resolveAccessEnvironment({ ...env, DEFAULT_TENANT_ID: tenantId })),
+        DEFAULT_TENANT_ID: tenantId,
+      };
       identity = await authenticateAccessRequest(request, accessEnvironment, verification);
     } catch (error) {
       if (error instanceof AccessConfigurationError) {
@@ -471,8 +485,7 @@ export async function handleAppRequest(
       return apiError(500, "configuration-error", "Internal configuration error");
     }
     const database = env.DB;
-    const demoMode = isDemoModeEnabled(env.DEMO_MODE);
-    const tenantId = demoMode ? "demo" : resolveDefaultTenantId(env.DEFAULT_TENANT_ID);
+    const verifiedAccessVerification = withVerifiedAccessIdentity(verification, request, identity);
     const coordinator = env.TENANT_COORDINATOR?.getByName(tenantId) ?? undefined;
     const assessmentRepository = createApiAssessmentRepository(
       createD1TenantAssessmentStore(env.DB),
@@ -561,7 +574,7 @@ export async function handleAppRequest(
           );
     const response = await routeApiV1Request(request, {
       accessEnvironment,
-      accessVerification: verification,
+      accessVerification: verifiedAccessVerification,
       tenantId,
       reports: createApiReportRepository(createD1TenantReportStore(env.DB)),
       syntheticTriageControls: createD1SyntheticTriageControlStore(env.DB as D1Database),
@@ -578,6 +591,7 @@ export async function handleAppRequest(
         ? {}
         : {
             usage: createUsageRepository({
+              sharedBindings: true,
               database: env.DB as D1Database,
               archive: archive as ArchiveBucket & UsageArchiveBucket,
               cache: env.CACHE,
@@ -648,6 +662,7 @@ export async function handleAppRequest(
             lockdownVerifier: createLockdownVerifier({
               resolver: createResolver(resolverEndpoints),
               observedMessageCount: async (scopeTenantId, policyDomain) => {
+                const since = Math.floor(Date.now() / 1_000) - 30 * 86_400;
                 const row = (await database
                   .prepare(
                     `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
@@ -655,9 +670,14 @@ export async function handleAppRequest(
                      LEFT JOIN dmarc_row
                        ON dmarc_row.tenant_id = report.tenant_id
                       AND dmarc_row.report_id = report.id
-                    WHERE report.tenant_id = ? AND report.policy_domain = ?`,
+                    WHERE report.tenant_id = ?
+                      AND report.policy_domain = ?
+                      AND report.report_type = 'dmarc-aggregate'
+                      AND report.period_end >= ?
+                      AND (report.authenticity_effective_disposition IS NULL
+                        OR report.authenticity_effective_disposition = 'include')`,
                   )
-                  .bind(scopeTenantId, policyDomain)
+                  .bind(scopeTenantId, policyDomain, since)
                   .first()) as { readonly message_count?: unknown } | null;
                 return typeof row?.message_count === "number" &&
                   Number.isSafeInteger(row.message_count) &&

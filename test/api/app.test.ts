@@ -405,7 +405,7 @@ describe("application API integration", () => {
     });
     expect(captured.sql).toMatch(/WHERE\s+tenant_id\s*=\s*\?/iu);
     expect(captured.bindings).toEqual(["tenant-a", "example.invalid", 26]);
-    expect(verifyToken).toHaveBeenCalledTimes(2);
+    expect(verifyToken).toHaveBeenCalledTimes(1);
   });
 
   it("mounts the named-template trigger and refuses to invent missing alert data", async () => {

@@ -75,9 +75,9 @@ export async function expireReportDetails(input: {
           detail.tenant_id AS tenant_id,
           detail.id AS detail_id,
           report.received_at AS received_at
-        FROM dmarc_row AS detail
-        INNER JOIN report
-          ON report.tenant_id = detail.tenant_id
+        FROM report
+        CROSS JOIN dmarc_row AS detail
+          ON detail.tenant_id = report.tenant_id
          AND report.id = detail.report_id
         WHERE report.received_at < ?
         UNION ALL
@@ -86,9 +86,9 @@ export async function expireReportDetails(input: {
           detail.tenant_id AS tenant_id,
           detail.id AS detail_id,
           report.received_at AS received_at
-        FROM tlsrpt_policy AS detail
-        INNER JOIN report
-          ON report.tenant_id = detail.tenant_id
+        FROM report
+        CROSS JOIN tlsrpt_policy AS detail
+          ON detail.tenant_id = report.tenant_id
          AND report.id = detail.report_id
         WHERE report.received_at < ?
       )
@@ -120,16 +120,16 @@ export async function measureReportDetailRetentionBacklog(input: {
     sql: `SELECT COUNT(*) AS eligible_count, MIN(received_at) AS oldest_received_at
       FROM (
         SELECT report.received_at AS received_at
-        FROM dmarc_row AS detail
-        INNER JOIN report
-          ON report.tenant_id = detail.tenant_id
+        FROM report
+        CROSS JOIN dmarc_row AS detail
+          ON detail.tenant_id = report.tenant_id
          AND report.id = detail.report_id
         WHERE report.received_at < ?
         UNION ALL
         SELECT report.received_at AS received_at
-        FROM tlsrpt_policy AS detail
-        INNER JOIN report
-          ON report.tenant_id = detail.tenant_id
+        FROM report
+        CROSS JOIN tlsrpt_policy AS detail
+          ON detail.tenant_id = report.tenant_id
          AND report.id = detail.report_id
         WHERE report.received_at < ?
       )`,

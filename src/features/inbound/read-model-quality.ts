@@ -27,12 +27,9 @@ export interface InboundQuality {
 interface QualityRow {
   tenant_id: string;
   channel_id?: string;
-  received_at?: string;
-  quality_status?: string | null;
-  verdicts_json?: string;
-  dimensions_json?: string;
-  route_updated_at?: string | null;
 }
+
+const MAX_INBOUND_QUALITY_CHANNELS = 100;
 
 /** A present-time route invalidates evidence from an older route; no latest-state relabelling. */
 export async function loadInboundQuality(
@@ -42,7 +39,8 @@ export async function loadInboundQuality(
   const channelsResult = await prepareTenantScoped(
     database,
     tenantId,
-    `SELECT tenant_id, channel_id FROM inbound_channel_v2 WHERE tenant_id = ? AND opt_in_state = 'enabled' ORDER BY channel_id`,
+    `SELECT tenant_id, channel_id FROM inbound_channel_v2 WHERE tenant_id = ? AND opt_in_state = 'enabled' ORDER BY channel_id LIMIT ?`,
+    [MAX_INBOUND_QUALITY_CHANNELS],
   ).all();
   const store = createD1InboundAssessabilityStore(database);
   const channels: InboundChannelQuality[] = [];
@@ -67,63 +65,75 @@ export async function loadInboundQuality(
       exclusion: { fromScores: excluded, fromRates: excluded, visible: true },
     });
   }
-  const evidence = await prepareTenantScoped(
+  // Only the displayed details are capped. Count every enabled channel, including
+  // those without evidence or a current assessment on an active receiving route.
+  const totals = await prepareTenantScoped(
     database,
     tenantId,
-    `SELECT evidence.tenant_id, evidence.receiving_channel_id AS channel_id, evidence.received_at,
-            evidence.quality_status, evidence.verdicts_json, evidence.dimensions_json,
-            route.updated_at AS route_updated_at
-       FROM inbound_evidence AS evidence
+    `WITH enabled AS (
+       SELECT channel.tenant_id, channel.channel_id,
+              CASE WHEN state.status = 'assessable' AND domain.is_active = 1
+                     AND julianday(state.assessed_at) >= julianday(route.updated_at)
+                   THEN route.updated_at END AS eligible_since
+       FROM inbound_channel_v2 AS channel
+       LEFT JOIN inbound_channel_assessability AS state
+         ON state.tenant_id = channel.tenant_id AND state.channel_id = channel.channel_id
        LEFT JOIN inbound_receiving_route_v2 AS route
-         ON route.tenant_id = evidence.tenant_id AND route.channel_id = evidence.receiving_channel_id
-      WHERE evidence.tenant_id = ?`,
+         ON route.tenant_id = channel.tenant_id AND route.channel_id = channel.channel_id
+       LEFT JOIN monitored_domain AS domain
+         ON domain.tenant_id = route.tenant_id AND domain.domain = route.receiving_domain
+       WHERE channel.tenant_id = ?1 AND channel.opt_in_state = 'enabled'
+     ), observations AS (
+       SELECT evidence.tenant_id,
+              CASE WHEN julianday(evidence.received_at) >= julianday(enabled.eligible_since)
+                AND evidence.quality_status = 'assessable'
+                AND evidence.dimensions_json -> '$.arcAuthenticationResults' = '[]'
+                AND evidence.dimensions_json -> '$.arcSeals' = '[]'
+                AND evidence.dimensions_json -> '$.listIdDomains' = '[]'
+                AND json_type(evidence.verdicts_json) = 'array'
+              THEN (
+                SELECT max(CASE lower(json_extract(v.value,'$.result'))
+                  WHEN 'fail' THEN 2 WHEN 'pass' THEN 1 END)
+                FROM json_each(evidence.verdicts_json) AS v
+                WHERE v.type = 'object' AND lower(json_extract(v.value,'$.method')) = 'dmarc'
+              ) END AS outcome
+       FROM inbound_evidence AS evidence
+       LEFT JOIN enabled
+         ON enabled.tenant_id = evidence.tenant_id AND enabled.channel_id = evidence.receiving_channel_id
+       WHERE evidence.tenant_id = ?1
+     )
+     SELECT tenant_id, outcome, count(*) AS copies, NULL AS assessable
+     FROM observations GROUP BY tenant_id, outcome
+     UNION ALL
+     SELECT tenant_id, 'channels', count(*), count(eligible_since)
+     FROM enabled GROUP BY tenant_id`,
   ).all();
-  const eligible = new Set(
-    channels
-      .filter((channel) => channel.status === "assessable")
-      .map((channel) => channel.channelId),
-  );
+  let enabledCount = 0;
+  let assessableCount = 0;
   let eligiblePass = 0;
   let eligibleFail = 0;
   let excludedCount = 0;
-  for (const entry of evidence.results) {
-    if (entry === null || typeof entry !== "object" || (entry as QualityRow).tenant_id !== tenantId)
-      throw new Error("inbound evidence crossed tenant boundary");
-    const row = entry as QualityRow;
-    const dimensions = safeJson(row.dimensions_json);
-    // Malformed metadata cannot prove absence of forwarding or list transit.
-    const dimensionsValid =
-      dimensions !== null && !Array.isArray(dimensions) && typeof dimensions === "object";
-    const forwardedOrList =
-      !dimensionsValid ||
-      ["arcAuthenticationResults", "arcSeals", "listIdDomains"].some((key) => {
-        const value = (dimensions as Record<string, unknown>)[key];
-        return !Array.isArray(value) || value.length > 0;
-      });
-    const outcome = dmarcOutcome(row.verdicts_json);
-    if (
-      typeof row.channel_id === "string" &&
-      eligible.has(row.channel_id) &&
-      row.quality_status === "assessable" &&
-      typeof row.received_at === "string" &&
-      typeof row.route_updated_at === "string" &&
-      Number.isFinite(Date.parse(row.route_updated_at)) &&
-      Date.parse(row.received_at) >= Date.parse(row.route_updated_at) &&
-      !forwardedOrList &&
-      (outcome === "pass" || outcome === "fail")
-    ) {
-      if (outcome === "pass") eligiblePass++;
-      else eligibleFail++;
-    } else excludedCount++;
+  for (const entry of totals.results) {
+    const row = entry as {
+      tenant_id: string;
+      outcome: number | null | "channels";
+      copies: number;
+      assessable: number | null;
+    };
+    if (row?.tenant_id !== tenantId) throw new Error("inbound evidence crossed tenant boundary");
+    if (row.outcome === "channels") {
+      enabledCount = row.copies;
+      assessableCount = row.assessable ?? 0;
+    } else if (row.outcome === 1) eligiblePass += row.copies;
+    else if (row.outcome === 2) eligibleFail += row.copies;
+    else excludedCount += row.copies;
   }
   const status =
-    channels.length === 0
+    assessableCount === 0
       ? "unavailable"
-      : channels.every((channel) => channel.status === "assessable")
+      : assessableCount === enabledCount
         ? "assessable"
-        : channels.some((channel) => channel.status === "assessable")
-          ? "partial"
-          : "unavailable";
+        : "partial";
   const denominator = eligiblePass + eligibleFail;
   const eligibleObservationRate = denominator === 0 ? null : eligiblePass / denominator;
   return {
@@ -135,28 +145,4 @@ export async function loadInboundQuality(
     eligibleObservationRate,
     tenantScore: status === "assessable" ? eligibleObservationRate : null,
   };
-}
-
-function safeJson(value: unknown): unknown {
-  if (typeof value !== "string") return null;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
-function dmarcOutcome(value: unknown): "pass" | "fail" | "none" {
-  const parsed = safeJson(value);
-  if (!Array.isArray(parsed)) return "none";
-  const results = parsed
-    .filter(
-      (entry): entry is Record<string, unknown> =>
-        entry !== null && typeof entry === "object" && !Array.isArray(entry),
-    )
-    .filter((entry) => typeof entry.method === "string" && entry.method.toLowerCase() === "dmarc")
-    .map((entry) => (typeof entry.result === "string" ? entry.result.toLowerCase() : ""));
-  if (results.includes("fail")) return "fail";
-  if (results.includes("pass")) return "pass";
-  return "none";
 }

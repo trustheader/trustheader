@@ -82,7 +82,10 @@ describe("inbound capture disposition API", () => {
     const response = await handle(request("POST"), dependencies("operator", captureDisposition));
 
     expect(response?.status).toBe(409);
-    await expect(response?.json()).resolves.toMatchObject({ data: { state: "active" } });
+    await expect(response?.json()).resolves.toMatchObject({
+      status: "error",
+      error: { code: "invalid-request", message: "Capture window is still active" },
+    });
   });
 
   it("returns not found when the tenant has no expired window", async () => {

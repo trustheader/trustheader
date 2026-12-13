@@ -14,8 +14,22 @@ import type {
   OverviewTrafficPopulation,
 } from "./model";
 
-export function projectOverview(input: OverviewInput): OverviewModel {
-  const rollup = projectRollups(input.rollups);
+export interface OverviewTrafficSummary {
+  readonly messageVolume: number;
+  readonly alignedPassRate: number | null;
+  readonly sendingSources: number;
+  readonly authenticityOrigins: OverviewAuthenticityOrigins;
+}
+
+export type OverviewInputWithSummary = OverviewInput & {
+  readonly rollupSummary?: OverviewTrafficSummary;
+};
+
+export function projectOverview(input: OverviewInputWithSummary): OverviewModel {
+  const rollup =
+    input.rollupSummary !== undefined
+      ? freezeTrafficSummary(input.rollupSummary)
+      : projectRollups(input.rollups);
   input.domains.forEach(validateDomainHealth);
   const undeliverableAlertRules = input.undeliverableAlertRules ?? 0;
   if (!Number.isSafeInteger(undeliverableAlertRules) || undeliverableAlertRules < 0) {
@@ -48,15 +62,7 @@ export function projectOverview(input: OverviewInput): OverviewModel {
   });
 }
 
-export function projectRollups(rows: readonly OverviewRollupInput[]): {
-  readonly messageVolume: number;
-  readonly alignedPassRate: number | null;
-  readonly sendingSources: number;
-  readonly authenticityOrigins: OverviewAuthenticityOrigins;
-} {
-  if (rows.length > 5_000) {
-    throw new Error("overview rollup row limit exceeded");
-  }
+export function projectRollups(rows: readonly OverviewRollupInput[]): OverviewTrafficSummary {
   const total = populationAccumulator();
   const authenticallyIncluded = populationAccumulator();
   const operatorIncluded = populationAccumulator();
@@ -87,6 +93,21 @@ export function projectRollups(rows: readonly OverviewRollupInput[]): {
       authenticallyIncluded: projectPopulation(authenticallyIncluded),
       operatorIncluded: projectPopulation(operatorIncluded),
       unassessed: projectPopulation(unassessed),
+    }),
+  });
+}
+
+function freezeTrafficSummary(summary: OverviewTrafficSummary): OverviewTrafficSummary {
+  return Object.freeze({
+    messageVolume: summary.messageVolume,
+    alignedPassRate: summary.alignedPassRate,
+    sendingSources: summary.sendingSources,
+    authenticityOrigins: Object.freeze({
+      authenticallyIncluded: Object.freeze({
+        ...summary.authenticityOrigins.authenticallyIncluded,
+      }),
+      operatorIncluded: Object.freeze({ ...summary.authenticityOrigins.operatorIncluded }),
+      unassessed: Object.freeze({ ...summary.authenticityOrigins.unassessed }),
     }),
   });
 }

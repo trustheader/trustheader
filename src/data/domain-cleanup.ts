@@ -1,11 +1,13 @@
 import { requiresExternalAuthorization } from "../domains/records";
 import type { AuthorizationPublisher } from "../dns/authorization-publisher";
-import { purgeDomainSnapshots, type SnapshotPurgeOptions } from "./domain-purge";
+import { removeMonitoredDomain } from "./domains";
+import type { SnapshotPurgeOptions } from "./domain-purge";
 import { DEFAULT_TENANT_ID, prepareTenantScoped } from "./tenant";
 
 export type CleanupStatus = "pending" | "retrying" | "completed" | "retained";
 
 export interface CleanupCandidate {
+  readonly tenantId?: string;
   readonly recordName: string;
   readonly recordValue: string;
   readonly policyDomain: string;
@@ -20,6 +22,7 @@ export interface CleanupCandidate {
 }
 
 export interface CleanupEnqueueInput {
+  readonly tenantId?: string;
   readonly recordName: string;
   readonly recordValue: string;
   readonly policyDomain: string;
@@ -38,6 +41,7 @@ export interface DomainCleanupStore {
 
 export function cleanupCandidate(input: CleanupEnqueueInput): CleanupCandidate {
   return Object.freeze({
+    tenantId: input.tenantId ?? DEFAULT_TENANT_ID,
     recordName: input.recordName,
     recordValue: input.recordValue,
     policyDomain: input.policyDomain,
@@ -73,6 +77,7 @@ export async function processCleanupCandidate(
 type CleanupDatabase = D1Database;
 
 interface CleanupRow {
+  readonly tenant_id: string;
   readonly record_name: string;
   readonly record_value: string;
   readonly policy_domain: string;
@@ -100,26 +105,9 @@ export function createD1DomainCleanupStore(
 ): DomainCleanupStore {
   return {
     async removeAndEnqueue(tenantId, domain, input) {
-      await purgeDomainSnapshots(database, tenantId, domain, options);
-      const retireAddress = prepareTenantScoped(
-        database,
-        tenantId,
-        `UPDATE ingest_address
-         SET state = 'removed', updated_at = ?2
-         WHERE tenant_id = ?1 AND policy_domain = ?3
-           AND state IN ('active', 'inactive')`,
-        [input.now, domain],
-      ) as D1PreparedStatement;
-      const removal = prepareTenantScoped(
-        database,
-        tenantId,
-        `DELETE FROM monitored_domain
-         WHERE tenant_id = ? AND domain = ?`,
-        [domain],
-      ) as D1PreparedStatement;
       const enqueue = prepareTenantScoped(
         database,
-        DEFAULT_TENANT_ID,
+        tenantId,
         `INSERT INTO dns_authorization_cleanup
            (tenant_id, record_name, record_value, policy_domain,
             reporting_domain, status,
@@ -145,32 +133,22 @@ export function createD1DomainCleanupStore(
           input.now,
         ],
       ) as D1PreparedStatement;
-      const removePolicy = prepareTenantScoped(
-        database,
-        tenantId,
-        `DELETE FROM mta_sts_policy WHERE tenant_id = ? AND domain = ?`,
-        [domain],
-      ) as D1PreparedStatement;
-      const results = await database.batch([retireAddress, removal, enqueue, removePolicy]);
-      return (results[1]?.meta.changes ?? 0) > 0;
+      return removeMonitoredDomain(database, tenantId, domain, input.now, options, enqueue);
     },
 
     async due(now, limit) {
       const pageSize = boundedLimit(limit);
-      const result = await (
-        prepareTenantScoped(
-          database,
-          DEFAULT_TENANT_ID,
-          `SELECT record_name, record_value, policy_domain, reporting_domain,
-                  status, attempt_count, next_attempt_at, last_error,
-                  created_at, updated_at, completed_at
-           FROM dns_authorization_cleanup
-           WHERE tenant_id = ?
-             AND status IN ('pending', 'retrying') AND next_attempt_at <= ?
-           ORDER BY next_attempt_at, record_name, record_value
-           LIMIT ?`,
-          [now, pageSize],
-        ) as D1PreparedStatement
+      // Cleanup processing runs across all tenants on the shared reporting zone.
+      const result = await prepareGlobal(
+        database,
+        `SELECT tenant_id, record_name, record_value, policy_domain, reporting_domain,
+                status, attempt_count, next_attempt_at, last_error,
+                created_at, updated_at, completed_at
+         FROM dns_authorization_cleanup
+         WHERE status IN ('pending', 'retrying') AND next_attempt_at <= ?
+         ORDER BY next_attempt_at, tenant_id, record_name, record_value
+         LIMIT ?`,
+        [now, pageSize],
       ).all<CleanupRow>();
       return Object.freeze(result.results.map(candidateFromRow));
     },
@@ -236,9 +214,10 @@ async function updateCandidate(
     readonly nextAttemptAt?: string;
   },
 ): Promise<void> {
+  if (!candidate.tenantId) throw new Error("Cleanup candidate has no tenant");
   await prepareTenantScoped(
     database,
-    DEFAULT_TENANT_ID,
+    candidate.tenantId,
     `UPDATE dns_authorization_cleanup
        SET status = ?2, attempt_count = ?3, next_attempt_at = ?4,
            last_error = ?5, updated_at = ?6, completed_at = ?7
@@ -267,6 +246,7 @@ function prepareGlobal(
 
 function candidateFromRow(row: CleanupRow): CleanupCandidate {
   return Object.freeze({
+    tenantId: row.tenant_id,
     recordName: row.record_name,
     recordValue: row.record_value,
     policyDomain: row.policy_domain,

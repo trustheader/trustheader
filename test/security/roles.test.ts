@@ -5,6 +5,7 @@ import {
   authorizationStatus,
   type IdentityRoleRepository,
   identityKeyFromAccessPayload,
+  normalizeIdentityKey,
   resolveAccessAuthorization,
 } from "../../src/security/roles";
 
@@ -80,6 +81,27 @@ describe("Access role resolution", () => {
     ).resolves.toEqual({
       authorizationBootstrapOpen: true,
     });
+  });
+
+  it("normalizes email identity keys to lowercase on read and admin bootstrap while keeping service-token case", async () => {
+    expect(normalizeIdentityKey(" Mixed.Case@Example.INVALID ")).toBe("mixed.case@example.invalid");
+    expect(normalizeIdentityKey(" Service-Token-Name ")).toBe("Service-Token-Name");
+    expect(identityKeyFromAccessPayload({ email: " Admin@Example.INVALID ", sub: "opaque" })).toBe(
+      "admin@example.invalid",
+    );
+
+    const roles = repository({ role: "viewer", assignmentCount: 1 });
+    await expect(
+      resolveAccessAuthorization(
+        { email: "ADMIN@Example.Invalid" },
+        environment(roles, "admin@example.invalid"),
+      ),
+    ).resolves.toMatchObject({
+      identityKey: "admin@example.invalid",
+      role: "admin",
+      source: "configured-admin",
+    });
+    expect(roles.lookup).not.toHaveBeenCalled();
   });
 });
 

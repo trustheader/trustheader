@@ -1,6 +1,7 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { annotateIncident, incidentSourceEntities } from "./attribution";
 import type {
+  IncidentAggregates,
   IncidentEvidenceObservation,
   IncidentRepository,
   IncidentStatus,
@@ -13,28 +14,50 @@ import type {
 } from "./types";
 
 const clusterWindowMilliseconds = 24 * 60 * 60 * 1000;
+const MAX_INCIDENTS_LIST = 200;
+const MAX_INCIDENT_EVIDENCE_ROWS = 500;
+const MAX_INCIDENT_TIMELINE_ROWS = 500;
+
+export interface D1IncidentRepository extends IncidentRepository {
+  acknowledge(
+    tenantId: string,
+    incidentId: string,
+    update: IncidentUpdate,
+    actor: string,
+    at: string,
+  ): Promise<SpoofIncident | null>;
+}
 
 export function createD1IncidentRepository(
   database: TenantDatabase,
   createId: () => string = () => crypto.randomUUID(),
-): IncidentRepository {
+): D1IncidentRepository {
   return {
     async list(tenantId) {
       const result = await query(
         database,
         tenantId,
         `
+        WITH recent_incidents AS (
+          SELECT tenant_id, incident_id, source_ip, source_network, status,
+            opened_at, last_observed_at, resolution
+          FROM spoof_incident
+          WHERE tenant_id = ?
+          ORDER BY last_observed_at DESC, incident_id
+          LIMIT ?
+        )
         SELECT i.tenant_id, i.incident_id, i.source_ip, i.source_network, i.status,
           i.opened_at, i.last_observed_at, i.resolution,
           COALESCE(SUM(e.volume), 0) AS total_volume,
           COUNT(e.observation_key) AS observation_count
-        FROM spoof_incident i
+        FROM recent_incidents i
         LEFT JOIN spoof_incident_evidence e
           ON e.tenant_id = i.tenant_id AND e.incident_id = i.incident_id
-        WHERE i.tenant_id = ?
-        GROUP BY i.tenant_id, i.incident_id
+        GROUP BY i.tenant_id, i.incident_id, i.source_ip, i.source_network, i.status,
+          i.opened_at, i.last_observed_at, i.resolution
         ORDER BY i.last_observed_at DESC, i.incident_id
       `,
+        MAX_INCIDENTS_LIST,
       );
       const incidents = result.results.map((row) => summary(row, tenantId));
       const entities = await incidentSourceEntities(
@@ -44,7 +67,7 @@ export function createD1IncidentRepository(
       );
       return incidents.map((incident) => annotateIncident(incident, entities));
     },
-    async get(tenantId, incidentId) {
+    async get(tenantId, incidentId, purpose) {
       const row = await first(
         database,
         tenantId,
@@ -64,7 +87,10 @@ export function createD1IncidentRepository(
       if (row === null) return null;
       const incident = summary(row, tenantId);
       const entities = await incidentSourceEntities(database, tenantId, [incident.sourceIp]);
-      return hydrate(database, tenantId, annotateIncident(incident, entities));
+      const detail = await hydrate(database, tenantId, annotateIncident(incident, entities));
+      if (purpose !== "artifact" || detail.observationCount <= detail.evidence.length)
+        return detail;
+      return { ...detail, aggregates: await incidentAggregates(database, tenantId, incidentId) };
     },
     async cluster(observation) {
       validateObservation(observation);
@@ -200,25 +226,88 @@ export function createD1IncidentRepository(
       validateUpdate(update, actor, at);
       const current = await this.get(tenantId, incidentId);
       if (current === null) return null;
+      const statements: ReturnType<typeof prepareTenantScoped>[] = [];
       if (update.status !== undefined || update.resolution !== undefined) {
         const status = update.status ?? current.status;
         const resolution = update.resolution ?? current.resolution;
-        await run(
+        statements.push(
+          prepareTenantScoped(
+            database,
+            tenantId,
+            `
+            UPDATE spoof_incident
+            SET status = ?2, resolution = ?3, updated_at = ?4, updated_by = ?5
+            WHERE tenant_id = ?1 AND incident_id = ?6
+          `,
+            [status, resolution, at, actor, incidentId],
+          ),
+        );
+        if (update.status !== undefined && update.status !== current.status) {
+          statements.push(
+            timelineStatement(
+              database,
+              tenantId,
+              incidentId,
+              createId(),
+              "status",
+              at,
+              actor,
+              `Status changed from ${current.status} to ${update.status}.`,
+            ),
+          );
+        }
+        if (update.resolution !== undefined) {
+          statements.push(
+            timelineStatement(
+              database,
+              tenantId,
+              incidentId,
+              createId(),
+              "resolution",
+              at,
+              actor,
+              update.resolution,
+            ),
+          );
+        }
+      }
+      if (update.note !== undefined) {
+        statements.push(
+          timelineStatement(
+            database,
+            tenantId,
+            incidentId,
+            createId(),
+            "note",
+            at,
+            actor,
+            update.note,
+          ),
+        );
+      }
+      await executeBatch(database, statements);
+      return this.get(tenantId, incidentId);
+    },
+    async acknowledge(tenantId, incidentId, update, actor, at) {
+      validateUpdate({ ...update, status: "investigating" }, actor, at);
+      const current = await this.get(tenantId, incidentId);
+      if (current === null) return null;
+      if (current.status === "resolved") return current;
+      const statements: ReturnType<typeof prepareTenantScoped>[] = [
+        prepareTenantScoped(
           database,
           tenantId,
           `
           UPDATE spoof_incident
-          SET status = ?2, resolution = ?3, updated_at = ?4, updated_by = ?5
-          WHERE tenant_id = ?1 AND incident_id = ?6
+          SET status = 'investigating', updated_at = ?2, updated_by = ?3
+          WHERE tenant_id = ?1 AND incident_id = ?4 AND status != 'resolved'
         `,
-          status,
-          resolution,
-          at,
-          actor,
-          incidentId,
-        );
-        if (update.status !== undefined && update.status !== current.status) {
-          await timeline(
+          [at, actor, incidentId],
+        ),
+      ];
+      if (current.status !== "investigating") {
+        statements.push(
+          guardedTimelineStatement(
             database,
             tenantId,
             incidentId,
@@ -226,28 +315,74 @@ export function createD1IncidentRepository(
             "status",
             at,
             actor,
-            `Status changed from ${current.status} to ${update.status}.`,
-          );
-        }
-        if (update.resolution !== undefined) {
-          await timeline(
+            `Status changed from ${current.status} to investigating.`,
+          ),
+        );
+      }
+      if (update.note !== undefined) {
+        statements.push(
+          guardedTimelineStatement(
             database,
             tenantId,
             incidentId,
             createId(),
-            "resolution",
+            "note",
             at,
             actor,
-            update.resolution,
-          );
-        }
+            update.note,
+          ),
+        );
       }
-      if (update.note !== undefined) {
-        await timeline(database, tenantId, incidentId, createId(), "note", at, actor, update.note);
-      }
+      await executeBatch(database, statements);
       return this.get(tenantId, incidentId);
     },
   };
+}
+
+// Keep domain membership independent of verdict totals so a recipient cannot double the volume.
+async function incidentAggregates(
+  database: TenantDatabase,
+  tenantId: string,
+  incidentId: string,
+): Promise<IncidentAggregates> {
+  const rows = await query(
+    database,
+    tenantId,
+    `
+    WITH evidence AS (
+      SELECT tenant_id, verdict, verdict_quality, volume, policy_domain, recipient_domain
+      FROM spoof_incident_evidence
+      WHERE tenant_id = ? AND incident_id = ?
+    ), domains AS (
+      SELECT tenant_id, policy_domain AS domain FROM evidence
+      UNION
+      SELECT tenant_id, recipient_domain FROM evidence WHERE recipient_domain IS NOT NULL
+    )
+    SELECT tenant_id, verdict, verdict_quality, SUM(volume) AS volume, NULL AS domain
+    FROM evidence GROUP BY tenant_id, verdict, verdict_quality
+    UNION ALL
+    SELECT tenant_id, NULL, NULL, NULL, domain FROM domains
+  `,
+    incidentId,
+  );
+  const verdicts = [];
+  const affectedDomains: string[] = [];
+  for (const row of rows.results) {
+    const value = record(row);
+    assertTenant(value, tenantId);
+    if (value.domain !== null) {
+      affectedDomains.push(stringValue(value.domain));
+      continue;
+    }
+    const quality = stringValue(value.verdict_quality);
+    if (!isQuality(quality)) throw new Error("Invalid verdict quality.");
+    verdicts.push({
+      verdict: stringValue(value.verdict),
+      quality,
+      volume: numberValue(value.volume),
+    });
+  }
+  return { verdicts, affectedDomains };
 }
 
 async function hydrate(
@@ -265,8 +400,10 @@ async function hydrate(
     FROM spoof_incident_evidence
     WHERE tenant_id = ? AND incident_id = ?
     ORDER BY observed_at, observation_key
+    LIMIT ?
   `,
     item.incidentId,
+    MAX_INCIDENT_EVIDENCE_ROWS,
   );
   const timelineRows = await query(
     database,
@@ -275,15 +412,80 @@ async function hydrate(
     SELECT tenant_id, event_id, event_kind, occurred_at, actor, detail
     FROM spoof_incident_timeline
     WHERE tenant_id = ? AND incident_id = ?
-    ORDER BY occurred_at, event_id
+    ORDER BY occurred_at DESC, event_id DESC
+    LIMIT ?
   `,
     item.incidentId,
+    MAX_INCIDENT_TIMELINE_ROWS,
   );
   return {
     ...item,
     evidence: evidence.results.map((row) => evidenceObservation(row, tenantId)),
-    timeline: timelineRows.results.map((row) => timelineEntry(row, tenantId)),
+    timeline: timelineRows.results.map((row) => timelineEntry(row, tenantId)).reverse(),
   };
+}
+
+function timelineStatement(
+  database: TenantDatabase,
+  tenantId: string,
+  incidentId: string,
+  eventId: string,
+  kind: IncidentTimelineEntry["kind"],
+  at: string,
+  actor: string,
+  detail: string,
+) {
+  return prepareTenantScoped(
+    database,
+    tenantId,
+    `
+    INSERT INTO spoof_incident_timeline (
+      tenant_id, incident_id, event_id, event_kind, occurred_at, actor, detail
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (tenant_id, incident_id, event_id) DO NOTHING
+  `,
+    [incidentId, eventId, kind, at, actor, detail],
+  );
+}
+
+function guardedTimelineStatement(
+  database: TenantDatabase,
+  tenantId: string,
+  incidentId: string,
+  eventId: string,
+  kind: IncidentTimelineEntry["kind"],
+  at: string,
+  actor: string,
+  detail: string,
+) {
+  return prepareTenantScoped(
+    database,
+    tenantId,
+    `
+    INSERT INTO spoof_incident_timeline (
+      tenant_id, incident_id, event_id, event_kind, occurred_at, actor, detail
+    )
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+    FROM spoof_incident
+    WHERE tenant_id = ?1 AND incident_id = ?2 AND status != 'resolved'
+    ON CONFLICT (tenant_id, incident_id, event_id) DO NOTHING
+  `,
+    [incidentId, eventId, kind, at, actor, detail],
+  );
+}
+
+async function executeBatch(
+  database: TenantDatabase,
+  statements: readonly ReturnType<typeof prepareTenantScoped>[],
+): Promise<void> {
+  if (statements.length === 0) return;
+  if (database.batch !== undefined) {
+    await database.batch(statements);
+    return;
+  }
+  for (const statement of statements) {
+    await statement.run();
+  }
 }
 
 async function timeline(
@@ -296,22 +498,7 @@ async function timeline(
   actor: string,
   detail: string,
 ) {
-  await run(
-    database,
-    tenantId,
-    `
-    INSERT INTO spoof_incident_timeline (
-      tenant_id, incident_id, event_id, event_kind, occurred_at, actor, detail
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (tenant_id, incident_id, event_id) DO NOTHING
-  `,
-    incidentId,
-    eventId,
-    kind,
-    at,
-    actor,
-    detail,
-  );
+  await timelineStatement(database, tenantId, incidentId, eventId, kind, at, actor, detail).run();
 }
 
 async function query(

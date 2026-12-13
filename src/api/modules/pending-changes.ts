@@ -42,13 +42,18 @@ export async function handle(
     return apiError(500, "configuration-error", "Internal configuration error");
   try {
     if (url.pathname === collectionPath) {
-      if (request.method !== "GET" || hasRequestBody(request) || unknownQuery(url))
-        return invalidRequest();
+      if (request.method !== "GET") {
+        return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
+      }
+      if (hasRequestBody(request) || unknownQuery(url)) return invalidRequest();
       const policyDomain = optionalDomain(url.searchParams.getAll("policyDomain"));
       if (policyDomain === undefined) return invalidRequest();
       return apiSuccess({ changes: await service.list(context.tenantId, policyDomain) });
     }
-    if (request.method !== "POST" || unknownQuery(url)) return invalidRequest();
+    if (request.method !== "POST") {
+      return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });
+    }
+    if (unknownQuery(url)) return invalidRequest();
     if (isDetect) {
       if (!jsonContentType(request.headers.get("content-type"))) return invalidRequest();
       const input = await domainBody(request);

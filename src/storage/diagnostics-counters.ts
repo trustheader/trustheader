@@ -140,9 +140,39 @@ FROM triage WHERE kind = 'duplicate' GROUP BY tenant_id, r2_key
 
 const columnList = DIAGNOSTICS_COUNTER_COLUMNS.join(", ");
 const authoritativeCtes = `
-  receipts AS (SELECT * FROM ingest_receipt_event WHERE tenant_id = (SELECT tenant_id FROM bounds)),
-  reports AS (SELECT * FROM report WHERE tenant_id = (SELECT tenant_id FROM bounds)),
-  triage AS (SELECT * FROM ingest_triage WHERE tenant_id = (SELECT tenant_id FROM bounds)),
+  receipts AS (
+    SELECT * FROM ingest_receipt_event
+    WHERE tenant_id = (SELECT tenant_id FROM bounds)
+      AND received_at >= date((SELECT from_day FROM bounds), '-1 day')
+      AND received_at < date((SELECT to_day FROM bounds), '+1 day')
+  ),
+  reports AS (
+    SELECT * FROM report
+    WHERE tenant_id = (SELECT tenant_id FROM bounds)
+      AND r2_key IN (SELECT r2_key FROM receipts)
+  ),
+  triage AS (
+    SELECT * FROM ingest_triage
+    WHERE tenant_id = (SELECT tenant_id FROM bounds)
+      AND (
+        r2_key IN (SELECT r2_key FROM receipts)
+        OR (
+          resolved_at IS NOT NULL
+          AND resolved_at >= date((SELECT from_day FROM bounds), '-1 day')
+          AND resolved_at < date((SELECT to_day FROM bounds), '+1 day')
+        )
+        OR (
+          kind = 'duplicate'
+          AND r2_key IN (
+            SELECT r2_key FROM ingest_triage
+            WHERE tenant_id = (SELECT tenant_id FROM bounds)
+              AND kind = 'duplicate'
+              AND first_seen_at >= date((SELECT from_day FROM bounds), '-1 day')
+              AND first_seen_at < date((SELECT to_day FROM bounds), '+1 day')
+          )
+        )
+      )
+  ),
   contributions AS (${authoritativeContributions})`;
 
 const comparisonSql = `WITH bounds(tenant_id, from_day, to_day) AS (VALUES (?, ?, ?)),

@@ -1,3 +1,4 @@
+import { chunkArray } from "../../api/d1-chunks";
 import type { ReportAuthenticityOverrideStore } from "../../api/report-authenticity";
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import type {
@@ -277,27 +278,33 @@ export function createD1ReportsFeatureRepository(
       if (baseRows.length === 0) return [];
 
       const ids = baseRows.map(({ id }) => id);
-      const placeholders = ids.map(() => "?").join(", ");
-      const dkimResult = await query(
-        database,
-        tenant,
-        `SELECT tenant_id, dmarc_row_id, domain, selector, result, human_result
-         FROM dmarc_auth_dkim
-         WHERE tenant_id = ? AND dmarc_row_id IN (${placeholders})
-         ORDER BY dmarc_row_id, domain, selector`,
-        ...ids,
-      );
-      const spfResult = await query(
-        database,
-        tenant,
-        `SELECT tenant_id, dmarc_row_id, domain, scope, result
-         FROM dmarc_auth_spf
-         WHERE tenant_id = ? AND dmarc_row_id IN (${placeholders})
-         ORDER BY dmarc_row_id, domain, scope`,
-        ...ids,
-      );
-      const dkimByRow = collectDkim(dkimResult.results, tenant, ids);
-      const spfByRow = collectSpf(spfResult.results, tenant, ids);
+      const dkimRows: unknown[] = [];
+      const spfRows: unknown[] = [];
+      for (const chunk of chunkArray(ids)) {
+        const placeholders = chunk.map(() => "?").join(", ");
+        const dkimResult = await query(
+          database,
+          tenant,
+          `SELECT tenant_id, dmarc_row_id, domain, selector, result, human_result
+           FROM dmarc_auth_dkim
+           WHERE tenant_id = ? AND dmarc_row_id IN (${placeholders})
+           ORDER BY dmarc_row_id, domain, selector`,
+          ...chunk,
+        );
+        const spfResult = await query(
+          database,
+          tenant,
+          `SELECT tenant_id, dmarc_row_id, domain, scope, result
+           FROM dmarc_auth_spf
+           WHERE tenant_id = ? AND dmarc_row_id IN (${placeholders})
+           ORDER BY dmarc_row_id, domain, scope`,
+          ...chunk,
+        );
+        dkimRows.push(...dkimResult.results);
+        spfRows.push(...spfResult.results);
+      }
+      const dkimByRow = collectDkim(dkimRows, tenant, ids);
+      const spfByRow = collectSpf(spfRows, tenant, ids);
       return baseRows.map((row) => ({
         ...row,
         rawDkim: dkimByRow.get(row.id) ?? [],
@@ -902,31 +909,34 @@ async function listWarnings(
   reportIds: readonly number[],
 ): Promise<ReadonlyMap<number, readonly { code: string; path: string | null; message: string }[]>> {
   if (reportIds.length === 0) return new Map();
-  const placeholders = reportIds.map(() => "?").join(", ");
-  const result = await query(
-    database,
-    tenantId,
-    `SELECT tenant_id, report_id, warning_index, code, path, message
-     FROM report_warning
-     WHERE tenant_id = ? AND report_id IN (${placeholders})
-     ORDER BY report_id, warning_index`,
-    ...reportIds,
-  );
+  const allowedIds = new Set(reportIds);
   const byReport = new Map<number, { code: string; path: string | null; message: string }[]>();
-  for (const value of result.results) {
-    const row = tenantRow(value, tenantId, "Report warning");
-    const reportId = positiveInteger(row, "report_id");
-    if (!reportIds.includes(reportId)) {
-      throw new Error("Report warning crossed its parent boundary");
+  for (const chunk of chunkArray(reportIds)) {
+    const placeholders = chunk.map(() => "?").join(", ");
+    const result = await query(
+      database,
+      tenantId,
+      `SELECT tenant_id, report_id, warning_index, code, path, message
+       FROM report_warning
+       WHERE tenant_id = ? AND report_id IN (${placeholders})
+       ORDER BY report_id, warning_index`,
+      ...chunk,
+    );
+    for (const value of result.results) {
+      const row = tenantRow(value, tenantId, "Report warning");
+      const reportId = positiveInteger(row, "report_id");
+      if (!allowedIds.has(reportId)) {
+        throw new Error("Report warning crossed its parent boundary");
+      }
+      nonNegativeInteger(row, "warning_index");
+      const current = byReport.get(reportId) ?? [];
+      current.push({
+        code: stringField(row, "code"),
+        path: nullableStringField(row, "path"),
+        message: stringField(row, "message"),
+      });
+      byReport.set(reportId, current);
     }
-    nonNegativeInteger(row, "warning_index");
-    const current = byReport.get(reportId) ?? [];
-    current.push({
-      code: stringField(row, "code"),
-      path: nullableStringField(row, "path"),
-      message: stringField(row, "message"),
-    });
-    byReport.set(reportId, current);
   }
   return byReport;
 }
@@ -946,38 +956,45 @@ async function listAuthenticityDetails(
   reportIds: readonly number[],
 ): Promise<ReadonlyMap<number, StoredAuthenticityDetails>> {
   if (reportIds.length === 0) return new Map();
-  const placeholders = reportIds.map(() => "?").join(", ");
-  const reasonsResult = await query(
-    database,
-    tenantId,
-    `SELECT tenant_id, report_id, reason_index, code, signal, detail
-     FROM report_authenticity_reason
-     WHERE tenant_id = ? AND report_id IN (${placeholders})
-     ORDER BY report_id, reason_index`,
-    ...reportIds,
-  );
-  const overrideResult = await query(
-    database,
-    tenantId,
-    `SELECT
-       override.tenant_id, override.report_id, override.override_id,
-       override.decision, override.reason, override.actor, override.at,
-       override.commit_order,
-       replay.state AS replay_state
-     FROM report_authenticity_override AS override
-     LEFT JOIN report_authenticity_replay AS replay
-       ON replay.tenant_id = override.tenant_id
-      AND replay.report_id = override.report_id
-     WHERE override.tenant_id = ?
-       AND override.report_id IN (${placeholders})
-     ORDER BY override.report_id, override.commit_order DESC`,
-    ...reportIds,
-  );
+  const allowedIds = new Set(reportIds);
+  const reasonsRows: unknown[] = [];
+  const overrideRows: unknown[] = [];
+  for (const chunk of chunkArray(reportIds)) {
+    const placeholders = chunk.map(() => "?").join(", ");
+    const reasonsResult = await query(
+      database,
+      tenantId,
+      `SELECT tenant_id, report_id, reason_index, code, signal, detail
+       FROM report_authenticity_reason
+       WHERE tenant_id = ? AND report_id IN (${placeholders})
+       ORDER BY report_id, reason_index`,
+      ...chunk,
+    );
+    const overrideResult = await query(
+      database,
+      tenantId,
+      `SELECT
+         override.tenant_id, override.report_id, override.override_id,
+         override.decision, override.reason, override.actor, override.at,
+         override.commit_order,
+         replay.state AS replay_state
+       FROM report_authenticity_override AS override
+       LEFT JOIN report_authenticity_replay AS replay
+         ON replay.tenant_id = override.tenant_id
+        AND replay.report_id = override.report_id
+       WHERE override.tenant_id = ?
+         AND override.report_id IN (${placeholders})
+       ORDER BY override.report_id, override.commit_order DESC`,
+      ...chunk,
+    );
+    reasonsRows.push(...reasonsResult.results);
+    overrideRows.push(...overrideResult.results);
+  }
   const reasons = new Map<number, ReportAuthenticityReason[]>();
-  for (const value of reasonsResult.results) {
+  for (const value of reasonsRows) {
     const row = tenantRow(value, tenantId, "Report authenticity reason");
     const reportId = positiveInteger(row, "report_id");
-    if (!reportIds.includes(reportId)) {
+    if (!allowedIds.has(reportId)) {
       throw new Error("Report authenticity reason crossed its parent boundary");
     }
     nonNegativeInteger(row, "reason_index");
@@ -994,10 +1011,10 @@ async function listAuthenticityDetails(
     reasons.set(reportId, current);
   }
   const overrides = new Map<number, ReportAuthenticityOverride | null>();
-  for (const value of overrideResult.results) {
+  for (const value of overrideRows) {
     const row = tenantRow(value, tenantId, "Report authenticity override");
     const reportId = positiveInteger(row, "report_id");
-    if (!reportIds.includes(reportId) || overrides.has(reportId)) continue;
+    if (!allowedIds.has(reportId) || overrides.has(reportId)) continue;
     const decision = stringField(row, "decision");
     if (decision === "clear") {
       overrides.set(reportId, null);

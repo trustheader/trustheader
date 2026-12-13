@@ -134,6 +134,9 @@ export async function handleSubmission(
     return apiSuccess({ accepted: true, sendId: result.sendId, deliveryState: "uncertain" }, 202);
   if (result.outcome === "delivery-failed")
     return apiError(503, "internal-error", "Relay delivery is unavailable");
+  if (result.outcome === "rejected-authentication") {
+    return apiError(401, "authentication-required", "Relay authentication failed");
+  }
   return apiError(
     result.outcome === "rejected-rate-limit" ? 429 : 400,
     result.outcome === "rejected-rate-limit" ? "rate-limit-exceeded" : "invalid-request",

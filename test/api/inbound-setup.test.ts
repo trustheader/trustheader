@@ -7,6 +7,7 @@ import {
 } from "../../src/api/modules/inbound-setup";
 import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { InboundChannel, InboundChannelStore } from "../../src/features/inbound/channel";
+import { attachAccessAuthorization } from "../../src/security/roles";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -237,6 +238,62 @@ describe("inbound setup API", () => {
     expect(setupResponse([channel, second], [], "reports.example.invalid")).not.toHaveProperty(
       "receivingRoute",
     );
+  });
+
+  it("redacts inbound channel address tokens for viewer role while preserving them for operator and admin", async () => {
+    const store = channelStore();
+
+    const viewerResponse = await handle(request("/api/v1/inbound/setup"), {
+      ...dependencies(store),
+      accessVerification: {
+        verifyToken: vi.fn(() =>
+          Promise.resolve(
+            attachAccessAuthorization(
+              { email: "viewer@example.invalid" },
+              {
+                identityKey: "viewer@example.invalid",
+                role: "viewer",
+                source: "identity-role",
+                bootstrapOpen: false,
+              },
+            ),
+          ),
+        ),
+      },
+    });
+    expect(viewerResponse?.status).toBe(200);
+    const viewerBody = (await viewerResponse?.json()) as {
+      data: { channels: Array<{ address: string }> };
+    };
+    expect(viewerBody.data.channels[0]?.address).toBe("inbound-[redacted]@reports.example.invalid");
+    expect(viewerBody.data.channels[0]?.address).not.toContain(channel.addressToken);
+
+    for (const role of ["operator", "admin"] as const) {
+      const privilegedResponse = await handle(request("/api/v1/inbound/setup"), {
+        ...dependencies(store),
+        accessVerification: {
+          verifyToken: vi.fn(() =>
+            Promise.resolve(
+              attachAccessAuthorization(
+                { email: `${role}@example.invalid` },
+                {
+                  identityKey: `${role}@example.invalid`,
+                  role,
+                  source: "identity-role",
+                  bootstrapOpen: false,
+                },
+              ),
+            ),
+          ),
+        },
+      });
+      expect(privilegedResponse?.status).toBe(200);
+      await expect(privilegedResponse?.json()).resolves.toMatchObject({
+        data: {
+          channels: [{ address: `inbound-${channel.addressToken}@reports.example.invalid` }],
+        },
+      });
+    }
   });
 });
 

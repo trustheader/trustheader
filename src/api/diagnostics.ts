@@ -39,15 +39,26 @@ export async function handleDiagnosticsRequest(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (request.method !== "GET" && request.method !== "POST") {
-    return apiError(405, "method-not-allowed", "Method not allowed", {
-      allow: "GET, POST",
-    });
+  const url = new URL(request.url);
+  if (url.pathname === DIAGNOSTICS_PATH) {
+    if (request.method !== "GET") {
+      return apiError(405, "method-not-allowed", "Method not allowed", {
+        allow: "GET",
+      });
+    }
+  } else if (url.pathname === DIAGNOSTICS_COUNTER_REBUILD_PATH) {
+    if (request.method !== "POST") {
+      return apiError(405, "method-not-allowed", "Method not allowed", {
+        allow: "POST",
+      });
+    }
+  } else {
+    return apiError(404, "route-not-found", "API route not found");
   }
   if (
     (request.method === "GET" && request.body !== null) ||
     (request.method === "POST" && hasRequestBody(request)) ||
-    [...new URL(request.url).searchParams].length !== 0
+    [...url.searchParams].length !== 0
   ) {
     return apiError(400, "invalid-request", "Request is invalid");
   }

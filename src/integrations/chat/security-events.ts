@@ -1,3 +1,4 @@
+import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE } from "../../api/d1-chunks";
 import type { TenantDatabase } from "../../data/tenant";
 import type {
   ChatOperationKind,
@@ -103,15 +104,19 @@ export function createD1ChatSecurityEventStore(database: TenantDatabase): ChatSe
         .map((row) => (row as { readonly id?: unknown }).id)
         .filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0);
       if (ids.length === 0) return 0;
-      const deleted = await database
-        .prepare(
-          `DELETE FROM chat_security_event
-            WHERE id IN (${ids.map(() => "?").join(", ")})
-              AND expires_at <= ?`,
-        )
-        .bind(...ids, cutoff)
-        .run();
-      return (deleted as { meta?: { changes?: number } }).meta?.changes ?? 0;
+      let totalDeleted = 0;
+      for (const chunk of chunkArray(ids, D1_IN_CLAUSE_CHUNK_SIZE - 1)) {
+        const deleted = await database
+          .prepare(
+            `DELETE FROM chat_security_event
+              WHERE id IN (${chunk.map(() => "?").join(", ")})
+                AND expires_at <= ?`,
+          )
+          .bind(...chunk, cutoff)
+          .run();
+        totalDeleted += (deleted as { meta?: { changes?: number } }).meta?.changes ?? 0;
+      }
+      return totalDeleted;
     },
   };
 }
