@@ -5,10 +5,7 @@ import { prepareTenantScoped, resolveDefaultTenantId, type TenantDatabase } from
 export const ACCESS_ROLES = ["admin", "operator", "viewer"] as const;
 export type AccessRole = (typeof ACCESS_ROLES)[number];
 export type AccessRoleSource =
-  | "configured-admin"
-  | "identity-role"
-  | "default-viewer"
-  | "bootstrap-open";
+  "configured-admin" | "identity-role" | "default-viewer" | "bootstrap-open";
 
 export interface AccessAuthorization {
   readonly identityKey: string;

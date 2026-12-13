@@ -7,10 +7,7 @@ import { defaultFetch } from "../shared/fetcher";
 import type { Resolver } from "../shared/resolver";
 
 export type DependencyKind =
-  | "spf-include"
-  | "spf-redirect"
-  | "mta-sts-policy"
-  | "dmarc-authorization";
+  "spf-include" | "spf-redirect" | "mta-sts-policy" | "dmarc-authorization";
 export type DependencyStatus = "healthy" | "hard-failure" | "transient-unreachable";
 
 export interface DependencyState {

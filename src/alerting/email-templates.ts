@@ -97,11 +97,7 @@ export interface ScheduledExportSummary {
 }
 
 export type DigestDomainState =
-  | "healthy"
-  | "action-needed"
-  | "could-not-check"
-  | "stale"
-  | "unchecked";
+  "healthy" | "action-needed" | "could-not-check" | "stale" | "unchecked";
 
 export interface DigestDomain {
   readonly policyDomain: string;

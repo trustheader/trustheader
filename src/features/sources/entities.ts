@@ -5,11 +5,7 @@ import type { SourceDatabase } from "./repository";
 
 export type SourceEntityAttribution = "catalogue" | "ptr-base-domain" | "asn-weak" | "unresolved";
 export type SourceEntityDecision =
-  | "uncategorized"
-  | "authorized"
-  | "unauthorized"
-  | "forwarder"
-  | "suspicious";
+  "uncategorized" | "authorized" | "unauthorized" | "forwarder" | "suspicious";
 
 export interface SourceEntityIdentity {
   readonly key: string;

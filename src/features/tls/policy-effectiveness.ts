@@ -2,10 +2,7 @@ export type MtaStsMode = "none" | "testing" | "enforce";
 export type PolicyEvidenceAvailability = "available" | "ambiguous" | "not-served" | "no-reports";
 export type PolicyAttribution = "available" | "ambiguous" | "not-served";
 export type TlsFailureCategory =
-  | "mta-sts-policy"
-  | "delivery-path"
-  | "unrelated-policy"
-  | "unknown";
+  "mta-sts-policy" | "delivery-path" | "unrelated-policy" | "unknown";
 
 export interface ServedMtaStsPolicyVersion {
   readonly policyId: string;
@@ -55,10 +52,7 @@ export interface TlsPolicyFailureSummary {
 }
 
 export type TestingToEnforceState =
-  | "ready-to-enforce"
-  | "not-ready"
-  | "cannot-evaluate"
-  | "already-enforced";
+  "ready-to-enforce" | "not-ready" | "cannot-evaluate" | "already-enforced";
 
 export interface TestingToEnforceEvidence {
   readonly state: TestingToEnforceState;

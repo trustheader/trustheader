@@ -9,13 +9,7 @@ import type { Resolver } from "../shared/resolver";
 export type SnapshotTrigger = "onboarding" | "scheduled" | "on-demand";
 export type SnapshotRecordState = "present" | "absent" | "unresolved";
 export type SnapshotRecordKind =
-  | "dmarc"
-  | "spf"
-  | "dkim"
-  | "mx"
-  | "mta-sts"
-  | "tls-rpt"
-  | "external-authorization";
+  "dmarc" | "spf" | "dkim" | "mx" | "mta-sts" | "tls-rpt" | "external-authorization";
 
 export interface DomainDnsSnapshotRecord {
   readonly recordKind: SnapshotRecordKind;

@@ -140,8 +140,7 @@ export interface AlertWebhookDigestPayload {
 }
 
 export type AlertNotificationIdentity =
-  | { readonly eventId: number }
-  | { readonly eventId: null; readonly notificationId: string };
+  { readonly eventId: number } | { readonly eventId: null; readonly notificationId: string };
 
 export interface AlertChannelTestAttemptStore {
   appendAttempt(tenantId: string, attempt: AlertDeliveryAttempt): Promise<AlertDeliveryAttempt>;

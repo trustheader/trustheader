@@ -113,11 +113,7 @@ export async function listDkimSelectorObservations(
 
 export type DkimKeyObservationState = "present" | "absent" | "unresolved" | "ambiguous";
 export type DkimKeyAgeGuidance =
-  | "current"
-  | "plan-rotation"
-  | "rotate-now"
-  | "provider-managed"
-  | "unavailable";
+  "current" | "plan-rotation" | "rotate-now" | "provider-managed" | "unavailable";
 
 export const DKIM_KEY_AGE_THRESHOLDS = Object.freeze({
   planRotationAfterDays: 180,

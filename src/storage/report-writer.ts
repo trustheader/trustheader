@@ -94,9 +94,7 @@ export interface DuplicateAggregateReport {
 }
 
 export type AggregateReportWriteResult =
-  | StoredAggregateReport
-  | DuplicateAggregateReport
-  | UnmonitoredAggregateReport;
+  StoredAggregateReport | DuplicateAggregateReport | UnmonitoredAggregateReport;
 
 const insertReportSql = `
   INSERT INTO report (

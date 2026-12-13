@@ -20,10 +20,7 @@ export type InboundQualityReason =
   | "no-evaluable-evidence";
 
 export type InboundExpectedHeaderName =
-  | "authentication-results"
-  | "received-spf"
-  | "arc-authentication-results"
-  | "arc-seal";
+  "authentication-results" | "received-spf" | "arc-authentication-results" | "arc-seal";
 
 export interface InboundMxObservation {
   /** The DNS observation is unavailable until a trusted resolver result is available. */

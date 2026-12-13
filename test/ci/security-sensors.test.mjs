@@ -104,15 +104,15 @@ describe("CI sensor aggregate", () => {
 
   it("calls only the pinned actionlint and zizmor reusables, with ac-evidence in pr-metadata.yml", () => {
     expect(source).toContain(
-      "rknightion/.github/.github/workflows/actionlint.yml@760958a49b02f7889874fa65b2a1230ebdf34eb7 # v1.49.0",
+      "rknightion/.github/.github/workflows/actionlint.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0",
     );
     expect(source).toContain(
-      "rknightion/.github/.github/workflows/zizmor.yml@760958a49b02f7889874fa65b2a1230ebdf34eb7 # v1.49.0",
+      "rknightion/.github/.github/workflows/zizmor.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0",
     );
     expect(source).not.toContain("workflows/ac-evidence.yml@");
     expect(source).not.toMatch(/types: \[[^\]]*\bedited\b/u);
     expect(metadataSource).toContain(
-      "rknightion/.github/.github/workflows/ac-evidence.yml@760958a49b02f7889874fa65b2a1230ebdf34eb7 # v1.49.0",
+      "rknightion/.github/.github/workflows/ac-evidence.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0",
     );
     // Rob dropped `edited` and `ready_for_review`: only opened, reopened, synchronize trigger CI/metadata.
     expect(source).not.toMatch(/types: \[[^\]]*\bready_for_review\b/u);

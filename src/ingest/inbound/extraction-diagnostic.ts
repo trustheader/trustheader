@@ -7,28 +7,15 @@ export { INBOUND_EXTRACTION_REJECTION_REASONS, type InboundExtractionDiagnosticR
 
 /** A coarse, closed MIME media class. Subtypes and parameters never cross the boundary. */
 export type InboundExtractionContentTypeClass =
-  | "application"
-  | "audio"
-  | "image"
-  | "message"
-  | "multipart"
-  | "text"
-  | "video";
+  "application" | "audio" | "image" | "message" | "multipart" | "text" | "video";
 
 /** The wrapper shape observed while reading the bounded MIME prefix. */
 export type InboundExtractionWrapperClassification =
-  | "direct"
-  | "multipart"
-  | "multipart-message-rfc822";
+  "direct" | "multipart" | "multipart-message-rfc822";
 
 /** Fixed size buckets for already-consumed bytes in the current part. */
 export type InboundExtractionSizeBucket =
-  | "zero"
-  | "under-1kib"
-  | "1-4kib"
-  | "4-16kib"
-  | "16-64kib"
-  | "64kib-plus";
+  "zero" | "under-1kib" | "1-4kib" | "4-16kib" | "16-64kib" | "64kib-plus";
 
 const discardSubReasons = [
   "deadline-exceeded",

@@ -44,12 +44,7 @@ export interface PlatformPrefix {
 }
 
 export type ExpansionTruncation =
-  | "lookup-budget"
-  | "depth-limit"
-  | "cycle"
-  | "dns-error"
-  | "no-record"
-  | "invalid-record";
+  "lookup-budget" | "depth-limit" | "cycle" | "dns-error" | "no-record" | "invalid-record";
 
 export interface PlatformSpfExpansion {
   readonly platformKey: string;

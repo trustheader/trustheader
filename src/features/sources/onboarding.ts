@@ -2,10 +2,7 @@ import type { SourceClassification } from "./model";
 
 export type SenderOnboardingState = "detected" | "needs-investigation" | "resolved";
 export type SenderResolution =
-  | "authorised"
-  | "rejected"
-  | "marked-forwarder"
-  | "needs-investigation";
+  "authorised" | "rejected" | "marked-forwarder" | "needs-investigation";
 
 export interface SenderOnboardingEntry {
   readonly sourceIp: string;

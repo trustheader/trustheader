@@ -12,11 +12,7 @@ import {
 } from "./record";
 
 export type ExternalDestinationStatus =
-  | "internal"
-  | "self-hosted"
-  | "authorized"
-  | "unauthorized"
-  | "inconclusive";
+  "internal" | "self-hosted" | "authorized" | "unauthorized" | "inconclusive";
 
 export interface ExternalDestinationResult {
   readonly destinationDomain: string;

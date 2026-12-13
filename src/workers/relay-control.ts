@@ -26,8 +26,7 @@ export interface RelayControlAdmissionInput {
 }
 
 export type RelayControlAdmission =
-  | RelayAdmission
-  | { readonly outcome: "unavailable"; readonly sendId: null };
+  RelayAdmission | { readonly outcome: "unavailable"; readonly sendId: null };
 export type RelayControlProofAdmission = RelayAggregateProofAdmission;
 
 export interface RelayControlCompletionInput {

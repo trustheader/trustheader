@@ -59,7 +59,7 @@
     "test:workers": "vitest run --config vitest.workers.config.mjs && vitest run --config vitest.authenticated-api-rate-limit.config.mjs && vitest run --config vitest.inbound-admission.config.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@cloudflare/vite-plugin": "^1.68.0",
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@playwright/test": "^1.62.1",
@@ -81,7 +81,7 @@
     "wrangler": "4.170.0"
   },
   "overrides": {
-    "minimatch": "11.0.12",
+    "minimatch": "11.0.13",
     "qs": "6.17.2",
     "sharp": "0.35.6",
     "undici": "7.30.5",

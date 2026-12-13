@@ -111,10 +111,7 @@ export interface TelemetrySink {
  */
 export type SubjectKeySecretProvider = () => string | undefined | PromiseLike<string | undefined>;
 export type SubjectKeySecretSource =
-  | string
-  | undefined
-  | PromiseLike<string | undefined>
-  | SubjectKeySecretProvider;
+  string | undefined | PromiseLike<string | undefined> | SubjectKeySecretProvider;
 
 export interface IngestTelemetryContext {
   readonly correlationId: string;

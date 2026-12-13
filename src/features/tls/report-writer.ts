@@ -39,9 +39,7 @@ export interface UnmonitoredTlsRptReport {
 }
 
 export type TlsRptReportWriteResult =
-  | StoredTlsRptReport
-  | DuplicateTlsRptReport
-  | UnmonitoredTlsRptReport;
+  StoredTlsRptReport | DuplicateTlsRptReport | UnmonitoredTlsRptReport;
 
 const MAX_TLSRPT_POLICIES = 100;
 const MAX_TLSRPT_FAILURE_DETAILS = 1_000;

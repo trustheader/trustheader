@@ -1,15 +1,7 @@
 export type ErrorKind = "malformed-input" | "internal-failure" | "external-dependency-failure";
 
 export type ExternalDependency =
-  | "d1"
-  | "r2"
-  | "queue"
-  | "kv"
-  | "analytics"
-  | "email"
-  | "dns"
-  | "jwks"
-  | "telemetry";
+  "d1" | "r2" | "queue" | "kv" | "analytics" | "email" | "dns" | "jwks" | "telemetry";
 
 export type ErrorCode =
   | "handler-unavailable"

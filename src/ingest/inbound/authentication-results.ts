@@ -5,9 +5,7 @@ export const AUTHENTICATION_UNVERIFIED_PROVENANCE = "unverified-channel" as cons
 export type AuthenticationDialect = "rfc8601" | "microsoft-365-provisional" | "google-provisional";
 
 export type AuthenticationSourceHeader =
-  | "authentication-results"
-  | "arc-authentication-results"
-  | "received-spf";
+  "authentication-results" | "arc-authentication-results" | "received-spf";
 
 export type AuthenticationDialectDeviation =
   | "missing-authserv-id"

@@ -19,9 +19,7 @@ const SAFE_MESSAGES = new Set([
 ]);
 
 type FailureEvent =
-  | `${string}-failed`
-  | "reference-data-refreshed"
-  | "inbound-evidence-dead-letter-terminal-failure";
+  `${string}-failed` | "reference-data-refreshed" | "inbound-evidence-dead-letter-terminal-failure";
 
 interface FailureContext {
   readonly cron?: string;

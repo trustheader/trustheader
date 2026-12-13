@@ -82,10 +82,7 @@ export interface RolloutStage {
 }
 
 export type RolloutStepKind =
-  | "advance-policy"
-  | "exit-testing"
-  | "replace-legacy-sampling"
-  | "publish-monitoring";
+  "advance-policy" | "exit-testing" | "replace-legacy-sampling" | "publish-monitoring";
 
 export interface RolloutPolicyStep {
   readonly kind: RolloutStepKind;
@@ -217,10 +214,7 @@ export interface RolloutSenderRemediationEvidence {
 }
 
 export type RolloutSenderRemediationProgress =
-  | "needs-review"
-  | "in-progress"
-  | "resolved"
-  | "dismissed-illegitimate";
+  "needs-review" | "in-progress" | "resolved" | "dismissed-illegitimate";
 
 export type RolloutSenderRemediationAvailability = "exact" | "guidance-only" | "unavailable";
 

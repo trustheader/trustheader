@@ -68,12 +68,7 @@ export class RdapNoServicePublishedError extends Error {
 }
 
 export type RdapResponseClass =
-  | "success"
-  | "permanent"
-  | "not-found"
-  | "transient"
-  | "unavailable"
-  | "no-service";
+  "success" | "permanent" | "not-found" | "transient" | "unavailable" | "no-service";
 
 /** Safe typed HTTP metadata; never retains a response body or request URL. */
 export class RdapHttpError extends Error {

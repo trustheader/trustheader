@@ -366,10 +366,7 @@ export type AlertChannelKind = "webhook" | "email" | "slack" | "teams";
 export type AlertAttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
 export type AlertEventDeliveryState = "pending" | "delivered" | "digested" | "failed";
 export type AlertChannelObligationState =
-  | "pending"
-  | "delivered"
-  | "permanently-failed"
-  | "exhausted";
+  "pending" | "delivered" | "permanently-failed" | "exhausted";
 export type AlertDigestState = "open" | "pending" | "delivered" | "failed";
 
 export interface AlertSuppression {

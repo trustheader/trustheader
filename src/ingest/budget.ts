@@ -1,10 +1,7 @@
 import { DecodeError } from "./decode/errors";
 
 export type IngestBudgetScope =
-  | "receipt"
-  | "recipient-window"
-  | "tenant-batch"
-  | "retention-window";
+  "receipt" | "recipient-window" | "tenant-batch" | "retention-window";
 
 export type IngestBudgetDisposition = "admit" | "reject" | "defer";
 

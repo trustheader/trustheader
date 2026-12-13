@@ -2,10 +2,7 @@ import type { SmtpProbeResultV1 } from "../assessment/prober";
 
 export type CertificateHealthProvenance = "observed" | "probed";
 export type CertificateHealthState =
-  | "expired"
-  | "untrusted"
-  | "not-expired-at-probe"
-  | "probe-inconclusive";
+  "expired" | "untrusted" | "not-expired-at-probe" | "probe-inconclusive";
 export type CertificateHealthAlertType = "certificate-expired" | "certificate-not-trusted";
 
 export const CERTIFICATE_HEALTH_LIMITATIONS = Object.freeze([

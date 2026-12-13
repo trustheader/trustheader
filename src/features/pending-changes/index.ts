@@ -5,13 +5,7 @@ import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { ManagedRecordDriftRow, ManagedRecordService } from "../../dns/managed-records";
 
 export type PendingChangeState =
-  | "pending"
-  | "approved"
-  | "applying"
-  | "verified"
-  | "declined"
-  | "expired"
-  | "failed";
+  "pending" | "approved" | "applying" | "verified" | "declined" | "expired" | "failed";
 
 export interface PendingChange {
   readonly id: string;

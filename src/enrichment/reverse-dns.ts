@@ -4,10 +4,7 @@ import { equalIpGroups, formatIpv6, parseIpv6 } from "../shared/ip";
 export type ReverseDnsState = "confirmed" | "missing-ptr" | "forward-mismatch" | "lookup-failed";
 
 export type SendingPlatformShape =
-  | "mail-transfer-agent"
-  | "outbound-relay"
-  | "address-derived-host"
-  | "unclassified";
+  "mail-transfer-agent" | "outbound-relay" | "address-derived-host" | "unclassified";
 
 export interface ReverseDnsResult {
   readonly address: string;

@@ -12,9 +12,7 @@ import type { InboundSignal } from "./read-model";
 import type { InboundQualityAssessment } from "./verdict-quality";
 
 export type InboundSignalDeferralReason =
-  | "reply-to-header-not-retained"
-  | "reply-to-domain-invalid"
-  | "from-domain-unavailable";
+  "reply-to-header-not-retained" | "reply-to-domain-invalid" | "from-domain-unavailable";
 
 export interface InboundSignalDeferral {
   readonly kind: "reply-to-mismatch";

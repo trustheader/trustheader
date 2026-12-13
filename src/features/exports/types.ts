@@ -44,11 +44,7 @@ export interface DueExportPeriod {
 }
 
 export type ExportDomainPosture =
-  | "healthy"
-  | "action-needed"
-  | "could-not-check"
-  | "stale"
-  | "unchecked";
+  "healthy" | "action-needed" | "could-not-check" | "stale" | "unchecked";
 
 export interface ExportTotals {
   readonly messageCount: number | null;

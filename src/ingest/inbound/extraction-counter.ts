@@ -26,11 +26,7 @@ export interface D1InboundExtractionCounterDependencies {
 }
 
 export type InboundExtractionCounterEdgeOutcome =
-  | "unconfigured"
-  | "recorded"
-  | "capacity-exhausted"
-  | "failed"
-  | "timed-out";
+  "unconfigured" | "recorded" | "capacity-exhausted" | "failed" | "timed-out";
 
 const INSERT_REJECTION_BUCKET = `
   INSERT INTO inbound_extraction_rejection_bucket

@@ -4,15 +4,10 @@ export const INBOUND_VERDICT_PROVENANCE = "unverified-channel" as const;
 
 /** Chosen from the recognised inbound copy shape; channel configuration remains setup metadata. */
 export type InboundAuthenticationEvidencePolicy =
-  | "rfc8601-only"
-  | "rfc8617-arc"
-  | "rfc8617-arc-microsoft-365";
+  "rfc8601-only" | "rfc8617-arc" | "rfc8617-arc-microsoft-365";
 
 export type InboundCopyClassification =
-  | "journal-wrapper"
-  | "dual-delivery"
-  | "outbound-copy"
-  | "ordinary-mail";
+  "journal-wrapper" | "dual-delivery" | "outbound-copy" | "ordinary-mail";
 
 export interface BoundedInboundHeaders {
   readonly senderDomain: string | null;
@@ -92,11 +87,7 @@ export interface ExtractedInboundCopy {
 }
 
 export type InboundApprovedCaptureHeader =
-  | "authentication-results"
-  | "received-spf"
-  | "arc-authentication-results"
-  | "arc-seal"
-  | "list-id";
+  "authentication-results" | "received-spf" | "arc-authentication-results" | "arc-seal" | "list-id";
 export const INBOUND_CAPTURE_OTHER_HEADER = "other-header" as const;
 
 export interface InboundHeaderStructure {

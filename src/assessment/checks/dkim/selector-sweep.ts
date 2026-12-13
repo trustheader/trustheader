@@ -394,8 +394,7 @@ function selectorSweepFinding(
 }
 
 type SelectorObservationHistory =
-  | { readonly kind: "absent" | "invalid" }
-  | { readonly kind: "present"; readonly count: number };
+  { readonly kind: "absent" | "invalid" } | { readonly kind: "present"; readonly count: number };
 
 function selectorObservationHistory(value: unknown): SelectorObservationHistory {
   if (!isRecord(value) || !("dkimSelectorObservations" in value)) {

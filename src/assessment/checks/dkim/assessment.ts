@@ -5,14 +5,7 @@ import { inspectDkimPublicKey, type DkimKeyInspection } from "./key";
 import { parseDkimRecord, type ParsedDkimRecord } from "./record";
 
 export type DkimSelectorPosture =
-  | "pass"
-  | "weak"
-  | "critical"
-  | "missing"
-  | "revoked"
-  | "testing"
-  | "invalid"
-  | "error";
+  "pass" | "weak" | "critical" | "missing" | "revoked" | "testing" | "invalid" | "error";
 
 export interface DkimSelectorAssessment {
   readonly domain: string;

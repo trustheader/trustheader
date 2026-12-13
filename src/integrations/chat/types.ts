@@ -2,10 +2,7 @@ import type { AccessRole } from "../../security/roles";
 
 export type ChatPlatform = "slack" | "teams";
 export type ChatOperationKind =
-  | "query-posture"
-  | "acknowledge-alert"
-  | "approve-change"
-  | "decline-change";
+  "query-posture" | "acknowledge-alert" | "approve-change" | "decline-change";
 export type ChatTerminalOutcome = "succeeded" | "denied" | "failed";
 
 export type ChatOperation =

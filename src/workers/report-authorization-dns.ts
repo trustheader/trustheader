@@ -51,10 +51,7 @@ export interface ExactValueDnsOperation {
 }
 
 export type ExactValueDnsFailureStage =
-  | "target-state"
-  | "parent-read"
-  | "publication"
-  | "read-back";
+  "target-state" | "parent-read" | "publication" | "read-back";
 
 export type ExactValueDnsResult =
   | { readonly status: "verified" | "already-verified" }

@@ -104,15 +104,9 @@ export interface RegistrationPersistence {
 }
 
 export type RegistrationRefreshOutcome =
-  | "no-rdap-service"
-  | "unavailable"
-  | "skipped"
-  | "permanent-failure"
-  | "not-found";
+  "no-rdap-service" | "unavailable" | "skipped" | "permanent-failure" | "not-found";
 export type RegistrationRefreshStatus =
-  | RegistrationRefreshOutcome
-  | "observed"
-  | "not-yet-observed";
+  RegistrationRefreshOutcome | "observed" | "not-yet-observed";
 
 export interface RegistrationRefreshDomainInput {
   readonly tenantId: string;

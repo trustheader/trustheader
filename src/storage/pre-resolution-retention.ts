@@ -63,9 +63,7 @@ export interface PreResolutionRetentionBacklog {
 }
 
 export type PreAdmissionArchiveExpiryResult =
-  | { readonly status: "deleted" }
-  | { readonly status: "retained" }
-  | { readonly status: "busy" };
+  { readonly status: "deleted" } | { readonly status: "retained" } | { readonly status: "busy" };
 
 export function createD1PreResolutionArchiveDatabase(
   database: D1Database,
