@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.41.0](https://github.com/m7kni/dmarc-reporties/compare/v0.40.2...v0.41.0) (2026-12-13)
+
+
+### Features
+
+* **alerting:** trigger evaluation on new evidence and track key health ([#879](https://github.com/m7kni/dmarc-reporties/issues/879)) ([8405634](https://github.com/m7kni/dmarc-reporties/commit/8405634d72fb53cd0afbe2cc40e31e7ed7f7684b))
+* **console:** navigate in place and load report surfaces on demand ([#877](https://github.com/m7kni/dmarc-reporties/issues/877)) ([859695d](https://github.com/m7kni/dmarc-reporties/commit/859695d921cba5d3698ea7770eeceab458d827d6))
+* **inbound:** add opt-in Graph header ingestion and chat setup guidance ([#875](https://github.com/m7kni/dmarc-reporties/issues/875)) ([0051dc0](https://github.com/m7kni/dmarc-reporties/commit/0051dc0147102ca0613c1b502f84bbcf7598f5c2))
+* **mcp:** upgrade MCP server with diagnostic detail, pagination, rate limiting, and investigation tools ([#869](https://github.com/m7kni/dmarc-reporties/issues/869)) ([2e86ac1](https://github.com/m7kni/dmarc-reporties/commit/2e86ac157b82908ede8471e9edd6cc885c3216e2))
+* **onboarding:** admit per-zone reports and detect DNS changes ([#876](https://github.com/m7kni/dmarc-reporties/issues/876)) ([e82a559](https://github.com/m7kni/dmarc-reporties/commit/e82a559077ddb344b5ddad059a3f9a6cb9c4db51))
+* **posture:** refresh SPF, check mark certificates and triage lookalikes ([#878](https://github.com/m7kni/dmarc-reporties/issues/878)) ([4881733](https://github.com/m7kni/dmarc-reporties/commit/488173378b20e3bfbf30e1ccfad60c33ff29ec61))
+* **ui:** adopt Orbit for analytics, domain detail and report states ([#883](https://github.com/m7kni/dmarc-reporties/issues/883)) ([92bd723](https://github.com/m7kni/dmarc-reporties/commit/92bd723544a792ebea6dd60a5a8d993fe2f6fcbe))
+
+
+### Bug Fixes
+
+* **alerting:** fix Slack/Teams rate ceiling, digest carry-forward, alert accuracy, and templates ([#868](https://github.com/m7kni/dmarc-reporties/issues/868)) ([554b211](https://github.com/m7kni/dmarc-reporties/commit/554b21181c3b46ae5c03391e0812d9d30bf64d78))
+* **api:** enforce report permissions and bound D1 queries ([#874](https://github.com/m7kni/dmarc-reporties/issues/874)) ([43b8d34](https://github.com/m7kni/dmarc-reporties/commit/43b8d348633ffd807406153f873574d660768e8f))
+* **assessment:** restore scheduled checks and recover stale DNS locks ([#872](https://github.com/m7kni/dmarc-reporties/issues/872)) ([26e8f31](https://github.com/m7kni/dmarc-reporties/commit/26e8f311e0f724e2af6501595c174a9fa2be2d48))
+* **frontend:** restore @m7kni/ui styles, CSS layers, flows, and DX ([#871](https://github.com/m7kni/dmarc-reporties/issues/871)) ([136ffd0](https://github.com/m7kni/dmarc-reporties/commit/136ffd0c502a3fdaeebabfd1135e28e6b8663888))
+* **ingest:** preserve accepted reports and repair TLS intake ([#873](https://github.com/m7kni/dmarc-reporties/issues/873)) ([43ca115](https://github.com/m7kni/dmarc-reporties/commit/43ca115a673e21c17aa1d9cb4ec5a111e8518c4c))
+
+
+### Documentation
+
+* **dx:** fix docs strict build, align v0.40.2 docs, fix bootstrap, lockfile test, and telemetry names ([#870](https://github.com/m7kni/dmarc-reporties/issues/870)) ([cfdb669](https://github.com/m7kni/dmarc-reporties/commit/cfdb669858ebc53366c8931c45ab36cc1466052d))
+* show a valid JSON array for local alert hosts ([#881](https://github.com/m7kni/dmarc-reporties/issues/881)) ([e77e3e3](https://github.com/m7kni/dmarc-reporties/commit/e77e3e34cdaf3ac44fa2e7573e60105231d8edc4))
+
+
+### Security
+
+* **ingest:** fix ZIP/GZIP fflate OOM bypass, Auth-Results ReDoS, and XML DOCTYPE scoping ([#867](https://github.com/m7kni/dmarc-reporties/issues/867)) ([ac380c7](https://github.com/m7kni/dmarc-reporties/commit/ac380c77fc9f7a0b02ffc3b1c634ada910e06fea))
+
+
+### Miscellaneous
+
+* **deps:** update non-major dependencies and reformat for Biome 2.6.11 ([#852](https://github.com/m7kni/dmarc-reporties/issues/852)) ([ea8a497](https://github.com/m7kni/dmarc-reporties/commit/ea8a4971960b128aa5e21979b33b8b8326b358b1))
+
 ## [0.40.2](https://github.com/m7kni/dmarc-reporties/compare/v0.40.1...v0.40.2) (2026-12-12)
 
 
