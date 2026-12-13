@@ -24,7 +24,7 @@ REPORT_AUTH_ZONE_ID="<reporting-zone-id>"
 
 # --- processor & app Workers (required when outbound alerts/webhooks are enabled) ---
 WEBHOOK_SIGNING_SECRET="<high-entropy-hmac-secret>"
-ALERT_CHANNEL_APPROVED_HOSTS="<comma-separated-approved-webhook-hostnames>"
+ALERT_CHANNEL_APPROVED_HOSTS='["hooks.example.com","alerts.example.com"]'
 
 # --- mcp Worker (required when deploying the read-only MCP endpoint) ---
 MCP_AUTH_TOKEN="<high-entropy-bearer-token>"

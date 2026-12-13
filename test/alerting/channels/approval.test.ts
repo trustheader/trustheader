@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +9,13 @@ import {
 } from "../../../src/alerting/channels/approval";
 
 describe("alert channel host approval", () => {
+  it("accepts the local configuration example as an exact host list", () => {
+    const example = parseEnv(readFileSync(".dev.vars.example", "utf8"));
+    expect(parseApprovedAlertChannelHosts(example.ALERT_CHANNEL_APPROVED_HOSTS ?? "")).toEqual(
+      new Set(["hooks.example.com", "alerts.example.com"]),
+    );
+  });
+
   it("requires an exact normalized host for each external channel kind", () => {
     const hosts = parseApprovedAlertChannelHosts('["hooks.example.com"]');
     if (hosts === null) throw new Error("fixture approval hosts are invalid");
