@@ -136,7 +136,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
+    uses: rknightion/.github/.github/workflows/actionlint.yml@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
     with:
       runs-on: ci-fleet-x64-small
       harden: false
@@ -150,7 +150,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
+    uses: rknightion/.github/.github/workflows/zizmor.yml@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
     with:
       enforce: true
       runs-on: ci-fleet-x64-small

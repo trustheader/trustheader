@@ -37,7 +37,7 @@ jobs:
       # repository and expires after the run.
       - name: Mint a scoped release token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
+        uses: rknightion/.github/.github/actions/broker-token@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
         with:
           permission-set: dmarc-reporties-release-write
           role: dmarc-reporties-release-write
@@ -155,7 +155,7 @@ jobs:
     steps:
       - name: Mint a scoped release-maintenance token
         id: bao
-        uses: rknightion/.github/.github/actions/broker-token@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
+        uses: rknightion/.github/.github/actions/broker-token@53760ecd3433ecc0b62a6fb88bb7eaf23635897c # v1.50.1
         with:
           permission-set: dmarc-reporties-release-write
           role: dmarc-reporties-release-write
