@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.41.1](https://github.com/m7kni/dmarc-reporties/compare/v0.41.0...v0.41.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **web:** use the page heading style for lookalike certificates ([#887](https://github.com/m7kni/dmarc-reporties/issues/887)) ([b9fb835](https://github.com/m7kni/dmarc-reporties/commit/b9fb835adf954afc8fae9bf7c4be89f15071e351))
+
+
+### Documentation
+
+* mark the previous console styling as historical ([#885](https://github.com/m7kni/dmarc-reporties/issues/885)) ([aaaddbf](https://github.com/m7kni/dmarc-reporties/commit/aaaddbff32ba8cebb4e105bfe2aed8c0528bdddb))
+
 ## [0.41.0](https://github.com/m7kni/dmarc-reporties/compare/v0.40.2...v0.41.0) (2026-12-13)
 
 
