@@ -114,8 +114,8 @@ flowchart LR
     relay -->|RELAY_CONTROL RPC| relayControl["relay_control Worker<br/>(private)"]
     relayControl -->|read & write| db
 
-    classDef anon fill:#ffe9e9,stroke:#c0392b;
-    classDef protected fill:#e9f3ff,stroke:#2166ac;
+    classDef anon fill:#ffe9e9,stroke:#c0392b,color:#102e2e;
+    classDef protected fill:#e9f3ff,stroke:#2166ac,color:#102e2e;
     class ingest,public,relay anon;
     class app,mcp,reportAuthDns,smtpProbe,relayControl protected;
 ```
