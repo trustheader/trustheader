@@ -45,7 +45,7 @@ function Findings({ domain, request }) {
   }
   return (
     <section className="space-y-4">
-      <h2>Lookalike certificates</h2>
+      <h1>Lookalike certificates</h1>
       <p>
         Review the 100 most recent open findings for {domain}. Dismissing a certificate leaves
         future issuances visible.
@@ -55,7 +55,7 @@ function Findings({ domain, request }) {
       {rows?.length === 0 && <p>No open findings.</p>}
       {rows?.map((row) => (
         <article key={row.id} className="space-y-2 rounded-lg border p-4">
-          <h3>{row.candidate}</h3>
+          <h2>{row.candidate}</h2>
           <p>
             {row.techniques} · {row.source} · Observed {row.observed_at} · Expires {row.expires_at}
           </p>

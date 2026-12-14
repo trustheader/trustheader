@@ -144,6 +144,12 @@ describe("domain detail in Chromium", () => {
         );
         await page.goto(origin + recordsPath + "/lookalikes");
         await browserExpect(
+          page.getByRole("heading", { level: 1, name: "Lookalike certificates" }),
+        ).toBeVisible();
+        await browserExpect(
+          page.getByRole("heading", { level: 2, name: "similar.invalid" }),
+        ).toBeVisible();
+        await browserExpect(
           page.getByText(/MX present.*A absent.*SPF unknown.*DMARC present/),
         ).toBeVisible();
         await page.getByRole("button", { name: "Dismiss certificate for similar.invalid" }).click();
