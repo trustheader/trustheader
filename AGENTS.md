@@ -196,8 +196,6 @@ an `Acceptance criteria` list of `- [ ] ACn` lines.
   from `.github/pull_request_template.md` (one row per AC of each closed issue), `Refs #N` when it
   only relates to an issue, or `Task: none, <reason>` when there is no issue. The `ac-evidence` job
   in `ci.yml` checks every pull request, and `ci-success` covers it.
-- A pull request that changes `.github/workflows/` or `.github/actions/` carries no closing keyword:
-  `Task: none, <reason>`, optionally beside `Refs #N`.
 - Contributors never need the project board or the tracker tooling.
 - Board ids from before the move (`MSS-0042`) stay valid wherever code, commits or docs cite them.
   `just issue <ID>` prints the issue each one became; `.github/tracker/id-map.json` is the map.
