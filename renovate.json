@@ -78,6 +78,11 @@
       "description": "Hold @cloudflare/vite-plugin below 2: v2 stops reading wrangler.jsonc, writes .cloudflare/output instead of dist/client and cannot be deployed with Wrangler, so it needs a release and deploy configuration migration. https://github.com/cloudflare/workers-sdk/releases/tag/%40cloudflare/vite-plugin%402.0.0",
       "matchPackageNames": ["@cloudflare/vite-plugin"],
       "allowedVersions": "<2"
+    },
+    {
+      "description": "Hold vitest and @vitest/** below 5: @cloudflare/vitest-pool-workers 0.23.0 (the latest release) peers vitest ^4.1.0, so npm cannot resolve vitest 5. Remove this rule when that package supports vitest 5.",
+      "matchPackageNames": ["vitest", "@vitest/**"],
+      "allowedVersions": "<5"
     }
   ]
 }
