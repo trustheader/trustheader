@@ -1,0 +1,51 @@
+name: Focused unit test
+run-name: Focused unit test of ${{ inputs.package }} at ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Pushed commit SHA or branch
+        type: string
+        required: true
+      package:
+        description: Vitest unit test file or directory under test/
+        type: string
+        required: true
+      run_pattern:
+        description: Vitest test name regular expression
+        type: string
+        required: true
+        default: '.*'
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ci-fleet-x64-medium
+    timeout-minutes: 10
+    env:
+      LOCALDOMAIN: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: just setup
+      - name: Run the selected unit tests and require a pass
+        env:
+          TEST_PATH: ${{ inputs.package }}
+          RUN_PATTERN: ${{ inputs.run_pattern }}
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          [[ "$TEST_PATH" == test/* && -e "$TEST_PATH" && "$TEST_PATH" != *..* && -n "$RUN_PATTERN" ]]
+          report="$RUNNER_TEMP/vitest.json"
+          npm run test:unit -- "$TEST_PATH" --testNamePattern="$RUN_PATTERN" \
+            --reporter=default --reporter=json --outputFile.json="$report"
+          node -e 'if (!(require(process.argv[1]).numPassedTests > 0)) throw Error("No matching test passed")' "$report"
