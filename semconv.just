@@ -5,7 +5,7 @@
 # runner container's workspace).
 
 # renovate: datasource=docker depName=otel/weaver
-weaver_version := "v0.29.0@sha256:b54cbea7eab65797a68523244dfe91b075dcdca5da08138725c4380450b1f9ee"
+weaver_version := "v0.30.0@sha256:1a9837faa7794f8a69f2bfe1f79be5cf5bd0055a07d4b38b8b4ec4cb961070e2"
 weaver_image := "otel/weaver:" + weaver_version
 
 # Check the telemetry registry and regenerate src/observability/semconv.generated.ts and docs/telemetry.md
