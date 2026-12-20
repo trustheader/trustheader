@@ -1,14 +1,17 @@
-# TrustHeader
+# TrustHeader - self-hosted DMARC, SMTP TLS and email-security platform
 
-TrustHeader is the product built in this repository; the repository keeps the load-bearing name `dmarc-reporties`.
+[![CI](https://github.com/m7kni/dmarc-reporties/actions/workflows/ci.yml/badge.svg)](https://github.com/m7kni/dmarc-reporties/actions/workflows/ci.yml)
+[![Website](https://img.shields.io/badge/website-trustheader.app-003f40)](https://trustheader.app/)
+[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-003f40)](LICENSE)
+[![Runtime: Cloudflare Workers](https://img.shields.io/badge/runtime-Cloudflare_Workers-003f40)](wrangler.jsonc)
+[![DMARC: RFC 9989-9991](https://img.shields.io/badge/DMARC-RFC_9989--9991-003f40)](docs/assessment/current-rfc-support.md)
 
-TrustHeader is an email-security reporting and posture platform running on Cloudflare Workers. It
-ingests DMARC aggregate reports, DMARC failure reports and SMTP TLS reports, keeps original
-payloads in an immutable archive, normalises parsed report detail, enriches observed sending
-sources, runs scheduled DNS and mail-posture assessments, delivers alerts and digests, hosts
-MTA-STS, BIMI and dynamic SPF policies, analyses opt-in inbound mail copies, monitors lookalike
-domains, blocklists and RDAP registration state, exports compliance evidence, and exposes both an
-authenticated React dashboard and a read-only MCP endpoint.
+TrustHeader is a self-hosted email-security reporting and domain-posture platform running on
+Cloudflare Workers. It ingests DMARC aggregate and failure reports and SMTP TLS reports, keeps
+original payloads in an immutable R2 archive, runs scheduled DNS and live SMTP posture assessments,
+hosts MTA-STS, BIMI and dynamic SPF policies, delivers alerts and compliance evidence packs, and
+exposes both an authenticated React console and a read-only MCP endpoint. The repository keeps the
+load-bearing name `dmarc-reporties`.
 
 Anonymous mail-infrastructure endpoints (hosted policies, TLS-report HTTPS ingest and chat
 callbacks) live on a separate deployable Worker from the Cloudflare Access protected dashboard.
@@ -49,6 +52,99 @@ offer.
   `/api/v1` API from `app`, delivers immediate and digest alerts plus scheduled summary exports,
   generates deterministic point-in-time compliance evidence packs, and serves a read-only
   Streamable HTTP MCP endpoint from `mcp`.
+
+## Architecture at a glance
+
+Both report-receiving paths converge on the same immutable R2 archive and pointer queue before any
+parsing runs. The `processor` Worker re-verifies report types from content rather than trusting
+edge hints, while public, authenticated, DNS-publishing, SMTP-probing, MCP and relay surfaces stay
+split across nine isolated Workers.
+
+```mermaid
+flowchart TD
+    mail["DMARC and TLS-RPT email (Cloudflare Email Routing)"] --> ingest["ingest Worker"]
+    https["SMTP TLS report (POST /v1/tls)"] --> pub["public Worker"]
+
+    ingest -->|"raw stream"| r2["R2 ARCHIVE (immutable)"]
+    pub -->|"bounded stream"| r2
+    r2 -->|"pointer and metadata"| queue["INGEST_QUEUE and INGEST_DLQ"]
+    queue --> proc["processor Worker (harden, unwrap, detect, parse)"]
+
+    proc --> d1["D1 DB (tenant-scoped state)"]
+    proc --> kv["KV CACHE (DNS and enrichment)"]
+    proc --> ae["Analytics Engine (rollups)"]
+    proc --> probe["smtp_probe Worker (Cloudflare Container)"]
+    proc --> email["EMAIL alerts and digests"]
+
+    app["app Worker (React console and /api/v1)"] --> d1
+    app -->|"service binding"| dns["report_auth_dns Worker"]
+    mcp["mcp Worker (read-only /mcp)"] --> d1
+    relay["relay Worker"] -->|"service binding"| relayctl["relay_control Worker"]
+```
+
+## Quick start
+
+Use Node.js 24 or newer. The local harness starts four separate Worker processes (`app`, `ingest`,
+`processor` and `public`), disables remote bindings, and persists synthetic D1, R2, KV and Queue
+state under the ignored `.wrangler/dx-state` directory:
+
+```sh
+just setup
+just build
+just run
+```
+
+In a second terminal, apply migrations and load the reserved-domain fixture:
+
+```sh
+just seed
+```
+
+In a third terminal, send the synthetic email fixture (`test/fixtures/dx/email-message.eml`)
+through local email ingest:
+
+```sh
+just trigger-email
+```
+
+The local Worker ports are:
+
+| Surface | Port |
+| --- | ---: |
+| `app` | `8787` |
+| `ingest` | `8788` |
+| `processor` | `8789` |
+| `public` | `8790` |
+
+To run the client development loop after the local Workers are running:
+
+```sh
+npx vite dev
+```
+
+### Fast fictional evaluation
+
+The demo dataset uses a dedicated `demo` tenant and reserved example domains and addresses. Seed it
+locally with:
+
+```sh
+just demo-seed
+```
+
+Run the authenticated `app` Worker with `DEMO_MODE=true`. That flag selects only the `demo` tenant
+for app reads and adds a persistent fictional-data banner; `DEMO_MODE` stays unset in production.
+Remove the fictional dataset with:
+
+```sh
+just demo-teardown
+```
+
+Remote seed or teardown additionally requires `--remote --confirm-demo-tenant=demo`.
+
+Local configs contain no account, zone or remote-resource identifiers. Do not enable remote
+bindings for local development. For production deployment, see
+[docs/operators/self-hosting.md](docs/operators/self-hosting.md) for the one-command
+`just bootstrap` flow and full manual checklist.
 
 ## Current DMARC standards
 
@@ -102,7 +198,7 @@ decompressed-size and container-nesting ceilings while streaming, and treats the
 at-least-once and unordered. Raw bodies are never placed in queue messages. DNS queries from
 Workers use DNS-over-HTTPS through the shared bounded resolver (`src/shared/resolver.ts`).
 
-## Architecture
+## Architecture details
 
 ### Nine Workers
 
@@ -141,122 +237,15 @@ validated by unit tests and `just deploy-dry-run`.
 Every D1 table is tenant-scoped, including single-tenant deployments (`default` is a real tenant
 key, never a reason to omit tenant predicates).
 
-## Ingest pipeline
+## Documentation
 
-Both report-receiving paths converge on the same immutable R2 archive and pointer queue. The
-processor re-verifies report types from content rather than trusting edge hints.
-
-```text
-  DMARC aggregate/failure email                  SMTP TLS report over HTTPS
-              |                                             |
-              v                                             v
-       +---------------+                             +---------------+
-       | ingest Worker |                             | public Worker |
-       |   email()     |                             |   POST /v1/tls|
-       +-------+-------+                             +-------+-------+
-               | raw stream                                  | bounded raw stream
-               +----------------------+----------------------+
-                                      v
-                           +-----------------------+
-                           | R2 immutable archive  |
-                           +-----------+-----------+
-                                       |
-                         pointer + envelope metadata
-                                       v
-                           +-----------------------+
-                           | ingest queue / DLQ    |
-                           +-----------+-----------+
-                                       v
-                           +-----------------------+
-                           | processor Worker      |
-                           | harden -> unwrap ->   |
-                           | detect -> parse       |
-                           +-----+--------+--------+
-                                 |        |        \
-                                 |        |         +--> R2 reference data / SMTP_PROBE
-                                 |        +------------> KV DNS & enrichment cache
-                                 +---------------------> D1 report detail, assessments & alerts
-                                          \
-                                           +-----------> Analytics rollups & EMAIL alerts
-
-                    authenticated dashboard & /api/v1
-                               ^
-                               |
-                         +-----+-----+     RPC     +------------------------+
-                         | app Worker +----------->| report_auth_dns Worker |
-                         +-----------+             +------------------------+
-```
-
-## Local development
-
-### Fast fictional evaluation
-
-The demo dataset uses a dedicated `demo` tenant and reserved example domains and addresses. Seed it
-locally with:
-
-```sh
-just demo-seed
-```
-
-Run the authenticated `app` Worker with `DEMO_MODE=true`. That flag selects only the `demo` tenant
-for app reads and adds a persistent fictional-data banner; `DEMO_MODE` stays unset in production.
-Remove the fictional dataset with:
-
-```sh
-just demo-teardown
-```
-
-Remote seed or teardown additionally requires `--remote --confirm-demo-tenant=demo`.
-
-### Running the local harness
-
-Use Node.js 24 or newer. The local harness starts four separate Worker processes, disables remote
-bindings, and persists synthetic D1, R2, KV and Queue state under the ignored `.wrangler/dx-state`
-directory:
-
-```sh
-just setup
-just build
-just run
-```
-
-In a second terminal, apply migrations and load the reserved-domain fixture:
-
-```sh
-just seed
-```
-
-In a third terminal, send the synthetic email fixture (`test/fixtures/dx/email-message.eml`)
-through local email ingest:
-
-```sh
-just trigger-email
-```
-
-The local Worker ports are:
-
-| Surface | Port |
-| --- | ---: |
-| `app` | `8787` |
-| `ingest` | `8788` |
-| `processor` | `8789` |
-| `public` | `8790` |
-
-To run the client development loop after the local Workers are running:
-
-```sh
-npx vite dev
-```
-
-Local configs contain no account, zone or remote-resource identifiers. Do not enable remote
-bindings for local development.
-
-## Self-hosting and operator setup
-
-See [docs/operators/self-hosting.md](docs/operators/self-hosting.md) for the one-command
-`just bootstrap` flow and full manual checklist, and
-[docs/operations/configuration.md](docs/operations/configuration.md) for every variable, binding
-and secret.
+| Topic | Document |
+| --- | --- |
+| Architecture and security boundaries | [Overview](docs/architecture/overview.md), [Data flow](docs/architecture/data-flow.md), [Security boundaries](docs/architecture/security-boundaries.md) |
+| Self-hosting and configuration | [Quick start](docs/operators/quick-start.md), [Self-hosting](docs/operators/self-hosting.md), [Configuration reference](docs/operations/configuration.md) |
+| API and MCP | [Application API](docs/api/README.md), [MCP access](docs/operators/mcp.md) |
+| Operations and runbooks | [Deployment](docs/operations/deployment.md), [Ingest runbook](docs/runbooks/ingest-not-producing-reports.md) |
+| Standards and datasets | [Current DMARC RFC support](docs/assessment/current-rfc-support.md), [Reference datasets](docs/data-sources/README.md) |
 
 Never commit secrets, real monitored domains, report addresses, tenant values, account or zone
 identifiers, or custom production hostnames to this repository. Tracked `wrangler.jsonc` carries
