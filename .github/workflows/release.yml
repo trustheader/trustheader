@@ -149,8 +149,6 @@ jobs:
       group: release-please-maintenance
       queue: max
     permissions:
-      contents: write
-      pull-requests: write
       id-token: write
     steps:
       - name: Mint a scoped release-maintenance token
