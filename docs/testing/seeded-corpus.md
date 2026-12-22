@@ -4,7 +4,7 @@
 loopback Worker harness only; it must never be applied to production. All domains end in `.invalid`,
 all IP addresses use the documentation range, and the names and report addresses are synthetic.
 Corpus reports carry fictional receipt evidence (size, digest, envelope sender) with no archived
-bytes behind their keys, and assessment history holds two identical consecutive runs.
+bytes behind their keys, report 10007 is marked as past its archive retention, and assessment history holds two identical consecutive runs.
 
 Set an isolated `DX_STATE_DIRECTORY`, run `just seed`, then `just run`. The local app wrapper
 intercepts only its fixed JSON DoH answers
