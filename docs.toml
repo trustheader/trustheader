@@ -1,7 +1,7 @@
 # Documentation site manifest.
 #
 # This repository owns the documentation content under `docs/` and this file.
-# The presentation repository `m7kni/dmarc-reporties-docs` owns the theme, the
+# The presentation repository `trustheader/docs` owns the theme, the
 # strict build, the Worker configuration and the deployment. Nothing about how
 # the site is built belongs here, and nothing about what the product does
 # belongs there.

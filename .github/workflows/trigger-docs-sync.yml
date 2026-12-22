@@ -27,7 +27,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
 
     steps:
-      # This token carries contents:write on m7kni/dmarc-reporties-docs only.
+      # This token carries contents:write on trustheader/docs only.
       # The broker is intentionally a hard dependency: DNS, authentication or
       # mint failure fails this job and prevents a misleading green result.
       - name: Mint a scoped documentation dispatch token
@@ -43,7 +43,7 @@ jobs:
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4
         with:
           token: ${{ steps.bao.outputs.token }}
-          repository: m7kni/dmarc-reporties-docs
+          repository: trustheader/docs
           event-type: docs-update
           client-payload: >-
-            {"repository":"dmarc-reporties","source_sha":"${{ github.sha }}","source_run_id":"${{ github.run_id }}"}
+            {"repository":"trustheader","source_sha":"${{ github.sha }}","source_run_id":"${{ github.run_id }}"}
