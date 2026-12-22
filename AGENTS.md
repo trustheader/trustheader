@@ -159,6 +159,10 @@ authority fails closed. Approved hosts and recipients never go in repository mat
 `just check` is the gate. Run `just` with stdin from `/dev/null`. Recipes marked `[confirm]` mutate
 live resources; never bypass one with `--yes` or `JUST_YES=1`.
 
+Tests use in-memory SQLite (`node:sqlite`), or a throwaway local D1, and start no database server.
+Take a migrated database from `test/support/`.
+`test/support/migration-replay-guard.test.ts` names the files that may replay migrations themselves.
+
 ## Verification
 
 The standing proof for a UI change is the deployment exercised in Chromium as an authenticated

@@ -1,10 +1,6 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it } from "vitest";
+import { migratedDatabase } from "../support/migrated-database";
 
-const migrationsDirectory = join(import.meta.dirname, "..", "..", "migrations");
 const maintenanceMigration = "0081_selector_history_maintenance.sql";
 
 describe("selector history maintenance", () => {
@@ -130,12 +126,7 @@ describe("selector history maintenance", () => {
 });
 
 function populatedDatabase() {
-  const database = new DatabaseSync(":memory:");
-  for (const name of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && name <= maintenanceMigration)
-    .sort()) {
-    database.exec(readMigration(name));
-  }
+  const database = migratedDatabase(maintenanceMigration);
   database.exec(`
     INSERT INTO tenant (tenant_id, name, created_at) VALUES
       ('tenant-a', 'Tenant A', '2026-01-01T00:00:00.000Z'),
@@ -152,10 +143,6 @@ function populatedDatabase() {
   insertSnapshot(database, "tenant-a", "mail-padded", 20, " MAIL ");
   insertSnapshot(database, "tenant-b", "mail-1", 1, "mail");
   return database;
-}
-
-function readMigration(name) {
-  return readFileSync(join(migrationsDirectory, name), "utf8");
 }
 
 function insertSnapshot(database, tenantId, snapshotId, day, selectorKey) {

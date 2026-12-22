@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Miniflare } from "miniflare";
@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { unstable_splitSqlQuery } from "wrangler";
 
 import { measurePreResolutionRetentionBacklog } from "../../src/storage/pre-resolution-retention.ts";
+import { migratedStatements } from "../support/migrated-database";
 
 const migrationsDirectory = join(import.meta.dirname, "..", "..", "migrations");
 const reportCount = 2_048;
@@ -36,21 +37,15 @@ it("seeks committed report references by global archive key after migration", as
   });
   try {
     const db = await runtime.getD1Database("DB");
-    let createIndex;
-    for (const name of readdirSync(migrationsDirectory)
-      .filter((name) => name.endsWith(".sql"))
-      .sort()) {
-      const statements = unstable_splitSqlQuery(
-        readFileSync(join(migrationsDirectory, name), "utf8"),
-      );
-      // Pin the schema at this migration, not at whatever later migrations may add.
-      if (name.endsWith("_report_r2_key_lookup.sql")) {
-        expect(statements).toHaveLength(1);
-        createIndex = db.prepare(statements[0]);
-        break;
-      }
-      await db.batch(statements.map((sql) => db.prepare(sql)));
-    }
+    // Pin the schema at this migration, not at whatever later migrations may add.
+    await db.batch(
+      migratedStatements("0097_scheduled_export_format.sql").map((sql) => db.prepare(sql)),
+    );
+    const lookup = unstable_splitSqlQuery(
+      readFileSync(join(migrationsDirectory, "0098_report_r2_key_lookup.sql"), "utf8"),
+    );
+    expect(lookup).toHaveLength(1);
+    const createIndex = db.prepare(lookup[0]);
     await seed(db);
 
     const manifest = db.prepare("SELECT id, tenant_id, r2_key FROM report ORDER BY id");

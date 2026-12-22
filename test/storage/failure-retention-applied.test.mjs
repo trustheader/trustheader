@@ -1,34 +1,14 @@
-import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-
 import { afterEach, expect, it } from "vitest";
 
 import { expireFailureReports, purgeFailureReport } from "../../src/storage/failure-retention.ts";
+import { migratedDatabase } from "../support/migrated-database";
 
 let sqlite;
 
 afterEach(() => sqlite?.close());
 
 it("completely purges one failure report from raw and every applied derived store", async () => {
-  sqlite = new DatabaseSync(":memory:");
-  for (const name of [
-    "0001_initial.sql",
-    "0002_ingest_triage.sql",
-    "0003_report_discovery_method.sql",
-    "0004_coordination.sql",
-    "0005_dns_snapshots.sql",
-    "0006_dns_authorization_cleanup.sql",
-    "0008_alerting.sql",
-    "0009_source_decisions.sql",
-    "0010_alerting_state.sql",
-    "0011_report_evidence.sql",
-    "0012_wave9.sql",
-    "0013_failure_reports.sql",
-    "0023_ingest_receipt_events.sql",
-    "0030_resolved_archive_retention.sql",
-  ]) {
-    sqlite.exec(migration(name));
-  }
+  sqlite = migratedDatabase();
   sqlite.exec(`
     INSERT INTO tenant VALUES ('tenant-a', 'Tenant A', CURRENT_TIMESTAMP);
     INSERT INTO report (
@@ -80,12 +60,16 @@ it("completely purges one failure report from raw and every applied derived stor
       'tenant-a', 77, 0, 'unknown-provenance', 'unknown',
       'Receipt evidence was unavailable.'
     );
-    INSERT INTO report_authenticity_replay VALUES (
+    INSERT INTO report_authenticity_replay (
+      tenant_id, report_id, state, failure_detail, updated_at
+    ) VALUES (
       'tenant-a', 77, 'pending', NULL, '2026-08-01T00:00:01.000Z'
     );
-    INSERT INTO report_authenticity_override VALUES (
+    INSERT INTO report_authenticity_override (
+      tenant_id, report_id, override_id, decision, reason, actor, at, commit_order
+    ) VALUES (
       'tenant-a', 77, 'override-1', 'exclude', 'Synthetic reason',
-      'operator@example.invalid', '2026-08-01T00:00:02.000Z'
+      'operator@example.invalid', '2026-08-01T00:00:02.000Z', 1
     );
     INSERT INTO ingest_triage (
       tenant_id, r2_key, kind, report_type_hint, detected_report_type,
@@ -165,25 +149,7 @@ it("completely purges one failure report from raw and every applied derived stor
 });
 
 it("expires a failure report received exactly at the retention cutoff", async () => {
-  sqlite = new DatabaseSync(":memory:");
-  for (const name of [
-    "0001_initial.sql",
-    "0002_ingest_triage.sql",
-    "0003_report_discovery_method.sql",
-    "0004_coordination.sql",
-    "0005_dns_snapshots.sql",
-    "0006_dns_authorization_cleanup.sql",
-    "0008_alerting.sql",
-    "0009_source_decisions.sql",
-    "0010_alerting_state.sql",
-    "0011_report_evidence.sql",
-    "0012_wave9.sql",
-    "0013_failure_reports.sql",
-    "0023_ingest_receipt_events.sql",
-    "0030_resolved_archive_retention.sql",
-  ]) {
-    sqlite.exec(migration(name));
-  }
+  sqlite = migratedDatabase();
   sqlite.exec(`
     INSERT INTO tenant VALUES ('tenant-a', 'Tenant A', CURRENT_TIMESTAMP);
     INSERT INTO report (
@@ -228,25 +194,7 @@ it("expires a failure report received exactly at the retention cutoff", async ()
 });
 
 it("purges only tenant-scoped expired failure-triage archives", async () => {
-  sqlite = new DatabaseSync(":memory:");
-  for (const name of [
-    "0001_initial.sql",
-    "0002_ingest_triage.sql",
-    "0003_report_discovery_method.sql",
-    "0004_coordination.sql",
-    "0005_dns_snapshots.sql",
-    "0006_dns_authorization_cleanup.sql",
-    "0008_alerting.sql",
-    "0009_source_decisions.sql",
-    "0010_alerting_state.sql",
-    "0011_report_evidence.sql",
-    "0012_wave9.sql",
-    "0013_failure_reports.sql",
-    "0023_ingest_receipt_events.sql",
-    "0030_resolved_archive_retention.sql",
-  ]) {
-    sqlite.exec(migration(name));
-  }
+  sqlite = migratedDatabase();
   sqlite.exec(`
     INSERT INTO tenant VALUES ('tenant-a', 'Tenant A', CURRENT_TIMESTAMP);
     INSERT INTO tenant VALUES ('tenant-b', 'Tenant B', CURRENT_TIMESTAMP);
@@ -410,25 +358,7 @@ it("purges only tenant-scoped expired failure-triage archives", async () => {
 });
 
 it("expires dead-letter and processing-failure triage rows and updates ingest_receipt_event.raw_deleted_at", async () => {
-  sqlite = new DatabaseSync(":memory:");
-  for (const name of [
-    "0001_initial.sql",
-    "0002_ingest_triage.sql",
-    "0003_report_discovery_method.sql",
-    "0004_coordination.sql",
-    "0005_dns_snapshots.sql",
-    "0006_dns_authorization_cleanup.sql",
-    "0008_alerting.sql",
-    "0009_source_decisions.sql",
-    "0010_alerting_state.sql",
-    "0011_report_evidence.sql",
-    "0012_wave9.sql",
-    "0013_failure_reports.sql",
-    "0023_ingest_receipt_events.sql",
-    "0030_resolved_archive_retention.sql",
-  ]) {
-    sqlite.exec(migration(name));
-  }
+  sqlite = migratedDatabase();
   sqlite.exec(`
     INSERT INTO tenant VALUES ('tenant-a', 'Tenant A', CURRENT_TIMESTAMP);
     INSERT INTO ingest_receipt_event (tenant_id, r2_key, reporter_domain, received_at) VALUES
@@ -495,12 +425,6 @@ it("expires dead-letter and processing-failure triage rows and updates ingest_re
     { r2_key: "raw/dmarc-failure/2026-08-01/proc-fail.eml", deleted: 1 },
   ]);
 });
-
-function migration(name) {
-  return readFileSync(new globalThis.URL(`../../migrations/${name}`, import.meta.url), {
-    encoding: "utf8",
-  });
-}
 
 function database(connection) {
   return {

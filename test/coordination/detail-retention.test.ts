@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -13,15 +12,15 @@ import {
 } from "../../src/storage/detail-retention";
 import type { SqlCommand } from "../../src/storage/report-writer";
 import { expireScheduledReportDetails } from "../../src/workers/processor";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
-beforeAll(async () => applyD1Migrations(database(), env.TEST_MIGRATIONS));
+beforeAll(async () => copyMigratedDatabase(database()));
 
 describe("report-detail retention", () => {
   it("measures the complete eligible backlog before bounded deletion begins", async () => {

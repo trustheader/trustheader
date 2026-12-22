@@ -1,9 +1,4 @@
-import {
-  adminSecretsStore,
-  applyD1Migrations,
-  runDurableObjectAlarm,
-  runInDurableObject,
-} from "cloudflare:test";
+import { adminSecretsStore, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { channelCeilingKey } from "../../src/alerting/channels/channel-ceiling";
@@ -16,9 +11,10 @@ import {
 } from "../../src/coordination/tenant-coordinator";
 import { createD1MonitoredDomainStore } from "../../src/data/domains";
 import { handleAppRequest } from "../../src/workers/app";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 beforeAll(async () => {
-  await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(required(env.DB));
   await adminSecretsStore(required(env.WEBHOOK_SIGNING_SECRET_STORE)).create(
     "worker-pool-test-webhook-secret",
   );

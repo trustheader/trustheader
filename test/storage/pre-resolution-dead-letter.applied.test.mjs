@@ -1,10 +1,9 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { Miniflare } from "miniflare";
 import { describe, expect, it, vi } from "vitest";
-import { unstable_splitSqlQuery } from "wrangler";
 import { createD1ReceiptEventDatabase } from "../../src/storage/receipt-events.ts";
 import { createD1TriageDatabase, recordTriage } from "../../src/storage/triage.ts";
 import { createProcessorHandler } from "../../src/workers/processor.ts";
+import { migratedStatements } from "../support/migrated-database";
 
 const key = "raw/unknown/2026-09-01/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml";
 const body = {
@@ -23,10 +22,7 @@ function delivery(payload) {
   return { body: payload, attempts: 1, ack: vi.fn(), retry: vi.fn() };
 }
 
-const statements = readdirSync("migrations")
-  .filter((name) => name.endsWith(".sql"))
-  .sort()
-  .flatMap((file) => unstable_splitSqlQuery(readFileSync(`migrations/${file}`, "utf8")));
+const statements = migratedStatements();
 
 async function fixture() {
   const runtime = new Miniflare({

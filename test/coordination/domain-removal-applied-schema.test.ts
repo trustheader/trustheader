@@ -1,14 +1,13 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createD1DomainCleanupStore } from "../../src/data/domain-cleanup";
 import { createD1MonitoredDomainStore } from "../../src/data/domains";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
@@ -16,7 +15,7 @@ const tenantId = "domain-removal-applied";
 const createdAt = "2026-12-01T00:00:00.000Z";
 
 beforeAll(async () => {
-  await applyD1Migrations(requiredDatabase(), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(requiredDatabase());
 });
 
 describe("domain removal against the applied schema", () => {

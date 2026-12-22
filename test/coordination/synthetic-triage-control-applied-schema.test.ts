@@ -1,13 +1,12 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createD1SyntheticTriageControlStore } from "../../src/storage/synthetic-triage-control";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
@@ -16,7 +15,7 @@ const TENANT_B = "synthetic-control-b";
 const RESOLVED_AT = "2026-08-29T12:00:00.000Z";
 
 beforeAll(async () => {
-  await applyD1Migrations(database(), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(database());
   for (const tenantId of [TENANT_A, TENANT_B]) {
     await database()
       .prepare("INSERT OR IGNORE INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")

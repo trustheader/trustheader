@@ -1,7 +1,4 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -12,9 +9,7 @@ import {
   type ManagedRecordComparison,
   type ManagedRecordRepository,
 } from "../../src/dns/managed-records";
-import { loadMigrations } from "../support/migrated-database";
-
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+import { loadMigrations, migratedDatabase } from "../support/migrated-database";
 
 const comparison: ManagedRecordComparison = {
   tenantId: "tenant-a",
@@ -45,12 +40,8 @@ const comparison: ManagedRecordComparison = {
 
 describe("managed DNS record restoration", () => {
   it("reserves a tenant-scoped DNS operation through real SQLite bindings", async () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase();
     try {
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-      sqlite.exec(
-        readFileSync(join(repositoryRoot, "migrations/0048_dns_operation_reservation.sql"), "utf8"),
-      );
       sqlite.exec(`
         INSERT INTO tenant (tenant_id, name, created_at)
         VALUES ('tenant-a', 'Tenant A', '2026-08-24T00:00:00.000Z');

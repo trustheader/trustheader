@@ -1,11 +1,12 @@
 // One migrated SQLite schema per run, copied into each caller's own database.
 // Migration tests replay the files themselves and do not use this.
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { inject } from "vitest";
 
-const migrationsDirectory = join(import.meta.dirname, "..", "..", "migrations");
+import { copyStatements, replayMigrations } from "./migrations";
+
 const images = new Map<string, Uint8Array>();
 
 /** A new in-memory database at the latest schema, or at the schema after `through`. */
@@ -15,11 +16,19 @@ export function migratedDatabase(through?: string): DatabaseSync {
   return database;
 }
 
+/** The statements that give an empty local D1 database a copy of the same database. */
+export function migratedStatements(through?: string): string[] {
+  const database = migratedDatabase(through);
+  const statements = copyStatements(database);
+  database.close();
+  return statements;
+}
+
 /** Brings an empty database to the same state as replaying the migrations into it. */
 export function loadMigrations(database: DatabaseSync, through?: string): void {
   // Node 24 has no serialize or deserialize, so it replays.
   if (typeof database.deserialize !== "function") {
-    replay(database, through);
+    replayMigrations(database, through);
     return;
   }
   database.deserialize(image(through));
@@ -38,7 +47,7 @@ function image(through: string | undefined): Uint8Array {
     bytes = readFileSync(file);
   } else {
     const source = new DatabaseSync(":memory:");
-    replay(source, through);
+    replayMigrations(source, through);
     bytes = source.serialize();
     source.close();
     if (file) {
@@ -49,12 +58,4 @@ function image(through: string | undefined): Uint8Array {
   }
   images.set(name, bytes);
   return bytes;
-}
-
-function replay(database: DatabaseSync, through: string | undefined): void {
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && (through === undefined || name <= through))
-    .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-  }
 }

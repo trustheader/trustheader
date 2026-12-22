@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -31,17 +30,17 @@ import {
   requestTriageReprocess,
   resolveClassifiedTriage,
 } from "../../src/storage/triage";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
 const window = diagnosticsDayWindowFor(new Date("2026-09-30T12:00:00.000Z"), 30);
 
-beforeAll(async () => applyD1Migrations(database(), env.TEST_MIGRATIONS));
+beforeAll(async () => copyMigratedDatabase(database()));
 
 describe("diagnostics counter trigger writer seams", () => {
   it("keeps receipt retries, annotations, and lifecycle deletion in the projection", async () => {

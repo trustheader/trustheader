@@ -1,12 +1,10 @@
-import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { createD1SearchRepository } from "../../../src/features/search/repository.ts";
+import { migratedDatabase } from "../../support/migrated-database";
 
 it("matches stored AS names and PTR with literal escaping and tenant-colliding IPs on the applied schema", async () => {
-  const sqlite = new DatabaseSync(":memory:");
+  const sqlite = migratedDatabase();
   try {
-    sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
     sqlite.exec(`INSERT INTO tenant VALUES ('tenant-a', 'A', CURRENT_TIMESTAMP), ('tenant-b', 'B', CURRENT_TIMESTAMP);
       INSERT INTO source (tenant_id, ip, as_org, ptr, first_seen, last_seen) VALUES
       ('tenant-a', '192.0.2.7', 'Example Transit', 'mail.example.invalid', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),

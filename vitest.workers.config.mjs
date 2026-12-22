@@ -1,5 +1,9 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
 import { defineConfig } from "vitest/config";
+
+import { copyStatements, replayMigrations } from "./test/support/migrations.ts";
 
 const smtpProbeUnavailable = () =>
   new Response("SMTP probe is unavailable in the coordination test pool", {
@@ -8,6 +12,10 @@ const smtpProbeUnavailable = () =>
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations");
+  const migrated = new DatabaseSync(":memory:");
+  replayMigrations(migrated);
+  const schema = copyStatements(migrated);
+  migrated.close();
 
   return {
     plugins: [
@@ -20,6 +28,7 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
+            TEST_SCHEMA: schema,
             OTLP_DEPLOYMENT_RUN_ID: "101.1",
             OTLP_EXPORT_ENDPOINT: "",
           },

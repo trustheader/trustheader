@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
-import { migratedDatabase } from "./migrated-database";
+import { migratedDatabase, migratedStatements } from "./migrated-database";
+import { copyStatements } from "./migrations";
 
 const directory = join(import.meta.dirname, "..", "..", "migrations");
 
@@ -29,9 +30,32 @@ function contents(database: DatabaseSync): unknown {
   return { schema, rows, foreignKeys: database.prepare("PRAGMA foreign_keys").get() };
 }
 
+function everything(database: DatabaseSync): unknown {
+  const schema = database
+    .prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+    .all();
+  return schema.map((entry) => ({
+    ...entry,
+    rows:
+      entry.type === "table"
+        ? database.prepare(`SELECT * FROM "${String(entry.name)}" ORDER BY 1, 2`).all()
+        : [],
+  }));
+}
+
 describe("shared migrated database", () => {
   it("matches a replay of every migration", () => {
     expect(contents(migratedDatabase())).toEqual(contents(replayed()));
+  });
+
+  it("copies the schema and every row through its statements", () => {
+    const source = migratedDatabase();
+    const copy = new DatabaseSync(":memory:");
+    copy.exec("PRAGMA foreign_keys = ON; BEGIN");
+    for (const statement of copyStatements(source)) copy.exec(statement);
+    copy.exec("COMMIT");
+    expect(everything(copy)).toEqual(everything(source));
+    expect(migratedStatements().length).toBeGreaterThan(0);
   });
 
   it("gives each caller its own database", () => {

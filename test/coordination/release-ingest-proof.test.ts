@@ -1,7 +1,5 @@
-import { env } from "cloudflare:workers";
 import {
   adminSecretsStore,
-  applyD1Migrations,
   createExecutionContext,
   createMessageBatch,
   createScheduledController,
@@ -10,6 +8,7 @@ import {
   SELF,
   waitOnExecutionContext,
 } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { beforeAll, expect, it } from "vitest";
 
 import {
@@ -27,17 +26,18 @@ import {
 } from "../../src/ingest/release-proof/protocol";
 import { releaseProofNamespace } from "../../src/ingest/release-proof/state";
 import { isIngestMessage } from "../../src/storage/queue-consumer";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 import mounted from "./processor.worker";
 
 const runtime = env as Parameters<typeof mounted.fetch>[1] &
-  Pick<Cloudflare.Env, "TEST_MIGRATIONS">;
+  Pick<Cloudflare.Env, "TEST_MIGRATIONS" | "TEST_SCHEMA">;
 const state = releaseProofNamespace(runtime.RELEASE_PROOF_STATE);
 const origin = "https://public.example.invalid";
 const releaseSha = "a".repeat(40);
 const deploymentRunId = "101.1";
 
 beforeAll(async () => {
-  await applyD1Migrations(runtime.DB, runtime.TEST_MIGRATIONS);
+  await copyMigratedDatabase(runtime.DB);
 });
 
 async function query(sql: string, values: readonly (string | number)[] = []) {

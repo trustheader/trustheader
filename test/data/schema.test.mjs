@@ -13,6 +13,7 @@ import {
   ensureDefaultTenant,
   resolveDefaultTenantId,
 } from "../../src/data/tenant";
+import { migratedDatabase } from "../support/migrated-database";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const migrationPath = join(repositoryRoot, "migrations", "0001_initial.sql");
@@ -66,13 +67,7 @@ function databaseWithMigration() {
 }
 
 function databaseWithAllMigrations() {
-  const database = new DatabaseSync(":memory:");
-  const migrations = readdirSync(join(repositoryRoot, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort();
-  for (const migration of migrations) {
-    database.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
-  }
+  const database = migratedDatabase();
   expect(database.prepare("PRAGMA foreign_keys").get()).toMatchObject({
     foreign_keys: 1,
   });

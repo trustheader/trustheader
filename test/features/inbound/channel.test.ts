@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { TenantDatabase } from "../../../src/data/tenant";
 import { createD1InboundChannelStore } from "../../../src/features/inbound/channel";
 import { assessInboundEvidence } from "../../../src/features/inbound/verdict-quality";
+import { migratedDatabase } from "../../support/migrated-database";
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -345,17 +346,7 @@ describe("inbound receiving channels", () => {
 });
 
 function preparedDatabase(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0041_inbound_evidence.sql"), "utf8"));
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0046_inbound_signal.sql"), "utf8"));
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0052_inbound_channel.sql"), "utf8"));
-  sqlite.exec(
-    readFileSync(join(repositoryRoot, "migrations/0064_inbound_sender_evidence.sql"), "utf8"),
-  );
-  sqlite.exec(
-    readFileSync(join(repositoryRoot, "migrations/0067_inbound_receiving_route.sql"), "utf8"),
-  );
+  const sqlite = migratedDatabase("0079_selector_snapshot_history_projection.sql");
   sqlite.exec(`
     INSERT INTO tenant (tenant_id, name, created_at) VALUES
       ('tenant-a', 'Synthetic tenant A', '2026-09-09T00:00:00.000Z'),

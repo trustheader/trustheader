@@ -1,8 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
+import { migratedDatabase } from "../support/migrated-database";
 
 const migrationsDirectory = join(import.meta.dirname, "..", "..", "migrations");
 const migrationName = "0089_selector_history_bounded_insert.sql";
@@ -109,13 +109,8 @@ describe("bounded selector history insert semantics", () => {
 });
 
 function withDatabase(check) {
-  const database = new DatabaseSync(":memory:");
+  const database = migratedDatabase("0088_inbound_channel_assessability.sql");
   try {
-    for (const name of readdirSync(migrationsDirectory)
-      .filter((name) => name.endsWith(".sql") && name < migrationName)
-      .sort()) {
-      database.exec(readMigration(name));
-    }
     check(database);
   } finally {
     database.close();

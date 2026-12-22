@@ -1,14 +1,9 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it } from "vitest";
-
-const migrationsDirectory = join(import.meta.dirname, "..", "..", "..", "migrations");
+import { migratedDatabase } from "../../support/migrated-database";
 
 describe("inbound capture window migration 0074", () => {
   it("rejects malformed timestamps and rewrites of tenant or immutable opening fields", () => {
-    const database = databaseThrough("0074_inbound_capture_window.sql");
+    const database = migratedDatabase("0074_inbound_capture_window.sql");
     try {
       database
         .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
@@ -66,7 +61,7 @@ describe("inbound capture window migration 0074", () => {
   });
 
   it("keeps only one unretired tenant window while retaining retired history", () => {
-    const database = databaseThrough("0074_inbound_capture_window.sql");
+    const database = migratedDatabase("0074_inbound_capture_window.sql");
     try {
       database
         .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
@@ -131,14 +126,3 @@ describe("inbound capture window migration 0074", () => {
     }
   });
 });
-
-function databaseThrough(target) {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-    if (migration === target) return database;
-  }
-  throw new Error(`Migration ${target} is missing`);
-}

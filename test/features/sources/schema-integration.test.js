@@ -1,8 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -12,27 +7,12 @@ import {
   loadSourceInventory,
   saveSourceLabel,
 } from "../../../src/features/sources/repository";
-
-const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
+import { migratedDatabase } from "../../support/migrated-database";
 
 describe("source projections against the applied schema", () => {
   it("executes the inventory and drilldown queries against migration 0001", async () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase();
     try {
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-      sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
-      sqlite.exec(`
-        CREATE TABLE report_authenticity_override (
-          tenant_id TEXT NOT NULL,
-          report_id INTEGER NOT NULL,
-          override_id TEXT NOT NULL,
-          decision TEXT NOT NULL,
-          reason TEXT NOT NULL,
-          actor TEXT NOT NULL,
-          at TEXT NOT NULL,
-          commit_order INTEGER NOT NULL
-        )
-      `);
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
 
@@ -77,15 +57,8 @@ describe("source projections against the applied schema", () => {
   });
 
   it("persists a decision and history through additive migration 0009", async () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase();
     try {
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-      sqlite.exec(
-        readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"),
-      );
-      sqlite.exec(
-        readFileSync(join(repositoryRoot, "migrations/0033_source_entities.sql"), "utf8"),
-      );
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
 
@@ -126,26 +99,13 @@ describe("source projections against the applied schema", () => {
   });
 
   it("keeps sources observed only in excluded reports with zero analytics volume", async () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase();
     try {
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-      sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
-      sqlite.exec(`
-        CREATE TABLE report_authenticity_override (
-          tenant_id TEXT NOT NULL,
-          report_id INTEGER NOT NULL,
-          override_id TEXT NOT NULL,
-          decision TEXT NOT NULL,
-          reason TEXT NOT NULL,
-          actor TEXT NOT NULL,
-          at TEXT NOT NULL,
-          commit_order INTEGER NOT NULL
-        )
-      `);
       seedSourceHistory(sqlite);
       sqlite.exec(`
         UPDATE report
-        SET authenticity_effective_disposition = 'exclude'
+        SET authenticity_confidence_score = 0, authenticity_flagged = 1,
+          authenticity_excluded_by_default = 1, authenticity_effective_disposition = 'exclude'
         WHERE tenant_id = 'default' AND id = 7
       `);
 
@@ -161,39 +121,26 @@ describe("source projections against the applied schema", () => {
   });
 
   it("keeps inventory inclusion origins mutually exclusive", async () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase();
     try {
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-      sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
-      sqlite.exec(`
-        CREATE TABLE report_authenticity_override (
-          tenant_id TEXT NOT NULL,
-          report_id INTEGER NOT NULL,
-          override_id TEXT NOT NULL,
-          decision TEXT NOT NULL,
-          reason TEXT NOT NULL,
-          actor TEXT NOT NULL,
-          at TEXT NOT NULL,
-          commit_order INTEGER NOT NULL
-        )
-      `);
       seedSourceHistory(sqlite);
       sqlite.exec(`
         INSERT INTO report (
           id, tenant_id, report_type, reporter_org, reporter_email,
           external_report_id, policy_domain, period_start, period_end,
           r2_key, schema_generation, received_at, record_count,
-          authenticity_effective_disposition
+          authenticity_confidence_score, authenticity_flagged,
+          authenticity_excluded_by_default, authenticity_effective_disposition
         ) VALUES (
           8, 'default', 'dmarc-aggregate', 'Example Receiver',
           'receiver@example.invalid', 'report-8', 'example.invalid',
           1787097600, 1787184000, 'raw/dmarc-aggregate/2026-08-19/example.xml',
-          'v1', '2026-08-19T00:00:00.000Z', 1, 'include'
+          'v1', '2026-08-19T00:00:00.000Z', 1, 100, 0, 0, 'include'
         ), (
           9, 'default', 'dmarc-aggregate', 'Example Receiver',
           'receiver@example.invalid', 'report-9', 'example.invalid',
           1787184000, 1787270400, 'raw/dmarc-aggregate/2026-08-20/example.xml',
-          'v1', '2026-08-20T00:00:00.000Z', 1, 'exclude'
+          'v1', '2026-08-20T00:00:00.000Z', 1, 0, 1, 1, 'exclude'
         );
         INSERT INTO dmarc_row (
           id, tenant_id, report_id, source_ip, count, disposition,

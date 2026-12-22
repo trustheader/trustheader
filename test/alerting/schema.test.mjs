@@ -1,9 +1,9 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it } from "vitest";
+import { migratedDatabase } from "../support/migrated-database";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const migrationsDirectory = join(repositoryRoot, "migrations");
@@ -141,13 +141,7 @@ describe("alerting migration 0008", () => {
 });
 
 function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(":memory:");
-  const migrations = readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
-    .sort();
-  for (const migration of migrations) {
-    database.exec(readMigration(migration));
-  }
+  const database = migratedDatabase(lastMigration);
   expect(database.prepare("PRAGMA foreign_keys").get()).toEqual({
     foreign_keys: 1,
   });

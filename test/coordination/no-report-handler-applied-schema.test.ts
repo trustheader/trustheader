@@ -1,20 +1,19 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it } from "vitest";
 import type { AlertRuleEvaluationContext } from "../../src/alerting/evaluation";
 import { createD1NoReportProvider } from "../../src/alerting/evaluators/no-report";
 import { createAlertEvaluationHandler } from "../../src/coordination/handlers";
 import { createD1MonitoredDomainStore } from "../../src/data/domains";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(required(env.DB));
 });
 
 it("provisions and fires one no-report rule through the applied-schema handler", async () => {

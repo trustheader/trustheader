@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -11,6 +11,7 @@ import type {
   InboundExtractionCounterReservation,
   InboundExtractionCounterStateStub,
 } from "../../../src/ingest/inbound/extraction-counter-state";
+import { migratedDatabase } from "../../support/migrated-database";
 
 const bucketStart = "2026-09-08T12:34:00.000Z";
 const tenantId = "tenant-shape";
@@ -141,9 +142,8 @@ describe("inbound discarded-byte counter", () => {
   });
 
   it("keeps the old rejection rows and admits only the new closed reason", () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase("0076_selector_history_cover_predicates.sql");
     try {
-      sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
       sqlite.exec(
         "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-shape', 'Synthetic tenant', '2026-09-08T00:00:00.000Z')",
       );
@@ -274,13 +274,10 @@ function stateReturning(reservation: InboundExtractionCounterReservation) {
 }
 
 function metricDatabase(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
+  const sqlite = migratedDatabase();
   sqlite
     .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
     .run(tenantId, "Synthetic tenant", "2026-09-08T00:00:00.000Z");
-  sqlite.exec(readFileSync("migrations/0077_inbound_extraction_rejection_bucket.sql", "utf8"));
-  sqlite.exec(readFileSync("migrations/0082_inbound_discard_metrics.sql", "utf8"));
   return sqlite;
 }
 

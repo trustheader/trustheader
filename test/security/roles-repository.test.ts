@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
@@ -7,6 +6,7 @@ import {
   createD1IdentityRoleRepository,
   resolveAccessAuthorization,
 } from "../../src/security/roles";
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("D1 identity role repository", () => {
   it("allows a configured admin to create the first automation assignment", async () => {
@@ -86,10 +86,8 @@ describe("D1 identity role repository", () => {
   it.each(["Service", "second@example.invalid"])(
     "preserves the last effective admin across retained email aliases and %s",
     async (second) => {
-      const sqlite = new DatabaseSync(":memory:");
+      const sqlite = migratedDatabase();
       try {
-        sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
-        sqlite.exec(readFileSync("migrations/0031_identity_role.sql", "utf8"));
         const repository = createD1IdentityRoleRepository(database(sqlite));
         const tenantId = "tenant-a";
         const email = "admin@example.invalid";

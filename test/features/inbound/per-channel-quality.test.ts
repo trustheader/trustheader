@@ -1,12 +1,12 @@
-import { readFileSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import type { TenantDatabase } from "../../../src/data/tenant";
 import {
-  createD1InboundAssessabilityStore,
   assessInboundEvidence,
+  createD1InboundAssessabilityStore,
   persistInboundNotAssessableMessage,
 } from "../../../src/features/inbound/verdict-quality";
-import type { TenantDatabase } from "../../../src/data/tenant";
+import { migratedDatabase } from "../../support/migrated-database";
 
 const A = "a".repeat(32);
 const B = "b".repeat(32);
@@ -14,20 +14,7 @@ const T = "2026-09-09T01:00:00.000Z";
 const earlier = "2026-09-09T00:00:00.000Z";
 
 function fixture() {
-  const db = new DatabaseSync(":memory:");
-  for (const file of [
-    "0001_initial",
-    "0041_inbound_evidence",
-    "0046_inbound_signal",
-    "0052_inbound_channel",
-    "0064_inbound_sender_evidence",
-    "0067_inbound_receiving_route",
-    "0080_inbound_receiving_channel_v2",
-    "0083_remove_inbound_receiving_compatibility",
-    "0088_inbound_channel_assessability",
-  ]) {
-    db.exec(readFileSync(`migrations/${file}.sql`, "utf8"));
-  }
+  const db = migratedDatabase();
   db.exec(`INSERT INTO tenant (tenant_id,name,created_at) VALUES ('tenant-a','Synthetic A','${earlier}'),('tenant-b','Synthetic B','${earlier}');
     INSERT INTO inbound_channel_v2 (tenant_id,channel_id,opt_in_state,address_token,provider_path,receipt_verification_state,enabled_at,updated_at)
       VALUES ('tenant-a','${A}','enabled','${"a".repeat(48)}','microsoft-365','unverified','${earlier}','${earlier}'),
