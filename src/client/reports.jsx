@@ -282,7 +282,7 @@ export default function ReportsPage({
       <Tabs className="min-w-0 flex-col" value={activeTab} onValueChange={setActiveTab}>
         <TabsList
           aria-label="Report views"
-          className="h-7 w-full justify-start overflow-x-auto border-b border-border"
+          className="w-full justify-start border-b border-border"
           variant="line"
         >
           {reportTabs.map((tab) => (

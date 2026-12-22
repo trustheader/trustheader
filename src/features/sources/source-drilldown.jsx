@@ -118,7 +118,7 @@ export default function SourceDrilldown({
       <Tabs className="min-w-0 flex-col" onValueChange={setActiveTab} value={activeTab}>
         <TabsList
           aria-label="Source detail views"
-          className="h-7 w-full justify-start overflow-x-auto border-b border-border"
+          className="w-full justify-start border-b border-border"
           variant="line"
         >
           <TabsTrigger
