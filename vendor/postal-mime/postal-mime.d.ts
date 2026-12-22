@@ -73,7 +73,7 @@ export type AddressParserOptions = {
     flatten?: boolean;
 };
 
-export type PostalMimeAllocationDimension = 'mimeParts' | 'mimeHeaders' | 'mimeAttachments';
+export type PostalMimeAllocationDimension = 'mimeParts' | 'mimeHeaders' | 'mimeAttachments' | 'mimeBodyLines';
 
 /**
  * Called synchronously before Postal Mime allocates a bounded MIME container.

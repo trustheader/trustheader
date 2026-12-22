@@ -372,6 +372,7 @@ class MimeNode {
         this.headerLines.push(headerDecoder.decode(line));
         break;
       case "body": {
+        this.postalMime.allocationGuard("mimeBodyLines");
         this.contentDecoder.update(line);
       }
     }

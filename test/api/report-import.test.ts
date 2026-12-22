@@ -72,6 +72,7 @@ function dependencies(overrides: Partial<ReportImportDependencies> = {}): Report
           reportId: 41,
           reportType: "dmarc-aggregate",
           r2Key: OBJECT_KEY,
+          holdsFailureReport: false,
         }),
       ),
     },
@@ -238,12 +239,21 @@ describe("archive reprocess API", () => {
     ) as {
       paths: Record<
         string,
-        { post: { requestBody: { content: { "application/json": { schema: unknown } } } } }
+        {
+          post: {
+            requestBody: {
+              content: { "application/json": { schema: unknown } };
+            };
+          };
+        }
       >;
     };
     const schema = artifact.paths["/api/v1/reports/reprocess"]?.post.requestBody.content[
       "application/json"
-    ].schema as { required: string[]; properties: Record<string, unknown> };
+    ].schema as {
+      required: string[];
+      properties: Record<string, unknown>;
+    };
     expect(schema.required).toEqual(["reportId"]);
     expect(Object.keys(schema.properties)).toEqual(["reportId"]);
 
@@ -282,7 +292,15 @@ describe("archive reprocess API", () => {
     });
     const send = vi.fn(() => Promise.resolve());
     const storedReports = new Map<string, ReportArchiveReference>([
-      ["tenant-b:41", { reportId: 41, reportType: "dmarc-aggregate", r2Key: OBJECT_KEY }],
+      [
+        "tenant-b:41",
+        {
+          reportId: 41,
+          reportType: "dmarc-aggregate",
+          r2Key: OBJECT_KEY,
+          holdsFailureReport: false,
+        },
+      ],
     ]);
     const findReportArchiveReference = vi.fn((tenantId: string, reportId: number) =>
       Promise.resolve(storedReports.get(`${tenantId}:${String(reportId)}`) ?? null),
@@ -443,6 +461,7 @@ describe("archive reprocess API", () => {
               reportId: 41,
               reportType: "dmarc-aggregate" as const,
               r2Key: OBJECT_KEY,
+              holdsFailureReport: false,
               rawDeletedAt: "2026-08-24T00:00:00.000Z",
             }),
           ),
@@ -496,6 +515,7 @@ describe("archive reprocess API", () => {
                 reportId: 41,
                 reportType,
                 r2Key: unknownKey,
+                holdsFailureReport: false,
               }),
             ),
           },
@@ -535,6 +555,7 @@ describe("raw report retrieval and evidence API", () => {
             reportId: 12,
             reportType: "dmarc-aggregate",
             r2Key: OBJECT_KEY,
+            holdsFailureReport: false,
           }),
         ),
         findReportEvidence: vi.fn(() =>
@@ -628,6 +649,7 @@ describe("raw report retrieval and evidence API", () => {
       reportId: 12,
       reportType: "dmarc-aggregate",
       r2Key: OBJECT_KEY,
+      holdsFailureReport: false,
       rawDeletedAt: "2026-08-24T00:00:00.000Z",
     });
 
@@ -685,6 +707,7 @@ describe("raw report retrieval and evidence API", () => {
           reportId: 12,
           reportType: "dmarc-failure",
           r2Key: "raw/dmarc-failure/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml",
+          holdsFailureReport: false,
         });
 
         const response = await handleReportArchiveRequest(retrievalRequest(suffix), deps);
@@ -697,6 +720,40 @@ describe("raw report retrieval and evidence API", () => {
         expect(deps.archive.get).not.toHaveBeenCalled();
         expect(deps.reports.findReportEvidence).not.toHaveBeenCalled();
       }
+    }
+  });
+
+  it("limits a shared archive to admins when a sibling report is a failure report", async () => {
+    for (const [role, status] of [
+      ["viewer", 403],
+      ["operator", 403],
+      ["admin", 200],
+    ] as const) {
+      const deps = archiveDependencies();
+      deps.accessVerification.verifyToken = vi.fn(() =>
+        Promise.resolve(
+          attachAccessAuthorization(
+            { email: `${role}@example.invalid` },
+            {
+              identityKey: `${role}@example.invalid`,
+              role,
+              source: "identity-role",
+              bootstrapOpen: false,
+            },
+          ),
+        ),
+      );
+      deps.reports.findReportArchiveReference.mockResolvedValueOnce({
+        reportId: 12,
+        reportType: "dmarc-aggregate",
+        r2Key: "raw/unknown/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml",
+        holdsFailureReport: true,
+      });
+
+      const response = await handleReportArchiveRequest(retrievalRequest("raw"), deps);
+
+      expect(response.status).toBe(status);
+      expect(deps.archive.get).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
     }
   });
 
@@ -720,6 +777,7 @@ describe("raw report retrieval and evidence API", () => {
         reportId: 12,
         reportType: "dmarc-failure",
         r2Key: "raw/dmarc-failure/2026-08-19/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml",
+        holdsFailureReport: false,
       });
 
       const response = await handleReportArchiveRequest(retrievalRequest(suffix), deps);

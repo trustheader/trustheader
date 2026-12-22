@@ -1,5 +1,6 @@
 import { pushBenignParseWarning, ReceiptIngestBudget } from "../budget";
 import { type ByteSource, decodeUtf8, toUint8Array } from "../decode/bytes";
+import { assertJsonStructure } from "../decode/hardening";
 import type { DecodeLimits } from "../decode/limits";
 import { unwrapPayload } from "../decode/unwrap";
 
@@ -108,6 +109,7 @@ export function parseTlsRptReport(
 
   let value: unknown;
   try {
+    assertJsonStructure(toUint8Array(input));
     value = JSON.parse(source) as unknown;
   } catch (error: unknown) {
     ingestBudget.charge("parseWarnings");

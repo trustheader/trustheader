@@ -24,7 +24,11 @@ no override and every deployment gets the compiled-in default.
 | Cumulative decompressed-size ceiling | Zip/gzip bombs, across an entire nested container tree | `DEFAULT_MAX_DECOMPRESSED_BYTES` | 8 MiB | `maxDecompressedBytes` (mail path); `MAX_DECOMPRESSED_BYTES` Worker var, read by `report-processor.ts` | `assertDecompressedSize` / the running `budget.decompressedBytes` counter in `src/ingest/decode/unwrap.ts` |
 | Compressed-input ceiling | An oversized compressed body before it is even opened | `DEFAULT_MAX_COMPRESSED_BYTES` | 32 MiB | none for gzip/zip decode itself; the archived-object read ceiling is `MAX_RAW_REPORT_BYTES` (`src/storage/report-processor.ts:425`) | `src/ingest/decode/gzip.ts:67`, `src/ingest/decode/zip.ts:114` |
 | Container nesting depth | Deeply nested gzip-in-zip-in-gzip containers | `DEFAULT_MAX_CONTAINER_DEPTH` | 4 | none | `assertContainerDepth`, `src/ingest/decode/hardening.ts:28`, checked on every gzip/zip descent in `src/ingest/decode/unwrap.ts` |
-| XML element depth | Deeply nested XML elements as a resource-exhaustion vector independent of compression | `MAX_XML_DEPTH` | 64 | none | `src/ingest/parse/aggregate.ts:35`, checked in `onOpenTag` |
+| XML element depth | Deeply nested XML elements as a resource-exhaustion vector independent of compression | `MAX_XML_DEPTH` | 64 | none | `parseXmlRoot`, `src/ingest/decode/xml.ts`, during report type detection, and again in `src/ingest/parse/aggregate.ts` |
+| XML element count | A wide document of many small elements | `MAX_XML_ELEMENTS` | 250,000 | none | `parseXmlRoot`, `src/ingest/decode/xml.ts` |
+| XML attributes on one element | One element with a very long attribute list | `MAX_XML_ATTRIBUTES_PER_ELEMENT` | 256 | none | `parseXmlRoot`, `src/ingest/decode/xml.ts` |
+| JSON depth | Deeply nested JSON | `MAX_JSON_DEPTH` | 64 | none | `assertJsonStructure`, `src/ingest/decode/hardening.ts`, before every `JSON.parse` of report bytes |
+| JSON structure | A wide document that allocates a value for every few bytes | `MAX_JSON_STRUCTURAL_TOKENS` | 250,000 opening brackets and commas | none | `assertJsonStructure`, `src/ingest/decode/hardening.ts` |
 | Single XML text node length | An unbounded text node inside one element | `MAX_TEXT_LENGTH` | 1,048,576 bytes | none | `appendText`, `src/ingest/parse/aggregate.ts:603` |
 | Raw archived-payload read ceiling | An oversized object read back from the archive during processing | — | 26,214,400 bytes as currently deployed (falls back to `DEFAULT_MAX_COMPRESSED_BYTES`, 32 MiB, if unset) | `MAX_RAW_REPORT_BYTES` | `readBoundedArchive`, `src/storage/report-processor.ts:725` |
 | HTTPS request body ceiling | An oversized TLS-RPT submission, checked against both the declared and the observed size | — | matches the deployed `MAX_RAW_REPORT_BYTES` | `MAX_RAW_REPORT_BYTES` | `src/ingest/tlsrpt-http.ts:101` (declared `Content-Length`) and `:166` (`enforceMaximumBytes`, streamed observed size) |
@@ -71,6 +75,7 @@ parsing, JSON parsing, warning emission, and the database write path for that on
 | `mimeHeaders` | 1,024 | MIME headers parsed for the message |
 | `mimeParts` | 128 | MIME body parts encountered |
 | `mimeAttachments` | 64 | MIME attachments extracted |
+| `mimeBodyLines` | 500,000 | Physical lines in MIME bodies |
 | `archiveEntries` | 128 | ZIP central-directory entries |
 | `aggregateRecords` | 4,096 | `<record>` elements in one aggregate report |
 | `parsedChildren` | 8,192 | Structural children charged across unwrapped payloads, DKIM/SPF/reason elements, TLS-RPT policies and failure details |
@@ -78,7 +83,7 @@ parsing, JSON parsing, warning emission, and the database write path for that on
 | `d1LogicalRows` | 12,500 | Logical D1 rows written for one receipt |
 | `d1Statements` | 900 | D1 statements executed for one receipt |
 
-`mimeHeaders`, `mimeParts`, and `mimeAttachments` are charged directly by the MIME library through
+`mimeHeaders`, `mimeParts`, `mimeAttachments`, and `mimeBodyLines` are charged directly by the MIME library through
 `ReceiptIngestBudget.allocationGuard` (`src/ingest/budget.ts:64`), which is passed into `PostalMime`
 as its own allocation guard — the budget is enforced *inside* the third-party parser's allocation
 loop, not only checked after the fact.

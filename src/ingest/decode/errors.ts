@@ -3,6 +3,7 @@ export type DecodeErrorCode =
   | "doctype-or-entity"
   | "decompressed-size-exceeded"
   | "container-depth-exceeded"
+  | "structure-limit-exceeded"
   | "compressed-size-exceeded"
   | "invalid-gzip"
   | "invalid-zip"

@@ -124,7 +124,7 @@ async function rawReport(
   }
   if (reference === null) return reportResourceNotFound();
   if (
-    reference.reportType === "dmarc-failure" &&
+    (reference.reportType === "dmarc-failure" || reference.holdsFailureReport) &&
     accessAuthorizationFromPayload(identity)?.role !== "admin"
   ) {
     return apiError(403, "access-denied", "Access denied");
