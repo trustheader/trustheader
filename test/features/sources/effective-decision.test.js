@@ -10,6 +10,7 @@ import {
 import { createD1RolloutRepository } from "../../../src/features/rollout/repository";
 import { saveSourceEntityDecision } from "../../../src/features/sources/entities";
 import {
+  applySenderOnboardingResolution,
   loadSenderInventoryForRollout,
   loadSenderOnboardingQueue,
 } from "../../../src/features/sources/onboarding-repository";
@@ -175,6 +176,31 @@ describe("one decision for an address and its named source", () => {
   );
 });
 
+describe("a decision made after sender onboarding", () => {
+  // Onboarding also records a classification for the rollout inventory.
+  it.each([
+    [{ kind: "authorized", spfInclude: null }, "unauthorized", "unknown"],
+    [{ kind: "authorized", spfInclude: null }, "uncategorized", "unknown"],
+    [{ kind: "unauthorized" }, "authorized", "authorised-sender"],
+    [{ kind: "forwarder" }, "authorized", "authorised-sender"],
+  ])(
+    "replaces the classification of %j when the address becomes %s",
+    async (resolution, decision, classification) => {
+      await onboard(resolution);
+      await decideAddress(first, { decision });
+
+      expect(await rolloutClassification(first)).toBe(classification);
+    },
+  );
+
+  it("keeps the classification when only the note changes", async () => {
+    await onboard({ kind: "authorized", spfInclude: null });
+    await decideAddress(first, { note: "Checked" });
+
+    expect(await rolloutClassification(first)).toBe("authorised-sender");
+  });
+});
+
 describe("a source named only by its network", () => {
   // The first address belongs to a recognised service, the second only to a network.
   beforeEach(async () => {
@@ -313,6 +339,21 @@ async function alertedAddresses(tenantId = "tenant-a") {
   return [result, ...(result.additionalSignals ?? [])]
     .map(({ detail }) => JSON.parse(detail).sourceIp)
     .sort();
+}
+
+function onboard(resolution) {
+  return applySenderOnboardingResolution(sources, {
+    tenantId: "tenant-a",
+    sourceIp: first,
+    resolution,
+    decidedAt: "2026-08-19T09:00:00.000Z",
+    decidedBy: "operator",
+  });
+}
+
+async function rolloutClassification(sourceIp) {
+  const inventory = await loadSenderInventoryForRollout(sources, "tenant-a", domain);
+  return inventory.sources.find((source) => source.sourceIp === sourceIp)?.classification;
 }
 
 async function blockedSpoofing() {
