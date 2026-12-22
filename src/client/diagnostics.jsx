@@ -338,7 +338,7 @@ export function DiagnosticsView({ diagnostics }) {
         <V2Tabs className="min-w-0 flex-col" value={tab} onValueChange={setTab}>
           <TabsList
             aria-label="Pipeline throughput grouping"
-            className="h-7 w-full justify-start overflow-x-auto border-b border-border"
+            className="w-full justify-start border-b border-border"
             variant="line"
           >
             <TabsTrigger aria-controls="reporter-panel" id="reporter-tab" value="reporter">

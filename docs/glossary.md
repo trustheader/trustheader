@@ -34,8 +34,8 @@ field names keep their own spelling, so the last column says where each idea liv
 
 The five decision words are spelt the same on screen, in the API and here. [Sending
 sources](operators/sources.md) says what each decision changes. An address can also carry the tag
-`sender-onboarding:needs-investigation`. That is a reminder and not a decision, so the address stays
-**uncategorized**.
+`sender-onboarding:needs-investigation`. That is a reminder and not a decision, so the address itself
+stays **uncategorized**.
 
 ## Assessments
 

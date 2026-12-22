@@ -68,6 +68,13 @@ export const routeInventory = [
     "foreign-mutation",
     [404],
   ),
+  route(
+    "POST",
+    "/api/v1/source-entities/decisions",
+    "source-entities",
+    "foreign-filtered-mutation",
+    [200],
+  ),
   route("GET", "/api/v1/usage", "usage", "tenant-collection"),
   route("GET", "/api/v1/retention", "retention", "tenant-collection"),
   route("GET", "/api/v1/registration", "registration", "tenant-collection"),

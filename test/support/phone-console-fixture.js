@@ -119,6 +119,7 @@ const responses = new Map([
       ],
     },
   ],
+  ["/api/v1/sources/onboarding", { onboarding: [] }],
   ["/api/v1/reports", { reports, nextCursor: null }],
   [
     "/api/v1/report-surface",

@@ -143,16 +143,6 @@ export interface SourceInventoryItem extends SourceEnrichment {
   readonly authenticityOrigins?: ReportInclusionMessageCounts;
 }
 
-export type AsnFilter = "all" | "unenriched" | number;
-
-export interface SourceAsnGroup {
-  readonly key: string;
-  readonly asn: number | null;
-  readonly networkOperator: string | null;
-  readonly sources: readonly SourceInventoryItem[];
-  readonly messageCount: number;
-}
-
 const overridePresentations: Readonly<
   Record<string, { readonly name: string; readonly meaning: string }>
 > = {
@@ -378,51 +368,6 @@ export function classifySource(input: SourceClassificationInput): SourceClassifi
     falsePositiveRisk:
       "Do not treat an isolated authentication failure or a missing PTR as evidence of malicious traffic.",
   });
-}
-
-export function availableAsnFilters(sources: readonly SourceInventoryItem[]): readonly AsnFilter[] {
-  const asns = [...new Set(sources.flatMap((source) => source.asn ?? []))].sort(
-    (left, right) => left - right,
-  );
-  const filters: AsnFilter[] = ["all", ...asns];
-  if (sources.some((source) => source.asn === null)) filters.push("unenriched");
-  return Object.freeze(filters);
-}
-
-export function groupSourcesByAsn(
-  sources: readonly SourceInventoryItem[],
-  filter: AsnFilter,
-): readonly SourceAsnGroup[] {
-  const filtered = sources.filter((source) => {
-    if (filter === "all") return true;
-    if (filter === "unenriched") return source.asn === null;
-    return source.asn === filter;
-  });
-  const groups = new Map<string, SourceInventoryItem[]>();
-
-  for (const source of filtered) {
-    const key = source.asn === null ? "unenriched" : `asn:${String(source.asn)}`;
-    const group = groups.get(key) ?? [];
-    group.push(source);
-    groups.set(key, group);
-  }
-
-  return Object.freeze(
-    [...groups.entries()]
-      .map(([key, groupSources]) => {
-        const first = groupSources[0];
-        return Object.freeze({
-          key,
-          asn: first?.asn ?? null,
-          networkOperator: first?.networkOperator ?? null,
-          sources: Object.freeze(
-            [...groupSources].sort((left, right) => right.messageCount - left.messageCount),
-          ),
-          messageCount: groupSources.reduce((sum, source) => sum + source.messageCount, 0),
-        });
-      })
-      .sort((left, right) => right.messageCount - left.messageCount),
-  );
 }
 
 function ratio(numerator: number, denominator: number): number {

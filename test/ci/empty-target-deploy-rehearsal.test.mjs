@@ -157,7 +157,7 @@ describe("fresh local D1 migration and seed rehearsal", () => {
     expect(seededCounts.results[0]).toEqual({
       tenants: 1,
       domains: 6,
-      reports: 8,
+      reports: 9,
       aggregates: 5,
       tlsReportsWithPolicy: 3,
     });

@@ -2,12 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   assessForwarding,
-  availableAsnFilters,
   classifySource,
-  groupSourcesByAsn,
   presentOverrideReason,
   type SourceHistoryPoint,
-  type SourceInventoryItem,
 } from "../../../src/features/sources/model";
 
 describe("source forwarding heuristic", () => {
@@ -64,35 +61,6 @@ describe("source forwarding heuristic", () => {
       recognised: false,
       comment: "receiver-specific",
     });
-  });
-});
-
-describe("source ASN grouping and filtering", () => {
-  const sources: readonly SourceInventoryItem[] = [
-    source("192.0.2.1", 64_500, "Example Network", 20),
-    source("192.0.2.2", 64_500, "Example Network", 30),
-    source("2001:db8::1", 64_501, "Second Network", 10),
-    source("198.51.100.1", null, null, 5),
-  ];
-
-  it("offers each ASN plus an explicit unenriched filter", () => {
-    expect(availableAsnFilters(sources)).toEqual(["all", 64_500, 64_501, "unenriched"]);
-  });
-
-  it("groups by ASN, totals message volume, and filters interactively", () => {
-    expect(groupSourcesByAsn(sources, "all")).toMatchObject([
-      {
-        key: "asn:64500",
-        asn: 64_500,
-        networkOperator: "Example Network",
-        messageCount: 50,
-        sources: [{ ip: "192.0.2.2" }, { ip: "192.0.2.1" }],
-      },
-      { key: "asn:64501", messageCount: 10 },
-      { key: "unenriched", messageCount: 5 },
-    ]);
-    expect(groupSourcesByAsn(sources, 64_501)).toHaveLength(1);
-    expect(groupSourcesByAsn(sources, "unenriched")[0]?.asn).toBeNull();
   });
 });
 
@@ -212,25 +180,5 @@ function historyPoint(
     dkimAuthResults: [],
     spfAuthResults: [],
     overrideReasons: override === null ? [] : [presentOverrideReason(override, null)],
-  };
-}
-
-function source(
-  ip: string,
-  asn: number | null,
-  networkOperator: string | null,
-  messageCount: number,
-): SourceInventoryItem {
-  return {
-    ip,
-    ptr: null,
-    fcrdnsOk: null,
-    asn,
-    networkOperator,
-    providerKey: null,
-    automaticClassification: null,
-    firstSeen: "2026-08-01T00:00:00.000Z",
-    lastSeen: "2026-08-18T00:00:00.000Z",
-    messageCount,
   };
 }

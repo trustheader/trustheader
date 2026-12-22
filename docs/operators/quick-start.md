@@ -75,8 +75,9 @@ npm run test:e2e:seeded
 
 The assertion is public fixture data, not a credential. The harness permits
 plain HTTP only for a loopback address and never sends the synthetic assertion
-to a non-loopback target. The proof expects exactly one monitored domain, 42
-messages, one sending source and a 100% aligned pass rate.
+to a non-loopback target. The proof expects 5 monitored domains, 298
+messages, 4 sending sources and a 42.28% aligned pass rate. It also makes source decisions on the
+Sources page and then puts the earlier ones back.
 
 The seeded expectations are deliberately excluded from `npm run test:e2e`,
 which is the deployment-safe browser suite. Run `npm run test:e2e:seeded` only

@@ -1,3 +1,4 @@
+import { replaceClassificationOverrideTag } from "../../enrichment/classification-tags";
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import {
   EFFECTIVE_SOURCE_DECIDED_AT,
@@ -988,10 +989,18 @@ function mergeDecision(
   decidedAt: string,
   decidedBy: string,
 ): SourceDecisionRecord {
+  const decision =
+    patch.decision === undefined ? current.decision : checkedDecision(patch.decision);
+  // Sender onboarding tags the address with the classification of its decision.
+  // The rollout reads that tag first, so it must not outlive the decision.
+  const keptTags =
+    decision === current.decision
+      ? current.tags
+      : replaceClassificationOverrideTag(current.tags, null);
   return Object.freeze({
     sourceIp: current.sourceIp,
-    decision: patch.decision === undefined ? current.decision : checkedDecision(patch.decision),
-    tags: patch.tags === undefined ? current.tags : normalizedTags(patch.tags),
+    decision,
+    tags: patch.tags === undefined ? keptTags : normalizedTags(patch.tags),
     note: patch.note === undefined ? current.note : normalizedNote(patch.note),
     mutedUntil:
       patch.mutedUntil === undefined

@@ -97,6 +97,9 @@ export async function svgTextContrast(locator) {
 }
 
 /**
+ * Text of an inactive control is left out: WCAG 2.2 success criterion 1.4.3 gives "text or images of
+ * text that are part of an inactive user interface component" no contrast requirement.
+ *
  * Reuses the corrected Wave45 colour/compositing instrument for opaque SVG fills.
  * Pattern and transparent fills are outside this measurement and remain separate checks.
  * @param {import("@playwright/test").Locator} locator
@@ -185,6 +188,9 @@ async function elementContrast(locator, selector, property) {
       .filter((node) => {
         const bounds = node.getBoundingClientRect();
         const paint = globalThis.getComputedStyle(node)[property];
+        if (property === "color" && node.closest(':disabled, [aria-disabled="true"]') !== null) {
+          return false;
+        }
         return (
           (property === "fill" ||
             (node instanceof globalThis.HTMLInputElement ||

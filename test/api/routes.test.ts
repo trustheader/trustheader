@@ -164,6 +164,7 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/audit" },
       { method: "GET", path: "/api/v1/source-entities" },
       { method: "PATCH", path: "/api/v1/source-entities/:entityKey" },
+      { method: "POST", path: "/api/v1/source-entities/decisions" },
       { method: "GET", path: "/api/v1/usage" },
       { method: "GET", path: "/api/v1/retention" },
       { method: "GET", path: "/api/v1/registration" },

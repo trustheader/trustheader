@@ -23,6 +23,33 @@ An address can have its own decision, with the same words except **suspicious**.
 readiness, an address that you mark **unauthorized** is dismissed as illegitimate. A decision changes
 neither the domain posture score nor the reports already received.
 
+## Decide on several at once
+
+On **Sources**, tick the named sources and addresses you want to change. A bar shows how many of each
+you ticked. Choose **Mark selected authorized**, **Mark selected forwarder** or **Mark selected
+unauthorized**. The console then lists every source and address it will change, with the decision each
+has now. Nothing changes until you confirm.
+
+Each item succeeds or fails on its own. If some fail, the page names them, gives the reason and keeps
+them ticked so that you can try again. "Not confirmed" means that the server's answer did not arrive, so
+check the decision shown before you repeat the change.
+
+Ticking a named source does not tick its addresses. An address that has its own decision keeps it when
+you decide on its source. For a source named only by its network, tick its addresses as well if you want
+to authorise them.
+
+The list shows at most 100 named sources and 1,000 addresses, and says so when it is not complete.
+
+## Work through new senders
+
+The **Sender onboarding** tab lists the addresses that wait for a decision, and the tab shows how many
+there are. An address waits from the day it is first seen until you decide on it or on its named source.
+**Mark needs investigation** is a reminder, not a decision: the address stays in the queue until you
+decide on the address itself. If its named source has a decision, that decision still applies meanwhile
+and the queue shows it. Choose **Show resolved addresses** to check what was decided.
+
+## How a decision reaches an address
+
 A forwarder proposal comes from authentication evidence and remains an operator-overridable proposal. Addresses expand automatically for unknown
 or failing sources; healthy identified sources keep them one level down. Per-address decisions are
 retained only as the escape hatch for ranges attribution cannot name.

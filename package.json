@@ -34,7 +34,7 @@
     "test:e2e:deployed:populated": "playwright test --config e2e/playwright.config.mjs --workers=1 wave24-forwarded-mail.spec.mjs wave24-platform-remediation.spec.mjs",
     "test:e2e:deployed:wave24": "npm run test:e2e:deployed:wave24:readiness && npm run test:e2e:deployed:wave24:part1 && node -e 'setTimeout(() => {}, 62000)' && npm run test:e2e:deployed:wave24:setup-journey && node -e 'setTimeout(() => {}, 62000)' && npm run test:e2e:deployed:wave24:part2",
     "test:e2e:deployed": "npm run test:e2e:deployed:baseline && npm run test:e2e:deployed:wave77:mta-sts-initial && node -e 'setTimeout(() => {}, 62000)' && npm run test:e2e:deployed:wave24",
-    "test:e2e:seeded": "playwright test --config e2e/playwright.config.mjs seeded-quick-start.spec.mjs seeded-wave26-retention.spec.mjs",
+    "test:e2e:seeded": "playwright test --config e2e/playwright.config.mjs seeded-quick-start.spec.mjs seeded-wave26-retention.spec.mjs seeded-source-decisions.spec.mjs",
     "test:e2e:type": "tsc --project e2e/tsconfig.json",
     "test:e2e:list": "npm run test:e2e:deployed:baseline -- --list && npm run test:e2e:deployed:wave24:readiness -- --list && npm run test:e2e:deployed:wave24:part1 -- --list && npm run test:e2e:deployed:wave24:part2 -- --list",
     "format": "biome format --write .",

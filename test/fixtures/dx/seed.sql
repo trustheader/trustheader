@@ -371,6 +371,26 @@ ON CONFLICT (id) DO UPDATE SET
   authenticity_envelope_from = excluded.authenticity_envelope_from;
 SELECT 'report' AS seed_class, changes() AS direct_changes;
 
+-- An old report whose archived bytes retention has already deleted.
+INSERT INTO report (
+  id, tenant_id, report_type, reporter_org, reporter_email, external_report_id,
+  policy_domain, period_start, period_end, r2_key, schema_generation, received_at, record_count,
+  raw_size, sha256, authenticity_envelope_from, raw_deleted_at
+)
+VALUES
+  (10007, 'default', 'tlsrpt', 'Stopped Fictional Receiver',
+   'stopped@receiver.example.invalid', 'seed-tls-expired', 'example.invalid',
+   unixepoch('now', '-13 days'), unixepoch('now', '-12 days'),
+   'seed/raw/tls-expired.json', 'rfc8460', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-12 days'), 0,
+   2048, '5eed000000000000000000000000000000000000000000000000000000010007',
+   'stopped@receiver.example.invalid', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day'))
+ON CONFLICT (id) DO UPDATE SET
+  period_start = excluded.period_start,
+  period_end = excluded.period_end,
+  received_at = excluded.received_at,
+  raw_deleted_at = excluded.raw_deleted_at;
+SELECT 'report' AS seed_class, changes() AS direct_changes;
+
 INSERT INTO source (
   tenant_id, ip, ptr, fcrdns_ok, asn, as_org, provider_key, classification, first_seen, last_seen
 )

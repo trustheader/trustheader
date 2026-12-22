@@ -11,6 +11,12 @@ import {
 
 export const PROGRAMMATIC_ONLY_ROUTES = [
   {
+    method: "GET",
+    path: "/api/v1/sources",
+    reason:
+      "Address-level inventory for API clients. The dashboard has one inventory, which lists named sources.",
+  },
+  {
     method: "POST",
     path: "/api/v1/domains/:domain/provider-dns",
     reason:

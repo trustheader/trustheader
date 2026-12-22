@@ -97,6 +97,7 @@ describe("OpenAPI v1 artifact", () => {
       ["PATCH", "/api/v1/sources/{sourceIp}"],
       ["POST", "/api/v1/sources/decisions"],
       ["PATCH", "/api/v1/sources/{sourceIp}/onboarding"],
+      ["POST", "/api/v1/source-entities/decisions"],
       ["POST", "/api/v1/domains"],
       ["PATCH", "/api/v1/domains/{domain}"],
     ].map(([method, path]) => jsonBodyShape(artifact, method, path));
@@ -214,6 +215,14 @@ describe("OpenAPI v1 artifact", () => {
           { required: ["kind"], properties: ["kind"], additionalProperties: false },
           { required: ["kind"], properties: ["kind"], additionalProperties: false },
         ],
+      },
+      {
+        method: "POST",
+        path: "/api/v1/source-entities/decisions",
+        required: ["entityKeys", "decision"],
+        properties: ["decision", "entityKeys"],
+        additionalProperties: false,
+        alternatives: [],
       },
       {
         method: "POST",

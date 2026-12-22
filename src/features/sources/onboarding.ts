@@ -38,6 +38,8 @@ export interface SenderOnboardingDomainEvidence {
 export interface DurableSenderOnboardingEntry extends SenderOnboardingEntry {
   readonly queueAgeDays: number;
   readonly stateChangedAt: string;
+  /** The decision in force. It can come from the named source, also while the address waits. */
+  readonly decision: SourceDecision;
   readonly policyDomains: readonly SenderOnboardingDomainEvidence[];
   readonly classification: SourceClassification;
 }
