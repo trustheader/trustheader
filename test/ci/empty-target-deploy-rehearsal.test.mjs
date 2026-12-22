@@ -21,6 +21,10 @@ afterEach(() => {
   }
 });
 
+// Wrangler starts a runtime for each migration file, so applying them takes longer
+// with every one added. This limit and the test's leave room for that on a busy machine.
+const commandTimeoutMs = 240_000;
+
 function runLocalD1(context, label, command, { json = false } = {}) {
   const env = { ...process.env };
   for (const name of ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"])
@@ -45,7 +49,7 @@ function runLocalD1(context, label, command, { json = false } = {}) {
     {
       cwd: root,
       encoding: "utf8",
-      timeout: 90_000,
+      timeout: commandTimeoutMs,
       maxBuffer: 4 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
@@ -157,5 +161,5 @@ describe("fresh local D1 migration and seed rehearsal", () => {
       aggregates: 5,
       tlsReportsWithPolicy: 3,
     });
-  }, 90_000);
+  }, 300_000);
 });
