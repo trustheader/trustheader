@@ -25,8 +25,8 @@ at a time: a second waits rather than interrupting the first.
 
 `just check` composes, in order: `fmt-check`, `lint`, `gen-check` (generated
 `worker-configuration.d.ts` is current), `typecheck`, `policy-check`, the full test suite, and
-`build` (client assets). The heavy CI job then runs `just migrate-check` (a local D1 migration apply
-from zero), `scripts/ci/selector-history-headroom.mjs` and `scripts/ci/measure-d1-rows-read.mjs` /
+`build` (client assets). The tests apply every D1 migration from zero to a local
+database. The heavy CI job then runs `scripts/ci/selector-history-headroom.mjs` and `scripts/ci/measure-d1-rows-read.mjs` /
 `scripts/ci/d1-rows-read-budget.mjs` (against a scaled ephemeral local Miniflare D1), and
 `just deploy-dry-run` (a `wrangler deploy --dry-run` preflight of all nine Worker environments) using
 synthetic placeholder identifiers and no cloud credentials. It then generates and checks

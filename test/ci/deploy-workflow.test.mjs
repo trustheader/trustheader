@@ -21,8 +21,9 @@ describe("release workflow and its gate", () => {
     );
   });
 
-  it("runs local D1 migration, headroom, rows-read budget and bundle preflight checks in CI without staging env vars", () => {
-    expect(ciWorkflow).toContain("run: just migrate-check");
+  it("runs local D1 headroom, rows-read budget and bundle preflight checks in CI without staging env vars", () => {
+    // The migration apply itself is in empty-target-deploy-rehearsal.test.mjs.
+    expect(ciWorkflow).toContain("run: just test");
     expect(ciWorkflow).toContain("node scripts/ci/selector-history-headroom.mjs");
     expect(ciWorkflow).toContain("node scripts/ci/measure-d1-rows-read.mjs");
     expect(ciWorkflow).toContain("node scripts/ci/d1-rows-read-budget.mjs");
