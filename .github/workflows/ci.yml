@@ -106,8 +106,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes libxml2-utils jq sqlite3
       - run: just test
       - run: just build
-      - name: Validate D1 migrations
-        run: just migrate-check
       - name: Check selector history headroom on ephemeral D1
         run: node scripts/ci/selector-history-headroom.mjs --output "$RUNNER_TEMP/selector-history-headroom.json"
       - name: Enforce measured D1 rows-read budgets on ephemeral D1

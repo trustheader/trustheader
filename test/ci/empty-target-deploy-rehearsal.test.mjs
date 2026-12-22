@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -20,6 +20,10 @@ afterEach(() => {
     rmSync(directory, { force: true, recursive: true });
   }
 });
+
+// Wrangler starts a runtime for each migration file, so applying them takes longer
+// with every one added. This limit and the test's leave room for that on a busy machine.
+const commandTimeoutMs = 240_000;
 
 function runLocalD1(context, label, command, { json = false } = {}) {
   const env = { ...process.env };
@@ -45,7 +49,7 @@ function runLocalD1(context, label, command, { json = false } = {}) {
     {
       cwd: root,
       encoding: "utf8",
-      timeout: 90_000,
+      timeout: commandTimeoutMs,
       maxBuffer: 4 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
@@ -88,23 +92,21 @@ describe("fresh local D1 migration and seed rehearsal", () => {
       configPath: path.join(directory, "wrangler.json"),
       persistence: path.join(directory, "state"),
     };
-    const config = {
-      compatibility_date: "2026-08-17",
-      env: {
-        processor: {
-          name: "trustheader-processor-local",
-          d1_databases: [
-            {
-              binding: "DB",
-              database_name: "trustheader-local-rehearsal",
-              database_id: "00000000-0000-4000-8000-000000000001",
-              migrations_dir: path.join(root, "migrations"),
-            },
-          ],
-        },
-      },
-    };
-    writeFileSync(context.configPath, JSON.stringify(config));
+    // The tracked configuration, resolved as CI preflights it, so that a broken D1
+    // binding or `migrations_dir` in wrangler.jsonc fails here.
+    const resolved = spawnSync(
+      process.execPath,
+      [
+        "scripts/ci/resolve-config.mjs",
+        "--preflight",
+        "--input",
+        "wrangler.jsonc",
+        "--output",
+        context.configPath,
+      ],
+      { cwd: root, encoding: "utf8", timeout: 30_000 },
+    );
+    expect(resolved.status, resolved.stderr).toBe(0);
 
     const emptySchema = query(
       context,
@@ -131,7 +133,10 @@ describe("fresh local D1 migration and seed rehearsal", () => {
       ["SELECT COUNT(*) AS n FROM d1_migrations", ...scopes].join(";\n"),
     );
     expect(migratedAndScopes).toHaveLength(5);
-    expect(migratedAndScopes[0].results[0].n).toBeGreaterThan(0);
+    const migrationFiles = readdirSync(path.join(root, "migrations")).filter((name) =>
+      name.endsWith(".sql"),
+    );
+    expect(migratedAndScopes[0].results[0].n).toBe(migrationFiles.length);
     for (const [index, result] of migratedAndScopes.slice(1).entries()) {
       expect(result.results, `rows-read scope ${index + 1}`).toEqual([]);
       expect(result.meta.rows_read).toBeUndefined();
@@ -156,5 +161,5 @@ describe("fresh local D1 migration and seed rehearsal", () => {
       aggregates: 5,
       tlsReportsWithPolicy: 3,
     });
-  }, 90_000);
+  }, 300_000);
 });
