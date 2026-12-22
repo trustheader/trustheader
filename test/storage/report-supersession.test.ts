@@ -7,6 +7,7 @@ import { parseAggregateReport } from "../../src/ingest/parse/aggregate";
 import {
   type AggregateReportInput,
   type ReportDatabase,
+  reportIsSupersededSql,
   writeAggregateReport,
 } from "../../src/storage/report-writer";
 import { migratedDatabase } from "../support/migrated-database";
@@ -67,6 +68,10 @@ describe("aggregate report identity", () => {
         messages: 7,
       },
     ]);
+
+    expect(
+      sqlite.prepare(`SELECT id FROM report WHERE ${reportIsSupersededSql}`).all(),
+    ).toMatchObject([{ id: forged.reportId }]);
 
     // Neither a resent forgery nor a second genuine copy takes the identity again.
     for (const [name, again] of [

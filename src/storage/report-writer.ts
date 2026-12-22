@@ -731,6 +731,21 @@ function canBeSuperseded(existing: ExistingAggregate, arrivingR2Key: string): bo
   );
 }
 
+const supersededSuffix = (reportId: number): string =>
+  ` [superseded by report ${String(reportId)}]`;
+
+/** True for a `report` row whose replacement is still stored. Mirrors `supersededSuffix`. */
+export const reportIsSupersededSql = `EXISTS (
+  SELECT 1 FROM report AS replacement
+  WHERE replacement.tenant_id = report.tenant_id
+    AND replacement.report_type = report.report_type
+    AND replacement.reporter_email = report.reporter_email
+    AND replacement.period_start = report.period_start
+    AND replacement.period_end = report.period_end
+    AND report.external_report_id =
+      replacement.external_report_id || ' [superseded by report ' || replacement.id || ']'
+)`;
+
 /** Frees the identity and keeps the untrusted report, with its rows and raw message, to inspect. */
 function supersedeCommand(tenantId: string, existingId: number, reportId: number): SqlCommand {
   return {
@@ -739,7 +754,7 @@ function supersedeCommand(tenantId: string, existingId: number, reportId: number
        WHERE tenant_id = ? AND id = ?
          AND authenticity_excluded_by_default = 1
          AND authenticity_effective_disposition = 'exclude'`,
-    params: [` [superseded by report ${String(reportId)}]`, tenantId, existingId],
+    params: [supersededSuffix(reportId), tenantId, existingId],
   };
 }
 

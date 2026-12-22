@@ -70,7 +70,8 @@ a duplicate by construction. The write path also looks for the identity first, t
 report with a guessed identity. When an operator upload or a report with a verified sender arrives and the
 stored report is excluded from analytics, the write path does two things in one transaction. It adds
 `[superseded by report <id>]` to the untrusted report's external ID, and it stores the new report under the
-identity. The untrusted report keeps its rows and raw message. TLS and failure reports carry no sender
+identity. The untrusted report keeps its rows and raw message, and an
+authenticity refresh leaves it excluded while its replacement is stored. TLS and failure reports carry no sender
 evidence that could rank one above another, so the first one stored keeps the identity.
 
 ## KV

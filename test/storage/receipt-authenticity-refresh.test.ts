@@ -421,6 +421,37 @@ describe("receipt authenticity refresh", () => {
     }
   });
 
+  it("leaves a superseded report excluded while its replacement is stored", async () => {
+    const fixture = databaseFixture();
+    try {
+      fixture.sqlite.exec(`
+        UPDATE report SET external_report_id = 'report-41 [superseded by report 42]' WHERE id = 41;
+        INSERT INTO report (
+          id, tenant_id, report_type, reporter_email, external_report_id, policy_domain,
+          period_start, period_end, r2_key, schema_generation, received_at, record_count
+        ) SELECT 42, tenant_id, report_type, reporter_email, 'report-41', policy_domain,
+          period_start, period_end, 'raw/unknown/upload.xml', schema_generation, received_at, 1
+        FROM report WHERE id = 41;
+      `);
+      verifier.mockResolvedValue(verification("verified-pass"));
+      const before = reportAuthenticity(fixture.sqlite);
+
+      await expect(refreshReceiptAuthenticity(input(fixture))).resolves.toEqual({
+        status: "unsupported",
+        reason: "superseded",
+      });
+      expect(reportAuthenticity(fixture.sqlite)).toEqual(before);
+
+      fixture.sqlite.exec("DELETE FROM report WHERE id = 42");
+      await expect(refreshReceiptAuthenticity(input(fixture))).resolves.toMatchObject({
+        status: "applied",
+        changed: true,
+      });
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
+
   it("rejects a receipt without exactly one aggregate child", async () => {
     const noChild = databaseFixture();
     try {
