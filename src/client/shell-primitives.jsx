@@ -12,7 +12,9 @@ export function Button({ intent = "primary", as, href, download, children, ...pr
         ? {
             nativeButton: false,
             render: (
-              <a href={href} download={download}>
+              // The library gives every non-native button this role, but this one goes somewhere.
+              // biome-ignore lint/a11y/noRedundantRoles: replaces the role the library adds
+              <a href={href} download={download} role="link">
                 {children}
               </a>
             ),
