@@ -1,0 +1,20 @@
+# Overlay for acceptance.mjs. Never use it to run an instance: whoever holds the generated key is
+# an administrator.
+services:
+  issuer:
+    image: trustheader-selfhost:local
+    entrypoint: [node, /issuer/issuer.mjs]
+    volumes:
+      - ${ISSUER_DIRECTORY:?}:/issuer:ro
+    networks:
+      default:
+        aliases: [trustheader-acceptance.cloudflareaccess.com]
+
+  trustheader:
+    depends_on:
+      issuer:
+        condition: service_started
+    environment:
+      ACCESS_CA_FILE: /issuer-ca/ca.crt
+    volumes:
+      - ${ISSUER_DIRECTORY:?}/ca.crt:/issuer-ca/ca.crt:ro

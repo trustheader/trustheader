@@ -1,0 +1,24 @@
+# Allow list: local reports, credentials and scratch directories never enter the build context.
+*
+!LICENSE
+!package.json
+!package-lock.json
+!index.html
+!vite.config.mjs
+!tsconfig.json
+!tsconfig.client.json
+!wrangler.jsonc
+!vendor
+!src
+!migrations
+!design
+!docs
+!config
+!scripts/shared
+!scripts/dev/config
+!scripts/dev/*.ts
+!deploy/compose
+**/node_modules
+**/.wrangler
+**/.env*
+**/.dev.vars*

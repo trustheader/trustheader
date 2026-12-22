@@ -188,6 +188,16 @@ mta-sts-reachability hostname:
 bootstrap *args:
     node scripts/bootstrap/bootstrap.mjs "$@"
 
+# build and start the experimental Docker Compose flavour (needs deploy/compose/.env)
+[group('dev')]
+compose-up:
+    docker compose -f deploy/compose/compose.yaml up --detach --build --wait
+
+# prove the Compose flavour end to end with a synthetic report; removes its own containers and volume
+[group('check')]
+compose-acceptance work="":
+    node deploy/compose/test/acceptance.mjs {{ work }}
+
 # start the local app/ingest/processor/public Workers with local-only bindings
 [group('dev')]
 run:

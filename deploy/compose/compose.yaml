@@ -1,0 +1,56 @@
+# Experimental. See README.md in this directory.
+name: trustheader
+
+x-image: &image
+  image: trustheader-selfhost:local
+  build:
+    context: ../..
+    dockerfile: deploy/compose/Dockerfile
+
+services:
+  migrate:
+    <<: *image
+    command: [migrate]
+    volumes:
+      - data:/data
+
+  # One process serves all four Workers: they share one database and archive, and two processes
+  # must never open the same state files. Never scale this service.
+  trustheader:
+    <<: *image
+    init: true
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      REPORTING_DOMAIN: ${REPORTING_DOMAIN:?}
+      ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN:?}
+      ACCESS_POLICY_AUD: ${ACCESS_POLICY_AUD:?}
+      ACCESS_ADMIN_IDENTITIES: ${ACCESS_ADMIN_IDENTITIES:-}
+      INTAKE_TOKEN: ${INTAKE_TOKEN:?}
+      APPLICATION_BASE_URL: ${APPLICATION_BASE_URL:?}
+      PUBLIC_HOSTED_ASSET_ORIGIN: ${PUBLIC_HOSTED_ASSET_ORIGIN:-}
+      ALERT_CHANNEL_APPROVED_HOSTS: ${ALERT_CHANNEL_APPROVED_HOSTS:-}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
+      TELEMETRY_SUBJECT_KEY_SECRET: ${TELEMETRY_SUBJECT_KEY_SECRET:-}
+    ports:
+      - "${APP_BIND:-127.0.0.1:8787}:8787"
+      - "${PUBLIC_BIND:-127.0.0.1:8788}:8788"
+      # Internal intake. Keep it on loopback or a private network.
+      - "${INTAKE_BIND:-127.0.0.1:8789}:8789"
+    volumes:
+      - data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch("http://127.0.0.1:8789/healthz").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  data:
