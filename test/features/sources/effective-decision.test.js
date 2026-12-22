@@ -23,6 +23,7 @@ const now = new Date("2026-08-20T00:00:00.000Z");
 const decidedAt = "2026-08-19T12:00:00.000Z";
 const domain = "example.invalid";
 const entityKey = "catalogue:fictional";
+const networkKey = "asn:64500";
 const first = "192.0.2.1";
 const second = "192.0.2.2";
 
@@ -145,6 +146,54 @@ describe("one decision for an address and its named source", () => {
   );
 });
 
+describe("a source named only by its network", () => {
+  // The first address belongs to a recognised service, the second only to a network.
+  beforeEach(async () => {
+    moveSecondToNetworkSource();
+    await decideNamedSource("authorized");
+    await decideNamedSource("authorized", networkKey);
+  });
+
+  it("keeps alerting for its addresses, while a recognised service passes its authorisation on", async () => {
+    expect(await alertedAddresses()).toEqual([second]);
+
+    await decideAddress(second, { decision: "approved" });
+
+    expect(await alertedAddresses()).toEqual([]);
+  });
+
+  it("leaves its addresses undecided in every other read", async () => {
+    await expect(loadSourceDecision(sources, "tenant-a", first)).resolves.toMatchObject({
+      decision: "approved",
+    });
+    await expect(loadSourceDecision(sources, "tenant-a", second)).resolves.toMatchObject({
+      decision: "unreviewed",
+      decidedAt: null,
+      decidedBy: null,
+    });
+    const queue = await loadSenderOnboardingQueue(sources, "tenant-a", now.toISOString());
+    expect(Object.fromEntries(queue.map((entry) => [entry.sourceIp, entry.state]))).toEqual({
+      [first]: "resolved",
+      [second]: "detected",
+    });
+    const inventory = await loadSenderInventoryForRollout(sources, "tenant-a", domain);
+    expect(
+      Object.fromEntries(
+        inventory.sources.map((source) => [source.sourceIp, source.classification]),
+      ),
+    ).toEqual({ [first]: "authorised-sender", [second]: "unknown" });
+    expect(await blockedSpoofing()).toEqual([second]);
+  });
+
+  it("still passes on a rejection", async () => {
+    await decideNamedSource("unauthorized", networkKey);
+
+    await expect(loadSourceDecision(sources, "tenant-a", second)).resolves.toMatchObject({
+      decision: "unauthorized",
+    });
+  });
+});
+
 describe("rollout readiness", () => {
   it("does not call an authorised sender spoofing when its entity is past the inventory bound", async () => {
     // The rollout reads at most 100 named sources, ordered by name. This one sorts after them.
@@ -180,10 +229,19 @@ describe("rollout readiness", () => {
   });
 });
 
-function decideNamedSource(decision) {
+function moveSecondToNetworkSource() {
+  sqlite.exec(`
+    INSERT INTO source_entity (tenant_id, entity_key, name, attribution, weak)
+      VALUES ('tenant-a', '${networkKey}', 'Example Network', 'asn-weak', 1);
+    UPDATE source_entity_address SET entity_key = '${networkKey}'
+      WHERE tenant_id = 'tenant-a' AND source_ip = '${second}';
+  `);
+}
+
+function decideNamedSource(decision, key = entityKey) {
   return saveSourceEntityDecision(sources, {
     tenantId: "tenant-a",
-    entityKey,
+    entityKey: key,
     decision,
     decidedAt,
     decidedBy: "operator",
