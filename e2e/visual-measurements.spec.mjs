@@ -39,6 +39,22 @@ test("text selection includes small headings, buttons and populated input values
   for (const sample of text) expect(sample.ratio).toBeCloseTo(21);
 });
 
+test("text of a disabled control is left out, and of an enabled one is measured", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <div style="background: white; color: black">
+      <button style="background: white; color: #ddd">Enabled and too faint</button>
+      <button disabled style="background: white; color: #ddd">Disabled <span>part</span></button>
+      <button aria-disabled="true" style="background: white; color: #ddd">Also disabled</button>
+      <p style="color: #ddd">Faint text beside a control</p>
+    </div>
+  `);
+  const text = await textContrast(page.locator("body"));
+  expect(text.map((sample) => sample.tag)).toEqual(["BUTTON", "P"]);
+  for (const sample of text) expect(sample.ratio).toBeLessThan(4.5);
+});
+
 test("contrast resolves translucent OKLAB backgrounds and OKLAB foregrounds", async ({ page }) => {
   await page.setContent(`
     <div style="background: white">
