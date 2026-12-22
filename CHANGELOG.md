@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.0.0](https://github.com/trustheader/trustheader/compare/v0.42.0...v1.0.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **sources:** use one set of words for source decisions ([#85](https://github.com/trustheader/trustheader/issues/85))
+
+### Features
+
+* **sources:** use one set of words for source decisions ([#85](https://github.com/trustheader/trustheader/issues/85)) ([7da6e12](https://github.com/trustheader/trustheader/commit/7da6e123409decf9b711c6d661e28d2ba0655ab4))
+
+
+### Bug Fixes
+
+* **security:** bound report structure and protect shared failure archives ([#90](https://github.com/trustheader/trustheader/issues/90)) ([19eb4c8](https://github.com/trustheader/trustheader/commit/19eb4c89883a2dbba17d874eb0867b8b769889a5))
+* **security:** let a trusted report replace an untrusted duplicate ([#91](https://github.com/trustheader/trustheader/issues/91)) ([055fef6](https://github.com/trustheader/trustheader/commit/055fef6faf55e5a612f3432b37085ccadfccfc83))
+* **sources:** follow named-source decisions in alerts and rollout readiness ([#83](https://github.com/trustheader/trustheader/issues/83)) ([ce35639](https://github.com/trustheader/trustheader/commit/ce3563927c48262bf76bf33aa609f245046ef83f))
+
+
+### Miscellaneous
+
+* **vended:** sync from rknightion/.github main ([#73](https://github.com/trustheader/trustheader/issues/73)) ([37eadd2](https://github.com/trustheader/trustheader/commit/37eadd2b8bf4ae8c6c943bf4b2572e74d6781d39))
+
 ## [0.42.0](https://github.com/trustheader/trustheader/compare/v0.41.2...v0.42.0) (2026-12-22)
 
 
