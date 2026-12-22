@@ -40,7 +40,7 @@ describe("ingest mode disclosure", () => {
 
     expect(markup).toContain("Central routing");
     expect(markup).toContain("Per-domain routing");
-    expect(markup).toContain("r-example-invalid@reports.trustheader.example");
+    expect(markup).toContain("r-example-invalid@your-reporting-domain");
     expect(markup).toContain("reports@example.invalid");
     expect(markup).toContain("Report mail lands at TrustHeader reporting mail");
     expect(markup).toContain("Report mail lands in your inbound mail");

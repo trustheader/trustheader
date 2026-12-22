@@ -4,7 +4,7 @@
 > See the [design references](../README.md) for the current Orbit v3 implementation and the scope of this export.
 
 ## Overview
-TrustHeader is a DMARC/TLS-RPT monitoring tool (repo: `m7kni/dmarc-reporties`). This bundle covers 9 screens plus 6 notification emails, styled against the m7kni design system. Backend: Cloudflare Workers, D1, R2, Analytics Engine, Queues.
+TrustHeader is a DMARC/TLS-RPT monitoring tool (repo: `trustheader/trustheader`). This bundle covers 9 screens plus 6 notification emails, styled against the m7kni design system. Backend: Cloudflare Workers, D1, R2, Analytics Engine, Queues.
 
 The application is served from `trustheader.app`; `trustheader.com` is the separate marketing site and out of scope for this bundle.
 
@@ -16,7 +16,7 @@ The files here are **design references built in HTML** (a proprietary component 
 
 ---
 
-## Repo mapping (m7kni/dmarc-reporties, branch main)
+## Repo mapping (trustheader/trustheader, branch main)
 The design source is a separate tool; the implementation target is this repo. Exact files each screen was grounded in, so there's no rediscovery work:
 
 | Screen / email | Repo source |

@@ -46,7 +46,7 @@ export function IngestModeDisclosure({ domain, open, onDismiss }) {
       <div className="grid gap-4 md:grid-cols-2">
         <section>
           <h4 className="font-medium">Central routing</h4>
-          <code>{`r-${label.replaceAll(".", "-")}@reports.trustheader.example`}</code>
+          <code>{`r-${label.replaceAll(".", "-")}@your-reporting-domain`}</code>
           <p className="text-ink-muted">
             Report mail lands at TrustHeader reporting mail. Central routing does not require you to
             operate inbound mail.

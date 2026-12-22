@@ -8,10 +8,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  compareHistoricalBaselineVerdicts,
   createBaseline,
   identifierFingerprint,
-  migratePublicIdentifierBaseline,
   scanDecodedContent,
   scanRepository,
 } from "../../scripts/policy/public-identifiers.mjs";
@@ -173,6 +171,36 @@ describe("public identifier policy", () => {
         { encoding: "utf8", timeout: 30_000 },
       ),
     ).toContain("Public identifier check passed");
+  });
+
+  it("accepts a reviewed public name exactly, and nothing beneath or beside it", () => {
+    const at = String.fromCharCode(64);
+    const scan = (text) =>
+      scanDecodedContent(Buffer.from(text)).map((finding) => finding.identifierClass);
+    expect(scan("hostname = crt.sh\ndomain = snapshot.domain")).toEqual([]);
+    expect(scan(`hostname = ${["private", "crt", "sh"].join(".")}`)).toEqual([
+      "domain-or-hostname",
+    ]);
+    expect(scan(`hostname = ${["snapshot.domain", "policy-sweep", "com"].join(".")}`)).toEqual([
+      "domain-or-hostname",
+    ]);
+    expect(scan(`mailto:ops${at}crt.sh`)).toEqual(["report-address"]);
+    expect(scan(`account_id${" = "}00000000-0000-4000-8000-000000000002`)).toEqual(["account-id"]);
+  });
+
+  it("needs no baseline file, but fails on a named one that is missing", () => {
+    const root = createRepository();
+    const run = (...args) =>
+      spawnSync(process.execPath, [identifierCheck, "--root", root, ...args], { encoding: "utf8" });
+    const withoutBaseline = run();
+    expect(withoutBaseline.status).toBe(1);
+    expect(withoutBaseline.stderr).toContain("identifier.json: account-id");
+    expect(run("--baseline", "missing.json").stderr).toContain("ENOENT");
+    git(root, ["checkout", "--orphan", "clean"]);
+    git(root, ["rm", "-rfq", "."]);
+    writeFileSync(path.join(root, "clean.json"), JSON.stringify({ hostname: "mail.example.org" }));
+    commitAll(root, "clean history");
+    expect(run()).toMatchObject({ status: 0 });
   });
 
   it("ignores non-deliverable mailboxes that can never be a report address", () => {
@@ -654,94 +682,6 @@ describe("public identifier policy", () => {
         fingerprint: identifierFingerprint("report-address", identifier),
       }),
     );
-  });
-
-  it("migrates object allowances to paths with identical all-ref historical verdicts", () => {
-    const root = createRepository();
-    const object = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
-    const legacy = {
-      ...emptyBaseline(),
-      history: [
-        {
-          object,
-          identifierClass: "report-address",
-          fingerprint: identifierFingerprint(
-            "report-address",
-            "history@sweep-synthetic-customer.invalid",
-          ),
-        },
-      ],
-    };
-
-    const migrated = migratePublicIdentifierBaseline(root, legacy, {
-      includeFictional: true,
-    });
-    const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
-      includeFictional: true,
-    });
-
-    expect(migrated).toMatchObject({
-      schemaVersion: 2,
-      history: [expect.objectContaining({ path: "tracked.json" })],
-    });
-    expect(comparison.verdicts).toBeGreaterThan(0);
-    expect(comparison.differences).toEqual([]);
-
-    const broken = { ...migrated, history: [] };
-    expect(
-      compareHistoricalBaselineVerdicts(root, legacy, broken, {
-        includeFictional: true,
-      }).differences,
-    ).toContainEqual(
-      expect.objectContaining({
-        object,
-        path: "tracked.json",
-        beforeAccepted: true,
-        afterAccepted: false,
-      }),
-    );
-  });
-
-  it("preserves a legacy rejection that predates path approval", () => {
-    const root = createRepository();
-    const rejectedObject = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
-    writeFileSync(
-      path.join(root, "tracked.json"),
-      JSON.stringify({
-        report: "mailto:history@sweep-synthetic-customer.invalid",
-        reviewed: true,
-      }),
-    );
-    commitAll(root, "approve identifier at its existing path");
-    const acceptedObject = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
-    const finding = {
-      identifierClass: "report-address",
-      fingerprint: identifierFingerprint(
-        "report-address",
-        "history@sweep-synthetic-customer.invalid",
-      ),
-    };
-    const legacy = {
-      ...emptyBaseline(),
-      history: [{ object: acceptedObject, ...finding }],
-    };
-
-    const migrated = migratePublicIdentifierBaseline(root, legacy, {
-      includeFictional: true,
-    });
-    const comparison = compareHistoricalBaselineVerdicts(root, legacy, migrated, {
-      includeFictional: true,
-    });
-
-    expect(migrated.history).toContainEqual({
-      path: "tracked.json",
-      ...finding,
-    });
-    expect(migrated.historyRejects).toContainEqual({
-      object: rejectedObject,
-      ...finding,
-    });
-    expect(comparison.differences).toEqual([]);
   });
 
   it("inherits approved package-lock history across only root version changes", async () => {
