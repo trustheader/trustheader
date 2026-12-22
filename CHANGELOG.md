@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.42.0](https://github.com/trustheader/trustheader/compare/v0.41.2...v0.42.0) (2026-12-22)
+
+
+### Features
+
+* add experimental Docker Compose flavour on workerd (legacy-1006) ([911fb80](https://github.com/trustheader/trustheader/commit/911fb8080a98270fe6c97ed61c9a87bb1b11b637))
+
+
+### Bug Fixes
+
+* **dx:** set the local ingest recipient limit (legacy-1005) ([8670728](https://github.com/trustheader/trustheader/commit/86707284090a438ab4661822224fc0dbfb0260c7))
+* refuse to resolve a deployment that still has placeholder values ([af83c72](https://github.com/trustheader/trustheader/commit/af83c729b85e7500443d7f5f1f30e986c16d2b84))
+
+
+### Documentation
+
+* describe TrustHeader as a public repository ([8f0225e](https://github.com/trustheader/trustheader/commit/8f0225e26644ee987147d4e05b979becc4ae75cf))
+
+
+### Build & CI
+
+* dispatch documentation builds to trustheader/docs ([c3db5e2](https://github.com/trustheader/trustheader/commit/c3db5e2f49c5f8810650baa35f26c63bbfca32ae))
+* run on hosted runners and stop deploying production here ([c04c565](https://github.com/trustheader/trustheader/commit/c04c565e356c66d268d6f71cabd3582ab1b1e38e))
+* skip the public-only sensors openly while private ([522caf4](https://github.com/trustheader/trustheader/commit/522caf459a504d23e38feb8295788977cd1952ef))
+
+
+### Miscellaneous
+
+* check public identifiers without a baseline ([cb0a291](https://github.com/trustheader/trustheader/commit/cb0a291f779f31ae1eb501c8972b3adda731508e))
+* **deps:** update dependency @vitejs/plugin-react to v6.4.0 (legacy-995) ([720f9a6](https://github.com/trustheader/trustheader/commit/720f9a60e644706049675b0b57bfe29b9ac2c483))
+* **deps:** update dependency rknightion/.github to v1.54.1 (legacy-993) ([5a4b99a](https://github.com/trustheader/trustheader/commit/5a4b99a790e9722e417766ab117101047e001150))
+* **deps:** update dependency rknightion/.github to v1.54.2 (legacy-994) ([328f357](https://github.com/trustheader/trustheader/commit/328f3570501c1fcfdaa2b9d78efd8bf571d24b96))
+* **deps:** update non-major dependency updates (legacy-990) ([b1e1383](https://github.com/trustheader/trustheader/commit/b1e13838730977961e6b912b6ead8e7aba334323))
+* **vended:** sync from rknightion/.github main (legacy-991) ([cf5fc08](https://github.com/trustheader/trustheader/commit/cf5fc08ea83602959ff46f6cd6d1a242f26a7455))
+
 ## [0.41.2](https://github.com/trustheader/trustheader/compare/v0.41.1...v0.41.2) (2026-12-21)
 
 
