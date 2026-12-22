@@ -148,9 +148,11 @@ jobs:
     with:
       enforce: true
 
-  # Fails a pull request that adds a dependency with a known high-severity advisory.
+  # Fails a pull request that adds a dependency with a known high-severity advisory. This and the two
+  # scans below need GitHub features that a free plan gives only to public repositories, so they do
+  # not run while the repository, or a private copy of it, is private. ci-success says so.
   dependency-review:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.repository.private
     permissions:
       contents: read
       pull-requests: write # comments on failure; a fork's token stays read-only and does not comment
@@ -160,7 +162,7 @@ jobs:
   # do. A release follows a successful CI run on main, so it waits for them. security.yml repeats
   # them weekly, when only the advisory data has changed.
   codeql:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && !github.event.repository.private
     permissions:
       security-events: write
       packages: read
@@ -171,7 +173,7 @@ jobs:
       languages: '[{"language":"javascript-typescript","build-mode":"none"},{"language":"actions","build-mode":"none"}]'
 
   docker-security:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && !github.event.repository.private
     permissions:
       contents: read
       security-events: write
@@ -196,6 +198,7 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
           node --input-type=module <<'JS'
           const results = JSON.parse(process.env.RESULTS);
@@ -206,7 +209,14 @@ jobs:
           // These run on pushes to main only, for the opposite reason.
           const pushOnly = ["codeql", "docker-security"];
 
+          // Unavailable to a private repository on a free plan. Anything but an exact "true" is public.
+          const publicOnly =
+            process.env.PRIVATE === "true" ? ["dependency-review", "codeql", "docker-security"] : [];
+
           console.log("scorecard: scheduled only; not counted for this commit");
+          for (const name of publicOnly) {
+            console.log(`${name}: not available to a private repository; skipped, not passed`);
+          }
 
           const expect = (name, wanted) => {
             const job = results[name];
@@ -223,6 +233,10 @@ jobs:
           const heavyWanted =
             pullRequest && results.changes?.outputs?.heavy === "false" ? "skipped" : "success";
           expect("heavy", heavyWanted);
-          for (const name of pullRequestOnly) expect(name, pullRequest ? "success" : "skipped");
-          for (const name of pushOnly) expect(name, pullRequest ? "skipped" : "success");
+          for (const name of pullRequestOnly) {
+            expect(name, pullRequest && !publicOnly.includes(name) ? "success" : "skipped");
+          }
+          for (const name of pushOnly) {
+            expect(name, pullRequest || publicOnly.includes(name) ? "skipped" : "success");
+          }
           JS
