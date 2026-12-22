@@ -211,7 +211,8 @@ function projectBlockedSpoofing(
         decision === "third-party" ||
         // An explicit rejection of the address is more specific than its named source.
         (decision !== "unauthorized" &&
-          (entity?.decision === "authorized" || entity?.decision === "forwarder")) ||
+          ((entity?.decision === "authorized" && !entity.weak) ||
+            entity?.decision === "forwarder")) ||
         entity?.decisionConflict != null ||
         !sourceRows.every((row) => evaluatedOutcome(row.dkimEvaluated, row.spfEvaluated) === "fail")
       )

@@ -17,8 +17,9 @@ retained only as the escape hatch for ranges attribution cannot name.
 New-sender alerts, sender onboarding, the source address page and rollout readiness read one answer for
 each address. An explicit address decision wins because it is more specific. Without one, or when
 the address is marked unreviewed, the decision of its named source applies. A named source that is
-**uncategorized** or **suspicious** leaves its addresses unresolved. An address mute still applies on
-its own.
+**uncategorized** or **suspicious** leaves its addresses unresolved. A source named only by its network
+(a weak ASN-derived name) does not pass **authorized** on to its addresses, because unrelated senders
+can share that network: authorise each address instead. An address mute still applies on its own.
 
 The migration preserves prior address decisions. A unanimous set rolls up to its source. Conflicting
 decisions make the source uncategorized and display the conflict; no address decision is deleted.
