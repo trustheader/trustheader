@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
@@ -10,9 +8,8 @@ import {
   MAX_INBOUND_EVIDENCE_RETENTION_TARGETS_PER_RUN,
   runInboundEvidenceRetention,
 } from "../../src/storage/inbound-retention";
+import { loadMigrations } from "../support/migrated-database";
 
-const repositoryRoot = join(import.meta.dirname, "..", "..");
-const migrationsDirectory = join(repositoryRoot, "migrations");
 const retentionNow = new Date("2026-09-07T12:00:00.000Z");
 const retentionDays = 30;
 const cutoffAt = "2026-08-08T12:00:00.000Z";
@@ -322,11 +319,7 @@ describe("inbound evidence retention", () => {
 function database(): DatabaseSync {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON");
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-  }
+  loadMigrations(sqlite);
   return sqlite;
 }
 

@@ -1,20 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import type { TenantDatabase, TenantStatement } from "../../../src/data/tenant";
 
-const migrationsDirectory = join(import.meta.dirname, "..", "..", "..", "migrations");
-
-export function databaseThrough(lastMigration: string): DatabaseSync {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
-    .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-  }
-  return database;
-}
+export { migratedDatabase as databaseThrough } from "../../support/migrated-database";
 
 export function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
   return {

@@ -1,10 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
-
-const migrationsDirectory = join(import.meta.dirname, "..", "..", "migrations");
+import { loadMigrations } from "../support/migrated-database";
 
 // Migration 0093 makes selector history deletes bounded (issue #656). The 0081 drift view, which
 // recomputes the newest twelve per selector from the authoritative snapshot store, is the
@@ -217,11 +214,7 @@ function withDatabase(check) {
   const database = new DatabaseSync(":memory:");
   try {
     database.exec("PRAGMA foreign_keys = ON");
-    for (const name of readdirSync(migrationsDirectory)
-      .filter((name) => /^\d{4}_.*\.sql$/.test(name))
-      .sort()) {
-      database.exec(readFileSync(join(migrationsDirectory, name), "utf8"));
-    }
+    loadMigrations(database);
     database.exec(`INSERT OR IGNORE INTO tenant (tenant_id, name, created_at)
       VALUES ('tenant-a', 'Shape A', '2026-01-01T00:00:00.000Z')`);
     check(database);

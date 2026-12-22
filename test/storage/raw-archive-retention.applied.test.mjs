@@ -1,17 +1,11 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it } from "vitest";
 
 import { maintainRawArchives } from "../../src/storage/raw-archive-retention.ts";
-
-const repositoryRoot = join(import.meta.dirname, "..", "..");
-const migrationsDirectory = join(repositoryRoot, "migrations");
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("raw archive retention against the applied schema", () => {
   it("deletes each beyond-window object once while excluding fresh and failure-sensitive objects", async () => {
-    const sqlite = databaseThrough("0034_raw_archive_retention.sql");
+    const sqlite = migratedDatabase("0034_raw_archive_retention.sql");
     try {
       seed(sqlite);
       const removed = [];
@@ -111,14 +105,4 @@ function seed(database) {
       dkim_evaluated, spf_evaluated, header_from
     ) VALUES (1, 'tenant-synthetic', 1, '192.0.2.1', 1, 'none', 'pass', 'pass', 'example.invalid');
   `);
-}
-
-function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
-    .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-  }
-  return database;
 }

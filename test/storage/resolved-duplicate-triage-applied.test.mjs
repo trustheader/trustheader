@@ -1,18 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it } from "vitest";
 
 import { maintainResolvedNonReportArchives } from "../../src/storage/resolved-archive-retention.ts";
 import { recordResolvedDuplicateTriage } from "../../src/storage/triage.ts";
-
-const repositoryRoot = join(import.meta.dirname, "..", "..");
-const migrationsDirectory = join(repositoryRoot, "migrations");
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("resolved duplicate triage against the applied schema", () => {
   it("keeps two receipt and arrival identities at one canonical report and one retry-safe outcome", async () => {
-    const sqlite = databaseThrough("0066_remove_environment_isolation_proof.sql");
+    const sqlite = migratedDatabase("0066_remove_environment_isolation_proof.sql");
     try {
       const tenantId = "tenant-duplicate-synthetic";
       const firstKey = "raw/dmarc-aggregate/2026-07-01/first.xml";
@@ -192,14 +186,4 @@ function retentionDatabase(sqlite) {
       }
     },
   };
-}
-
-function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
-    .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-  }
-  return database;
 }

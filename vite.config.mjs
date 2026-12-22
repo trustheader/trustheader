@@ -8,6 +8,7 @@ import { defineConfig } from "vite";
 const configDirectory = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(({ mode }) => ({
+  test: { globalSetup: ["test/support/migrated-database-setup.ts"] },
   resolve:
     mode === "test"
       ? {

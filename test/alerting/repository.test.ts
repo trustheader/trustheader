@@ -1,7 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
@@ -10,8 +7,7 @@ import {
   type AlertQuery,
   createAlertRepository,
 } from "../../src/alerting/repository";
-
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("alert repository", () => {
   it("rejects a non-canonical attempt timestamp before issuing SQL", async () => {
@@ -774,16 +770,6 @@ function seededRuleId(database: DatabaseSync): number {
     .get()?.id;
   if (typeof value !== "number") throw new Error("seeded rule missing");
   return value;
-}
-
-function migratedDatabase(): DatabaseSync {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(join(repositoryRoot, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    database.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
-  }
-  return database;
 }
 
 function sqliteAlertDatabase(database: DatabaseSync): AlertDatabase {

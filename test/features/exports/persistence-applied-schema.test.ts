@@ -1,15 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
-
+import { calculateDueExportPeriod, nextExportDueAt } from "../../../src/features/exports/cadence";
+import { sweepUnreachableExportPayloads } from "../../../src/features/exports/payload-sweep";
 import {
   createD1ScheduledExportRepository,
   type ExportPersistenceDatabase,
 } from "../../../src/features/exports/persistence";
-import { sweepUnreachableExportPayloads } from "../../../src/features/exports/payload-sweep";
-import { calculateDueExportPeriod, nextExportDueAt } from "../../../src/features/exports/cadence";
 import {
   MAX_SCHEDULED_EXPORT_CLAIMS,
   runScheduledExports,
@@ -20,9 +17,8 @@ import type {
   ExportSchedule,
   ScheduledExportDataSource,
 } from "../../../src/features/exports/types";
+import { loadMigrations } from "../../support/migrated-database";
 
-const repositoryRoot = join(import.meta.dirname, "..", "..", "..");
-const migrationsDirectory = join(repositoryRoot, "migrations");
 const period = {
   key: "2026-08-01T00:00:00.000Z/2026-08-02T00:00:00.000Z",
   start: "2026-08-01T00:00:00.000Z",
@@ -1888,11 +1884,7 @@ function emptySource(): ScheduledExportDataSource {
 }
 
 function applyMigrations(database: DatabaseSync): void {
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-  }
+  loadMigrations(database);
 }
 
 function insertTenant(database: DatabaseSync, tenantId: string): void {

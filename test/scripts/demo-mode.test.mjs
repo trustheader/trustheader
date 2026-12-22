@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { parseDemoArguments } from "../../scripts/demo/manage.mjs";
+import { loadMigrations } from "../support/migrated-database";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const migrationsDirectory = join(repositoryRoot, "migrations");
@@ -199,11 +200,14 @@ describe("demo dataset", () => {
 
 function migratedDatabase(stopBefore) {
   const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    if (migration === stopBefore) break;
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
+  if (stopBefore === undefined) {
+    loadMigrations(database);
+  } else {
+    for (const migration of readdirSync(migrationsDirectory)
+      .filter((name) => name.endsWith(".sql") && name < stopBefore)
+      .sort()) {
+      database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
+    }
   }
   database.exec(
     "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('operator', 'Operator', CURRENT_TIMESTAMP)",
