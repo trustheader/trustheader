@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -88,11 +91,24 @@ async function withApp(variant, run) {
   }
 }
 
-function releaseSmoke(env) {
-  return exec(process.execPath, ["scripts/ci/run-release-browser-smoke.mjs"], {
-    env,
-    timeout: 60_000,
-  });
+// Playwright empties `test-results` beside package.json as each run starts, so runs
+// that overlap each get their own copy of the files the release step reads.
+async function releaseSmoke(env) {
+  const root = path.resolve(import.meta.dirname, "../..");
+  const checkout = mkdtempSync(path.join(tmpdir(), "release-smoke-"));
+  try {
+    for (const name of ["package.json", "e2e", "scripts/ci/run-release-browser-smoke.mjs"]) {
+      cpSync(path.join(root, name), path.join(checkout, name), { recursive: true });
+    }
+    symlinkSync(path.join(root, "node_modules"), path.join(checkout, "node_modules"));
+    return await exec(process.execPath, ["scripts/ci/run-release-browser-smoke.mjs"], {
+      cwd: checkout,
+      env,
+      timeout: 60_000,
+    });
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
 }
 
 describe("read-only release Chromium smoke", () => {
@@ -113,7 +129,8 @@ describe("read-only release Chromium smoke", () => {
     });
   }, 65_000);
 
-  it.each([
+  // Two of these wait out Playwright's assertion timeout, so they overlap.
+  it.concurrent.each([
     ["shell-only", "root-ready"],
     ["missing-source", "source-offer"],
     ["write", "root-ready"],

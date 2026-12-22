@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Miniflare } from "miniflare";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { unstable_splitSqlQuery } from "wrangler";
 
 import {
@@ -75,8 +76,44 @@ it("bounds D1 work for one detail retention page", async () => {
   });
 }, 30_000);
 
+// workerd takes seconds to replay the migrations, so one database is migrated
+// once and each test starts from its own copy of those files.
+const scratch = mkdtempSync(join(tmpdir(), "retention-throughput-"));
+const template = join(scratch, "template");
+
+beforeAll(async () => {
+  await withD1(template, async (db) => {
+    for (const migration of readdirSync(migrations)
+      .filter((name) => name.endsWith(".sql"))
+      .sort()) {
+      await db.batch(
+        unstable_splitSqlQuery(readFileSync(join(migrations, migration), "utf8")).map((sql) =>
+          db.prepare(sql),
+        ),
+      );
+    }
+    await db
+      .prepare(
+        "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-b', 'Synthetic B', ?)",
+      )
+      .bind(iso(firstTick))
+      .run();
+  });
+}, 60_000);
+
+afterAll(() => {
+  rmSync(scratch, { recursive: true, force: true });
+});
+
 async function withRetentionDatabase(run) {
+  const copy = mkdtempSync(join(scratch, "copy-"));
+  cpSync(template, copy, { recursive: true });
+  await withD1(copy, run);
+}
+
+async function withD1(persistence, run) {
   const runtime = new Miniflare({
+    resourcePersistencePath: persistence,
     workers: [
       {
         config: {
@@ -97,24 +134,7 @@ async function withRetentionDatabase(run) {
     ],
   });
   try {
-    const db = await runtime.getD1Database("DB");
-    for (const migration of readdirSync(migrations)
-      .filter((name) => name.endsWith(".sql"))
-      .sort()) {
-      await db.batch(
-        unstable_splitSqlQuery(readFileSync(join(migrations, migration), "utf8")).map((sql) =>
-          db.prepare(sql),
-        ),
-      );
-    }
-    await db
-      .prepare(
-        "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-b', 'Synthetic B', ?)",
-      )
-      .bind(iso(firstTick))
-      .run();
-
-    await run(db);
+    await run(await runtime.getD1Database("DB"));
   } finally {
     await runtime.dispose();
   }

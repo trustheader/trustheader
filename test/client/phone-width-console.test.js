@@ -1,7 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { createServer } from "vite";
+import { build, preview } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
   phoneDomain,
@@ -10,31 +13,32 @@ import {
   routePhoneConsole,
 } from "../support/phone-console-fixture.js";
 
-let preview;
+const outDir = mkdtempSync(join(tmpdir(), "phone-console-"));
+let server;
 let browser;
 let origin;
 
 beforeAll(async () => {
   // Use the same HTML, lazy routes, CSS and library components as the console.
-  preview = await createServer({
-    configFile: false,
-    plugins: [tailwindcss(), react()],
-    server: { host: "127.0.0.1", port: 0, hmr: false },
-  });
-  await preview.listen();
-  const address = preview.httpServer?.address();
+  // Bundle them once: every page here starts cold, and a development server makes
+  // each one fetch and parse the unbundled dependencies again.
+  const config = { configFile: false, logLevel: "error", build: { outDir } };
+  await build({ ...config, plugins: [tailwindcss(), react()] });
+  server = await preview({ ...config, preview: { host: "127.0.0.1", port: 0 } });
+  const address = server.httpServer.address();
   if (!address || typeof address === "string" || address.address !== "127.0.0.1") {
     throw new Error("Expected loopback preview");
   }
   origin = `http://127.0.0.1:${address.port}`;
   browser = await chromium.launch();
-}, 30_000);
+}, 60_000);
 
 afterAll(async () => {
   try {
     await browser?.close();
   } finally {
-    await preview?.close();
+    await server?.close();
+    rmSync(outDir, { recursive: true, force: true });
   }
 });
 
