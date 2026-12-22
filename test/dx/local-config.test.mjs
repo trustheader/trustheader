@@ -80,6 +80,8 @@ describe("local Worker configuration", () => {
       ]),
     );
     expect(configs[2].triggers.crons).toEqual(["0 12 * * *"]);
+    // The ingest handler refuses every message without a positive recipient limit.
+    expect(Number(configs[1].vars.INGEST_RECIPIENT_WINDOW_LIMIT)).toBeGreaterThan(0);
     expect(configs[1].ratelimits).toEqual(
       expect.arrayContaining([expect.objectContaining({ name: "INGEST_RATE_LIMITER" })]),
     );

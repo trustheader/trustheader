@@ -44,6 +44,7 @@
   "vars": {
     "REPORTING_DOMAIN": "reports.example.invalid",
     "DEFAULT_TENANT_ID": "default",
-    "MAX_DECOMPRESSED_BYTES": "26214400"
+    "MAX_DECOMPRESSED_BYTES": "26214400",
+    "INGEST_RECIPIENT_WINDOW_LIMIT": "120"
   }
 }
