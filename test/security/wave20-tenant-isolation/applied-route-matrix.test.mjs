@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { API_V1_ROUTES } from "../../../src/api/routes";
 import { handleAppRequest, PendingChangeDetector } from "../../../src/workers/app";
+import { loadMigrations } from "../../support/migrated-database";
 import { routeInventory, routeKey } from "../wave17-tenant-isolation/route-inventory.mjs";
 
 const TENANT_A = "synthetic-tenant-a";
@@ -1164,11 +1164,7 @@ function normalizeIdentifiers(body, identifiers = []) {
 
 function migratedDatabase() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const migration of readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(`migrations/${migration}`, "utf8"));
-  }
+  loadMigrations(sqlite);
   sqlite.exec("PRAGMA foreign_keys = ON");
   return sqlite;
 }

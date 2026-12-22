@@ -1,18 +1,18 @@
-import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildPublicSuffixIndex } from "../../src/assessment/checks/dmarc/public-suffix";
+import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
+import { createD1InboundChannelStore } from "../../src/features/inbound/channel";
+import { assessInboundEvidence } from "../../src/features/inbound/verdict-quality";
+import { rememberInboundOriginal } from "../../src/ingest/inbound/original-message";
+import type { InboundCopyMessage } from "../../src/ingest/inbound/types";
+import type { VersionedR2Bucket } from "../../src/reference-data/versioned-r2";
+import type { DohJsonMessage } from "../../src/shared/resolver";
 import {
   createProcessorHandler,
   resolveTrustedInboundMxObservation,
 } from "../../src/workers/processor";
-import { createD1InboundChannelStore } from "../../src/features/inbound/channel";
-import { assessInboundEvidence } from "../../src/features/inbound/verdict-quality";
-import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
-import { rememberInboundOriginal } from "../../src/ingest/inbound/original-message";
-import type { InboundCopyMessage } from "../../src/ingest/inbound/types";
-import { buildPublicSuffixIndex } from "../../src/assessment/checks/dmarc/public-suffix";
-import type { VersionedR2Bucket } from "../../src/reference-data/versioned-r2";
-import type { DohJsonMessage } from "../../src/shared/resolver";
+import { loadMigrations } from "../support/migrated-database";
 
 const A = "a".repeat(32);
 const B = "b".repeat(32);
@@ -20,11 +20,7 @@ const T = new Date().toISOString();
 
 function fixture() {
   const db = new DatabaseSync(":memory:");
-  for (const file of readdirSync("migrations")
-    .filter((name) => /^\d+.*\.sql$/u.test(name))
-    .sort()) {
-    db.exec(readFileSync(`migrations/${file}`, "utf8"));
-  }
+  loadMigrations(db);
   db.exec(`INSERT INTO tenant (tenant_id,name,created_at) VALUES ('tenant-a','Synthetic','${T}');
     INSERT INTO monitored_domain (tenant_id,domain,added_at,ingest_mode,report_token,is_active)
       VALUES ('tenant-a','route.example.invalid','${T}','central','${"d".repeat(48)}',1),

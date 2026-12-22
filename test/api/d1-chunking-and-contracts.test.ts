@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
@@ -38,6 +36,7 @@ import {
   measureReportDetailRetentionBacklog,
 } from "../../src/storage/detail-retention";
 import { handleAppRequest } from "../../src/workers/app";
+import { loadMigrations } from "../support/migrated-database";
 
 const issuer = "https://example-team.cloudflareaccess.com";
 const ACCESS_ENV = {
@@ -68,13 +67,7 @@ function allowRateLimiter() {
 }
 
 function applyAllMigrations(sqlite: DatabaseSync): void {
-  const migrationsDir = resolve(process.cwd(), "migrations");
-  const files = readdirSync(migrationsDir)
-    .filter((name) => name.endsWith(".sql"))
-    .sort();
-  for (const file of files) {
-    sqlite.exec(readFileSync(resolve(migrationsDir, file), "utf8"));
-  }
+  loadMigrations(sqlite);
 }
 
 function seedTenant(sqlite: DatabaseSync, tenantId: string): void {

@@ -1,4 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +7,7 @@ import {
   buildTakedownLetter,
   createD1IncidentRepository,
 } from "../../../src/features/incidents";
+import { loadMigrations } from "../../support/migrated-database";
 
 describe("spoof incident repository", () => {
   it("annotates authorized and forwarder entities without trusting a provider name or another tenant", async () => {
@@ -302,10 +302,7 @@ function observation(tenantId: string, observationKey: string, observedAt: strin
 
 function databaseFixture() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const file of readdirSync("migrations")
-    .filter((file) => file.endsWith(".sql"))
-    .sort())
-    sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
+  loadMigrations(sqlite);
   for (const tenant of ["tenant-a", "tenant-b"])
     sqlite
       .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")

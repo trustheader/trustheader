@@ -1,8 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { SQLInputValue } from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,8 +18,8 @@ vi.mock("../../src/ingest/report-arc-authentication", async (importOriginal) => 
 }));
 
 import { refreshReceiptAuthenticity } from "../../src/storage/receipt-authenticity-refresh";
+import { loadMigrations } from "../support/migrated-database";
 
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const receivedAt = "2026-08-20T00:00:00.000Z";
 const assessedAt = "2026-08-21T00:00:00.000Z";
 const raw = new TextEncoder().encode("From: reports@receiver.example.invalid\r\n\r\nreport\r\n");
@@ -539,11 +536,7 @@ function reportAuthenticity(sqlite: DatabaseSync) {
 
 function databaseFixture() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(join(repositoryRoot, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
-  }
+  loadMigrations(sqlite);
   const sha = new Sha256();
   sha.update(raw);
   sqlite

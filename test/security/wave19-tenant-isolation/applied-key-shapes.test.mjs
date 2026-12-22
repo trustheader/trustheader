@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
+import { loadMigrations } from "../../support/migrated-database";
 
 const TENANT_FIRST_PRIMARY_KEYS = [
   "alert_channel",
@@ -305,15 +305,9 @@ describe("Wave 19 applied-schema tenant-isolation key shapes", () => {
 
 function migratedDatabase() {
   const database = new DatabaseSync(":memory:");
-  for (const filename of readdirSync("migrations").filter(isSql).sort()) {
-    database.exec(readFileSync(`migrations/${filename}`, "utf8"));
-  }
+  loadMigrations(database);
   database.exec("PRAGMA foreign_keys = ON");
   return database;
-}
-
-function isSql(filename) {
-  return filename.endsWith(".sql");
 }
 
 function tenantKeyInventory(database) {

@@ -1,12 +1,10 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 import { createD1MonitoredDomainStore } from "../../../src/data/domains";
 import type { TenantDatabase } from "../../../src/data/tenant";
 import { createD1OverviewRepository, projectOverview } from "../../../src/features/overview";
+import { loadMigrations } from "../../support/migrated-database";
 
 describe("overview repository", () => {
   it("separates an active operator include from authentically included rollups", async () => {
@@ -101,12 +99,7 @@ describe("overview repository", () => {
   it("aggregates more than 5,000 distinct source IPs in SQL without crashing", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      const migrations = fileURLToPath(new URL("../../../migrations", import.meta.url));
-      for (const name of readdirSync(migrations)
-        .filter((file) => file.endsWith(".sql"))
-        .sort()) {
-        sqlite.exec(readFileSync(join(migrations, name), "utf8"));
-      }
+      loadMigrations(sqlite);
       const period = Math.floor(Date.parse("2026-08-18T00:00:00.000Z") / 1_000);
       sqlite.exec(`
         INSERT INTO tenant (tenant_id, name, created_at)
@@ -167,12 +160,7 @@ describe("overview repository", () => {
   it("projects dated alignment, received reports and DNS review from stored evidence", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      const migrations = fileURLToPath(new URL("../../../migrations", import.meta.url));
-      for (const name of readdirSync(migrations)
-        .filter((file) => file.endsWith(".sql"))
-        .sort()) {
-        sqlite.exec(readFileSync(join(migrations, name), "utf8"));
-      }
+      loadMigrations(sqlite);
       sqlite.exec(`
         INSERT INTO tenant (tenant_id, name, created_at)
         VALUES ('tenant-a', 'Tenant A', '2026-08-01T00:00:00.000Z')

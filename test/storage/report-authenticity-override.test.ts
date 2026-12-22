@@ -1,8 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { SQLInputValue } from "node:sqlite";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -14,8 +11,7 @@ import {
   loadAuthenticityBaseline,
 } from "../../src/storage/report-authenticity";
 import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
-
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+import { loadMigrations } from "../support/migrated-database";
 
 describe("D1 report authenticity overrides", () => {
   it("selects older strong provenance when 30 newer receipt-only rows exist", async () => {
@@ -471,12 +467,7 @@ function mutation(decision: "include" | "exclude" | "clear") {
 
 function databaseFixture() {
   const sqlite = new DatabaseSync(":memory:");
-  const migrations = readdirSync(join(repositoryRoot, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort();
-  for (const migration of migrations) {
-    sqlite.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
-  }
+  loadMigrations(sqlite);
   sqlite.exec(`
     INSERT INTO report (
       id, tenant_id, report_type, reporter_email, external_report_id,

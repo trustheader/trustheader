@@ -1,7 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
@@ -12,8 +9,8 @@ import {
   type AlertRepository,
   createAlertRepository,
 } from "../../src/alerting/repository";
+import { migratedDatabase } from "../support/migrated-database";
 
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const now = new Date("2026-08-19T08:00:00.000Z");
 
 describe("alert dispatcher against the applied schema", () => {
@@ -416,16 +413,6 @@ function seededRuleId(database: DatabaseSync): number {
     .get()?.id;
   if (typeof value !== "number") throw new Error("seeded rule missing");
   return value;
-}
-
-function migratedDatabase(): DatabaseSync {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(join(repositoryRoot, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    database.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
-  }
-  return database;
 }
 
 function sqliteAlertDatabase(database: DatabaseSync): AlertDatabase {

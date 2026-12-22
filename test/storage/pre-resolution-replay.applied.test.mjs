@@ -1,15 +1,15 @@
-import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { createArchiveMetadata } from "../../src/storage/archive.ts";
+import { replayPreResolutionArchives } from "../../src/storage/pre-resolution-replay.ts";
 import {
   claimPreResolutionProcessing,
   clearPreResolutionArchive,
   recordPreResolutionArchive,
   releasePreResolutionProcessing,
 } from "../../src/storage/pre-resolution-retention.ts";
-import { replayPreResolutionArchives } from "../../src/storage/pre-resolution-replay.ts";
 import { createRecipientResolvingProcessor } from "../../src/storage/recipient-resolver.ts";
+import { loadMigrations } from "../support/migrated-database";
 
 const key = "raw/unknown/2026-09-01/01ARZ3NDEKTSV4RRFFQ69G5FAV.eml";
 const now = Date.parse("2026-09-06T00:00:00Z");
@@ -346,10 +346,7 @@ describe("pre-resolution replay against the applied schema", () => {
 
 function fixture() {
   const sqlite = new DatabaseSync(":memory:");
-  for (const file of readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort())
-    sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
+  loadMigrations(sqlite);
   const insert = (value) =>
     sqlite
       .prepare(

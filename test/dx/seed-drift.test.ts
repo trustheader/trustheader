@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -7,11 +7,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ApiAssessmentRunSummary } from "../../src/api/repository";
 import { projectAssessmentHistory } from "../../src/features/assessments/projection";
-import { createD1SubdomainObservationRepository } from "../../src/features/subdomains/repository";
-import { createD1MtaStsPolicyRepository } from "../../src/mta-sts/repository";
 import { loadSourceEntities } from "../../src/features/sources/entities";
 import { createD1SourceDatabase } from "../../src/features/sources/repository";
+import { createD1SubdomainObservationRepository } from "../../src/features/subdomains/repository";
+import { createD1MtaStsPolicyRepository } from "../../src/mta-sts/repository";
 import { handleAppRequest } from "../../src/workers/app";
+import { migratedDatabase } from "../support/migrated-database";
 
 const root = fileURLToPath(new URL("../..", import.meta.url).href);
 const fixture = readFileSync(join(root, "test/fixtures/dx/seed.sql"), "utf8");
@@ -236,16 +237,6 @@ describe("seed fixture product-read drift", () => {
     }
   });
 });
-
-function migratedDatabase(): DatabaseSync {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(join(root, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    database.exec(readFileSync(join(root, "migrations", migration), "utf8"));
-  }
-  return database;
-}
 
 /** Replaces datetime() so that each read of 'now' returns one second later than the last. */
 function advanceClockOnEveryRead(sqlite: DatabaseSync): void {

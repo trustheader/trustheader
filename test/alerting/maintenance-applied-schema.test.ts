@@ -1,7 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
 
 import { expect, it, vi } from "vitest";
 
@@ -17,8 +14,7 @@ import {
   type AlertQuery,
   createAlertRepository,
 } from "../../src/alerting/repository";
-
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+import { migratedDatabase } from "../support/migrated-database";
 
 it("loads only retryable event channels with persisted claim context", async () => {
   const sqlite = migratedDatabase();
@@ -496,16 +492,6 @@ function seededRuleId(sqlite: DatabaseSync): number {
     .get()?.id;
   if (typeof id !== "number") throw new Error("seeded rule missing");
   return id;
-}
-
-function migratedDatabase(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(join(repositoryRoot, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
-  }
-  return sqlite;
 }
 
 function sqliteDatabase(sqlite: DatabaseSync): AlertDatabase {

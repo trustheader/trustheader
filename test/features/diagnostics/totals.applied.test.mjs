@@ -1,8 +1,9 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
+import { loadMigrations } from "../../support/migrated-database";
 
 const root = join(import.meta.dirname, "..", "..", "..");
 const window = {
@@ -116,11 +117,7 @@ describe("diagnostics totals against the applied schema", () => {
 });
 
 function applyMigrations(database) {
-  for (const migration of readdirSync(join(root, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    database.exec(readFileSync(join(root, "migrations", migration), "utf8"));
-  }
+  loadMigrations(database);
 }
 
 function loadTotals(database) {
