@@ -127,6 +127,12 @@ function temporaryDirectory(prefix) {
   return directory;
 }
 
+/** The tracked template with the one tracked placeholder an operator fills in by hand. */
+function writeOperatorConfig(fileName) {
+  const template = readFileSync(path.join(repositoryRoot, "wrangler.jsonc"), "utf8");
+  writeFileSync(fileName, template.replaceAll("otlp.example.invalid", "otlp.example.test"));
+}
+
 function runResolverArgs(args, environment = {}) {
   const env = { ...process.env };
   delete env.DEPLOYMENT_PROTECTED_CONFIG;
@@ -275,7 +281,7 @@ describe("deployment configuration resolution", () => {
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
     const input = path.join(inputRoot, "wrangler.jsonc");
     const output = path.join(outputRoot, "wrangler.resolved.json");
-    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    writeOperatorConfig(input);
 
     const missingProtectedConfig = runResolver(input, output, {}, "production");
     expect(missingProtectedConfig.status).toBe(1);
@@ -357,11 +363,55 @@ describe("deployment configuration resolution", () => {
     expect(JSON.stringify(resolved)).not.toContain("sta-trustheader");
   });
 
+  it.each([
+    ["the untouched template", () => {}, "OTLP_EXPORT_ENDPOINT"],
+    [
+      "a placeholder database identifier",
+      (values) => {
+        values.identifiers.d1DatabaseId = "00000000-0000-4000-8000-000000000001";
+      },
+      "database_id",
+    ],
+    [
+      "a placeholder store identifier",
+      (values) => {
+        values.identifiers.secretStoreIds["app.ACCESS_POLICY_AUD_STORE"] = "0".repeat(32);
+      },
+      "store_id",
+    ],
+    [
+      "a placeholder hostname",
+      (values) => {
+        values.hostnames.vars.app.APPLICATION_BASE_URL = "https://app.example.invalid";
+      },
+      "APPLICATION_BASE_URL",
+    ],
+  ])("refuses to resolve %s for deployment", (label, mutate, field) => {
+    const input = path.join(temporaryDirectory("dmarc-reporties-config-input-"), "wrangler.jsonc");
+    const output = path.join(temporaryDirectory("dmarc-reporties-config-output-"), "resolved.json");
+    if (label === "the untouched template") {
+      copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    } else {
+      writeOperatorConfig(input);
+    }
+    const values = structuredClone(productionValues);
+    mutate(values);
+
+    const result = runResolver(input, output, {
+      DEPLOYMENT_PROTECTED_CONFIG: JSON.stringify(values),
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.error).toContain("is still the template placeholder");
+    expect(result.error).toContain(field);
+    expect(existsSync(output)).toBe(false);
+  });
+
   it("expands every contiguous protected public route without changing preflight routes", () => {
     const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
     const input = path.join(inputRoot, "wrangler.jsonc");
-    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    writeOperatorConfig(input);
     const values = structuredClone(productionValues);
     values.hostnames.routes.public = {
       0: "public.example.test",
@@ -428,7 +478,7 @@ describe("deployment configuration resolution", () => {
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
     const input = path.join(inputRoot, "wrangler.jsonc");
     const output = path.join(outputRoot, "production.json");
-    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    writeOperatorConfig(input);
     const values = structuredClone(productionValues);
     mutate(values);
 
@@ -458,7 +508,7 @@ describe("deployment configuration resolution", () => {
       const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
       const input = path.join(inputRoot, "wrangler.jsonc");
       const output = path.join(outputRoot, "wrangler.resolved.json");
-      copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+      writeOperatorConfig(input);
       const values = structuredClone(productionValues);
       mutate(values);
 
@@ -501,7 +551,7 @@ describe("deployment configuration resolution", () => {
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
     const input = path.join(inputRoot, "wrangler.jsonc");
     const output = path.join(outputRoot, "wrangler.resolved.json");
-    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    writeOperatorConfig(input);
 
     const values = structuredClone(productionValues);
     values.sendEmailAllowedDestinationAddresses = ["ops-alerts@example.test"];
@@ -527,7 +577,7 @@ describe("deployment configuration resolution", () => {
     const inputRoot = temporaryDirectory("dmarc-reporties-config-input-");
     const outputRoot = temporaryDirectory("dmarc-reporties-config-output-");
     const input = path.join(inputRoot, "wrangler.jsonc");
-    copyFileSync(path.join(repositoryRoot, "wrangler.jsonc"), input);
+    writeOperatorConfig(input);
 
     const perWorker = structuredClone(productionValues);
     perWorker.sendEmailAllowedDestinationAddresses = {

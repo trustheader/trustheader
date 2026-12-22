@@ -39,6 +39,11 @@ const PRODUCTION_COMPATIBILITY_ASSIGNMENTS = Object.freeze({
   }),
   analyticsDataset: "prd-trustheader",
 });
+// The tracked file is a template: `.invalid` hosts and all-zero identifiers stand
+// for values an operator supplies. RFC 2606 reserves `.invalid`, so neither can
+// be a real value.
+const PLACEHOLDER_HOST = /\.invalid(?=[/:?#]|$)/iu;
+const PLACEHOLDER_ID = /^0{8}-0{4}-[0-9a-f]{4}-[0-9a-f]{4}-0{11}[0-9a-f]$|^0{31}[0-9a-f]$/iu;
 const EMAIL_ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 
 function fail(message) {
@@ -159,6 +164,18 @@ function assertNoRetiredStagingPrefix(value, label = "configuration") {
   if (value !== null && typeof value === "object") {
     for (const [key, nestedValue] of Object.entries(value)) {
       assertNoRetiredStagingPrefix(nestedValue, `${label}.${key}`);
+    }
+  }
+}
+
+function assertNoPlaceholders(value, label) {
+  if (typeof value === "string") {
+    if (PLACEHOLDER_HOST.test(value) || PLACEHOLDER_ID.test(value)) {
+      fail(`${label} is still the template placeholder`);
+    }
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, nested] of Object.entries(value)) {
+      assertNoPlaceholders(nested, `${label}.${key}`);
     }
   }
 }
@@ -503,6 +520,7 @@ async function main() {
     resolveEnvironmentConfig(config, protectedConfig.values, repositoryRoot);
     resolveProtectedValues(config, protectedConfig);
     assertNoRetiredStagingPrefix(config, "resolved configuration");
+    assertNoPlaceholders(config.env, "resolved env");
     applyTelemetryEnvironmentName(config, deployment.telemetryEnvironmentName);
     disableNativeTraces(config);
   }
