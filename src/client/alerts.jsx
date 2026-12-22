@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { alertRuleDisplayName } from "../shared/operator-copy.ts";
+import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 import { Timestamp } from "./presentation.jsx";
 import {
   Button,
@@ -983,38 +984,6 @@ function ScopeChips({ scope }) {
   );
 }
 
-function AlertDialog({ labelledBy, describedBy, critical = false, busy, onClose, children }) {
-  const dialogRef = useRef(null);
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    dialog.showModal();
-    (dialog.querySelector("[data-dialog-initial-focus]") ?? dialog).focus();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, []);
-  return (
-    <dialog
-      aria-describedby={describedBy}
-      aria-labelledby={labelledBy}
-      aria-modal="true"
-      className={`m-auto w-[calc(100%_-_2rem)] border border-strong bg-raised p-0 text-ink shadow-sm backdrop:bg-inverse/20 ${critical ? "max-w-md" : "max-w-2xl"}`}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) {
-          event.currentTarget.close();
-          onClose();
-        }
-      }}
-      ref={dialogRef}
-      role={critical ? "alertdialog" : undefined}
-      tabIndex={-1}
-    >
-      {children}
-    </dialog>
-  );
-}
-
 function Field({ id, label, error = undefined, children }) {
   return (
     <div className="grid min-w-0 content-start gap-1">
@@ -1029,11 +998,6 @@ function Field({ id, label, error = undefined, children }) {
       {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null}
     </div>
   );
-}
-
-function closeAlertDialog(event, onClose) {
-  event.currentTarget.closest("dialog").close();
-  onClose();
 }
 
 function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose, onSave }) {

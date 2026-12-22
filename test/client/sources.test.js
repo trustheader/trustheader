@@ -1,8 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { SenderOnboardingQueue, SourceMutationFeedback } from "../../src/client/source-surface.jsx";
+import { SenderOnboardingQueue } from "../../src/client/sender-onboarding.jsx";
+import { SourceMutationFeedback } from "../../src/client/source-surface.jsx";
 import {
+  decideInBulk,
   fetchSourceDecisionHistory,
   SourceInventoryRegion,
   updateSenderOnboarding,
@@ -53,6 +55,45 @@ describe("source decision client", () => {
       decision: "forwarder",
       tags: ["transactional"],
     });
+  });
+
+  it("accounts for every selected item, whatever the server answers", async () => {
+    const sources = Array.from({ length: 101 }, (_, index) => `domain:${index}`);
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response({
+          applied: sources.slice(0, 98).map((entityKey) => ({ entityKey })),
+          rejected: [{ entityKey: "domain:98", reason: "Source not found." }],
+        }),
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: () => Promise.resolve({ status: "error", error: { message: "Rate limit exceeded" } }),
+      })
+      .mockRejectedValueOnce(new Error("Connection lost"));
+
+    const outcome = await decideInBulk({ sources, addresses: ["192.0.2.1"] }, "forwarder", request);
+
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      "/api/v1/source-entities/decisions",
+      "/api/v1/source-entities/decisions",
+      "/api/v1/sources/decisions",
+    ]);
+    expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
+      entityKeys: sources.slice(0, 100),
+      decision: "forwarder",
+    });
+    expect(outcome.applied).toHaveLength(98);
+    expect(outcome.rejected).toEqual([
+      { kind: "source", id: "domain:98", reason: "Source not found." },
+      { kind: "source", id: "domain:100", reason: "Rate limit exceeded" },
+    ]);
+    expect(outcome.unconfirmed).toEqual([
+      { kind: "source", id: "domain:99", reason: "The server did not report a result" },
+      { kind: "address", id: "192.0.2.1", reason: "Connection lost" },
+    ]);
   });
 
   it("loads newest decision history through default GET semantics", async () => {

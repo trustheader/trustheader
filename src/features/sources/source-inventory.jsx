@@ -1,4 +1,4 @@
-import { Button, Checkbox, Meter, StatusWord } from "@m7kni/ui";
+import { Checkbox, Meter, StatusWord } from "@m7kni/ui";
 
 import * as PhoneTable from "../../client/phone-table.jsx";
 import { formatOperatorTimestamp } from "../../client/presentation.jsx";
@@ -7,8 +7,8 @@ import {
   sourceDecisionLabel,
   sourceInclusionCopy,
 } from "../../shared/operator-copy.ts";
+import { BulkDecisionBar } from "./bulk-decision.jsx";
 import { SourceInclusionLegend } from "./source-inclusion-legend.jsx";
-import { availableAsnFilters, groupSourcesByAsn } from "./model";
 
 const controlClass =
   "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
@@ -17,7 +17,25 @@ const tableHeadClass =
   "h-8 border-b border-border bg-surface px-2 text-left text-xs font-medium text-ink-muted";
 const tableCellClass = "border-b border-border px-2 py-3 align-top text-sm text-ink";
 
-export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
+const nothingSelected = { sources: [], addresses: [] };
+
+/** Without `onSelectionChange` the inventory has no checkboxes and no bulk actions. */
+export function NamedSourceInventory({
+  entities,
+  onDecision,
+  busyKey = null,
+  truncated = false,
+  addressDecisions = new Map(),
+  selected = nothingSelected,
+  onSelectionChange = undefined,
+  onBulkDecision = undefined,
+}) {
+  const selectable = onSelectionChange !== undefined;
+  const toggle = (kind, id, checked) =>
+    onSelectionChange?.({
+      ...selected,
+      [kind]: checked ? [...selected[kind], id] : selected[kind].filter((item) => item !== id),
+    });
   if (entities.length === 0) {
     return (
       <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
@@ -44,10 +62,18 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
         </p>
       </header>
 
+      {truncated ? (
+        <p
+          className="border-l-2 border-warn bg-surface px-6 py-4 text-sm text-ink-soft"
+          role="note"
+        >
+          This list is not complete. It shows at most 100 named sources and 1,000 addresses.
+        </p>
+      ) : null}
       <SourceInclusionLegend />
       <div
         aria-label="Scrollable sending sources"
-        className="phone-list relative w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        className={`phone-list relative w-full max-w-full min-w-0 overflow-x-auto [&_:is(a,button,select,summary,[role=checkbox])]:scroll-mb-48 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2`}
         data-v2-list="sources"
         role="region"
         tabIndex={0}
@@ -76,7 +102,20 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
               return (
                 <PhoneTable.Row className="hover:bg-hover" key={entity.key}>
                   <PhoneTable.Cell className={`${tableCellClass} pl-6`}>
-                    <strong className="font-semibold text-ink">{entity.name}</strong>
+                    <span className="flex items-start gap-2">
+                      {selectable ? (
+                        <Checkbox
+                          aria-label={`Select source ${entity.name}`}
+                          checked={selected.sources.includes(entity.key)}
+                          className="mt-0.5"
+                          disabled={busyKey !== null}
+                          onCheckedChange={(checked) =>
+                            toggle("sources", entity.key, checked === true)
+                          }
+                        />
+                      ) : null}
+                      <strong className="font-semibold text-ink">{entity.name}</strong>
+                    </span>
                     <span className="mt-1 block text-xs text-ink-muted">
                       {attributionLabel(entity)}
                     </span>
@@ -97,7 +136,15 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                     ) : null}
                   </PhoneTable.Cell>
                   <PhoneTable.Cell className={tableCellClass}>
-                    <AddressEvidence entity={entity} />
+                    <AddressEvidence
+                      busy={busyKey !== null}
+                      decisions={addressDecisions}
+                      entity={entity}
+                      onSelect={
+                        selectable ? (ip, checked) => toggle("addresses", ip, checked) : undefined
+                      }
+                      selected={selected.addresses}
+                    />
                   </PhoneTable.Cell>
                   <PhoneTable.Cell
                     className={`phone-list-pair ${tableCellClass} font-mono tabular-nums`}
@@ -143,7 +190,7 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                       <span>Decision</span>
                       <select
                         aria-label={`Decision for ${entity.name}`}
-                        className={controlClass}
+                        className={`${controlClass} md:w-36`}
                         disabled={busyKey === entity.key}
                         onChange={(event) => onDecision?.(entity.key, event.target.value)}
                         value={entity.decision}
@@ -163,11 +210,19 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
           </PhoneTable.Body>
         </PhoneTable.Table>
       </div>
+      {selectable ? (
+        <BulkDecisionBar
+          busy={busyKey !== null}
+          onClear={() => onSelectionChange(nothingSelected)}
+          onDecide={onBulkDecision}
+          selected={selected}
+        />
+      ) : null}
     </section>
   );
 }
 
-function AddressEvidence({ entity }) {
+function AddressEvidence({ entity, decisions, selected, onSelect, busy }) {
   return (
     <details open={entity.showAddressesByDefault}>
       <summary className="cursor-pointer text-sm font-medium text-ink focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
@@ -176,12 +231,27 @@ function AddressEvidence({ entity }) {
       <ul className="mt-2 grid gap-3">
         {entity.addresses.map((address) => (
           <li className="grid gap-1 border-l border-border pl-3" key={address.ip}>
-            <a
-              className="w-fit font-mono text-xs font-medium text-ink underline decoration-strong underline-offset-2"
-              href={`/sources/${encodeURIComponent(address.ip)}`}
-            >
-              <code>{address.ip}</code>
-            </a>
+            <span className="flex items-center gap-2">
+              {onSelect === undefined ? null : (
+                <Checkbox
+                  aria-label={`Select address ${address.ip}`}
+                  checked={selected.includes(address.ip)}
+                  disabled={busy}
+                  onCheckedChange={(checked) => onSelect(address.ip, checked === true)}
+                />
+              )}
+              <a
+                className="w-fit font-mono text-xs font-medium text-ink underline decoration-strong underline-offset-2"
+                href={`/sources/${encodeURIComponent(address.ip)}`}
+              >
+                <code>{address.ip}</code>
+              </a>
+            </span>
+            {decisions.has(address.ip) ? (
+              <span className="text-xs text-ink-soft">
+                Decision that applies: {sourceDecisionLabel(decisions.get(address.ip))}
+              </span>
+            ) : null}
             <span className="text-xs text-ink-muted">
               {address.ptr ?? "No PTR"}
               {address.asn === null || address.asn === undefined ? "" : ` - AS${address.asn}`}
@@ -209,236 +279,6 @@ function AddressEvidence({ entity }) {
       ) : null}
     </details>
   );
-}
-
-export default function SourceInventory({
-  sources,
-  truncated = false,
-  selectedAsn = /** @type {import("./model").AsnFilter} */ ("all"),
-  onAsnChange,
-  selectedSourceIps = [],
-  onSelectionChange,
-  onBulkDecision,
-  busy = false,
-}) {
-  const filters = availableAsnFilters(sources);
-  const groups = groupSourcesByAsn(sources, selectedAsn);
-
-  return (
-    <section aria-labelledby="source-inventory-heading" className="grid min-w-0 gap-6 text-ink">
-      <header className="grid min-w-0 gap-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-        <div className="grid gap-1">
-          <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
-            Sending infrastructure
-          </p>
-          <h1 className="text-lg font-semibold text-ink" id="source-inventory-heading">
-            Sources by network
-          </h1>
-          <p className="mt-1 text-sm text-ink-soft">
-            Group related sending addresses by ASN, then open a source to inspect its retained
-            history and authentication evidence.
-          </p>
-        </div>
-        <label className="grid gap-1 text-xs text-ink-muted">
-          <span>Network filter</span>
-          <select
-            aria-label="Filter sources by ASN"
-            className={controlClass}
-            name="source-network-filter"
-            onChange={(event) => onAsnChange?.(parseAsnFilter(event.target.value))}
-            value={String(selectedAsn)}
-          >
-            {filters.map((filter) => (
-              <option key={String(filter)} value={String(filter)}>
-                {filterLabel(filter, sources)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </header>
-
-      {truncated ? (
-        <p
-          className="border-l-2 border-strong bg-surface px-6 py-4 text-sm text-ink-soft"
-          role="note"
-        >
-          Showing the first 100 sources. This inventory is truncated; use the filtered source export
-          for a larger bounded extract.
-        </p>
-      ) : null}
-
-      {groups.length === 0 ? (
-        <section className="border-l-2 border-strong bg-surface px-6 py-4" role="status">
-          <h2 className="text-sm font-semibold text-ink">No sources in this network</h2>
-          <p className="mt-1 text-sm text-ink-soft">
-            Choose another ASN or show all observed sources.
-          </p>
-        </section>
-      ) : (
-        <>
-          <SourceInclusionLegend />
-          {onBulkDecision === undefined ? null : (
-            <div
-              aria-label="Bulk source actions"
-              className="flex flex-wrap items-center gap-2 border-y border-border bg-surface px-6 py-3"
-            >
-              <strong className="mr-auto text-sm text-ink">
-                {selectedSourceIps.length} source
-                {selectedSourceIps.length === 1 ? "" : "s"} selected
-              </strong>
-              <Button
-                disabled={busy || selectedSourceIps.length === 0}
-                onClick={() => onBulkDecision(selectedSourceIps, "authorized")}
-                size="sm"
-              >
-                Mark selected authorized
-              </Button>
-              <Button
-                disabled={busy || selectedSourceIps.length === 0}
-                onClick={() => onBulkDecision(selectedSourceIps, "forwarder")}
-                size="sm"
-                variant="outline"
-              >
-                Mark selected forwarder
-              </Button>
-            </div>
-          )}
-          {groups.map((group) => (
-            <NetworkGroup
-              busy={busy}
-              group={group}
-              key={group.key}
-              onSelectionChange={onSelectionChange}
-              selectedSourceIps={selectedSourceIps}
-            />
-          ))}
-        </>
-      )}
-    </section>
-  );
-}
-
-function NetworkGroup({ group, busy, selectedSourceIps, onSelectionChange }) {
-  const label = group.asn === null ? "the unenriched group" : `AS${group.asn}`;
-  const maxVolume = Math.max(...group.sources.map((source) => source.messageCount), 1);
-  return (
-    <section aria-labelledby={`source-group-${group.key}`} className="grid min-w-0 gap-2">
-      <h2 className="text-sm font-semibold text-ink" id={`source-group-${group.key}`}>
-        {group.asn === null ? "ASN unavailable" : `AS${group.asn}`}
-        {group.networkOperator ? ` - ${group.networkOperator}` : ""}
-      </h2>
-      <p className="text-xs text-ink-muted">
-        {group.sources.length} source{group.sources.length === 1 ? "" : "s"} -{" "}
-        {formatMessageCount(group.messageCount)} messages
-      </p>
-      <div
-        aria-label={`Scrollable sources in ${label}`}
-        className="relative w-full max-w-full min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-        role="region"
-        tabIndex={0}
-      >
-        <table aria-label={`Sources in ${label}`} className="w-full min-w-[56rem] border-collapse">
-          <thead className="sticky top-0 bg-surface">
-            <tr>
-              {onSelectionChange === undefined ? null : (
-                <th className={`${tableHeadClass} pl-6`} scope="col">
-                  Select
-                </th>
-              )}
-              {["Source", "PTR", "Observed", "Volume", sourceInclusionCopy.label, "Status"].map(
-                (heading) => (
-                  <th className={tableHeadClass} key={heading} scope="col">
-                    {heading}
-                  </th>
-                ),
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {group.sources.map((source) => {
-              const status = sourceStatus(source);
-              return (
-                <tr className="hover:bg-hover" key={source.ip}>
-                  {onSelectionChange === undefined ? null : (
-                    <td className={`${tableCellClass} pl-6`}>
-                      <Checkbox
-                        aria-label={`Select ${source.ip}`}
-                        checked={selectedSourceIps.includes(source.ip)}
-                        disabled={busy}
-                        onCheckedChange={(checked) =>
-                          onSelectionChange(source.ip, checked === true)
-                        }
-                      />
-                    </td>
-                  )}
-                  <td
-                    className={`${tableCellClass} ${onSelectionChange === undefined ? "pl-6" : ""}`}
-                  >
-                    <a
-                      className="font-mono text-xs font-medium text-ink underline decoration-strong underline-offset-2"
-                      href={`/sources/${encodeURIComponent(source.ip)}`}
-                    >
-                      <code>{source.ip}</code>
-                    </a>
-                  </td>
-                  <td className={`${tableCellClass} text-xs text-ink-muted`}>
-                    {source.ptr ?? "No PTR record"}
-                  </td>
-                  <td className={`${tableCellClass} font-mono text-xs text-ink-muted`}>
-                    {formatDate(source.firstSeen)} - {formatDate(source.lastSeen)}
-                  </td>
-                  <td className={tableCellClass}>
-                    <span className="inline-flex items-center gap-2">
-                      <Meter
-                        aria-hidden="true"
-                        className="[&>span:last-child]:sr-only"
-                        failAt={Number.POSITIVE_INFINITY}
-                        max={maxVolume}
-                        value={source.messageCount}
-                      />
-                      <span className="font-mono text-xs tabular-nums">
-                        {formatMessageCount(source.messageCount)} messages - last seen{" "}
-                        {formatDate(source.lastSeen)}
-                      </span>
-                    </span>
-                  </td>
-                  <td className={tableCellClass}>
-                    <InclusionOriginSummary
-                      origins={source.authenticityOrigins}
-                      subject={source.ip}
-                      compact
-                    />
-                  </td>
-                  <td className={`${tableCellClass} pr-6`}>
-                    <StatusWord note={status.label} status={status.status} />
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function parseAsnFilter(value) {
-  if (value === "all" || value === "unenriched") return value;
-  return Number(value);
-}
-
-function filterLabel(filter, sources) {
-  if (filter === "all") return "All networks";
-  if (filter === "unenriched") return "ASN unavailable";
-  const source = sources.find((candidate) => candidate.asn === filter);
-  return `AS${filter}${source?.networkOperator ? ` - ${source.networkOperator}` : ""}`;
-}
-
-/** @returns {{label:string,status:"ok"|"warn"}} */
-function sourceStatus(source) {
-  return source.automaticClassification === "authorised-sender"
-    ? { label: "Aligned", status: "ok" }
-    : { label: "Needs review", status: "warn" };
 }
 
 /** @returns {{note:string,status:"ok"|"warn"|"fail"}} */

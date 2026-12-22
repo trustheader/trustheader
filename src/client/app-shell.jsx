@@ -566,7 +566,7 @@ export default function AppShell({
                   search={domainScope.search}
                 />
               ) : null}
-              {route === "/sources" ? <SourceInventoryPage /> : null}
+              {route === "/sources" ? <SourceInventoryPage search={search} /> : null}
               {route === "/sources/:source" ? <SourceDrilldownPage pathname={pathname} /> : null}
               {route === "/tls" ? (
                 <TlsSurfacePage

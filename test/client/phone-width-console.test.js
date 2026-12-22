@@ -198,6 +198,10 @@ it("puts a named source's evidence and one Decision control in the same 390px ca
     await browserExpect(address).toHaveCount(1);
     await browserExpect(address).toBeVisible();
     await page.keyboard.press("Tab");
+    await browserExpect(
+      row.getByRole("checkbox", { name: "Select address 2001:db8::23", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
     await browserExpect(address).toBeFocused();
     await page.keyboard.press("Tab");
     await browserExpect(decision).toBeFocused();

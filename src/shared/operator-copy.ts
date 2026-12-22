@@ -84,7 +84,18 @@ export function sourceDecisionLabel(decision: string): string {
   return sourceDecisionLabels.get(decision) ?? "Unrecognised decision";
 }
 
+/** What a decision changes. docs/operators/sources.md has the full table. */
+export const bulkDecisionEffects = {
+  authorized: "New-sender alerts stop for what you authorise.",
+  forwarder: "New-sender alerts continue. A forwarder does not block rollout readiness by itself.",
+  unauthorized:
+    "New-sender alerts continue. A named source marked unauthorized blocks rollout readiness.",
+  addressWins: "An address that has its own decision keeps it when you decide on its source.",
+};
+
 export const networkSourceCopy = {
+  bulkNote:
+    "Named only by its network. Its addresses are not authorised with it, so new-sender alerts continue until you authorise each address.",
   explanation:
     "Authorising this source does not authorise its addresses, so new-sender alerts continue until you authorise each address.",
 };

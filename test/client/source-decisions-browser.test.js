@@ -1,0 +1,307 @@
+import { chromium, expect as browserExpect } from "@playwright/test";
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { createServer } from "vite";
+import { afterAll, beforeAll, expect, it } from "vitest";
+
+const seenAt = "2026-10-10T11:24:00.000Z";
+let preview;
+let browser;
+let origin;
+
+beforeAll(async () => {
+  preview = await createServer({
+    configFile: false,
+    plugins: [tailwindcss(), react()],
+    server: { host: "127.0.0.1", port: 0, hmr: false },
+  });
+  await preview.listen();
+  origin = `http://127.0.0.1:${preview.httpServer.address().port}`;
+  browser = await chromium.launch();
+  // The first load compiles the console, which can take longer than one test may.
+  const page = await browser.newPage();
+  await page.goto(`${origin}/sources`, { timeout: 60_000 });
+  await page.locator("#main-content").waitFor({ timeout: 60_000 });
+  await page.close();
+}, 90_000);
+
+afterAll(async () => {
+  try {
+    await browser?.close();
+  } finally {
+    await preview?.close();
+  }
+});
+
+it("names and counts a bulk change before it runs, and runs it from the keyboard at 390px", async () => {
+  await withSources({}, async (page, api) => {
+    await page.getByRole("checkbox", { name: "Select source Fictional Mail" }).press("Space");
+    await page.getByRole("checkbox", { name: "Select source Fictional Network" }).press("Space");
+    await page.getByRole("checkbox", { name: "Select address 192.0.2.2" }).press("Space");
+    const bar = page.getByRole("group", { name: "Bulk source actions" });
+    await browserExpect(bar).toContainText("2 named sources and 1 address selected");
+    await expectNoSidewaysScroll(page);
+
+    const open = bar.getByRole("button", { name: "Mark selected authorized" });
+    await open.press("Enter");
+    const dialog = page.getByRole("alertdialog", {
+      name: "Mark 2 named sources and 1 address as Authorized?",
+    });
+    await browserExpect(dialog).toBeVisible();
+    const changes = dialog.getByRole("listitem");
+    await browserExpect(changes).toHaveCount(3);
+    await browserExpect(changes.nth(0)).toContainText("Fictional Mail");
+    await browserExpect(changes.nth(0)).not.toContainText("Named only by its network");
+    await browserExpect(changes.nth(1)).toContainText("Fictional Network");
+    await browserExpect(changes.nth(1)).toContainText("Its addresses are not authorised with it");
+    await browserExpect(changes.nth(2)).toContainText("192.0.2.2");
+    await browserExpect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectNoSidewaysScroll(page);
+
+    await page.keyboard.press("Escape");
+    await browserExpect(dialog).toHaveCount(0);
+    await browserExpect(open).toBeFocused();
+    expect(api.writes).toEqual([]);
+
+    await open.press("Enter");
+    await page.keyboard.press("Tab");
+    await browserExpect(dialog.getByRole("button", { name: "Mark 3 as Authorized" })).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const result = page.getByRole("status").filter({ hasText: "marked as Authorized" });
+    await browserExpect(result).toHaveText("2 named sources and 1 address marked as Authorized.");
+    await browserExpect(result).toBeFocused();
+    expect(api.writes).toEqual([
+      [
+        "/api/v1/source-entities/decisions",
+        { entityKeys: ["catalogue:mail", "asn:64500"], decision: "authorized" },
+      ],
+      ["/api/v1/sources/decisions", { sourceIps: ["192.0.2.2"], decision: "authorized" }],
+    ]);
+    await browserExpect(page.getByLabel("Decision for Fictional Mail")).toHaveValue("authorized");
+    await browserExpect(bar).toContainText("Select sources or addresses");
+  });
+}, 30_000);
+
+it("says which changes failed and keeps only those selected", async () => {
+  await withSources({ missing: ["asn:64500"], failAddresses: true }, async (page) => {
+    await page.getByRole("checkbox", { name: "Select source Fictional Mail" }).click();
+    await page.getByRole("checkbox", { name: "Select source Fictional Network" }).click();
+    await page.getByRole("checkbox", { name: "Select address 192.0.2.2" }).click();
+    await page.getByRole("button", { name: "Mark selected unauthorized" }).click();
+    await page.getByRole("button", { name: "Mark 3 as Unauthorized" }).click();
+
+    const alert = page.getByRole("alert");
+    await browserExpect(alert).toContainText("1 of 3 marked as Unauthorized.");
+    await browserExpect(alert).toContainText("Not changed: Fictional Network (Source not found).");
+    await browserExpect(alert).toContainText("Not confirmed");
+    await browserExpect(alert).toContainText("192.0.2.2 (Internal server error)");
+    await browserExpect(alert).toContainText("What did not change is still selected.");
+    await browserExpect(page.getByRole("status")).toHaveCount(0);
+    await browserExpect(
+      page.getByRole("checkbox", { name: "Select source Fictional Mail" }),
+    ).not.toBeChecked();
+    for (const name of ["Select source Fictional Network", "Select address 192.0.2.2"]) {
+      await browserExpect(page.getByRole("checkbox", { name })).toBeChecked();
+    }
+    await browserExpect(page.getByLabel("Decision for Fictional Network")).toHaveValue(
+      "uncategorized",
+    );
+  });
+}, 30_000);
+
+it("does not say that a source which left the list is still selected", async () => {
+  await withSources({ missing: ["asn:64500"], removeMissing: true }, async (page) => {
+    await page.getByRole("checkbox", { name: "Select source Fictional Mail" }).click();
+    await page.getByRole("checkbox", { name: "Select source Fictional Network" }).click();
+    await page.getByRole("button", { name: "Mark selected forwarder" }).click();
+    await page.getByRole("button", { name: "Mark 2 as Forwarder" }).click();
+
+    await browserExpect(page.getByRole("alert")).toHaveText(
+      "1 of 2 marked as Forwarder. Not changed: Fictional Network (Source not found). 1 of these is no longer in the list.",
+    );
+    await browserExpect(page.getByRole("group", { name: "Bulk source actions" })).toContainText(
+      "Select sources or addresses",
+    );
+  });
+}, 30_000);
+
+it("never hides the focused control behind the bulk actions", async () => {
+  await withSources({}, async (page) => {
+    await page.getByRole("checkbox", { name: "Select source Fictional Mail" }).press("Space");
+    const bar = page.getByRole("group", { name: "Bulk source actions" });
+    const last = page.getByLabel("Decision for Fictional Network");
+    for (let step = 0; step < 20; step += 1) {
+      await page.keyboard.press("Tab");
+      const focused = await page.locator(":focus").boundingBox();
+      const cover = await bar.boundingBox();
+      expect(focused.y + focused.height).toBeLessThanOrEqual(cover.y);
+      if (await last.evaluate((element) => element === document.activeElement)) return;
+    }
+    throw new Error("The last decision control was not reached.");
+  });
+}, 30_000);
+
+it("keeps the onboarding queue apart from the inventory and moves a decided address out of it", async () => {
+  await withSources({ path: "/sources?view=onboarding" }, async (page, api) => {
+    await browserExpect(
+      page.getByRole("tab", { name: "Sender onboarding (2 waiting)" }),
+    ).toHaveAttribute("aria-selected", "true");
+    await browserExpect(page.getByRole("table", { name: "Named sending sources" })).toHaveCount(0);
+    const sender = page.getByRole("article", { name: "Sender 192.0.2.2" });
+    await browserExpect(sender).toContainText("Address of Fictional Network");
+    await expectNoSidewaysScroll(page);
+
+    await sender.getByRole("button", { name: "Mark authorized" }).press("Enter");
+
+    const result = page.getByRole("status").filter({ hasText: "192.0.2.2 marked as Authorized." });
+    await browserExpect(result).toBeFocused();
+    expect(api.writes).toEqual([
+      ["/api/v1/sources/192.0.2.2/onboarding", { kind: "authorized", spfInclude: null }],
+    ]);
+    await browserExpect(sender).toHaveCount(0);
+    await page.getByRole("button", { name: "Show resolved addresses" }).click();
+    await browserExpect(sender).toContainText("Resolved: Authorized");
+
+    await page.getByRole("tab", { name: "Sources" }).click();
+    await browserExpect(page.getByRole("table", { name: "Named sending sources" })).toBeVisible();
+    expect(new URL(page.url()).search).toBe("");
+  });
+}, 30_000);
+
+it("keeps the inventory usable when the onboarding queue cannot be read", async () => {
+  await withSources({ failQueue: true }, async (page) => {
+    await browserExpect(page.getByLabel("Decision for Fictional Mail")).toBeEnabled();
+    await page.getByRole("tab", { name: "Sender onboarding" }).click();
+    await browserExpect(page.getByRole("alert")).toContainText("Internal server error");
+  });
+}, 30_000);
+
+/** A small stateful API, so the page is checked against what was stored. */
+async function withSources(options, body) {
+  const {
+    path = "/sources",
+    missing = [],
+    removeMissing = false,
+    failAddresses = false,
+    failQueue = false,
+  } = options;
+  const api = { writes: [] };
+  const entities = [
+    entity("catalogue:mail", "Fictional Mail", false, "192.0.2.1"),
+    entity("asn:64500", "Fictional Network", true, "192.0.2.2"),
+  ];
+  const queue = entities.map(({ addresses: [{ ip }] }) => waitingSender(ip));
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(8_000);
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const send = (data) => route.fulfill({ json: { apiVersion: "v1", status: "ok", data } });
+    const fail = () =>
+      route.fulfill({
+        status: 500,
+        json: { status: "error", error: { message: "Internal server error" } },
+      });
+    if (request.method() === "GET") {
+      if (pathname === "/api/v1/source-entities") return send({ entities, truncated: false });
+      if (pathname === "/api/v1/sources/onboarding") {
+        return failQueue ? fail() : send({ onboarding: queue });
+      }
+      return fail();
+    }
+    const input = request.postDataJSON();
+    api.writes.push([pathname, input]);
+    if (pathname === "/api/v1/source-entities/decisions") {
+      const applied = entities.filter(
+        ({ key }) => input.entityKeys.includes(key) && !missing.includes(key),
+      );
+      for (const item of applied) item.decision = input.decision;
+      if (removeMissing) {
+        entities.splice(
+          0,
+          entities.length,
+          ...entities.filter(({ key }) => !missing.includes(key)),
+        );
+      }
+      return send({
+        applied: applied.map(({ key }) => ({ entityKey: key, decision: input.decision })),
+        rejected: missing.map((entityKey) => ({ entityKey, reason: "Source not found." })),
+      });
+    }
+    if (failAddresses) return fail();
+    const ips = input.sourceIps ?? [decodeURIComponent(pathname.split("/").at(-2))];
+    for (const entry of queue.filter(({ sourceIp }) => ips.includes(sourceIp))) {
+      entry.state = "resolved";
+      entry.resolution = input.decision ?? input.kind;
+    }
+    return send(
+      input.sourceIps === undefined
+        ? { source: {} }
+        : { applied: ips.map((sourceIp) => ({ sourceIp })), rejected: [] },
+    );
+  });
+  try {
+    await page.goto(`${origin}${path}`);
+    await browserExpect(page.locator('[data-screen="sources"]')).toBeVisible({ timeout: 12_000 });
+    await body(page, api);
+  } finally {
+    await page.close();
+  }
+}
+
+async function expectNoSidewaysScroll(page) {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement;
+    return Math.max(root.scrollWidth, document.body.scrollWidth) - root.clientWidth;
+  });
+  expect(overflow).toBeLessThanOrEqual(0);
+}
+
+function entity(key, name, weak, ip) {
+  return {
+    key,
+    name,
+    attribution: weak ? "asn-weak" : "catalogue",
+    weak,
+    decision: "uncategorized",
+    proposedDecision: null,
+    decisionConflict: null,
+    messageCount: 12,
+    compliancePercent: 50,
+    showAddressesByDefault: true,
+    addresses: [
+      {
+        ip,
+        ptr: null,
+        asn: null,
+        networkOperator: null,
+        messageCount: 12,
+        passingMessages: 6,
+        lastSeen: seenAt,
+      },
+    ],
+  };
+}
+
+function waitingSender(sourceIp) {
+  return {
+    sourceIp,
+    state: "detected",
+    firstSeen: seenAt,
+    lastSeen: seenAt,
+    messageCount: 12,
+    authentication: { dkim: "pass", spf: "fail" },
+    enrichment: { platformKey: null, platformName: null, ptr: null, networkOperator: null },
+    queueAgeDays: 1,
+    stateChangedAt: seenAt,
+    policyDomains: [
+      {
+        domain: "example.invalid",
+        messageCount: 12,
+        periodsObserved: 1,
+        authentication: "fail",
+      },
+    ],
+  };
+}
