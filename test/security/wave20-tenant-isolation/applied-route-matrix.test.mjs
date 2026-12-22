@@ -19,6 +19,7 @@ const ABSENT_DOMAIN = "absent.example.invalid";
 const SHARED_SOURCE = "192.0.2.10";
 const FOREIGN_SOURCE = "192.0.2.20";
 const ABSENT_SOURCE = "192.0.2.250";
+const COLLISION_SOURCE = "192.0.2.30";
 const SHARED_CHANNEL = "schedule-channel";
 const CREATED_CHANNEL = "created-channel";
 const SHARED_SCHEDULE = "shared-schedule";
@@ -95,7 +96,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(112);
+      expect(foreignProbes).toHaveLength(113);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -243,6 +244,68 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
       expect(JSON.parse(reloaded.body).data.incidents).toEqual([
         expect.objectContaining({ incidentId: "collision-incident", status: "resolved" }),
       ]);
+
+      // A batch that mixes the caller's own source, one whose key both tenants have, the other
+      // tenant's source and one that nobody has. Each tenant takes a turn as the caller.
+      const collisionKey = "domain:collision.example.invalid";
+      const absentKey = "domain:absent.example.invalid";
+      for (const [tenant, marker] of [
+        [TENANT_A, "own-marker"],
+        [TENANT_B, FOREIGN_MARKER],
+      ]) {
+        seedSource(sqlite, tenant, COLLISION_SOURCE, marker);
+        seedSourceEntity(sqlite, tenant, COLLISION_SOURCE, collisionKey, marker);
+      }
+      const entityDecisions = (tenant) =>
+        Object.fromEntries(
+          sqlite
+            .prepare(
+              "SELECT entity_key, decision FROM source_entity_decision WHERE tenant_id = ? ORDER BY entity_key",
+            )
+            .all(tenant)
+            .map((row) => [row.entity_key, row.decision]),
+        );
+      for (const { caller, other, ownKey, otherKey, decision } of [
+        {
+          caller: TENANT_A,
+          other: TENANT_B,
+          ownKey: "domain:own.example.invalid",
+          otherKey: "domain:foreign.example.invalid",
+          decision: "authorized",
+        },
+        {
+          caller: TENANT_B,
+          other: TENANT_A,
+          ownKey: "domain:foreign.example.invalid",
+          otherKey: "domain:own.example.invalid",
+          decision: "unauthorized",
+        },
+      ]) {
+        const otherBefore = tenantSnapshot(sqlite, other);
+        const mixed = await executeRequest(
+          request("POST", "/api/v1/source-entities/decisions", {
+            entityKeys: [otherKey, collisionKey, absentKey, ownKey],
+            decision,
+          }),
+          { ...env, DEFAULT_TENANT_ID: caller },
+          verification,
+        );
+        expect(mixed.status, mixed.body).toBe(200);
+        // The other tenant's source gets the same answer as one that does not exist.
+        expect(JSON.parse(mixed.body).data).toEqual({
+          applied: [collisionKey, ownKey].map((entityKey) => ({
+            entityKey,
+            decision,
+            operatorOverride: true,
+          })),
+          rejected: [otherKey, absentKey].map((entityKey) => ({
+            entityKey,
+            reason: "Source not found.",
+          })),
+        });
+        expect(entityDecisions(caller)).toEqual({ [collisionKey]: decision, [ownKey]: decision });
+        expect(tenantSnapshot(sqlite, other), `${caller} changed ${other}`).toEqual(otherBefore);
+      }
 
       const tenantBBeforeCreates = tenantSnapshot(sqlite, TENANT_B);
       const aBeforeCreates = tenantCounts(sqlite, TENANT_A);
@@ -493,6 +556,13 @@ function foreignAndCollectionProbes(ids) {
       "/api/v1/source-entities/domain%3Aabsent.example.invalid",
       { decision: "authorized" },
       undefined,
+      ["domain:foreign.example.invalid", "domain:absent.example.invalid"],
+    ),
+    filteredJson(
+      "/api/v1/source-entities/decisions",
+      { entityKeys: ["domain:foreign.example.invalid"], decision: "authorized" },
+      { entityKeys: ["domain:absent.example.invalid"], decision: "authorized" },
+      200,
       ["domain:foreign.example.invalid", "domain:absent.example.invalid"],
     ),
     get("/api/v1/usage", 200),
