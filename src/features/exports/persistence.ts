@@ -1331,7 +1331,8 @@ function validScheduledExportDeliveryAttempt(
 
 function persistedAttemptDetail(attempt: ScheduledExportDeliveryAttempt): string | null {
   if (attempt.outcome === "delivered") return null;
-  if (attempt.statusCode !== null) return `Channel returned HTTP ${String(attempt.statusCode)}.`;
+  if (attempt.statusCode !== null)
+    return `Delivery channel returned HTTP ${String(attempt.statusCode)}.`;
   return attempt.outcome === "permanent-failure"
     ? "Scheduled export delivery failed permanently."
     : "Scheduled export delivery failed and may be retried.";

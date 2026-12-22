@@ -111,7 +111,7 @@ describe("durable sender onboarding queue", () => {
       await applySenderOnboardingResolution(database, {
         tenantId: "default",
         sourceIp: "192.0.2.45",
-        resolution: { kind: "mark-forwarder" },
+        resolution: { kind: "forwarder" },
         decidedAt: "2026-08-20T10:00:00.000Z",
         decidedBy: "service-token:test",
       });
@@ -120,7 +120,7 @@ describe("durable sender onboarding queue", () => {
       ).resolves.toEqual([
         expect.objectContaining({
           state: "resolved",
-          resolution: "marked-forwarder",
+          resolution: "forwarder",
           classification: "forwarder",
           stateChangedAt: "2026-08-20T10:00:00.000Z",
         }),
@@ -178,7 +178,7 @@ describe("complete sender inventory for rollout", () => {
       await applySenderOnboardingResolution(database, {
         tenantId: "default",
         sourceIp: "192.0.2.2",
-        resolution: { kind: "authorise", spfInclude: null },
+        resolution: { kind: "authorized", spfInclude: null },
         decidedAt: "2026-08-20T00:00:00.000Z",
         decidedBy: "service-token:test",
       });

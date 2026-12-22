@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { API_V1_ROUTES } from "../../../src/api/routes.ts";
+import { parseSourceDecision } from "../../../src/features/sources/effective-decision.ts";
 
 const artifactUrl = new globalThis.URL("../../../docs/api/openapi-v1.json", import.meta.url);
 
@@ -397,6 +398,15 @@ describe("OpenAPI v1 artifact", () => {
       additionalProperties: false,
     });
     expect(schemas.SourceDecisionRecord.required).toContain("decidedAt");
+    const sharedWords = schemas.SourceDecisionValue.enum;
+    expect(sharedWords).toHaveLength(4);
+    for (const word of sharedWords) expect(parseSourceDecision(word)).toBe(word);
+    const olderWords = schemas.SourceDecisionInput.anyOf[1];
+    expect(olderWords.deprecated).toBe(true);
+    for (const word of olderWords.enum) {
+      expect(word).not.toBe(parseSourceDecision(word));
+      expect(sharedWords).toContain(parseSourceDecision(word));
+    }
     expect(schemas.AlertRuleConfigV1.required).toEqual(
       expect.arrayContaining(["baselineWindowDays", "comparisonWindowDays"]),
     );

@@ -30,9 +30,9 @@ artifact to download the HTML version. Downloading an artifact only reads the
 completed file; it does not alter the schedule or its scope.
 [scheduled exports](scheduled-exports.md#create-a-schedule)
 
-Email delivery uses the schedule's existing email channel. When a channel is
+Email delivery uses the schedule's existing email delivery channel. When one is
 configured, the delivery payload identifies the formatted summary and includes
-download links for the generated artifacts. If no email channel is configured,
+download links for the generated artifacts. If no email delivery channel is configured,
 the delivery result is a permanent failure rather than a successful send
 (`src/features/exports/delivery.ts`, `src/features/exports/runner.ts`).
 

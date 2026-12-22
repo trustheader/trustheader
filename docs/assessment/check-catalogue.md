@@ -196,7 +196,7 @@ threshold applies above 5,000 messages/day to personal Gmail accounts (receiver-
 domain's total volume); Microsoft's applies above 5,000 emails/day to Outlook.com consumer addresses
 at hotmail.com, live.com and outlook.com (not Exchange Online business recipients); Yahoo publishes
 no numeric daily-volume threshold at all. Remediate every failed checklist item and verify
-receiver-only evidence — PTR, TLS delivery, and spam rate — through a separate channel.
+receiver-only evidence — PTR, TLS delivery, and spam rate — separately.
 
 **`hygiene-blocklist` is <span class="status-disabled">Disabled by default</span>.** It stays off until an operator
 sets the `BLOCKLIST_ENABLED` configuration key to `"true"` and supplies a provider key via the

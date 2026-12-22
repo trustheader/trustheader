@@ -339,7 +339,7 @@ describe("rollout repository", () => {
             tenantId: "tenant-a",
             sourceIp: "192.0.2.1",
             providerKey: "fictional-mail",
-            decision: "approved",
+            decision: "authorized",
             dkimDomain: "example.invalid",
             dkimSelector: "selector1",
           },
@@ -399,7 +399,7 @@ describe("rollout repository", () => {
     ).toEqual([
       {
         sourceIp: "192.0.2.1",
-        decision: "approved",
+        decision: "authorized",
         platform: {
           platformKey: "fictional-mail",
           platformName: "Fictional Mail",
@@ -419,7 +419,7 @@ describe("rollout repository", () => {
       },
       {
         sourceIp: "192.0.2.2",
-        decision: "unreviewed",
+        decision: "uncategorized",
         platform: null,
         reportInclusionOrigins: ["unassessed"],
         dkimRecords: [],
@@ -435,7 +435,7 @@ describe("rollout repository", () => {
             tenantId: "tenant-a",
             sourceIp: "192.0.2.1",
             providerKey: null,
-            decision: "third-party",
+            decision: "forwarder",
             dkimDomain: "example.invalid",
             dkimSelector: "selector1",
           },
@@ -476,7 +476,7 @@ describe("rollout repository", () => {
     ).toEqual([
       {
         sourceIp: "192.0.2.1",
-        decision: "third-party",
+        decision: "forwarder",
         platform: null,
         reportInclusionOrigins: ["unassessed"],
         dkimRecords: [],
@@ -492,7 +492,7 @@ describe("rollout repository", () => {
             tenantId: "tenant-a",
             sourceIp: "192.0.2.1",
             providerKey: "fictional-mail",
-            decision: "approved",
+            decision: "authorized",
             dkimDomain: null,
             dkimSelector: null,
           },
@@ -500,7 +500,7 @@ describe("rollout repository", () => {
             tenantId: "tenant-a",
             sourceIp: "192.0.2.1",
             providerKey: "different-platform",
-            decision: "approved",
+            decision: "authorized",
             dkimDomain: null,
             dkimSelector: null,
           },
@@ -508,7 +508,7 @@ describe("rollout repository", () => {
             tenantId: "tenant-a",
             sourceIp: "192.0.2.2",
             providerKey: null,
-            decision: "third-party",
+            decision: "forwarder",
             dkimDomain: null,
             dkimSelector: null,
           },
@@ -519,7 +519,7 @@ describe("rollout repository", () => {
     ).toEqual([
       {
         sourceIp: "192.0.2.2",
-        decision: "third-party",
+        decision: "forwarder",
         platform: null,
         reportInclusionOrigins: ["unassessed"],
         dkimRecords: [],

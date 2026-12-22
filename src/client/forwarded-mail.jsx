@@ -152,8 +152,8 @@ function ForwardedMailDecisionGuide() {
         <div className="py-3">
           <dt className="font-medium text-ink">Spoofing evidence</dt>
           <dd className="mt-1">
-            Both mechanisms fail and an operator decision identifies the source entity as
-            unauthorised or suspicious. Aggregate evidence still does not prove intent.
+            Both mechanisms fail and the decision on the source is unauthorized or suspicious.
+            Aggregate evidence still does not prove intent.
           </dd>
         </div>
       </dl>
@@ -164,15 +164,15 @@ function ForwardedMailDecisionGuide() {
 function entityEvidence(entity) {
   const strength = entity.weak ? "weak attribution" : `${entity.attribution} attribution`;
   if (entity.decision === "unauthorized" || entity.decision === "suspicious") {
-    return `Source-entity evidence: the operator classified this source entity as ${entity.decision}; ${strength}.`;
+    return `Source-entity evidence: the decision on this source is ${entity.decision}; ${strength}.`;
   }
   if (entity.decision === "forwarder") {
-    return `Source-entity evidence: the operator classified this source entity as a forwarder; ${strength}.`;
+    return `Source-entity evidence: the decision on this source is forwarder; ${strength}.`;
   }
   if (entity.proposedDecision === "forwarder") {
-    return `Source-entity evidence proposes a forwarder classification; ${strength}.`;
+    return `Source-entity evidence proposes the forwarder decision; ${strength}.`;
   }
-  return `Source-entity evidence is ${entity.decision}; ${strength}.`;
+  return `Source-entity evidence: the decision on this source is ${entity.decision}; ${strength}.`;
 }
 
 function nonnegativeCount(value) {

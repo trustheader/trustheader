@@ -87,7 +87,7 @@ const assessment = {
       sender: "sender.example.invalid",
       messageCount: 700,
       blockerKinds: ["unauthenticated-sender"],
-      decision: "approved",
+      decision: "authorized",
       progress: "in-progress",
       availability: "exact",
       platform: {
@@ -154,7 +154,7 @@ describe("rollout client surface", () => {
           rank: null,
           blocking: false,
           blockerKinds: [],
-          decision: "unreviewed",
+          decision: "uncategorized",
           progress: "needs-review",
           availability: "unavailable",
           exactRecords: [],
@@ -183,7 +183,7 @@ describe("rollout client surface", () => {
     expect(markup).toContain("How to use rollout guidance");
     expect(markup).toContain("moving a domain from monitoring towards quarantine or rejection");
     expect(markup).toContain("does not publish or change the domain policy");
-    expect(markup).toContain("changes how that sender is classified");
+    expect(markup).toContain("changes how that sender is counted in future");
     expect(markup).toContain('aria-controls="rollout-guidance-content"');
   });
 
@@ -377,7 +377,7 @@ describe("rollout client surface", () => {
       sourceIp: "192.0.2.56",
       messageCount: 37,
       blockerKinds: ["source-entity-decision"],
-      decision: "unreviewed",
+      decision: "uncategorized",
       progress: "needs-review",
       availability: "unavailable",
       platform: null,
@@ -417,7 +417,7 @@ describe("rollout client surface", () => {
   it("renders unavailable guidance and an illegitimate dismissal as distinct progress", () => {
     const unavailable = {
       ...assessment.senderRemediations[0],
-      decision: "unreviewed",
+      decision: "uncategorized",
       progress: "needs-review",
       availability: "unavailable",
       platform: null,

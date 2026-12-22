@@ -226,7 +226,7 @@ async function deliverCompletedExport(
   attemptedAt: string,
 ): Promise<string | null> {
   const channelId = schedule.emailChannelId;
-  if (channelId === null) return "Scheduled export email channel is not configured.";
+  if (channelId === null) return "Scheduled export email delivery channel is not configured.";
   const delivery = await deliverScheduledExport(
     options.delivery,
     tenantId,

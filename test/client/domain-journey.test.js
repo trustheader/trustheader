@@ -41,7 +41,7 @@ const centralJourney = {
     },
     {
       id: "source-classification",
-      title: "Classify sending sources",
+      title: "Decide on sending sources",
       state: "waiting",
       detail: "Source evidence appears after aggregate report rows arrive.",
       action: { label: "Review sending sources", href: "/sources" },

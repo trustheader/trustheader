@@ -32,6 +32,9 @@ exclude = [
 Home = "index.md"
 
 [[site.nav]]
+Glossary = "glossary.md"
+
+[[site.nav]]
 Platform = [
     { Architecture = "architecture/overview.md" },
     { "Data flow" = "architecture/data-flow.md" },
@@ -64,14 +67,14 @@ Platform = [
         { "DKIM selectors" = "data-sources/dkim-selectors.md" },
         { "IP to ASN" = "data-sources/ip-to-asn.md" },
         { "Public Suffix List" = "data-sources/public-suffix-list.md" },
-        { "Inbound channel setup" = "data-sources/inbound-channel-setup.md" },
+        { "Receiving channel setup" = "data-sources/inbound-channel-setup.md" },
         { "Provider API inbound evidence" = "data-sources/provider-api-inbound-evidence-decision.md" },
     ] },
 ]
 
 [[site.nav]]
 Alerting = [
-    { "Rules and channels" = "alerting/rules-and-channels.md" },
+    { "Rules and delivery channels" = "alerting/rules-and-channels.md" },
     { "Alert rule authority" = "design/alerting-authority.md" },
 ]
 

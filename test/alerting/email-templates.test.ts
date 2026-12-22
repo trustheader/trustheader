@@ -160,14 +160,14 @@ describe("TrustHeader email templates", () => {
         policyDomain: null,
         eventType: "channel-test",
         severity: "info",
-        detail: "Synthetic TrustHeader channel test.",
+        detail: "Synthetic TrustHeader delivery channel test.",
         delivery: "immediate",
         channelIds: ["synthetic-email"],
         dedupeWindowSeconds: 0,
       },
       links,
     );
-    expect(rendered.subject).toBe("TrustHeader email channel test");
+    expect(rendered.subject).toBe("TrustHeader email delivery channel test");
     expect(rendered.html.match(/This is a test of your email delivery channel/gu)).toHaveLength(2);
     for (const body of [rendered.html, rendered.text]) {
       expect(body).toContain("It is not an alert and no action is needed.");

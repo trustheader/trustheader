@@ -82,12 +82,12 @@ describe("one decision for an address and its named source", () => {
     expect(await alertedAddresses()).toEqual([first]);
 
     await decideNamedSource("unauthorized");
-    await decideAddress(first, { decision: "approved" });
+    await decideAddress(first, { decision: "authorized" });
     expect(await alertedAddresses()).toEqual([second]);
   });
 
-  it("does not treat an unreviewed address row as a decision, and still honours its mute", async () => {
-    await decideAddress(first, { decision: "unreviewed", note: "Seen before" });
+  it("does not treat an uncategorized address row as a decision, and still honours its mute", async () => {
+    await decideAddress(first, { decision: "uncategorized", note: "Seen before" });
     await decideAddress(second, { mutedUntil: "2026-08-21T00:00:00.000Z" });
     expect(await alertedAddresses()).toEqual([first]);
 
@@ -99,13 +99,13 @@ describe("one decision for an address and its named source", () => {
     await decideNamedSource("authorized");
 
     await expect(loadSourceDecision(sources, "tenant-a", first)).resolves.toMatchObject({
-      decision: "approved",
+      decision: "authorized",
       decidedAt,
       decidedBy: "operator",
     });
     await expect(decideAddress(first, { note: "Checked" })).resolves.toMatchObject({
-      decision: { decision: "approved", note: "Checked" },
-      history: [{ fromDecision: "unreviewed", toDecision: "unreviewed", noteChanged: true }],
+      decision: { decision: "authorized", note: "Checked" },
+      history: [{ fromDecision: "uncategorized", toDecision: "uncategorized", noteChanged: true }],
     });
     expect(
       sqlite.prepare("SELECT decision FROM source_decision WHERE source_ip = ?").get(first),
@@ -119,9 +119,38 @@ describe("one decision for an address and its named source", () => {
   });
 
   it.each([
-    ["authorized", "authorised", "authorised-sender"],
-    ["forwarder", "marked-forwarder", "forwarder"],
-    ["unauthorized", "rejected", "unknown"],
+    ["unreviewed", "uncategorized"],
+    ["approved", "authorized"],
+    ["third-party", "forwarder"],
+    ["unauthorized", "unauthorized"],
+  ])("reads the stored word %s as %s and writes it back unchanged", async (stored, decision) => {
+    sqlite
+      .prepare(
+        `INSERT INTO source_decision (tenant_id, source_ip, decision, tags, decided_at, decided_by)
+         VALUES ('tenant-a', ?, ?, '[]', ?, 'operator')`,
+      )
+      .run(first, stored, decidedAt);
+
+    await expect(loadSourceDecision(sources, "tenant-a", first)).resolves.toMatchObject({
+      decision,
+    });
+    await expect(decideAddress(second, { decision })).resolves.toMatchObject({
+      decision: { decision },
+      history: [{ fromDecision: "uncategorized", toDecision: decision }],
+    });
+    expect(sqlite.prepare("SELECT source_ip, decision FROM source_decision").all()).toEqual(
+      expect.arrayContaining([
+        { source_ip: first, decision: stored },
+        { source_ip: second, decision: stored },
+      ]),
+    );
+    expect(await alertedAddresses()).toEqual(decision === "authorized" ? [] : [first, second]);
+  });
+
+  it.each([
+    ["authorized", "authorized", "authorised-sender"],
+    ["forwarder", "forwarder", "forwarder"],
+    ["unauthorized", "unauthorized", "unknown"],
   ])(
     "gives onboarding and the rollout inventory the %s named-source decision",
     async (decision, resolution, classification) => {
@@ -157,17 +186,17 @@ describe("a source named only by its network", () => {
   it("keeps alerting for its addresses, while a recognised service passes its authorisation on", async () => {
     expect(await alertedAddresses()).toEqual([second]);
 
-    await decideAddress(second, { decision: "approved" });
+    await decideAddress(second, { decision: "authorized" });
 
     expect(await alertedAddresses()).toEqual([]);
   });
 
   it("leaves its addresses undecided in every other read", async () => {
     await expect(loadSourceDecision(sources, "tenant-a", first)).resolves.toMatchObject({
-      decision: "approved",
+      decision: "authorized",
     });
     await expect(loadSourceDecision(sources, "tenant-a", second)).resolves.toMatchObject({
-      decision: "unreviewed",
+      decision: "uncategorized",
       decidedAt: null,
       decidedBy: null,
     });

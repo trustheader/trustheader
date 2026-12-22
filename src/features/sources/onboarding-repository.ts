@@ -9,7 +9,7 @@ import {
   EFFECTIVE_SOURCE_DECISION,
   sourceDecisionJoins,
 } from "./effective-decision";
-import type { SourceClassification, SourceDecisionMutationResult } from "./model";
+import type { SourceClassification, SourceDecision, SourceDecisionMutationResult } from "./model";
 import type {
   DurableSenderOnboardingEntry,
   SenderAuthenticationStatus,
@@ -383,30 +383,30 @@ function resolutionMutation(
   currentTags: readonly string[],
   currentForwardingVerdict: "confirmed" | "rejected" | null,
 ): {
-  readonly decision: "unreviewed" | "approved" | "third-party" | "unauthorized";
+  readonly decision: SourceDecision;
   readonly tags: readonly string[];
   readonly forwardingVerdict: "confirmed" | "rejected" | null;
 } {
   const withoutState = currentTags.filter((tag) => tag !== NEEDS_INVESTIGATION_TAG);
   if (resolution.kind === "needs-investigation") {
     return Object.freeze({
-      decision: "unreviewed" as const,
+      decision: "uncategorized" as const,
       tags: Object.freeze(
         [...replaceClassificationOverrideTag(withoutState, null), NEEDS_INVESTIGATION_TAG].sort(),
       ),
       forwardingVerdict: currentForwardingVerdict,
     });
   }
-  if (resolution.kind === "authorise") {
+  if (resolution.kind === "authorized") {
     return Object.freeze({
-      decision: "approved" as const,
+      decision: "authorized" as const,
       tags: replaceClassificationOverrideTag(withoutState, "authorised-sender"),
       forwardingVerdict: currentForwardingVerdict,
     });
   }
-  if (resolution.kind === "mark-forwarder") {
+  if (resolution.kind === "forwarder") {
     return Object.freeze({
-      decision: "third-party" as const,
+      decision: "forwarder" as const,
       tags: replaceClassificationOverrideTag(withoutState, "forwarder"),
       forwardingVerdict: "confirmed" as const,
     });
@@ -427,16 +427,10 @@ function lifecycleFromDecision(
   readonly state: "detected" | "needs-investigation" | "resolved";
   readonly resolution: SenderResolution | null;
 } {
-  if (decision === "approved") {
-    return { state: "resolved", resolution: "authorised" };
+  if (decision === "authorized" || decision === "forwarder" || decision === "unauthorized") {
+    return { state: "resolved", resolution: decision };
   }
-  if (decision === "third-party") {
-    return { state: "resolved", resolution: "marked-forwarder" };
-  }
-  if (decision === "unauthorized") {
-    return { state: "resolved", resolution: "rejected" };
-  }
-  if (decision !== null && decision !== "unreviewed") {
+  if (decision !== null && decision !== "uncategorized") {
     throw new Error("Sender onboarding contains an unknown decision.");
   }
   return tags.includes(NEEDS_INVESTIGATION_TAG)
@@ -469,8 +463,8 @@ function classificationFromEvidence(
 ): SourceClassification {
   const override = classificationOverrideFromTags(tags);
   if (override !== null) return override;
-  if (decision === "approved") return "authorised-sender";
-  if (decision === "third-party") return "forwarder";
+  if (decision === "authorized") return "authorised-sender";
+  if (decision === "forwarder") return "forwarder";
   if (decision === "unauthorized") return "unknown";
   if (automatic === null) return "unknown";
   return isSourceClassification(automatic) ? automatic : "unknown";

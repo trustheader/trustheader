@@ -36,23 +36,25 @@ for (const theme of themes) {
     ).toContainText("event:4901:channel:synthetic-webhook");
 
     const addChannel = screen.getByRole("form", { name: "Add a delivery channel", exact: true });
-    const name = addChannel.getByLabel("Channel name", { exact: true });
+    const name = addChannel.getByLabel("Delivery channel name", { exact: true });
     const target = addChannel.getByLabel("Target", { exact: true });
-    const submit = addChannel.getByRole("button", { name: "Add channel", exact: true });
+    const submit = addChannel.getByRole("button", { name: "Add delivery channel", exact: true });
     await name.fill("Synthetic Webhook");
     await submit.click();
     await expect(name).toHaveAccessibleDescription(
-      "That channel ID is already in use. Choose a different name.",
+      "That delivery channel ID is already in use. Choose a different name.",
     );
     await expect(target).toHaveAccessibleDescription(
       "Enter a valid HTTPS endpoint on a public hostname.",
     );
     expect(mutations).toEqual([]);
     await name.fill("Added Webhook");
-    await expect(addChannel.getByLabel("Channel ID", { exact: true })).toHaveValue("added-webhook");
+    await expect(addChannel.getByLabel("Delivery channel ID", { exact: true })).toHaveValue(
+      "added-webhook",
+    );
     await target.fill("https://example.com/synthetic");
     await submit.click();
-    await expect(screen.getByText("Alert channel added.", { exact: true })).toBeVisible();
+    await expect(screen.getByText("Delivery channel added.", { exact: true })).toBeVisible();
 
     const added = channelCard(screen, "added-webhook");
     await expect(added).toBeVisible();
@@ -70,10 +72,10 @@ for (const theme of themes) {
     await added.getByRole("button", { name: "Remove", exact: true }).click();
     await page
       .getByRole("alertdialog", { name: "Remove delivery channel?" })
-      .getByRole("button", { name: "Remove channel", exact: true })
+      .getByRole("button", { name: "Remove delivery channel", exact: true })
       .click();
     await expect(
-      screen.getByText("Alert channel removed and detached from rules.", { exact: true }),
+      screen.getByText("Delivery channel removed and detached from rules.", { exact: true }),
     ).toBeVisible();
     await expect(screen.getByRole("heading", { name: "added-webhook", exact: true })).toHaveCount(
       0,
@@ -105,7 +107,10 @@ for (const theme of themes) {
       screen.getByRole("table", { name: "Alert events and their delivery state", exact: true }),
     ).toContainText("attempt 3 — permanent-failure");
     await expect(
-      screen.getByRole("table", { name: "Per-channel daily digest deliveries", exact: true }),
+      screen.getByRole("table", {
+        name: "Daily digest deliveries by delivery channel",
+        exact: true,
+      }),
     ).toContainText("synthetic-webhook");
     await expect(screen.getByText("Events: 4901", { exact: true })).toBeVisible();
     expect(mutations, "Rendering populated alert detail must not mutate channels.").toEqual([]);

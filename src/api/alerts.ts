@@ -159,14 +159,14 @@ export async function handleAlertsRequest(
         if (hasRequestBody(request)) return invalidRequest();
         const attempt = await alerts.testChannel(tenantId, channelId);
         return attempt === null
-          ? resourceNotFound("Alert channel not found")
+          ? resourceNotFound("Delivery channel not found")
           : apiSuccess({ attempt });
       }
       if (request.method !== "DELETE") return methodNotAllowed("DELETE");
       if (hasRequestBody(request)) return invalidRequest();
       const deleted = await alerts.deleteChannel(tenantId, channelId);
       return deleted === null
-        ? resourceNotFound("Alert channel not found")
+        ? resourceNotFound("Delivery channel not found")
         : apiSuccess({
             channel: publicChannel(deleted.channel),
             detachedFromRules: deleted.detachedFromRules,
@@ -192,7 +192,7 @@ export async function handleAlertsRequest(
       error instanceof AlertChannelConflictError ||
       (error instanceof Error && /unique constraint|primary key constraint/iu.test(error.message))
     ) {
-      return apiError(409, "invalid-request", "Alert channel already exists");
+      return apiError(409, "invalid-request", "Delivery channel already exists");
     }
     if (error instanceof AlertValidationError) {
       return apiError(400, "invalid-request", error.message);

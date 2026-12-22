@@ -71,6 +71,19 @@ export const sourceInclusionCopy = {
     "Authentically included means the receipt was accepted based on authenticity evidence. Operator included means someone added the report after review; this does not verify the receipt. Unassessed means no receipt assessment was recorded.",
 };
 
+/** The one set of words for a source decision. The API returns the same words in lower case. */
+const sourceDecisionLabels = new Map([
+  ["uncategorized", "Uncategorized"],
+  ["authorized", "Authorized"],
+  ["unauthorized", "Unauthorized"],
+  ["forwarder", "Forwarder"],
+  ["suspicious", "Suspicious"],
+]);
+
+export function sourceDecisionLabel(decision: string): string {
+  return sourceDecisionLabels.get(decision) ?? "Unrecognised decision";
+}
+
 export const networkSourceCopy = {
   explanation:
     "Authorising this source does not authorise its addresses, so new-sender alerts continue until you authorise each address.",
@@ -90,8 +103,8 @@ export const rolloutRecordCopy = {
 
 export const channelTestCopy = {
   // Previously "info alert: channel-test" and "Channel test requires review".
-  subject: "TrustHeader email channel test",
-  heading: "Email channel test",
+  subject: "TrustHeader email delivery channel test",
+  heading: "Email delivery channel test",
   message:
     "This is a test of your email delivery channel. It is not an alert and no action is needed.",
 };

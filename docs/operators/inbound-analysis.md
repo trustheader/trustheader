@@ -12,7 +12,7 @@ copies of mail your organisation receives. The authenticated app exposes these v
 - **Signals:** open the **Inbound signals** view (`/inbound/signals`, `src/client/inbound-signals.jsx`)
   for observed signals with receiving-channel and evidence-quality labels.
 - **Verdict-quality score:** see **Verdict quality** in the inventory or a correspondent's detail.
-  It shows channel states, exclusions, the eligible-observation rate and the tenant score when
+  It shows receiving channel states, exclusions, the eligible-observation rate and the tenant score when
   available. See [how the score is calculated](#when-inbound-verdicts-are-not-assessable).
 
 It is not a mail filter. It does not inspect message content, inject banners, move or delete mail,
@@ -20,13 +20,13 @@ write to mailboxes, or take a pre-delivery or post-delivery action. It does not 
 observed sender domain. A correspondent is a domain seen in inbound flow, not an authenticated
 identity or an ownership claim.
 
-Ingest requires `INBOUND_ANALYSIS_ENABLED` and an enabled channel. Before enabling a channel in
+Ingest requires `INBOUND_ANALYSIS_ENABLED` and an enabled receiving channel. Before enabling one in
 **Inbound setup** (`/inbound/setup`), review the [privacy boundary](#privacy-boundary), the
 [published admission limits](../operations/limits.md#inbound-copy-admission) and the
-[channel setup guide](../data-sources/inbound-channel-setup.md). Use the tokened address shown in
-setup for a small provider test scope. Configure the receiving route for that channel, then use
+[receiving channel setup guide](../data-sources/inbound-channel-setup.md). Use the tokened address shown in
+setup for a small provider test scope. Configure the receiving route for that receiving channel, then use
 setup to confirm receipt of a controlled copy. Check its evidence in the inventory, its signals
-when present and the channel's verdict-quality state before widening the provider rule. Receipt
+when present and the receiving channel's verdict-quality state before widening the provider rule. Receipt
 alone does not make a copy assessable.
 
 The address token is a routing capability, not sender authentication. Do not publish it. An unknown,
@@ -62,18 +62,18 @@ provenance of the evidence. It is not assigned to SMTP copies.
 The quality check (`src/features/inbound/verdict-quality.ts`) marks a copy **not assessable**
 when it has only wrapper evidence, has forwarding or ARC evidence, lacks expected authentication
 headers, indicates an unapproved gateway, or has no evaluable authentication result. The check is
-**unavailable** without a usable, current MX observation. Channel quality is also unavailable
-without a current trusted receiving route and a channel assessment for that route. Neither state
-is a pass or a fail. Channel status includes a reason and guidance when available.
+**unavailable** without a usable, current MX observation. Receiving channel quality is also unavailable
+without a current trusted receiving route and a quality assessment for that route. Neither state
+is a pass or a fail. The receiving channel status includes a reason and guidance when available.
 
 The score (`src/features/inbound/read-model-quality.ts`) uses only recorded DMARC pass or fail
-observations that were assessable at receipt and are still on an enabled, assessable channel's
+observations that were assessable at receipt and are still on an enabled, assessable receiving channel's
 current route. Forwarding and mailing-list evidence, missing or invalid scoring metadata, and
 unattributed observations do not count. The eligible-observation rate is eligible passes divided
 by eligible passes plus eligible failures. With no eligible observations the rate is unavailable,
-not zero. If only some enabled channels are assessable, coverage is partial: the eligible rate can
+not zero. If only some enabled receiving channels are assessable, coverage is partial: the eligible rate can
 still appear, but the tenant score is unavailable. The tenant score is shown only when all enabled
-channels are assessable and the eligible rate exists. It describes the eligible copies, not all
+receiving channels are assessable and the eligible rate exists. It describes the eligible copies, not all
 received mail, and does not change the provenance of their verdicts.
 
 ## Privacy boundary
@@ -204,7 +204,7 @@ message is included unaltered as an attachment to the journal report.
    that case.
 5. Enable the rule only after reviewing the full-copy privacy impact and your alternate-journal
    failure handling. The ingest pipeline classifies and drops outbound copies produced by the Global
-   scope; that downstream filtering does not reduce what Exchange sends across the SMTP channel.
+   scope; that downstream filtering does not reduce what Exchange sends over SMTP.
 6. Send a controlled inbound test and confirm that the application reports receipt. Do not infer
    header survival from successful journal delivery: Microsoft does not document whether the
    receiving `Authentication-Results` header survives in the journalled copy.
@@ -248,7 +248,7 @@ more reliable.
 
 | Boundary | Published behaviour | Operator consequence |
 | --- | --- | --- |
-| Enablement | The deployment flag and channel opt-in must both be enabled | No inbound copy is admitted without both. |
+| Enablement | The deployment flag and receiving channel opt-in must both be enabled | No inbound copy is admitted without both. |
 | SMTP message size | 25 MiB maximum at Cloudflare Email Routing | Larger messages are rejected before the Worker can analyse them. This upstream ceiling is not an application quota. |
 | Raw inbound body retention | 0 bytes, no retention period | Bodies are discarded before any Queue, archive, database, analytics, log or failure-path write. |
 | Stored identity detail | Sender domains and bounded header-derived dimensions only | Subjects, message bodies and address local parts are not retained. |

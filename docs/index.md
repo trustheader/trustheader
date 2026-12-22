@@ -45,7 +45,7 @@ what it does not.
 ## Two things worth knowing before you read further
 
 **Every ingested payload is hostile input.** The report ingest address is published in DNS, anyone
-can mail it anything, and there is no authentication on the channel. The size, depth, entity and
+can mail it anything, and there is no authentication on that address. The size, depth, entity and
 cardinality limits described in [Hostile input handling](ingest/hostile-input.md) are mandatory
 rather than defence in depth — a parsing path that bypasses them is a remote denial of service.
 

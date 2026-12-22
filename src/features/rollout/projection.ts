@@ -207,8 +207,8 @@ function projectBlockedSpoofing(
         );
       if (
         knownSender ||
-        decision === "approved" ||
-        decision === "third-party" ||
+        decision === "authorized" ||
+        decision === "forwarder" ||
         // An explicit rejection of the address is more specific than its named source.
         (decision !== "unauthorized" &&
           ((entity?.decision === "authorized" && !entity.weak) ||
@@ -281,7 +281,7 @@ function projectSenderRemediations(
       .map(([sourceIp, source]) => {
         const evidence = evidenceBySource.get(sourceIp);
         const blocking = source.blockerKinds.size > 0;
-        const decision = evidence?.decision ?? "unreviewed";
+        const decision = evidence?.decision ?? "uncategorized";
         const exactRecords =
           blocking && decision !== "unauthorized"
             ? remediationRecords(sourceIp, reportRows, evidence)
@@ -316,9 +316,9 @@ function projectSenderRemediations(
           progress:
             !blocking && decision === "unauthorized"
               ? ("dismissed-illegitimate" as const)
-              : !blocking && (decision === "approved" || decision === "third-party")
+              : !blocking && (decision === "authorized" || decision === "forwarder")
                 ? ("resolved" as const)
-                : decision === "approved" || decision === "third-party"
+                : decision === "authorized" || decision === "forwarder"
                   ? ("in-progress" as const)
                   : ("needs-review" as const),
           availability,
@@ -1253,7 +1253,7 @@ function addSourceEntityBlockers(
           null,
           entity.name,
           entity.messageCount,
-          `${entity.name} is approved but observed authentication is not fully passing.`,
+          `${entity.name} is authorized but observed authentication is not fully passing.`,
           `Review the failing addresses under ${entity.name}, then repair DKIM or SPF alignment using values supplied by the sender owner.`,
           options,
         ),
@@ -1367,7 +1367,7 @@ function readinessBasis(
   if (state === "not-ready") {
     return `${String(blockingSourceCount)} named source ${blockingSourceCount === 1 ? "requires" : "entities require"} a decision; ${String(blockers.length)} total blocker${blockers.length === 1 ? "" : "s"} remain.`;
   }
-  return "The minimum observation window is available, observed authentication passes, named sources are approved, and no blocker is open.";
+  return "The minimum observation window is available, observed authentication passes, every named source is authorized or a forwarder, and no blocker is open.";
 }
 
 function recommendationFor(

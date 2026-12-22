@@ -18,7 +18,7 @@ Graph token with only `Mail.ReadBasic.All`. An external issuer must refresh it.
 `GRAPH_INBOUND_CONFIG_STORE` supplies a JSON object with these fields.
 
 - `tenant` matches the processor default tenant. `channel` identifies an enabled
-  Microsoft 365 inbound channel owned by that tenant.
+  Microsoft 365 receiving channel owned by that tenant.
 - `directory`, `application` and `mailbox` are the approved object IDs.
   `verifiedMailbox` must match `mailbox` and `negativeFenceVerified` must be true.
   These fields record the operator's checks. They cannot enforce provider policy.

@@ -3,6 +3,7 @@ import {
   EFFECTIVE_SOURCE_DECISION,
   sourceDecisionJoins,
 } from "../../features/sources/effective-decision";
+import type { SourceDecision } from "../../features/sources/model";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type {
   AlertEvaluationSignal,
@@ -32,7 +33,7 @@ export interface NewSenderObservation {
   readonly sourceIp: string;
   readonly messageCount: number;
   readonly seenBeforeWindow: boolean;
-  readonly decision: "unreviewed" | "approved" | "third-party" | "unauthorized";
+  readonly decision: SourceDecision;
   readonly mutedUntil: string | null;
   readonly ptr: string | null;
   readonly fcrdnsOk: boolean | null;
@@ -120,7 +121,7 @@ export function createNewSenderEvaluator(provider: NewSenderProvider): AlertRule
         if (
           observation.seenBeforeWindow ||
           observation.messageCount < context.config.threshold ||
-          observation.decision === "approved" ||
+          observation.decision === "authorized" ||
           isActivelyMuted(observation.mutedUntil, context.now)
         ) {
           continue;
@@ -222,7 +223,7 @@ const NEW_SENDER_QUERY_BASE = `
    AND source.ip = candidate.source_ip
   ${sourceDecisionJoins("candidate.tenant_id", "candidate.source_ip")}
   WHERE candidate.message_count >= ?5
-    AND ${EFFECTIVE_SOURCE_DECISION} <> 'approved'
+    AND ${EFFECTIVE_SOURCE_DECISION} <> 'authorized'
     AND (decision.muted_until IS NULL OR decision.muted_until <= ?4)
     AND NOT EXISTS (
       SELECT 1

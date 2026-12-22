@@ -1,6 +1,6 @@
-# Inbound channel setup guidance
+# Receiving channel setup guidance
 
-This guide is for the opt-in metadata-only inbound channel. It is not a mail archive or mail filter.
+This guide is for the opt-in metadata-only receiving channel. It is not a mail archive or mail filter.
 The application issues a tenant-specific address shaped as `inbound-<token>@<reporting-domain>`.
 Treat it as a routing capability: do not publish it or use a person's mailbox as its destination.
 
@@ -169,8 +169,8 @@ undeliverable address. This route observes only non-enforcing senders. See
 ## Google Workspace / Gmail dual delivery
 
 Google requires a non-Gmail server route before using Gmail as the primary server. Limit the routing
-rule to **Inbound messages** so this channel describes received mail only; do not copy internal
-outbound messages into the analysis channel.
+rule to **Inbound messages** so this receiving channel describes received mail only; do not copy internal
+outbound messages into it.
 
 1. In the Admin console, add the reporting route as a non-Gmail host using **Add Route**, with the
    tenant-specific inbound address as its recipient.

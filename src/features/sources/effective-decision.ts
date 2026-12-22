@@ -1,11 +1,51 @@
+import type { SourceDecision } from "./model";
+
+/**
+ * The words source_decision and its history hold. Only this file knows them:
+ * every other part of the product uses SourceDecision.
+ */
+export type StoredSourceDecision = "unreviewed" | "approved" | "third-party" | "unauthorized";
+
+const DECISION_BY_STORED_WORD: Readonly<Record<StoredSourceDecision, SourceDecision>> = {
+  unreviewed: "uncategorized",
+  approved: "authorized",
+  "third-party": "forwarder",
+  unauthorized: "unauthorized",
+};
+
+const STORED_WORD_BY_DECISION: Readonly<Record<SourceDecision, StoredSourceDecision>> = {
+  uncategorized: "unreviewed",
+  authorized: "approved",
+  forwarder: "third-party",
+  unauthorized: "unauthorized",
+};
+
+export function sourceDecisionFromStored(value: string): SourceDecision {
+  if (!Object.hasOwn(DECISION_BY_STORED_WORD, value)) {
+    throw new Error("Source decision contains an unknown decision.");
+  }
+  return DECISION_BY_STORED_WORD[value as StoredSourceDecision];
+}
+
+export function storedSourceDecision(decision: SourceDecision): StoredSourceDecision {
+  return STORED_WORD_BY_DECISION[decision];
+}
+
+/** Reads a decision from a request. Callers may still send the older stored words. */
+export function parseSourceDecision(value: unknown): SourceDecision | null {
+  if (typeof value !== "string") return null;
+  if (Object.hasOwn(STORED_WORD_BY_DECISION, value)) return value as SourceDecision;
+  return Object.hasOwn(DECISION_BY_STORED_WORD, value) ? sourceDecisionFromStored(value) : null;
+}
+
 /**
  * The one answer to "what did the operator decide about this address?".
  *
  * A decision can be stored for the address (source_decision) or for the named
  * source it belongs to (source_entity_decision). The address decision wins
- * because it is more specific. An address marked unreviewed is not a decision,
+ * because it is more specific. An uncategorized address is not a decision,
  * so the named source's decision then applies. A named source that is
- * uncategorized or suspicious has not been resolved, so it reads as unreviewed.
+ * uncategorized or suspicious has not been resolved, so it reads as uncategorized.
  *
  * A source named only by its network (weak = 1) gains unrelated addresses as
  * they appear, so its authorisation is not passed on to them.
@@ -35,11 +75,11 @@ const DECIDED_BY_NAMED_SOURCE =
   "named_decision.decision IN ('authorized', 'forwarder', 'unauthorized')";
 
 export const EFFECTIVE_SOURCE_DECISION = `CASE
+        WHEN decision.decision = 'approved' THEN 'authorized'
+        WHEN decision.decision = 'third-party' THEN 'forwarder'
         WHEN ${DECIDED_DIRECTLY} THEN decision.decision
-        WHEN named_decision.decision = 'authorized' THEN 'approved'
-        WHEN named_decision.decision = 'forwarder' THEN 'third-party'
-        WHEN named_decision.decision = 'unauthorized' THEN 'unauthorized'
-        ELSE 'unreviewed'
+        WHEN ${DECIDED_BY_NAMED_SOURCE} THEN named_decision.decision
+        ELSE 'uncategorized'
       END`;
 
 export const EFFECTIVE_SOURCE_DECIDED_AT = effectiveColumn("decided_at");

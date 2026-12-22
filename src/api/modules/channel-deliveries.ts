@@ -65,7 +65,7 @@ export async function handle(
   try {
     const updated = await store.replaceHeaders(context.tenantId, channelId, headers);
     return updated === null
-      ? apiError(404, "resource-not-found", "Webhook channel not found")
+      ? apiError(404, "resource-not-found", "Webhook delivery channel not found")
       : apiSuccess({ channelId, headers: updated });
   } catch {
     return apiError(500, "internal-error", "Internal server error");

@@ -63,7 +63,8 @@ export interface SourceLabel {
   readonly updatedAt: string;
 }
 
-export type SourceDecision = "unreviewed" | "approved" | "third-party" | "unauthorized";
+/** What the operator decided about a source address. A named source can also be suspicious. */
+export type SourceDecision = "uncategorized" | "authorized" | "forwarder" | "unauthorized";
 
 export type ForwardingVerdict = "confirmed" | "rejected";
 

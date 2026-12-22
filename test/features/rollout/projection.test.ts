@@ -97,7 +97,7 @@ describe("truthful rollout guidance", () => {
         remediationEvidence: [
           {
             sourceIp: spoof.sourceIp,
-            decision: "unreviewed",
+            decision: "uncategorized",
             platform: null,
             dkimRecords: [],
           },
@@ -144,7 +144,7 @@ describe("truthful rollout guidance", () => {
         remediationEvidence: [
           {
             sourceIp: spoof.sourceIp,
-            decision: "approved",
+            decision: "authorized",
             platform: null,
             dkimRecords: [],
           },
@@ -199,7 +199,7 @@ describe("truthful rollout guidance", () => {
         remediationEvidence: [
           {
             sourceIp: "192.0.2.10",
-            decision: "unreviewed",
+            decision: "uncategorized",
             platform: null,
             dkimRecords: [],
           },
@@ -574,7 +574,7 @@ describe("rollout readiness and policy impact", () => {
         remediationEvidence: [
           {
             sourceIp: "192.0.2.11",
-            decision: "approved",
+            decision: "authorized",
             platform: {
               platformKey: "fictional-mail",
               platformName: "Fictional Mail",
@@ -591,7 +591,7 @@ describe("rollout readiness and policy impact", () => {
 
     expect(result.senderRemediations[0]).toMatchObject({
       sourceIp: "192.0.2.11",
-      decision: "approved",
+      decision: "authorized",
       progress: "in-progress",
       availability: "exact",
       platform: {
@@ -610,7 +610,7 @@ describe("rollout readiness and policy impact", () => {
     });
     expect(result.senderRemediations[1]).toMatchObject({
       sourceIp: "192.0.2.12",
-      decision: "unreviewed",
+      decision: "uncategorized",
       progress: "needs-review",
       availability: "unavailable",
       platform: null,
@@ -622,7 +622,7 @@ describe("rollout readiness and policy impact", () => {
     const remediationEvidence: NonNullable<RolloutProjectionInput["remediationEvidence"]> = [
       {
         sourceIp: "192.0.2.11",
-        decision: "approved",
+        decision: "authorized",
         platform: {
           platformKey: "fictional-mail",
           platformName: "Fictional Mail",
@@ -673,7 +673,7 @@ describe("rollout readiness and policy impact", () => {
         remediationEvidence: [
           {
             sourceIp: "192.0.2.11",
-            decision: "approved",
+            decision: "authorized",
             platform: null,
             dkimRecords: [
               {
@@ -731,7 +731,7 @@ describe("rollout readiness and policy impact", () => {
         remediationEvidence: [
           {
             sourceIp: "192.0.2.11",
-            decision: "approved",
+            decision: "authorized",
             platform: null,
             dkimRecords: [
               {
@@ -776,7 +776,7 @@ describe("rollout readiness and policy impact", () => {
         remediationEvidence: [
           {
             sourceIp: "192.0.2.11",
-            decision: "approved",
+            decision: "authorized",
             platform: {
               platformKey: "fictional-mail",
               platformName: "Fictional Mail",

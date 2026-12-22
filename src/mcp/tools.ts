@@ -172,7 +172,7 @@ export const MCP_TOOLS = Object.freeze([
   ),
   tool(
     "list_alert_history",
-    "List alert history with bounded detail without channel targets, delivery attempt details, or actor identities.",
+    "List alert history with bounded detail without delivery channel targets, delivery attempt details, or actor identities.",
     {
       policyDomain: domainProperty(),
       severity: { type: "string", enum: [...ALERT_SEVERITIES] },

@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { SenderOnboardingQueue, SourceMutationFeedback } from "../../src/client/source-surface.jsx";
 import {
   fetchSourceDecisionHistory,
-  SourceClassificationGuidance,
   SourceInventoryRegion,
   updateSenderOnboarding,
   updateSourceDecision,
@@ -23,30 +22,11 @@ describe("source decision client", () => {
     expect(markup).toContain("Observed source");
   });
 
-  it("explains classification as an auditable choice while keeping unclassified sources supported", () => {
-    const markup = renderToStaticMarkup(createElement(SourceClassificationGuidance));
-
-    expect(markup).toContain('aria-label="Optional source classification"');
-    expect(markup).not.toContain('aria-labelledby="source-classification-guidance-heading"');
-    expect(markup).toContain('data-source-workflow="classification-optional"');
-    expect(markup).toContain("Classify a source when the decision helps");
-    expect(markup).toContain("Every observed source remains in the inventory");
-    expect(markup).toContain("What a source classification changes");
-    expect(markup).toContain("Unclassified is a supported state");
-    expect(markup).toContain("New-sender alerts stop");
-    expect(markup).toContain("rollout readiness");
-    expect(markup).toContain("do not change the domain posture score");
-    expect(markup).toContain("audit history");
-    expect(markup).toContain("<details");
-    expect(markup).toContain("<summary");
-    expect(markup).not.toContain("explanation-body");
-  });
-
   it("patches one encoded source without detaching the request function", async () => {
     const request = vi.fn().mockResolvedValue(response({ source: decision() }));
 
     await expect(
-      updateSourceDecision("2001:db8::1", { decision: "approved" }, request),
+      updateSourceDecision("2001:db8::1", { decision: "authorized" }, request),
     ).resolves.toEqual(decision());
     expect(request).toHaveBeenCalledWith("/api/v1/sources/2001%3Adb8%3A%3A1", {
       method: "PATCH",
@@ -54,7 +34,7 @@ describe("source decision client", () => {
         accept: "application/json",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ decision: "approved" }),
+      body: JSON.stringify({ decision: "authorized" }),
     });
   });
 
@@ -63,14 +43,14 @@ describe("source decision client", () => {
 
     const result = await updateSourceDecisions(
       ["192.0.2.1"],
-      { decision: "third-party", tags: ["transactional"] },
+      { decision: "forwarder", tags: ["transactional"] },
       request,
     );
 
     expect(result).toEqual({ applied: [decision()], rejected: [] });
     expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
       sourceIps: ["192.0.2.1"],
-      decision: "third-party",
+      decision: "forwarder",
       tags: ["transactional"],
     });
   });
@@ -91,7 +71,7 @@ describe("source decision client", () => {
     const request = vi.fn().mockResolvedValue(response({ source: decision() }));
 
     await expect(
-      updateSenderOnboarding("2001:db8::1", { kind: "reject" }, request),
+      updateSenderOnboarding("2001:db8::1", { kind: "unauthorized" }, request),
     ).resolves.toEqual(decision());
     expect(request).toHaveBeenCalledWith("/api/v1/sources/2001%3Adb8%3A%3A1/onboarding", {
       method: "PATCH",
@@ -99,7 +79,7 @@ describe("source decision client", () => {
         accept: "application/json",
         "content-type": "application/json",
       },
-      body: JSON.stringify({ kind: "reject" }),
+      body: JSON.stringify({ kind: "unauthorized" }),
     });
   });
 
@@ -191,7 +171,7 @@ function response(data) {
 function decision() {
   return {
     sourceIp: "192.0.2.1",
-    decision: "approved",
+    decision: "authorized",
     tags: [],
     note: null,
     mutedUntil: null,

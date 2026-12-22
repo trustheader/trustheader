@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
-import { sourceInclusionCopy } from "../../shared/operator-copy.ts";
+import { sourceDecisionLabel, sourceInclusionCopy } from "../../shared/operator-copy.ts";
 import { SourceInclusionLegend } from "./source-inclusion-legend.jsx";
 
 export default function SourceDrilldown({
@@ -20,9 +20,9 @@ export default function SourceDrilldown({
   evidence = null,
   actionsAvailable = true,
   busy = false,
-  onApprove,
+  onAuthorize,
   onTag,
-  onMarkThirdParty,
+  onMarkForwarder,
   onForwardingDecision,
   decision = null,
   decisionHistory = [],
@@ -65,14 +65,14 @@ export default function SourceDrilldown({
             disabled={
               !actionsAvailable ||
               busy ||
-              typeof onApprove !== "function" ||
+              typeof onAuthorize !== "function" ||
               decision === null ||
-              decision.decision === "approved"
+              decision.decision === "authorized"
             }
-            onClick={() => onApprove?.(source.ip)}
+            onClick={() => onAuthorize?.(source.ip)}
             size="sm"
           >
-            Approve source
+            Mark authorized
           </Button>
           <Button
             disabled={!actionsAvailable || busy || typeof onTag !== "function" || decision === null}
@@ -102,15 +102,15 @@ export default function SourceDrilldown({
             disabled={
               !actionsAvailable ||
               busy ||
-              typeof onMarkThirdParty !== "function" ||
+              typeof onMarkForwarder !== "function" ||
               decision === null ||
-              decision.decision === "third-party"
+              decision.decision === "forwarder"
             }
-            onClick={() => onMarkThirdParty?.(source.ip)}
+            onClick={() => onMarkForwarder?.(source.ip)}
             size="sm"
             variant="outline"
           >
-            Mark third-party
+            Mark forwarder
           </Button>
         </div>
       </header>
@@ -268,7 +268,6 @@ function OperatorLabels({ labels }) {
           {labels.map((label) => (
             <li className="py-3" key={label.label}>
               <strong className="text-ink">{label.label}</strong>
-              {label.isApproved ? " - approved" : ""}
               {label.note ? ` - ${label.note}` : ""}
               <small className="ml-2 text-xs text-ink-muted">
                 Updated <Timestamp value={label.updatedAt} />
@@ -666,8 +665,8 @@ function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
         <ol className="grid divide-y divide-border border-y border-border text-sm text-ink-soft">
           {history.map((entry) => (
             <li className="py-3" key={`${entry.at}:${entry.by}`}>
-              {entry.at} - {entry.by} - {decisionLabel(entry.fromDecision)} to{" "}
-              {decisionLabel(entry.toDecision)}
+              {entry.at} - {entry.by} - {sourceDecisionLabel(entry.fromDecision)} to{" "}
+              {sourceDecisionLabel(entry.toDecision)}
               {entry.tagsAdded.length > 0 ? ` - tags added: ${entry.tagsAdded.join(", ")}` : ""}
               {entry.tagsRemoved.length > 0
                 ? ` - tags removed: ${entry.tagsRemoved.join(", ")}`
@@ -684,19 +683,13 @@ function DecisionPanel({ decision, history, actionsAvailable, onEditMute }) {
 function DecisionStatus({ decision }) {
   const status = decisionStatus(decision);
   if (status === null) {
-    return <StatusWord status="info" label="Unreviewed" />;
+    return <StatusWord status="info" label={sourceDecisionLabel("uncategorized")} />;
   }
-  return <StatusWord note={decisionLabel(decision)} status={status} />;
-}
-
-function decisionLabel(decision) {
-  if (decision === "third-party") return "Third-party";
-  if (decision === "unauthorized") return "Unauthorised";
-  return `${decision.slice(0, 1).toUpperCase()}${decision.slice(1)}`;
+  return <StatusWord note={sourceDecisionLabel(decision)} status={status} />;
 }
 
 function decisionStatus(decision) {
-  if (decision === "approved" || decision === "third-party") return "ok";
+  if (decision === "authorized" || decision === "forwarder") return "ok";
   if (decision === "unauthorized") return "fail";
   return null;
 }

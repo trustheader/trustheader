@@ -9,18 +9,18 @@ export async function loadInboundChannelLabels(request) {
   const response = await request("/api/v1/inbound/setup", {
     headers: { accept: "application/json" },
   });
-  if (!response.ok) throw new Error("Inbound channel names are unavailable.");
+  if (!response.ok) throw new Error("Receiving channel names are unavailable.");
   const body = await response.json();
   const data = body?.status === "ok" ? body.data : null;
   if (!Array.isArray(data?.channels) || !Array.isArray(data.receivingRoutes)) {
-    throw new Error("Inbound channel names are unavailable.");
+    throw new Error("Receiving channel names are unavailable.");
   }
 
   // The setup payload includes routing capabilities. Project only the exact ID and display label.
   const domains = new Map();
   for (const route of data.receivingRoutes) {
     if (typeof route?.channelId !== "string" || typeof route.receivingDomain !== "string") {
-      throw new Error("Inbound channel names are unavailable.");
+      throw new Error("Receiving channel names are unavailable.");
     }
     domains.set(route.channelId, route.receivingDomain);
   }
@@ -29,7 +29,7 @@ export async function loadInboundChannelLabels(request) {
   for (const channel of data.channels) {
     const provider = providers.get(channel?.providerPath);
     if (typeof channel?.channelId !== "string" || !provider || labels.has(channel.channelId)) {
-      throw new Error("Inbound channel names are unavailable.");
+      throw new Error("Receiving channel names are unavailable.");
     }
     const domain = domains.get(channel.channelId);
     const label = domain ? `${provider} - ${domain}` : provider;
@@ -71,7 +71,9 @@ export function useInboundChannelLabels(request, needed) {
 export function inboundChannelLabel(channelId, directory) {
   if (channelId == null) return "unattributed";
   if (directory?.status === "ready") {
-    return directory.labels.get(channelId) ?? "Channel not in current setup";
+    return directory.labels.get(channelId) ?? "Receiving channel not in current setup";
   }
-  return directory?.status === "loading" ? "Loading channel name" : "Channel name unavailable";
+  return directory?.status === "loading"
+    ? "Loading receiving channel name"
+    : "Receiving channel name unavailable";
 }

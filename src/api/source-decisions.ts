@@ -11,7 +11,8 @@ import {
   loadSenderOnboardingQueue,
 } from "../features/sources/onboarding-repository";
 import type { SenderOnboardingResolution } from "../features/sources/onboarding";
-import type { ForwardingVerdict, SourceDecision } from "../features/sources/model";
+import { parseSourceDecision } from "../features/sources/effective-decision";
+import type { ForwardingVerdict } from "../features/sources/model";
 import {
   authenticateAccessRequest,
   type AccessEnvironment,
@@ -32,7 +33,6 @@ const collectionPath = "/api/v1/sources/decisions";
 const onboardingPath = "/api/v1/sources/onboarding";
 const onboardingSuffix = "/onboarding";
 const sourcePrefix = "/api/v1/sources/";
-const decisions = new Set(["unreviewed", "approved", "third-party", "unauthorized"]);
 const forwardingVerdicts = new Set(["confirmed", "rejected"]);
 const patchKeys = new Set(["decision", "tags", "note", "mutedUntil", "forwardingVerdict"]);
 const bulkKeys = new Set(["sourceIps", "decision", "tags", "mutedUntil"]);
@@ -263,12 +263,12 @@ function sourcePatch(
   if (body === null || !exactKeys(body, allowed)) return null;
   const keys = Object.keys(body);
   if (keys.length === 0 || keys.every((key) => key === "sourceIps")) return null;
-  const decision = body.decision;
+  const decision = parseSourceDecision(body.decision);
   const tags = body.tags;
   const note = body.note;
   const mutedUntil = body.mutedUntil;
   const forwardingVerdict = body.forwardingVerdict;
-  if (decision !== undefined && !isSourceDecision(decision)) {
+  if (body.decision !== undefined && decision === null) {
     return null;
   }
   if (
@@ -304,7 +304,7 @@ function sourcePatch(
     return null;
   }
   return {
-    ...(isSourceDecision(decision) ? { decision } : {}),
+    ...(decision === null ? {} : { decision }),
     ...(validTags(tags) ? { tags } : {}),
     ...(typeof note === "string" || note === null ? { note } : {}),
     ...(typeof mutedUntil === "string" || mutedUntil === null ? { mutedUntil } : {}),
@@ -312,10 +312,6 @@ function sourcePatch(
       ? { forwardingVerdict }
       : {}),
   };
-}
-
-function isSourceDecision(value: unknown): value is SourceDecision {
-  return typeof value === "string" && decisions.has(value);
 }
 
 function isForwardingVerdict(value: unknown): value is ForwardingVerdict {
@@ -342,7 +338,8 @@ function onboardingResolution(
 ): SenderOnboardingResolution | null {
   if (body === null) return null;
   const keys = Object.keys(body);
-  if (body.kind === "authorise") {
+  const kind = onboardingKind(body.kind);
+  if (kind === "authorized") {
     if (
       keys.some((key) => key !== "kind" && key !== "spfInclude") ||
       !Object.hasOwn(body, "spfInclude") ||
@@ -350,17 +347,17 @@ function onboardingResolution(
     ) {
       return null;
     }
-    return { kind: "authorise", spfInclude: body.spfInclude };
+    return { kind, spfInclude: body.spfInclude };
   }
-  if (
-    keys.length === 1 &&
-    (body.kind === "reject" ||
-      body.kind === "mark-forwarder" ||
-      body.kind === "needs-investigation")
-  ) {
-    return { kind: body.kind };
-  }
-  return null;
+  return kind !== null && keys.length === 1 ? { kind } : null;
+}
+
+/** Callers may still send the older action words. */
+function onboardingKind(value: unknown): SenderOnboardingResolution["kind"] | null {
+  if (value === "authorized" || value === "authorise") return "authorized";
+  if (value === "unauthorized" || value === "reject") return "unauthorized";
+  if (value === "forwarder" || value === "mark-forwarder") return "forwarder";
+  return value === "needs-investigation" ? value : null;
 }
 
 function validSpfInclude(value: unknown): value is string | null {

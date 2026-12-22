@@ -38,7 +38,7 @@ export function createScheduledExportDelivery(options: {
         return {
           outcome: "permanent-failure",
           statusCode: null,
-          detail: "Scheduled export email channel is not configured.",
+          detail: "Scheduled export email delivery channel is not configured.",
         };
       }
       const notificationId = scheduledExportNotificationId(schedule.scheduleId, period.key);

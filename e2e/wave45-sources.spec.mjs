@@ -98,7 +98,7 @@ for (const [theme, viewportName, viewport] of appearances) {
 
     const sourceActions = detailScreen.getByLabel("Source actions", { exact: true });
     await expect(sourceActions).toBeVisible();
-    for (const label of ["Approve source", "Mute 30d", "Add tag or note", "Mark third-party"]) {
+    for (const label of ["Mark authorized", "Mute 30d", "Add tag or note", "Mark forwarder"]) {
       await expect(sourceActions.getByRole("button", { name: label, exact: true })).toHaveCount(1);
     }
 

@@ -4143,7 +4143,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Recent channel deliveries.",
+            "description": "Recent webhook delivery channel attempts.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5385,7 +5385,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Tenant alert channels with targets redacted.",
+            "description": "Tenant delivery channels with targets redacted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5436,7 +5436,7 @@
         },
         "responses": {
           "201": {
-            "description": "The created alert channel with its target redacted.",
+            "description": "The created delivery channel with its target redacted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5485,7 +5485,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The deleted channel and rule IDs it was detached from.",
+            "description": "The deleted delivery channel and rule IDs it was detached from.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6070,7 +6070,7 @@
       },
       "post": {
         "operationId": "createScheduledExport",
-        "description": "Creates a tenant-scoped export schedule with a configurable cadence, optional single output format, and optional existing email channel. Omitting the format keeps the full bundle.",
+        "description": "Creates a tenant-scoped export schedule with a configurable cadence, optional single output format, and optional existing email delivery channel. Omitting the format keeps the full bundle.",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -6163,7 +6163,7 @@
       },
       "patch": {
         "operationId": "updateScheduledExport",
-        "description": "Updates the cadence, scope, enabled state, or email channel of one schedule.",
+        "description": "Updates the cadence, scope, enabled state, or email delivery channel of one schedule.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ScheduleIdPath"
@@ -7045,7 +7045,7 @@
     "/api/v1/sources/{sourceIp}/onboarding": {
       "patch": {
         "operationId": "resolveSourceOnboarding",
-        "description": "Persists one tenant-scoped onboarding resolution and returns the updated entry.",
+        "description": "Persists one tenant-scoped onboarding resolution and returns the updated entry. The kinds authorise, reject and mark-forwarder are also accepted, and mean authorized, unauthorized and forwarder.",
         "parameters": [
           {
             "name": "sourceIp",
@@ -7069,7 +7069,7 @@
                     "required": ["kind", "spfInclude"],
                     "properties": {
                       "kind": {
-                        "const": "authorise"
+                        "enum": ["authorized", "authorise"]
                       },
                       "spfInclude": {
                         "type": ["string", "null"]
@@ -7082,7 +7082,7 @@
                     "required": ["kind"],
                     "properties": {
                       "kind": {
-                        "const": "reject"
+                        "enum": ["unauthorized", "reject"]
                       }
                     },
                     "additionalProperties": false
@@ -7092,7 +7092,7 @@
                     "required": ["kind"],
                     "properties": {
                       "kind": {
-                        "const": "mark-forwarder"
+                        "enum": ["forwarder", "mark-forwarder"]
                       }
                     },
                     "additionalProperties": false
@@ -9124,7 +9124,21 @@
       },
       "SourceDecisionValue": {
         "type": "string",
-        "enum": ["unreviewed", "approved", "third-party", "unauthorized"]
+        "description": "The decision on one source address. A named source can also be suspicious.",
+        "enum": ["uncategorized", "authorized", "forwarder", "unauthorized"]
+      },
+      "SourceDecisionInput": {
+        "description": "Send a SourceDecisionValue. The words unreviewed, approved and third-party are also accepted, and are returned as uncategorized, authorized and forwarder.",
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/SourceDecisionValue"
+          },
+          {
+            "type": "string",
+            "deprecated": true,
+            "enum": ["unreviewed", "approved", "third-party"]
+          }
+        ]
       },
       "ForwardingVerdict": {
         "type": ["string", "null"],
@@ -9144,7 +9158,7 @@
         "minProperties": 1,
         "properties": {
           "decision": {
-            "$ref": "#/components/schemas/SourceDecisionValue"
+            "$ref": "#/components/schemas/SourceDecisionInput"
           },
           "tags": {
             "$ref": "#/components/schemas/SourceTags"
@@ -9178,7 +9192,7 @@
             }
           },
           "decision": {
-            "$ref": "#/components/schemas/SourceDecisionValue"
+            "$ref": "#/components/schemas/SourceDecisionInput"
           },
           "tags": {
             "$ref": "#/components/schemas/SourceTags"
@@ -9512,7 +9526,7 @@
       },
       "AlertChannel": {
         "type": "object",
-        "description": "Public channel representation. The full target is never returned.",
+        "description": "Public delivery channel representation. The full target is never returned.",
         "required": [
           "channelId",
           "kind",

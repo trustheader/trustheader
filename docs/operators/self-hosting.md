@@ -95,7 +95,7 @@ The command finishes by printing these genuinely manual steps:
 
 1. Set the remaining app Access secrets and the report-authorization DNS secrets described in **Set
    Worker secrets** below. Bootstrap has already installed the configured administrator source on the
-   app Worker. Configure notification and webhook secrets only when those channels are enabled.
+   app Worker. Configure notification and webhook secrets only when those delivery channels are enabled.
 2. Create and test the Access allow policy for the app host. Keep the public Worker outside Access
    and keep in-code JWT verification enabled. Authenticate as the configured administrator, grant the
    automation identity its role through `PUT /api/v1/roles/<identity>`, then read the assignment back

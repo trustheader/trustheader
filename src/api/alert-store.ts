@@ -23,7 +23,7 @@ import type {
 } from "./alerts";
 
 export class AlertChannelConflictError extends Error {
-  constructor(message = "Alert channel already exists") {
+  constructor(message = "Delivery channel already exists") {
     super(message);
     this.name = "AlertChannelConflictError";
   }
@@ -254,7 +254,7 @@ export function createAlertApiStore(
         });
       } catch (error) {
         if (isUniqueConstraintError(error)) {
-          throw new AlertChannelConflictError("Alert channel already exists");
+          throw new AlertChannelConflictError("Delivery channel already exists");
         }
         throw error;
       }
@@ -289,7 +289,7 @@ export function createAlertApiStore(
       if (enabledNoReport !== null) {
         assertTenantRow(enabledNoReport, tenant, "enabled no-report rule");
         throw new AlertValidationError(
-          "an enabled no-report rule must retain at least one channel",
+          "an enabled no-report rule must retain at least one delivery channel",
         );
       }
       const updatedAt = currentTime().toISOString();
@@ -586,7 +586,9 @@ function validateNoReportMutation(
     );
   }
   if (mutation.enabled && mutation.config.channelIds.length === 0) {
-    throw new AlertValidationError("an enabled no-report rule requires at least one channel");
+    throw new AlertValidationError(
+      "an enabled no-report rule requires at least one delivery channel",
+    );
   }
 }
 
@@ -698,7 +700,7 @@ function validNewChannel(
     !isChannelKind(channel.kind) ||
     !isApprovedAlertChannelTarget(channel.kind, channel.target, approvedExternalHosts)
   ) {
-    throw new AlertValidationError("alert channel is invalid");
+    throw new AlertValidationError("delivery channel is invalid");
   }
 }
 

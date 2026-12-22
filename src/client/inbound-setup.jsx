@@ -246,7 +246,7 @@ export function SetupGuide({ setup, quality, request = defaultFetch }) {
           className="grid gap-1 text-sm font-medium text-ink"
           htmlFor="inbound-channel-selection"
         >
-          <span>Inbound route</span>
+          <span>Receiving channel</span>
           <select
             id="inbound-channel-selection"
             onChange={(event) => setSelectedChannelId(event.target.value)}
@@ -273,7 +273,7 @@ export function SetupGuide({ setup, quality, request = defaultFetch }) {
           Keep this routing capability private. It is not sender authentication.
         </p>
         <p className="mt-1 text-sm text-ink-soft" data-route-quality={channel.channelId}>
-          Channel quality:{" "}
+          Receiving channel quality:{" "}
           {quality?.channels?.find((item) => item.channelId === channel.channelId)?.status ??
             "unavailable"}
           .
@@ -339,7 +339,7 @@ const providerGuidance = {
     steps: [
       "Add the reporting route as a non-Gmail host using Add Route, with the generated address as recipient.",
       "In Apps, Google Workspace, Gmail, Routing, create a rule at the smallest suitable scope.",
-      "Select Inbound messages only; do not copy internal outbound messages into this channel.",
+      "Select Inbound messages only; do not copy internal outbound messages into this receiving channel.",
       "Under Modify message and Also deliver to, choose Advanced, enable Change route, and select the route.",
       "Allow time for configuration to apply, then send a controlled external message and wait for receipt.",
     ],

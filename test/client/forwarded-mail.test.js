@@ -61,7 +61,7 @@ describe("forwarded-mail operator guidance", () => {
 
     expect(presentation.kind).toBe("spoofing-evidence");
     expect(presentation.heading).toBe("Treat this as spoofing evidence, not benign forwarding");
-    expect(presentation.evidence.join(" ")).toContain("operator classified this source entity");
+    expect(presentation.evidence.join(" ")).toContain("the decision on this source is");
     expect(presentation.action).toContain("Do not whitelist it as a forwarder");
   });
 
@@ -89,7 +89,7 @@ describe("forwarded-mail operator guidance", () => {
 
     expect(presentation.kind).toBe("unresolved");
     expect(presentation.evidence.join(" ")).toContain("Source-entity evidence is unavailable");
-    expect(presentation.evidence.join(" ")).not.toContain("operator classified this source entity");
+    expect(presentation.evidence.join(" ")).not.toContain("the decision on this source is");
   });
 
   it("does not let a minority mixed pattern override an inconclusive assessment", () => {

@@ -47,7 +47,7 @@ describe("new-sender evaluator", () => {
 
   it("does not fire for an approved source", async () => {
     const evaluator = createNewSenderEvaluator(
-      provider(observation({ decision: "approved", messageCount: 50 })),
+      provider(observation({ decision: "authorized", messageCount: 50 })),
     );
 
     expect(await evaluator.evaluate(context())).toBeNull();
@@ -174,7 +174,7 @@ describe("new-sender evaluator", () => {
             as_org: "Example Network A",
             provider_key: null,
             classification: null,
-            decision: "unreviewed",
+            decision: "uncategorized",
             muted_until: null,
             dkim_pass_messages: 15,
             spf_pass_messages: 15,
@@ -188,7 +188,7 @@ describe("new-sender evaluator", () => {
             as_org: "Example Network B",
             provider_key: null,
             classification: null,
-            decision: "unreviewed",
+            decision: "uncategorized",
             muted_until: null,
             dkim_pass_messages: 8,
             spf_pass_messages: 8,
@@ -257,7 +257,7 @@ function observation(
     sourceIp: string;
     messageCount: number;
     seenBeforeWindow: boolean;
-    decision: "unreviewed" | "approved" | "third-party" | "unauthorized";
+    decision: "uncategorized" | "authorized" | "forwarder" | "unauthorized";
     mutedUntil: string | null;
     ptr: string | null;
     fcrdnsOk: boolean | null;
@@ -273,7 +273,7 @@ function observation(
     sourceIp: "192.0.2.44",
     messageCount: 5,
     seenBeforeWindow: false,
-    decision: "unreviewed" as const,
+    decision: "uncategorized" as const,
     mutedUntil: null,
     ptr: "sender.example.invalid",
     fcrdnsOk: true,

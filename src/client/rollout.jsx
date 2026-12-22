@@ -70,7 +70,7 @@ const blockerKinds = new Set([
   "invalid-policy",
   "stalled-stage",
 ]);
-const sourceDecisions = new Set(["unreviewed", "approved", "third-party", "unauthorized"]);
+const sourceDecisions = new Set(["uncategorized", "authorized", "forwarder", "unauthorized"]);
 const remediationProgress = new Set([
   "needs-review",
   "in-progress",
@@ -311,7 +311,7 @@ export function RolloutGuidance() {
       </p>
       <p>
         This view recommends a next step but does not publish or change the domain policy. Reviewing
-        a source decision changes how that sender is classified for future assessments; it does not
+        a source decision changes how that sender is counted in future assessments; it does not
         alter the sender or the domain’s DNS records.
       </p>
     </Guidance>
@@ -607,7 +607,7 @@ function SourceReview({ source, headingId }) {
   const addressReasons = blockers.filter(({ sourceIp }) => sourceIp !== null);
   const hasDecisionBlocker = blockers.some(({ kind }) => isDecisionBlocker(kind));
   const needsDecision =
-    hasDecisionBlocker || addresses.some(({ decision }) => decision === "unreviewed");
+    hasDecisionBlocker || addresses.some(({ decision }) => decision === "uncategorized");
   return (
     <Surface className="grid min-w-0 gap-2" aria-labelledby={headingId}>
       <h4 className="font-semibold [overflow-wrap:anywhere]" id={headingId}>
@@ -694,7 +694,7 @@ function SenderRemediation({ remediation }) {
         {remediation.sender === null ? "" : ` · ${remediation.sender}`}
         {remediation.rank === null ? "" : ` · Priority ${String(remediation.rank)}`}
       </p>
-      {remediation.decision === "unreviewed" ? null : (
+      {remediation.decision === "uncategorized" ? null : (
         <StatusLabel tone={progress.tone}>{progress.label}</StatusLabel>
       )}
       <p>

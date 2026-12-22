@@ -295,16 +295,16 @@ function sourceClassificationStep(candidate: SourceClassificationStats | null): 
   if (stats === null) {
     return step({
       id: "source-classification",
-      title: "Classify sending sources",
+      title: "Decide on sending sources",
       state: "unavailable",
-      detail: "Stored source-classification counts could not be read safely.",
+      detail: "Stored source decision counts could not be read safely.",
       action,
     });
   }
   if (stats.observed_source_count === 0) {
     return step({
       id: "source-classification",
-      title: "Classify sending sources",
+      title: "Decide on sending sources",
       state: "waiting",
       detail: "No aggregate-report row has identified a sending source for this domain yet.",
       action,
@@ -313,7 +313,7 @@ function sourceClassificationStep(candidate: SourceClassificationStats | null): 
   if (stats.mapped_source_count < stats.observed_source_count) {
     return step({
       id: "source-classification",
-      title: "Classify sending sources",
+      title: "Decide on sending sources",
       state: "waiting",
       detail: `${String(stats.mapped_source_count)} of ${String(stats.observed_source_count)} observed source addresses have been matched to a sender.`,
       action,
@@ -322,17 +322,17 @@ function sourceClassificationStep(candidate: SourceClassificationStats | null): 
   if (stats.entity_count > 0 && stats.classified_entity_count === stats.entity_count) {
     return step({
       id: "source-classification",
-      title: "Classify sending sources",
+      title: "Decide on sending sources",
       state: "complete",
-      detail: `All ${String(stats.entity_count)} observed sending source entities have an operator classification.`,
+      detail: `All ${String(stats.entity_count)} observed sending sources have a decision.`,
       action: null,
     });
   }
   return step({
     id: "source-classification",
-    title: "Classify sending sources",
+    title: "Decide on sending sources",
     state: "action-needed",
-    detail: `${String(stats.classified_entity_count)} of ${String(stats.entity_count)} observed sending source entities have an operator classification.`,
+    detail: `${String(stats.classified_entity_count)} of ${String(stats.entity_count)} observed sending sources have a decision.`,
     action,
   });
 }

@@ -316,7 +316,7 @@ export default function AlertsPage() {
                 method: "POST",
                 body: JSON.stringify(channel),
               }),
-            "Alert channel added.",
+            "Delivery channel added.",
             true,
           )
         }
@@ -336,7 +336,7 @@ export default function AlertsPage() {
               alertApiRequest(`/api/v1/alerts/channels/${encodeURIComponent(channelId)}`, {
                 method: "DELETE",
               }),
-            "Alert channel removed and detached from rules.",
+            "Delivery channel removed and detached from rules.",
             true,
           )
         }
@@ -395,7 +395,7 @@ export function AlertsDashboard({
           <h2 className="text-sm font-semibold text-ink">Enabled rules have no delivery channel</h2>
           <p>
             Alerts from these rules are recorded but will not be delivered. Select each flagged rule
-            to attach a channel.
+            to attach a delivery channel.
           </p>
           <Button intent="ghost" onClick={() => setActiveTab("channels")}>
             Configure delivery channels
@@ -411,7 +411,7 @@ export function AlertsDashboard({
             </Button>
           }
         >
-          <p>Add a channel, then attach it to the rules you want delivered.</p>
+          <p>Add a delivery channel, then attach it to the rules you want delivered.</p>
         </EmptySurface>
       ) : null}
       <V2Tabs label="Alert settings and history" tabs={tabs} />
@@ -445,7 +445,7 @@ export function AlertsDashboard({
           <h2 ref={channelsHeading} tabIndex={-1}>
             Delivery channels
           </h2>
-          <p>Channels are added, tested, or removed; they are never edited in place.</p>
+          <p>Delivery channels are added, tested, or removed; they are never edited in place.</p>
         </div>
         <div id="add-alert-channel">
           <AddChannelForm channels={channels} onAdd={onAddChannel} />
@@ -602,11 +602,11 @@ export function AlertsDashboard({
               tabIndex={0}
             >
               <table className="w-full min-w-[42rem] border-collapse text-sm text-ink-soft">
-                <caption className="sr-only">Per-channel daily digest deliveries</caption>
+                <caption className="sr-only">Daily digest deliveries by delivery channel</caption>
                 <thead className="text-left [&_th]:text-xs [&_th]:font-medium [&_th]:tracking-label [&_th]:text-ink-muted [&_th]:uppercase">
                   <tr className="border-b border-border">
                     <th className="px-5 py-3.5" scope="col">
-                      Channel
+                      Delivery channel
                     </th>
                     <th className="px-5 py-3.5" scope="col">
                       UTC period
@@ -719,8 +719,8 @@ export function WebhookDeliveryLog({ snapshot, error, onReplaceHeaders }) {
         </ErrorState>
       )}
       {error === undefined && channels.length === 0 ? (
-        <EmptySurface title="No webhook channels configured">
-          <p>Add a webhook channel to configure headers and review delivery attempts.</p>
+        <EmptySurface title="No webhook delivery channels configured">
+          <p>Add a webhook delivery channel to configure headers and review delivery attempts.</p>
         </EmptySurface>
       ) : null}
       <div className="grid min-w-0 gap-3">
@@ -932,7 +932,9 @@ function RuleGroups({ rules, onEdit }) {
                   ) : (
                     <span className="text-xs text-ink-muted">
                       {rule.config.channelIds.length}{" "}
-                      {rule.config.channelIds.length === 1 ? "channel" : "channels"}
+                      {rule.config.channelIds.length === 1
+                        ? "delivery channel"
+                        : "delivery channels"}
                     </span>
                   )}
                 </div>
@@ -1244,7 +1246,9 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
                   note: channel.enabled === false ? "Disabled" : undefined,
                 }))}
                 missingLabel={
-                  channelsUnavailable ? "Channel list unavailable" : "Not in the channel list"
+                  channelsUnavailable
+                    ? "Delivery channel list unavailable"
+                    : "Not in the delivery channel list"
                 }
                 onChange={(values) => {
                   setChannelIds(values);
@@ -1446,9 +1450,9 @@ function AddChannelForm({ channels, onAdd }) {
     const invalid = {};
     if (channelId === "") invalid.name = "Enter a name with at least one letter (A to Z) or digit.";
     else if (channelId.length > 64)
-      invalid.name = "Shorten the name so its channel ID is at most 64 characters.";
+      invalid.name = "Shorten the name so its delivery channel ID is at most 64 characters.";
     else if (channels.some((channel) => channel.channelId === channelId))
-      invalid.name = "That channel ID is already in use. Choose a different name.";
+      invalid.name = "That delivery channel ID is already in use. Choose a different name.";
     if (
       (kind !== "webhook" && kind !== "email" && kind !== "slack" && kind !== "teams") ||
       !isValidAlertChannelTarget(kind, target)
@@ -1463,7 +1467,7 @@ function AddChannelForm({ channels, onAdd }) {
     setBusy(true);
     try {
       if ((await onAdd({ channelId, kind, target })) === false)
-        throw new Error("The channel could not be added.");
+        throw new Error("The delivery channel could not be added.");
       setName("");
       setTarget("");
     } catch (error) {
@@ -1471,7 +1475,7 @@ function AddChannelForm({ channels, onAdd }) {
         form:
           error instanceof Error && error.message
             ? error.message
-            : "The channel could not be added. Check that its destination is approved and that the channel ID is still available.",
+            : "The delivery channel could not be added. Check that its destination is approved and that the delivery channel ID is still available.",
       });
     } finally {
       setBusy(false);
@@ -1493,8 +1497,8 @@ function AddChannelForm({ channels, onAdd }) {
         </p>
       </div>
       <fieldset className="grid min-w-0 gap-3 md:grid-cols-2" disabled={busy}>
-        <legend className="sr-only">New channel details</legend>
-        <Field id="alert-channel-name" label="Channel name" error={errors.name}>
+        <legend className="sr-only">New delivery channel details</legend>
+        <Field id="alert-channel-name" label="Delivery channel name" error={errors.name}>
           {(attributes) => (
             <input
               {...attributes}
@@ -1508,7 +1512,7 @@ function AddChannelForm({ channels, onAdd }) {
             />
           )}
         </Field>
-        <Field id="alert-channel-id" label="Channel ID">
+        <Field id="alert-channel-id" label="Delivery channel ID">
           {(attributes) => (
             <input
               {...attributes}
@@ -1559,7 +1563,7 @@ function AddChannelForm({ channels, onAdd }) {
       </fieldset>
       {errors.form ? <FieldError>{errors.form}</FieldError> : null}
       <Button className="w-fit" disabled={busy} type="submit">
-        {busy ? "Adding channel…" : "Add channel"}
+        {busy ? "Adding delivery channel…" : "Add delivery channel"}
       </Button>
     </Surface>
   );
@@ -1578,8 +1582,8 @@ function ChannelConfirmation({ action, onClose, onRemoved, onConfirm }) {
       if ((await onConfirm(action.channel.channelId)) === false)
         throw new Error(
           remove
-            ? "The channel could not be removed. Check whether an enabled no-report rule still needs it."
-            : "A test attempt could not be recorded. Check the channel before trying again.",
+            ? "The delivery channel could not be removed. Check whether an enabled no-report rule still needs it."
+            : "A test attempt could not be recorded. Check the delivery channel before trying again.",
         );
       dialog.close();
       onClose();
@@ -1589,8 +1593,8 @@ function ChannelConfirmation({ action, onClose, onRemoved, onConfirm }) {
         error instanceof Error && error.message
           ? error.message
           : remove
-            ? "The channel could not be removed. Check whether an enabled no-report rule still needs it."
-            : "A test attempt could not be recorded. Check the channel before trying again.",
+            ? "The delivery channel could not be removed. Check whether an enabled no-report rule still needs it."
+            : "A test attempt could not be recorded. Check the delivery channel before trying again.",
       );
     } finally {
       setBusy(false);
@@ -1611,7 +1615,7 @@ function ChannelConfirmation({ action, onClose, onRemoved, onConfirm }) {
         <p className="m-0 wrap-anywhere font-medium">{action.channel.channelId}</p>
         <p className="m-0 text-sm text-ink-soft" id="alert-channel-confirm-description">
           {remove
-            ? "This detaches the channel from its rules. Rules with no other channel will stop delivering alerts. Delivery history is retained."
+            ? "This detaches the delivery channel from its rules. Rules with no other delivery channel will stop delivering alerts. Delivery history is retained."
             : "This sends a real test notification to the configured destination and records the delivery attempt."}
         </p>
         {errorMessage !== null ? <FieldError>{errorMessage}</FieldError> : null}
@@ -1631,7 +1635,7 @@ function ChannelConfirmation({ action, onClose, onRemoved, onConfirm }) {
             onClick={confirm}
             type="button"
           >
-            {busy ? "Working…" : remove ? "Remove channel" : "Send test"}
+            {busy ? "Working…" : remove ? "Remove delivery channel" : "Send test"}
           </Button>
         </div>
       </div>

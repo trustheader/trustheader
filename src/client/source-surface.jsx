@@ -176,16 +176,16 @@ export function SenderOnboardingQueue({ entries, busy = false, onResolve }) {
                       size="sm"
                       onClick={() =>
                         void onResolve(entry, {
-                          kind: "authorise",
+                          kind: "authorized",
                           spfInclude: null,
                         })
                       }
                     >
-                      Authorise
+                      Mark authorized
                     </Button>
                     <Button
                       disabled={busy}
-                      onClick={() => void onResolve(entry, { kind: "mark-forwarder" })}
+                      onClick={() => void onResolve(entry, { kind: "forwarder" })}
                       size="sm"
                       variant="outline"
                     >
@@ -201,15 +201,15 @@ export function SenderOnboardingQueue({ entries, busy = false, onResolve }) {
                       size="sm"
                       variant="outline"
                     >
-                      Investigate
+                      Mark needs investigation
                     </Button>
                     <Button
                       disabled={busy}
-                      onClick={() => void onResolve(entry, { kind: "reject" })}
+                      onClick={() => void onResolve(entry, { kind: "unauthorized" })}
                       size="sm"
                       variant="destructive"
                     >
-                      Reject
+                      Mark unauthorized
                     </Button>
                   </div>
                 )}
@@ -335,8 +335,8 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
         busy={decisionState.busy}
         decision={decisionState.decision}
         decisionHistory={decisionState.history}
-        onApprove={(ip) => applyDecision(ip, { decision: "approved" })}
-        onMarkThirdParty={(ip) => applyDecision(ip, { decision: "third-party" })}
+        onAuthorize={(ip) => applyDecision(ip, { decision: "authorized" })}
+        onMarkForwarder={(ip) => applyDecision(ip, { decision: "forwarder" })}
         onForwardingDecision={(ip, forwardingVerdict) => applyDecision(ip, { forwardingVerdict })}
         onTag={(ip, patch) => applyDecision(ip, patch)}
         historyHasMore={observations.status === "ready" && observations.nextCursor !== null}
