@@ -1,35 +1,33 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { createServer } from "vite";
+import { build, preview } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 const seenAt = "2026-10-10T11:24:00.000Z";
-let preview;
+const outDir = mkdtempSync(join(tmpdir(), "source-decisions-"));
+let server;
 let browser;
 let origin;
 
 beforeAll(async () => {
-  preview = await createServer({
-    configFile: false,
-    plugins: [tailwindcss(), react()],
-    server: { host: "127.0.0.1", port: 0, hmr: false },
-  });
-  await preview.listen();
-  origin = `http://127.0.0.1:${preview.httpServer.address().port}`;
+  // Bundle the console once, so that no page has to fetch and parse it unbundled.
+  const config = { configFile: false, logLevel: "error", build: { outDir } };
+  await build({ ...config, plugins: [tailwindcss(), react()] });
+  server = await preview({ ...config, preview: { host: "127.0.0.1", port: 0 } });
+  origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = await chromium.launch();
-  // The first load compiles the console, which can take longer than one test may.
-  const page = await browser.newPage();
-  await page.goto(`${origin}/sources`, { timeout: 60_000 });
-  await page.locator("#main-content").waitFor({ timeout: 60_000 });
-  await page.close();
-}, 90_000);
+}, 60_000);
 
 afterAll(async () => {
   try {
     await browser?.close();
   } finally {
-    await preview?.close();
+    await server?.close();
+    rmSync(outDir, { recursive: true, force: true });
   }
 });
 
@@ -53,7 +51,7 @@ it("names and counts a bulk change before it runs, and runs it from the keyboard
     await browserExpect(changes.nth(0)).toContainText("Fictional Mail");
     await browserExpect(changes.nth(0)).not.toContainText("Named only by its network");
     await browserExpect(changes.nth(1)).toContainText("Fictional Network");
-    await browserExpect(changes.nth(1)).toContainText("Its addresses are not authorised with it");
+    await browserExpect(changes.nth(1)).toContainText("Its addresses are not authorized with it");
     await browserExpect(changes.nth(2)).toContainText("192.0.2.2");
     await browserExpect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     await expectNoSidewaysScroll(page);
@@ -169,6 +167,18 @@ it("keeps the onboarding queue apart from the inventory and moves a decided addr
   });
 }, 30_000);
 
+it("draws the line under the whole active tab, also when the waiting count changes", async () => {
+  await withSources({}, async (page) => {
+    await expectLineUnderActiveTab(page, "Sources");
+    await page.getByRole("tab", { name: "Sender onboarding (2 waiting)" }).click();
+    await expectLineUnderActiveTab(page, "Sender onboarding (2 waiting)");
+
+    const sender = page.getByRole("article", { name: "Sender 192.0.2.2" });
+    await sender.getByRole("button", { name: "Mark forwarder" }).click();
+    await expectLineUnderActiveTab(page, "Sender onboarding (1 waiting)");
+  });
+}, 30_000);
+
 it("keeps the inventory usable when the onboarding queue cannot be read", async () => {
   await withSources({ failQueue: true }, async (page) => {
     await browserExpect(page.getByLabel("Decision for Fictional Mail")).toBeEnabled();
@@ -248,6 +258,26 @@ async function withSources(options, body) {
   } finally {
     await page.close();
   }
+}
+
+/** The line slides to a new tab, so this waits for it to finish before it compares the boxes. */
+async function expectLineUnderActiveTab(page, name) {
+  const tab = page.getByRole("tab", { name, exact: true, selected: true });
+  await browserExpect(tab).toBeVisible();
+  const line = page.locator('[data-slot="tabs-indicator"]');
+  await line.evaluate((element) =>
+    Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => null))),
+  );
+  await browserExpect
+    .poll(async () => {
+      const [tabBox, lineBox] = [await tab.boundingBox(), await line.boundingBox()];
+      return Math.max(
+        Math.abs(tabBox.x - lineBox.x),
+        Math.abs(tabBox.width - lineBox.width),
+        Math.abs(tabBox.y + tabBox.height - lineBox.y - lineBox.height),
+      );
+    })
+    .toBeLessThanOrEqual(1);
 }
 
 async function expectNoSidewaysScroll(page) {

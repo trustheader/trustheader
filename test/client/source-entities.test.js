@@ -31,7 +31,7 @@ describe("named source inventory", () => {
 
   it("says that a source named only by its network does not authorise its addresses", () => {
     const note =
-      "Authorising this source does not authorise its addresses, so new-sender alerts continue until you authorise each address.";
+      "Authorizing this source does not authorize its addresses, so new-sender alerts continue until you authorize each address.";
     const render = (entities) =>
       renderToStaticMarkup(createElement(NamedSourceInventory, { entities }));
 
