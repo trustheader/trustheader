@@ -10,7 +10,7 @@ const releaseWorkflow = readFileSync(
   "utf8",
 );
 
-describe("retired staging workflows and production release workflow", () => {
+describe("release workflow and its gate", () => {
   it("removes staging deployment and staging evidence workflows", () => {
     expect(existsSync(path.join(repositoryRoot, ".github/workflows/deploy.yml"))).toBe(false);
     expect(
@@ -33,67 +33,16 @@ describe("retired staging workflows and production release workflow", () => {
     expect(ciWorkflow).not.toContain("Preflight all staging");
   });
 
-  it("triggers production release from main CI completion with same-repository and ci-success guards", () => {
+  it("publishes a release only after a successful main CI run in the same repository", () => {
     expect(releaseWorkflow).toContain("workflow_run:");
     expect(releaseWorkflow).toContain("workflows: [CI]");
     expect(releaseWorkflow).toContain("types: [completed]");
     expect(releaseWorkflow).toContain(
       "github.event.workflow_run.head_repository.full_name == github.repository",
     );
-    expect(releaseWorkflow).toContain(
-      "actions/runs/$CI_RUN_ID/attempts/$CI_RUN_ATTEMPT/jobs?per_page=100",
-    );
-    expect(releaseWorkflow).toContain("--ci-success-conclusion");
+    expect(releaseWorkflow).toContain("github.event.workflow_run.conclusion == 'success'");
     expect(releaseWorkflow).not.toContain("workflow_call:");
     expect(releaseWorkflow).not.toContain("STAGING_SHA");
     expect(releaseWorkflow).not.toContain("--staging-");
-  });
-
-  it("requires the read-only browser smoke after reachability and freshness and before production success", () => {
-    const production = releaseWorkflow.split("\n  production-deploy:\n")[1] ?? "";
-    const reachability = production.indexOf(
-      "run: |\n          node scripts/ci/authenticated-smoke.mjs",
-    );
-    const freshness = production.indexOf("run: node scripts/ci/await-deployed-assets.mjs");
-    const smoke = production.indexOf("- name: Prove read-only production browser smoke");
-    const finalStatus = production.indexOf(
-      "- name: Publish final-production-deployment-status only after every gate passes",
-    );
-
-    expect(smoke, "required read-only production browser smoke step is absent").toBeGreaterThan(-1);
-    expect(reachability).toBeGreaterThan(-1);
-    expect(freshness).toBeGreaterThan(reachability);
-    expect(smoke).toBeGreaterThan(freshness);
-    expect(finalStatus).toBeGreaterThan(smoke);
-
-    const requiredStep = production.slice(smoke, finalStatus);
-    expect(requiredStep).toContain("run: node scripts/ci/run-release-browser-smoke.mjs");
-    expect(requiredStep).not.toMatch(/^\s*(?:if|continue-on-error):/mu);
-    const statusStep = production.slice(finalStatus).split("\n      - ")[0];
-    expect(statusStep).not.toMatch(/^\s*(?:if|continue-on-error):/mu);
-  });
-
-  it("rehearses pending migrations against the production snapshot before remote migrations and deploys all nine Workers", () => {
-    const boundary = releaseWorkflow.indexOf(
-      "- name: Record and prove a restorable pre-migration database boundary",
-    );
-    const rehearsal = releaseWorkflow.indexOf(
-      "- name: Rehearse pending migrations against a disposable copy of the production snapshot",
-    );
-    const apply = releaseWorkflow.indexOf(
-      "- name: Apply migrations and prove post-migration invariants",
-    );
-    expect(boundary).toBeGreaterThan(-1);
-    expect(rehearsal).toBeGreaterThan(boundary);
-    expect(apply).toBeGreaterThan(rehearsal);
-    expect(releaseWorkflow).toContain("node scripts/ci/rehearse-migrations.mjs");
-    expect(releaseWorkflow).toContain(
-      "- name: Build and deploy the released SMTP probe Container Worker",
-    );
-    expect(releaseWorkflow).toContain(
-      'wrangler deploy --strict --cwd "$RUNNER_TEMP" --config "$RUNNER_TEMP/wrangler.production.json" --env smtp_probe --tag "$RELEASE_SHA" --containers-rollout immediate',
-    );
-    expect(releaseWorkflow).not.toContain("verify-environment-isolation.mjs");
-    expect(releaseWorkflow).not.toContain("ISOLATION_PROOF_MARKER");
   });
 });

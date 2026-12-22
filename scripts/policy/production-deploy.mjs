@@ -31,8 +31,8 @@ const SAFE_CONFIG_BASENAMES = new Set([
 const RELEASE_WORKFLOW = ".github/workflows/release.yml";
 const EXPLICIT_PRODUCTION_TARGET =
   /(?:DEPLOYMENT_ENVIRONMENT\s*[:=]\s*["']?production\b|--deployment-environment(?:\s+|=)["']?production\b|wrangler\.(?:production|bootstrap)\.json\b|\bprd-trustheader\b|\bPRODUCTION_[A-Z0-9_]+\b)/u;
-const RELEASE_CREDENTIAL_BOUNDARY =
-  /(?:environment\s*:\s*release\b|(?:secrets|vars)\.PRODUCTION_[A-Z0-9_]+)/u;
+const PRODUCTION_CREDENTIAL =
+  /(?:environment\s*:\s*release\b|\b(?:secrets|vars)\s*(?:\.\s*|\[\s*["'])(?:PRODUCTION_|CLOUDFLARE_|CF_ACCESS_|DEPLOYMENT_PROTECTED_CONFIG))/u;
 
 function flagValues(command, flag) {
   const occurrences = [...command.matchAll(FLAG_OCCURRENCE(flag))];
@@ -129,19 +129,23 @@ function hostedMutationLines(source) {
   return mutations;
 }
 
-/** Reject a hosted production mutation or production credential boundary outside release.yml. */
+/**
+ * Reject a hosted production mutation or production credential anywhere in this
+ * repository. A deployment runs from the operator's own private repository, so a
+ * workflow here has no reason to change a remote resource at all.
+ */
 export function validateProductionMutationSurface(relativePath, source) {
-  if (relativePath === RELEASE_WORKFLOW) return [];
   const failures = [];
-  if (RELEASE_CREDENTIAL_BOUNDARY.test(source)) {
+  if (PRODUCTION_CREDENTIAL.test(source)) {
     failures.push(
-      `Production deploy policy (${relativePath}): production credentials belong only to ${RELEASE_WORKFLOW}.`,
+      `Production deploy policy (${relativePath}): production credentials do not belong in this repository.`,
     );
   }
   const mutations = hostedMutationLines(source);
-  if (EXPLICIT_PRODUCTION_TARGET.test(source) && mutations.length > 0) {
+  const inWorkflow = relativePath.startsWith(".github/");
+  if (mutations.length > 0 && (inWorkflow || EXPLICIT_PRODUCTION_TARGET.test(source))) {
     failures.push(
-      `Production deploy policy (${relativePath}): hosted production mutation is permitted only in ${RELEASE_WORKFLOW}.`,
+      `Production deploy policy (${relativePath}): a hosted production mutation does not belong in this repository.`,
     );
   }
   return failures;
@@ -198,103 +202,8 @@ function workflowJobSteps(job) {
   return steps;
 }
 
-function runBlocks(source) {
-  const lines = source.split(/\r?\n/u);
-  const blocks = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const match = /^(\s*)(?:-\s+)?run:\s*(.*)$/u.exec(lines[index]);
-    if (match === null) continue;
-    const indentation = match[1].length;
-    const content = [match[2]];
-    for (index += 1; index < lines.length; index += 1) {
-      const line = lines[index];
-      if (line.trim().length === 0) {
-        content.push(line);
-        continue;
-      }
-      const nextIndentation = /^\s*/u.exec(line)?.[0].length ?? 0;
-      if (nextIndentation <= indentation) {
-        index -= 1;
-        break;
-      }
-      content.push(line);
-    }
-    blocks.push(content.join("\n"));
-  }
-  return blocks;
-}
-
-function validateScriptApiConflictPaths(job) {
-  const failures = [];
-  const paths = new Map();
-  for (const block of runBlocks(job)) {
-    const lines = block.split("\n").filter((line) => !/^\s*#/u.test(line));
-    const captures = [];
-    for (const [index, line] of lines.entries()) {
-      const match = /^(\s*)(\w+)="\$\((npx\s+wrangler\s+versions\s+upload\s+.+)\)"\s*$/u.exec(line);
-      if (!match || !/\s--strict\b/u.test(match[3])) continue;
-      const exitVariable = `${match[2].replace(/_output$/u, "")}_exit`;
-      // Bootstrap retries are captures too, but have no separate exit capture.
-      if (lines[index + 1]?.trim() !== `${exitVariable}=$?`) continue;
-      captures.push({ index, output: match[2], command: match[3], exitVariable });
-    }
-    for (const [position, capture] of captures.entries()) {
-      const environment = flagValues(capture.command, "--env").values[0];
-      const scope = lines.slice(capture.index + 2, captures[position + 1]?.index ?? lines.length);
-      const candidates = paths.get(environment) ?? [];
-      candidates.push({ ...capture, scope });
-      paths.set(environment, candidates);
-    }
-  }
-
-  for (const [target, label] of [
-    ["$worker_env", "ordinary"],
-    ["app", "app"],
-    ["mcp", "mcp"],
-  ]) {
-    const prefix = `Production deploy policy (release workflow, ${label} upload)`;
-    const candidates = paths.get(target) ?? [];
-    const missing = () =>
-      failures.push(
-        `${prefix}: this path must recognize the script-API conflict and retry without --strict.`,
-      );
-    if (candidates.length !== 1) {
-      missing();
-      continue;
-    }
-    const { output, command, exitVariable, scope } = candidates[0];
-    const guardIndex = scope.findIndex((line) => line.includes("last updated via the script API"));
-    if (guardIndex < 0) {
-      missing();
-      continue;
-    }
-    const guard = scope[guardIndex];
-    const expected = `if [[ "$${output}" == *'last updated via the script API'* && "$${output}" == *'Aborting the upload operation because of conflicts'* ]]; then`;
-    if (
-      guard.trim() !== expected ||
-      !scope
-        .slice(0, guardIndex)
-        .some((line) => line.trim() === `if [[ $${exitVariable} -ne 0 ]]; then`)
-    ) {
-      failures.push(
-        `${prefix}: the script-API override must match both messages on this output, so it cannot swallow an unrelated strict conflict.`,
-      );
-      continue;
-    }
-    const indentation = /^\s*/u.exec(guard)[0].length;
-    const arm = [];
-    for (const line of scope.slice(guardIndex + 1)) {
-      if (line.trim() && /^\s*/u.exec(line)[0].length <= indentation) break;
-      arm.push(line.trim());
-    }
-    const retryCommand = command.replace(/\s--strict\b/u, "").replace(/\s+2>&1$/u, "");
-    if (!arm.includes(`${output}="$(${retryCommand})"`)) missing();
-  }
-  return failures;
-}
-
-/** Validate the static authority and secret-handling boundary of release.yml. */
-export function validateProductionWorkflowSource(source) {
+/** Validate that release.yml only ever publishes the exact commit that passed CI. */
+export function validateReleaseWorkflowSource(source) {
   const failures = [];
   requireSource(source, /\bworkflow_run\s*:/u, "workflow_run CI trigger", failures);
   requireSource(
@@ -424,158 +333,6 @@ export function validateProductionWorkflowSource(source) {
     );
   }
 
-  const job = workflowJobSource(source, "production-deploy");
-  if (job.length === 0) {
-    failures.push("Production deploy policy (release workflow): missing production-deploy job.");
-    return failures;
-  }
-  const outsideProductionJob = source.replace(job, "");
-  if (hostedMutationLines(outsideProductionJob).length > 0) {
-    failures.push(
-      "Production deploy policy (release workflow): every hosted mutation must remain inside the gated production-deploy job.",
-    );
-  }
-  requireSource(
-    job,
-    /needs\s*:\s*immutable-release\b/u,
-    "immutable-release production dependency",
-    failures,
-  );
-  requireSource(
-    job,
-    /if\s*:\s*[^\n]*needs\.immutable-release\.outputs\.release_authorized\s*==\s*["']true["']/u,
-    "release_authorized production-job gate",
-    failures,
-  );
-  requireSource(
-    job,
-    /concurrency\s*:[\s\S]*?group\s*:\s*dmarc-reporties-production-deploy\b[\s\S]*?queue\s*:\s*max\b/u,
-    "queued production deployment concurrency",
-    failures,
-  );
-  requireSource(job, /environment\s*:\s*release\b/u, "release GitHub environment", failures);
-  requireSource(
-    job,
-    /DEPLOYMENT_ENVIRONMENT\s*:\s*production\b/u,
-    "production deployment target",
-    failures,
-  );
-  requireSource(
-    job,
-    /node\s+scripts\/ci\/verify-production-authority\.mjs\b/u,
-    "verify-production-authority exact-SHA gate",
-    failures,
-  );
-  requireSource(
-    job,
-    /--ci-success-conclusion\b/u,
-    "ci-success job conclusion verification",
-    failures,
-  );
-  requireSource(
-    job,
-    /node\s+scripts\/ci\/rehearse-migrations\.mjs\b/u,
-    "pre-migration production snapshot rehearsal",
-    failures,
-  );
-  requireSource(
-    job,
-    /node\s+scripts\/ci\/prepare-production-config\.mjs\b/u,
-    "prepare-production-config fail-closed gate",
-    failures,
-  );
-  requireSource(
-    job,
-    /node\s+scripts\/ci\/write-production-secret-files\.mjs\b/u,
-    "write-production-secret-files upload boundary",
-    failures,
-  );
-  requireSource(
-    job,
-    /wrangler\s+versions\s+upload[^\n]*--strict\b[^\n]*--env\s+app\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/app-secrets\.json["']?/u,
-    "strict upload with the app secret file",
-    failures,
-  );
-  requireSource(
-    job,
-    /wrangler\s+versions\s+upload[^\n]*--strict\b[^\n]*--env\s+mcp\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/mcp-secrets\.json["']?/u,
-    "strict upload with the MCP secret file",
-    failures,
-  );
-  // A binding written straight through the script API marks the Worker as
-  // last-updated-out-of-band, and `versions upload --strict` then refuses it,
-  // stranding a release after migrations have already applied. The release is
-  // the authority over out-of-band edits, so each strict upload retries without
-  // --strict for that one message and no other conflict.
-  failures.push(...validateScriptApiConflictPaths(job));
-
-  const missingWorkerMessage =
-    "You cannot upload a new version of a Worker that does not yet exist.";
-  const structuredMissingWorkerGuards = job
-    .split("\n")
-    .filter((line) => line.includes("[code: 10211]"));
-  if (structuredMissingWorkerGuards.some((line) => !line.includes(missingWorkerMessage))) {
-    failures.push(
-      "Production deploy policy (release workflow): every bootstrap branch must recognize the text-only missing-Worker upload error.",
-    );
-  }
-  const secretLifecycle = runBlocks(job).find(
-    (block) =>
-      /node\s+scripts\/ci\/write-production-secret-files\.mjs\b/u.test(block) &&
-      /wrangler\s+versions\s+upload[^\n]*--env\s+app\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/app-secrets\.json["']?/u.test(
-        block,
-      ) &&
-      /wrangler\s+versions\s+upload[^\n]*--env\s+mcp\b[^\n]*--secrets-file\s+["']?\$RUNNER_TEMP\/mcp-secrets\.json["']?/u.test(
-        block,
-      ) &&
-      /\btrap\s+[^\n]*\bEXIT\b/u.test(block),
-  );
-  if (secretLifecycle === undefined) {
-    failures.push(
-      "Production deploy policy (release workflow): secret-file creation, both uploads and the EXIT cleanup trap must share one run lifecycle.",
-    );
-  }
-  requireSource(
-    job,
-    /node\s+scripts\/ci\/verify-deployed-triggers\.mjs\b/u,
-    "deployed route and trigger readback",
-    failures,
-  );
-  requireSource(job, /final-production-deployment-status/u, "final deployment status", failures);
-  const productionSteps = workflowJobSteps(job);
-  const restoreBoundary = productionSteps.findIndex(
-    (step) => step.name === "Record and prove a restorable pre-migration database boundary",
-  );
-  const migrationRehearsal = productionSteps.findIndex(
-    (step) =>
-      step.name ===
-      "Rehearse pending migrations against a disposable copy of the production snapshot",
-  );
-  const deployedOriginWait = productionSteps.findIndex(
-    (step) => step.name === "Wait for the deployed origin to serve this released build",
-  );
-  const finalStatus = productionSteps.findIndex(
-    (step) =>
-      step.name === "Publish final-production-deployment-status only after every gate passes",
-  );
-  if (
-    restoreBoundary < 0 ||
-    migrationRehearsal < 0 ||
-    deployedOriginWait < 0 ||
-    finalStatus < 0 ||
-    restoreBoundary >= migrationRehearsal ||
-    migrationRehearsal >= finalStatus ||
-    deployedOriginWait >= finalStatus
-  ) {
-    failures.push(
-      "Production deploy policy (release workflow): the restorable migration boundary, pre-migration rehearsal and deployed-origin readiness must precede final deployment status.",
-    );
-  }
-  if (hostedMutationLines(job).length === 0) {
-    failures.push(
-      "Production deploy policy (release workflow): no hosted production mutation found.",
-    );
-  }
   return failures;
 }
 
@@ -628,8 +385,8 @@ async function executableFilesBelow(directory) {
 }
 
 /**
- * Validate the checked-in package and workflow commands that can deploy or
- * mutate production. Local-only Wrangler commands are intentionally outside
+ * Validate the checked-in package and workflow commands that build a production
+ * bundle, and that nothing here can deploy one. Local-only Wrangler commands are intentionally outside
  * this policy; they do not have production credentials or a production target.
  */
 export async function validateProductionDeployInvocations(root) {
@@ -660,31 +417,17 @@ export async function validateProductionDeployInvocations(root) {
 
   const workflowRoot = path.join(root, ".github/workflows");
   const workflowPaths = await filesBelow(workflowRoot);
-  let workflowInvocationCount = 0;
   for (const workflowPath of workflowPaths) {
     const relativePath = path.relative(root, workflowPath);
     const source = await readFile(workflowPath, "utf8");
     failures.push(...validateProductionMutationSurface(relativePath, source));
     for (const { command, label } of productionCommandsFromWorkflow(source, relativePath)) {
-      workflowInvocationCount += 1;
       failures.push(...validateProductionDeployCommand(command, label));
     }
   }
-  if (workflowInvocationCount === 0) {
-    failures.push(
-      "Production deploy policy: no production Wrangler invocation found under .github/workflows/.",
-    );
-  }
-
   const releasePath = path.join(root, RELEASE_WORKFLOW);
   try {
-    const releaseSource = await readFile(releasePath, "utf8");
-    if (
-      EXPLICIT_PRODUCTION_TARGET.test(releaseSource) ||
-      hostedMutationLines(releaseSource).length > 0
-    ) {
-      failures.push(...validateProductionWorkflowSource(releaseSource));
-    }
+    failures.push(...validateReleaseWorkflowSource(await readFile(releasePath, "utf8")));
   } catch (error) {
     failures.push(`Production deploy policy: unable to read ${RELEASE_WORKFLOW}: ${error.message}`);
   }

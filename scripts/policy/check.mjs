@@ -35,16 +35,10 @@ const workerNames = [
   "public",
 ];
 const workflowRoot = path.join(root, ".github/workflows");
-// GitHub-hosted runners are unavailable on this account. A hosted job fails before
-// allocation with a billing annotation and no steps, which reads as an infrastructure
-// flake rather than a configuration error, so the labels are pinned here instead:
-// the ARC scale set, and the Zoomies runner fleet with its medium and small pools (m7kni/ci-fleet).
-const selfHostedRunnerLabels = new Set([
-  "arc-arm64",
-  "ci-fleet-x64",
-  "ci-fleet-x64-medium",
-  "ci-fleet-x64-small",
-]);
+// Anyone can open a pull request here, and its workflow code runs on the runner it
+// names. A self-hosted runner would run that code inside somebody's network, so only
+// the standard GitHub-hosted Linux labels are accepted.
+const hostedRunnerLabels = new Set(["ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm"]);
 const REVIEW_CONCERNS = [
   "Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.",
   "Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.",
@@ -81,6 +75,13 @@ async function filesBelow(directory, extension, requireMatch = true) {
     );
   }
   return result;
+}
+
+async function workflowFiles() {
+  const byExtension = await Promise.all(
+    [".yml", ".yaml"].map((extension) => filesBelow(workflowRoot, extension, false)),
+  );
+  return byExtension.flat();
 }
 
 function checkObservability(config, failures) {
@@ -599,11 +600,17 @@ function splitTopLevelSqlList(source) {
 
 function checkWorkflowRunners(relativePath, source, failures) {
   for (const [index, line] of source.split("\n").entries()) {
-    const label = /^\s*runs-on:\s*(\S+)\s*$/u.exec(line)?.[1];
-    if (label === undefined) continue;
-    if (selfHostedRunnerLabels.has(label)) continue;
+    // A list, a group, an expression or a value on the next line cannot be read as one
+    // hosted label, so each is refused as well.
+    const declared = /^\s*(?:-\s+)?["']?runs-on["']?\s*:(.*)$/u.exec(line)?.[1];
+    if (declared === undefined) continue;
+    const label = declared
+      .replace(/\s#.*$/u, "")
+      .trim()
+      .replace(/^(["'])(.*)\1$/u, "$2");
+    if (hostedRunnerLabels.has(label)) continue;
     failures.push(
-      `${relativePath}:${index + 1}: runs-on must be a self-hosted label (${[...selfHostedRunnerLabels].join(", ")}), not ${label}.`,
+      `${relativePath}:${index + 1}: runs-on must be a GitHub-hosted label (${[...hostedRunnerLabels].join(", ")}), not ${label === "" ? "a nested value" : label}.`,
     );
   }
 }
@@ -685,7 +692,7 @@ async function main() {
   }
 
   try {
-    for (const workflowPath of await filesBelow(workflowRoot, ".yml", false)) {
+    for (const workflowPath of await workflowFiles()) {
       checkWorkflowRunners(
         path.relative(root, workflowPath),
         await readFile(workflowPath, "utf8"),

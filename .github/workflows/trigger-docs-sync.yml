@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: ci-fleet-x64-small
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
 
@@ -34,9 +34,10 @@ jobs:
         id: bao
         uses: rknightion/.github/.github/actions/broker-token@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
         with:
-          permission-set: dmarc-reporties-docs-write
-          role: dmarc-reporties-docs-write
-          join-tailnet: "false"
+          permission-set: trustheader-docs-write
+          role: trustheader-docs-write
+          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
+          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
 
       - name: Trigger documentation rebuild
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4

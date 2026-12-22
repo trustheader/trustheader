@@ -18,27 +18,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Evidence check.
-  # Private m7kni repo: every pull request needs an issue, a `Task: none, <reason>` line or a
-  # Renovate or release-please footer. The check run is "ac-evidence / Acceptance evidence". The
-  # pull request body is read when the run starts; `edited` is not a trigger, so push a commit to re-check.
+  # A pull request that closes an issue shows evidence for each of its acceptance criteria. Pull
+  # requests from forks and pull requests that close nothing pass without it. The check run is
+  # "ac-evidence / Acceptance evidence". The pull request body is read when the run starts;
+  # `edited` is not a trigger, so push a commit to re-check.
   ac-evidence:
     permissions:
       contents: read
       issues: read
       pull-requests: read
     uses: rknightion/.github/.github/workflows/ac-evidence.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
-    with:
-      enforce-all-prs: true
-      runs-on: ci-fleet-x64-small
-      harden: false
 
   # The check a ruleset requires. A skipped or cancelled dependency fails it.
   pr-metadata-success:
     name: pr-metadata-success
     needs: [ac-evidence]
     if: always()
-    runs-on: ci-fleet-x64-small
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:

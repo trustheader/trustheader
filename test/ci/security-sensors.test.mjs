@@ -3,36 +3,32 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
-const aggregateJobSource = source.match(/  ci-success:[\s\S]*$/u)?.[0];
+const aggregateJobSource = source.match(/ {2}ci-success:[\s\S]*$/u)?.[0];
 if (!aggregateJobSource) throw new Error("CI aggregate job not found");
 const script = source.match(/<<'JS'\n([\s\S]*?)\n\s+JS\s*$/u)?.[1];
 if (!script) throw new Error("CI aggregate program not found");
 
-// actionlint and zizmor are jobs that run on pull requests only; the backlog freeze is a step of
-// ci-success (its outcome arrives as FREEZE), with the same pass-on-PR, skipped-elsewhere rule.
-const pullRequestOnly = ["actionlint", "zizmor"];
+const pullRequestOnly = ["actionlint", "zizmor", "dependency-review"];
+const pushOnly = ["codeql", "docker-security"];
 // The acceptance-evidence check reads the pull request body, so it runs in pr-metadata.yml.
 const metadataSource = readFileSync(".github/workflows/pr-metadata.yml", "utf8");
 
 function aggregate(overrides = {}, event = "pull_request", heavyOutput = "true") {
-  // Off a pull request the pull-request-only jobs are skipped, so that is their default there.
-  const offPullRequest = event !== "pull_request";
+  // Each event skips the other event's jobs, so that is their default there.
+  const skipped = event === "pull_request" ? pushOnly : pullRequestOnly;
   const results = Object.fromEntries(
-    ["changes", "static", "heavy", ...pullRequestOnly]
+    ["changes", "static", "heavy", ...pullRequestOnly, ...pushOnly]
       .filter((name) => overrides[name] !== null)
       .map((name) => [
         name,
         {
-          result:
-            overrides[name] ??
-            (offPullRequest && pullRequestOnly.includes(name) ? "skipped" : "success"),
+          result: overrides[name] ?? (skipped.includes(name) ? "skipped" : "success"),
           ...(name === "changes" ? { outputs: { heavy: heavyOutput } } : {}),
         },
       ]),
   );
   const output = [];
-  const freeze = overrides.freeze ?? (offPullRequest ? "skipped" : "success");
-  const process = { env: { RESULTS: JSON.stringify(results), EVENT: event, FREEZE: freeze } };
+  const process = { env: { RESULTS: JSON.stringify(results), EVENT: event } };
   vm.runInNewContext(script, {
     process,
     console: { log: (line) => output.push(line), error: (line) => output.push(line) },
@@ -40,38 +36,29 @@ function aggregate(overrides = {}, event = "pull_request", heavyOutput = "true")
   return { exitCode: process.exitCode ?? 0, output };
 }
 
+// Renovate bumps this whole string (see renovate.json), so keep it in one piece.
+const sharedWorkflowPin =
+  "rknightion/.github/.github/workflows/ac-evidence.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2";
+
 describe("CI sensor aggregate", () => {
-  it("requires the gate while logging inapplicable sensors as skipped", () => {
-    const result = aggregate();
-    expect(result.exitCode).toBe(0);
-    expect(result.output).toHaveLength(4);
-    expect(result.output).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("dependency-review: inapplicable"),
-        expect.stringContaining("scorecard: inapplicable"),
-        expect.stringContaining("codeql: inapplicable"),
-        expect.stringContaining("docker-security: inapplicable"),
-      ]),
-    );
-    expect(result.output.every((line) => line.includes("skipped, not passed"))).toBe(true);
-    expect(result.output.some((line) => line.includes("success"))).toBe(false);
+  it("requires the gate and names the one sensor it does not count", () => {
+    for (const event of ["pull_request", "push"]) {
+      expect(aggregate({}, event)).toEqual({
+        exitCode: 0,
+        output: ["scorecard: scheduled only; not counted for this commit"],
+      });
+    }
   });
 
   it.each(["failure", "cancelled", "skipped"])("rejects an applicable result of %s", (result) => {
     expect(aggregate({ actionlint: result }).exitCode).toBe(1);
   });
 
-  it("folds the backlog freeze into the aggregate as a step outcome, not a job", () => {
-    expect(source).not.toMatch(/^ {2}backlog-freeze:/mu);
-    expect(aggregateJobSource).toContain("id: backlog-freeze");
-    expect(aggregateJobSource).toContain("FREEZE: ${{ steps.backlog-freeze.outcome }}");
-    expect(aggregateJobSource).not.toMatch(/needs: \[[^\]]*backlog-freeze/u);
-    for (const outcome of ["failure", "cancelled", "skipped"]) {
-      expect(aggregate({ freeze: outcome }, "pull_request").exitCode).toBe(1);
-    }
-    expect(aggregate({ freeze: undefined }, "pull_request").exitCode).toBe(0);
-    expect(aggregate({ freeze: "success" }, "push").exitCode).toBe(1);
-    expect(aggregate({ freeze: "skipped" }, "push").exitCode).toBe(0);
+  it("waits for every job it judges", () => {
+    const needs = /needs: \[([^\]]+)\]/u.exec(aggregateJobSource)?.[1].split(", ");
+    expect(needs?.toSorted()).toEqual(
+      ["changes", "static", "heavy", ...pullRequestOnly, ...pushOnly].toSorted(),
+    );
   });
 
   it("runs actionlint on pull requests only", () => {
@@ -102,25 +89,45 @@ describe("CI sensor aggregate", () => {
     }
   });
 
-  it("calls only the pinned actionlint and zizmor reusables, with ac-evidence in pr-metadata.yml", () => {
-    expect(source).toContain(
-      "rknightion/.github/.github/workflows/actionlint.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2",
-    );
-    expect(source).toContain(
-      "rknightion/.github/.github/workflows/zizmor.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2",
-    );
+  it("requires the push-only jobs to pass on a push and be skipped on a pull request", () => {
+    for (const name of pushOnly) {
+      expect(source).toMatch(
+        new RegExp(` {2}${name}:\\n {4}if: github\\.event_name == 'push'\\n`, "u"),
+      );
+      for (const result of ["skipped", "failure", "cancelled", null]) {
+        expect(aggregate({ [name]: result }, "push").exitCode).toBe(1);
+      }
+      expect(aggregate({ [name]: "success" }, "pull_request").exitCode).toBe(1);
+    }
+  });
+
+  it("calls the pinned shared sensors, with scorecard on its own schedule", () => {
+    const pin = sharedWorkflowPin.slice(sharedWorkflowPin.indexOf("@"));
+    const reusable = (name) => `rknightion/.github/.github/workflows/${name}.yml${pin}`;
+    for (const name of [...pullRequestOnly, ...pushOnly]) {
+      expect(source).toContain(reusable(name));
+    }
+    const scorecard = readFileSync(".github/workflows/scorecard.yml", "utf8");
+    expect(scorecard).toContain(reusable("scorecard"));
+    expect(scorecard).toMatch(/^on:\n {2}schedule:/mu);
+    expect(source).not.toContain("workflows/scorecard.yml@");
+  });
+
+  it("keeps the acceptance-evidence check in pr-metadata.yml", () => {
     expect(source).not.toContain("workflows/ac-evidence.yml@");
-    expect(source).not.toMatch(/types: \[[^\]]*\bedited\b/u);
-    expect(metadataSource).toContain(
-      "rknightion/.github/.github/workflows/ac-evidence.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2",
-    );
-    // Rob dropped `edited` and `ready_for_review`: only opened, reopened, synchronize trigger CI/metadata.
-    expect(source).not.toMatch(/types: \[[^\]]*\bready_for_review\b/u);
-    expect(metadataSource).not.toMatch(/types: \[[^\]]*\bedited\b/u);
-    expect(metadataSource).toMatch(/types: \[opened, reopened, synchronize\]/u);
-    expect(source).not.toMatch(
-      /uses:\s*rknightion\/\.github\/\.github\/workflows\/(?:dependency-review|scorecard|codeql|docker-security)\.yml@/u,
-    );
+    expect(metadataSource).toContain(sharedWorkflowPin);
+    // Only opened, reopened and synchronize start a run, so a body edit costs nothing.
+    for (const workflow of [source, metadataSource]) {
+      expect(workflow).toMatch(/types: \[opened, reopened, synchronize\]/u);
+    }
+  });
+
+  it("gives a pull request no secret and no write token beyond its own comments", () => {
+    for (const workflow of [source, metadataSource]) {
+      expect(workflow).not.toContain("pull_request_target");
+      expect(workflow).not.toMatch(/\bsecrets\b/u);
+      expect(workflow).not.toMatch(/(?:contents|id-token|actions|packages): write/u);
+    }
   });
 
   it("installs Node before running the aggregate program", () => {

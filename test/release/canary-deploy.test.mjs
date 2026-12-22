@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -18,7 +18,6 @@ import {
 } from "../../scripts/release/canary-deploy.mjs";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
-const releaseWorkflowPath = path.join(repositoryRoot, ".github/workflows/release.yml");
 const canaryScriptPath = path.join(repositoryRoot, "scripts/release/canary-deploy.mjs");
 
 const WORKER_ORDER = [
@@ -1935,38 +1934,5 @@ describe("dashboard asset version-skew protection and version affinity", () => {
       "/assets/index-new123.css",
       "/assets/index-new123.js",
     ]);
-  });
-});
-
-describe("release.yml canary ramp workflow wiring", () => {
-  it("records previous active versions, avoids pre-canary full app deploy, and uses canary-deploy.mjs at 10% with built client index verification", () => {
-    const workflow = readFileSync(releaseWorkflowPath, "utf8");
-    const production = workflow.split("\n  production-deploy:\n")[1] ?? "";
-
-    const snapshotIndex = production.indexOf("node scripts/release/canary-deploy.mjs snapshot");
-    const uploadIndex = production.indexOf(
-      "- name: Upload the five ordinary Workers without plain upload secrets",
-    );
-    const rampIndex = production.indexOf("node scripts/release/canary-deploy.mjs ramp");
-    const domainsIndex = production.indexOf("- name: Attach declared custom domains");
-
-    expect(snapshotIndex).toBeGreaterThan(-1);
-    expect(uploadIndex).toBeGreaterThan(snapshotIndex);
-    expect(rampIndex).toBeGreaterThan(uploadIndex);
-    expect(domainsIndex).toBeGreaterThan(rampIndex);
-
-    // Ordinary releases must NEVER run an unconditional full production `wrangler deploy`
-    // for app before the canary ramp (only the conditional [code: 10211] missing-worker
-    // bootstrap uses wrangler.bootstrap.json).
-    const preRamp = production.slice(0, rampIndex);
-    expect(preRamp).not.toMatch(
-      /wrangler\s+deploy\b[^\n]*wrangler\.production\.json[^\n]*--env\s+app\b/u,
-    );
-    expect(production).not.toContain("Apply Durable Object class migration app:v2");
-
-    expect(production).toContain("--canary-percentage 10");
-    expect(production).toContain('--previous-versions "$RUNNER_TEMP/previous-versions.json"');
-    expect(production).toContain("--client-index dist/client/index.html");
-    expect(production).not.toMatch(/wrangler\s+versions\s+deploy[^\n]*--percentage\s+100/u);
   });
 });

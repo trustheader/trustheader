@@ -1,33 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-
-it("requires the synthetic receipt gate before publishing final production success", () => {
-  const workflow = readFileSync(".github/workflows/release.yml", "utf8");
-  const production = workflow.split("\n  production-deploy:\n")[1];
-  const steps = production.split(/\n {6}- name: /u);
-  const browser = steps.findIndex((step) =>
-    step.startsWith("Prove read-only production browser smoke\n"),
-  );
-  const proof = steps.findIndex((step) =>
-    step.startsWith("Confirm the released processor handled a synthetic public TLS report\n"),
-  );
-  const status = steps.findIndex((step) =>
-    step.startsWith("Publish final-production-deployment-status only after every gate passes\n"),
-  );
-  expect(proof, "missing mandatory post-deploy synthetic receipt gate").toBeGreaterThan(browser);
-  expect(browser).toBeGreaterThan(0);
-  expect(status).toBe(proof + 1);
-  expect(steps[proof]).toContain(
-    'run: node scripts/ci/release-ingest-proof.mjs --config "$RUNNER_TEMP/wrangler.production.json"',
-  );
-  for (const step of [steps[proof], steps[status]]) {
-    expect(step).not.toMatch(/^ {8}(?:if|continue-on-error):/mu);
-  }
-});
 
 it("the release CLI exits non-zero after public HTTP 201 without a processor receipt", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "release-ingest-proof-"));

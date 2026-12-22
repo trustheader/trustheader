@@ -5,13 +5,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { prepareProductionConfigs } from "../../scripts/ci/prepare-production-config.mjs";
-import { verifyReleaseAuthority } from "../../scripts/ci/verify-production-authority.mjs";
 import { writeProductionSecretFiles } from "../../scripts/ci/write-production-secret-files.mjs";
 import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../..");
 const temporaryPaths = [];
-const releasedSha = "0123456789abcdef0123456789abcdef01234567";
 
 function temporaryDirectory() {
   const directory = mkdtempSync(path.join(tmpdir(), "production-promotion-"));
@@ -58,61 +56,6 @@ afterEach(() => {
   for (const temporaryPath of temporaryPaths.splice(0)) {
     rmSync(temporaryPath, { force: true, recursive: true });
   }
-});
-
-describe("released-SHA production authority", () => {
-  function authority(overrides = {}) {
-    return {
-      checkoutSha: releasedSha,
-      ciBranch: "main",
-      ciConclusion: "success",
-      ciEvent: "push",
-      ciSha: releasedSha,
-      ciStatus: "completed",
-      ciSuccessConclusion: "success",
-      ciSuccessSha: releasedSha,
-      ciSuccessStatus: "completed",
-      ciWorkflow: "CI",
-      eventName: "workflow_run",
-      headRepository: "m7kni/dmarc-reporties",
-      releaseAuthorized: "true",
-      releaseSha: releasedSha,
-      releaseTargetSha: releasedSha,
-      repository: "m7kni/dmarc-reporties",
-      tagSha: releasedSha,
-      ...overrides,
-    };
-  }
-
-  it("accepts only a terminal successful exact-SHA main CI run whose ci-success passed and matching release", () => {
-    expect(verifyReleaseAuthority(authority())).toEqual({ releasedSha });
-  });
-
-  it.each([
-    ["releaseAuthorized", "false"],
-    ["eventName", "push"],
-    ["ciWorkflow", "Other"],
-    ["ciStatus", "in_progress"],
-    ["ciConclusion", "failure"],
-    ["ciEvent", "workflow_dispatch"],
-    ["ciBranch", "release"],
-    ["ciSuccessStatus", "in_progress"],
-    ["ciSuccessConclusion", "skipped"],
-    ["ciSuccessSha", "f".repeat(40)],
-    ["headRepository", "attacker/dmarc-reporties"],
-    ["checkoutSha", "f".repeat(40)],
-    ["tagSha", "f".repeat(40)],
-    ["releaseTargetSha", "f".repeat(40)],
-    ["ciSha", "f".repeat(40)],
-  ])("fails closed when %s does not prove release authority", (field, value) => {
-    expect(() => verifyReleaseAuthority(authority({ [field]: value }))).toThrow();
-  });
-
-  it("rejects abbreviated and malformed release SHAs", () => {
-    expect(() =>
-      verifyReleaseAuthority(authority({ releaseSha: releasedSha.slice(0, 12) })),
-    ).toThrow("full commit ID");
-  });
 });
 
 describe("production configuration preparation", () => {

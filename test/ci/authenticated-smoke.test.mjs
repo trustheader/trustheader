@@ -1,11 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath, URL } from "node:url";
-
 import { describe, expect, it, vi } from "vitest";
 
 import { authenticatedSmoke } from "../../scripts/ci/authenticated-smoke.mjs";
-
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 describe("post-deploy authenticated smoke", () => {
   it.each(["E2E_BASE_URL", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"])(
@@ -86,23 +81,4 @@ describe("post-deploy authenticated smoke", () => {
       expect(text).not.toHaveBeenCalled();
     },
   );
-
-  it("runs after all production version deployments and loads only the durable secret names", () => {
-    const workflow = readFileSync(`${repositoryRoot}/.github/workflows/release.yml`, "utf8");
-    const deployStep = workflow.indexOf(
-      "- name: Deploy all seven ordinary uploaded versions in dependency order",
-    );
-    const smokeStep = workflow.indexOf(
-      "- name: Prove authenticated and public production reachability",
-    );
-    const nextStep = workflow.indexOf("\n      - name:", smokeStep + 1);
-    const smokeBlock = workflow.slice(smokeStep, nextStep === -1 ? undefined : nextStep);
-
-    expect(deployStep).toBeGreaterThanOrEqual(0);
-    expect(smokeStep).toBeGreaterThan(deployStep);
-    expect(workflow).toContain("E2E_BASE_URL=%s\\nE2E_ALLOWED_ORIGIN=%s\\nPUBLIC_BASE_URL=%s\\n");
-    expect(smokeBlock).toContain("node scripts/ci/authenticated-smoke.mjs");
-    expect(smokeBlock).toContain("CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}");
-    expect(smokeBlock).toContain("CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}");
-  });
 });

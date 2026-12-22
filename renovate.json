@@ -1,6 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>m7kni/renovate-config"],
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "vulnerabilityAlerts": {
+    "automerge": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true
+  },
+  "automergeType": "pr",
+  "platformAutomerge": true,
   "prCreation": "immediate",
   "prConcurrentLimit": 2,
   "prFooter": "Task: none, dependency update",
@@ -18,7 +27,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "test/ci/security-sensors.test.mjs asserts the exact reusable-workflow pins the workflows call. Bump them in the same pull request as the workflows, or every hub bump fails the test. depTypeTemplate matches the fleet config's hub groups for a major update; minor and patch updates join the non-major group below. config:recommended ignores test/ for every manager, so ignorePaths above restates its list without the test and tests entries; nothing else under test/ is a package file today.",
+      "description": "test/ci/security-sensors.test.mjs asserts the exact reusable-workflow pins the workflows call. Bump them in the same pull request as the workflows, or every hub bump fails the test. depTypeTemplate matches the hub groups for a major update; minor and patch updates join the non-major group below. config:recommended ignores test/ for every manager, so ignorePaths above restates its list without the test and tests entries; nothing else under test/ is a package file today.",
       "managerFilePatterns": ["/^test/ci/security-sensors\\.test\\.mjs$/"],
       "matchStrings": [
         "\"(?<depName>[\\w.-]+/[\\w.-]+)/\\.github/workflows/[\\w.-]+\\.ya?ml@(?<currentDigest>[0-9a-f]{40}) # (?<currentValue>v\\d+\\.\\d+\\.\\d+)\""
@@ -54,6 +63,23 @@
   ],
   "packageRules": [
     {
+      "description": "Automerge GitHub Actions",
+      "matchManagers": ["github-actions"],
+      "labels": ["dep:gha"],
+      "automerge": true
+    },
+    {
+      "description": "Automerge patch, minor, pin and digest updates",
+      "matchUpdateTypes": ["patch", "minor", "pin", "digest"],
+      "automerge": true,
+      "labels": ["dep:low-risk"]
+    },
+    {
+      "description": "Never automerge release-please pull requests",
+      "matchFileNames": [".release-please-*.json"],
+      "automerge": false
+    },
+    {
       "matchUpdateTypes": [
         "minor",
         "patch",
@@ -68,7 +94,7 @@
       "groupSlug": "non-major-dependency-updates"
     },
     {
-      "description": "Cloudflare toolchain updates never automerge: the wave root merges them serially",
+      "description": "Cloudflare toolchain updates never automerge: a maintainer merges them one at a time",
       "matchPackageNames": ["wrangler", "@cloudflare/**"],
       "groupName": "cloudflare toolchain",
       "groupSlug": "cloudflare-toolchain",

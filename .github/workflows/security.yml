@@ -1,0 +1,26 @@
+name: Weekly security scan
+
+# The scans ci.yml runs on each push, repeated because advisories change when the code does not.
+on:
+  schedule:
+    - cron: "7 3 * * 5"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  codeql:
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+    uses: rknightion/.github/.github/workflows/codeql.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
+    with:
+      languages: '[{"language":"javascript-typescript","build-mode":"none"},{"language":"actions","build-mode":"none"}]'
+
+  docker-security:
+    permissions:
+      contents: read
+      security-events: write
+    uses: rknightion/.github/.github/workflows/docker-security.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2

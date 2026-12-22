@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   proof:
-    runs-on: ci-fleet-x64-medium
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       LOCALDOMAIN: ""
@@ -36,6 +36,7 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
+      - uses: rknightion/.github/.github/actions/setup-just@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
       - run: just setup
       - name: Run the selected unit tests and require a pass
         env:

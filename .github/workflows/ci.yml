@@ -20,7 +20,7 @@ jobs:
   # docs/** skips it; every push to main, other event, or doubtful answer runs everything.
   changes:
     name: changes
-    runs-on: ci-fleet-x64-small
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -54,18 +54,22 @@ jobs:
 
   static:
     name: Static checks
-    timeout-minutes: 10
-    runs-on: ci-fleet-x64-medium
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The public identifier policy reads every reachable commit, so a value
+          # added and then removed inside one pull request is still found.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
+      - uses: rknightion/.github/.github/actions/setup-just@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
       - run: just setup
       - name: Run formatting, lint, typecheck and policy checks
         run: just fmt-check lint gen-check typecheck policy-check
@@ -79,16 +83,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.heavy != 'false'
     timeout-minutes: 30
-    # Runs on the x86_64 runner fleet (m7kni/ci-fleet). Fleet runners use the LAN
-    # resolver, whose search list includes a domain with a wildcard record: an
-    # unstubbed lookup of a fixture name such as resolver-primary.example.invalid
-    # then resolved, through the search list, to a LAN address the fleet may not
-    # reach, and
-    # test/security/wave20-tenant-isolation/applied-route-matrix.test.mjs overran
-    # vitest's 5 s timeout waiting on it (about 1.5 s otherwise). An empty
-    # LOCALDOMAIN clears the search list for this job, so a .invalid name fails
-    # fast, as it did on ARC, without changing any test.
-    runs-on: ci-fleet-x64
+    # An empty LOCALDOMAIN clears the resolver's search list, so a .invalid
+    # fixture name fails at once instead of being tried under a runner's domain.
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
@@ -101,6 +98,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
+      - uses: rknightion/.github/.github/actions/setup-just@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
       - run: just setup
       - name: Install component-browser test runtime
         run: npx playwright install --with-deps chromium
@@ -137,13 +135,9 @@ jobs:
     permissions:
       contents: read
     uses: rknightion/.github/.github/workflows/actionlint.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
-    with:
-      runs-on: ci-fleet-x64-small
-      harden: false
 
   # zizmor fails a pull request on any finding (enforce). Pull request only: a push run uploads
-  # SARIF, which needs Code Security on this private repository, and it is not enabled. Runs on the
-  # fleet's small pool (its image bakes the zizmor the reusable pins); harden stays false there.
+  # SARIF for workflows a pull request has already checked.
   zizmor:
     if: github.event_name == 'pull_request'
     permissions:
@@ -153,44 +147,47 @@ jobs:
     uses: rknightion/.github/.github/workflows/zizmor.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
     with:
       enforce: true
-      runs-on: ci-fleet-x64-small
-      harden: false
 
-  # The organisation-enforced security configuration disables the four other shared sensors for
-  # this private repository: dependency-review, scorecard, codeql and docker-security. They are
-  # intentionally not called. zizmor is called above, on pull requests only.
-  ci-success:
-    name: ci-success
-    runs-on: ci-fleet-x64-small
-    if: always()
-    needs: [changes, static, heavy, actionlint, zizmor]
-    timeout-minutes: 5
-    # contents/pull-requests read: the folded backlog freeze step lists the pull request's files.
+  # Fails a pull request that adds a dependency with a known high-severity advisory.
+  dependency-review:
+    if: github.event_name == 'pull_request'
     permissions:
       contents: read
-      pull-requests: read
-    steps:
-      # The Backlog.md board is frozen history since the move to GitHub issues. A pull request may delete
-      # files under backlog/ (or move them out of it), never add or change one there. Folded in here from
-      # its own job (a few-second job that cost a runner start); it still fails ci-success on any
-      # offending file. Reads the file list from the API, so no pull request code is checked out.
-      - name: Refuse additions and changes under backlog/
-        id: backlog-freeze
-        if: ${{ always() && github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          touched=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
-            --jq '.[] | select(.filename | startswith("backlog/")) | select(.status != "removed") | "\(.status) \(.filename)"')
-          if [ -n "$touched" ]; then
-            echo "backlog/ is frozen: work is tracked in GitHub issues. Only deletions may touch it."
-            printf '%s\n' "$touched"
-            exit 1
-          fi
-          echo "No additions or changes under backlog/."
+      pull-requests: write # comments on failure; a fork's token stays read-only and does not comment
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
 
+  # Pushes to main only: both upload results to code scanning, which a fork's read-only token cannot
+  # do. A release follows a successful CI run on main, so it waits for them. security.yml repeats
+  # them weekly, when only the advisory data has changed.
+  codeql:
+    if: github.event_name == 'push'
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+    uses: rknightion/.github/.github/workflows/codeql.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
+    with:
+      languages: '[{"language":"javascript-typescript","build-mode":"none"},{"language":"actions","build-mode":"none"}]'
+
+  docker-security:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      security-events: write
+    uses: rknightion/.github/.github/workflows/docker-security.yml@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
+
+  # The one required check. It counts every sensor except scorecard, which only runs on a schedule
+  # against the default branch (scorecard.yml) and so has no result for a commit under test.
+  ci-success:
+    name: ci-success
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [changes, static, heavy, actionlint, zizmor, dependency-review, codeql, docker-security]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -198,7 +195,6 @@ jobs:
         if: always()
         env:
           RESULTS: ${{ toJSON(needs) }}
-          FREEZE: ${{ steps.backlog-freeze.outcome }}
           EVENT: ${{ github.event_name }}
         run: |
           node --input-type=module <<'JS'
@@ -206,17 +202,11 @@ jobs:
           const pullRequest = process.env.EVENT === "pull_request";
           const always = ["changes", "static"];
           // These run on pull requests only: they must pass there and be skipped everywhere else.
-          const pullRequestOnly = ["actionlint", "zizmor"];
-          const inapplicable = [
-            "dependency-review",
-            "scorecard",
-            "codeql",
-            "docker-security",
-          ];
+          const pullRequestOnly = ["actionlint", "zizmor", "dependency-review"];
+          // These run on pushes to main only, for the opposite reason.
+          const pushOnly = ["codeql", "docker-security"];
 
-          for (const name of inapplicable) {
-            console.log(`${name}: inapplicable under the enforced organisation policy; skipped, not passed`);
-          }
+          console.log("scorecard: scheduled only; not counted for this commit");
 
           const expect = (name, wanted) => {
             const job = results[name];
@@ -234,11 +224,5 @@ jobs:
             pullRequest && results.changes?.outputs?.heavy === "false" ? "skipped" : "success";
           expect("heavy", heavyWanted);
           for (const name of pullRequestOnly) expect(name, pullRequest ? "success" : "skipped");
-          // The backlog freeze is a step of this job, not a job: same rule, read from its outcome.
-          const freeze = process.env.FREEZE;
-          const freezeWanted = pullRequest ? "success" : "skipped";
-          if (freeze !== freezeWanted) {
-            console.error(`backlog-freeze: ${freeze} (wanted ${freezeWanted})`);
-            process.exitCode = 1;
-          }
+          for (const name of pushOnly) expect(name, pullRequest ? "skipped" : "success");
           JS

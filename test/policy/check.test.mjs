@@ -132,7 +132,7 @@ ${additionalImports.join("\n")}
     path.join(root, ".github/workflows/ci.yml"),
     `jobs:
   gate:
-    runs-on: ${options.runnerLabel ?? "arc-arm64"}
+    runs-on: ${options.runnerLabel ?? "ubuntu-latest"}
   deploy:
     environment: production
     steps:
@@ -432,17 +432,22 @@ describe("Workers policy check", () => {
     );
   });
 
-  it("rejects a workflow job on a GitHub-hosted runner", () => {
-    expect(runPolicy(createFixture({ runnerLabel: "ubuntu-latest" }))).toContain(
-      "runs-on must be a self-hosted label (arc-arm64, ci-fleet-x64, ci-fleet-x64-medium, ci-fleet-x64-small), not ubuntu-latest.",
+  it.each([
+    ["self-hosted", "self-hosted"],
+    ["private-fleet-x64", "private-fleet-x64"],
+    ["[self-hosted, linux]", "[self-hosted, linux]"],
+    ["${{ inputs.runner }}", "${{ inputs.runner }}"],
+    ["\n      group: private", "a nested value"],
+    ["'self-hosted' # ubuntu-latest", "self-hosted"],
+  ])("rejects a workflow job on runner %j", (runnerLabel, reported) => {
+    expect(runPolicy(createFixture({ runnerLabel }))).toContain(
+      `runs-on must be a GitHub-hosted label (ubuntu-latest, ubuntu-24.04, ubuntu-24.04-arm), not ${reported}.`,
     );
   });
 
-  it("accepts the runner fleet labels", () => {
-    for (const runnerLabel of ["ci-fleet-x64", "ci-fleet-x64-medium", "ci-fleet-x64-small"]) {
-      expect(runPolicy(createFixture({ runnerLabel }))).not.toContain(
-        "runs-on must be a self-hosted label",
-      );
+  it("accepts the GitHub-hosted labels", () => {
+    for (const runnerLabel of ["ubuntu-latest", '"ubuntu-24.04"', "ubuntu-24.04-arm # arm64"]) {
+      expect(runPolicy(createFixture({ runnerLabel }))).not.toContain("runs-on must be");
     }
   });
 
