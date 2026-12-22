@@ -64,8 +64,14 @@ names below are verified against `migrations/`.
 carries `UNIQUE (tenant_id, report_type, reporter_email, external_report_id, period_start,
 period_end)` (`migrations/0016_report_identity.sql:332-335`, the current shape after the table was
 rebuilt from the original `0001_initial.sql` constraint). An `INSERT` that collides on that tuple is
-a duplicate by construction; the write path does not separately check for an existing report before
-inserting.
+a duplicate by construction. The write path also looks for the identity first, to avoid needless work.
+
+**An untrusted aggregate report does not hold its identity against a trusted one.** Anyone can send a
+report with a guessed identity. When an operator upload or a report with a verified sender arrives and the
+stored report is excluded from analytics, the write path does two things in one transaction. It adds
+`[superseded by report <id>]` to the untrusted report's external ID, and it stores the new report under the
+identity. The untrusted report keeps its rows and raw message. TLS and failure reports carry no sender
+evidence that could rank one above another, so the first one stored keeps the identity.
 
 ## KV
 

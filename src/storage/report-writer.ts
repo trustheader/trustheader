@@ -292,13 +292,9 @@ export async function writeAggregateReport(
     return { status: "unmonitored", policyDomain: fields.policyDomain };
   }
 
-  const duplicate = await findDuplicate(db, input.tenantId, fields);
-  if (duplicate !== null) {
-    return {
-      status: "duplicate",
-      reportId: duplicate.id,
-      detailRowCount: input.report.records.length,
-    };
+  const existing = await findDuplicate(db, input.tenantId, fields);
+  if (existing !== null && !canBeSuperseded(existing, input.r2Key)) {
+    return duplicateAggregate(existing.id, input);
   }
 
   const nextId = options.idGenerator ?? generateIntegerId;
@@ -330,10 +326,12 @@ export async function writeAggregateReport(
   const excludedByDefault =
     assessment.excludeFromAnalyticsByDefault ||
     !authenticationEvidenceAllowsDefaultAnalytics(authenticationEvidence);
+  if (existing !== null && excludedByDefault) return duplicateAggregate(existing.id, input);
   const effectiveDisposition = excludedByDefault ? "exclude" : "include";
   const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
   const logicalRowCount =
     1 +
+    (existing === null ? 0 : 1) +
     (input.report.bimiReporting === undefined ? 0 : 1) +
     assessment.reasons.length +
     input.warnings.length +
@@ -440,6 +438,7 @@ export async function writeAggregateReport(
   }
 
   const statements: SqlCommand[] = [
+    ...(existing === null ? [] : [supersedeCommand(input.tenantId, existing.id, reportId)]),
     {
       sql: insertReportSql,
       params: [
@@ -497,13 +496,10 @@ export async function writeAggregateReport(
   try {
     await db.batch(statements);
   } catch (error: unknown) {
-    const concurrentDuplicate = await findDuplicate(db, input.tenantId, fields);
-    if (concurrentDuplicate !== null) {
-      return {
-        status: "duplicate",
-        reportId: concurrentDuplicate.id,
-        detailRowCount: input.report.records.length,
-      };
+    const concurrent = await findDuplicate(db, input.tenantId, fields);
+    // An untrusted report that arrived during this write does not win: the retry supersedes it.
+    if (concurrent !== null && (excludedByDefault || !canBeSuperseded(concurrent, input.r2Key))) {
+      return duplicateAggregate(concurrent.id, input);
     }
     throw error;
   }
@@ -714,13 +710,55 @@ function invalidFailureReport(): never {
   );
 }
 
+interface ExistingAggregate {
+  readonly id: number;
+  readonly r2_key: string;
+  readonly authenticity_provenance_source: string | null;
+  readonly authenticity_excluded_by_default: number | null;
+  readonly authenticity_effective_disposition: string | null;
+}
+
+/**
+ * Anyone can send a report, so an untrusted one must not hold an identity against a trusted one.
+ * A redelivery of the same receipt stays a duplicate: the authenticity refresh handles that.
+ */
+function canBeSuperseded(existing: ExistingAggregate, arrivingR2Key: string): boolean {
+  return (
+    existing.r2_key !== arrivingR2Key &&
+    existing.authenticity_provenance_source !== "operator-upload" &&
+    existing.authenticity_excluded_by_default === 1 &&
+    existing.authenticity_effective_disposition === "exclude"
+  );
+}
+
+/** Frees the identity and keeps the untrusted report, with its rows and raw message, to inspect. */
+function supersedeCommand(tenantId: string, existingId: number, reportId: number): SqlCommand {
+  return {
+    sql: `UPDATE report
+       SET external_report_id = external_report_id || ?
+       WHERE tenant_id = ? AND id = ?
+         AND authenticity_excluded_by_default = 1
+         AND authenticity_effective_disposition = 'exclude'`,
+    params: [` [superseded by report ${String(reportId)}]`, tenantId, existingId],
+  };
+}
+
+function duplicateAggregate(
+  reportId: number,
+  input: AggregateReportInput,
+): AggregateReportWriteResult {
+  return { status: "duplicate", reportId, detailRowCount: input.report.records.length };
+}
+
 async function findDuplicate(
   db: ReportDatabase,
   tenantId: string,
   fields: ReturnType<typeof requiredReportFields>,
-): Promise<{ id: number } | null> {
-  return db.first<{ id: number }>({
-    sql: `SELECT id FROM report
+): Promise<ExistingAggregate | null> {
+  return db.first<ExistingAggregate>({
+    sql: `SELECT id, r2_key, authenticity_provenance_source,
+         authenticity_excluded_by_default, authenticity_effective_disposition
+       FROM report
        WHERE tenant_id = ?
          AND report_type = 'dmarc-aggregate'
          AND reporter_email = ?

@@ -330,10 +330,10 @@ async function findDuplicate(
   const existing = await database.first<{
     readonly tenant_id: string;
     readonly id: number;
-    readonly report_type: string;
   }>({
-    sql: `SELECT tenant_id, id, report_type FROM report
+    sql: `SELECT tenant_id, id FROM report
       WHERE tenant_id = ?
+        AND report_type = 'tlsrpt'
         AND reporter_email = ?
         AND external_report_id = ?
         AND period_start = ?
@@ -350,12 +350,6 @@ async function findDuplicate(
   if (existing === null) return null;
   if (existing.tenant_id !== tenantId) {
     throw new Error("TLS-RPT writer lookup crossed its tenant boundary");
-  }
-  if (existing.report_type !== "tlsrpt") {
-    throw new MalformedInput(
-      "TLS-RPT dedupe tuple is already owned by a different report type",
-      "invalid-payload",
-    );
   }
   return { id: existing.id };
 }
