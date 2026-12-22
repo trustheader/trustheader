@@ -15,7 +15,7 @@ npx wrangler deploy --dry-run \
   --env <worker-environment>
 ```
 
-The checked-in CI deploy resolves deployment-only identifiers into an ephemeral file under the
+The operator's deployment workflow resolves deployment-only identifiers into an ephemeral file under the
 runner's scratch directory. Its commands use that same scratch directory as `--cwd` and pass the
 resolved file explicitly:
 
@@ -32,13 +32,14 @@ working directory must be `/tmp` locally or `$RUNNER_TEMP` in CI, and the config
 absolute repository or resolved configuration path. Do not rely on the current directory, a relative
 `wrangler.jsonc`, `--env`, or Wrangler's automatic discovery.
 
-`just check` runs `just policy-check`, which checks the checked-in production package and
-workflow invocations before the deploy dry-run. If the policy check fails, stop and inspect the
+`just check` runs `just policy-check`, which rejects any production Wrangler command in this
+repository's package scripts and workflows. The operations repository applies the path rule above to
+its own workflow. If the policy check fails, stop and inspect the
 command rather than deleting or reusing a generated configuration blindly.
 
 ## One-off classic zone-route creation
 
-Classic zone routes are deliberately outside routine CI changes. Release automation reads back the
+Classic zone routes are deliberately outside routine CI changes. The deployment workflow reads back the
 cron, classic-route, and custom-domain sets for all nine Worker environments and fails on drift. The
 `smtp_probe` Container Worker is built and rolled out with `wrangler deploy`; `versions upload` does
 not publish Container images. Use this procedure for a deliberate, attended route create, change, or

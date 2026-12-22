@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a new check, data source, integration or improvement.
+title: "feat: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This tracker is public. Leave out real monitored domains, report addresses, account, zone or
+        tenant identifiers, credentials and real report content. Use `example.invalid` and
+        `192.0.2.10` instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What a good outcome looks like
+      description: For a standards-based check, link the RFC section that governs it.
+    validations:
+      required: true

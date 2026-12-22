@@ -1,6 +1,6 @@
 # TrustHeader - self-hosted DMARC, SMTP TLS and email-security platform
 
-[![CI](https://github.com/m7kni/dmarc-reporties/actions/workflows/ci.yml/badge.svg)](https://github.com/m7kni/dmarc-reporties/actions/workflows/ci.yml)
+[![CI](https://github.com/trustheader/trustheader/actions/workflows/ci.yml/badge.svg)](https://github.com/trustheader/trustheader/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-trustheader.app-003f40)](https://trustheader.app/)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-003f40)](LICENSE)
 [![Runtime: Cloudflare Workers](https://img.shields.io/badge/runtime-Cloudflare_Workers-003f40)](wrangler.jsonc)
@@ -10,8 +10,8 @@ TrustHeader is a self-hosted email-security reporting and domain-posture platfor
 Cloudflare Workers. It ingests DMARC aggregate and failure reports and SMTP TLS reports, keeps
 original payloads in an immutable R2 archive, runs scheduled DNS and live SMTP posture assessments,
 hosts MTA-STS, BIMI and dynamic SPF policies, delivers alerts and compliance evidence packs, and
-exposes both an authenticated React console and a read-only MCP endpoint. The repository keeps the
-load-bearing name `dmarc-reporties`.
+exposes both an authenticated React console and a read-only MCP endpoint. Worker
+and package names keep the project's earlier name, `dmarc-reporties`.
 
 Anonymous mail-infrastructure endpoints (hosted policies, TLS-report HTTPS ingest and chat
 callbacks) live on a separate deployable Worker from the Cloudflare Access protected dashboard.
@@ -84,11 +84,14 @@ flowchart TD
 
 ## Quick start
 
-Use Node.js 24 or newer. The local harness starts four separate Worker processes (`app`, `ingest`,
+You need Git, Node.js 24 or newer and [`just`](https://just.systems/). No Cloudflare account is
+needed. The local harness starts four separate Worker processes (`app`, `ingest`,
 `processor` and `public`), disables remote bindings, and persists synthetic D1, R2, KV and Queue
 state under the ignored `.wrangler/dx-state` directory:
 
 ```sh
+git clone https://github.com/trustheader/trustheader.git
+cd trustheader
 just setup
 just build
 just run

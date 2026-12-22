@@ -5,15 +5,15 @@ scheduled rotation, or a scope change. This is the most safety-critical page in 
 order wrong and you turn a rotation into an outage, or leave an exposed credential live for longer
 than necessary.
 
-## What this repository actually stores, and where
+## What is stored, and where
 
 Release metadata authentication mints a short-lived GitHub App token from OpenBao. The Cloudflare
-and Access credentials used by `production-deploy` in `.github/workflows/release.yml` are stored in
-the protected **`release` GitHub Actions environment** — Settings → Environments → `release` on this
-repository — not in anything checked into the repository itself. Nothing in `wrangler.jsonc`, the
+and Access credentials used by the `production-deploy` job are stored in
+the protected **`release` GitHub Actions environment** of the private operations repository that runs
+it (Settings → Environments → `release`), never in this repository. Nothing in `wrangler.jsonc`, the
 source tree, or any committed file holds a live credential value.
 
-The `production-deploy` job (`.github/workflows/release.yml`, `environment: release`) reads these
+The `production-deploy` job (`environment: release` in the operations repository) reads these
 named secrets:
 
 | Secret | What reads it | What it authorises |
@@ -31,14 +31,14 @@ or chat.
 
 !!! danger "Order matters: mint and prove first, revoke last"
     1. Identify exactly which secret needs replacing and confirm what reads it, from the table above
-       or by re-checking `.github/workflows/release.yml` for any step this table has not kept pace with.
+       or by re-checking the deployment workflow for any step this table has not kept pace with.
     2. Create the replacement credential at its source (the Cloudflare dashboard or API for an API
        token; the Access service token issuer for `CF_ACCESS_CLIENT_ID`/`SECRET`), scoped to the
        minimum permissions the table above shows it actually needs.
     3. Write the new value into the `release` GitHub environment secret with the same name (and for
        `DEPLOYMENT_PROTECTED_CONFIG`, keep the companion readable environment variable in sync as its
        rollback preimage).
-    4. Trigger or re-run the `production-deploy` job on a verified release commit and confirm it
+    4. Trigger or re-run the `production-deploy` job for a published release and confirm it
        succeeds before doing anything else.
     5. Only after that run has succeeded, revoke the old credential at its source.
 
@@ -67,7 +67,7 @@ or chat.
 
 ## What this page cannot do
 
-This procedure depends on access to the GitHub repository's secret settings and to whatever issues
+This procedure depends on access to the operations repository's secret settings and to whatever issues
 credentials at their source (the Cloudflare account, the Access service-token issuer). If you do not
 have that access, the correct action is to stop here and involve whoever owns it — do not attempt a
 workaround, and do not create a substitute credential to route around the gap. This page deliberately

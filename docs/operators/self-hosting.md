@@ -590,8 +590,10 @@ census.
 
 ## 11. Enable routine CI deployment
 
-After the bootstrap is working, add these secrets to the private fork's protected `release`
-environment:
+This repository publishes releases and deploys nothing. To automate upgrades, use a private repository
+of your own whose workflow checks out a release tag and runs the
+[deployment steps](../operations/deployment.md) in order. Give it a protected `release` environment
+with these secrets:
 
 - `CLOUDFLARE_ACCOUNT_ID`
 - `CLOUDFLARE_API_TOKEN`
@@ -602,11 +604,9 @@ Use a least-privilege deployment token capable of uploading all nine Workers (or
 deploy) and managing their declared bindings, Queues and D1 migrations. The application and ingest
 runtime secrets remain on their Workers; they do not belong in GitHub.
 
-On every push, `.github/workflows/ci.yml` runs the complete gate. On `main`, `.github/workflows/release.yml`
-builds assets, resolves protected identifiers and hostnames into an ephemeral configuration,
-preflights all nine bundles, applies D1 migrations, uploads versions, and deploys them in dependency
-order. Its version-only release path does not create resources, custom domains, Email Routing rules
-or Access policies.
+Such a workflow builds the assets, resolves protected identifiers and hostnames into an ephemeral
+configuration, preflights the bundles, applies D1 migrations, uploads versions, and deploys them in
+dependency order. It does not create resources, Email Routing rules or Access policies.
 
 For a public-Worker change, verify the existing anonymous policy and TLS-report endpoints before
 deploying the new public version, then check them again afterward. A public endpoint is used by

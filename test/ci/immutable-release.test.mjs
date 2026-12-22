@@ -5,7 +5,7 @@ import { createOrVerifyImmutableRelease } from "../../scripts/ci/create-immutabl
 vi.mock("node:timers/promises", () => ({ setTimeout: async () => {} }));
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
-const repository = "m7kni/dmarc-reporties";
+const repository = "trustheader/trustheader";
 const tagPath = `/repos/${repository}/git/ref/tags/v1.2.3`;
 const releasePath = `/repos/${repository}/releases/tags/v1.2.3`;
 const files = {

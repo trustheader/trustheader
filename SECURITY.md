@@ -12,17 +12,9 @@ include a proof of concept in a public discussion, or send real report bodies,
 recipient addresses, credentials, tenant identifiers, or production hostnames
 in an initial report.
 
-For a public repository with private vulnerability reporting enabled, use
-GitHub's **Report a vulnerability** flow from the repository's Security tab.
-It creates a private report for the maintainers; do not open a public issue or
-start a public discussion instead.
-
-This repository is currently private. GitHub makes private vulnerability
-reporting available for public repositories, so enabling that setting is
-coupled to a future, separately authorised visibility transition. Until then,
-this policy does not publish a general public reporting channel. The recorded
-publication boundary and the evidence for it are in
-[`docs/security/private-vulnerability-reporting.md`](docs/security/private-vulnerability-reporting.md).
+Use GitHub's private vulnerability reporting: open the repository's **Security** tab and choose
+[**Report a vulnerability**](https://github.com/trustheader/trustheader/security/advisories/new).
+It creates a private advisory that only you and the maintainers can read.
 
 Expect an acknowledgement within three working days. If you have not heard
 anything within that window, assume the message did not arrive and send it
@@ -324,5 +316,4 @@ DNS providers, identity providers, or other connected services.
 Security changes should update this document when they alter a trust boundary,
 data-retention rule, authentication requirement, public endpoint, or stated
 limitation. The repository contains no live monitored-domain data, tenant
-identifiers, report addresses, or account credentials; keep it that way as the
-project moves toward public release.
+identifiers, report addresses, or account credentials; keep it that way.

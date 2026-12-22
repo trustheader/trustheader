@@ -1,6 +1,6 @@
 # Screen map - every surface in `src/client/` to an archetype
 
-Repo: `m7kni/dmarc-reporties` at `4f1c8c664eed`. Every `.jsx` surface under `src/client/` appears
+Repo: `trustheader/trustheader` at `4f1c8c664eed`. Every `.jsx` surface under `src/client/` appears
 below, including the ones not drawn, so nothing falls out of scope by omission. Non-surface files
 (`main.jsx`, `routes.js`, `chart.jsx`, `chart-palette.js`, `presentation.jsx`,
 `theme-preference.js`, `domain-sections.js`, `product-surfaces.jsx`, `surface-shared.jsx`,

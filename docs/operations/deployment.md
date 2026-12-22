@@ -1,18 +1,25 @@
 # Deployment
 
-How TrustHeader reaches production from a release on `main`, and what an operator running the checked-in
-pipeline can and cannot rely on. The full first-time bootstrap — creating resources, provisioning
+How a commit on `main` becomes a release, and how an operator's deployment workflow takes that
+release to production. The full first-time bootstrap — creating resources, provisioning
 Access, onboarding Email Routing — is [self-hosting](../operators/self-hosting.md); this page covers the routine,
-repeatable CI and release path defined in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
+repeatable path. CI and the release are defined here, in `.github/workflows/ci.yml` and
+`.github/workflows/release.yml`. The deployment is not: this public repository holds no deployment
+credential, environment or production value. The project's own production is deployed from a private
+operations repository, whose `production-deploy` job runs the scripts in `scripts/ci/` and
+`scripts/release/` from a checkout of the release. Other operators can follow the same steps by hand
+or from their own private repository.
 
 ## Pipeline shape
 
-Two workflows. `.github/workflows/ci.yml` runs on every pull request and push to `main` and gates on
+`.github/workflows/ci.yml` runs on every pull request and push to `main` and gates on
 `ci-success`. `.github/workflows/release.yml` runs after `CI` completes successfully on `main`:
 `immutable-release` creates or verifies an immutable release tag on a merged release-please pull
-request, `release-please` maintains the release pull request, and `production-deploy` promotes that
-exact released commit to production under `concurrency: dmarc-reporties-production-deploy`
-(`queue: max` — a second release waits rather than interrupting one already deploying).
+request, and `release-please` maintains the release pull request. Neither deploys anything.
+
+An operator then starts `production-deploy` with a release tag. It checks that the tag, the release
+target and a successful `ci-success` agree on one commit, and deploys that commit. One deployment runs
+at a time: a second waits rather than interrupting the first.
 
 ### The CI gate
 
@@ -33,11 +40,13 @@ Tracked `wrangler.jsonc` carries canonical `prd-trustheader*` resource names wit
 placeholder identifiers and `.example.invalid` hostnames. During local preflight,
 `scripts/ci/resolve-config.mjs --preflight` resolves relative paths to absolute paths and injects
 synthetic placeholder IDs into an ephemeral file outside the repository (`$RUNNER_TEMP`). During a
-production release, `resolve-config.mjs --deployment-environment production` reads
-`DEPLOYMENT_PROTECTED_CONFIG` from the `release` GitHub environment, injects live D1, KV, Secrets
+production deployment, `resolve-config.mjs --deployment-environment production` reads
+`DEPLOYMENT_PROTECTED_CONFIG` from the operations repository's `release` environment, injects live D1, KV, Secrets
 Store, rate-limit and hostname values, and `scripts/ci/prepare-production-config.mjs` validates the
 result and emits `wrangler.production.json` and `wrangler.bootstrap.json` under `$RUNNER_TEMP`. Every
-later step in the job operates on those resolved files, never on tracked `wrangler.jsonc`. See
+later step in the job operates on those resolved files, never on tracked `wrangler.jsonc`. Outside
+preflight, resolution refuses an all-zero identifier or `.invalid` hostname that is still in place.
+`OTLP_EXPORT_ENDPOINT` is one of those: set it in your own copy of `wrangler.jsonc` before resolving. See
 [configuration](configuration.md) for what else this step validates or strips.
 
 ### Migrate notification email destinations before the next release
@@ -99,7 +108,8 @@ through `scripts/ci/verify-deployed-triggers.mjs` and fails if any differs from 
 
 The route-less SMTP probe is deployed first with `wrangler deploy --strict --containers-rollout
 immediate` because Containers require `wrangler deploy` to build and roll out their image. Any new
-Durable Object class migration is applied next under `scripts/ci/verify-class-migrations.mjs`. The
+Durable Object class migration is applied next under the
+class-migration guard of the operations repository. The
 workflow records pre-release active Worker versions with `scripts/release/canary-deploy.mjs snapshot`,
 uploads the ordinary Workers (`relay_control`, `ingest`, `processor`, `report_auth_dns`, `relay`,
 plus `app` and `mcp` with ephemeral mode-`0600` secret files cleaned up by an `EXIT` trap), validates

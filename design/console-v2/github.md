@@ -1,4 +1,4 @@
-repo: m7kni/dmarc-reporties
+repo: trustheader/trustheader
 branch: main
 path: src/client
 

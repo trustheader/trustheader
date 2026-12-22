@@ -1,8 +1,9 @@
-# dmarc-reporties
+# TrustHeader
 
 Email-security reporting and posture platform on Cloudflare Workers: ingests DMARC aggregate and
-failure reports and SMTP TLS reports, assesses domain DNS posture, hosts MTA-STS policies. AGPL-3.0,
-private today and intended to go public.
+failure reports and SMTP TLS reports, assesses domain DNS posture, hosts MTA-STS policies. AGPL-3.0
+and public. Worker, queue and database names, telemetry identifiers and the npm package keep the
+earlier name `dmarc-reporties`: they are live contracts, so do not rename them.
 
 <!-- BEGIN vended: rknightion/.github -->
 ## Contributor rules (vended)
@@ -39,7 +40,7 @@ including test order and compatibility. For `review` or `code-review` use `pre-p
 
 ## Read before writing code
 
-These are frozen board documents under `.github/tracker/history/` (`doc-0004`, `doc-0005` and `doc-0003`).
+These are frozen design documents under `.github/tracker/history/` (`doc-0004`, `doc-0005` and `doc-0003`).
 
 - **Email security domain contract** - the frozen seams: storage layout, queue message shape, parser
   contract, check identity, config keys, Worker boundaries. A lane that invents a name this document
@@ -100,7 +101,7 @@ The line is purpose, not vocabulary. Naming a third party to attribute observed 
 integration usable, is data. Naming any product to say this tool is better than it is a comparison,
 and is forbidden.
 
-### The tracker is bound for a public repository
+### The repository and its tracker are public
 
 No real monitored domains, account or zone identifiers, custom hostname values, report addresses or
 tenant identifiers in issues, pull requests, fixtures, tests or docs. Write the shape, not the instance.
@@ -110,11 +111,13 @@ before committing.
 ### Never write a production Worker through the script API
 
 No settings PATCH, no binding edit, no `wrangler deploy` against a production Worker. Every production
-binding and code change goes through a release.
+binding and code change goes through a published release and the operator's deployment workflow,
+which lives in a private operations repository. This repository holds no deployment credential,
+environment or production value, and `just policy-check` refuses one.
 
 A script-API write marks the Worker last-updated-out-of-band, and the next
-`wrangler versions upload --strict` refuses it - after the release job has already applied migrations,
-so production is left half-advanced with new schema and old code. The release workflow
+`wrangler versions upload --strict` refuses it - after the deployment has already applied migrations,
+so production is left half-advanced with new schema and old code. The deployment
 recovers by retrying without `--strict`, but the out-of-band write is still silently discarded by the
 next deploy.
 
@@ -150,11 +153,11 @@ live resources; never bypass one with `--yes` or `JUST_YES=1`.
 ## Verification
 
 The standing proof for a UI change is the deployment exercised in Chromium as an authenticated
-person: source `codex/service-token.env` (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`; never
-print or copy the values), set `E2E_BASE_URL` to the deployed app origin and run
+person: load the Access service token of that deployment (`CF_ACCESS_CLIENT_ID`,
+`CF_ACCESS_CLIENT_SECRET`; never print or copy the values), set `E2E_BASE_URL` to the deployed app origin and run
 `npx playwright test --config e2e/playwright.config.mjs e2e/usability-workflows.spec.mjs`.
 `npm run test:e2e:deployed` is the full deployment-safe suite and `npm run test:e2e:seeded` is not
-deployment evidence. Production CI runs the authenticated smoke, public readiness verification and
+deployment evidence. The operator's deployment workflow runs the authenticated smoke, public readiness verification and
 deployed-asset freshness wait after every released Worker version is deployed. A lane that cannot get browser evidence records the exact
 command, the complete redacted output and the capability check it ran first
 (`rg --files e2e .github/workflows` and `rg -n "playwright|test:e2e|E2E_BASE_URL|CF_ACCESS_CLIENT"
@@ -195,16 +198,14 @@ an `Acceptance criteria` list of `- [ ] ACn` lines.
 - A pull request body says, on a line of its own, `Closes #N` with the `Acceptance evidence` table
   from `.github/pull_request_template.md` (one row per AC of each closed issue), `Refs #N` when it
   only relates to an issue, or `Task: none, <reason>` when there is no issue. The `ac-evidence` job
-  in `ci.yml` checks every pull request, and `ci-success` covers it.
-- Contributors never need the project board or the tracker tooling.
-- Board ids from before the move (`MSS-0042`) stay valid wherever code, commits or docs cite them.
-  `just issue <ID>` prints the issue each one became; `.github/tracker/id-map.json` is the map.
-- The Backlog.md board is gone; its documents are under `.github/tracker/history/`. A pull request
-  that adds or changes a file under `backlog/` fails the `backlog-freeze` job.
+  in `pr-metadata.yml` checks it, reported as `pr-metadata-success`.
+- Ids such as `MSS-0042` in code, commits and docs come from a retired private tracker. They are
+  labels only, with nothing to look up. Do not mint new ones.
 - Never delete an issue. The Renovate Dependency Dashboard stays open.
 - Issue bodies and comments carry no real monitored domains, account or zone identifiers, report
   addresses or tenant identifiers. Write the shape, not the instance.
 
-## Loop facts
+## Maintainer runs
 
-- `LOOP.md` - read at loop preparation: gates, release rules, environments and credential conventions, standing route exceptions, traps, cross-harness eligibility, resource mutexes and Grafana stacks for this repository's loops.
+The vended rules and skills mention a `LOOP.md`. This repository has none: a maintainer's run notes
+are private, and nothing in them is needed to contribute.

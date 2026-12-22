@@ -22,14 +22,9 @@ author = "Rob Knight"
 # stylesheets. It is a specification for building the client, not a page anyone
 # reads. Publishing it would put a second, competing description of every
 # surface next to the real one.
-# `security/private-vulnerability-reporting.md` records the future reporting
-# channel's publication prerequisite. The repository remains private, so the
-# page cannot accurately offer that channel until the owner authorises the
-# visibility transition tracked by MSS-0150.
 # `maintainers.md` is maintainer-only working notes, never published.
 exclude = [
     "design/trustheader/**",
-    "security/private-vulnerability-reporting.md",
     "maintainers.md",
 ]
 

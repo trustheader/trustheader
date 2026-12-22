@@ -278,7 +278,7 @@ export const PRE_RESOLUTION_RETENTION_BACKLOG_ALERT = retentionBacklogAlert({
 });
 
 const LIVENESS_RUNBOOK =
-  "https://github.com/m7kni/dmarc-reporties/blob/main/docs/runbooks/operational-liveness.md";
+  "https://github.com/trustheader/trustheader/blob/main/docs/runbooks/operational-liveness.md";
 
 function livenessAlert(input: {
   readonly kind: string;

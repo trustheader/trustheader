@@ -1,0 +1,47 @@
+name: Bug report
+description: Something behaves differently from what the docs or a standard says.
+title: "bug: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This tracker is public. Leave out real monitored domains, report addresses, account, zone or
+        tenant identifiers, credentials and real report content. Use `example.invalid` and
+        `192.0.2.10` instead.
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened
+      description: Include the exact message or status, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: Commands or steps, with a synthetic report or record if one is needed.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Release or commit
+      placeholder: v0.41.2
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Report ingest and parsing
+        - Domain assessment
+        - Console or API
+        - Hosted policies and TLS reports
+        - Alerts and exports
+        - SMTP probe or relay
+        - MCP
+        - Install, build or upgrade
+        - Documentation
+    validations:
+      required: true

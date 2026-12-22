@@ -11,16 +11,14 @@ facts is edited here; changes to the rest go to that repository.
 ## This repository
 
 <!-- vended:repo-facts:begin -->
-Thank you for helping improve dmarc-reporties. The most useful bounded
+Thank you for helping improve TrustHeader. The most useful bounded
 contributions are assessment checks, synthetic fixtures for reporter deviations,
 and sending-platform seeds. Please discuss a substantial change before starting
 it so its interface and evidence requirements are clear.
 
 Security vulnerabilities must follow [`SECURITY.md`](SECURITY.md), not a public
-issue. When this repository is public and native private vulnerability reporting
-is enabled, use the Security tab's **Report a vulnerability** flow. The policy
-does not publish an email address or PGP fingerprint; encrypted reporting is
-available on request through that private flow.
+issue: use **Report a vulnerability** on the repository's Security tab. Everyone
+taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ### Security, dependency, and reference-data changes
 
@@ -32,19 +30,13 @@ and the [reference-data inventory](docs/data-sources/README.md) before changing
 a package, Worker binding, or reference-data source. A dataset that lacks a
 documented AGPL-compatible redistribution position must not be bundled.
 
-The native security-reporting setting cannot be enabled while this repository
-is private. Its future visibility-coupled boundary is documented in
-[`docs/security/private-vulnerability-reporting.md`](docs/security/private-vulnerability-reporting.md);
-do not treat that document as authority to change repository visibility or
-provider settings.
-
 ### Development setup
 
-You need Git and Node.js 24 or newer. From a clean checkout:
+You need Git, Node.js 24 or newer and [`just`](https://just.systems/). From a clean checkout:
 
 ```sh
-git clone https://github.com/m7kni/dmarc-reporties.git
-cd dmarc-reporties
+git clone https://github.com/trustheader/trustheader.git
+cd trustheader
 just setup
 just build
 ```
@@ -231,6 +223,8 @@ source attribution available.
   `just deploy-dry-run`), which use synthetic placeholder identifiers and need no cloud credentials.
 - `just policy-check` scans every tracked file and its history for real identifiers. Run it from a
   clean clone: a checkout holding private local files can fail it, and CI is the source for it.
+  Replace a real identifier it finds. If it reports a public service, a published contact or an
+  invented fixture name, add that exact name to `scripts/policy/public-names.mjs`.
 - `just deploy-dry-run` validates the Worker bundles but does not deploy or prove external DNS, mail
   routing, Access policy, or live SMTP behaviour.
 - Keep changes focused, explain the evidence you ran, and call out anything not proven. Never include

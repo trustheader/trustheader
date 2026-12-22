@@ -2,7 +2,7 @@
 
 Source of the design: the ten archetype screens in this export, each drawn light and dark, plus
 two narrow shell variants. Source of the information architecture: `src/client/` in
-`m7kni/dmarc-reporties` at `4f1c8c664eed`. Source of the visual law: `m7kni/design-system`
+`trustheader/trustheader` at `4f1c8c664eed`. Source of the visual law: `m7kni/design-system`
 (`FOUNDATIONS.md`, `DESIGN.md`, `docs/patterns/`, `docs/voice.md`).
 
 **Standing copy rule for everything in this console, including code comments and commit
