@@ -270,7 +270,7 @@ function emailBody(input: AlertEmailInput): EmailBody {
         reassurance: "Open the alert to see the supporting evidence.",
         actionLabel: "Review alert",
         actionHref: input.surfaceHref,
-        subscriptionReason: "This channel receives " + input.eventType + " alerts.",
+        subscriptionReason: "This delivery channel receives " + input.eventType + " alerts.",
         settingsHref: input.settingsHref,
       };
     }
@@ -404,7 +404,8 @@ function genericAlertBody(input: GenericAlertEmail): EmailBody {
       reassurance: "This message contains no report evidence.",
       actionLabel: "View alert settings",
       actionHref: input.surfaceHref,
-      subscriptionReason: "You received this message because an operator requested a channel test.",
+      subscriptionReason:
+        "You received this message because an operator requested a delivery channel test.",
       settingsHref: input.settingsHref,
     };
   }
@@ -433,7 +434,7 @@ function genericAlertBody(input: GenericAlertEmail): EmailBody {
     reassurance: "This notification does not reproduce report contents or authentication detail.",
     actionLabel: "Review alert",
     actionHref: input.surfaceHref,
-    subscriptionReason: `You're receiving this because this channel is subscribed to ${input.eventType} alerts.`,
+    subscriptionReason: `You're receiving this because this delivery channel is subscribed to ${input.eventType} alerts.`,
     settingsHref: input.settingsHref,
   };
 }
@@ -467,7 +468,7 @@ function complianceBody(input: ComplianceRegressionEmail): EmailBody {
     reassurance:
       "This is a monitoring alert only. TrustHeader did not change mail flow or block a source.",
     actionLabel: `Review ${input.policyDomain}`,
-    subscriptionReason: `You're receiving this because this channel is subscribed to compliance regression alerts for ${input.policyDomain}.`,
+    subscriptionReason: `You're receiving this because this delivery channel is subscribed to compliance regression alerts for ${input.policyDomain}.`,
   });
 }
 
@@ -505,7 +506,7 @@ function newSenderBody(input: NewSenderEmail): EmailBody {
     reassurance:
       "New does not mean malicious. TrustHeader has not classified or blocked this source.",
     actionLabel: `Review ${input.sourceIp}`,
-    subscriptionReason: `You're receiving this because this channel is subscribed to new-sender alerts for ${input.policyDomain}.`,
+    subscriptionReason: `You're receiving this because this delivery channel is subscribed to new-sender alerts for ${input.policyDomain}.`,
   });
 }
 
@@ -537,7 +538,7 @@ function policyDowngradeBody(input: PolicyDowngradeEmail): EmailBody {
     ],
     reassurance: `This is a monitoring alert only. ${initiated}`,
     actionLabel: `Review ${input.policyDomain}`,
-    subscriptionReason: `You're receiving this because this channel is subscribed to DNS drift alerts for ${input.policyDomain}.`,
+    subscriptionReason: `You're receiving this because this delivery channel is subscribed to DNS drift alerts for ${input.policyDomain}.`,
   });
 }
 
@@ -572,7 +573,7 @@ function failureSpikeBody(input: FailureSpikeEmail): EmailBody {
     ],
     reassurance: "This is a monitoring alert only. TrustHeader has not blocked any source.",
     actionLabel: `Review ${input.policyDomain}`,
-    subscriptionReason: `You're receiving this because this channel is subscribed to failure spike alerts for ${input.policyDomain}.`,
+    subscriptionReason: `You're receiving this because this delivery channel is subscribed to failure spike alerts for ${input.policyDomain}.`,
   });
 }
 
@@ -604,7 +605,7 @@ function tlsDeliveryBody(input: TlsDeliveryEmail): EmailBody {
     reassurance:
       "This is a monitoring alert only. TrustHeader did not probe or change the receiving mail server.",
     actionLabel: `Review TLS delivery for ${input.policyDomain}`,
-    subscriptionReason: `You're receiving this because this channel is subscribed to TLS delivery alerts for ${input.policyDomain}.`,
+    subscriptionReason: `You're receiving this because this delivery channel is subscribed to TLS delivery alerts for ${input.policyDomain}.`,
   });
 }
 
@@ -626,7 +627,7 @@ function noReportBody(input: NoReportEmail): EmailBody {
     reassurance:
       "This is a monitoring alert only. TrustHeader did not change mail flow or send a probe.",
     actionLabel: `Review ${input.policyDomain}`,
-    subscriptionReason: `You're receiving this because this channel is subscribed to no-report alerts for ${input.policyDomain}.`,
+    subscriptionReason: `You're receiving this because this delivery channel is subscribed to no-report alerts for ${input.policyDomain}.`,
   });
 }
 
@@ -670,7 +671,7 @@ function scheduledExportBody(input: ScheduledExportEmail): EmailBody {
       "This summary contains aggregate posture and activity only. Artifact links remain available only to an authenticated operator.",
     actionLabel: "Open scheduled exports",
     subscriptionReason:
-      "You're receiving this because this channel is configured for scheduled export delivery.",
+      "You're receiving this because this delivery channel is configured for scheduled export delivery.",
   });
 }
 
@@ -763,7 +764,7 @@ function digestBody(input: DailyDigestEmail): EmailBody {
   const period = `${formatTimestamp(input.periodStart)} to ${formatTimestamp(input.periodEnd)}`;
   const domainRows =
     input.domains.length === 0
-      ? detailList([["Domains", "No monitored domains were in this channel snapshot."]])
+      ? detailList([["Domains", "No monitored domains were in this delivery channel snapshot."]])
       : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.domains
           .map(
             (domain, index) =>
@@ -785,14 +786,14 @@ function digestBody(input: DailyDigestEmail): EmailBody {
     category: "Daily digest",
     tone: "info",
     heading: `Your daily TrustHeader digest`,
-    introduction: `This channel's snapshotted membership contains ${String(input.domains.length)} monitored domains and ${String(input.findings.length)} findings for the half-open period ${period}.`,
+    introduction: `This delivery channel's snapshotted membership contains ${String(input.domains.length)} monitored domains and ${String(input.findings.length)} findings for the half-open period ${period}.`,
     evidenceHtml: `${sectionLabel("Domains")}${domainRows}${sectionLabel("Open findings")}${findingRows}`,
     evidenceText: [
-      `Channel: ${input.channelId}`,
+      `Delivery channel: ${input.channelId}`,
       `Period: [${input.periodStart}, ${input.periodEnd})`,
       "Domains:",
       ...(input.domains.length === 0
-        ? ["- No monitored domains in the channel snapshot."]
+        ? ["- No monitored domains in the delivery channel snapshot."]
         : input.domains.map(
             (domain) =>
               `- ${domain.policyDomain}: ${domain.summary} (${textHref(domain.surfaceHref)})`,
@@ -806,10 +807,10 @@ function digestBody(input: DailyDigestEmail): EmailBody {
           )),
     ],
     reassurance:
-      "This digest includes only events enrolled in this channel for the stated half-open period. Critical alerts continue to deliver immediately.",
+      "This digest includes only events enrolled in this delivery channel for the stated half-open period. Critical alerts continue to deliver immediately.",
     actionLabel: "Open your overview",
     actionHref: input.surfaceHref,
-    subscriptionReason: `You're receiving this because channel ${input.channelId} is subscribed to the daily digest.`,
+    subscriptionReason: `You're receiving this because delivery channel ${input.channelId} is subscribed to the daily digest.`,
     settingsHref: input.settingsHref,
   };
 }

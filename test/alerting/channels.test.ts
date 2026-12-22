@@ -145,7 +145,7 @@ describe("alert channel delivery", () => {
     await expect(delivery.deliver("primary", event, eventIdentity)).resolves.toEqual({
       outcome,
       statusCode: status,
-      detail: `Channel returned HTTP ${String(status)}.`,
+      detail: `Delivery channel returned HTTP ${String(status)}.`,
     });
   });
 
@@ -304,7 +304,7 @@ describe("alert channel delivery", () => {
     await expect(delivery.deliver("missing", event, eventIdentity)).resolves.toEqual({
       outcome: "permanent-failure",
       statusCode: null,
-      detail: "Alert channel missing does not exist.",
+      detail: "Delivery channel missing does not exist.",
     });
   });
 
@@ -358,7 +358,7 @@ describe("alert channel delivery", () => {
     await expect(delivery.deliver("primary", event, eventIdentity)).resolves.toEqual({
       outcome: "permanent-failure",
       statusCode: null,
-      detail: "Alert channel primary has an unsafe target.",
+      detail: "Delivery channel primary has an unsafe target.",
     });
     expect(request).not.toHaveBeenCalled();
   });
@@ -381,7 +381,7 @@ describe("alert channel delivery", () => {
     await expect(delivery.deliver("public-echo", event, eventIdentity)).resolves.toEqual({
       outcome: "permanent-failure",
       statusCode: null,
-      detail: "Alert channel public-echo has an unsafe target.",
+      detail: "Delivery channel public-echo has an unsafe target.",
     });
     expect(request).not.toHaveBeenCalled();
   });
@@ -404,7 +404,7 @@ describe("alert channel delivery", () => {
     await expect(delivery.deliver("public-echo", event, eventIdentity)).resolves.toEqual({
       outcome: "permanent-failure",
       statusCode: null,
-      detail: "Alert channel public-echo is disabled.",
+      detail: "Delivery channel public-echo is disabled.",
     });
     expect(request).not.toHaveBeenCalled();
   });

@@ -200,7 +200,7 @@ deploy can overwrite the secret with the committed value.
 | `LOCAL_ACCESS_ASSERTION`        | Local app only            | `synthetic-local-assertion`                         | Public fixture value accepted only by `scripts/dev/local-app.ts`; never add it to production configuration.                                   |
 | `REPORT_AUTH_DNS_TOKEN`         | `report_auth_dns` secret  | No default                                          | Zone-scoped token with DNS Read and DNS Edit on the reporting zone only.                                                                      |
 | `REPORT_AUTH_ZONE_ID`           | `report_auth_dns` secret  | No default                                          | Identifier for the same reporting zone; never a monitored customer's zone.                                                                    |
-| `WEBHOOK_SIGNING_SECRET`        | Processor, app secret     | Unset                                               | High-entropy HMAC key. Leave webhook channels disabled until this secret is configured.                                                       |
+| `WEBHOOK_SIGNING_SECRET`        | Processor, app secret     | Unset                                               | High-entropy HMAC key. Leave webhook delivery channels disabled until this secret is configured.                                              |
 
 The expected secret value shapes are also annotated in `.dev.vars.example`. Its
 placeholders are not usable credentials and must remain that way in version

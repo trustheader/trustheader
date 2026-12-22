@@ -18,7 +18,7 @@ describe("source decision API", () => {
       new Request("https://dashboard.example.invalid/api/v1/sources/192.0.2.1", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ decision: "approved" }),
+        body: JSON.stringify({ decision: "authorized" }),
       }),
       dependencies(database({ first })),
     );
@@ -31,7 +31,7 @@ describe("source decision API", () => {
     const batches: (readonly SourceQuery[])[] = [];
     const response = await handleSourceDecisionRequest(
       request("/api/v1/sources/192.0.2.1", "PATCH", {
-        decision: "third-party",
+        decision: "forwarder",
         tags: ["transactional"],
         mutedUntil: null,
       }),
@@ -54,11 +54,81 @@ describe("source decision API", () => {
         source: {
           decision: {
             sourceIp: "192.0.2.1",
-            decision: "third-party",
+            decision: "forwarder",
             tags: ["transactional"],
           },
         },
       },
+    });
+  });
+
+  it.each([
+    ["unreviewed", "uncategorized", "unreviewed"],
+    ["approved", "authorized", "approved"],
+    ["third-party", "forwarder", "third-party"],
+    ["unauthorized", "unauthorized", "unauthorized"],
+    ["uncategorized", "uncategorized", "unreviewed"],
+    ["authorized", "authorized", "approved"],
+    ["forwarder", "forwarder", "third-party"],
+  ])("accepts %s, returns %s and stores %s", async (sent, returned, stored) => {
+    const batches: (readonly SourceQuery[])[] = [];
+    const response = await handleSourceDecisionRequest(
+      request("/api/v1/sources/192.0.2.1", "PATCH", { decision: sent }),
+      dependencies(
+        database({
+          batch: (queries) => {
+            batches.push(queries);
+            return Promise.resolve([{ changes: 1 }, { changes: 1 }]);
+          },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(batches[0]?.[0]?.params).toContain(stored);
+    await expect(response.json()).resolves.toMatchObject({
+      data: { source: { decision: { decision: returned } } },
+    });
+  });
+
+  it.each(["suspicious", "Authorized", "toString", "", null, 1])(
+    "refuses %j as a decision on an address",
+    async (decision) => {
+      const batch = vi.fn();
+      const response = await handleSourceDecisionRequest(
+        request("/api/v1/sources/192.0.2.1", "PATCH", { decision }),
+        dependencies(database({ batch })),
+      );
+
+      expect(response.status).toBe(400);
+      expect(batch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [{ kind: "authorise", spfInclude: null }, "authorized", "approved"],
+    [{ kind: "authorized", spfInclude: null }, "authorized", "approved"],
+    [{ kind: "reject" }, "unauthorized", "unauthorized"],
+    [{ kind: "mark-forwarder" }, "forwarder", "third-party"],
+    [{ kind: "forwarder" }, "forwarder", "third-party"],
+  ])("accepts the onboarding request %j and returns %s", async (body, returned, stored) => {
+    const batches: (readonly SourceQuery[])[] = [];
+    const response = await handleSourceDecisionRequest(
+      request("/api/v1/sources/192.0.2.1/onboarding", "PATCH", body),
+      dependencies(
+        database({
+          batch: (queries) => {
+            batches.push(queries);
+            return Promise.resolve([{ changes: 1 }, { changes: 1 }]);
+          },
+        }),
+      ),
+    );
+
+    expect(response.status).toBe(200);
+    expect(batches[0]?.[0]?.params).toContain(stored);
+    await expect(response.json()).resolves.toMatchObject({
+      data: { source: { decision: { decision: returned } } },
     });
   });
 
@@ -67,7 +137,7 @@ describe("source decision API", () => {
     const response = await handleSourceDecisionRequest(
       request("/api/v1/sources/decisions", "POST", {
         sourceIps: ["192.0.2.1", "not-an-address"],
-        decision: "approved",
+        decision: "authorized",
       }),
       dependencies(database({ batch })),
     );
@@ -96,7 +166,7 @@ describe("source decision API", () => {
     const batches: (readonly SourceQuery[])[] = [];
     const response = await handleSourceDecisionRequest(
       request("/api/v1/sources/192.0.2.1/onboarding", "PATCH", {
-        kind: "reject",
+        kind: "unauthorized",
       }),
       dependencies(
         database({

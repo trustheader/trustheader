@@ -55,11 +55,11 @@ describe("source inventory component", () => {
 
     expect(markup).toContain("Select 192.0.2.1");
     expect(markup).toContain("1 source selected");
-    expect(markup).toContain("Approve selected");
-    expect(markup).toContain("Mark selected third-party");
+    expect(markup).toContain("Mark selected authorized");
+    expect(markup).toContain("Mark selected forwarder");
     expect(markup).toContain('aria-label="Select 192.0.2.1"');
     expect(markup.match(/ disabled=""/gu)).toHaveLength(3);
-    expect(markup).toMatch(/disabled=""[^>]*>Approve selected<\/button>/);
+    expect(markup).toMatch(/disabled=""[^>]*>Mark selected authorized<\/button>/);
   });
 
   it("renders accessible network tables with metadata and one honest status word per row", () => {
@@ -202,16 +202,16 @@ describe("source drilldown component", () => {
           detailTruncated: false,
         },
         forwarding: assessForwarding(history),
-        onApprove: vi.fn(),
+        onAuthorize: vi.fn(),
         onTag: vi.fn(),
-        onMarkThirdParty: vi.fn(),
+        onMarkForwarder: vi.fn(),
         onForwardingDecision: vi.fn(),
         historyHasMore: true,
         historyError: "temporary failure",
         onLoadMoreHistory: vi.fn(),
         decision: {
           sourceIp: "192.0.2.1",
-          decision: "unreviewed",
+          decision: "uncategorized",
           tags: [],
           note: null,
           mutedUntil: null,
@@ -239,11 +239,11 @@ describe("source drilldown component", () => {
     expect(markup).toContain("Most failure traffic is forwarding, not attack");
     expect(markup).toContain("Confirm classification");
     expect(markup).toContain("Reject classification");
-    expect(markup).toContain("Approve source");
+    expect(markup).toContain("Mark authorized");
     expect(markup).toContain("Mute 30d");
     expect(markup).toContain('data-status="info"');
-    expect(markup).toContain("</svg>Unreviewed</span>");
-    expect(markup).toContain("Mark third-party");
+    expect(markup).toContain("</svg>Uncategorized</span>");
+    expect(markup).toContain("Mark forwarder");
     expect(markup).toContain('aria-controls="source-context-editor"');
     expect(markup).toContain('id="source-context-editor"');
     expect(markup).toMatch(/<form[^>]*hidden=""[^>]*id="source-context-editor"/u);
@@ -273,10 +273,10 @@ describe("source drilldown component", () => {
     );
 
     for (const label of [
-      "Approve source",
+      "Mark authorized",
       "Mute 30d",
       "Add tag or note",
-      "Mark third-party",
+      "Mark forwarder",
       "Confirm classification",
       "Reject classification",
     ]) {

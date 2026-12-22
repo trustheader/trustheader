@@ -3,7 +3,10 @@ import {
   EFFECTIVE_SOURCE_DECIDED_AT,
   EFFECTIVE_SOURCE_DECIDED_BY,
   EFFECTIVE_SOURCE_DECISION,
+  sourceDecisionFromStored,
   sourceDecisionJoins,
+  storedSourceDecision,
+  type StoredSourceDecision,
 } from "./effective-decision";
 import {
   assessForwarding,
@@ -42,7 +45,7 @@ export interface SourceBatchResult {
 interface DecisionRow {
   readonly tenant_id: string;
   readonly source_ip: string;
-  readonly decision: SourceDecision;
+  readonly decision: StoredSourceDecision;
   readonly tags: string;
   readonly note: string | null;
   readonly muted_until: string | null;
@@ -63,8 +66,8 @@ interface DecisionHistoryRow {
   readonly source_ip: string;
   readonly at: string;
   readonly by_identity: string;
-  readonly from_decision: SourceDecision;
-  readonly to_decision: SourceDecision;
+  readonly from_decision: StoredSourceDecision;
+  readonly to_decision: StoredSourceDecision;
   readonly tags_added: string;
   readonly tags_removed: string;
   readonly note_changed: 0 | 1;
@@ -238,7 +241,7 @@ async function withNamedSourceDecision(
   tenantId: string,
   stored: SourceDecisionRecord,
 ): Promise<SourceDecisionRecord> {
-  if (stored.decision !== "unreviewed") return stored;
+  if (stored.decision !== "uncategorized") return stored;
   const row = await database.first<EffectiveDecisionRow>({
     sql: `
       SELECT source.tenant_id, ${EFFECTIVE_SOURCE_DECISION} AS decision,
@@ -253,7 +256,7 @@ async function withNamedSourceDecision(
   if (row === null) return stored;
   assertTenant(row.tenant_id, tenantId);
   const decision = checkedDecision(row.decision);
-  if (decision === "unreviewed") return stored;
+  if (decision === "uncategorized") return stored;
   return Object.freeze({
     ...stored,
     decision,
@@ -353,8 +356,8 @@ export async function applySourceDecision(
           ...scope,
           decidedAt,
           decidedBy,
-          current.decision,
-          next.decision,
+          storedSourceDecision(current.decision),
+          storedSourceDecision(next.decision),
           JSON.stringify(tagsAdded),
           JSON.stringify(tagsRemoved),
           current.note === next.note ? 0 : 1,
@@ -942,7 +945,7 @@ function labelFromRow(row: LabelRow): SourceLabel {
 function untouchedDecision(sourceIp: string): SourceDecisionRecord {
   return Object.freeze({
     sourceIp,
-    decision: "unreviewed",
+    decision: "uncategorized",
     tags: Object.freeze([]),
     note: null,
     mutedUntil: null,
@@ -955,7 +958,7 @@ function untouchedDecision(sourceIp: string): SourceDecisionRecord {
 function decisionFromRow(row: DecisionRow): SourceDecisionRecord {
   return Object.freeze({
     sourceIp: row.source_ip,
-    decision: checkedDecision(row.decision),
+    decision: sourceDecisionFromStored(row.decision),
     tags: parseStoredTags(row.tags),
     note: row.note,
     mutedUntil: canonicalOptionalTimestamp(row.muted_until, "mute timestamp"),
@@ -969,8 +972,8 @@ function historyFromRow(row: DecisionHistoryRow): SourceDecisionHistoryEntry {
   return Object.freeze({
     at: canonicalTimestamp(row.at, "history timestamp"),
     by: row.by_identity,
-    fromDecision: checkedDecision(row.from_decision),
-    toDecision: checkedDecision(row.to_decision),
+    fromDecision: sourceDecisionFromStored(row.from_decision),
+    toDecision: sourceDecisionFromStored(row.to_decision),
     tagsAdded: parseStoredTags(row.tags_added),
     tagsRemoved: parseStoredTags(row.tags_removed),
     noteChanged: row.note_changed === 1,
@@ -1009,7 +1012,7 @@ function decisionCompareAndSwap(
   next: SourceDecisionRecord,
 ): SourceQuery {
   const nextValues = [
-    next.decision,
+    storedSourceDecision(next.decision),
     JSON.stringify(next.tags),
     next.note,
     next.mutedUntil,
@@ -1041,7 +1044,7 @@ function decisionCompareAndSwap(
     params: [
       ...nextValues,
       ...scope,
-      current.decision,
+      storedSourceDecision(current.decision),
       JSON.stringify(current.tags),
       current.note,
       current.mutedUntil,
@@ -1099,9 +1102,9 @@ function parseStoredTags(value: string): readonly string[] {
 
 function checkedDecision(value: string): SourceDecision {
   if (
-    value !== "unreviewed" &&
-    value !== "approved" &&
-    value !== "third-party" &&
+    value !== "uncategorized" &&
+    value !== "authorized" &&
+    value !== "forwarder" &&
     value !== "unauthorized"
   ) {
     throw new Error("Source decision contains an unknown decision.");

@@ -20,7 +20,7 @@ tenant identifier. Results are limited to 50 items, request and response bodies 
 KiB, and responses are not cached. Report reporter identities and archive keys are excluded. Source
 addresses, PTR names, ASNs, operator notes, and address-derived unresolved names are excluded.
 Assessment findings expose status metadata but not raw observed, expected, or detail strings, which
-can contain report addresses or DNS values. Alert channel targets, event details, delivery-attempt
+can contain report addresses or DNS values. Delivery channel targets, event details, delivery-attempt
 details, and actor identities are also excluded.
 
 ## Before connecting

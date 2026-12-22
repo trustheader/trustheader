@@ -1,8 +1,7 @@
-import type { SourceClassification } from "./model";
+import type { SourceClassification, SourceDecision } from "./model";
 
 export type SenderOnboardingState = "detected" | "needs-investigation" | "resolved";
-export type SenderResolution =
-  "authorised" | "rejected" | "marked-forwarder" | "needs-investigation";
+export type SenderResolution = Exclude<SourceDecision, "uncategorized"> | "needs-investigation";
 
 export interface SenderOnboardingEntry {
   readonly sourceIp: string;
@@ -50,9 +49,9 @@ export interface SenderDnsChange {
 }
 
 export type SenderOnboardingResolution =
-  | { readonly kind: "authorise"; readonly spfInclude: string | null }
-  | { readonly kind: "reject" }
-  | { readonly kind: "mark-forwarder" }
+  | { readonly kind: "authorized"; readonly spfInclude: string | null }
+  | { readonly kind: "unauthorized" }
+  | { readonly kind: "forwarder" }
   | { readonly kind: "needs-investigation" };
 
 /** A pure projection; persistence and queue delivery belong to the API layer. */
@@ -67,11 +66,11 @@ export function resolveSenderOnboarding(
       resolution: "needs-investigation",
     });
   }
-  if (resolution.kind === "authorise") {
+  if (resolution.kind === "authorized") {
     return Object.freeze({
       ...entry,
       state: "resolved",
-      resolution: "authorised",
+      resolution: "authorized",
       classification: "authorised-sender",
       ...(resolution.spfInclude === null
         ? {}
@@ -84,18 +83,18 @@ export function resolveSenderOnboarding(
           }),
     });
   }
-  if (resolution.kind === "mark-forwarder") {
+  if (resolution.kind === "forwarder") {
     return Object.freeze({
       ...entry,
       state: "resolved",
-      resolution: "marked-forwarder",
+      resolution: "forwarder",
       classification: "forwarder",
     });
   }
   return Object.freeze({
     ...entry,
     state: "resolved",
-    resolution: "rejected",
+    resolution: "unauthorized",
     classification: "unknown",
   });
 }

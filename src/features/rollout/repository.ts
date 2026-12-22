@@ -440,7 +440,7 @@ export function buildRolloutRemediationEvidence(
     [...rowsBySource]
       .sort(([left], [right]) => left.localeCompare(right))
       .flatMap(([sourceIp, sourceRows]) => {
-        const decisions = new Set(sourceRows.map((row) => row.decision ?? "unreviewed"));
+        const decisions = new Set(sourceRows.map((row) => row.decision ?? "uncategorized"));
         const providerKeys = new Set(
           sourceRows
             .map((row) => row.providerKey)
@@ -449,7 +449,7 @@ export function buildRolloutRemediationEvidence(
         if (decisions.size !== 1 || providerKeys.size > 1) {
           return [];
         }
-        const decision = [...decisions][0] ?? "unreviewed";
+        const decision = [...decisions][0] ?? "uncategorized";
         const providerKey = [...providerKeys][0];
         const platform = providerKey === undefined ? undefined : platformByKey.get(providerKey);
         const dkimRecords = storedDkimRecords(sourceRows, snapshot);

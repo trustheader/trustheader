@@ -30,7 +30,7 @@ Set the slash command request URL and the interactivity request URL to
 ## Configure Teams
 
 Set the bot messaging endpoint to `/integrations/teams` on your public origin.
-Enable the Teams channel. Set both `TEAMS_APP_ID` and `TEAMS_JWT_AUDIENCE` to the
+Enable the bot's Teams channel. Set both `TEAMS_APP_ID` and `TEAMS_JWT_AUDIENCE` to the
 same bot application ID. Bind its client secret as `TEAMS_BOT_CLIENT_SECRET_STORE`.
 The Worker needs outbound access to Bot Connector metadata and keys, the Microsoft
 identity token endpoint and the authenticated activity service URL for replies.

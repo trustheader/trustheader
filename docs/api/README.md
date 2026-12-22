@@ -51,10 +51,10 @@ and the artifact.
 | Export | `/api/v1/export` - the streamed bulk data-exit route (see below). |
 | Scheduled exports | `/api/v1/scheduled-exports` CRUD and its artifact sub-route. |
 | Product surfaces | `/api/v1/report-surface` and `/api/v1/assessment-surface` - aggregated read surfaces behind the reports and assessments detail pages. |
-| Sources | `/api/v1/sources` and its detail, onboarding, decision, history and observation sub-routes. |
+| Sources | `/api/v1/sources` and its detail, onboarding, decision, history and observation sub-routes, and `/api/v1/source-entities` for named sources. |
 | TLS | `/api/v1/tls` - SMTP TLS reporting analytics. |
 | MTA-STS & BIMI | `/api/v1/mta-sts/*` and hosted BIMI asset management routes. |
-| Alerts | `/api/v1/alerts/rules`, `/channels`, `/history`, `/digests` and `/template-trigger`. |
+| Alerts | `/api/v1/alerts/rules`, `/channels` (delivery channels), `/history`, `/digests` and `/template-trigger`. |
 | Roles & audit | `/api/v1/roles` and `/api/v1/audit` - Access role assignments and append-only audit log reads. |
 | Rollout | `/api/v1/rollout` - enforcement rollout state. |
 | Diagnostics | `/api/v1/diagnostics`. |
@@ -68,6 +68,27 @@ acceptance question and had no continuing operator decision.
 Failure-report domain deletion is bodyless and limited to 16 reports per request. The interface
 requires a separate confirmation, applies only the exact selected policy domain, and tells the
 operator when another bounded request is required.
+
+## Source decision words
+
+A source decision is `uncategorized`, `authorized`, `forwarder` or `unauthorized` in every response. A
+named source can also be `suspicious`. See [Sending sources](../operators/sources.md) for what each one
+does.
+
+**Upgrade note.** The address routes under `/api/v1/sources` return these words in `decision`,
+`fromDecision`, `toDecision` and the onboarding `resolution`. So do `/api/v1/rollout` and the MCP source
+detail. A client that compares a response with an older word stops matching, so change it to the new
+word. Requests accept both.
+
+| Older word | Word returned |
+|---|---|
+| `unreviewed` | `uncategorized` |
+| `approved`, `authorise`, `authorised` | `authorized` |
+| `third-party`, `mark-forwarder`, `marked-forwarder` | `forwarder` |
+| `reject`, `rejected` | `unauthorized` |
+
+`authorised`, `marked-forwarder` and `rejected` were response words only, so a request that sends one is
+refused.
 
 ## Error vocabulary
 

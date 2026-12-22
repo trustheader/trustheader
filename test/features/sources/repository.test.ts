@@ -34,7 +34,7 @@ describe("tenant-first source drilldown repository", () => {
 
     await expect(loadSourceDecision(database, "tenant-a", "192.0.2.45")).resolves.toEqual({
       sourceIp: "192.0.2.45",
-      decision: "unreviewed",
+      decision: "uncategorized",
       tags: [],
       note: null,
       mutedUntil: null,
@@ -105,7 +105,7 @@ describe("tenant-first source drilldown repository", () => {
     const result = await applySourceDecision(database, {
       tenantId: "tenant-a",
       sourceIp: "192.0.2.45",
-      decision: "approved",
+      decision: "authorized",
       tags: ["Transactional", "expected", "transactional"],
       note: " Expected sender ",
       forwardingVerdict: "confirmed",
@@ -114,7 +114,7 @@ describe("tenant-first source drilldown repository", () => {
     });
 
     expect(result?.decision).toMatchObject({
-      decision: "approved",
+      decision: "authorized",
       tags: ["expected", "transactional"],
       note: "Expected sender",
       forwardingVerdict: "confirmed",
@@ -126,6 +126,15 @@ describe("tenant-first source drilldown repository", () => {
     expect(batches[0]).toHaveLength(2);
     expect(batches[0]?.[0]?.params.slice(0, 2)).toEqual(["tenant-a", "192.0.2.45"]);
     expect(batches[0]?.[1]?.params.slice(0, 2)).toEqual(["tenant-a", "192.0.2.45"]);
+    // The tables keep the older words; the caller sees only the shared ones.
+    for (const query of batches[0] ?? []) {
+      expect(query.params).toContain("approved");
+      expect(query.params).not.toContain("authorized");
+    }
+    expect(result?.history[0]).toMatchObject({
+      fromDecision: "uncategorized",
+      toDecision: "authorized",
+    });
   });
 
   it("retries a lost compare-and-swap and records the committed prior state", async () => {
@@ -186,7 +195,7 @@ describe("tenant-first source drilldown repository", () => {
     const result = await applySourceDecision(database, {
       tenantId: "tenant-a",
       sourceIp: "192.0.2.45",
-      decision: "approved",
+      decision: "authorized",
       tags: [],
       mutedUntil: "2026-08-20T12:30:00+01:00",
       decidedAt: "2026-08-19T13:00:00+01:00",
@@ -196,7 +205,7 @@ describe("tenant-first source drilldown repository", () => {
     expect(batches).toHaveLength(2);
     expect(batches[1]?.[1]?.params[4]).toBe("unauthorized");
     expect(result?.decision).toMatchObject({
-      decision: "approved",
+      decision: "authorized",
       mutedUntil: "2026-08-20T11:30:00.000Z",
       decidedAt: "2026-08-19T12:00:00.000Z",
     });

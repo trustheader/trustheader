@@ -171,7 +171,7 @@ export function createAlertChannelTestDelivery(options: {
         policyDomain: null,
         eventType: "channel-test",
         severity: "info",
-        detail: "Synthetic TrustHeader channel test.",
+        detail: "Synthetic TrustHeader delivery channel test.",
         delivery: "immediate",
         channelIds: [channel.channelId],
         dedupeWindowSeconds: 0,
@@ -187,7 +187,7 @@ export function createAlertChannelTestDelivery(options: {
         result = {
           outcome: "retryable-failure",
           statusCode: null,
-          detail: "Channel test delivery failed.",
+          detail: "Delivery channel test failed.",
         };
       }
       return options.attempts.appendAttempt(tenantId, {
@@ -289,15 +289,15 @@ export function createAlertChannelDelivery(options: {
     ): Promise<AlertChannelDeliveryResult> {
       const channel = await options.channels.find(event.tenantId, channelId);
       if (channel === null) {
-        return permanent(`Alert channel ${channelId} does not exist.`);
+        return permanent(`Delivery channel ${channelId} does not exist.`);
       }
       if (!channel.enabled) {
-        return permanent(`Alert channel ${channelId} is disabled.`);
+        return permanent(`Delivery channel ${channelId} is disabled.`);
       }
       if (
         !isApprovedAlertChannelTarget(channel.kind, channel.target, options.approvedExternalHosts)
       ) {
-        return permanent(`Alert channel ${channelId} has an unsafe target.`);
+        return permanent(`Delivery channel ${channelId} has an unsafe target.`);
       }
       if (channel.kind === "email") {
         if (options.emailFrom.trim() === "") {
@@ -410,15 +410,15 @@ export function createAlertDigestDelivery(options: {
     async deliver(digest: FrozenAlertDigest): Promise<AlertChannelDeliveryResult> {
       const channel = await options.channels.find(options.tenantId, digest.channelId);
       if (channel === null) {
-        return permanent(`Alert channel ${digest.channelId} does not exist.`);
+        return permanent(`Delivery channel ${digest.channelId} does not exist.`);
       }
       if (!channel.enabled) {
-        return permanent(`Alert channel ${digest.channelId} is disabled.`);
+        return permanent(`Delivery channel ${digest.channelId} is disabled.`);
       }
       if (
         !isApprovedAlertChannelTarget(channel.kind, channel.target, options.approvedExternalHosts)
       ) {
-        return permanent(`Alert channel ${digest.channelId} has an unsafe target.`);
+        return permanent(`Delivery channel ${digest.channelId} has an unsafe target.`);
       }
       if (channel.kind === "email") {
         if (options.emailFrom.trim() === "") {
@@ -603,7 +603,7 @@ async function postJson(options: {
         detail: null,
       };
     }
-    const detail = `Channel returned HTTP ${String(response.status)}.`;
+    const detail = `Delivery channel returned HTTP ${String(response.status)}.`;
     return {
       outcome: retryableStatus(response.status) ? "retryable-failure" : "permanent-failure",
       statusCode: response.status,
@@ -620,7 +620,7 @@ async function postJson(options: {
     return {
       outcome: "retryable-failure",
       statusCode: null,
-      detail: "Channel request failed.",
+      detail: "Delivery channel request failed.",
     };
   }
 }

@@ -38,6 +38,11 @@ Use only relevant skills in `.agents/skills/`. Apply `repo-conventions` over ups
 including test order and compatibility. For `review` or `code-review` use `pre-pr-review`.
 <!-- END vended: rknightion/.github -->
 
+## Words
+
+Use the terms in `docs/glossary.md` on screen, in the API and in the docs. A source decision has one set
+of words there, and "channel" always says whether it is a delivery channel or a receiving channel.
+
 ## Read before writing code
 
 These are frozen design documents under `.github/tracker/history/` (`doc-0004`, `doc-0005` and `doc-0003`).
@@ -61,7 +66,7 @@ mode here. Fetch the RFC.
 
 ### Every ingested payload is hostile input
 
-The report ingest address is published in DNS and the channel is unauthenticated. The DOCTYPE/ENTITY
+The report ingest address is published in DNS and accepts mail from anyone. The DOCTYPE/ENTITY
 rejection, the decompressed-size ceiling and the container-nesting ceiling in
 `src/ingest/decode/hardening.ts` are mandatory on every parsing path, not defence in depth to add
 later. A path that bypasses them is a remote denial of service.
@@ -139,9 +144,9 @@ never inferred from a tool's exit status.
 
 ### Restoration returns state, not merely a row
 
-A change to an alert channel records the channel's enabled state at close-out. A proof channel is
+A change to a delivery channel records its enabled state at close-out. A proof delivery channel is
 disabled during restoration (retained only where immutable delivery history requires it) with the
-restoration action, `enabled=0` and the read-back query recorded. An enabled webhook or chat channel
+restoration action, `enabled=0` and the read-back query recorded. An enabled webhook or chat delivery channel
 uses the operator-controlled external-host approval authority; a missing, unreadable or malformed
 authority fails closed. Approved hosts and recipients never go in repository material.
 

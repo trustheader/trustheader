@@ -19,7 +19,7 @@ authoritative product path is:
 5. An immediate event writes `alert_event` and its immutable `alert_event_channel` obligations in one
    D1 batch. A digest event writes `alert_event`, the per-channel open `alert_digest`, and
    `alert_digest_member` membership in one D1 batch.
-6. `alert_delivery_attempt` records a real channel attempt. It is never created merely because an
+6. `alert_delivery_attempt` records a real delivery channel attempt. It is never created merely because an
    event fired. Retry and digest delivery remain owned by `AlertMaintenanceProcessor` on the same
    coordinator path.
 
@@ -56,10 +56,10 @@ rule that existing `alert_event` history references.
 
 - **Onboard:** the monitored-domain insert and idempotent no-report-rule insert are one D1 batch.
   The rule stores `scope: [domain]` and the complete explicit default config below. It starts
-  disabled with no channels: provisioning cannot choose an operator-owned destination, and the
-  dispatcher rejects an empty obligation set. Attaching at least one channel and enabling the rule
+  disabled with no delivery channels: provisioning cannot choose an operator-owned destination, and the
+  dispatcher rejects an empty obligation set. Attaching at least one delivery channel and enabling the rule
   are therefore explicit operator actions.
-- **Update:** ingest-mode/address changes keep the rule ID and config. An interval, channel,
+- **Update:** ingest-mode/address changes keep the rule ID and config. An interval, delivery channel,
   severity, delivery, suppression, or enabled-state change updates that same row through the
   existing authenticated rule PATCH. For this rule, `scope` is immutable and must remain the
   singleton `subject_domain`; otherwise the durable identity and evaluated subject would disagree.
@@ -136,7 +136,7 @@ for an otherwise applicable domain is an evaluation error/skipped condition, not
 fabricated no-report event. A removed domain is absent from the active-domain enumeration and its
 retained rule is not evaluated.
 
-### 5. Event, delivery, dedupe, and channels
+### 5. Event, delivery, dedupe, and delivery channels
 
 The canonical provisioned configuration is:
 
@@ -147,16 +147,16 @@ The canonical provisioned configuration is:
 - `threshold`: `1`, with the evaluator returning `1` only for the inclusive due absence condition;
 - `evaluationIntervalSeconds`: `3600`;
 - `dedupeWindowSeconds`: `86400`;
-- `channelIds`: empty until the operator explicitly attaches channels;
+- `channelIds`: empty until the operator explicitly attaches delivery channels;
 - `is_enabled`: `0` on creation/backfill.
 
 `warn` reflects degraded reporting visibility rather than a demonstrated policy compromise, and the
 daily digest is the frozen default for `warn`. The existing rule PATCH may make an explicit stored
-severity or delivery override; delivery is never inferred from a later channel change. No channel is
-auto-attached because channel targets are operator-owned credentials and provisioning must not
-create surprise sends. Enabling a no-report rule with zero channels, or removing its last channel
+severity or delivery override; delivery is never inferred from a later delivery channel change. No delivery channel is
+auto-attached because delivery channel targets are operator-owned credentials and provisioning must not
+create surprise sends. Enabling a no-report rule with zero delivery channels, or removing its last delivery channel
 while it is enabled, is rejected. This follows the applied dispatcher contract: both immediate
-obligations and digest membership require a non-empty frozen channel set. It avoids fabricating an
+obligations and digest membership require a non-empty frozen delivery channel set. It avoids fabricating an
 event the product never had any means to deliver.
 
 The event key is the section 10.4 standard
@@ -169,15 +169,15 @@ One firing cannot honestly be both `immediate` and `digest`; the frozen delivery
 mode and one membership set at event creation. The end-to-end proof therefore uses real existing
 surfaces rather than inserting state:
 
-1. Attach two configured non-email channels to the disabled rule: one bounded working channel and
-   one bounded channel that returns a retryable failure, then enable the rule. Invoke the working
-   channel's existing test route to create an immediate real attempt with both parent IDs null,
-   exactly as section 11.4 step 10 defines. This attempt proves the channel but does not by itself
+1. Attach two configured non-email delivery channels to the disabled rule: one bounded working delivery channel and
+   one bounded delivery channel that returns a retryable failure, then enable the rule. Invoke the working
+   delivery channel's existing test route to create an immediate real attempt with both parent IDs null,
+   exactly as section 11.4 step 10 defines. This attempt proves the delivery channel but does not by itself
    prove alert-event delivery.
 2. Induce one genuine no-report episode and run the coordinator after the daily freeze boundary.
-   The event is atomically enrolled into one open digest per channel; maintenance freezes and
+   The event is atomically enrolled into one open digest per delivery channel; maintenance freezes and
    attempts both. The working digest's attached attempt proves delivery of the real alert, while the
-   retryable channel's attached attempt leaves its digest genuinely `pending` until its scheduled
+   retryable delivery channel's attached attempt leaves its digest genuinely `pending` until its scheduled
    retry. Query that state before the retry; it is point-in-time evidence, not a promise that a
    pending retry remains pending forever.
 
@@ -190,11 +190,11 @@ must remain enabled; pausing it merely to preserve `pending` would violate the d
 The bounded induction uses a synthetic `.invalid` monitored domain and synthetic active address in
 the existing production tenant. It never changes a real monitored domain, report, or address. Root
 records the aggregate starting counts, creates the synthetic domain through the same repository
-lifecycle used by the product, attaches the two bounded proof channels, enables the rule, and lets
+lifecycle used by the product, attaches the two bounded proof delivery channels, enables the rule, and lets
 the real epoch cross the inclusive interval boundary. It does not backdate or insert a `report` or
 write an event directly.
 
-After the coordinator has evaluated, fired, and produced the required real channel evidence, root
+After the coordinator has evaluated, fired, and produced the required real delivery channel evidence, root
 disables the rule, removes the synthetic monitored domain and address through the same lifecycle,
 and proves all three:
 
@@ -205,7 +205,7 @@ and proves all three:
 
 The event, claim, attempts, immutable channel/digest memberships, and digest lifecycle are history
 and are never deleted as "cleanup". Disabling the retained rule does not rewrite those snapshots. A
-proof channel named by a pending digest remains available until that digest reaches a normal terminal
+proof delivery channel named by a pending digest remains available until that digest reaches a normal terminal
 state; deleting it to manufacture or preserve a result is not restoration.
 
 ## Root-owned schema work
@@ -249,7 +249,7 @@ The first implementation slice is deliberately delivery-free:
 
 1. RED: against the applied schema, provision the frozen no-report artifact and an active synthetic
    domain whose last qualifying report is outside the frozen interval. Run the exported alert handler
-   with a digest channel and assert one evaluation row, one `alert_event`, one immutable digest
+   with a digest delivery channel and assert one evaluation row, one `alert_event`, one immutable digest
    membership, and zero delivery attempts.
 2. GREEN: add the D1 provider and evaluator, register it in the existing evaluator registry, and
    make the applied-schema test pass through the real handler, repository, and dispatcher.
@@ -258,15 +258,15 @@ The first implementation slice is deliberately delivery-free:
    failure report, an operator upload, and every authenticity disposition on an SMTP-origin
    aggregate report.
 4. Keep delivery outside this slice. A local attempt row would require invoking a real or boundary
-   delivery adapter; inserting one directly would falsely claim a channel was tried.
+   delivery adapter; inserting one directly would falsely claim a delivery channel was tried.
 
 ## Live proof plan
 
 After root lands the migration, deploys the exact tested SHA, and configures the two bounded
-non-email proof channels:
+non-email proof delivery channels:
 
 1. Inventory the provisioned rule using an aggregate query grouped only by `rule_type`; do not print
-   tenant IDs, domains, channel targets, or addresses.
+   tenant IDs, domains, delivery channel targets, or addresses.
 2. Record the starting counts for no-report evaluations, events, digest memberships or immediate
    obligations, and attempts in a bounded timestamp window.
 3. Record and apply the contract's synthetic-domain bounded induction, record each mutation time,
@@ -274,7 +274,7 @@ non-email proof channels:
 4. Query `alert_rule_evaluation`, `alert_event`, and `alert_digest_member` or
    `alert_event_channel`, grouped by non-sensitive state and event type, to prove evaluation and
    firing. An external observability firing is not substitute evidence.
-5. Run the channel test and digest lifecycle exactly as section 5 specifies. Query
+5. Run the delivery channel test and digest lifecycle exactly as section 5 specifies. Query
    `alert_delivery_attempt` grouped by parent kind, outcome, and attempt number, and query digests by
    state. The attached delivered attempt proves real-alert delivery; the test attempt alone does not.
 6. Disable the rule, remove the synthetic domain/address, run a later due evaluation, and prove the

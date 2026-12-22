@@ -1,13 +1,13 @@
 # Receiving reports
 
-How a report physically arrives at TrustHeader. There are two anonymous channels: mail to the
+How a report physically arrives at TrustHeader. There are two anonymous entry points: mail to the
 reporting domain (DMARC aggregate reports, DMARC failure reports, and any report sent as an email
-attachment), and an HTTPS endpoint for SMTP TLS reports. Both channels admit or reject before doing
+attachment), and an HTTPS endpoint for SMTP TLS reports. Both admit or reject before doing
 any parsing work; neither authenticates the sender. This page covers admission and format detection.
 For what happens to the accepted bytes, see [Hostile input handling](hostile-input.md) and
 [Report parsers](parsers.md).
 
-## The mail channel
+## Mail
 
 Mail for the reporting domain is delivered by email routing infrastructure to the `ingest` Worker's
 `email()` handler (`src/workers/ingest.ts`). The handler runs entirely before anything is queued:
@@ -44,13 +44,13 @@ Mail for the reporting domain is delivered by email routing infrastructure to th
    write. See [Rate admission](#rate-admission) below.
 4. **Archive and enqueue.** Once admitted, the raw message is streamed to the archive bucket
    (ownership and layout: [Storage architecture](../architecture/storage.md)) and an `IngestMessage`
-   is placed on the ingest queue with `reportTypeHint: "unknown"` — the mail channel never classifies
+   is placed on the ingest queue with `reportTypeHint: "unknown"` — the mail handler never classifies
    a report before queuing; classification happens during decode in the `processor` Worker.
 
-Every mail-channel decision path is logged with a correlation ID derived from the planned archive
+Every mail decision path is logged with a correlation ID derived from the planned archive
 key, whether or not the message is ultimately archived.
 
-## The HTTPS channel
+## HTTPS
 
 The `public` Worker exposes `POST /v1/tls` (`TLSRPT_HTTPS_PATH`, `src/ingest/tlsrpt-http.ts:11`) for
 anonymous SMTP TLS report submission — third-party mail infrastructure posts a report body directly,
@@ -72,21 +72,21 @@ Admission, in order:
 - A successful admission returns `201` with no body; every response carries
   `Cache-Control: no-store`.
 
-Unlike the mail channel, the archived object is written directly under its declared extension
+Unlike mail, the archived object is written directly under its declared extension
 (`.json` or `.gz`) rather than as a MIME message, and the queue message carries
 `reportTypeHint: "tlsrpt"`.
 
 ## Rate admission
 
-Both channels admit through a Cloudflare rate limiter binding before doing archive or queue work; a
+Both entry points admit through a Cloudflare rate limiter binding before doing archive or queue work; a
 rejected sender never causes an archive write.
 
-| Channel | Binding | Key | On rejection |
+| Entry point | Binding | Key | On rejection |
 |---|---|---|---|
 | Mail (SMTP) | `INGEST_RATE_LIMITER` | SHA-256 of `dmarc-reporties:smtp-recipient:v1:<lowercased recipient>` (`src/ingest/smtp-admission.ts:15`), budget size from `INGEST_RECIPIENT_WINDOW_LIMIT` | `setReject("recipient admission budget exceeded")` |
 | HTTPS (`/v1/tls`) | `TLSRPT_RATE_LIMITER` | `<tenantId>:<cf-connecting-ip>` | `429` with `Retry-After: 60`; a request with no client address is never admitted |
 
-The mail-channel key is a hash of the recipient rather than the sender, so the budget is per
+The mail key is a hash of the recipient rather than the sender, so the budget is per
 reporting address, not per reporting organisation — a sender cannot exhaust another sender's budget
 by targeting the same address, but many senders reporting to the same address share one budget.
 
@@ -129,7 +129,7 @@ and `Original-Mail-From:` header-style lines in the text.
 
 ### The one extension-based exception
 
-Reports submitted through the HTTPS channel are archived directly under a `.json` or `.gz` extension
+Reports submitted over HTTPS are archived directly under a `.json` or `.gz` extension
 rather than wrapped in a MIME message. When the `processor` Worker later reads an archived object
 back, it checks whether the archive key's extension matches `.gz`, `.zip`, `.xml`, or `.json`
 (`isDirectArchiveKey`, `src/storage/report-processor.ts:686`) to decide whether to run the object

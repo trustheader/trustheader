@@ -1,7 +1,7 @@
 # Hostile input handling
 
 The report ingest address is published in DNS. Anyone can mail it anything, and there is no
-authentication on the channel — the same is true of the anonymous HTTPS TLS report endpoint. Every
+authentication on that address — the same is true of the anonymous HTTPS TLS report endpoint. Every
 byte that reaches a parser in this system has to survive an untrusted sender first.
 
 !!! danger

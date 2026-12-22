@@ -25,7 +25,7 @@ describe("named source inventory", () => {
     expect(markup).toMatch(/<th[^>]*scope="col"/u);
     expect(markup).toContain('aria-label="Scrollable sending sources"');
     expect(markup).toContain("focus-visible:outline-2");
-    expect(markup).toContain("You can still review and classify each address separately.");
+    expect(markup).toContain("You can still review each address and record its own decision.");
     expect(markup).not.toContain("Sources by network");
   });
 

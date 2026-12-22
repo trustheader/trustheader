@@ -81,13 +81,13 @@ export function InboundVerdictQualityBanner({ quality, channelDirectory }) {
         {status === "assessable"
           ? "All enabled receiving channels are assessable. Only eligible pass and fail observations enter the inbound rate."
           : status === "partial"
-            ? "Partial channel coverage: the tenant score is unavailable. The eligible-observation rate below is not a whole-tenant pass rate."
+            ? "Partial receiving channel coverage: the tenant score is unavailable. The eligible-observation rate below is not a whole-tenant pass rate."
             : "Inbound evidence quality is unavailable. Its observed verdict counts are excluded from scores and rates. No skipped or unavailable observation counts as a pass."}
       </p>
       {typeof quality?.excludedCount === "number" ? (
         <p className="mt-1 text-sm text-ink-soft">
           {quality.channels?.length === 0 && quality.excludedCount === 0 ? (
-            "No channel observation counts available."
+            "No receiving channel observation counts available."
           ) : (
             <>
               {quality.eligiblePass} eligible pass, {quality.eligibleFail} eligible fail;{" "}

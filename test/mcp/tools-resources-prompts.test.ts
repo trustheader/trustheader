@@ -519,7 +519,7 @@ describe("MCP investigation tools, resources, and prompts", () => {
               sourceIp: "198.51.100.20",
               sender: "Legacy Mailer",
               messageCount: 150,
-              decision: "unreviewed",
+              decision: "uncategorized",
               progress: "needs-review",
               detail: "Needs review.",
             },

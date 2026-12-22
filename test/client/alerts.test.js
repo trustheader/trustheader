@@ -384,7 +384,7 @@ describe("alerts dashboard", () => {
     expect(markup).toContain("Remove");
     expect(markup).toContain('id="alert-history-heading"');
     expect(markup).toContain("Alert events and their delivery state");
-    expect(markup).toContain("Per-channel daily digest deliveries");
+    expect(markup).toContain("Daily digest deliveries by delivery channel");
     expect(markup).toContain("Event count");
     expect(markup).toContain("Score declined.");
     expect(markup).toContain("permanent-failure");

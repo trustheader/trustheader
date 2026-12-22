@@ -113,7 +113,7 @@ describe("alert API store", () => {
       const store = apiStore(sqlite);
 
       await expect(store.updateRule("default", ruleId, { enabled: true })).rejects.toThrow(
-        "an enabled no-report rule requires at least one channel",
+        "an enabled no-report rule requires at least one delivery channel",
       );
       await expect(
         store.updateRule("default", ruleId, { scope: ["other.invalid"] }),
@@ -187,7 +187,7 @@ describe("alert API store", () => {
       });
 
       await expect(store.deleteChannel("default", "primary")).rejects.toThrow(
-        "an enabled no-report rule must retain at least one channel",
+        "an enabled no-report rule must retain at least one delivery channel",
       );
       expect(ruleChannels(sqlite, "default", ruleId)).toEqual(["primary"]);
       expect(
@@ -283,7 +283,7 @@ describe("alert API store", () => {
           kind: "webhook",
           target,
         }),
-      ).rejects.toThrow("alert channel is invalid");
+      ).rejects.toThrow("delivery channel is invalid");
       expect(sqlite.prepare("SELECT COUNT(*) AS count FROM alert_channel").get()).toEqual({
         count: 0,
       });
@@ -301,7 +301,7 @@ describe("alert API store", () => {
           kind: "webhook",
           target: "https://public-echo.example.com/alert",
         }),
-      ).rejects.toThrow("alert channel is invalid");
+      ).rejects.toThrow("delivery channel is invalid");
       expect(sqlite.prepare("SELECT COUNT(*) AS count FROM alert_channel").get()).toEqual({
         count: 0,
       });

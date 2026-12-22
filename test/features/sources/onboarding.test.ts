@@ -23,13 +23,13 @@ describe("new sender onboarding", () => {
 
     expect(
       resolveSenderOnboarding(entry, {
-        kind: "authorise",
+        kind: "authorized",
         spfInclude: "mail.example.invalid",
       }),
     ).toEqual({
       ...entry,
       state: "resolved",
-      resolution: "authorised",
+      resolution: "authorized",
       classification: "authorised-sender",
       dnsChange: {
         recordType: "TXT",

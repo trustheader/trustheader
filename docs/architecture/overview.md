@@ -147,7 +147,7 @@ Status cross-checked against source and `wrangler.jsonc`:
   and scheduled-export surfaces in the React application shell, with their tenant-scoped API routes
   served by `app` (`src/client/app-shell.jsx`, `src/api/routes.ts`) - <span class="status-implemented">Implemented</span>
 - Alert and digest delivery uses the processor's mounted channel-delivery adapter and `EMAIL`
-  binding; the authenticated API exposes alert rules, channels, history and digests
+  binding; the authenticated API exposes alert rules, delivery channels, history and digests
   (`src/workers/processor.ts`, `src/api/routes.ts`) - <span class="status-implemented">Implemented</span>
 - Built-in Cloudflare Container SMTP/STARTTLS/DANE probing (`smtp_probe`) - <span class="status-implemented">Implemented</span> (opt-in via `--with-smtp-probe` during self-host bootstrap; dependent checks report `skipped` when omitted)
 - Blocklist checking - <span class="status-implemented">Implemented</span> (`BLOCKLIST_ENABLED: "true"` in tracked `wrangler.jsonc`; requires `BLOCKLIST_DQS_KEY` via Secrets Store or Worker secret to execute)

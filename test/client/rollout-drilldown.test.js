@@ -92,7 +92,7 @@ function assessment(policyDomain, blocked) {
           sender: provider,
           messageCount: 100,
           blockerKinds: [],
-          decision: "unreviewed",
+          decision: "uncategorized",
           progress: "needs-review",
           availability: "unavailable",
           platform: { platformKey: "example-dispatch", platformName: provider, guidanceUrl: null },

@@ -2,7 +2,11 @@ import { Button, Checkbox, Meter, StatusWord } from "@m7kni/ui";
 
 import * as PhoneTable from "../../client/phone-table.jsx";
 import { formatOperatorTimestamp } from "../../client/presentation.jsx";
-import { networkSourceCopy, sourceInclusionCopy } from "../../shared/operator-copy.ts";
+import {
+  networkSourceCopy,
+  sourceDecisionLabel,
+  sourceInclusionCopy,
+} from "../../shared/operator-copy.ts";
 import { SourceInclusionLegend } from "./source-inclusion-legend.jsx";
 import { availableAsnFilters, groupSourcesByAsn } from "./model";
 
@@ -145,10 +149,11 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                         value={entity.decision}
                       >
                         <option value="uncategorized">Uncategorized - review queue</option>
-                        <option value="authorized">Authorized</option>
-                        <option value="unauthorized">Unauthorized</option>
-                        <option value="forwarder">Forwarder</option>
-                        <option value="suspicious">Suspicious</option>
+                        {["authorized", "unauthorized", "forwarder", "suspicious"].map((value) => (
+                          <option key={value} value={value}>
+                            {sourceDecisionLabel(value)}
+                          </option>
+                        ))}
                       </select>
                     </label>
                   </PhoneTable.Cell>
@@ -199,7 +204,7 @@ function AddressEvidence({ entity }) {
       </ul>
       {entity.attribution === "unresolved" ? (
         <p className="mt-2 text-xs text-ink-muted">
-          You can still review and classify each address separately.
+          You can still review each address and record its own decision.
         </p>
       ) : null}
     </details>
@@ -283,18 +288,18 @@ export default function SourceInventory({
               </strong>
               <Button
                 disabled={busy || selectedSourceIps.length === 0}
-                onClick={() => onBulkDecision(selectedSourceIps, "approved")}
+                onClick={() => onBulkDecision(selectedSourceIps, "authorized")}
                 size="sm"
               >
-                Approve selected
+                Mark selected authorized
               </Button>
               <Button
                 disabled={busy || selectedSourceIps.length === 0}
-                onClick={() => onBulkDecision(selectedSourceIps, "third-party")}
+                onClick={() => onBulkDecision(selectedSourceIps, "forwarder")}
                 size="sm"
                 variant="outline"
               >
-                Mark selected third-party
+                Mark selected forwarder
               </Button>
             </div>
           )}
@@ -439,10 +444,12 @@ function sourceStatus(source) {
 /** @returns {{note:string,status:"ok"|"warn"|"fail"}} */
 function entityStatus(entity) {
   if (entity.decisionConflict !== null) return { status: "warn", note: "Decision conflict" };
-  if (entity.decision === "authorized") return { status: "ok", note: "Authorized" };
-  if (entity.decision === "forwarder") return { status: "ok", note: "Forwarder" };
-  if (entity.decision === "unauthorized") return { status: "fail", note: "Unauthorized" };
-  if (entity.decision === "suspicious") return { status: "fail", note: "Suspicious" };
+  if (entity.decision === "authorized" || entity.decision === "forwarder") {
+    return { status: "ok", note: sourceDecisionLabel(entity.decision) };
+  }
+  if (entity.decision === "unauthorized" || entity.decision === "suspicious") {
+    return { status: "fail", note: sourceDecisionLabel(entity.decision) };
+  }
   if (entity.proposedDecision === "forwarder") {
     return { status: "warn", note: "Forwarder proposal" };
   }

@@ -113,11 +113,13 @@ it("edits alert settings with structured controls and guards channel actions", a
 
     await page.getByRole("tab", { name: "Delivery channels" }).click();
     const channelForm = page.getByRole("form", { name: "Add a delivery channel" });
-    await channelForm.getByLabel("Channel name").fill("  Primary!! ");
+    await channelForm.getByLabel("Delivery channel name").fill("  Primary!! ");
     await browserExpect(channelForm.getByLabel("Channel ID")).toHaveValue("primary");
-    await channelForm.getByRole("button", { name: "Add channel" }).click();
-    await browserExpect(channelForm.getByLabel("Channel name")).toHaveAccessibleDescription(
-      "That channel ID is already in use. Choose a different name.",
+    await channelForm.getByRole("button", { name: "Add delivery channel" }).click();
+    await browserExpect(
+      channelForm.getByLabel("Delivery channel name"),
+    ).toHaveAccessibleDescription(
+      "That delivery channel ID is already in use. Choose a different name.",
     );
     await browserExpect(channelForm.getByLabel("Target", { exact: true })).toHaveAttribute(
       "aria-invalid",
@@ -133,7 +135,7 @@ it("edits alert settings with structured controls and guards channel actions", a
     await page.getByRole("button", { name: "Remove", exact: true }).click();
     await browserExpect(
       page.getByRole("alertdialog", { name: "Remove delivery channel?" }),
-    ).toContainText("This detaches the channel from its rules.");
+    ).toContainText("This detaches the delivery channel from its rules.");
     await page.keyboard.press("Escape");
     expect(mutations).toEqual(["PATCH /api/v1/alerts/rules/1"]);
   } finally {

@@ -90,7 +90,7 @@ describe("source projections against the applied schema", () => {
       const database = sqliteSourceDatabase(sqlite);
 
       await expect(loadSourceDecision(database, "default", "192.0.2.45")).resolves.toMatchObject({
-        decision: "unreviewed",
+        decision: "uncategorized",
         decidedAt: null,
         decidedBy: null,
       });
@@ -98,7 +98,7 @@ describe("source projections against the applied schema", () => {
         applySourceDecision(database, {
           tenantId: "default",
           sourceIp: "192.0.2.45",
-          decision: "third-party",
+          decision: "forwarder",
           tags: ["transactional"],
           note: "Expected source",
           mutedUntil: "2026-08-20T12:00:00.000Z",
@@ -108,14 +108,14 @@ describe("source projections against the applied schema", () => {
         }),
       ).resolves.toMatchObject({
         decision: {
-          decision: "third-party",
+          decision: "forwarder",
           tags: ["transactional"],
           decidedBy: "service-token:schema-test",
         },
         history: [
           {
-            fromDecision: "unreviewed",
-            toDecision: "third-party",
+            fromDecision: "uncategorized",
+            toDecision: "forwarder",
             tagsAdded: ["transactional"],
           },
         ],

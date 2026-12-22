@@ -1,11 +1,11 @@
 import type { PublicSuffixIndex } from "../../assessment/checks/dmarc/public-suffix";
 import { PLATFORM_SEEDS } from "../../enrichment/platform-seeds";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
+import type { SourceDecision } from "./model";
 import type { SourceDatabase } from "./repository";
 
 export type SourceEntityAttribution = "catalogue" | "ptr-base-domain" | "asn-weak" | "unresolved";
-export type SourceEntityDecision =
-  "uncategorized" | "authorized" | "unauthorized" | "forwarder" | "suspicious";
+export type SourceEntityDecision = SourceDecision | "suspicious";
 
 export interface SourceEntityIdentity {
   readonly key: string;

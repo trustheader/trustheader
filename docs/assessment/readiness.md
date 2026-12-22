@@ -26,7 +26,7 @@ decision blocker, not ten.
 
 | State | Definition |
 | --- | --- |
-| `ready` | The policy is valid, at least 30 days and real report rows are available, observed authentication is evaluable, all named sources are approved, and no blocker remains. |
+| `ready` | The policy is valid, at least 30 days and real report rows are available, observed authentication is evaluable, every named source is `authorized` or `forwarder`, and no blocker remains. |
 | `not-ready` | The evidence is sufficient to evaluate the domain, but at least one concrete blocker remains. |
 | `cannot-evaluate` | A valid policy, observed source inventory, minimum window, or real report rows are missing. This state has no score and is not equivalent to low readiness. |
 | `maintain-and-verify` | The domain is already at active `p=reject`. Open blockers remain visible, but the framing is continued verification rather than a rollout step that has not happened. |
@@ -46,7 +46,7 @@ Every blocker is returned with a remediation path:
 
 For a named entity, the checks run in stopping order: decision, then observed authentication, then
 low-frequency evidence. This avoids reporting several address-level versions of the same upstream
-decision. An authorized entity with failing authentication remains blocked; approval cannot turn an
+decision. An authorized entity with failing authentication remains blocked; the decision cannot turn an
 observed failure into a pass.
 
 ## Policy impact
