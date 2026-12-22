@@ -1,5 +1,67 @@
 # Changelog
 
+## [0.41.2](https://github.com/m7kni/dmarc-reporties/compare/v0.41.1...v0.41.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update non-major dependency updates ([#843](https://github.com/m7kni/dmarc-reporties/issues/843)) ([911f86c](https://github.com/m7kni/dmarc-reporties/commit/911f86c96aceef7238fae1056e02a77d5cc9a96f))
+* **deps:** update non-major dependency updates ([#922](https://github.com/m7kni/dmarc-reporties/issues/922)) ([bb08aeb](https://github.com/m7kni/dmarc-reporties/commit/bb08aeb2c9fcfd97ab1aaab29c68f5d4888629a5))
+* **deps:** update non-major dependency updates ([#928](https://github.com/m7kni/dmarc-reporties/issues/928)) ([62402f0](https://github.com/m7kni/dmarc-reporties/commit/62402f028d5f7a1aabccef9e6163b3a30b04d270))
+
+
+### Documentation
+
+* keep architecture diagram labels readable in dark mode ([#888](https://github.com/m7kni/dmarc-reporties/issues/888)) ([ea144c9](https://github.com/m7kni/dmarc-reporties/commit/ea144c9efbd00f38b12267752145da12fdf053f7))
+* keep project-specific checks and remove repeated instructions ([#899](https://github.com/m7kni/dmarc-reporties/issues/899)) ([85dbc6f](https://github.com/m7kni/dmarc-reporties/commit/85dbc6f6af7c5c8383dea0dc100f6fd889d90efd))
+* optimise GitHub README and visuals for discoverability ([#923](https://github.com/m7kni/dmarc-reporties/issues/923)) ([054db22](https://github.com/m7kni/dmarc-reporties/commit/054db22a966dd334842531ba59b17d1b90c9c277))
+
+
+### Build & CI
+
+* **deps:** update cloudflare toolchain to wrangler 4.173.1 ([#896](https://github.com/m7kni/dmarc-reporties/issues/896)) ([694f6f3](https://github.com/m7kni/dmarc-reporties/commit/694f6f368612be303831858acbca2689adc82a36))
+* dispatch focused Vitest checks on pushed refs ([#917](https://github.com/m7kni/dmarc-reporties/issues/917)) ([43a06da](https://github.com/m7kni/dmarc-reporties/commit/43a06da653f19fae0cbc21370b7274a62d93d7f9))
+* drop unused release-please token grants ([#989](https://github.com/m7kni/dmarc-reporties/issues/989)) ([7cb2096](https://github.com/m7kni/dmarc-reporties/commit/7cb209623174da3e2bef097545edb8d4594de8e9))
+
+
+### Miscellaneous
+
+* **deps:** hold @cloudflare/vite-plugin below 2 ([#891](https://github.com/m7kni/dmarc-reporties/issues/891)) ([e376760](https://github.com/m7kni/dmarc-reporties/commit/e37676011d509433029ecb0de7cfc8bb4264df6e))
+* **deps:** hold vitest below 5 until the Workers pool supports it ([#901](https://github.com/m7kni/dmarc-reporties/issues/901)) ([f6683dd](https://github.com/m7kni/dmarc-reporties/commit/f6683dd016c56ffab7d3598c39a3f76a9177d4db))
+* **deps:** lock file maintenance ([#925](https://github.com/m7kni/dmarc-reporties/issues/925)) ([429be69](https://github.com/m7kni/dmarc-reporties/commit/429be699e7072bcda4b7578057381f083e867db2))
+* **deps:** lock file maintenance ([#926](https://github.com/m7kni/dmarc-reporties/issues/926)) ([678382f](https://github.com/m7kni/dmarc-reporties/commit/678382fdda49507bcd45fe445de9d7f539e01613))
+* **deps:** pin @cloudflare/vite-plugin to the locked 1.72.2 ([#927](https://github.com/m7kni/dmarc-reporties/issues/927)) ([e332932](https://github.com/m7kni/dmarc-reporties/commit/e332932dcaab1aab4a1d1c14c4bf1c8257ab7222))
+* **deps:** update dependency fast-check to v5 ([#906](https://github.com/m7kni/dmarc-reporties/issues/906)) ([cc7565a](https://github.com/m7kni/dmarc-reporties/commit/cc7565a8c507f7ed7bfeb86ea9736778b2252321))
+* **deps:** update dependency fast-check to v5.0.1 ([#907](https://github.com/m7kni/dmarc-reporties/issues/907)) ([ad0d234](https://github.com/m7kni/dmarc-reporties/commit/ad0d2344185eb7d31eec0607561f2e399170b4f1))
+* **deps:** update dependency knip to v6.56.2 ([#903](https://github.com/m7kni/dmarc-reporties/issues/903)) ([a8f0b58](https://github.com/m7kni/dmarc-reporties/commit/a8f0b589f7740cddf8b6f48d0ed80eaebf80aa11))
+* **deps:** update dependency knip to v6.57.0 ([#920](https://github.com/m7kni/dmarc-reporties/issues/920)) ([8b1ad55](https://github.com/m7kni/dmarc-reporties/commit/8b1ad55f03dd0020d59806002990694c43fb5d82))
+* **deps:** update dependency miniflare to v5.20261210.1 ([#905](https://github.com/m7kni/dmarc-reporties/issues/905)) ([144ef8d](https://github.com/m7kni/dmarc-reporties/commit/144ef8d53f3e556406bb915fc790c9e6fbc83904))
+* **deps:** update dependency miniflare to v5.20261216.0 ([#910](https://github.com/m7kni/dmarc-reporties/issues/910)) ([be12c9f](https://github.com/m7kni/dmarc-reporties/commit/be12c9f37e5c11ad2f2ba2a98fc8a2c94f23a62e))
+* **deps:** update dependency miniflare to v5.20261217.0 ([#929](https://github.com/m7kni/dmarc-reporties/issues/929)) ([0a00f8a](https://github.com/m7kni/dmarc-reporties/commit/0a00f8af5d51f19f7a04582cbc975c2107a6fcd8))
+* **deps:** update dependency miniflare to v5.20261217.1 ([#948](https://github.com/m7kni/dmarc-reporties/issues/948)) ([7a2a80a](https://github.com/m7kni/dmarc-reporties/commit/7a2a80a245fefb84f58b87701042545407b6543a))
+* **deps:** update dependency minimatch to v11.0.15 ([#909](https://github.com/m7kni/dmarc-reporties/issues/909)) ([45d5480](https://github.com/m7kni/dmarc-reporties/commit/45d548060bde91f1009bc3eee695ddb355439514))
+* **deps:** update dependency minimatch to v11.0.16 ([#912](https://github.com/m7kni/dmarc-reporties/issues/912)) ([eaa04c3](https://github.com/m7kni/dmarc-reporties/commit/eaa04c395555cb571212739d82db5bc7ae9872cf))
+* **deps:** update dependency minimatch to v11.0.18 ([#914](https://github.com/m7kni/dmarc-reporties/issues/914)) ([faee9b2](https://github.com/m7kni/dmarc-reporties/commit/faee9b21439f207ade30d1a988de98cb9e62a982))
+* **deps:** update dependency minimatch to v11.0.19 ([#919](https://github.com/m7kni/dmarc-reporties/issues/919)) ([892a23a](https://github.com/m7kni/dmarc-reporties/commit/892a23a209a14c3a1ebfd54aefa5783b891c3afd))
+* **deps:** update dependency node to v26 ([#892](https://github.com/m7kni/dmarc-reporties/issues/892)) ([396c779](https://github.com/m7kni/dmarc-reporties/commit/396c77995055532f58fa9afc1ffefe74a4a3a7df))
+* **deps:** update dependency rknightion/.github to v1.50.1 ([#893](https://github.com/m7kni/dmarc-reporties/issues/893)) ([1d25b38](https://github.com/m7kni/dmarc-reporties/commit/1d25b385dcf4c601f0e8b47013909011b4ad9113))
+* **deps:** update dependency rknightion/.github to v1.50.3 ([#900](https://github.com/m7kni/dmarc-reporties/issues/900)) ([c885dc5](https://github.com/m7kni/dmarc-reporties/commit/c885dc5ade9a30464da60b1a6086a62cef578793))
+* **deps:** update dependency rknightion/.github to v1.50.4 ([#902](https://github.com/m7kni/dmarc-reporties/issues/902)) ([4caf2ae](https://github.com/m7kni/dmarc-reporties/commit/4caf2aee536e2593591eb10cf12056b02242ec25))
+* **deps:** update dependency rknightion/.github to v1.50.5 ([#908](https://github.com/m7kni/dmarc-reporties/issues/908)) ([85ec773](https://github.com/m7kni/dmarc-reporties/commit/85ec773eb237858af5f0e6febadc149ed27017ff))
+* **deps:** update dependency rknightion/.github to v1.51.0 ([#918](https://github.com/m7kni/dmarc-reporties/issues/918)) ([017b55e](https://github.com/m7kni/dmarc-reporties/commit/017b55e9dbcde551ada44653de18313191fa69fc))
+* **deps:** update dependency rknightion/.github to v1.52.0 ([#921](https://github.com/m7kni/dmarc-reporties/issues/921)) ([b302339](https://github.com/m7kni/dmarc-reporties/commit/b30233955bf0b15cb8af771f99a147ebc3ba6029))
+* **deps:** update dependency rknightion/.github to v1.52.3 ([#924](https://github.com/m7kni/dmarc-reporties/issues/924)) ([8b7c62c](https://github.com/m7kni/dmarc-reporties/commit/8b7c62ca74b0c17708719cce3b7d5dac00000fb1))
+* **deps:** update dependency typescript to v7.1.2 ([#911](https://github.com/m7kni/dmarc-reporties/issues/911)) ([8d5491c](https://github.com/m7kni/dmarc-reporties/commit/8d5491cdc3b89f2feeb17d4dd703b7230547b59d))
+* **deps:** update dependency undici to v8 ([#894](https://github.com/m7kni/dmarc-reporties/issues/894)) ([ab133b2](https://github.com/m7kni/dmarc-reporties/commit/ab133b2dbb4b5dc54d54283933ed79dc15a83f9a))
+* **deps:** update dependency ws to v8.23.3 ([#904](https://github.com/m7kni/dmarc-reporties/issues/904)) ([f2d5929](https://github.com/m7kni/dmarc-reporties/commit/f2d5929b35530f525f96ab0be2e75eb119bde144))
+* **deps:** update googleapis/release-please-action action to v5.0.4 ([#915](https://github.com/m7kni/dmarc-reporties/issues/915)) ([773ad31](https://github.com/m7kni/dmarc-reporties/commit/773ad3137a1bd92e3ea0cc4fb3427a986ae50b9c))
+* **deps:** update non-major dependency updates ([#897](https://github.com/m7kni/dmarc-reporties/issues/897)) ([cd53171](https://github.com/m7kni/dmarc-reporties/commit/cd531719bbb5aaa7c27b72df192f70b92ccda7e2))
+* **deps:** update non-major dependency updates ([#913](https://github.com/m7kni/dmarc-reporties/issues/913)) ([3fdfa07](https://github.com/m7kni/dmarc-reporties/commit/3fdfa07b6cb234e231ac657922d952ea73ce28ec))
+* **deps:** update non-major dependency updates ([#916](https://github.com/m7kni/dmarc-reporties/issues/916)) ([30f5ba5](https://github.com/m7kni/dmarc-reporties/commit/30f5ba5cd8fef393be2b65eb5d453906a9d171e7))
+* **deps:** update non-major dependency updates ([#949](https://github.com/m7kni/dmarc-reporties/issues/949)) ([316b149](https://github.com/m7kni/dmarc-reporties/commit/316b149b82d922543b63d8602999fea4e84a65cc))
+* **vended:** sync from rknightion/.github main ([#898](https://github.com/m7kni/dmarc-reporties/issues/898)) ([2f7d484](https://github.com/m7kni/dmarc-reporties/commit/2f7d484463ab649853783bb8550e236dacff3a61))
+* **vended:** sync from rknightion/.github main ([#930](https://github.com/m7kni/dmarc-reporties/issues/930)) ([e56bb8c](https://github.com/m7kni/dmarc-reporties/commit/e56bb8c903318dcfbb2cb293bb90e9886d4eee15))
+
 ## [0.41.1](https://github.com/m7kni/dmarc-reporties/compare/v0.41.0...v0.41.1) (2026-12-14)
 
 
