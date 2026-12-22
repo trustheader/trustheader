@@ -527,6 +527,7 @@ export default class MimeNode {
                 break;
             case 'body': {
                 // add line to body
+                this.postalMime.allocationGuard('mimeBodyLines');
                 this.contentDecoder.update(line);
             }
         }

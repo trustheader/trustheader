@@ -1,5 +1,5 @@
-import { decodeUtf8, toUint8Array, type ByteSource } from "./bytes";
-import { assertNoDoctypeOrEntity } from "./hardening";
+import { type ByteSource, decodeUtf8, toUint8Array } from "./bytes";
+import { assertJsonStructure, assertNoDoctypeOrEntity } from "./hardening";
 import { detectFormat, type PayloadFormat } from "./magic";
 import { isArfMessage, isArfReportPart, type MimeParseResult } from "./mime";
 import { parseXmlRoot } from "./xml";
@@ -73,6 +73,7 @@ export function disambiguateReport(input: DisambiguationInput): DisambiguationRe
 }
 
 function isTlsReportJson(bytes: Uint8Array): boolean {
+  assertJsonStructure(bytes);
   let value: unknown;
   try {
     value = JSON.parse(decodeUtf8(bytes)) as unknown;

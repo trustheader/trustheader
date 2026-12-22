@@ -167,7 +167,26 @@ const triageBrowserSql = `
 `;
 
 const reportArchiveSql = `
-  SELECT tenant_id, id, report_type, r2_key, raw_deleted_at
+  SELECT
+    tenant_id, id, report_type, r2_key, raw_deleted_at,
+    (
+      EXISTS (
+        SELECT 1 FROM report AS sibling
+        WHERE sibling.tenant_id = report.tenant_id
+          AND sibling.r2_key = report.r2_key
+          AND sibling.report_type = 'dmarc-failure'
+      )
+      OR EXISTS (
+        SELECT 1 FROM ingest_triage AS triage
+        WHERE triage.tenant_id = report.tenant_id
+          AND triage.r2_key = report.r2_key
+          AND 'dmarc-failure' IN (
+            triage.report_type_hint,
+            COALESCE(triage.detected_report_type, ''),
+            COALESCE(triage.requested_report_type, '')
+          )
+      )
+    ) AS holds_failure_report
   FROM report
   WHERE tenant_id = ? AND id = ?
 `;
@@ -1263,6 +1282,8 @@ function archiveReferenceFromRow(value: unknown, tenantId: string): ReportArchiv
     reportId: positiveInteger(row, "id"),
     reportType: reportTypeField(row, "report_type"),
     r2Key: stringField(row, "r2_key"),
+    // Only an explicit 0 opens the archive to roles below admin.
+    holdsFailureReport: row.holds_failure_report !== 0,
     rawDeletedAt:
       row.raw_deleted_at === undefined ? null : nullableStringField(row, "raw_deleted_at"),
   };

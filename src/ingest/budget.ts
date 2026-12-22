@@ -18,6 +18,8 @@ export const RECEIPT_INGEST_BUDGET_LIMITS = Object.freeze({
   mimeHeaders: 1_024,
   mimeParts: 128,
   mimeAttachments: 64,
+  /** A message at the raw size ceiling in ordinary base64 has about 400,000 lines. */
+  mimeBodyLines: 500_000,
   archiveEntries: 128,
   aggregateRecords: 4_096,
   parsedChildren: 8_192,
@@ -34,6 +36,7 @@ export class ReceiptIngestBudget {
     mimeHeaders: 0,
     mimeParts: 0,
     mimeAttachments: 0,
+    mimeBodyLines: 0,
     archiveEntries: 0,
     aggregateRecords: 0,
     parsedChildren: 0,
@@ -71,7 +74,9 @@ export class ReceiptIngestBudget {
     return this.#used[dimension];
   }
 
-  readonly allocationGuard = (dimension: "mimeHeaders" | "mimeParts" | "mimeAttachments"): void => {
+  readonly allocationGuard = (
+    dimension: "mimeHeaders" | "mimeParts" | "mimeAttachments" | "mimeBodyLines",
+  ): void => {
     this.charge(dimension);
   };
 }

@@ -218,9 +218,9 @@ source attribution available.
   comments, declarative configuration, dependency bumps, and non-branching wiring should be
   validated instead of receiving artificial tests.
 - Run focused checks while working. Before review, run the proportionate final gate for the changed
-  surface. Cross-cutting and release changes should pass `just check`; pull request CI also runs the
-  local migration, headroom, rows-read budget and bundle preflights (`just migrate-check`,
-  `just deploy-dry-run`), which use synthetic placeholder identifiers and need no cloud credentials.
+  surface. Cross-cutting and release changes should pass `just check`, whose tests apply every D1
+  migration from zero; pull request CI also runs the headroom, rows-read budget and bundle
+  preflights, which use synthetic placeholder identifiers and need no cloud credentials.
 - `just policy-check` scans every tracked file and its history for real identifiers. Run it from a
   clean clone: a checkout holding private local files can fail it, and CI is the source for it.
   Replace a real identifier it finds. If it reports a public service, a published contact or an

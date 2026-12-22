@@ -1,8 +1,14 @@
 import { SaxesParser, type SaxesTagNS } from "saxes";
 
-import { decodeUtf8, type ByteSource, toUint8Array } from "./bytes";
+import { type ByteSource, decodeUtf8, toUint8Array } from "./bytes";
 import { asDecodeError, DecodeError } from "./errors";
-import { assertNoDoctypeOrEntity } from "./hardening";
+import {
+  assertNoDoctypeOrEntity,
+  MAX_XML_ATTRIBUTES_PER_ELEMENT,
+  MAX_XML_DEPTH,
+  MAX_XML_ELEMENTS,
+  structureLimitExceeded,
+} from "./hardening";
 
 export interface XmlRootSummary {
   readonly name: string;
@@ -10,7 +16,10 @@ export interface XmlRootSummary {
   readonly immediateChildren: ReadonlySet<string>;
 }
 
-/** Parse only after the generic DTD/entity guard has completed. */
+/**
+ * Parse only after the generic DTD/entity guard has completed. The structure ceilings throw from
+ * the parser's own callbacks, so parsing stops at the first breach.
+ */
 export function parseXmlRoot(source: ByteSource): XmlRootSummary {
   const bytes = toUint8Array(source);
   assertNoDoctypeOrEntity(bytes);
@@ -19,6 +28,24 @@ export function parseXmlRoot(source: ByteSource): XmlRootSummary {
   let root: XmlRootSummary | undefined;
   let parserError: Error | undefined;
   const parser = new SaxesParser({ xmlns: true, position: true });
+  let elements = 0;
+  let attributes = 0;
+  parser.on("opentagstart", () => {
+    elements += 1;
+    attributes = 0;
+    if (elements > MAX_XML_ELEMENTS) {
+      throw structureLimitExceeded("XML element count", MAX_XML_ELEMENTS);
+    }
+    if (stack.length >= MAX_XML_DEPTH) {
+      throw structureLimitExceeded("XML nesting", MAX_XML_DEPTH);
+    }
+  });
+  parser.on("attribute", () => {
+    attributes += 1;
+    if (attributes > MAX_XML_ATTRIBUTES_PER_ELEMENT) {
+      throw structureLimitExceeded("XML attribute count", MAX_XML_ATTRIBUTES_PER_ELEMENT);
+    }
+  });
   parser.on("opentag", (tag: SaxesTagNS) => {
     if (stack.length === 0) {
       root = {

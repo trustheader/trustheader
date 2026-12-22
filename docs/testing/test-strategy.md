@@ -63,8 +63,8 @@ at all. Treat a seeded-suite pass as "the rendering logic is correct for this da
 
 `just check` runs, in order: `fmt-check`, `lint`, `gen-check` (wrangler type generation matches
 source), `typecheck` (`tsc --noEmit`), `policy-check`, `test` (unit, then vendor, then
-Workers-runtime pool, in that order), and `build`. The CI gate then runs `just migrate-check` (local
-D1 migrations from zero), selector-history headroom and measured D1 rows-read budgets against a
+Workers-runtime pool, in that order), and `build`. The tests apply every D1 migration from zero to a
+local database. The CI gate then runs selector-history headroom and measured D1 rows-read budgets against a
 scaled ephemeral local Miniflare D1, and `just deploy-dry-run` (a `wrangler deploy --dry-run` for
 every Worker environment) using synthetic placeholder identifiers and no cloud credentials. Neither
 browser suite is part of these gates — both need a running deployment or local harness to point at,

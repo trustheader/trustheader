@@ -1,4 +1,5 @@
 import { decodeBase64, blobToArrayBuffer } from './decode-strings.js';
+import ByteCollector from './byte-collector.js';
 
 export default class Base64Decoder {
     constructor(opts) {
@@ -8,14 +9,14 @@ export default class Base64Decoder {
 
         this.maxChunkSize = 100 * 1024;
 
-        this.chunks = [];
+        this.collector = new ByteCollector();
 
         this.remainder = '';
     }
 
     pushChunk(base64Str) {
         if (base64Str.length) {
-            this.chunks.push(decodeBase64(base64Str));
+            this.collector.push(new Uint8Array(decodeBase64(base64Str)));
         }
     }
 
@@ -49,6 +50,6 @@ export default class Base64Decoder {
     finalize() {
         this.flushRemainder();
 
-        return blobToArrayBuffer(new Blob(this.chunks, { type: 'application/octet-stream' }));
+        return blobToArrayBuffer(this.collector.toBlob());
     }
 }

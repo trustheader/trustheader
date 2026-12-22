@@ -514,6 +514,7 @@ describe("reports feature repository", () => {
               id: 12,
               report_type: "dmarc-aggregate",
               r2_key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+              holds_failure_report: 0,
             },
           ],
         ],
@@ -525,6 +526,7 @@ describe("reports feature repository", () => {
       reportId: 12,
       reportType: "dmarc-aggregate",
       r2Key: "raw/dmarc-aggregate/2026-08-18/synthetic.xml",
+      holdsFailureReport: false,
       rawDeletedAt: null,
     });
     expect(captures[0]?.bindings).toEqual(["tenant-a", 12]);
