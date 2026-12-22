@@ -34,7 +34,7 @@ describe("TLS-RPT report writer", () => {
     });
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(lookups[1]?.sql).toContain("SELECT tenant_id, id, report_type FROM report");
+    expect(lookups[1]?.sql).toContain("SELECT tenant_id, id FROM report");
     expect(lookups[0]?.params).toEqual(["default", "example.invalid"]);
     expect(lookups[1]?.params).toEqual([
       "default",
@@ -133,35 +133,28 @@ describe("TLS-RPT report writer", () => {
     expect(batch).not.toHaveBeenCalled();
   });
 
-  it("rejects a dedupe tuple already owned by a different report type", async () => {
+  it("does not treat another report type's identity as a duplicate TLS report", async () => {
     const batch = vi.fn((commands: readonly SqlCommand[]) => {
       void commands;
       return Promise.resolve();
     });
     const database: ReportDatabase = {
       first<T>(command: SqlCommand): Promise<T | null> {
-        const row = command.sql.includes("FROM monitored_domain")
-          ? { tenant_id: "default", is_active: 1 }
-          : {
-              tenant_id: "default",
-              id: 41,
-              report_type: "dmarc-aggregate",
-            };
-        return Promise.resolve(row as T);
+        if (command.sql.includes("FROM monitored_domain")) {
+          return Promise.resolve({ tenant_id: "default", is_active: 1 } as T);
+        }
+        const row = command.sql.includes("report_type = 'tlsrpt'")
+          ? null
+          : { tenant_id: "default", id: 41, report_type: "dmarc-aggregate" };
+        return Promise.resolve(row as T | null);
       },
       batch,
     };
 
-    try {
-      await writeTlsRptReport(database, reportInput());
-      throw new Error("expected cross-type collision rejection");
-    } catch (error: unknown) {
-      expect(error).toMatchObject({ code: "invalid-payload" });
-      expect(error).toBeInstanceOf(Error);
-      if (!(error instanceof Error)) throw error;
-      expect(error.message).toContain("different report type");
-    }
-    expect(batch).not.toHaveBeenCalled();
+    await expect(writeTlsRptReport(database, reportInput())).resolves.toMatchObject({
+      status: "stored",
+    });
+    expect(batch).toHaveBeenCalledOnce();
   });
 
   it("rejects a dedupe lookup row from another tenant", async () => {

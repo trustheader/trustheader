@@ -32,6 +32,10 @@ reporter's own external report ID, and the reporting period the reporter declare
 records it as a **duplicate** instead of writing over the existing rows
 (`src/storage/report-processor.ts`, the `result.status === "duplicate"` branches).
 
+There is one exception. An operator upload, or an aggregate report with a verified sender, replaces a
+stored report that is excluded from analytics because its sender was not verified. See
+[Storage and queues](../architecture/storage.md).
+
 Re-enqueuing the same archived bytes for a report that is already stored reproduces that same
 identity, so it is detected as a duplicate of itself. The reprocess call still returns success and the
 message is still accepted onto the queue — but no derived rows change, and no rollup, enrichment, or

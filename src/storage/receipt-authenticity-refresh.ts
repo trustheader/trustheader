@@ -11,6 +11,7 @@ import type { Resolver } from "../shared/resolver";
 import type { ReportType } from "../shared/types";
 import { type ArchiveBucket, decodeArchiveMetadata, Sha256 } from "./archive";
 import { loadAuthenticityBaseline } from "./report-authenticity";
+import { reportIsSupersededSql } from "./report-writer";
 
 export const RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH =
   "/api/v1/receipts/:receiptId/authenticity-refresh";
@@ -37,7 +38,12 @@ export type ReceiptAuthenticityRefreshResult =
   | { readonly status: "not-found" }
   | {
       readonly status: "unsupported";
-      readonly reason: "not-smtp" | "report-cardinality" | "report-type" | "evidence-unavailable";
+      readonly reason:
+        | "not-smtp"
+        | "report-cardinality"
+        | "report-type"
+        | "superseded"
+        | "evidence-unavailable";
     }
   | { readonly status: "retention-expired" }
   | { readonly status: "archive-missing" }
@@ -61,6 +67,7 @@ interface RefreshTarget {
   readonly reportType: ReportType;
   readonly reporterEmail: string;
   readonly externalReportId: string;
+  readonly superseded: boolean;
   readonly policyDomain: string;
   readonly periodStart: number;
   readonly periodEnd: number;
@@ -119,6 +126,8 @@ export async function refreshReceiptAuthenticity(
   if (receipt.reportType !== "dmarc-aggregate") {
     return { status: "unsupported", reason: "report-type" };
   }
+  // Its replacement is already counted, so including this one would count the report twice.
+  if (receipt.superseded) return { status: "unsupported", reason: "superseded" };
   const receiptTime = Date.parse(receipt.receiptReceivedAt);
   if (!Number.isFinite(receiptTime) || receipt.receiptReceivedAt !== receipt.reportReceivedAt) {
     return { status: "archive-integrity-failed" };
@@ -424,7 +433,7 @@ async function readTargetRows(
       receipt.received_at AS receipt_received_at, receipt.raw_deleted_at AS receipt_raw_deleted_at,
       receipt.ingest_origin,
       report.id AS report_id, report.report_type, report.reporter_email,
-      report.external_report_id, report.policy_domain, report.period_start,
+      report.external_report_id, ${reportIsSupersededSql} AS superseded, report.policy_domain, report.period_start,
       report.period_end, report.r2_key AS report_r2_key,
       report.received_at AS report_received_at, report.raw_size, report.sha256,
       report.authenticity_envelope_from, report.authenticity_spf_aligned,
@@ -474,6 +483,7 @@ function targetRow(value: unknown): RefreshTarget {
     reportType,
     reporterEmail: nullableString(row.reporter_email) ?? "",
     externalReportId: nullableString(row.external_report_id) ?? "",
+    superseded: row.superseded === 1,
     policyDomain: nullableString(row.policy_domain) ?? "",
     periodStart: nullableInteger(row.period_start) ?? 0,
     periodEnd: nullableInteger(row.period_end) ?? 0,
