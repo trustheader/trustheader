@@ -1,17 +1,19 @@
 import { blobToArrayBuffer } from './decode-strings.js';
+import ByteCollector from './byte-collector.js';
+
+const CHR_LF = 0x0a;
 
 export default class PassThroughDecoder {
     constructor() {
-        this.chunks = [];
+        this.collector = new ByteCollector();
     }
 
     update(line) {
-        this.chunks.push(line);
-        this.chunks.push('\n');
+        this.collector.push(line);
+        this.collector.pushByte(CHR_LF);
     }
 
     finalize() {
-        // convert an array of arraybuffers into a blob and then back into a single arraybuffer
-        return blobToArrayBuffer(new Blob(this.chunks, { type: 'application/octet-stream' }));
+        return blobToArrayBuffer(this.collector.toBlob());
     }
 }

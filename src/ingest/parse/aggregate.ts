@@ -1,6 +1,7 @@
 import type { SaxesTagNS } from "saxes";
 import { SaxesParser } from "saxes";
 import { pushBenignParseWarning, ReceiptIngestBudget, ReceiptIngestBudgetError } from "../budget";
+import { MAX_XML_DEPTH } from "../decode/hardening";
 import { extractBimiReporting } from "./bimi-reporting";
 
 import type {
@@ -34,7 +35,6 @@ export type {
 
 export const DMARC_CURRENT_NAMESPACE = "urn:ietf:params:xml:ns:dmarc-2.0";
 
-const MAX_XML_DEPTH = 64;
 const MAX_TEXT_LENGTH = 1_048_576;
 const MAX_CHUNK_LENGTH = 16_384;
 const MAX_METADATA_ERRORS = 64;

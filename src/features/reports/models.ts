@@ -187,6 +187,8 @@ export interface ReportArchiveReference {
   readonly reportId: number;
   readonly reportType: ReportType;
   readonly r2Key: string;
+  /** True when any report in the same stored message, kept or in triage, is a failure report. */
+  readonly holdsFailureReport: boolean;
   readonly rawDeletedAt?: string | null;
 }
 
