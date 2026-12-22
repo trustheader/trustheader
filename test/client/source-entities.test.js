@@ -28,6 +28,17 @@ describe("named source inventory", () => {
     expect(markup).toContain("You can still review and classify each address separately.");
     expect(markup).not.toContain("Sources by network");
   });
+
+  it("says that a source named only by its network does not authorise its addresses", () => {
+    const note =
+      "Authorising this source does not authorise its addresses, so new-sender alerts continue until you authorise each address.";
+    const render = (entities) =>
+      renderToStaticMarkup(createElement(NamedSourceInventory, { entities }));
+
+    const weak = entity({ key: "asn:64500", attribution: "asn-weak", weak: true });
+    expect(render([entity({}), weak]).split(note)).toHaveLength(2);
+    expect(render([entity({})])).not.toContain(note);
+  });
 });
 
 function entity(overrides) {

@@ -2,7 +2,7 @@ import { Button, Checkbox, Meter, StatusWord } from "@m7kni/ui";
 
 import * as PhoneTable from "../../client/phone-table.jsx";
 import { formatOperatorTimestamp } from "../../client/presentation.jsx";
-import { sourceInclusionCopy } from "../../shared/operator-copy.ts";
+import { networkSourceCopy, sourceInclusionCopy } from "../../shared/operator-copy.ts";
 import { SourceInclusionLegend } from "./source-inclusion-legend.jsx";
 import { availableAsnFilters, groupSourcesByAsn } from "./model";
 
@@ -76,6 +76,11 @@ export function NamedSourceInventory({ entities, onDecision, busyKey = null }) {
                     <span className="mt-1 block text-xs text-ink-muted">
                       {attributionLabel(entity)}
                     </span>
+                    {entity.weak ? (
+                      <span className="mt-1 block text-xs text-ink-muted">
+                        {networkSourceCopy.explanation}
+                      </span>
+                    ) : null}
                     {entity.decisionConflict === null ? null : (
                       <span className="mt-2 block border-l-2 border-warn pl-2 text-xs text-ink-soft">
                         {entity.decisionConflict}

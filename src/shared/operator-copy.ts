@@ -71,6 +71,11 @@ export const sourceInclusionCopy = {
     "Authentically included means the receipt was accepted based on authenticity evidence. Operator included means someone added the report after review; this does not verify the receipt. Unassessed means no receipt assessment was recorded.",
 };
 
+export const networkSourceCopy = {
+  explanation:
+    "Authorising this source does not authorise its addresses, so new-sender alerts continue until you authorise each address.",
+};
+
 export const rolloutRecordCopy = {
   // Previously "Exact SPF or DKIM record unavailable" with the full warning repeated per address.
   status: "DNS value not available",

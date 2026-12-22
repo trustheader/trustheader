@@ -1,4 +1,8 @@
 import { prepareTenantScoped } from "../../data/tenant";
+import {
+  EFFECTIVE_SOURCE_DECISION,
+  sourceDecisionJoins,
+} from "../../features/sources/effective-decision";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type {
   AlertEvaluationSignal,
@@ -205,7 +209,7 @@ const NEW_SENDER_QUERY_BASE = `
     source.as_org,
     source.provider_key,
     source.classification,
-    COALESCE(decision.decision, 'unreviewed') AS decision,
+    ${EFFECTIVE_SOURCE_DECISION} AS decision,
     decision.muted_until,
     candidate.dkim_pass_messages,
     candidate.spf_pass_messages,
@@ -216,11 +220,9 @@ const NEW_SENDER_QUERY_BASE = `
   LEFT JOIN source
     ON source.tenant_id = candidate.tenant_id
    AND source.ip = candidate.source_ip
-  LEFT JOIN source_decision AS decision
-    ON decision.tenant_id = candidate.tenant_id
-   AND decision.source_ip = candidate.source_ip
+  ${sourceDecisionJoins("candidate.tenant_id", "candidate.source_ip")}
   WHERE candidate.message_count >= ?5
-    AND COALESCE(decision.decision, 'unreviewed') <> 'approved'
+    AND ${EFFECTIVE_SOURCE_DECISION} <> 'approved'
     AND (decision.muted_until IS NULL OR decision.muted_until <= ?4)
     AND NOT EXISTS (
       SELECT 1
