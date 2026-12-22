@@ -271,6 +271,7 @@ async function withSources(options, body) {
     for (const entry of queue.filter(({ sourceIp }) => ips.includes(sourceIp))) {
       entry.state = "resolved";
       entry.resolution = input.decision ?? input.kind;
+      entry.decision = entry.resolution;
     }
     return send(
       input.sourceIps === undefined
@@ -345,6 +346,7 @@ function waitingSender(sourceIp) {
   return {
     sourceIp,
     state: "detected",
+    decision: "uncategorized",
     firstSeen: seenAt,
     lastSeen: seenAt,
     messageCount: 12,

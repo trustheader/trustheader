@@ -138,6 +138,17 @@ describe("source decision client", () => {
     expect(markup).toContain("example.invalid: fail");
   });
 
+  it("shows the source decision that applies while an address needs investigation", () => {
+    const markup = renderToStaticMarkup(
+      createElement(SenderOnboardingQueue, {
+        entries: [{ ...onboardingEntry("192.0.2.1"), decision: "authorized" }],
+      }),
+    );
+
+    expect(markup).toContain("1 waiting, 0 resolved");
+    expect(markup).toContain("its source&#x27;s decision applies: Authorized");
+  });
+
   it("disables every onboarding action while one resolution is in flight", () => {
     const markup = renderToStaticMarkup(
       createElement(SenderOnboardingQueue, {
@@ -176,6 +187,7 @@ function onboardingEntry(sourceIp) {
   return {
     sourceIp,
     state: "needs-investigation",
+    decision: "uncategorized",
     firstSeen: "2026-08-01T00:00:00.000Z",
     lastSeen: "2026-08-19T00:00:00.000Z",
     messageCount: 12,

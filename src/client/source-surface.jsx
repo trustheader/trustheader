@@ -60,12 +60,7 @@ export function SourceInventoryPage({ search = "" }) {
   const sourceNames = new Map(
     entities.flatMap((entity) => entity.addresses.map((address) => [address.ip, entity.name])),
   );
-  const addressDecisions = new Map(
-    (queue ?? []).map((entry) => [
-      entry.sourceIp,
-      entry.state === "resolved" ? entry.resolution : "uncategorized",
-    ]),
-  );
+  const addressDecisions = new Map((queue ?? []).map((entry) => [entry.sourceIp, entry.decision]));
   // Only what the list still shows can be changed, so the count is never larger than the names.
   const selectedEntities = entities.filter((entity) => selection.sources.includes(entity.key));
   const selectedAddresses = [...sourceNames]

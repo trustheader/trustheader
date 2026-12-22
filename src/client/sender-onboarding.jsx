@@ -35,7 +35,8 @@ export function SenderOnboardingQueue({
         </h1>
         <p className="text-sm text-ink-soft">
           An address waits here from the day it is first seen until you decide on it or on its named
-          source. Time in the queue is not a risk score.
+          source. One that you mark as needing investigation waits until you decide on the address
+          itself. Time in the queue is not a risk score.
         </p>
         <p className="text-sm font-semibold text-ink">
           {waiting.length} waiting, {resolvedCount} resolved
@@ -214,8 +215,12 @@ function onboardingStatus(state) {
   return "warn";
 }
 
-function onboardingLabel({ state, resolution }) {
+function onboardingLabel({ state, resolution, decision }) {
   if (state === "resolved") return `Resolved: ${sourceDecisionLabel(resolution)}`;
-  if (state === "needs-investigation") return "Needs investigation";
+  if (state === "needs-investigation") {
+    return decision === "uncategorized"
+      ? "Needs investigation"
+      : `Needs investigation. Until you decide, its source's decision applies: ${sourceDecisionLabel(decision)}`;
+  }
   return "Detected";
 }

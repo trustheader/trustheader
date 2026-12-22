@@ -7,6 +7,7 @@ import {
 import {
   EFFECTIVE_SOURCE_DECIDED_AT,
   EFFECTIVE_SOURCE_DECISION,
+  sourceDecisionFromStored,
   sourceDecisionJoins,
 } from "./effective-decision";
 import type { SourceClassification, SourceDecision, SourceDecisionMutationResult } from "./model";
@@ -34,7 +35,11 @@ interface OnboardingEvidenceRow {
   readonly automatic_classification: string | null;
   readonly source_first_seen: string;
   readonly source_last_seen: string;
+  /** The decision in force, which can come from the named source. */
   readonly decision: string | null;
+  /** The decision stored for the address itself, in the words of that table. */
+  readonly address_decision: string | null;
+  readonly address_decided_at: string | null;
   readonly tags: string | null;
   readonly forwarding_verdict: string | null;
   readonly decided_at: string | null;
@@ -99,6 +104,8 @@ export async function loadSenderOnboardingQueue(
         source.first_seen AS source_first_seen,
         source.last_seen AS source_last_seen,
         ${EFFECTIVE_SOURCE_DECISION} AS decision,
+        decision.decision AS address_decision,
+        decision.decided_at AS address_decided_at,
         decision.tags, decision.forwarding_verdict,
         ${EFFECTIVE_SOURCE_DECIDED_AT} AS decided_at, report.policy_domain,
         MIN(report.period_start) AS period_start,
@@ -323,7 +330,13 @@ function projectQueue(
     [...grouped.values()]
       .map(({ first, domains, ...evidence }) => {
         const tags = parseSourceDecisionTags(first.tags);
-        const lifecycle = lifecycleFromDecision(first.decision, tags);
+        const decision = queueDecision(first.decision);
+        const reminded =
+          tags.includes(NEEDS_INVESTIGATION_TAG) &&
+          (first.address_decision === null ||
+            sourceDecisionFromStored(first.address_decision) === "uncategorized");
+        const lifecycle = lifecycleFromDecision(decision, reminded);
+        const stateChangedAt = reminded ? first.address_decided_at : first.decided_at;
         const firstSeen = canonicalTimestamp(first.source_first_seen, "source first seen");
         return Object.freeze({
           sourceIp: first.ip,
@@ -332,9 +345,10 @@ function projectQueue(
           lastSeen: canonicalTimestamp(first.source_last_seen, "source last seen"),
           queueAgeDays: elapsedWholeDays(firstSeen, now),
           stateChangedAt:
-            lifecycle.state === "detected" || first.decided_at === null
+            lifecycle.state === "detected" || stateChangedAt === null
               ? firstSeen
-              : canonicalTimestamp(first.decided_at, "onboarding decision"),
+              : canonicalTimestamp(stateChangedAt, "onboarding decision"),
+          decision,
           messageCount: evidence.messageCount,
           authentication: Object.freeze({
             dkim: authenticationStatus(
@@ -420,22 +434,34 @@ function resolutionMutation(
   });
 }
 
+function queueDecision(decision: string | null): SourceDecision {
+  if (decision === null) return "uncategorized";
+  if (
+    decision === "uncategorized" ||
+    decision === "authorized" ||
+    decision === "forwarder" ||
+    decision === "unauthorized"
+  ) {
+    return decision;
+  }
+  throw new Error("Sender onboarding contains an unknown decision.");
+}
+
+/**
+ * A reminder on an address without its own decision keeps it in the queue. The decision of its
+ * named source still applies meanwhile, but it does not answer the reminder.
+ */
 function lifecycleFromDecision(
-  decision: string | null,
-  tags: readonly string[],
+  decision: SourceDecision,
+  reminded: boolean,
 ): {
   readonly state: "detected" | "needs-investigation" | "resolved";
   readonly resolution: SenderResolution | null;
 } {
-  if (decision === "authorized" || decision === "forwarder" || decision === "unauthorized") {
-    return { state: "resolved", resolution: decision };
-  }
-  if (decision !== null && decision !== "uncategorized") {
-    throw new Error("Sender onboarding contains an unknown decision.");
-  }
-  return tags.includes(NEEDS_INVESTIGATION_TAG)
-    ? { state: "needs-investigation", resolution: "needs-investigation" }
-    : { state: "detected", resolution: null };
+  if (reminded) return { state: "needs-investigation", resolution: "needs-investigation" };
+  return decision === "uncategorized"
+    ? { state: "detected", resolution: null }
+    : { state: "resolved", resolution: decision };
 }
 
 function inventorySourceFromRow(row: InventoryEvidenceRow): SenderInventorySource {

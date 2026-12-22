@@ -44,8 +44,9 @@ The list shows at most 100 named sources and 1,000 addresses, and says so when i
 
 The **Sender onboarding** tab lists the addresses that wait for a decision, and the tab shows how many
 there are. An address waits from the day it is first seen until you decide on it or on its named source.
-**Mark needs investigation** is a reminder, not a decision: the address stays in the queue. Choose **Show
-resolved addresses** to check what was decided.
+**Mark needs investigation** is a reminder, not a decision: the address stays in the queue until you
+decide on the address itself. If its named source has a decision, that decision still applies meanwhile
+and the queue shows it. Choose **Show resolved addresses** to check what was decided.
 
 ## How a decision reaches an address
 
