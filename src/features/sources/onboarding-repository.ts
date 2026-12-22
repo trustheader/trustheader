@@ -4,6 +4,11 @@ import {
   parseSourceDecisionTags,
   replaceClassificationOverrideTag,
 } from "../../enrichment/classification-tags";
+import {
+  EFFECTIVE_SOURCE_DECIDED_AT,
+  EFFECTIVE_SOURCE_DECISION,
+  sourceDecisionJoins,
+} from "./effective-decision";
 import type { SourceClassification, SourceDecisionMutationResult } from "./model";
 import type {
   DurableSenderOnboardingEntry,
@@ -93,8 +98,9 @@ export async function loadSenderOnboardingQueue(
         source.classification AS automatic_classification,
         source.first_seen AS source_first_seen,
         source.last_seen AS source_last_seen,
-        decision.decision, decision.tags, decision.forwarding_verdict,
-        decision.decided_at, report.policy_domain,
+        ${EFFECTIVE_SOURCE_DECISION} AS decision,
+        decision.tags, decision.forwarding_verdict,
+        ${EFFECTIVE_SOURCE_DECIDED_AT} AS decided_at, report.policy_domain,
         MIN(report.period_start) AS period_start,
         MAX(report.period_end) AS period_end,
         COUNT(DISTINCT
@@ -125,9 +131,7 @@ export async function loadSenderOnboardingQueue(
           THEN row.count ELSE 0
         END), 0) AS auth_fail_count
       FROM source
-      LEFT JOIN source_decision AS decision
-        ON decision.tenant_id = source.tenant_id
-       AND decision.source_ip = source.ip
+      ${sourceDecisionJoins("source.tenant_id", "source.ip")}
       LEFT JOIN dmarc_row AS row
         ON row.tenant_id = source.tenant_id
        AND row.source_ip = source.ip
@@ -142,7 +146,7 @@ export async function loadSenderOnboardingQueue(
         source.asn, source.as_org, source.provider_key, source.classification,
         source.first_seen, source.last_seen, decision.decision,
         decision.tags, decision.forwarding_verdict, decision.decided_at,
-        report.policy_domain
+        named_decision.decision, named_decision.decided_at, report.policy_domain
       ORDER BY source.first_seen, source.ip, report.policy_domain
     `,
     params: [tenantId],
@@ -202,7 +206,7 @@ export async function loadSenderInventoryForRollout(
       SELECT
         row.tenant_id, row.source_ip,
         source.classification AS automatic_classification,
-        decision.decision, decision.tags,
+        ${EFFECTIVE_SOURCE_DECISION} AS decision, decision.tags,
         MIN(report.period_start) AS period_start,
         MAX(report.period_end) AS period_end,
         COUNT(DISTINCT
@@ -227,15 +231,13 @@ export async function loadSenderInventoryForRollout(
       INNER JOIN source
         ON source.tenant_id = row.tenant_id
        AND source.ip = row.source_ip
-      LEFT JOIN source_decision AS decision
-        ON decision.tenant_id = row.tenant_id
-       AND decision.source_ip = row.source_ip
+      ${sourceDecisionJoins("row.tenant_id", "row.source_ip")}
       WHERE row.tenant_id = ? AND report.policy_domain = ?
         AND (report.authenticity_effective_disposition IS NULL
           OR report.authenticity_effective_disposition = 'include')
       GROUP BY
         row.tenant_id, row.source_ip, source.classification,
-        decision.decision, decision.tags
+        decision.decision, decision.tags, named_decision.decision
       ORDER BY message_count DESC, row.source_ip
     `,
     params: [tenantId, domain],
@@ -468,6 +470,8 @@ function classificationFromEvidence(
   const override = classificationOverrideFromTags(tags);
   if (override !== null) return override;
   if (decision === "approved") return "authorised-sender";
+  if (decision === "third-party") return "forwarder";
+  if (decision === "unauthorized") return "unknown";
   if (automatic === null) return "unknown";
   return isSourceClassification(automatic) ? automatic : "unknown";
 }

@@ -83,6 +83,9 @@ describe("source projections against the applied schema", () => {
       sqlite.exec(
         readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"),
       );
+      sqlite.exec(
+        readFileSync(join(repositoryRoot, "migrations/0033_source_entities.sql"), "utf8"),
+      );
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
 

@@ -235,6 +235,7 @@ function createDatabase() {
   sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
   sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
   sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"));
+  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0033_source_entities.sql"), "utf8"));
   sqlite.exec(`
     INSERT INTO tenant (tenant_id, name, created_at)
     VALUES ('tenant-b', 'Second tenant', '2026-06-01T00:00:00.000Z');

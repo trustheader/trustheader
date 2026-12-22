@@ -14,6 +14,12 @@ evidence and remains an operator-overridable proposal. Addresses expand automati
 or failing sources; healthy identified sources keep them one level down. Per-address decisions are
 retained only as the escape hatch for ranges attribution cannot name.
 
+New-sender alerts, sender onboarding, the source address page and rollout readiness read one answer for
+each address. An explicit address decision wins because it is more specific. Without one, or when
+the address is marked unreviewed, the decision of its named source applies. A named source that is
+**uncategorized** or **suspicious** leaves its addresses unresolved. An address mute still applies on
+its own.
+
 The migration preserves prior address decisions. A unanimous set rolls up to its source. Conflicting
 decisions make the source uncategorized and display the conflict; no address decision is deleted.
 Rollout consumers use `blockerCountBySource`, which counts source entities rather than addresses.

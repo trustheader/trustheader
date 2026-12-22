@@ -1,5 +1,11 @@
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import {
+  EFFECTIVE_SOURCE_DECIDED_AT,
+  EFFECTIVE_SOURCE_DECIDED_BY,
+  EFFECTIVE_SOURCE_DECISION,
+  sourceDecisionJoins,
+} from "./effective-decision";
+import {
   assessForwarding,
   type ForwardingAssessment,
   type ForwardingVerdict,
@@ -43,6 +49,13 @@ interface DecisionRow {
   readonly forwarding_verdict: ForwardingVerdict | null;
   readonly decided_at: string;
   readonly decided_by: string;
+}
+
+interface EffectiveDecisionRow {
+  readonly tenant_id: string;
+  readonly decision: SourceDecision;
+  readonly decided_at: string | null;
+  readonly decided_by: string | null;
 }
 
 interface DecisionHistoryRow {
@@ -210,7 +223,47 @@ export function createD1SourceDatabase(database: D1Database): SourceDatabase {
   };
 }
 
+/** The address record with the decision that applies to it, its own or its named source's. */
 export async function loadSourceDecision(
+  database: SourceDatabase,
+  tenantId: string,
+  sourceIp: string,
+): Promise<SourceDecisionRecord | null> {
+  const stored = await loadStoredSourceDecision(database, tenantId, sourceIp);
+  return stored === null ? null : withNamedSourceDecision(database, tenantId, stored);
+}
+
+async function withNamedSourceDecision(
+  database: SourceDatabase,
+  tenantId: string,
+  stored: SourceDecisionRecord,
+): Promise<SourceDecisionRecord> {
+  if (stored.decision !== "unreviewed") return stored;
+  const row = await database.first<EffectiveDecisionRow>({
+    sql: `
+      SELECT source.tenant_id, ${EFFECTIVE_SOURCE_DECISION} AS decision,
+             ${EFFECTIVE_SOURCE_DECIDED_AT} AS decided_at,
+             ${EFFECTIVE_SOURCE_DECIDED_BY} AS decided_by
+      FROM source
+      ${sourceDecisionJoins("source.tenant_id", "source.ip")}
+      WHERE source.tenant_id = ? AND source.ip = ?
+    `,
+    params: requiredScope(tenantId, stored.sourceIp),
+  });
+  if (row === null) return stored;
+  assertTenant(row.tenant_id, tenantId);
+  const decision = checkedDecision(row.decision);
+  if (decision === "unreviewed") return stored;
+  return Object.freeze({
+    ...stored,
+    decision,
+    decidedAt: canonicalOptionalTimestamp(row.decided_at, "decision timestamp"),
+    decidedBy: row.decided_by,
+  });
+}
+
+/** Writes start from this row, so an inherited decision is never copied into it. */
+async function loadStoredSourceDecision(
   database: SourceDatabase,
   tenantId: string,
   sourceIp: string,
@@ -279,7 +332,7 @@ export async function applySourceDecision(
     throw new Error("Source decision storage requires atomic batch support.");
   }
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const current = await loadSourceDecision(database, write.tenantId, write.sourceIp);
+    const current = await loadStoredSourceDecision(database, write.tenantId, write.sourceIp);
     if (current === null) return null;
     const next = mergeDecision(current, write, decidedAt, decidedBy);
     const tagsAdded = next.tags.filter((tag) => !current.tags.includes(tag));
@@ -315,7 +368,8 @@ export async function applySourceDecision(
     if (history === null) {
       throw new Error("Source disappeared after its decision was stored.");
     }
-    return Object.freeze({ decision: next, history });
+    const decision = await withNamedSourceDecision(database, write.tenantId, next);
+    return Object.freeze({ decision, history });
   }
   throw new Error("Source decision changed concurrently; retry the request.");
 }

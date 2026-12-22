@@ -15,6 +15,7 @@ import type { ReportInclusionOrigin } from "../../shared/types";
 import { createCentralReportAddress } from "../../ingest/addressing";
 import type { EvidenceAvailability } from "../reports/models";
 import { loadSourceEntities, type SourceEntity, sourceEntityCompliance } from "../sources/entities";
+import { EFFECTIVE_SOURCE_DECISION, sourceDecisionJoins } from "../sources/effective-decision";
 import type { SourceDecision } from "../sources/model";
 import type { SenderInventoryInput } from "../sources/onboarding";
 import { loadSenderInventoryForRollout } from "../sources/onboarding-repository";
@@ -353,7 +354,8 @@ async function loadD1RolloutRemediationEvidence(
     database,
     tenantId,
     `SELECT
-       row.tenant_id, row.source_ip, source.provider_key, decision.decision,
+       row.tenant_id, row.source_ip, source.provider_key,
+       ${EFFECTIVE_SOURCE_DECISION} AS decision,
        LOWER(TRIM(auth.domain)) AS dkim_domain,
        LOWER(TRIM(auth.selector)) AS dkim_selector
        , CASE
@@ -377,9 +379,7 @@ async function loadD1RolloutRemediationEvidence(
      LEFT JOIN source
        ON source.tenant_id = row.tenant_id
       AND source.ip = row.source_ip
-     LEFT JOIN source_decision AS decision
-       ON decision.tenant_id = row.tenant_id
-      AND decision.source_ip = row.source_ip
+     ${sourceDecisionJoins("row.tenant_id", "row.source_ip")}
      LEFT JOIN dmarc_auth_dkim AS auth
        ON auth.tenant_id = row.tenant_id
       AND auth.dmarc_row_id = row.id
@@ -392,7 +392,7 @@ async function loadD1RolloutRemediationEvidence(
          OR report.authenticity_effective_disposition = 'include')
      GROUP BY
        row.tenant_id, row.source_ip, source.provider_key, decision.decision,
-       LOWER(TRIM(auth.domain)), LOWER(TRIM(auth.selector)), inclusion_origin
+       named_decision.decision, LOWER(TRIM(auth.domain)), LOWER(TRIM(auth.selector)), inclusion_origin
      ORDER BY row.source_ip, dkim_domain, dkim_selector, inclusion_origin`,
     [policyDomain],
   ).all();
