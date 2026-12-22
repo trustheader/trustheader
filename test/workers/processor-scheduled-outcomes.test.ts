@@ -1,8 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import processor from "../../src/workers/processor";
+import { loadMigrations } from "../support/migrated-database";
 
 // Reference refreshes normally fetch public datasets. Keep those inputs synthetic;
 // the scheduler, maintenance jobs and binding calls below are not mocked modules.
@@ -557,12 +556,7 @@ describe("native daily processor outcomes", () => {
 function createAppliedSqliteD1(): { readonly db: D1Database; readonly sqlite: DatabaseSync } {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
-  const migrationsDir = join(import.meta.dirname, "..", "..", "migrations");
-  for (const file of readdirSync(migrationsDir)
-    .filter((entry) => entry.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(join(migrationsDir, file), "utf8"));
-  }
+  loadMigrations(sqlite);
   const prepare = (sql: string) => {
     const createBound = (params: readonly SQLInputValue[]) => ({
       async all() {

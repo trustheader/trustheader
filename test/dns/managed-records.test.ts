@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
@@ -12,6 +12,7 @@ import {
   type ManagedRecordComparison,
   type ManagedRecordRepository,
 } from "../../src/dns/managed-records";
+import { loadMigrations } from "../support/migrated-database";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -101,11 +102,7 @@ describe("managed DNS record restoration", () => {
   it("does not report an unchanged TXT set whose answer order rotated as drift", async () => {
     const sqlite = new DatabaseSync(":memory:");
     try {
-      for (const name of readdirSync(join(repositoryRoot, "migrations"))
-        .filter((file) => file.endsWith(".sql"))
-        .sort()) {
-        sqlite.exec(readFileSync(join(repositoryRoot, "migrations", name), "utf8"));
-      }
+      loadMigrations(sqlite);
       sqlite.exec(`
         INSERT INTO tenant (tenant_id, name, created_at)
         VALUES ('tenant-a', 'Tenant A', '2026-08-24T00:00:00.000Z')

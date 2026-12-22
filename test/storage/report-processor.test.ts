@@ -1,4 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { gzipSync, zipSync } from "fflate";
 import { expect, it, vi } from "vitest";
@@ -20,6 +19,7 @@ import {
 } from "../../src/storage/report-processor";
 import type { ReportDatabase, SqlCommand } from "../../src/storage/report-writer";
 import type { TriageDatabase, TriageSqlCommand } from "../../src/storage/triage";
+import { loadMigrations } from "../support/migrated-database";
 
 it("triages a successful parser result missing report_metadata.email as an internal processing failure", async () => {
   const triageCommands: TriageSqlCommand[] = [];
@@ -883,10 +883,7 @@ function preResolutionReplayDatabase(
   r2Key: string,
 ): PreResolutionArchiveDatabase & { readonly close: () => void } {
   const sqlite = new DatabaseSync(":memory:");
-  for (const migration of readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort())
-    sqlite.exec(readFileSync(`migrations/${migration}`, "utf8"));
+  loadMigrations(sqlite);
   sqlite
     .prepare(
       `INSERT INTO pre_resolution_ingest_archive

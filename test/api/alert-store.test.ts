@@ -1,7 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -16,8 +13,8 @@ import {
   createAlertApiStore,
   createAlertChannelTestAttemptStore,
 } from "../../src/api/alert-store";
+import { migratedDatabase } from "../support/migrated-database";
 
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const now = "2026-08-19T14:00:00.000Z";
 
 describe("alert API store", () => {
@@ -721,16 +718,6 @@ function successfulTestDelivery(): AlertChannelTestDelivery {
       });
     },
   };
-}
-
-function migratedDatabase(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(join(repositoryRoot, "migrations"))
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(join(repositoryRoot, "migrations", migration), "utf8"));
-  }
-  return sqlite;
 }
 
 function sqliteAlertDatabase(sqlite: DatabaseSync): AlertDatabase {

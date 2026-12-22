@@ -1,14 +1,14 @@
 /* global URL */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
+import { loadMigrations } from "../support/migrated-database";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
-const migrationsDirectory = join(repositoryRoot, "migrations");
 const seed = readFileSync(join(repositoryRoot, "test", "fixtures", "dx", "seed.sql"), "utf8");
 
 function counts(database) {
@@ -42,11 +42,7 @@ describe("local seed fixture", () => {
     const database = new DatabaseSync(":memory:");
 
     try {
-      for (const migration of readdirSync(migrationsDirectory)
-        .filter((name) => name.endsWith(".sql"))
-        .sort()) {
-        database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-      }
+      loadMigrations(database);
       database.exec(seed);
       const firstCounts = counts(database);
       database.exec(seed);

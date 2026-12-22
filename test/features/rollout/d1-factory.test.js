@@ -1,21 +1,17 @@
-import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, expect, it } from "vitest";
 import { RolloutView } from "../../../src/client/rollout.jsx";
 import { createD1RolloutRepository } from "../../../src/features/rollout/repository.ts";
+import { loadMigrations } from "../../support/migrated-database";
 
 let sqlite;
 afterEach(() => sqlite?.close());
 
 it("exercises the rollout factory against the applied schema with history and configured rua", async () => {
   sqlite = new DatabaseSync(":memory:");
-  for (const file of readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
-  }
+  loadMigrations(sqlite);
   sqlite.exec(`
     INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-a', 'Fixture', '2026-01-01T00:00:00.000Z');
     INSERT INTO monitored_domain (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
@@ -110,11 +106,7 @@ it("exercises the rollout factory against the applied schema with history and co
 
 it("chunks >100 domains, hoists platform source intelligence load, and bounds report observations by date window", async () => {
   sqlite = new DatabaseSync(":memory:");
-  for (const file of readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
-  }
+  loadMigrations(sqlite);
   sqlite.exec(
     "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-a', 'Fixture', '2026-01-01T00:00:00.000Z');",
   );

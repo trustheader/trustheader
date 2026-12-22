@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
@@ -8,6 +6,7 @@ import type { TenantDatabase } from "../../src/data/tenant";
 import { encodeOffsetCursor, type PaginatedPage } from "../../src/mcp/protocol";
 import { createInIsolateRateLimiter } from "../../src/mcp/security";
 import { handleMcpRequest, type McpAuditSink } from "../../src/workers/mcp";
+import { loadMigrations } from "../support/migrated-database";
 
 const TOKEN = "test-d1-mcp-token-with-entropy";
 const TENANT_A = "tenant-a";
@@ -676,13 +675,7 @@ function createAppliedSqliteDatabase(reads?: number[]): {
 } {
   const sqlite = new DatabaseSync(":memory:");
   sqlite.exec("PRAGMA foreign_keys = ON;");
-  const migrationsDir = path.resolve(import.meta.dirname, "../../migrations");
-  const migrationFiles = readdirSync(migrationsDir)
-    .filter((name) => name.endsWith(".sql"))
-    .sort();
-  for (const file of migrationFiles) {
-    sqlite.exec(readFileSync(path.join(migrationsDir, file), "utf8"));
-  }
+  loadMigrations(sqlite);
 
   const db = {
     prepare(sql: string) {

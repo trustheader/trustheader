@@ -1,17 +1,11 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-
 import { describe, expect, it } from "vitest";
 
 import { maintainPreResolutionArchives } from "../../src/storage/pre-resolution-retention.ts";
-
-const repositoryRoot = join(import.meta.dirname, "..", "..");
-const migrationsDirectory = join(repositoryRoot, "migrations");
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("pre-resolution retention against the applied schema", () => {
   it("revalidates the retention lease and committed-report veto before deleting an R2 object", async () => {
-    const sqlite = databaseThrough("0061_pre_resolution_processing_lease.sql");
+    const sqlite = migratedDatabase("0061_pre_resolution_processing_lease.sql");
     try {
       const key = "raw/unknown/2026-06-01/applied-retention.eml";
       sqlite
@@ -66,14 +60,4 @@ function adapter(sqlite) {
       }
     },
   };
-}
-
-function databaseThrough(lastMigration) {
-  const database = new DatabaseSync(":memory:");
-  for (const migration of readdirSync(migrationsDirectory)
-    .filter((name) => name.endsWith(".sql") && name <= lastMigration)
-    .sort()) {
-    database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-  }
-  return database;
 }

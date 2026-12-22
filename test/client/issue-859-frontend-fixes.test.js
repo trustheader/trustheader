@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,7 @@ import { SignalList } from "../../src/client/inbound-signals.jsx";
 import { ReportSurfacePage } from "../../src/client/report-surface.jsx";
 import { fetchJson } from "../../src/client/surface-shared.jsx";
 import { TlsSurfacePage } from "../../src/client/tls-surface.jsx";
+import { loadMigrations } from "../support/migrated-database";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -293,14 +294,9 @@ describe("issue #859 frontend and local DX regression coverage", () => {
 
   it("applies scripts/demo/seed.sql cleanly and idempotently with current schema semantics", () => {
     const database = new DatabaseSync(":memory:");
-    const migrationsDir = join(repositoryRoot, "migrations");
     const demoSeed = readFileSync(join(repositoryRoot, "scripts/demo/seed.sql"), "utf8");
     try {
-      for (const file of readdirSync(migrationsDir)
-        .filter((name) => name.endsWith(".sql"))
-        .sort()) {
-        database.exec(readFileSync(join(migrationsDir, file), "utf8"));
-      }
+      loadMigrations(database);
       database.exec(demoSeed);
       database.exec(demoSeed);
 
