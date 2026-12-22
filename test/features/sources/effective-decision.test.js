@@ -201,6 +201,42 @@ describe("a decision made after sender onboarding", () => {
   });
 });
 
+describe("a reminder to investigate an address of a decided source", () => {
+  const investigate = { kind: "needs-investigation" };
+
+  it.each(["authorized", "forwarder", "unauthorized"])(
+    "returns the address to the queue while the %s decision of its source still applies",
+    async (decision) => {
+      await decideNamedSource(decision);
+      await onboard(investigate);
+
+      const [waiting, resolved] = await onboardingQueue();
+      expect(waiting).toMatchObject({
+        sourceIp: first,
+        state: "needs-investigation",
+        resolution: "needs-investigation",
+        stateChangedAt: "2026-08-19T09:00:00.000Z",
+        decision,
+      });
+      expect(resolved).toMatchObject({ sourceIp: second, state: "resolved", decision });
+      expect(await alertedAddresses()).toEqual(decision === "authorized" ? [] : [first, second]);
+    },
+  );
+
+  it("stays when its source is decided later, and ends when the address is decided", async () => {
+    await onboard(investigate);
+    await decideNamedSource("authorized");
+    expect((await onboardingQueue())[0]).toMatchObject({
+      sourceIp: first,
+      state: "needs-investigation",
+    });
+
+    await decideAddress(first, { decision: "unauthorized" });
+    const entry = (await onboardingQueue()).find(({ sourceIp }) => sourceIp === first);
+    expect(entry).toMatchObject({ state: "resolved", resolution: "unauthorized" });
+  });
+});
+
 describe("a source named only by its network", () => {
   // The first address belongs to a recognised service, the second only to a network.
   beforeEach(async () => {
@@ -339,6 +375,10 @@ async function alertedAddresses(tenantId = "tenant-a") {
   return [result, ...(result.additionalSignals ?? [])]
     .map(({ detail }) => JSON.parse(detail).sourceIp)
     .sort();
+}
+
+function onboardingQueue() {
+  return loadSenderOnboardingQueue(sources, "tenant-a", now.toISOString());
 }
 
 function onboard(resolution) {

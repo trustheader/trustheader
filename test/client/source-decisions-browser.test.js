@@ -167,6 +167,33 @@ it("keeps the onboarding queue apart from the inventory and moves a decided addr
   });
 }, 30_000);
 
+it("shows the tab that the address names after a sidebar link, Back and a reload", async () => {
+  await withSources({}, async (page) => {
+    const inventoryTab = page.getByRole("tab", { name: "Sources" });
+    const onboardingTab = page.getByRole("tab", { name: "Sender onboarding (2 waiting)" });
+    const selected = page.getByRole("checkbox", { name: "Select source Fictional Mail" });
+    await selected.click();
+    await onboardingTab.click();
+    await browserExpect(page).toHaveURL(/\/sources\?view=onboarding$/u);
+    await browserExpect(onboardingTab).toBeFocused();
+
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    await page
+      .getByRole("navigation", { name: "Primary navigation" })
+      .getByRole("link", { name: "Sources" })
+      .click();
+    await browserExpect(page).toHaveURL(/\/sources$/u);
+    await browserExpect(inventoryTab).toHaveAttribute("aria-selected", "true");
+    // A change of tab is not a new page, so the selection is still there.
+    await browserExpect(selected).toBeChecked();
+
+    await page.goBack();
+    await browserExpect(onboardingTab).toHaveAttribute("aria-selected", "true");
+    await page.reload();
+    await browserExpect(onboardingTab).toHaveAttribute("aria-selected", "true");
+  });
+}, 30_000);
+
 it("draws the line under the whole active tab, also when the waiting count changes", async () => {
   await withSources({}, async (page) => {
     await expectLineUnderActiveTab(page, "Sources");
