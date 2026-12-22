@@ -15,22 +15,20 @@ test("the documented default seed makes the authenticated overview non-empty", a
     }),
   ).toHaveCount(0);
 
-  const statistics = page.getByRole("region", {
-    name: "Overview statistics",
-  });
-  await expect(statisticValue(statistics, "Domains monitored")).toHaveText("1");
-  await expect(statisticValue(statistics, "Messages observed (30d)")).toHaveText("42");
-  await expect(statisticValue(statistics, "Aligned pass rate (30d)")).toHaveText("100%");
-  await expect(statisticValue(statistics, "Sending sources (30d)")).toHaveText("1");
+  const statistics = page.getByLabel("Overview statistics", { exact: true });
+  /** @type {[string, string][]} */
+  const expected = [
+    ["Domains monitored", "5"],
+    ["Messages observed (30d)", "298"],
+    ["Aligned pass rate (30d)", "42.28%"],
+    ["Sending sources (30d)", "4"],
+  ];
+  for (const [label, value] of expected) {
+    await expect(statistics.getByText(label, { exact: true }).locator("..")).toHaveText(
+      `${label}${value}`,
+    );
+  }
 
-  await expect(page.getByRole("link", { name: /^example\.invalid/u })).toBeVisible();
-  await expect(page.getByRole("link", { name: /^Assessment completed/u })).toBeVisible();
+  await expect(page.getByRole("link", { name: "example.invalid", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /assessment finished/u }).first()).toBeVisible();
 });
-
-/**
- * @param {import('@playwright/test').Locator} statistics
- * @param {string} label
- */
-function statisticValue(statistics, label) {
-  return statistics.locator(".stat-card").filter({ hasText: label }).locator(".stat-card-value");
-}

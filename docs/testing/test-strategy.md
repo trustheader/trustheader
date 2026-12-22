@@ -49,9 +49,9 @@ visible, no horizontal overflow at a narrow viewport).
 
 ### Seeded browser
 
-`npm run test:e2e:seeded` (`seeded-quick-start.spec.mjs`, same Playwright config and harness). Drives
+`npm run test:e2e:seeded` (the `seeded-*.spec.mjs` files that the script names, same Playwright config and harness). Drives
 the same kind of browser session against the same kind of origin, but asserts exact values from a
-documented, known seed — for example a domain count of `1` and a 30-day message count of `42`. This
+documented, known seed - for example a domain count of `5` and a 30-day message count of `298`. This
 proves the application renders a specific known dataset correctly. **It is not deployment evidence**:
 a deployment that has never been reached, is misrouted, or is serving stale assets could still pass
 this suite if a fixture happened to produce the same numbers by coincidence, and a suite run against a
