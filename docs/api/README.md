@@ -51,7 +51,7 @@ and the artifact.
 | Export | `/api/v1/export` - the streamed bulk data-exit route (see below). |
 | Scheduled exports | `/api/v1/scheduled-exports` CRUD and its artifact sub-route. |
 | Product surfaces | `/api/v1/report-surface` and `/api/v1/assessment-surface` - aggregated read surfaces behind the reports and assessments detail pages. |
-| Sources | `/api/v1/sources` and its detail, onboarding, decision, history and observation sub-routes, and `/api/v1/source-entities` for named sources. |
+| Sources | `/api/v1/sources` and its detail, onboarding, decision, history and observation sub-routes, and `/api/v1/source-entities` for named sources, with its single and bulk decision sub-routes. |
 | TLS | `/api/v1/tls` - SMTP TLS reporting analytics. |
 | MTA-STS & BIMI | `/api/v1/mta-sts/*` and hosted BIMI asset management routes. |
 | Alerts | `/api/v1/alerts/rules`, `/channels` (delivery channels), `/history`, `/digests` and `/template-trigger`. |
