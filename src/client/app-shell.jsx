@@ -223,9 +223,10 @@ export default function AppShell({
   const domainScope = resolvePolicyDomainScope(pathname, search);
   const policyDomain = domainScope.policyDomain;
   const currentLabel = breadcrumbLabel(pathname, route);
-  // Rollout selects a domain from the loaded assessments without reloading the evidence.
+  // These pages follow their own search. Rollout selects a domain from the loaded assessments and
+  // Sources changes tab, both without loading the evidence again.
   const routeKey =
-    route === "/rollout"
+    route === "/rollout" || route === "/sources"
       ? route
       : `${route === "/domains/:domain/:section" ? route : pathname}:${domainScope.search}`;
 

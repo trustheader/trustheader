@@ -59,8 +59,10 @@ export function routeLabel(pathname) {
   return "/domains/new";
 }
 
-export function navigate(href) {
-  globalThis.history.pushState(null, "", href);
+/** With `replace`, Back skips the present address. Use it for a change of view on the same page. */
+export function navigate(href, { replace = false } = {}) {
+  if (replace) globalThis.history.replaceState(null, "", href);
+  else globalThis.history.pushState(null, "", href);
   globalThis.dispatchEvent(new Event("console-navigation"));
 }
 

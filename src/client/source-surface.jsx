@@ -15,6 +15,7 @@ import { BulkDecisionDialog, bulkDecisionFeedback } from "../features/sources/bu
 import { NamedSourceInventory } from "../features/sources/source-inventory.jsx";
 import { platformRemediationForEntity } from "../reference-data/platform-remediation.ts";
 import { sourceDecisionLabel } from "../shared/operator-copy.ts";
+import { navigate } from "./routes.js";
 import { SenderOnboardingQueue } from "./sender-onboarding.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
 import {
@@ -37,9 +38,7 @@ import {
 export function SourceInventoryPage({ search = "" }) {
   const inventory = useSurface("/api/v1/source-entities");
   const onboarding = useSurface("/api/v1/sources/onboarding");
-  const [view, setView] = useState(
-    parameter(search, "view") === "onboarding" ? "onboarding" : "inventory",
-  );
+  const view = parameter(search, "view") === "onboarding" ? "onboarding" : "inventory";
   // What the server or a stored change said after the first load.
   const [latestEntities, setLatestEntities] = useState(null);
   const [latestQueue, setLatestQueue] = useState(null);
@@ -184,12 +183,7 @@ export function SourceInventoryPage({ search = "" }) {
   }
 
   function showView(next) {
-    setView(next);
-    globalThis.history?.replaceState?.(
-      globalThis.history.state,
-      "",
-      next === "onboarding" ? "/sources?view=onboarding" : "/sources",
-    );
+    navigate(next === "onboarding" ? "/sources?view=onboarding" : "/sources", { replace: true });
   }
 
   return (
