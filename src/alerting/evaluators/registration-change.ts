@@ -146,10 +146,6 @@ function expiryEventKey(domain: string, expiresAt: string): string {
   return `registration-expiry:${domain}:${expiresAt}`;
 }
 
-/** @public */
-export const registrationChangeEvaluator = createRegistrationChangeEvaluator({
-  load: async () => null,
-});
 function parseFields(value: unknown): readonly string[] {
   try {
     const parsed: unknown = typeof value === "string" ? JSON.parse(value) : [];

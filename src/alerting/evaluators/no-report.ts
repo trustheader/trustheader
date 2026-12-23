@@ -1,7 +1,6 @@
 import { prepareTenantScoped } from "../../data/tenant";
 import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
 
-/** @public */
 export const DEFAULT_EXPECTED_REPORT_INTERVAL_SECONDS = 86_400;
 export const MIN_EXPECTED_REPORT_INTERVAL_SECONDS = 1;
 export const MAX_EXPECTED_REPORT_INTERVAL_SECONDS = 31_536_000;

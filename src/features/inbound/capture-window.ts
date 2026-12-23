@@ -183,40 +183,6 @@ export function createD1InboundCaptureWindowStore(database: D1Database): Inbound
   });
 }
 
-/** @public */
-export function createD1InboundCaptureWindowDatabase(
-  database: D1Database,
-): InboundCaptureWindowDatabase {
-  return {
-    async first<T>(command: InboundCaptureWindowCommand) {
-      return (await database
-        .prepare(command.sql)
-        .bind(...command.params)
-        .first()) as T | null;
-    },
-    async run(command) {
-      const result = await database
-        .prepare(command.sql)
-        .bind(...command.params)
-        .run();
-      return { changes: requiredD1Changes(result) };
-    },
-    async batch(commands) {
-      const results = await database.batch(
-        commands.map((command) => database.prepare(command.sql).bind(...command.params)),
-      );
-      return results.map((result) => {
-        const record: Record<string, unknown> = isRecord(result) ? result : {};
-        const rows = record.results;
-        return {
-          changes: requiredD1Changes(result),
-          ...(Array.isArray(rows) ? { results: rows } : {}),
-        };
-      });
-    },
-  };
-}
-
 export async function persistCaptureWhenWindowIsCurrent(
   database: InboundCaptureWindowDatabase,
   input: {

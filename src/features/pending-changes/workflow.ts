@@ -1,14 +1,10 @@
-import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { type WorkflowEvent } from "cloudflare:workers";
 
 import {
   ManagedRecordNotFoundError,
   ManagedRecordValidationError,
 } from "../../dns/managed-records";
 import type { PendingChangeService, PendingChangeWorkflowParams } from "./index";
-
-export interface PendingChangeWorkflowEnvironment {
-  readonly pendingChanges?: PendingChangeService;
-}
 
 interface ApprovalEvent {
   readonly payload: {
@@ -24,26 +20,6 @@ export interface PendingChangeWorkflowStep {
     name: string,
     options: { readonly type: string; readonly timeout?: string | number },
   ): Promise<ApprovalEvent>;
-}
-
-/**
- * The app composition root supplies the tenant-scoped service.  The class has
- * no DNS client and cannot bypass the managed-record service's confirmation
- * and verification path.
- * @public
- */
-export class PendingChangeWorkflow extends WorkflowEntrypoint<
-  PendingChangeWorkflowEnvironment,
-  PendingChangeWorkflowParams
-> {
-  override async run(
-    event: WorkflowEvent<PendingChangeWorkflowParams>,
-    step: WorkflowStep,
-  ): Promise<"verified" | "declined" | "expired"> {
-    const service = this.env.pendingChanges;
-    if (service === undefined) throw new Error("pending change workflow is not configured");
-    return runPendingChangeWorkflow(service, event, step);
-  }
 }
 
 export async function runPendingChangeWorkflow(

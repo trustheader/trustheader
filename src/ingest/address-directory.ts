@@ -76,13 +76,6 @@ export function createD1IngestAddressDirectory(database: D1Database): IngestAddr
   });
 }
 
-export async function resolveIngestAddressDirectory(
-  database: IngestAddressDirectoryDatabase,
-  identity: IngestRecipientIdentity,
-): Promise<IngestAddressDirectoryResult> {
-  return createIngestAddressDirectory(database).resolve(identity);
-}
-
 function classifyDirectoryRows(
   values: readonly unknown[],
   identity: IngestRecipientIdentity,

@@ -5,7 +5,6 @@ export const EXPORT_CSV_HEADERS =
   "kind,id,report_type,reporter_org,reporter_email,external_report_id,policy_domain,period_start,period_end,r2_key,schema_generation,received_at,record_count,ip,ptr,fcrdns_ok,asn,as_org,provider_key,classification,first_seen,last_seen,assessment_run_id,check_id,status,severity,observed,expected,detail,default_included_report_count,operator_included_report_count\n";
 
 const textEncoder = new TextEncoder();
-const JSON_KEYS = ["reports", "sources", "findings"] as const;
 
 export function createJsonBundleStream(
   streams: ExportDataStreams,
@@ -315,5 +314,3 @@ async function closeIterator(iterator: AsyncIterator<ExportRow> | null): Promise
     // The response is already ending; cleanup must not mask its result.
   }
 }
-
-export const JSON_EXPORT_SECTIONS = JSON_KEYS;

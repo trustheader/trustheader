@@ -27,11 +27,7 @@ import type {
  * Only the five predefined XML entities are allowed; no DTD entity table is installed, and a
  * doctype event is a hard parse error.
  */
-export type {
-  AggregateParseResult,
-  ParsedAggregateRecord,
-  ParsedAggregateReport,
-} from "./types";
+export type { AggregateParseResult } from "./types";
 
 export const DMARC_CURRENT_NAMESPACE = "urn:ietf:params:xml:ns:dmarc-2.0";
 

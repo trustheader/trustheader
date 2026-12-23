@@ -1,5 +1,4 @@
 import type {
-  ExportQuery,
   ExportRepository,
   ExportRow,
   FindingExportRow,
@@ -12,7 +11,6 @@ import type {
   ExportArtifactDescriptor as SharedExportArtifactDescriptor,
   ExportArtifactKind as SharedExportArtifactKind,
   ExportCadence as SharedExportCadence,
-  ExportCadenceUnit as SharedExportCadenceUnit,
   ExportPeriod as SharedExportPeriod,
   ExportSchedule as SharedExportSchedule,
   ExportScope as SharedExportScope,
@@ -21,7 +19,6 @@ import type {
 
 /** These aliases intentionally point at the frozen shared export contract. */
 export type ExportScope = SharedExportScope;
-export type ExportCadenceUnit = SharedExportCadenceUnit;
 export type ExportCadence = SharedExportCadence;
 /** Omission preserves the historical bundle of every format. */
 export type ExportSchedule = SharedExportSchedule &
@@ -152,7 +149,6 @@ export interface ExportDataStreams {
   readonly findings: AsyncIterable<FindingExportRow>;
 }
 
-export type ExportArtifactKind = SharedExportArtifactKind;
 export type ExportArtifactDescriptor = SharedExportArtifactDescriptor;
 export type StoredExportArtifact = SharedStoredExportArtifact;
 
@@ -328,4 +324,4 @@ export interface RunDueExportsResult {
   readonly failures: readonly RunDueExportsFailure[];
 }
 
-export type { ExportQuery, ExportRow };
+export type { ExportRow };

@@ -8,8 +8,6 @@ import { fetchMtaStsPolicy, sameNormalizedMxSet } from "./incumbent-policy";
 import type { MtaStsPolicyCandidate, MtaStsPolicyVersion } from "./publication";
 
 export const INITIAL_MTA_STS_MAX_AGE_SECONDS = 86_400;
-/** @public */
-export const INITIAL_MTA_STS_CONFIRMATION = "prepare-testing-policy";
 
 export type MtaStsInitialRepositoryState =
   | { readonly status: "absent" }

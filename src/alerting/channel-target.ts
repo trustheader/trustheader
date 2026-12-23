@@ -1,4 +1,1 @@
-export {
-  isValidAlertChannelTarget,
-  type AlertTargetKind,
-} from "./channels/target";
+export { isValidAlertChannelTarget } from "./channels/target";

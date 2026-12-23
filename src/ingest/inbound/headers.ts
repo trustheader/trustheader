@@ -25,9 +25,6 @@ export const MAX_CUMULATIVE_DISCARDED_BYTES = 8 * 1024 * 1024;
 export const MAX_CUMULATIVE_DISCARDED_LINES = 131_072;
 export const MAX_NON_MESSAGE_DISCARD_TIMEOUT_MS = 1_000;
 export const MAX_DISCARD_READS = 131_072;
-// Only the enclosing boundary is traversed. Nested non-message content is opaque.
-/** @public */
-export const MAX_DISCARD_NESTING_DEPTH = 1;
 const MAX_VALUES_PER_HEADER = 16;
 export const MAX_CAPTURE_HEADER_NAMES = 96;
 export const MAX_HEADER_VALUE_BYTES = 4 * 1024;
@@ -408,6 +405,7 @@ export async function extractInboundHeaders(
     }
     outerContentType = candidate;
     if (!/^multipart\//i.test(candidate)) return;
+    // Only the enclosing boundary is traversed. Nested non-message content is opaque.
     const boundary = /(?:^|;)\s*boundary\s*=\s*(?:"([^"]{1,70})"|([^;\s]{1,70}))/i.exec(candidate);
     multipartBoundary = boundary?.[1] ?? boundary?.[2] ?? null;
     boundaryBytes = utf8Encoder.encode(`--${multipartBoundary ?? ""}`);

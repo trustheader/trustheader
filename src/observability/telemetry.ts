@@ -241,16 +241,6 @@ function metricNameFor(metric: IngestMetricKey | IngestMetricName): IngestMetric
     : INGEST_METRICS.failed.name;
 }
 
-function metricKeyForName(name: IngestMetricName): IngestMetricKey {
-  for (const [key, definition] of Object.entries(INGEST_METRICS) as [
-    IngestMetricKey,
-    (typeof INGEST_METRICS)[IngestMetricKey],
-  ][]) {
-    if (definition.name === name) return key;
-  }
-  return "failed";
-}
-
 function bytesToHex(bytes: ArrayBuffer): string {
   return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -463,8 +453,4 @@ export function createIngestTelemetry(options: IngestTelemetryOptions = {}): Ing
       }),
     withSpan,
   };
-}
-
-export function metricKeyFromName(name: IngestMetricName): IngestMetricKey {
-  return metricKeyForName(name);
 }

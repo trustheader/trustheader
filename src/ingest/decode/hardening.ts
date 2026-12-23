@@ -16,7 +16,6 @@ export function assertNoDoctypeOrEntity(source: Uint8Array): void {
   }
 }
 
-/** @public */
 export function assertDecompressedSize(actualBytes: number, maxDecompressedBytes: number): void {
   if (actualBytes > maxDecompressedBytes) {
     throw new DecodeError(

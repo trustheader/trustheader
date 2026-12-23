@@ -95,7 +95,3 @@ export function groupedMetricCountQuery(
 ): string {
   return `sum by (${groupBy}) (count_over_time(${metricLogPipeline(metricName, filters)} [${range}]))`;
 }
-
-export function allIngestMetricNames(): readonly IngestMetricName[] {
-  return Object.values(INGEST_METRICS).map((definition) => definition.name);
-}

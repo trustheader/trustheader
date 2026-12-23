@@ -1,12 +1,7 @@
 import { DEFAULT_EXPORT_CLAIM_TIMEOUT_MS, type ScheduledExportRepository } from "./persistence";
 import { calculateDueExportPeriod } from "./cadence";
 import { runDueExportOccurrence } from "./runner";
-import type {
-  RunDueExportsOptions,
-  RunDueExportsResult,
-  ScheduledExportDataSource,
-  ScheduledExportDelivery,
-} from "./types";
+import type { RunDueExportsOptions, RunDueExportsResult } from "./types";
 
 export interface ScheduledExportProcessorOptions
   extends Pick<RunDueExportsOptions, "source" | "delivery"> {
@@ -106,26 +101,6 @@ export async function runScheduledExports(
   }
 
   return { tenants: seen.size, results, skippedInvalid, skippedNotDue, failures };
-}
-
-export function createScheduledExportProcessor(options: {
-  readonly schedules: ScheduledExportRepository;
-  readonly source: ScheduledExportDataSource;
-  readonly delivery?: ScheduledExportDelivery;
-}): {
-  run(now?: Date): Promise<ScheduledExportProcessorResult>;
-} {
-  return {
-    run(now) {
-      return runScheduledExports({
-        schedules: options.schedules,
-        artifacts: options.schedules,
-        source: options.source,
-        ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
-        ...(now === undefined ? {} : { now }),
-      });
-    },
-  };
 }
 
 function combineResults(

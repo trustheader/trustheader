@@ -1,5 +1,3 @@
-import type { DohJsonMessage, DohJsonRecord } from "../../../shared/resolver";
-
 export interface WireRecord {
   readonly name: string;
   readonly section: "answer" | "authority" | "additional";
@@ -42,16 +40,6 @@ export interface Nsec3Data {
   readonly flags: number;
   readonly iterations: number;
   readonly salt: Uint8Array;
-}
-
-/** @public */
-export function jsonRecords(message: DohJsonMessage, type: number): readonly DohJsonRecord[] {
-  return (message.Answer ?? []).filter((record) => record.type === type);
-}
-
-/** @public */
-export function jsonStatus(message: DohJsonMessage): number {
-  return message.Status;
 }
 
 export function parseWireMessage(buffer: ArrayBuffer): WireMessage {
