@@ -4,7 +4,7 @@ import {
   type InboundExtractionDiagnosticReason,
 } from "../../shared/inbound-extraction-reasons";
 
-export { INBOUND_EXTRACTION_REJECTION_REASONS, type InboundExtractionDiagnosticReason };
+export { INBOUND_EXTRACTION_REJECTION_REASONS };
 
 type InboundExtractionRejectionReason = InboundExtractionDiagnosticReason;
 

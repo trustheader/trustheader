@@ -76,17 +76,17 @@ evidence that could rank one above another, so the first one stored keeps the id
 
 ## KV
 
-The `CACHE` namespace (`src/storage/cache.ts`) holds two kinds of entries:
+The `CACHE` namespace holds these kinds of entries:
 
-| Key shape | TTL | Content |
+| Content | Written by | Lifetime |
 |---|---|---|
-| `dns/positive/{query}` | 3600s (1 hour) | A DNS answer that resolved |
-| `dns/negative/{query}` | 300s (5 minutes) | A DNS query that returned no answer |
-| `enrichment/{address}` | 604800s (7 days) | IP enrichment (ASN) result |
+| DNS answers, positive and negative | `src/assessment/cache.ts` | The answer's own TTL within set limits: see [DNS and enrichment](../assessment/dns-and-enrichment.md) |
+| ASN lookups for source addresses | `src/enrichment/observed-source.ts` | 7 days |
+| RDAP responses | `src/workers/processor.ts` | From the response's `Cache-Control` header |
+| Positions of rotating scans, and lookalike data and dismissals | `src/workers/processor.ts`, `src/coordination/lookalike.ts`, `src/assessment/checks/lookalike/` | No expiry set |
 
-The module deliberately has no generic write operation. KV is documented in source as non-authoritative:
-it is never used as a counter, a lock, or a deduplication mechanism, because Workers KV has no atomic
-compare-and-swap (`src/storage/cache.ts:1-6`).
+KV is never used as a lock or a deduplication mechanism, because Workers KV has no atomic
+compare-and-swap.
 
 ## Queues
 

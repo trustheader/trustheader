@@ -1,14 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  BLOCKLIST_DELISTING_GUIDANCE,
+import blocklistPlugin, {
   BLOCKLIST_REPUTATION_CODES,
   checkBlocklistIps,
   classifyBlocklistResponse,
-  createDohBlocklistResolver,
   isBlocklistCheckConfigured,
-} from "../../../../src/assessment/checks/blocklist";
-import blocklistPlugin from "../../../../src/assessment/checks/blocklist/assessment";
+} from "../../../../src/assessment/checks/blocklist/assessment";
+import { createDohBlocklistResolver } from "../../../../src/assessment/checks/blocklist/dns";
+import { BLOCKLIST_DELISTING_GUIDANCE } from "../../../../src/reference-data/blocklist-delisting";
 
 describe("blocklist deployment readiness", () => {
   it.each([

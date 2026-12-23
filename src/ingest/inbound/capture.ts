@@ -206,18 +206,6 @@ export async function expireInboundCaptureRecords(
   return deleteExpired(database, now);
 }
 
-/**
- * Root-only operational hook for immediate teardown.
- * @public
- */
-export async function teardownInboundCaptureRecords(
-  database: InboundCaptureDatabase,
-  tenantId: string,
-  limit = MAX_CAPTURE_CLEANUP_BATCH,
-): Promise<number> {
-  return createD1InboundCaptureStore(database).deleteForTeardown(tenantId, limit);
-}
-
 export function assertInboundCaptureRequest(
   value: unknown,
 ): asserts value is InboundCaptureRequest {

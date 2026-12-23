@@ -158,8 +158,6 @@ export async function resolveIngestRecipient(
   return result;
 }
 
-export const resolveIngestMessageRecipient = resolveIngestRecipient;
-
 export function normalizeDomain(value: string): string {
   return value.trim().toLowerCase().replace(/\.$/u, "");
 }

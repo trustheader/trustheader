@@ -5,7 +5,6 @@ import type {
   ReportInclusionMessageCounts,
   ReportInclusionOrigin,
   ReportType,
-  ReportAuthenticity as StoredReportAuthenticity,
   ReportEvidence as StoredReportEvidence,
 } from "../../shared/types";
 
@@ -192,7 +191,6 @@ export interface ReportArchiveReference {
   readonly rawDeletedAt?: string | null;
 }
 
-export type ReportAuthenticity = StoredReportAuthenticity;
 export type ReportEvidence = StoredReportEvidence;
 
 export type MinimizedField =

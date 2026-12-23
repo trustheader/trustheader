@@ -23,48 +23,20 @@ import type {
   ChatThreadStateStub,
 } from "./types";
 
-export {
-  createD1ChatIdentityCapability,
-  createD1ChatIdentityStore,
-  createMappedChatIdentityCapability,
-} from "./identity";
-export { pendingChangeDecisionCapability } from "./pending-changes";
-export {
-  chatResultText,
-  createTeamsReplyCapability,
-  MAX_CHAT_RESPONSE_TEXT_BYTES,
-  MAX_TEAMS_HTTP_RESPONSE_BYTES,
-  slackEphemeralResponse,
-  TEAMS_BOT_TOKEN_URL,
-} from "./responses";
-export {
-  CHAT_REJECTION_RETENTION_DAYS,
-  CHAT_REJECTION_RETENTION_MS,
-  chatSecurityEventExpiry,
-  createD1ChatSecurityEventStore,
-  MAX_CHAT_SECURITY_EVENT_DELETES_PER_RUN,
-} from "./security-events";
+export { createD1ChatIdentityCapability } from "./identity";
+export { createTeamsReplyCapability } from "./responses";
+export { createD1ChatSecurityEventStore } from "./security-events";
 
 export type {
   ChatAuditEvent,
-  ChatAuditRecorder,
   ChatCallbackDependencies,
   ChatIdentityCapability,
-  ChatIdentityResolution,
-  ChatOperation,
   ChatProductCapabilities,
-  ChatProductDetail,
-  ChatProductResult,
   ChatReplayReservation,
-  ChatSecurityEvent,
-  ChatSecurityEventKind,
-  ChatSecurityEventRecorder,
   ChatTerminalOutcome,
   ChatThreadStateNamespace,
   ChatThreadStateStub,
   TeamsReplyCapability,
-  TeamsTokenVerifier,
-  VerifiedTeamsToken,
 } from "./types";
 
 const encoder = new TextEncoder();

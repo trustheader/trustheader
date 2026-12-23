@@ -22,16 +22,9 @@ const CHECK_CONCURRENCY = 4;
 const MAX_CONCURRENCY = 6;
 
 /**
- * These source decisions are intentionally executable documentation. The
- * retired source is absent, and allocation-wide reputation is informational;
- * neither can become a single-sender malicious finding by accident.
+ * Two kinds of source are left out on purpose: one that has retired and no longer resolves, and
+ * allocation-wide or ASN-wide reputation, which is too broad to call a single sender malicious.
  */
-export const BLOCKLIST_SOURCE_DECISIONS = Object.freeze({
-  retiredSource: "not-implemented: the legacy source retired and no longer resolves",
-  allocationWideSource:
-    "not-malicious: allocation-wide and ASN-wide reputation is too broad for a single sender",
-});
-
 export const BLOCKLIST_REPUTATION_CODES: Readonly<Record<string, BlocklistReputation>> =
   Object.freeze({
     "127.0.0.2": "sbl",
@@ -204,8 +197,6 @@ export async function assessBlocklist(
     reason,
   };
 }
-
-export const runBlocklistCheck = assessBlocklist;
 
 const blocklistCheck = defineCheck({
   id: "hygiene-blocklist",

@@ -8,8 +8,6 @@ import {
   type VerificationStatus,
 } from "./records";
 
-export type ExternalAuthorizationStatus = RecordStatus | "not-required";
-
 export type ExternalAuthorizationHealth =
   | { readonly required: false; readonly status: "not-required" }
   | { readonly required: true; readonly status: RecordStatus };

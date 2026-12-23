@@ -36,8 +36,6 @@ export const TLS_RPT_RESULT_TYPE_MEANINGS: Readonly<Record<TlsRptRegisteredResul
     "sts-policy-fetch-error": "the MTA-STS policy could not be retrieved",
   });
 
-export const TLS_RPT_OPERATIONAL_MEANINGS = TLS_RPT_RESULT_TYPE_MEANINGS;
-
 export interface ParsedTlsRptDateRange {
   readonly startDatetime: string;
   readonly endDatetime: string;
@@ -160,10 +158,6 @@ export async function parseTlsRptPayload(
   }
   return parseTlsRptReport(payload.bytes, ingestBudget);
 }
-
-export const parseTlsReport = parseTlsRptReport;
-export const parseTlsReportPayload = parseTlsRptPayload;
-export const parseTlsRptReportPayload = parseTlsRptPayload;
 
 interface ParseState {
   valid: boolean;

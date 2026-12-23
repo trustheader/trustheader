@@ -14,14 +14,6 @@ import type {
 
 const NEW_SENDER_BATCH_LIMIT = 50;
 
-/**
- * Five aggregate-report messages is deliberately conservative: DMARC rows
- * carry message volume, so this ignores the single-message forwarding noise
- * called out by the rule while still surfacing a small synthetic sender.
- * The seeded rule stores this value in `threshold`, where operators can tune it.
- * @public
- */
-export const DEFAULT_NEW_SENDER_VOLUME_FLOOR = 5;
 export const DEFAULT_NEW_SENDER_COMPARISON_DAYS = 1;
 
 export interface NewSenderProvider {

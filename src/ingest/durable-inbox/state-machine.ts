@@ -101,13 +101,6 @@ interface Claim {
   readonly expiresAt: number;
 }
 
-/** @public */
-export function fixedPreQueueDurableInboxId(
-  _untrustedCandidate?: unknown,
-): typeof FIXED_PRE_QUEUE_DURABLE_INBOX_ID {
-  return FIXED_PRE_QUEUE_DURABLE_INBOX_ID;
-}
-
 export function createDurableInboxStateMachine(
   store: DurableInboxStateStore,
   limits: DurableInboxLimits,

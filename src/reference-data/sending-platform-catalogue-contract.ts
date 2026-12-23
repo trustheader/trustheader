@@ -2,8 +2,6 @@ import type { PlatformCategory } from "../enrichment/sending-platforms";
 
 export const SENDING_PLATFORM_CATALOGUE_FORMAT = "sending-platform-catalogue-v1" as const;
 export const SENDING_PLATFORM_CATALOGUE_PREFIX = "sending-platform-catalogue" as const;
-/** @public */
-export const SENDING_PLATFORM_PROVIDER_IDENTITY_FIELD = "providerKey" as const;
 
 export type SendingPlatformEntityKey = `catalogue:${string}`;
 export type SendingPlatformCatalogueVersionKey = `sha256-v1:${string}`;

@@ -6,26 +6,18 @@ export {
   isDnsName,
   isIngestRecipientIdentity,
   normalizeDomain,
-  normalizeIngestRecipientIdentity,
   parseEnvelopeAddress as parseRecipientEnvelopeAddress,
   parseIngestRecipientIdentity,
-  resolveIngestMessageRecipient,
   resolveIngestRecipient,
   sameIngestRecipientIdentity,
-} from "./recipient-identity";
-export type {
-  IngestRecipientResolutionMessage,
-  ParsedEnvelopeAddress,
 } from "./recipient-identity";
 export {
   createD1IngestAddressDirectory,
   createIngestAddressDirectory,
-  resolveIngestAddressDirectory,
 } from "./address-directory";
 export type {
   IngestAddressDirectory,
   IngestAddressDirectoryDatabase,
-  IngestAddressDirectoryQuery,
   IngestAddressDirectoryRow,
 } from "./address-directory";
 

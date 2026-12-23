@@ -168,9 +168,6 @@ const MAX_REASON_BYTES = 1_024;
 const INBOUND_MX_STALE_AFTER_HOURS = 36;
 const MAX_TENANT_ID_LENGTH = 256;
 
-/** @public */
-export const INBOUND_MX_OBSERVATION_STALE_AFTER_HOURS = INBOUND_MX_STALE_AFTER_HOURS;
-
 /**
  * Build the only MX observation that the processor should use for inbound
  * verdict quality. All rejection paths return a branded unavailable value so
@@ -525,17 +522,6 @@ export function summariseInboundVerdicts(
     passRate,
     score: passRate === null ? null : Math.round(passRate * 100),
   });
-}
-
-/**
- * A small predicate for callers building other rates or posture scores.
- * @public
- */
-export function isInboundVerdictIncluded(
-  assessment: InboundQualityAssessment,
-  outcome: InboundVerdictOutcome,
-): boolean {
-  return assessment.status === "assessable" && (outcome === "pass" || outcome === "fail");
 }
 
 export function createD1InboundAssessabilityStore(

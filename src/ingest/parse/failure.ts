@@ -109,9 +109,8 @@ export interface ParsedFailureFeedback {
   readonly extensionFields: Readonly<Record<string, readonly string[]>>;
 }
 
+/** Metadata only: the payload of the failed message is deliberately left out. */
 export type ParsedFailureReport = Omit<FailureReportRecord, "reportId">;
-/** Failure payload content is deliberately unrepresentable after parsing. */
-export type ParsedFailureOriginal = never;
 
 export interface FailureParseResult {
   readonly ok: boolean;
@@ -360,9 +359,6 @@ function isDnsDomain(value: string): boolean {
         label.length > 0 && label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label),
     );
 }
-
-export const parseFailureReportMessage = parseFailureReport;
-export const parseFailureReportPayload = parseFailureReport;
 
 function reportParts(
   attachments: readonly Attachment[],

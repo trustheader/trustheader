@@ -49,16 +49,6 @@ export function resolveAppRoute(pathname) {
   return "/not-found";
 }
 
-/** @public */
-export function routeLabel(pathname) {
-  const route = resolveAppRoute(pathname);
-
-  if (route === "/" || route === "/domains" || route === "/domains/:domain/exit") {
-    return route;
-  }
-  return "/domains/new";
-}
-
 /** With `replace`, Back skips the present address. Use it for a change of view on the same page. */
 export function navigate(href, { replace = false } = {}) {
   if (replace) globalThis.history.replaceState(null, "", href);

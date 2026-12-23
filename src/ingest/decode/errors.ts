@@ -31,11 +31,6 @@ export class DecodeError extends Error {
   }
 }
 
-/** @public */
-export function isDecodeError(error: unknown): error is DecodeError {
-  return error instanceof DecodeError;
-}
-
 export function asDecodeError(
   error: unknown,
   code: DecodeErrorCode,

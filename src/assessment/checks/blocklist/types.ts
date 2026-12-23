@@ -1,5 +1,3 @@
-import type { Resolver } from "../../../shared/resolver";
-
 export type BlocklistReputation = "sbl" | "css" | "xbl" | "drop" | "dynamic-range";
 
 export type BlocklistUnavailableReason =
@@ -70,8 +68,4 @@ export interface BlocklistCheckOptions {
   readonly fetcher?: typeof fetch;
   readonly zone?: string;
   readonly concurrency?: number;
-}
-
-export interface SharedBlocklistResolverAdapter {
-  readonly resolver: Resolver;
 }
