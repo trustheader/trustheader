@@ -6,9 +6,12 @@ import {
 import type { SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
 import { apiInvalidRequest } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { readJsonBody } from "./request-body";
 
 export const SYNTHETIC_TRIAGE_CONTROL_PATH = "/api/v1/reports/synthetic-control/resolve" as const;
 
+/** One archive key, which the pattern below holds to about 70 characters. */
+const BODY_LIMIT_BYTES = 1024;
 const archiveKeyPattern =
   /^raw\/(dmarc-aggregate|dmarc-failure|tlsrpt|unknown)\/\d{4}-\d{2}-\d{2}\/[0-9A-HJKMNP-TV-Z]{26}\.(gz|zip|xml|json|eml)$/u;
 
@@ -43,6 +46,7 @@ export async function handleSyntheticTriageControlRequest(
     return apiInvalidRequest("Request is invalid");
   }
   const input = await readInput(request);
+  if (input instanceof Response) return input;
   if (input === null) return apiInvalidRequest("Request is invalid");
   const tenantId = dependencies.tenantId.trim();
   if (tenantId === "" || dependencies.triageControls === undefined) {
@@ -71,19 +75,13 @@ export async function handleSyntheticTriageControlRequest(
   });
 }
 
-async function readInput(request: Request): Promise<{ readonly objectKey: string } | null> {
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    return null;
-  }
-  if (!isRecord(value) || Object.keys(value).length !== 1) return null;
+async function readInput(
+  request: Request,
+): Promise<{ readonly objectKey: string } | Response | null> {
+  const value = await readJsonBody(request, BODY_LIMIT_BYTES);
+  if (value === null || value instanceof Response) return value;
+  if (Object.keys(value).length !== 1) return null;
   const objectKey = value.objectKey;
   if (typeof objectKey !== "string" || !archiveKeyPattern.test(objectKey)) return null;
   return { objectKey };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

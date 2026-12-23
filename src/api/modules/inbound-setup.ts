@@ -23,6 +23,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { hasJsonContentType, readJsonBody } from "../request-body";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/inbound/setup" },
@@ -31,6 +32,8 @@ export const routes: readonly ApiRouteDescriptor[] = [
 ];
 
 const setupPath = "/api/v1/inbound/setup";
+/** A receiving route names up to 33 domains, which take 51 KB as JSON escapes. */
+const BODY_LIMIT_BYTES = 64 * 1024;
 
 export interface InboundSetupHandlerDependencies {
   readonly inboundChannel?: InboundChannelStore;
@@ -74,6 +77,7 @@ export async function handle(
     }
     if (request.method === "POST") {
       const input = await channelEnableFromRequest(request);
+      if (input instanceof Response) return input;
       if (input === null) return apiInvalidRequest("Invalid request");
       await store.enable(context.tenantId, input.providerPath, input.options);
       return apiSuccess({
@@ -83,6 +87,7 @@ export async function handle(
     }
     if (request.method !== "PATCH") return apiMethodNotAllowed("GET, POST, PATCH");
     const input = await receivingRouteFromRequest(request);
+    if (input instanceof Response) return input;
     if (input === null) return apiInvalidRequest("Invalid request");
     const channelId = await resolvedRouteChannelId(store, context.tenantId, input.channelId);
     if (channelId === null) return ambiguousChannelSelection();
@@ -121,12 +126,16 @@ async function resolvedRouteChannelId(
   return enabled.length === 1 ? (enabled[0]?.channelId ?? null) : null;
 }
 
-async function receivingRouteFromRequest(request: Request): Promise<{
-  readonly channelId?: string;
-  readonly route: NonNullable<ReturnType<typeof inboundReceivingRouteInput>>;
-} | null> {
+async function receivingRouteFromRequest(request: Request): Promise<
+  | {
+      readonly channelId?: string;
+      readonly route: NonNullable<ReturnType<typeof inboundReceivingRouteInput>>;
+    }
+  | Response
+  | null
+> {
   const body = await jsonRequest(request);
-  if (body === null) return null;
+  if (body === null || body instanceof Response) return body;
   const keys = Object.keys(body).sort();
   if (
     (keys.length !== 3 && keys.length !== 4) ||
@@ -145,12 +154,17 @@ async function receivingRouteFromRequest(request: Request): Promise<{
     : { ...(body.channelId === undefined ? {} : { channelId: body.channelId }), route };
 }
 
-async function channelEnableFromRequest(request: Request): Promise<{
-  readonly providerPath: InboundProviderPath;
-  readonly options: InboundChannelEnableOptions;
-} | null> {
+async function channelEnableFromRequest(request: Request): Promise<
+  | {
+      readonly providerPath: InboundProviderPath;
+      readonly options: InboundChannelEnableOptions;
+    }
+  | Response
+  | null
+> {
   const body = await jsonRequest(request);
-  if (body === null || !("providerPath" in body)) return null;
+  if (body === null || body instanceof Response) return body;
+  if (!("providerPath" in body)) return null;
   const keys = Object.keys(body).sort();
   if (
     keys.length < 1 ||
@@ -172,21 +186,8 @@ async function channelEnableFromRequest(request: Request): Promise<{
   };
 }
 
-async function jsonRequest(request: Request): Promise<Record<string, unknown> | null> {
-  if (
-    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return null;
-  }
-  try {
-    const body: unknown = await request.json();
-    return body !== null && typeof body === "object" && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
+async function jsonRequest(request: Request): Promise<Record<string, unknown> | Response | null> {
+  return hasJsonContentType(request) ? readJsonBody(request, BODY_LIMIT_BYTES) : null;
 }
 
 export function setupResponse(

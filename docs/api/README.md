@@ -102,7 +102,7 @@ use:
 | `access-denied` | 403 | Assertion present but failed verification, or a caller identity could not be derived for rate limiting. |
 | `rate-limit-exceeded` | 429 | The caller's identity has exceeded its admission; `retry-after` names the wait in seconds. |
 | `configuration-error` | 500 | Access configuration (team domain, audience, or the rate-limiter binding) is missing, unreadable, or fails validation. |
-| `invalid-request` | 400 | Request input failed validation — unknown query keys, malformed cursor, out-of-range limit, and similar. |
+| `invalid-request` | 400, or 413 when a JSON body passes the size limit of its route | Request input failed validation — unknown query keys, malformed cursor, out-of-range limit, and similar. |
 | `method-not-allowed` | 405 | Wrong HTTP method for a matched route; the response carries an `allow` header. |
 | `route-not-found` | 404 | No route matched the path. |
 | `resource-not-found` | 404 | The route matched but the identified resource does not exist for this tenant — the same status a foreign tenant's resource returns; see [Security boundaries](../architecture/security-boundaries.md). |

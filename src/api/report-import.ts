@@ -27,12 +27,14 @@ import {
 } from "../storage/archive";
 import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
-import { readRequestBytes } from "./request-body";
+import { readJsonBody, readRequestBytes } from "./request-body";
 
 export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
 export const REPORT_REPROCESS_PATH = "/api/v1/reports/reprocess";
 export const REPORT_RAW_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/raw$/u;
 export const REPORT_EVIDENCE_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/evidence$/u;
+/** One report number. */
+const REPROCESS_BODY_LIMIT_BYTES = 1024;
 const OPERATOR_UPLOAD_FROM = "operator-upload@invalid";
 const PARSED_REPORT_TYPES = new Set<ReportType>(["dmarc-aggregate", "dmarc-failure", "tlsrpt"]);
 const archiveKeyPattern =
@@ -324,13 +326,9 @@ async function reprocessReport(
   if ([...url.searchParams].length !== 0 || !isJson(request.headers.get("content-type"))) {
     return apiInvalidRequest();
   }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return apiInvalidRequest();
-  }
-  if (!isRecord(body) || Object.keys(body).length !== 1) {
+  const body = await readJsonBody(request, REPROCESS_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
+  if (body === null || Object.keys(body).length !== 1) {
     return apiInvalidRequest();
   }
   const reportId = body.reportId;
@@ -458,8 +456,4 @@ function isJson(value: string | null): boolean {
 
 function mediaTypeOf(value: string | null): string {
   return value?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

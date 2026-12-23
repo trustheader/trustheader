@@ -28,11 +28,14 @@ import {
   apiValidationError,
   hasRequestBody,
 } from "./http";
+import { readJsonBody } from "./request-body";
 
 export const SCHEDULED_EXPORTS_PATH = "/api/v1/scheduled-exports";
 const SCHEDULE_PREFIX = `${SCHEDULED_EXPORTS_PATH}/`;
 const ARTIFACTS_SEGMENT = "/artifacts/";
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
+/** One domain name, a cadence, a date and a channel name: under 3 KB even as JSON escapes. */
+const BODY_LIMIT_BYTES = 4 * 1024;
 const DEFAULT_PAGE_LIMIT = 50;
 const MAX_PAGE_LIMIT = 100;
 const PAGE_QUERY_KEYS = new Set(["limit", "cursor"]);
@@ -163,6 +166,7 @@ export async function handleScheduledExportsRequest(
     if (request.method === "PATCH") {
       if (hasQuery(url)) return apiInvalidRequest();
       const patch = await parseSchedulePatch(request);
+      if (patch instanceof Response) return patch;
       if (patch === null) return apiInvalidRequest();
       const current = await findSchedule(store, tenantId, detail.scheduleId);
       if (current === null) return resourceNotFound();
@@ -249,7 +253,7 @@ async function parseScheduleInput(
   request: Request,
 ): Promise<(ScheduleInput & Pick<ExportSchedule, "outputFormat">) | Response | null> {
   const body = await parseJsonRecord(request);
-  if (body === null) return null;
+  if (body === null || body instanceof Response) return body;
   const allowed = new Set([
     "scope",
     "cadence",
@@ -275,9 +279,9 @@ async function parseScheduleInput(
   return { ...input, outputFormat: body.outputFormat };
 }
 
-async function parseSchedulePatch(request: Request): Promise<SchedulePatch | null> {
+async function parseSchedulePatch(request: Request): Promise<SchedulePatch | Response | null> {
   const body = await parseJsonRecord(request);
-  if (body === null) return null;
+  if (body === null || body instanceof Response) return body;
   const allowed = new Set(["scope", "cadence", "anchorAt", "enabled", "emailChannelId"]);
   const keys = Object.keys(body);
   if (keys.length === 0 || keys.some((key) => !allowed.has(key))) return null;
@@ -398,7 +402,9 @@ function moveUtcTime(instant: string, atUtc: string): string {
   return date.toISOString();
 }
 
-async function parseJsonRecord(request: Request): Promise<Record<string, unknown> | null> {
+async function parseJsonRecord(
+  request: Request,
+): Promise<Record<string, unknown> | Response | null> {
   if (
     !hasRequestBody(request) ||
     request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
@@ -406,12 +412,7 @@ async function parseJsonRecord(request: Request): Promise<Record<string, unknown
   ) {
     return null;
   }
-  try {
-    const body: unknown = await request.json();
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
+  return readJsonBody(request, BODY_LIMIT_BYTES);
 }
 
 async function findSchedule(

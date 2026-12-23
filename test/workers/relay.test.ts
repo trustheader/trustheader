@@ -140,6 +140,29 @@ describe("relay Worker", () => {
     expect(env.RELAY_CONTROL.admit).not.toHaveBeenCalled();
   });
 
+  it("answers a broken upload as an invalid request and lets go of the body", async () => {
+    const env = unavailableEnvironment();
+    const broken = new Request("https://relay.example.invalid/v1/send", {
+      method: "POST",
+      headers: { authorization: "Bearer relay.credential", "content-type": "application/json" },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("{"));
+        },
+        pull(controller) {
+          controller.error(new Error("synthetic connection loss"));
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+
+    const response = await handleRelayRequest(broken, env);
+
+    expect(response.status).toBe(400);
+    expect(env.RELAY_CONTROL.admit).not.toHaveBeenCalled();
+    expect(broken.body?.locked).toBe(false);
+  });
+
   it("does not accept raw MIME, XML, or generic attachments", async () => {
     const env = unavailableEnvironment();
     const response = await handleRelayRequest(
