@@ -29,8 +29,7 @@ import { isIngestMessage } from "../../src/storage/queue-consumer";
 import { copyMigratedDatabase } from "../support/migrated-d1";
 import mounted from "./processor.worker";
 
-const runtime = env as Parameters<typeof mounted.fetch>[1] &
-  Pick<Cloudflare.Env, "TEST_MIGRATIONS" | "TEST_SCHEMA">;
+const runtime = env as Parameters<typeof mounted.fetch>[1] & Cloudflare.Env;
 const state = releaseProofNamespace(runtime.RELEASE_PROOF_STATE);
 const origin = "https://public.example.invalid";
 const releaseSha = "a".repeat(40);
