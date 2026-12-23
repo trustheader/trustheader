@@ -121,34 +121,43 @@ export function createD1InboundAlertObservationProvider(
     async listSignals(tenantId, correspondentDomain, kind, once) {
       const domain = correspondentDomain === null ? null : normalizedDomain(correspondentDomain);
       if (once !== undefined) {
+        // One statement for each scope, so that each seeks its own index. The latest batch and the
+        // catch-up window are read apart, each in index order and each with its own limit. The
+        // window is limited after the alerted ones are left out, so that none hides behind them.
+        const scope = domain === null ? "" : "AND subject_correspondent_domain = ?6";
         // The alert history is kept for longer than any signal, so it is the guard against a repeat.
         // Its event key is the one built by eventKey() below.
+        const notRaised = (signal: "signal" | "latest") => `NOT EXISTS (
+              SELECT 1 FROM alert_event AS raised
+               WHERE raised.tenant_id = ?1
+                 AND raised.event_key =
+                     ?4 || ':' || ${signal}.subject_correspondent_domain || ':' || ?5 || ':' || ${signal}.signal_id)`;
+        const columns = `tenant_id, signal_id, kind, subject_correspondent_domain,
+                evidence_json, observed_at`;
+        const newestFirst = `ORDER BY observed_at DESC, signal_id DESC
+          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`;
         const unraised = await prepareTenantScoped(
           database,
           tenantId,
           `/* inbound-alert:signal-unraised-batch */
-         SELECT tenant_id, signal_id, kind, subject_correspondent_domain,
-                evidence_json, observed_at
-           FROM (SELECT tenant_id, signal_id, kind, subject_correspondent_domain,
-                        evidence_json, observed_at,
-                        row_number() OVER (ORDER BY observed_at DESC, signal_id DESC) AS position
-                   FROM inbound_signal
-                  WHERE tenant_id = ?1 AND kind = ?2
-                    AND (?3 IS NULL OR subject_correspondent_domain = ?3)) AS signal
-          WHERE (position <= ${String(INBOUND_ALERT_BATCH_LIMIT)} OR observed_at >= ?4)
-            AND NOT EXISTS (
-              SELECT 1 FROM alert_event AS raised
-               WHERE raised.tenant_id = ?1
-                 AND raised.event_key =
-                     ?5 || ':' || signal.subject_correspondent_domain || ':' || ?6 || ':' || signal.signal_id)
-          ORDER BY position
-          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`,
+         SELECT ${columns}
+           FROM (SELECT ${columns} FROM inbound_signal
+                  WHERE tenant_id = ?1 AND kind = ?2 ${scope}
+                  ${newestFirst}) AS latest
+          WHERE ${notRaised("latest")}
+          UNION
+         SELECT ${columns}
+           FROM (SELECT ${columns} FROM inbound_signal AS signal
+                  WHERE tenant_id = ?1 AND kind = ?2 ${scope} AND observed_at >= ?3
+                    AND ${notRaised("signal")}
+                  ${newestFirst}) AS caught_up
+          ${newestFirst}`,
           [
             kind,
-            domain,
             new Date(once.now.getTime() - INBOUND_ALERT_CATCH_UP_MS).toISOString(),
             String(once.ruleId),
             once.eventType,
+            ...(domain === null ? [] : [domain]),
           ],
         ).all();
         return (unraised.results as InboundSignalRow[]).map((row) =>
