@@ -8,6 +8,7 @@ import {
   notificationTitle,
   severityLabel,
 } from "./presentation";
+import { noReportQuietSince } from "./quiet-since";
 
 export interface TeamsFact {
   readonly title: string;
@@ -129,20 +130,4 @@ function workflowCard(
       },
     ],
   };
-}
-
-function noReportQuietSince(eventType: string, detail: string | null): string | null {
-  if (eventType !== "no-report") return null;
-  if (detail === null || detail.length > 16_384) return "Unavailable";
-  try {
-    const parsed: unknown = JSON.parse(detail);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-      return "Unavailable";
-    const value = (parsed as Record<string, unknown>).lastQualifyingReceivedAt;
-    if (typeof value !== "string") return "Unavailable";
-    const timestamp = Date.parse(value);
-    return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : "Unavailable";
-  } catch {
-    return "Unavailable";
-  }
 }
