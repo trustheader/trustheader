@@ -5,9 +5,9 @@ import {
   handle,
   type InboundSignalsRepository,
 } from "../../src/api/modules/inbound-signals";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { InboundSignal } from "../../src/features/inbound/read-model";
 import type { InboundAssessabilityState } from "../../src/features/inbound/verdict-quality";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/setup-journey";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { MonitoredDomainStore } from "../../src/data/domains";
 import type { DomainDnsSnapshot } from "../../src/domains/snapshot";
 import type { RolloutAssessment } from "../../src/features/rollout/types";
 import type { SourceDatabase } from "../../src/features/sources/repository";
 import type { MonitoredDomainRow } from "../../src/shared/types";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const REPORTING_DOMAIN = "reports.example.invalid";
 const REPORT_TOKEN = "b".repeat(48);

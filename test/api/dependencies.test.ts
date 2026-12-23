@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/dependencies";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { DependencyStateStore } from "../../src/dns/dependencies";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

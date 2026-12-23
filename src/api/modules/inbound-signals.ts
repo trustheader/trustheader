@@ -10,8 +10,12 @@ import {
   type InboundAssessabilityState,
 } from "../../features/inbound/verdict-quality";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/inbound/signals" },
@@ -57,7 +61,7 @@ export async function handle(
   if (request.method !== "GET") {
     return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
   }
-  if (hasRequestBody(request) || [...url.searchParams].length > 0) return invalidRequest();
+  if (hasRequestBody(request) || [...url.searchParams].length > 0) return apiInvalidRequest();
 
   const repository = context.inboundSignals;
   const listSignals = repository?.listSignals ?? repository?.list;
@@ -318,8 +322,4 @@ function boundedLimitValue(value: number): number {
     throw new Error("inbound signal limit is invalid");
   }
   return value;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
 }

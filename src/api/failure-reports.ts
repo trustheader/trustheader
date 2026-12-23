@@ -11,6 +11,7 @@ import {
   roleResolutionEnvironment,
 } from "../security/roles";
 import { MAX_FAILURE_PURGE_TARGETS_PER_PAGE } from "../storage/failure-retention";
+import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export const FAILURE_REPORTS_PATH = "/api/v1/failure-reports";
@@ -65,7 +66,7 @@ export async function handleFailureReportsRequest(
       return apiError(403, "access-denied", "Access denied");
     }
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 
   const url = new URL(request.url);
@@ -73,27 +74,27 @@ export async function handleFailureReportsRequest(
   if (tenantId === "") return configurationError();
 
   if (url.pathname === FAILURE_REPORTS_PATH) {
-    if (request.method !== "DELETE") return methodNotAllowed("DELETE");
-    if (hasRequestBody(request)) return invalidRequest();
+    if (request.method !== "DELETE") return apiMethodNotAllowed("DELETE");
+    if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
     if (dependencies.purgeDomain === undefined) return configurationError();
     const query = domainPurgeQuery(url);
-    if (query === null) return invalidRequest();
+    if (query === null) return apiInvalidRequest("Invalid request");
     try {
       const purge = await dependencies.purgeDomain(tenantId, query.policyDomain, query.limit);
       return apiSuccess({ purge });
     } catch {
-      return internalError();
+      return apiInternalError();
     }
   }
 
   const reportId = reportIdFromPath(url.pathname);
   if (reportId === null || [...url.searchParams].length > 0) {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   if (request.method !== "GET" && request.method !== "DELETE") {
-    return methodNotAllowed("GET, DELETE");
+    return apiMethodNotAllowed("GET, DELETE");
   }
-  if (hasRequestBody(request)) return invalidRequest();
+  if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
   if (request.method === "GET") {
     if (dependencies.failureReports === undefined) return configurationError();
     try {
@@ -102,7 +103,7 @@ export async function handleFailureReportsRequest(
         ? apiError(404, "resource-not-found", "Failure report not found")
         : apiSuccess({ failureReport });
     } catch {
-      return internalError();
+      return apiInternalError();
     }
   }
   if (dependencies.purgeReport === undefined) return configurationError();
@@ -112,7 +113,7 @@ export async function handleFailureReportsRequest(
       ? apiError(404, "resource-not-found", "Failure report not found")
       : apiSuccess({ purge });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -147,18 +148,6 @@ function reportIdFromPath(pathname: string): number | null {
   return Number.isSafeInteger(reportId) && reportId > 0 ? reportId : null;
 }
 
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
-}
-
 function configurationError(): Response {
   return apiError(500, "configuration-error", "Internal configuration error");
-}
-
-function internalError(): Response {
-  return apiError(500, "internal-error", "Internal server error");
-}
-
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }

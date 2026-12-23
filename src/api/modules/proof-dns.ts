@@ -1,6 +1,10 @@
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const scratchPath = "/api/v1/proof-dns/scratch";
 const teardownPath = "/api/v1/proof-dns/teardown";
@@ -51,10 +55,10 @@ export async function handle(
   if (request.method !== "POST") {
     return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });
   }
-  if ([...url.searchParams].length !== 0) return invalidRequest();
+  if ([...url.searchParams].length !== 0) return apiInvalidRequest("Invalid request");
   const body = await readJsonObject(request, MAXIMUM_BODY_BYTES);
   const input = body === null ? null : proofInput(url.pathname, body);
-  if (input === null) return invalidRequest();
+  if (input === null) return apiInvalidRequest("Invalid request");
   const proofDns = context.proofDns;
   if (proofDns === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
@@ -196,10 +200,6 @@ async function readJsonObject(
   } finally {
     await reader.cancel();
   }
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

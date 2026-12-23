@@ -13,6 +13,7 @@ import {
 } from "../security/access";
 import type { AlertSeverity } from "../shared/types";
 import { AlertChannelConflictError, AlertValidationError } from "./alert-store";
+import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export const ALERTS_PATH = "/api/v1/alerts";
@@ -118,33 +119,33 @@ export async function handleAlertsRequest(
   const url = new URL(request.url);
   try {
     if (url.pathname === RULES_PATH) {
-      if (request.method !== "GET") return methodNotAllowed("GET");
-      if (hasInput(request, url)) return invalidRequest();
+      if (request.method !== "GET") return apiMethodNotAllowed("GET");
+      if (hasInput(request, url)) return apiInvalidRequest();
       return apiSuccess({ rules: await alerts.listRules(tenantId) });
     }
     if (url.pathname.startsWith(RULE_PREFIX)) {
-      if (request.method !== "PATCH") return methodNotAllowed("PATCH");
-      if ([...url.searchParams].length !== 0) return invalidRequest();
+      if (request.method !== "PATCH") return apiMethodNotAllowed("PATCH");
+      if ([...url.searchParams].length !== 0) return apiInvalidRequest();
       const ruleId = positiveSafeInteger(url.pathname.slice(RULE_PREFIX.length));
       const patch = await parseRulePatch(request);
-      if (ruleId === null || patch === null) return invalidRequest();
+      if (ruleId === null || patch === null) return apiInvalidRequest();
       const rule = await alerts.updateRule(tenantId, ruleId, patch);
       return rule === null ? resourceNotFound("Alert rule not found") : apiSuccess({ rule });
     }
     if (url.pathname === CHANNELS_PATH) {
       if (request.method === "GET") {
-        if (hasInput(request, url)) return invalidRequest();
+        if (hasInput(request, url)) return apiInvalidRequest();
         const channels = await alerts.listChannels(tenantId);
         return apiSuccess({ channels: channels.map(publicChannel) });
       }
       if (request.method === "POST") {
-        if ([...url.searchParams].length !== 0) return invalidRequest();
+        if ([...url.searchParams].length !== 0) return apiInvalidRequest();
         const channel = await parseNewChannel(request);
-        if (channel === null) return invalidRequest();
+        if (channel === null) return apiInvalidRequest();
         const created = await alerts.createChannel(tenantId, channel);
         return apiSuccess({ channel: publicChannel(created) }, 201);
       }
-      return methodNotAllowed("GET, POST");
+      return apiMethodNotAllowed("GET, POST");
     }
     if (url.pathname.startsWith(CHANNEL_PREFIX)) {
       const remainder = url.pathname.slice(CHANNEL_PREFIX.length);
@@ -152,18 +153,18 @@ export async function handleAlertsRequest(
       const encodedId = isTest ? remainder.slice(0, -TEST_SUFFIX.length) : remainder;
       const channelId = decodedChannelId(encodedId);
       if (channelId === null || [...url.searchParams].length !== 0) {
-        return invalidRequest();
+        return apiInvalidRequest();
       }
       if (isTest) {
-        if (request.method !== "POST") return methodNotAllowed("POST");
-        if (hasRequestBody(request)) return invalidRequest();
+        if (request.method !== "POST") return apiMethodNotAllowed("POST");
+        if (hasRequestBody(request)) return apiInvalidRequest();
         const attempt = await alerts.testChannel(tenantId, channelId);
         return attempt === null
           ? resourceNotFound("Delivery channel not found")
           : apiSuccess({ attempt });
       }
-      if (request.method !== "DELETE") return methodNotAllowed("DELETE");
-      if (hasRequestBody(request)) return invalidRequest();
+      if (request.method !== "DELETE") return apiMethodNotAllowed("DELETE");
+      if (hasRequestBody(request)) return apiInvalidRequest();
       const deleted = await alerts.deleteChannel(tenantId, channelId);
       return deleted === null
         ? resourceNotFound("Delivery channel not found")
@@ -173,17 +174,17 @@ export async function handleAlertsRequest(
           });
     }
     if (url.pathname === HISTORY_PATH) {
-      if (request.method !== "GET") return methodNotAllowed("GET");
-      if (hasRequestBody(request)) return invalidRequest();
+      if (request.method !== "GET") return apiMethodNotAllowed("GET");
+      if (hasRequestBody(request)) return apiInvalidRequest();
       const query = historyQuery(url);
-      if (query === null) return invalidRequest();
+      if (query === null) return apiInvalidRequest();
       return apiSuccess({ events: await alerts.listHistory(tenantId, query) });
     }
     if (url.pathname === DIGESTS_PATH) {
-      if (request.method !== "GET") return methodNotAllowed("GET");
-      if (hasRequestBody(request)) return invalidRequest();
+      if (request.method !== "GET") return apiMethodNotAllowed("GET");
+      if (hasRequestBody(request)) return apiInvalidRequest();
       const limit = limitQuery(url);
-      if (limit === null) return invalidRequest();
+      if (limit === null) return apiInvalidRequest();
       return apiSuccess({ digests: await alerts.listDigests(tenantId, limit) });
     }
     return apiError(404, "route-not-found", "API route not found");
@@ -197,7 +198,7 @@ export async function handleAlertsRequest(
     if (error instanceof AlertValidationError) {
       return apiError(400, "invalid-request", error.message);
     }
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -401,22 +402,10 @@ function hasInput(request: Request, url: URL): boolean {
   return hasRequestBody(request) || [...url.searchParams].length !== 0;
 }
 
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
 function resourceNotFound(message: string): Response {
   return apiError(404, "resource-not-found", message);
 }
 
 function configurationError(): Response {
   return apiError(500, "configuration-error", "Internal configuration error");
-}
-
-function internalError(): Response {
-  return apiError(500, "internal-error", "Internal server error");
 }

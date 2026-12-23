@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle, type ProofDnsApi } from "../../src/api/modules/proof-dns";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 describe("proof DNS API", () => {
   it("forwards a bounded scratch request through the tenant-fixed RPC binding", async () => {

@@ -5,8 +5,13 @@ import {
 } from "../../features/inbound/extraction-loss";
 import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 import { type InboundSignalsRepository, unavailableInboundQuality } from "./inbound-signals";
 
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -44,13 +49,13 @@ export async function handle(
     return apiAccessErrorResponse(error);
   }
   void identity;
-  if (request.method !== "GET") return methodNotAllowed();
-  if (hasRequestBody(request) || [...url.searchParams].length !== 0) return invalidRequest();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
+  if (hasRequestBody(request) || [...url.searchParams].length !== 0) return apiInvalidRequest();
   if (context.sourceSurfaces === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
   const domain = url.pathname === collectionPath ? null : correspondentDomain(url.pathname);
-  if (url.pathname !== collectionPath && domain === null) return invalidRequest();
+  if (url.pathname !== collectionPath && domain === null) return apiInvalidRequest();
   try {
     const correspondents = await loadCorrespondents(
       context.sourceSurfaces,
@@ -110,12 +115,4 @@ function isDomain(value: string): boolean {
     value.length <= 253 &&
     value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
   );
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
 }

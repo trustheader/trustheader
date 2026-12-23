@@ -1,8 +1,13 @@
 import type { InboundCaptureDispositionStore } from "../../features/inbound/capture-disposition";
 import { authenticateAccessRequest } from "../../security/access";
 import { accessAuthorizationFromPayload } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const INBOUND_CAPTURE_DISPOSITION_PATH = "/api/v1/inbound/capture-disposition";
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -39,7 +44,7 @@ export async function handle(
   ) {
     return apiError(403, "access-denied", "Access denied");
   }
-  if (url.search !== "" || hasRequestBody(request)) return invalidRequest();
+  if (url.search !== "" || hasRequestBody(request)) return apiInvalidRequest("Invalid request");
 
   const dependencies = context as InboundCaptureDispositionHandlerDependencies;
   const captureDisposition = dependencies.captureDisposition;
@@ -53,7 +58,7 @@ export async function handle(
     if (request.method === "GET") {
       return apiSuccess({ disposition: await captureDisposition.get(context.tenantId, now) });
     }
-    if (request.method !== "POST") return methodNotAllowed();
+    if (request.method !== "POST") return apiMethodNotAllowed("GET, POST");
     const result = await captureDisposition.dispose({ tenantId: context.tenantId, now });
     if (result.state === "disposed") return apiSuccess({ disposition: result.disposition });
     if (result.state === "missing") {
@@ -69,12 +74,4 @@ export async function handle(
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET, POST" });
 }

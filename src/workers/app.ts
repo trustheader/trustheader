@@ -30,7 +30,8 @@ import {
   createD1AlertStoreDatabase,
 } from "../api/alert-store";
 import type { DelegationExitRecordInput } from "../api/domains";
-import { apiError } from "../api/http";
+import type { ApiHandlerDependencies } from "../api/contract";
+import { apiAccessErrorResponse, apiError } from "../api/http";
 import { createD1InboundSignalsRepository } from "../api/modules/inbound-signals";
 import { isDemoModeEnabled } from "../api/modules/instance";
 import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
@@ -46,11 +47,7 @@ import {
   createD1TenantAssessmentStore,
   createD1TenantReportStore,
 } from "../api/repository";
-import {
-  type ApiHandlerDependencies,
-  apiAccessErrorResponse,
-  routeApiV1Request,
-} from "../api/routes";
+import { routeApiV1Request } from "../api/routes";
 import { createAuditRecorder, createD1AuditStore } from "../audit/recorder";
 import { AuthenticatedApiRateLimiter as AuthenticatedApiRateLimiterBase } from "../coordination/authenticated-api-rate-limiter";
 import type { TenantCoordinator } from "../coordination/tenant-coordinator";

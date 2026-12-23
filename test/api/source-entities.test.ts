@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/source-entities";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { SourceDatabase, SourceQuery } from "../../src/features/sources/repository";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 describe("source entities API", () => {
   it("returns tenant-scoped named sources and a per-entity blocker count", async () => {

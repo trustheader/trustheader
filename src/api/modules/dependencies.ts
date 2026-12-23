@@ -1,7 +1,7 @@
 import type { DependencyStateStore } from "../../dns/dependencies";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const DEPENDENCIES_PATH = "/api/v1/dependencies";
 

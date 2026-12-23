@@ -1,8 +1,13 @@
 import type { BimiReportingEvidence, BimiReportingRepository } from "../../features/bimi-reporting";
 import { normalizeDomain } from "../../features/hosted-bimi";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/domains/:domain/bimi-reporting" },
@@ -27,14 +32,14 @@ export async function handle(
     return apiAccessErrorResponse(error);
   }
 
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   const domain = normalizeDomain(parsed.domain);
   if (
     domain === null ||
     hasRequestBody(request) ||
     [...new URL(request.url).searchParams.keys()].length > 0
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   const repository = context.bimiReporting;
@@ -72,12 +77,4 @@ function bimiReportingResponse(domain: string, evidence: BimiReportingEvidence |
     issues: evidence?.projection.issues ?? [],
     projection: evidence?.projection ?? null,
   } as const;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
 }

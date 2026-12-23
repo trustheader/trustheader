@@ -1,7 +1,7 @@
 import { authenticateAccessRequest } from "../../security/access";
 import type { RawArchiveRetentionReader } from "../../storage/raw-archive-retention";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const RETENTION_PATH = "/api/v1/retention";
 

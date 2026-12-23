@@ -8,6 +8,7 @@ import {
   type AccessVerificationOptions,
 } from "../security/access";
 import { DnsResolutionError, type DnsResponse, type Resolver } from "../shared/resolver";
+import { apiInvalidRequest } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const MTASTS_PREVIEW_PATH = "/api/v1/mta-sts/preview";
@@ -39,16 +40,16 @@ export async function handleMtastsPreviewRequest(
       allow: "GET",
     });
   }
-  if (request.body !== null) return invalidRequest();
+  if (request.body !== null) return apiInvalidRequest("Invalid request");
 
   const url = new URL(request.url);
   const parameters = [...url.searchParams.keys()];
   const policyDomains = url.searchParams.getAll("policyDomain");
   if (parameters.some((key) => key !== "policyDomain") || policyDomains.length !== 1) {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   const policyDomain = normalizeMonitoredDomain(policyDomains[0] ?? "");
-  if (policyDomain === null) return invalidRequest();
+  if (policyDomain === null) return apiInvalidRequest("Invalid request");
 
   const domains = dependencies.domains;
   const createResolver = dependencies.createVerificationResolver;
@@ -115,8 +116,4 @@ function isUnresolvableMxResponse(response: DnsResponse | undefined): boolean {
     (response.message.Status === 0 &&
       !response.message.Answer?.some((record) => record.type === 15))
   );
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }
