@@ -33,35 +33,6 @@ export const diagnosticsCopy = {
   noStoredReport: "Looked like a report, but none was stored",
 };
 
-const alertRuleNames = new Map([
-  ["new-sender", "New sender detected"],
-  ["compliance-posture-regression", "Compliance regression"],
-  ["assessment-regression", "Assessment score dropped"],
-  ["dns-drift-policy-downgrade", "DNS records changed or policy weakened"],
-  ["failure-spike-delivery-health", "Authentication failures or TLS delivery problems"],
-  ["ingest-pipeline-health", "Unexpected report formats or errors"],
-  ["ingest-pipeline-quiet", "Incoming reports stopped"],
-  ["no-report", "No DMARC aggregate report"],
-  ["dkim-selector-health", "DKIM selector health"],
-  ["mx-tls-expiry", "MX TLS certificate expiry"],
-  ["spf-budget-exhausted", "SPF lookup budget"],
-  ["lookalike", "Lookalike certificate"],
-  ["bimi-expiry", "BIMI certificate expiry"],
-  ["registration-change", "Registration change"],
-  ["dependency-failure", "Dependency failure"],
-  ["lockdown-drift", "Non-sending DNS protection changed"],
-  ["inbound-spoof-observed", "Possible impersonation of your domain"],
-  ["correspondent-posture-regression", "Sender’s email security weakened"],
-  ["lookalike-correspondent-observed", "Lookalike sender domain detected"],
-  ["reply-to-mismatch", "Reply-To domain differs from sender"],
-  ["first-contact-surge", "Spike in mail from new senders"],
-]);
-
-/** Name a rule without showing a raw ID, including when the console does not recognise it. */
-export function alertRuleDisplayName(ruleType: string): string {
-  return alertRuleNames.get(ruleType) ?? "Unrecognised alert rule";
-}
-
 export const sourceInclusionCopy = {
   label: "Report inclusion",
   heading: "How reports were included",
