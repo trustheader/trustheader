@@ -6,7 +6,8 @@ import {
   UploadSimpleIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useLoad } from "./surface-shared.jsx";
 import {
   AlignmentBreakdownView,
   ReportBrowserView,
@@ -101,12 +102,30 @@ export default function ReportsPage({
   const [activeTab, setActiveTab] = useState("reports");
   const [authenticityOverrideResults, setAuthenticityOverrideResults] = useState({});
   const [authenticityViews, setAuthenticityViews] = useState({});
-  const [reportEvidenceState, setReportEvidenceState] = useState(
-    /** @type {{state:string,reportId?:number,summary?:object,evidence?:{evidenceRecorded:boolean},detail?:string}} */ ({
-      state: "idle",
-    }),
+  // A new object each time evidence is opened, so opening the same report reads it again.
+  const [reviewed, setReviewed] = useState(/** @type {{reportId:number}|null} */ (null));
+  const reviewedEvidence = useLoad(
+    useMemo(
+      () =>
+        reviewed === null
+          ? null
+          : async (signal) => {
+              const [summary, evidence] = await Promise.all([
+                loadReportSummary(reviewed.reportId, request, signal),
+                loadReportEvidence(reviewed.reportId, request, signal),
+              ]);
+              return { summary, evidence };
+            },
+      [reviewed, request],
+    ),
   );
-  const reportEvidenceRequestSequence = useRef(0);
+  /** @type {{state:string,reportId?:number,summary?:object,evidence?:{evidenceRecorded:boolean},detail?:string}} */
+  const reportEvidenceState = {
+    state: reviewedEvidence.status,
+    reportId: reviewed?.reportId,
+    detail: reviewedEvidence.detail,
+    ...reviewedEvidence.data,
+  };
   const reportEvidenceRef = useRef(null);
   const reportEvidenceTriggerRef = useRef(null);
   const pendingImportScroll = useRef(false);
@@ -164,31 +183,12 @@ export default function ReportsPage({
       }));
     }
   };
-  const reviewReportEvidence = async (report, trigger) => {
-    const sequence = reportEvidenceRequestSequence.current + 1;
-    reportEvidenceRequestSequence.current = sequence;
+  const reviewReportEvidence = (report, trigger) => {
     reportEvidenceTriggerRef.current = trigger;
-    setReportEvidenceState({ state: "loading", reportId: report.id });
-    try {
-      const [summary, evidence] = await Promise.all([
-        loadReportSummary(report.id, request),
-        loadReportEvidence(report.id, request),
-      ]);
-      if (reportEvidenceRequestSequence.current === sequence) {
-        setReportEvidenceState({ state: "ready", reportId: report.id, summary, evidence });
-      }
-    } catch (error) {
-      if (reportEvidenceRequestSequence.current !== sequence) return;
-      setReportEvidenceState({
-        state: "error",
-        reportId: report.id,
-        detail: error instanceof Error ? error.message : "Receipt evidence could not be loaded.",
-      });
-    }
+    setReviewed({ reportId: report.id });
   };
   const closeReportEvidence = () => {
-    reportEvidenceRequestSequence.current += 1;
-    setReportEvidenceState({ state: "idle" });
+    setReviewed(null);
     reportEvidenceTriggerRef.current?.focus();
   };
   const stats = deriveReportStats(reports, triageItems, visibleFailureReports);
@@ -1083,12 +1083,13 @@ function ReportAuthenticityReasons({ reasons }) {
   );
 }
 
-export async function loadReportEvidence(reportId, request = defaultFetch) {
+export async function loadReportEvidence(reportId, request = defaultFetch, signal = undefined) {
   if (!Number.isSafeInteger(reportId) || reportId < 1) {
     throw new Error("A valid report ID is required.");
   }
   const response = await request(`/api/v1/reports/${String(reportId)}/evidence`, {
     headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.status !== "ok") {
@@ -1102,12 +1103,13 @@ export async function loadReportEvidence(reportId, request = defaultFetch) {
   return evidence;
 }
 
-export async function loadReportSummary(reportId, request = defaultFetch) {
+export async function loadReportSummary(reportId, request = defaultFetch, signal = undefined) {
   if (!Number.isSafeInteger(reportId) || reportId < 1) {
     throw new Error("A valid report ID is required.");
   }
   const response = await request(`/api/v1/reports/${String(reportId)}`, {
     headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.status !== "ok") {
@@ -1247,12 +1249,29 @@ export function FailureReportControls({
   onDeleted,
   onPurged = (_value) => {},
 }) {
-  const [selectedId, setSelectedId] = useState(null);
-  const [detailState, setDetailState] = useState(
-    /** @type {{state:"idle"|"loading"}|{state:"ready",detail:object}|{state:"error",detail:string}} */ ({
-      state: "idle",
-    }),
+  // A new object each time a report is opened, so opening the same one reads it again.
+  const [opened, setOpened] = useState(/** @type {{reportId:number}|null} */ (null));
+  const selectedId = opened?.reportId ?? null;
+  const detail = useLoad(
+    useMemo(
+      () =>
+        opened === null
+          ? null
+          : (signal) => loadFailureReportDetail(opened.reportId, request, signal),
+      [opened, request],
+    ),
   );
+  // A failed deletion replaces the detail of the report it was for.
+  const [deletionError, setDeletionError] = useState(
+    /** @type {{opened:object, message:string}|null} */ (null),
+  );
+  const detailError =
+    opened !== null && deletionError?.opened === opened
+      ? deletionError.message
+      : detail.status === "error"
+        ? detail.detail
+        : null;
+  const detailReady = detailError === null && detail.status === "ready";
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deletionStatus, setDeletionStatus] = useState(null);
@@ -1266,11 +1285,10 @@ export function FailureReportControls({
   const purgeConfirmationRef = useRef(null);
   const deletionStatusRef = useRef(null);
   const triggerRef = useRef(null);
-  const requestSequence = useRef(0);
 
   useEffect(() => {
-    if (detailState.state === "ready") detailRef.current?.focus();
-  }, [detailState.state]);
+    if (detailReady) detailRef.current?.focus();
+  }, [detailReady]);
 
   useEffect(() => {
     if (confirming) confirmationRef.current?.focus();
@@ -1285,32 +1303,16 @@ export function FailureReportControls({
   }, [deletionStatus]);
 
   const closeDetail = () => {
-    requestSequence.current += 1;
-    setSelectedId(null);
-    setDetailState({ state: "idle" });
+    setOpened(null);
     setConfirming(false);
     triggerRef.current?.focus();
   };
 
-  const openDetail = async (reportId, trigger) => {
-    const sequence = requestSequence.current + 1;
-    requestSequence.current = sequence;
+  const openDetail = (reportId, trigger) => {
     triggerRef.current = trigger;
-    setSelectedId(reportId);
+    setOpened({ reportId });
     setConfirming(false);
     setDeletionStatus(null);
-    setDetailState({ state: "loading" });
-    try {
-      const detail = await loadFailureReportDetail(reportId, request);
-      if (requestSequence.current === sequence) setDetailState({ state: "ready", detail });
-    } catch (error) {
-      if (requestSequence.current !== sequence) return;
-      setDetailState({
-        state: "error",
-        detail:
-          error instanceof Error ? error.message : "The failure report detail could not be loaded.",
-      });
-    }
   };
 
   const confirmDelete = async () => {
@@ -1319,18 +1321,17 @@ export function FailureReportControls({
     try {
       await deleteFailureReport(selectedId, request);
       const deletedId = selectedId;
-      requestSequence.current += 1;
-      setSelectedId(null);
-      setDetailState({ state: "idle" });
+      setOpened(null);
       setConfirming(false);
       setDeletionStatus(
         `Failure report ${String(deletedId)} was permanently deleted. Other reports and archived objects were left unchanged.`,
       );
       onDeleted(deletedId);
     } catch (error) {
-      setDetailState({
-        state: "error",
-        detail: error instanceof Error ? error.message : "The failure report could not be deleted.",
+      setDeletionError({
+        opened,
+        message:
+          error instanceof Error ? error.message : "The failure report could not be deleted.",
       });
       setConfirming(false);
     } finally {
@@ -1344,9 +1345,7 @@ export function FailureReportControls({
     try {
       const purge = await purgeFailureReportsForDomain(policyDomain, request);
       if (selectedId !== null && purge.purgedReportIds.includes(selectedId)) {
-        requestSequence.current += 1;
-        setSelectedId(null);
-        setDetailState({ state: "idle" });
+        setOpened(null);
         setConfirming(false);
       }
       onPurged(purge.purgedReportIds);
@@ -1437,7 +1436,7 @@ export function FailureReportControls({
                   intent="ghost"
                   aria-controls="failure-report-detail"
                   aria-expanded={selectedId === report.id}
-                  onClick={(event) => void openDetail(report.id, event.currentTarget)}
+                  onClick={(event) => openDetail(report.id, event.currentTarget)}
                 >
                   Open failure report
                 </Button>
@@ -1451,28 +1450,26 @@ export function FailureReportControls({
           className="grid gap-4 border-y border-border bg-raised px-6 py-5"
           ref={detailRef}
           id="failure-report-detail"
-          aria-labelledby={
-            detailState.state === "ready" ? "failure-report-detail-heading" : undefined
-          }
-          aria-label={detailState.state === "ready" ? undefined : "Failure report detail"}
+          aria-labelledby={detailReady ? "failure-report-detail-heading" : undefined}
+          aria-label={detailReady ? undefined : "Failure report detail"}
           tabIndex={-1}
           onKeyDown={(event) => {
             if (event.key === "Escape") closeDetail();
           }}
         >
-          {detailState.state === "loading" ? (
+          {detailError === null && detail.status === "loading" ? (
             <p className="text-sm text-ink-soft" role="status">
               Loading failure report…
             </p>
           ) : null}
-          {detailState.state === "error" ? (
+          {detailError !== null ? (
             <p className="text-sm text-fail" role="alert">
-              {detailState.detail}
+              {detailError}
             </p>
           ) : null}
-          {detailState.state === "ready" ? (
+          {detailReady ? (
             <FailureReportDetailView
-              detail={detailState.detail}
+              detail={detail.data}
               confirming={confirming}
               deleting={deleting}
               confirmationRef={confirmationRef}
@@ -1693,9 +1690,16 @@ function MinimizedDetailField({ label, field }) {
   return <DetailField label={label} value={value} />;
 }
 
-export async function loadFailureReportDetail(reportId, request = defaultFetch) {
+export async function loadFailureReportDetail(
+  reportId,
+  request = defaultFetch,
+  signal = undefined,
+) {
   const path = failureReportPath(reportId);
-  const response = await request(path, { headers: { accept: "application/json" } });
+  const response = await request(path, {
+    headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
+  });
   const body = await response.json().catch(() => null);
   if (!response.ok || body?.status !== "ok") {
     throw new Error(body?.error?.message ?? `The request failed with ${String(response.status)}.`);

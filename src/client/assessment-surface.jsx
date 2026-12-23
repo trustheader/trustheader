@@ -1,6 +1,6 @@
 import { Button } from "@m7kni/ui";
 import { CircleNotchIcon, StethoscopeIcon, WarningIcon } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import AssessmentSurface from "../features/assessments/assessment-surface.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -10,6 +10,7 @@ import {
   parameter,
   SurfaceError,
   SurfaceState,
+  useLoad,
   useSurface,
 } from "./surface-shared.jsx";
 
@@ -246,113 +247,45 @@ function AssessmentControlError({ title, action = null, children }) {
   );
 }
 
+const idleRun = {
+  detail: null,
+  detailStatus: "idle",
+  detailError: null,
+  busy: false,
+  trigger: null,
+};
+
 function useAssessmentRunControls(policyDomain, { onCompleted = undefined } = {}) {
-  const [state, setState] = useState({
-    status: policyDomain === null ? "idle" : "loading",
-    runs: [],
-    nextCursor: null,
-    error: null,
-    detail: null,
-    detailStatus: "idle",
-    detailError: null,
-    loadMoreError: null,
-    loadingMore: false,
-    busy: false,
-    trigger: null,
-  });
+  const history = useLoad(
+    useMemo(
+      () =>
+        policyDomain === null
+          ? null
+          : async (signal) => (await fetchAssessmentRuns(policyDomain, { signal })).assessments,
+      [policyDomain],
+    ),
+  );
+  const [run, setRun] = useState(idleRun);
   const activeRequest = useRef(0);
-  const historyRequest = useRef(0);
-  const historyController = useRef(null);
   const triggerBusy = useRef(false);
   const onCompletedRef = useRef(onCompleted);
   onCompletedRef.current = onCompleted;
 
-  const loadHistory = useCallback((domain, preserve = false) => {
-    historyController.current?.abort();
-    const requestId = historyRequest.current + 1;
-    historyRequest.current = requestId;
-    const controller = new globalThis.AbortController();
-    historyController.current = controller;
-    setState((current) => ({
-      ...current,
-      status: "loading",
-      runs: preserve ? current.runs : [],
-      nextCursor: preserve ? current.nextCursor : null,
-      error: null,
-      loadMoreError: null,
-      loadingMore: false,
-      ...(preserve
-        ? {}
-        : {
-            busy: false,
-            trigger: null,
-          }),
-    }));
-    void fetchAssessmentRuns(domain, { signal: controller.signal })
-      .then((page) => {
-        if (historyRequest.current !== requestId) return;
-        setState((current) => ({
-          ...current,
-          status: "ready",
-          runs: page.assessments,
-          nextCursor: page.nextCursor,
-          error: null,
-        }));
-      })
-      .catch((error) => {
-        if (historyRequest.current !== requestId || error?.name === "AbortError") return;
-        setState((current) => ({
-          ...current,
-          status: "error",
-          error: error instanceof Error ? error.message : "Assessment history could not be loaded.",
-        }));
-      });
-  }, []);
-
+  // A run belongs to one domain. Another domain, or leaving the page, stops the wait for it.
   useEffect(() => {
-    activeRequest.current += 1;
     triggerBusy.current = false;
-    historyController.current?.abort();
-    if (policyDomain === null) {
-      setState((current) => ({
-        ...current,
-        status: "idle",
-        runs: [],
-        nextCursor: null,
-        error: null,
-        detail: null,
-        detailStatus: "idle",
-        detailError: null,
-        loadMoreError: null,
-        loadingMore: false,
-        busy: false,
-        trigger: null,
-      }));
-      return () => {
-        historyRequest.current += 1;
-      };
-    }
-    loadHistory(policyDomain);
+    setRun(idleRun);
     return () => {
-      historyRequest.current += 1;
-      historyController.current?.abort();
       activeRequest.current += 1;
     };
-  }, [loadHistory, policyDomain]);
+  }, [policyDomain]);
 
-  const onRetryHistory = useCallback(() => {
-    if (policyDomain === null || state.status === "loading" || state.busy) return;
-    loadHistory(policyDomain, true);
-  }, [loadHistory, policyDomain, state.busy, state.status]);
-
-  const onRetryDetail = undefined;
-
-  const onTrigger = useCallback(async () => {
-    if (policyDomain === null || triggerBusy.current || state.status !== "ready") return;
+  const onTrigger = async () => {
+    if (policyDomain === null || triggerBusy.current || history.status !== "ready") return;
     triggerBusy.current = true;
     const requestId = activeRequest.current;
-    const baseline = new Map(state.runs.map((run) => [run.id, isTerminalAssessment(run)]));
-    setState((current) => ({
+    const baseline = new Map(history.data.map((run) => [run.id, isTerminalAssessment(run)]));
+    setRun((current) => ({
       ...current,
       busy: true,
       trigger: { kind: "status", message: "Submitting the assessment request.", runId: null },
@@ -360,7 +293,7 @@ function useAssessmentRunControls(policyDomain, { onCompleted = undefined } = {}
     try {
       const accepted = await triggerAssessmentRun(policyDomain);
       if (activeRequest.current !== requestId) return;
-      setState((current) => ({
+      setRun((current) => ({
         ...current,
         trigger: {
           kind: "status",
@@ -374,10 +307,7 @@ function useAssessmentRunControls(policyDomain, { onCompleted = undefined } = {}
       const terminal = await pollForTerminalAssessment(policyDomain, baseline, {
         isActive: () => activeRequest.current === requestId,
         onPage: (page) => {
-          setState((current) => ({
-            ...current,
-            runs: mergeAssessmentRuns(current.runs, page.assessments),
-          }));
+          history.setData((runs) => mergeAssessmentRuns(runs, page.assessments));
         },
       });
       if (activeRequest.current !== requestId) return;
@@ -385,11 +315,11 @@ function useAssessmentRunControls(policyDomain, { onCompleted = undefined } = {}
         fetchDetail: null,
         isActive: () => activeRequest.current === requestId,
         onCompleted: () => onCompletedRef.current?.(),
-        setState,
+        setState: setRun,
       });
     } catch (error) {
       if (activeRequest.current !== requestId || error?.name === "AbortError") return;
-      setState((current) => ({
+      setRun((current) => ({
         ...current,
         busy: false,
         trigger: {
@@ -401,48 +331,16 @@ function useAssessmentRunControls(policyDomain, { onCompleted = undefined } = {}
     } finally {
       if (activeRequest.current === requestId) triggerBusy.current = false;
     }
-  }, [policyDomain, state.runs, state.status]);
-
-  const onLoadMore = useCallback(async () => {
-    if (
-      policyDomain === null ||
-      state.status !== "ready" ||
-      state.nextCursor === null ||
-      state.loadingMore
-    ) {
-      return;
-    }
-    const cursor = state.nextCursor;
-    const requestId = activeRequest.current;
-    setState((current) => ({ ...current, loadingMore: true, loadMoreError: null }));
-    try {
-      const page = await fetchAssessmentRuns(policyDomain, { cursor });
-      if (activeRequest.current !== requestId) return;
-      setState((current) => ({
-        ...current,
-        runs: mergeAssessmentRuns(current.runs, page.assessments),
-        nextCursor: page.nextCursor,
-        loadingMore: false,
-        loadMoreError: null,
-      }));
-    } catch (error) {
-      if (activeRequest.current !== requestId || error?.name === "AbortError") return;
-      setState((current) => ({
-        ...current,
-        loadingMore: false,
-        loadMoreError:
-          error instanceof Error ? error.message : "Older assessment runs could not be loaded.",
-      }));
-    }
-  }, [policyDomain, state.loadingMore, state.nextCursor, state.status]);
+  };
 
   return {
-    ...state,
+    ...run,
+    status: history.status,
+    error: history.detail,
     onTrigger,
-    onLoadMore,
-    onRetry: onRetryHistory,
-    onRetryHistory,
-    onRetryDetail,
+    onRetryHistory: () => {
+      if (!run.busy) history.retry();
+    },
   };
 }
 
