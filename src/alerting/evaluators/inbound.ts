@@ -9,6 +9,11 @@ import type {
 } from "../evaluation";
 
 const INBOUND_ALERT_BATCH_LIMIT = 50;
+/**
+ * A surge is news for a day. Its signal outlives the 24-hour repeat window of its event key, so an
+ * older one would alert again every day.
+ */
+const FIRST_CONTACT_SURGE_MAX_AGE_MS = 86_400_000;
 
 export const INBOUND_SPOOF_RULE_TYPE = "inbound-spoof-observed" as const;
 export const CORRESPONDENT_POSTURE_RULE_TYPE = "correspondent-posture-regression" as const;
@@ -325,6 +330,12 @@ function createSignalEvaluator(
         }
         if (!Number.isFinite(Date.parse(signal.observedAt))) {
           throw new Error(`${ruleType} provider returned an invalid signal timestamp`);
+        }
+        if (
+          kind === "first-contact-surge" &&
+          context.now.getTime() - Date.parse(signal.observedAt) >= FIRST_CONTACT_SURGE_MAX_AGE_MS
+        ) {
+          continue;
         }
         const evidence = safeEvidence(signal.evidence);
         const value = signalValue(kind, evidence);
