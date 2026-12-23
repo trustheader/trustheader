@@ -132,10 +132,12 @@ which is what makes later re-derivation or manual triage of a misclassified repo
 
 ## Scheduled crons
 
-The `processor` Worker runs two schedules declared in `wrangler.jsonc` (`src/workers/processor.ts`):
+The `processor` Worker runs three schedules declared in `wrangler.jsonc` (`src/workers/processor.ts`):
 
 - `0 12 * * *` (daily at 12:00 UTC) drives scheduled assessments, lookalike/RDAP checks, reference
   data refresh, alert maintenance, scheduled exports and retention expiry.
+- `17 15 * * *` (daily at 15:17 UTC) queues a second assessment of each active domain when
+  `ASSESSMENT_SCHEDULE` is `twice-daily`. It does nothing else.
 - `*/5 * * * *` (every five minutes) drives frequent maintenance including bounded inbound-evidence
   retention and queue-backlog telemetry.
 

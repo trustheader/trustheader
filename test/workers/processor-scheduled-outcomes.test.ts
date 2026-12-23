@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
+import { TWICE_DAILY_ASSESSMENT_CRON } from "../../src/coordination/tenant-coordinator";
 import processor from "../../src/workers/processor";
 import { loadMigrations } from "../support/migrated-database";
 
@@ -33,6 +36,12 @@ vi.mock("../../src/enrichment/platform-refresh", async (importOriginal) => ({
 const SCHEDULED_AT = Date.UTC(2026, 0, 1, 12);
 const DAILY = "0 12 * * *";
 const FIVE_MINUTES = "*/5 * * * *";
+// The trigger table the processor is deployed with.
+const SHIPPED_CRONS = (
+  parseJsonc(readFileSync("wrangler.jsonc", "utf8")) as {
+    env: { processor: { triggers: { crons: readonly string[] } } };
+  }
+).env.processor.triggers.crons;
 const FIXTURE_DETAIL = "synthetic-private-detail";
 const COMMUNITY_ENDPOINT = "https://community.example.invalid/";
 
@@ -49,6 +58,7 @@ function fixture(
     readonly tenantIds?: readonly string[];
     readonly activeDomainsByTenant?: Readonly<Record<string, readonly string[]>>;
     readonly referenceDataCurrentKeys?: readonly string[];
+    readonly assessmentSchedule?: string;
   } = {},
 ) {
   const lookalikeEnabled =
@@ -161,6 +171,7 @@ function fixture(
         return referenceDataCurrentKeys.has(key) ? { key } : null;
       },
     },
+    ASSESSMENT_SCHEDULE: overrides.assessmentSchedule,
     DEFAULT_TENANT_ID: "tenant-synthetic",
     TENANT_COORDINATOR: {
       getByName: (name: string) => getCoordinator(name),
@@ -833,5 +844,44 @@ describe("native ingest backlog observations", () => {
       await settled;
     }
     expect(events("ingest-queue-backlog-observed")).toEqual([]);
+  });
+});
+
+describe("shipped assessment schedule", () => {
+  it.each([
+    ["daily", 1],
+    ["twice-daily", 2],
+  ])("ASSESSMENT_SCHEDULE=%s queues each domain %i time(s) a day", async (schedule, runs) => {
+    const { run, events, coordinatorsByTenant } = fixture({
+      assessmentSchedule: schedule,
+      activeDomainsByTenant: { "tenant-synthetic": ["one.example.invalid"] },
+    });
+    for (const cron of SHIPPED_CRONS) await run(cron);
+    expect(events("assessment-scheduling-completed")).toHaveLength(runs);
+    expect(coordinatorsByTenant.get("tenant-synthetic")?.enqueueSubject).toHaveBeenCalledTimes(
+      runs,
+    );
+  });
+
+  it.each([
+    ["daily", "assessment-scheduling-skipped"],
+    ["twice-daily", "assessment-scheduling-completed"],
+  ])(
+    "does nothing but assessment scheduling on the second trigger (%s)",
+    async (schedule, event) => {
+      const { run, lines } = fixture({ assessmentSchedule: schedule });
+      await run(TWICE_DAILY_ASSESSMENT_CRON);
+      expect(lines.map((line) => (JSON.parse(String(line)) as { event: string }).event)).toEqual([
+        event,
+      ]);
+    },
+  );
+
+  it("fails the second run when assessments cannot be queued", async () => {
+    const { run, events } = fixture({ assessmentSchedule: "twice-daily", failAlertSchedule: true });
+    await expect(run(TWICE_DAILY_ASSESSMENT_CRON)).rejects.toThrow(
+      "Scheduled processor work failed.",
+    );
+    expect(events("assessment-scheduling-failed")).toHaveLength(1);
   });
 });

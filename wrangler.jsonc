@@ -180,7 +180,7 @@
         }
       ],
       "triggers": {
-        "crons": ["0 12 * * *", "*/5 * * * *"]
+        "crons": ["0 12 * * *", "17 15 * * *", "*/5 * * * *"]
       },
       "analytics_engine_datasets": [
         {

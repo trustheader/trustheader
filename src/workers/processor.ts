@@ -25,6 +25,7 @@ import {
   assessmentScheduleDue,
   DAILY_ASSESSMENT_CRON,
   TenantCoordinator as TenantCoordinatorBase,
+  TWICE_DAILY_ASSESSMENT_CRON,
 } from "../coordination/tenant-coordinator";
 import { createD1DomainSnapshotStore, type DomainDnsSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
@@ -801,6 +802,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         }
         return;
       }
+      // The second assessment trigger repeats no daily maintenance. It fires whatever the setting.
+      if (cron === TWICE_DAILY_ASSESSMENT_CRON) {
+        const { error } = await runAssessmentScheduling(env, cron);
+        if (error !== undefined) throw error;
+        return;
+      }
       // Other crons can run the same maintenance, but only the noon trigger is daily evidence.
       const retentionCycle =
         cron === DAILY_ASSESSMENT_CRON ? { scheduledTime: controller.scheduledTime } : {};
@@ -849,18 +856,10 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         noteFailure("export-payload-sweep", "failed");
         logProcessorFailure("export-payload-sweep-failed", error, startedAt, { cron });
       }
-      if (assessmentScheduleDue((env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE, cron)) {
-        startedAt = Date.now();
-        try {
-          const subjects = await runDailyJob(SHORT_DAILY_JOB_MS, (checkBudget) =>
-            enqueueScheduledAssessments(env, checkBudget),
-          );
-          logScheduledOutcome("assessment-scheduling-completed", cron, { subjects });
-        } catch (error: unknown) {
-          failJob("assessment-scheduling", error);
-        }
-      } else {
-        logScheduledOutcome("assessment-scheduling-skipped", cron, { reason: "not-due" });
+      const assessments = await runAssessmentScheduling(env, cron);
+      if (assessments.error !== undefined) {
+        firstFailure ??= assessments.error;
+        noteFailure("assessment-scheduling", "failed");
       }
       startedAt = Date.now();
       try {
@@ -2064,6 +2063,27 @@ async function hasRetainedReferenceDataset(
     return (await bucket.head(`${prefix}/current.v1.bin`)) !== null;
   } catch {
     return false;
+  }
+}
+
+async function runAssessmentScheduling(
+  env: Cloudflare.ProcessorEnv,
+  cron: string,
+): Promise<{ error?: unknown }> {
+  if (!assessmentScheduleDue((env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE, cron)) {
+    logScheduledOutcome("assessment-scheduling-skipped", cron, { reason: "not-due" });
+    return {};
+  }
+  const startedAt = Date.now();
+  try {
+    const subjects = await runDailyJob(SHORT_DAILY_JOB_MS, (checkBudget) =>
+      enqueueScheduledAssessments(env, checkBudget),
+    );
+    logScheduledOutcome("assessment-scheduling-completed", cron, { subjects });
+    return {};
+  } catch (error: unknown) {
+    logProcessorFailure("assessment-scheduling-failed", error, startedAt, { cron });
+    return { error: error ?? new Error("Scheduled processor job failed.") };
   }
 }
 
