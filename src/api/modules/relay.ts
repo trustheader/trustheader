@@ -103,7 +103,6 @@ export async function handle(
  * Reserved for the separate root-owned relay Worker entrypoint. The Access-
  * protected app Worker must never bypass its Access gate to invoke this path;
  * control-plane actions never reach this function.
- * @public
  */
 export async function handleSubmission(
   request: Request,

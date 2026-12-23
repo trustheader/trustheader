@@ -31,8 +31,6 @@ import {
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
-/** @public */
-export const MTASTS_INITIAL_PATH = "/api/v1/domains/:domain/mta-sts";
 const PATH_PATTERN = /^\/api\/v1\/domains\/([^/]+)\/mta-sts$/u;
 const BODY_LIMIT_BYTES = 512;
 
