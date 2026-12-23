@@ -297,37 +297,41 @@ async function runAndLogScheduledExportWork(
   env: Cloudflare.ProcessorEnv,
   cron: string,
   run: (env: Cloudflare.ProcessorEnv) => Promise<ScheduledExportProcessorResult>,
-): Promise<{ readonly error?: unknown; readonly skippedInvalid?: number }> {
+): Promise<{ readonly error?: unknown }> {
   const startedAt = Date.now();
   try {
-    const result = await run(env);
-    const failedRuns = Object.values(result.results).reduce(
-      (count, tenant) => count + tenant.failures.length,
-      result.failures.length,
-    );
-    console.log(
-      JSON.stringify({
-        timestamp: new Date().toISOString(),
-        level: failedRuns === 0 ? "info" : "error",
-        event: "scheduled-exports-completed",
-        worker: "processor",
-        cron,
-        tenants: result.tenants,
-        skippedInvalid: result.skippedInvalid,
-        skippedNotDue: result.skippedNotDue,
-        failedRuns,
-      }),
-    );
-    return {
-      skippedInvalid: result.skippedInvalid,
-      ...(failedRuns === 0
-        ? {}
-        : { error: new Error(`Scheduled export work failed for ${String(failedRuns)} run(s).`) }),
-    };
+    return { error: reportScheduledExports(await run(env), cron) };
   } catch (error: unknown) {
-    logProcessorFailure("scheduled-exports-failed", error, startedAt, { cron });
-    return { error: error ?? new Error("Scheduled export work failed.") };
+    return { error: scheduledExportFailure(error, startedAt, cron) };
   }
+}
+
+function reportScheduledExports(
+  result: ScheduledExportProcessorResult,
+  cron: string,
+): Error | undefined {
+  const failedRuns = Object.values(result.results).reduce(
+    (count, tenant) => count + tenant.failures.length,
+    result.failures.length,
+  );
+  logProcessorCompletion(
+    "scheduled-exports-completed",
+    {
+      cron,
+      tenants: result.tenants,
+      skippedInvalid: result.skippedInvalid,
+      skippedNotDue: result.skippedNotDue,
+      failedRuns,
+    },
+    failedRuns === 0 ? "info" : "error",
+  );
+  if (failedRuns !== 0)
+    return new Error(`Scheduled export work failed for ${String(failedRuns)} run(s).`);
+}
+
+function scheduledExportFailure(error: unknown, startedAt: number, cron: string): unknown {
+  logProcessorFailure("scheduled-exports-failed", error, startedAt, { cron });
+  return error ?? new Error("Scheduled export work failed.");
 }
 
 export const MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT = 32;
@@ -581,31 +585,26 @@ function promotedPlatformKey(address: string, dataset: PlatformSpfDataset | null
   );
 }
 
-// The daily schedule has 7 short, 6 medium and 7 long jobs. Their waits
-// total at most 14 minutes, leaving room inside the 15-minute invocation.
-// Start them in order, not as a concurrent burst against shared bindings.
+// Leave a minute of the 15-minute invocation for work outside the job waits.
+const MAX_DAILY_JOB_WAIT_MS = 14 * 60_000;
 const SHORT_DAILY_JOB_MS = 15_000;
 const MEDIUM_DAILY_JOB_MS = 35_000;
 const LONG_DAILY_JOB_MS = 75_000;
 
-async function runDailyJob<T>(
+async function withDailyJobBudget<T>(
   budgetMs: number,
-  work: (checkBudget: () => void, signal: AbortSignal) => Promise<T>,
+  work: (checkBudget: () => void) => Promise<T>,
 ): Promise<T> {
   const end = Date.now() + budgetMs;
   const timeout = new ProcessorJobTimeout(budgetMs);
-  const abortController = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      abortController.abort(timeout);
-      reject(timeout);
-    }, budgetMs);
+    timer = setTimeout(() => reject(timeout), budgetMs);
   });
   const checkBudget = () => {
     if (Date.now() >= end) throw timeout;
   };
-  const pending = work(checkBudget, abortController.signal);
+  const pending = work(checkBudget);
   // Suppress unhandled rejections if work rejects after deadline wins the race.
   void pending.catch(() => undefined);
   try {
@@ -618,6 +617,124 @@ async function runDailyJob<T>(
 }
 
 type DailyFailureReason = "failed" | "unavailable" | "incomplete" | "invalid";
+type DailyDegradationReason =
+  "supplement-unavailable" | "registration-unavailable" | "reference-data-retained";
+type DailyJobOutcome =
+  { failure: DailyFailureReason; error?: unknown } | { degraded: DailyDegradationReason };
+
+interface DailyJobContext {
+  readonly env: Cloudflare.ProcessorEnv;
+  readonly cron: string;
+  readonly retentionCycle: { readonly scheduledTime?: number };
+  readonly scheduledExportWork: NonNullable<ProcessorHandlerOptions["scheduledExportWork"]>;
+}
+
+interface DailyJob {
+  readonly name: string;
+  readonly budgetMs: number;
+  execute(context: DailyJobContext): Promise<DailyJobOutcome | undefined>;
+}
+
+type DailyJobWork<T> = (context: DailyJobContext, checkBudget: () => void) => Promise<T>;
+type DailyJobReport<T> = (
+  result: T,
+  context: DailyJobContext,
+) => DailyJobOutcome | undefined | Promise<DailyJobOutcome | undefined>;
+
+function dailyJob<T>(
+  name: string,
+  budgetMs: number,
+  job: {
+    readonly skip?: (context: DailyJobContext) => boolean;
+    readonly run: DailyJobWork<T>;
+    readonly report: DailyJobReport<T>;
+    readonly onFailure?: (
+      error: unknown,
+      startedAt: number,
+      context: DailyJobContext,
+    ) => DailyJobOutcome | Promise<DailyJobOutcome>;
+  },
+): DailyJob {
+  return {
+    name,
+    budgetMs,
+    async execute(context) {
+      if (job.skip?.(context)) return;
+      const startedAt = Date.now();
+      try {
+        const result = await withDailyJobBudget(budgetMs, (checkBudget) =>
+          job.run(context, checkBudget),
+        );
+        return await job.report(result, context);
+      } catch (error: unknown) {
+        if (job.onFailure !== undefined) return job.onFailure(error, startedAt, context);
+        logProcessorFailure(`${name}-failed`, error, startedAt, { cron: context.cron });
+        return { failure: "failed", error: error ?? new Error("Scheduled processor job failed.") };
+      }
+    },
+  };
+}
+
+function logProcessorCompletion(
+  event: string,
+  fields: object,
+  level: "info" | "warn" | "error" = "info",
+): void {
+  console.log(
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level,
+      event,
+      worker: "processor",
+      ...fields,
+    }),
+  );
+}
+
+const ASSESSMENT_SCHEDULING_JOB = dailyJob("assessment-scheduling", SHORT_DAILY_JOB_MS, {
+  skip({ env, cron }) {
+    if (assessmentScheduleDue((env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE, cron))
+      return false;
+    logScheduledOutcome("assessment-scheduling-skipped", cron, { reason: "not-due" });
+    return true;
+  },
+  run: ({ env }, checkBudget) => enqueueScheduledAssessments(env, checkBudget),
+  report(subjects, { cron }) {
+    logScheduledOutcome("assessment-scheduling-completed", cron, { subjects });
+  },
+});
+
+type ReferenceDataset = Parameters<typeof logReferenceDataRefresh>[0];
+
+function referenceDataJob<T extends object>(
+  dataset: ReferenceDataset,
+  budgetMs: number,
+  run: DailyJobWork<T>,
+  report: DailyJobReport<T> = (result, { cron }) => {
+    logReferenceDataRefresh(dataset, cron, result);
+  },
+): DailyJob {
+  return dailyJob(dataset, budgetMs, {
+    run,
+    report,
+    async onFailure(error, startedAt, { env, cron }) {
+      if (
+        dataset !== "sending-platform-catalogue" &&
+        (await hasRetainedReferenceDataset(env.REFERENCE_DATA, dataset))
+      ) {
+        return reportRetainedReferenceData(dataset, cron);
+      }
+      logProcessorFailure("reference-data-refreshed", error, startedAt, { dataset, cron });
+      return { failure: "unavailable", error: error ?? new Error("Reference refresh failed.") };
+    },
+  });
+}
+
+function reportRetainedReferenceData(dataset: ReferenceDataset, cron: string): DailyJobOutcome {
+  const reason = "reference-data-retained";
+  logScheduledOutcome("reference-data-degraded", cron, { dataset, reason });
+  return { degraded: reason };
+}
 
 const QUEUE_METRICS_TIMEOUT_MS = 5_000;
 
@@ -683,6 +800,420 @@ async function observeIngestQueueBacklog(
     if (timer !== undefined) clearTimeout(timer);
   }
   logScheduledOutcome("ingest-queue-backlog-failed", cron, { reason }, "error");
+}
+
+// Run in order, not as a concurrent burst against shared bindings.
+const DAILY_JOBS: readonly DailyJob[] = [
+  dailyJob("export-payload-sweep", SHORT_DAILY_JOB_MS, {
+    run: ({ env }) =>
+      sweepUnreachableExportPayloads({
+        archive: env.ARCHIVE,
+        database: env.DB,
+        cache: env.CACHE,
+        now: new Date(),
+      }),
+    report(result) {
+      console.log(
+        JSON.stringify({
+          event: "export-payload-sweep-completed",
+          worker: "processor",
+          level: result.failed === 0 ? "info" : "error",
+          ...result,
+        }),
+      );
+      if (result.failed > 0) return { failure: "failed" };
+    },
+    onFailure(error, startedAt, { cron }) {
+      // Report failure without rejecting the invocation on behalf of the sweep.
+      logProcessorFailure("export-payload-sweep-failed", error, startedAt, { cron });
+      return { failure: "failed" };
+    },
+  }),
+  ASSESSMENT_SCHEDULING_JOB,
+  dailyJob("portfolio-monitoring", LONG_DAILY_JOB_MS, {
+    run: ({ env }, checkBudget) => runScheduledPortfolioMonitoring(env, checkBudget),
+    report(result, { cron }) {
+      const {
+        registrationNoRdapService,
+        registrationUnavailable,
+        dependencyUnavailable,
+        domains,
+        truncatedTenants,
+      } = result;
+      logProcessorCompletion(
+        "portfolio-monitoring-completed",
+        { cron, ...result },
+        registrationNoRdapService === 0 &&
+          registrationUnavailable === 0 &&
+          dependencyUnavailable === 0
+          ? "info"
+          : "warn",
+      );
+      if (
+        dependencyUnavailable > 0 ||
+        truncatedTenants > 0 ||
+        (domains > 0 && registrationUnavailable >= domains)
+      ) {
+        return { failure: "unavailable" };
+      }
+      if (registrationUnavailable > 0) {
+        const reason = "registration-unavailable";
+        logScheduledOutcome("portfolio-monitoring-degraded", cron, {
+          reason,
+          domains,
+          registrationUnavailable,
+        });
+        return { degraded: reason };
+      }
+    },
+  }),
+  dailyJob("correspondent-posture", LONG_DAILY_JOB_MS, {
+    run: ({ env }, checkBudget) => runScheduledCorrespondentPosture(env, checkBudget),
+    report(result, { cron }) {
+      logProcessorCompletion(
+        "correspondent-posture-completed",
+        { cron, ...result },
+        result.unavailable > 0 || result.budgetExhaustedTenants > 0 ? "warn" : "info",
+      );
+      if (result.unavailable > 0) return { failure: "unavailable" };
+      if (result.budgetExhaustedTenants > 0) return { failure: "incomplete" };
+    },
+  }),
+  dailyJob("scheduled-exports", MEDIUM_DAILY_JOB_MS, {
+    run: ({ env, scheduledExportWork }) => scheduledExportWork(env),
+    report(result, { cron }) {
+      const error = reportScheduledExports(result, cron);
+      if (error !== undefined) return { failure: "failed", error };
+      if (result.skippedInvalid > 0) return { failure: "invalid" };
+    },
+    onFailure: (error, startedAt, { cron }) => ({
+      failure: "failed",
+      error: scheduledExportFailure(error, startedAt, cron),
+    }),
+  }),
+  dailyJob("lookalike-monitoring", LONG_DAILY_JOB_MS, {
+    run: ({ env }) =>
+      runScheduledLookalikeMonitoring(env, {
+        async scheduleAlertEvaluation(tenantId) {
+          await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
+            .getByName(tenantId)
+            .scheduleNextRun("alert-evaluation", Date.now(), "lookalike");
+        },
+      }),
+    report(result, { cron }) {
+      if (!result.enabled) {
+        logScheduledOutcome("lookalike-monitoring-skipped", cron, { reason: "disabled" });
+        return;
+      }
+      const { failedDomains, unavailableQueries, unavailableSupplements, stoppedByBudget } = result;
+      const failure =
+        failedDomains > 0 || unavailableQueries > 0
+          ? "unavailable"
+          : stoppedByBudget
+            ? "incomplete"
+            : undefined;
+      if (failure !== undefined) {
+        logScheduledOutcome(
+          "lookalike-monitoring-failed",
+          cron,
+          {
+            reason: failure,
+            failedDomains,
+            unavailableQueries,
+            unavailableSupplements,
+          },
+          "error",
+        );
+        return { failure };
+      }
+      if (unavailableSupplements > 0) {
+        const reason = "supplement-unavailable";
+        logScheduledOutcome("lookalike-monitoring-degraded", cron, {
+          reason,
+          unavailableSupplements,
+        });
+        return { degraded: reason };
+      }
+      logScheduledOutcome("lookalike-monitoring-scheduled", cron, { ...result });
+    },
+  }),
+  dailyJob("authenticity-replay-drain", MEDIUM_DAILY_JOB_MS, {
+    run: ({ env }) => drainScheduledAuthenticityReplays(env),
+    report(_, { cron }) {
+      logScheduledOutcome("authenticity-replay-drain-completed", cron);
+    },
+  }),
+  dailyJob("failure-report-retention", MEDIUM_DAILY_JOB_MS, {
+    run: ({ env }, checkBudget) => expireScheduledFailureReports(env, new Date(), { checkBudget }),
+    report(_, { env }) {
+      const setting = env.FAILURE_REPORT_RETENTION_DAYS;
+      if (setting !== undefined && String(failureRetentionDays(setting)) !== setting) {
+        return { failure: "invalid" };
+      }
+    },
+  }),
+  dailyJob("report-detail-retention", LONG_DAILY_JOB_MS, {
+    async run({ env }, checkBudget) {
+      const now = new Date();
+      const d1 = createD1DetailRetentionDatabase(env.DB);
+      const database: typeof d1 = {
+        all<T>(command: Parameters<typeof d1.all>[0]) {
+          checkBudget();
+          return d1.all<T>(command);
+        },
+        batch(commands) {
+          checkBudget();
+          return d1.batch(commands);
+        },
+      };
+      const retentionDays = detailRetentionDays(env.DETAIL_RETENTION_DAYS);
+      const before = await measureReportDetailRetentionBacklog({ database, now, retentionDays });
+      const result = await drainReportDetails({ database, now, retentionDays });
+      const after = await measureReportDetailRetentionBacklog({ database, now, retentionDays });
+      return { before, result, after };
+    },
+    report({ before, result, after }, { retentionCycle }) {
+      const fields = {
+        ...retentionCycle,
+        eligibleBefore: before.eligible,
+        eligibleAfter: after.eligible,
+        oldestEligibleAt: after.oldestEligibleAt,
+        deleted: result.dmarcRowsDeleted + result.tlsrptPoliciesDeleted,
+      };
+      logProcessorCompletion(
+        "report-detail-retention-completed",
+        { ...fields, ...result },
+        result.hasMore ? "error" : "info",
+      );
+      if (result.hasMore || after.eligible > 0) {
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
+            worker: "processor",
+            ...fields,
+            batches: result.batches,
+            hasMore: result.hasMore,
+          }),
+        );
+        throw new Error("report-detail retention remained backlogged after the bounded cycle");
+      }
+    },
+  }),
+  dailyJob("raw-archive-retention", MEDIUM_DAILY_JOB_MS, {
+    run({ env }) {
+      const retentionDays = (env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS;
+      return maintainRawArchives({
+        database: createD1RawArchiveRetentionDatabase(env.DB),
+        archive: env.ARCHIVE,
+        now: new Date(),
+        ...(retentionDays === undefined ? {} : { retentionDays }),
+      });
+    },
+    report(result, { cron }) {
+      if (result.mode === "keep-forever") {
+        logScheduledOutcome("raw-archive-retention-skipped", cron, { reason: "keep-forever" });
+        return;
+      }
+      logScheduledOutcome("raw-archive-retention-completed", cron, {
+        mode: result.mode,
+        retentionDays: result.retentionDays,
+        rawDeleted: result.rawDeleted,
+        disposition: result.decision.disposition,
+      });
+      if (result.decision.disposition === "defer") return { failure: "incomplete" };
+    },
+  }),
+  dailyJob("resolved-non-report-retention", MEDIUM_DAILY_JOB_MS, {
+    run: ({ env }) =>
+      maintainResolvedNonReportArchives({
+        database: createD1ResolvedArchiveRetentionDatabase(env.DB),
+        archive: env.ARCHIVE,
+        now: new Date(),
+      }),
+    report({ rawDeleted, lifecycleDeleted, decision }) {
+      logProcessorCompletion("resolved-non-report-retention-completed", {
+        rawDeleted,
+        lifecycleDeleted,
+        disposition: decision.disposition,
+      });
+      if (decision.disposition === "defer") return { failure: "incomplete" };
+    },
+  }),
+  dailyJob("receipt-event-retention", SHORT_DAILY_JOB_MS, {
+    run: ({ env }) => expireReceiptEvents(env.DB, new Date()),
+    report(deleted, { cron }) {
+      logScheduledOutcome("receipt-event-retention-completed", cron, { deleted });
+    },
+  }),
+  dailyJob("audit-retention", SHORT_DAILY_JOB_MS, {
+    run({ env }) {
+      const retentionDays = (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS;
+      return maintainAuditRetention({
+        database: createD1AuditRetentionDatabase(env.DB),
+        now: new Date(),
+        ...(retentionDays === undefined ? {} : { retentionDays }),
+      });
+    },
+    report(result) {
+      logProcessorCompletion("audit-retention-completed", result);
+      if (result.deferred) return { failure: "incomplete" };
+    },
+  }),
+  dailyJob("inbound-capture-window-retention", SHORT_DAILY_JOB_MS, {
+    async run({ env }) {
+      // The two ledgers share a setting, not a successful database write.
+      const retentionDays = auditRetentionDays(
+        (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS,
+      );
+      const cutoff = new Date();
+      cutoff.setUTCDate(cutoff.getUTCDate() - retentionDays);
+      const result = await createD1InboundCaptureWindowStore(env.DB).purgeRetainedBefore(cutoff);
+      return { result, retentionDays };
+    },
+    report({ result, retentionDays }) {
+      logProcessorCompletion("inbound-capture-window-retention-completed", {
+        retentionDays,
+        ...result,
+      });
+      if (result.deferred) return { failure: "incomplete" };
+    },
+  }),
+  dailyJob("chat-security-retention", SHORT_DAILY_JOB_MS, {
+    run: ({ env }) => runScheduledChatSecurityRetention(env.DB, new Date()),
+    report(result) {
+      logProcessorCompletion("chat-security-retention-completed", result);
+      if (result.deferred) return { failure: "incomplete" };
+    },
+  }),
+  dailyJob("pre-resolution-retention", MEDIUM_DAILY_JOB_MS, {
+    async run({ env }, checkBudget) {
+      const now = new Date();
+      const database = createD1PreResolutionArchiveDatabase(env.DB);
+      const before = await measurePreResolutionRetentionBacklog({ database, now });
+      checkBudget();
+      const result = await drainPreResolutionArchives({ database, archive: env.ARCHIVE, now });
+      checkBudget();
+      const after = await measurePreResolutionRetentionBacklog({ database, now });
+      return { before, result, after };
+    },
+    report({ before, result, after }, { retentionCycle }) {
+      const fields = {
+        ...retentionCycle,
+        eligibleBefore: before.eligible,
+        eligibleAfter: after.eligible,
+        oldestEligibleAt: after.oldestEligibleAt,
+        rawDeleted: result.rawDeleted,
+        lifecycleDeleted: result.lifecycleDeleted,
+        batches: result.batches,
+        hasMore: result.hasMore,
+      };
+      logProcessorCompletion(
+        "pre-resolution-retention-completed",
+        { ...fields, disposition: result.decision.disposition },
+        result.hasMore ? "error" : "info",
+      );
+      if (result.hasMore || after.eligible > 0) {
+        console.error(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "error",
+            event: PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
+            worker: "processor",
+            ...fields,
+          }),
+        );
+        throw new Error("pre-resolution retention remained backlogged after the bounded cycle");
+      }
+    },
+  }),
+  referenceDataJob("iptoasn", LONG_DAILY_JOB_MS, ({ env }) =>
+    refreshAsnIndex({ bucket: env.REFERENCE_DATA }),
+  ),
+  referenceDataJob("public-suffix-list", LONG_DAILY_JOB_MS, ({ env }) =>
+    refreshPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
+  ),
+  referenceDataJob(
+    "sending-platform-catalogue",
+    SHORT_DAILY_JOB_MS,
+    ({ env }) =>
+      promoteSendingPlatformCatalogue({
+        bucket: env.REFERENCE_DATA,
+        refreshedAt: new Date().toISOString(),
+      }),
+    (result, { cron }) => {
+      logReferenceDataRefresh("sending-platform-catalogue", cron, {
+        status: result.status,
+        platformCount: result.snapshot.records.length,
+      });
+    },
+  ),
+  referenceDataJob(
+    "sending-platform-spf",
+    LONG_DAILY_JOB_MS,
+    ({ env }) =>
+      refreshPlatformSourceIntelligence({
+        bucket: env.REFERENCE_DATA,
+        catalogue: createSendingPlatformCatalogueAccessor({ bucket: env.REFERENCE_DATA }),
+        resolver: createResolver({
+          primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
+          secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
+          concurrency: 6,
+        }),
+      }),
+    async (result, { env, cron }) => {
+      logReferenceDataRefresh("sending-platform-spf", cron, result);
+      if (result.status === "retained") {
+        if (
+          result.platformCount > 0 ||
+          (await hasRetainedReferenceDataset(env.REFERENCE_DATA, "sending-platform-spf"))
+        ) {
+          return reportRetainedReferenceData("sending-platform-spf", cron);
+        }
+        return { failure: "unavailable" };
+      }
+    },
+  ),
+];
+
+async function runDailyJobs(context: DailyJobContext): Promise<void> {
+  const budgetMs = DAILY_JOBS.reduce((total, job) => total + job.budgetMs, 0);
+  if (budgetMs > MAX_DAILY_JOB_WAIT_MS) {
+    throw new Error("Daily processor jobs exceed the combined time budget.");
+  }
+  const failures: { job: string; reason: DailyFailureReason }[] = [];
+  const degradedJobs: { job: string; reason: DailyDegradationReason }[] = [];
+  let firstFailure: unknown;
+  for (const job of DAILY_JOBS) {
+    const outcome = await job.execute(context);
+    if (outcome === undefined) continue;
+    if ("degraded" in outcome) {
+      degradedJobs.push({ job: job.name, reason: outcome.degraded });
+    } else {
+      failures.push({ job: job.name, reason: outcome.failure });
+      firstFailure ??= outcome.error;
+    }
+  }
+  // Other crons can run the same maintenance, but only the noon trigger is daily evidence.
+  const { cron, retentionCycle } = context;
+  if (cron === DAILY_ASSESSMENT_CRON) {
+    const outcome = {
+      ...retentionCycle,
+      ...(degradedJobs.length === 0 ? {} : { degradedJobs }),
+    };
+    if (failures.length === 0) {
+      logScheduledOutcome("processor-daily-completed", cron, outcome);
+    } else {
+      logScheduledOutcome("processor-daily-failed", cron, { ...outcome, failures }, "error");
+    }
+  }
+  // An incomplete job can fail the daily outcome without rejecting the invocation.
+  if (firstFailure !== undefined) {
+    throw firstFailure instanceof Error
+      ? firstFailure
+      : new Error("Scheduled processor work failed.");
+  }
 }
 
 export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
@@ -803,566 +1334,21 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         }
         return;
       }
-      // The second assessment trigger repeats no daily maintenance. It fires whatever the setting.
+      const context: DailyJobContext = {
+        env,
+        cron,
+        retentionCycle:
+          cron === DAILY_ASSESSMENT_CRON ? { scheduledTime: controller.scheduledTime } : {},
+        scheduledExportWork: options.scheduledExportWork ?? runScheduledExportWork,
+      };
+      // The second trigger runs only the assessment row, if due.
       if (cron === TWICE_DAILY_ASSESSMENT_CRON) {
-        const { error } = await runAssessmentScheduling(env, cron);
-        if (error !== undefined) throw error;
+        const outcome = await ASSESSMENT_SCHEDULING_JOB.execute(context);
+        if (outcome !== undefined && "failure" in outcome && outcome.error !== undefined)
+          throw outcome.error;
         return;
       }
-      // Other crons can run the same maintenance, but only the noon trigger is daily evidence.
-      const retentionCycle =
-        cron === DAILY_ASSESSMENT_CRON ? { scheduledTime: controller.scheduledTime } : {};
-      let firstFailure: unknown;
-      let startedAt = Date.now();
-      const failures: { job: string; reason: DailyFailureReason }[] = [];
-      const degradedJobs: {
-        job: string;
-        reason: "supplement-unavailable" | "registration-unavailable" | "reference-data-retained";
-      }[] = [];
-      const noteFailure = (job: string, reason: DailyFailureReason) =>
-        failures.push({ job, reason });
-      function failJob(job: string, error: unknown): void {
-        firstFailure ??= error ?? new Error("Scheduled processor job failed.");
-        noteFailure(job, "failed");
-        logProcessorFailure(`${job}-failed`, error, startedAt, { cron });
-      }
-      function failReferenceData(
-        dataset: Parameters<typeof logReferenceDataRefresh>[0],
-        error: unknown,
-      ): void {
-        firstFailure ??= error ?? new Error("Reference refresh failed.");
-        noteFailure(dataset, "unavailable");
-        logProcessorFailure("reference-data-refreshed", error, startedAt, { dataset, cron });
-      }
-      try {
-        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
-          sweepUnreachableExportPayloads({
-            archive: env.ARCHIVE,
-            database: env.DB,
-            cache: env.CACHE,
-            now: new Date(),
-          }),
-        );
-        console.log(
-          JSON.stringify({
-            event: "export-payload-sweep-completed",
-            worker: "processor",
-            level: result.failed === 0 ? "info" : "error",
-            ...result,
-          }),
-        );
-        if (result.failed > 0) noteFailure("export-payload-sweep", "failed");
-      } catch (error: unknown) {
-        // Report terminal failure without changing the sweep's non-fatal dispatch policy.
-        noteFailure("export-payload-sweep", "failed");
-        logProcessorFailure("export-payload-sweep-failed", error, startedAt, { cron });
-      }
-      const assessments = await runAssessmentScheduling(env, cron);
-      if (assessments.error !== undefined) {
-        firstFailure ??= assessments.error;
-        noteFailure("assessment-scheduling", "failed");
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(LONG_DAILY_JOB_MS, (checkBudget) =>
-          runScheduledPortfolioMonitoring(env, checkBudget),
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level:
-              result.registrationNoRdapService === 0 &&
-              result.registrationUnavailable === 0 &&
-              result.dependencyUnavailable === 0
-                ? "info"
-                : "warn",
-            event: "portfolio-monitoring-completed",
-            worker: "processor",
-            cron: controller.cron,
-            ...result,
-          }),
-        );
-        const allRegistrationsUnavailable =
-          result.domains > 0 && result.registrationUnavailable >= result.domains;
-        if (
-          result.dependencyUnavailable > 0 ||
-          result.truncatedTenants > 0 ||
-          allRegistrationsUnavailable
-        ) {
-          noteFailure("portfolio-monitoring", "unavailable");
-        } else if (result.registrationUnavailable > 0) {
-          const degraded = {
-            job: "portfolio-monitoring",
-            reason: "registration-unavailable",
-          } as const;
-          degradedJobs.push(degraded);
-          logScheduledOutcome("portfolio-monitoring-degraded", cron, {
-            reason: degraded.reason,
-            domains: result.domains,
-            registrationUnavailable: result.registrationUnavailable,
-          });
-        }
-      } catch (error: unknown) {
-        failJob("portfolio-monitoring", error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(LONG_DAILY_JOB_MS, (checkBudget) =>
-          runScheduledCorrespondentPosture(env, checkBudget),
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: result.unavailable > 0 || result.budgetExhaustedTenants > 0 ? "warn" : "info",
-            event: "correspondent-posture-completed",
-            worker: "processor",
-            cron: controller.cron,
-            ...result,
-          }),
-        );
-        if (result.unavailable > 0) noteFailure("correspondent-posture", "unavailable");
-        else if (result.budgetExhaustedTenants > 0)
-          noteFailure("correspondent-posture", "incomplete");
-      } catch (error: unknown) {
-        failJob("correspondent-posture", error);
-      }
-      const exportFailure = await runAndLogScheduledExportWork(env, cron, (env) =>
-        runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
-          (options.scheduledExportWork ?? runScheduledExportWork)(env),
-        ),
-      );
-      if (exportFailure.error !== undefined) {
-        firstFailure ??= exportFailure.error;
-        noteFailure("scheduled-exports", "failed");
-      } else if ((exportFailure.skippedInvalid ?? 0) > 0) {
-        noteFailure("scheduled-exports", "invalid");
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
-          runScheduledLookalikeMonitoring(env, {
-            async scheduleAlertEvaluation(tenantId) {
-              await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
-                .getByName(tenantId)
-                .scheduleNextRun("alert-evaluation", Date.now(), "lookalike");
-            },
-          }),
-        );
-        if (!result.enabled) {
-          logScheduledOutcome("lookalike-monitoring-skipped", cron, { reason: "disabled" });
-        } else {
-          const { failedDomains, unavailableQueries, unavailableSupplements, stoppedByBudget } =
-            result;
-          const reason =
-            failedDomains > 0 || unavailableQueries > 0
-              ? "unavailable"
-              : stoppedByBudget
-                ? "incomplete"
-                : undefined;
-          if (reason !== undefined) {
-            noteFailure("lookalike-monitoring", reason);
-            logScheduledOutcome(
-              "lookalike-monitoring-failed",
-              cron,
-              {
-                reason,
-                failedDomains,
-                unavailableQueries,
-                unavailableSupplements,
-              },
-              "error",
-            );
-          } else if (unavailableSupplements > 0) {
-            const degraded = {
-              job: "lookalike-monitoring",
-              reason: "supplement-unavailable",
-            } as const;
-            degradedJobs.push(degraded);
-            logScheduledOutcome("lookalike-monitoring-degraded", cron, {
-              reason: degraded.reason,
-              unavailableSupplements,
-            });
-          } else {
-            logScheduledOutcome("lookalike-monitoring-scheduled", cron, { ...result });
-          }
-        }
-      } catch (error: unknown) {
-        failJob("lookalike-monitoring", error);
-      }
-      startedAt = Date.now();
-      try {
-        await runDailyJob(MEDIUM_DAILY_JOB_MS, () => drainScheduledAuthenticityReplays(env));
-        logScheduledOutcome("authenticity-replay-drain-completed", cron);
-      } catch (error: unknown) {
-        failJob("authenticity-replay-drain", error);
-      }
-      startedAt = Date.now();
-      try {
-        await runDailyJob(MEDIUM_DAILY_JOB_MS, (checkBudget) =>
-          expireScheduledFailureReports(env, new Date(), { checkBudget }),
-        );
-        const setting = env.FAILURE_REPORT_RETENTION_DAYS;
-        if (setting !== undefined && String(failureRetentionDays(setting)) !== setting) {
-          noteFailure("failure-report-retention", "invalid");
-        }
-      } catch (error: unknown) {
-        failJob("failure-report-retention", error);
-      }
-      startedAt = Date.now();
-      try {
-        const { before, result, after } = await runDailyJob(
-          LONG_DAILY_JOB_MS,
-          async (checkBudget) => {
-            const now = new Date();
-            const d1 = createD1DetailRetentionDatabase(env.DB);
-            const database: typeof d1 = {
-              all<T>(command: Parameters<typeof d1.all>[0]) {
-                checkBudget();
-                return d1.all<T>(command);
-              },
-              batch(commands) {
-                checkBudget();
-                return d1.batch(commands);
-              },
-            };
-            const retentionDays = detailRetentionDays(env.DETAIL_RETENTION_DAYS);
-            const before = await measureReportDetailRetentionBacklog({
-              database,
-              now,
-              retentionDays,
-            });
-            const result = await drainReportDetails({ database, now, retentionDays });
-            const after = await measureReportDetailRetentionBacklog({
-              database,
-              now,
-              retentionDays,
-            });
-            return { before, result, after };
-          },
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: result.hasMore ? "error" : "info",
-            event: "report-detail-retention-completed",
-            worker: "processor",
-            ...retentionCycle,
-            eligibleBefore: before.eligible,
-            eligibleAfter: after.eligible,
-            oldestEligibleAt: after.oldestEligibleAt,
-            deleted: result.dmarcRowsDeleted + result.tlsrptPoliciesDeleted,
-            ...result,
-          }),
-        );
-        if (result.hasMore || after.eligible > 0) {
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "error",
-              event: REPORT_DETAIL_RETENTION_BACKLOG_EVENT,
-              worker: "processor",
-              ...retentionCycle,
-              eligibleBefore: before.eligible,
-              eligibleAfter: after.eligible,
-              oldestEligibleAt: after.oldestEligibleAt,
-              deleted: result.dmarcRowsDeleted + result.tlsrptPoliciesDeleted,
-              batches: result.batches,
-              hasMore: result.hasMore,
-            }),
-          );
-          throw new Error("report-detail retention remained backlogged after the bounded cycle");
-        }
-      } catch (error: unknown) {
-        failJob("report-detail-retention", error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
-          maintainRawArchives({
-            database: createD1RawArchiveRetentionDatabase(env.DB),
-            archive: env.ARCHIVE,
-            now: new Date(),
-            ...((env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS === undefined
-              ? {}
-              : {
-                  retentionDays: (env as ProcessorSecretEnvironment).RAW_ARCHIVE_RETENTION_DAYS,
-                }),
-          }),
-        );
-        if (result.mode === "keep-forever") {
-          logScheduledOutcome("raw-archive-retention-skipped", cron, { reason: "keep-forever" });
-        } else {
-          logScheduledOutcome("raw-archive-retention-completed", cron, {
-            mode: result.mode,
-            retentionDays: result.retentionDays,
-            rawDeleted: result.rawDeleted,
-            disposition: result.decision.disposition,
-          });
-          if (result.decision.disposition === "defer")
-            noteFailure("raw-archive-retention", "incomplete");
-        }
-      } catch (error: unknown) {
-        failJob("raw-archive-retention", error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(MEDIUM_DAILY_JOB_MS, () =>
-          maintainResolvedNonReportArchives({
-            database: createD1ResolvedArchiveRetentionDatabase(env.DB),
-            archive: env.ARCHIVE,
-            now: new Date(),
-          }),
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "info",
-            event: "resolved-non-report-retention-completed",
-            worker: "processor",
-            rawDeleted: result.rawDeleted,
-            lifecycleDeleted: result.lifecycleDeleted,
-            disposition: result.decision.disposition,
-          }),
-        );
-        if (result.decision.disposition === "defer")
-          noteFailure("resolved-non-report-retention", "incomplete");
-      } catch (error: unknown) {
-        failJob("resolved-non-report-retention", error);
-      }
-      startedAt = Date.now();
-      try {
-        const deleted = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
-          expireReceiptEvents(env.DB, new Date()),
-        );
-        logScheduledOutcome("receipt-event-retention-completed", cron, { deleted });
-      } catch (error: unknown) {
-        failJob("receipt-event-retention", error);
-      }
-      const auditRetentionSetting = (env as ProcessorSecretEnvironment).AUDIT_RETENTION_DAYS;
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
-          maintainAuditRetention({
-            database: createD1AuditRetentionDatabase(env.DB),
-            now: new Date(),
-            ...(auditRetentionSetting === undefined
-              ? {}
-              : { retentionDays: auditRetentionSetting }),
-          }),
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "info",
-            event: "audit-retention-completed",
-            worker: "processor",
-            ...result,
-          }),
-        );
-        if (result.deferred) noteFailure("audit-retention", "incomplete");
-      } catch (error: unknown) {
-        failJob("audit-retention", error);
-      }
-      startedAt = Date.now();
-      try {
-        const { result, retentionDays } = await runDailyJob(SHORT_DAILY_JOB_MS, async () => {
-          // The two ledgers share a setting, not a successful database write.
-          const retentionDays = auditRetentionDays(auditRetentionSetting);
-          const cutoff = new Date();
-          cutoff.setUTCDate(cutoff.getUTCDate() - retentionDays);
-          const result = await createD1InboundCaptureWindowStore(env.DB).purgeRetainedBefore(
-            cutoff,
-          );
-          return { result, retentionDays };
-        });
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "info",
-            event: "inbound-capture-window-retention-completed",
-            worker: "processor",
-            retentionDays,
-            ...result,
-          }),
-        );
-        if (result.deferred) noteFailure("inbound-capture-window-retention", "incomplete");
-      } catch (error: unknown) {
-        failJob("inbound-capture-window-retention", error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
-          runScheduledChatSecurityRetention(env.DB, new Date()),
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: "info",
-            event: "chat-security-retention-completed",
-            worker: "processor",
-            ...result,
-          }),
-        );
-        if (result.deferred) noteFailure("chat-security-retention", "incomplete");
-      } catch (error: unknown) {
-        failJob("chat-security-retention", error);
-      }
-      startedAt = Date.now();
-      try {
-        const { before, result, after } = await runDailyJob(
-          MEDIUM_DAILY_JOB_MS,
-          async (checkBudget) => {
-            const now = new Date();
-            const database = createD1PreResolutionArchiveDatabase(env.DB);
-            const before = await measurePreResolutionRetentionBacklog({ database, now });
-            checkBudget();
-            const result = await drainPreResolutionArchives({
-              database,
-              archive: env.ARCHIVE,
-              now,
-            });
-            checkBudget();
-            const after = await measurePreResolutionRetentionBacklog({ database, now });
-            return { before, result, after };
-          },
-        );
-        console.log(
-          JSON.stringify({
-            timestamp: new Date().toISOString(),
-            level: result.hasMore ? "error" : "info",
-            event: "pre-resolution-retention-completed",
-            worker: "processor",
-            ...retentionCycle,
-            eligibleBefore: before.eligible,
-            eligibleAfter: after.eligible,
-            oldestEligibleAt: after.oldestEligibleAt,
-            rawDeleted: result.rawDeleted,
-            lifecycleDeleted: result.lifecycleDeleted,
-            batches: result.batches,
-            hasMore: result.hasMore,
-            disposition: result.decision.disposition,
-          }),
-        );
-        if (result.hasMore || after.eligible > 0) {
-          console.error(
-            JSON.stringify({
-              timestamp: new Date().toISOString(),
-              level: "error",
-              event: PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
-              worker: "processor",
-              ...retentionCycle,
-              eligibleBefore: before.eligible,
-              eligibleAfter: after.eligible,
-              oldestEligibleAt: after.oldestEligibleAt,
-              rawDeleted: result.rawDeleted,
-              lifecycleDeleted: result.lifecycleDeleted,
-              batches: result.batches,
-              hasMore: result.hasMore,
-            }),
-          );
-          throw new Error("pre-resolution retention remained backlogged after the bounded cycle");
-        }
-      } catch (error: unknown) {
-        failJob("pre-resolution-retention", error);
-      }
-      async function handleOptionalReferenceDataFailure(
-        dataset: "iptoasn" | "public-suffix-list" | "sending-platform-spf",
-        error: unknown,
-      ): Promise<void> {
-        if (await hasRetainedReferenceDataset(env.REFERENCE_DATA, dataset)) {
-          degradedJobs.push({ job: dataset, reason: "reference-data-retained" });
-          logScheduledOutcome("reference-data-degraded", cron, {
-            dataset,
-            reason: "reference-data-retained",
-          });
-          return;
-        }
-        failReferenceData(dataset, error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
-          refreshAsnIndex({ bucket: env.REFERENCE_DATA }),
-        );
-        logReferenceDataRefresh("iptoasn", cron, result);
-      } catch (error: unknown) {
-        await handleOptionalReferenceDataFailure("iptoasn", error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
-          refreshPublicSuffixIndex({ bucket: env.REFERENCE_DATA }),
-        );
-        logReferenceDataRefresh("public-suffix-list", cron, result);
-      } catch (error: unknown) {
-        await handleOptionalReferenceDataFailure("public-suffix-list", error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(SHORT_DAILY_JOB_MS, () =>
-          promoteSendingPlatformCatalogue({
-            bucket: env.REFERENCE_DATA,
-            refreshedAt: new Date().toISOString(),
-          }),
-        );
-        logReferenceDataRefresh("sending-platform-catalogue", cron, {
-          status: result.status,
-          platformCount: result.snapshot.records.length,
-        });
-      } catch (error: unknown) {
-        failReferenceData("sending-platform-catalogue", error);
-      }
-      startedAt = Date.now();
-      try {
-        const result = await runDailyJob(LONG_DAILY_JOB_MS, () =>
-          refreshPlatformSourceIntelligence({
-            bucket: env.REFERENCE_DATA,
-            catalogue: createSendingPlatformCatalogueAccessor({
-              bucket: env.REFERENCE_DATA,
-            }),
-            resolver: createResolver({
-              primaryEndpoint: env.DNS_RESOLVER_PRIMARY,
-              secondaryEndpoint: env.DNS_RESOLVER_SECONDARY,
-              concurrency: 6,
-            }),
-          }),
-        );
-        logReferenceDataRefresh("sending-platform-spf", cron, result);
-        if (result.status === "retained") {
-          const retainedGoodVersion =
-            result.platformCount > 0 ||
-            (await hasRetainedReferenceDataset(env.REFERENCE_DATA, "sending-platform-spf"));
-          if (retainedGoodVersion) {
-            degradedJobs.push({ job: "sending-platform-spf", reason: "reference-data-retained" });
-            logScheduledOutcome("reference-data-degraded", cron, {
-              dataset: "sending-platform-spf",
-              reason: "reference-data-retained",
-            });
-          } else {
-            noteFailure("sending-platform-spf", "unavailable");
-          }
-        }
-      } catch (error: unknown) {
-        await handleOptionalReferenceDataFailure("sending-platform-spf", error);
-      }
-      // Preserve the existing dispatch and rejection policy. A fulfilled handler
-      // can still have an incomplete job; only the recorded outcomes settle the daily signal.
-      if (cron === DAILY_ASSESSMENT_CRON) {
-        const outcome = {
-          scheduledTime: controller.scheduledTime,
-          ...(degradedJobs.length === 0 ? {} : { degradedJobs }),
-        };
-        if (failures.length === 0) {
-          logScheduledOutcome("processor-daily-completed", cron, outcome);
-        } else {
-          logScheduledOutcome("processor-daily-failed", cron, { ...outcome, failures }, "error");
-        }
-      }
-      if (firstFailure !== undefined) {
-        throw firstFailure instanceof Error
-          ? firstFailure
-          : new Error("Scheduled processor work failed.");
-      }
+      await runDailyJobs(context);
     },
     async queue(
       batch: MessageBatch,
@@ -2064,27 +2050,6 @@ async function hasRetainedReferenceDataset(
     return (await bucket.head(`${prefix}/current.v1.bin`)) !== null;
   } catch {
     return false;
-  }
-}
-
-async function runAssessmentScheduling(
-  env: Cloudflare.ProcessorEnv,
-  cron: string,
-): Promise<{ error?: unknown }> {
-  if (!assessmentScheduleDue((env as ProcessorSecretEnvironment).ASSESSMENT_SCHEDULE, cron)) {
-    logScheduledOutcome("assessment-scheduling-skipped", cron, { reason: "not-due" });
-    return {};
-  }
-  const startedAt = Date.now();
-  try {
-    const subjects = await runDailyJob(SHORT_DAILY_JOB_MS, (checkBudget) =>
-      enqueueScheduledAssessments(env, checkBudget),
-    );
-    logScheduledOutcome("assessment-scheduling-completed", cron, { subjects });
-    return {};
-  } catch (error: unknown) {
-    logProcessorFailure("assessment-scheduling-failed", error, startedAt, { cron });
-    return { error: error ?? new Error("Scheduled processor job failed.") };
   }
 }
 
