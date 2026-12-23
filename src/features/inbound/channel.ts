@@ -1,4 +1,5 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import { parseDomain } from "../../shared/domain";
 
 export type InboundProviderPath = "microsoft-365" | "google-workspace";
 export type InboundReceiptVerificationState = "unverified" | "receipt-observed";
@@ -504,16 +505,7 @@ function mutationChanges(value: unknown): number {
 }
 
 function normalizedDomain(value: string): string {
-  const domain = value.trim().toLowerCase();
-  if (
-    domain.length === 0 ||
-    domain.length > 253 ||
-    domain.endsWith(".") ||
-    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u.test(
-      domain,
-    )
-  ) {
-    throw new Error("inbound receiving route domain is invalid");
-  }
+  const domain = parseDomain(value, { minLabels: 2 });
+  if (domain === null) throw new Error("inbound receiving route domain is invalid");
   return domain;
 }
