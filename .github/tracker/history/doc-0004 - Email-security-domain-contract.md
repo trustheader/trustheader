@@ -2748,3 +2748,10 @@ its work budget expires, `d1-timeout` when a D1 operation rejects with a timeout
 for other exceptions. A failed assessment has no score, grade or findings. If writing the history
 row itself fails, `RunState.lastErrorCode` remains `history-write-failed`; the structured handler
 error retains the original code. No rewrite of historical rows or change to the write targets.
+
+## Interrupted runs (2026-12-23)
+
+Additive to section 10.3. The coordinator stores the subject it is running until that run is settled.
+If a restart cuts the run short, the next alarm after the lease expires records `run-interrupted`,
+counts it as one of the subject's attempts and queues the subject again, or drops it at the limit. An
+assessment that had already saved its result is not repeated.

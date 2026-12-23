@@ -110,6 +110,6 @@ export function createAssessmentOrchestrator(
   });
 }
 
-function canonicalDomain(domain: string): string {
+export function canonicalDomain(domain: string): string {
   return domain.toLowerCase().replace(/\.$/, "");
 }
