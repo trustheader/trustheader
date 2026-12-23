@@ -56,6 +56,7 @@ gen-check:
 [no-exit-message]
 policy-check:
     npx knip --no-progress
+    npx knip --production --exclude exports,types --no-progress
     node scripts/policy/check.mjs
 
 # typecheck and simulate the Quint durable-inbox formal specification with a deterministic seed

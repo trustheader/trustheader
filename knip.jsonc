@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Every pattern ends in "!" so that `knip --production` uses it too. The production run starts from this
+  // list alone, so a module that only a test imports is reported. The normal run also starts from the tests.
+  "entry": [
+    // What ships: the Workers, the self-hosted entry points and the console.
+    "src/workers/*.ts!",
+    "src/selfhost/*.ts!",
+    "src/client/main.jsx!",
+
+    // Allow list: kept on purpose although nothing that ships imports them. Give each one a reason.
+    // Operators call it from their own wrapper: docs/operators/historical-backfill.md.
+    "src/ingest/backfill.ts!",
+    // Planned: the certificate panel in docs/design/trustheader/README.md.
+    "src/analytics/certificate-health.ts!",
+    // Planned: onboarding with a hosted DMARC record.
+    "src/onboarding/hosted-dmarc.ts!",
+    // Planned: onboarding through Domain Connect.
+    "src/onboarding/domain-connect.ts!"
+  ],
+  "project": ["src/**/*.{ts,tsx,js,jsx}!"],
+  "playwright": false,
+  "ignoreExportsUsedInFile": true,
+  "include": ["files", "exports", "types"]
+}

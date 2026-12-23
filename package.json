@@ -41,7 +41,7 @@
     "format:check": "biome format .",
     "gate": "npm run types:check && npm run typecheck && npm run test:e2e:type && npm run lint && npm test && npm run policy:check && npm run db:migrate:check && npm run build && npm run deploy:dry-run",
     "lint": "biome lint . && npm run format:check",
-    "policy:check": "node scripts/policy/check.mjs && knip --no-progress",
+    "policy:check": "node scripts/policy/check.mjs && knip --no-progress && knip --production --exclude exports,types --no-progress",
     "release:evidence": "node scripts/release/dependency-evidence.mjs generate",
     "release:evidence:check": "node scripts/release/dependency-evidence.mjs check",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json",
