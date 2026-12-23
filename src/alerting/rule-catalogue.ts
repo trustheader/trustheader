@@ -258,11 +258,11 @@ export const ALERT_RULES = {
   "first-contact-surge": {
     name: "Spike in mail from new senders",
     description:
-      "For a spike in mail from senders that have not written to you before. TrustHeader does not detect that spike yet, so this rule does not fire.",
+      "Fires when a receiving channel gets mail from at least 5 new senders in a day and three times its usual number. It needs mail on 4 of the last 7 days first. This rule is always tenant-wide.",
     icon: "pulse",
     scope: "tenant",
-    wokenBy: [],
-    // The threshold is the number of first-contact messages in the spike.
+    wokenBy: ["inbound"],
+    // The threshold is the number of new senders in the day. Fewer than 5 is never a spike.
     defaults: {
       severity: "warn",
       delivery: "digest",

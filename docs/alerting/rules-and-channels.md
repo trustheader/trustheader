@@ -42,8 +42,28 @@ tenant, except `inbound-spoof-observed`, which belongs to one monitored domain.
 | `inbound-spoof-observed` | A received message that claims to come from the monitored domain and failed DMARC. | Each message copied to a receiving channel. | `threshold`: 1. |
 | `correspondent-posture-regression` | A drop in the email security score of a domain that writes to you. | The latest score against the one before it. | `threshold`: 10 points. |
 | `lookalike-correspondent-observed` | A received message from a domain that looks like one of yours. | Each message copied to a receiving channel. | `threshold`: 1. |
-| `first-contact-surge` | Meant for a spike in mail from senders that have not written before. TrustHeader does not detect that spike yet, so this rule does not fire. | Nothing yet. | `threshold`: 5 messages. |
+| `first-contact-surge` | A spike in mail from new senders at one receiving channel. See [Spike in mail from new senders](#spike-in-mail-from-new-senders). | The number of new senders in a UTC day against the usual number for that receiving channel. | `threshold`: 5 new senders. |
 | `reply-to-mismatch` | A received message whose Reply-To address uses a different domain from its sender. | Each message copied to a receiving channel. | `threshold`: 1. |
+
+### Spike in mail from new senders
+
+A new sender is a sender address with no earlier message in the stored evidence of any receiving
+channel. `first-contact-surge` counts new senders for each receiving channel and UTC day. It fires when
+the count reaches all of these:
+
+- 5 new senders.
+- Three times the daily average for that receiving channel. The average covers the days with mail in
+  the 7 days before.
+- The rule's `threshold`. A threshold below 5 has no effect.
+
+The rule stays quiet until the receiving channel has had mail on at least 4 of those 7 days. On a new
+domain every sender is new, so there is nothing to compare with. The wait starts again when the settings
+of the receiving channel's route are saved. If `INBOUND_EVIDENCE_RETENTION_DAYS` is below 4, the rule
+never fires.
+
+Each receiving channel alerts at most once for each UTC day with the default 24-hour repeat window. The
+signal names one of the new senders, and its count keeps rising while the spike lasts. Copies read
+through the mailbox API carry no sender address key, so they do not count.
 
 ## Delivery channel types
 

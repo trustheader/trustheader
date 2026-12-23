@@ -60,6 +60,7 @@ import {
 import { createD1ScheduledExportDataSource } from "../features/exports/source";
 import { createD1InboundCaptureWindowStore } from "../features/inbound/capture-window";
 import { createD1InboundChannelStore, type InboundChannelStore } from "../features/inbound/channel";
+import { recordFirstContactSurge } from "../features/inbound/first-contact-surge";
 import {
   createCorrespondentPostureScheduledHandler,
   createD1CorrespondentPostureRepository,
@@ -2291,6 +2292,9 @@ async function persistInboundMessageAnalysis(
     )
       wake(message.tenantId, "inbound");
   }
+  // Counts senders, not authentication results, so it does not depend on the quality verdict.
+  if (await recordFirstContactSurge(database, message, quality.status))
+    wake(message.tenantId, "inbound");
 }
 
 export async function resolveInboundSignalMonitoredDomains(

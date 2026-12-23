@@ -179,7 +179,9 @@ export function SignalList({ signals, channelDirectory }) {
                   ? "This evidence is excluded from inbound scores and rates."
                   : signal.kind === "newly-registered"
                     ? "The registration date is an RDAP observation carried as data, not this service's verdict."
-                    : "Evidence is headers-derived only; this view does not display message bodies or subjects."}
+                    : signal.kind === "first-contact-surge"
+                      ? "Mail from new senders that day was well above the usual level for this receiving channel. The correspondent shown is one of them."
+                      : "Evidence is headers-derived only; this view does not display message bodies or subjects."}
               </td>
             </tr>
           ))}
