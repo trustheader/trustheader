@@ -1,12 +1,12 @@
 import { CopyButton } from "./copy-button.jsx";
-import { Button, Skeleton, StatusWord } from "@m7kni/ui";
-import { useEffect, useState } from "react";
+import { Button, StatusWord } from "@m7kni/ui";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { calloutClass } from "./shell-primitives.jsx";
-import { parameter, SurfaceError } from "./surface-shared.jsx";
+import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
+import { fetchJson, parameter, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 const verificationCopy = {
   locked: "Locked down",
@@ -35,48 +35,23 @@ export default function DomainLockdownPage({
   search = globalThis.location?.search ?? "",
   request = defaultFetch,
 }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,guide?:object,detail?:string,retryable?:boolean}} */ ({
-      status: "loading",
-    }),
+  const state = useLoad(
+    useCallback(
+      (signal) => loadGuide(request, lockdownPath(domain), { signal }),
+      [domain, request],
+    ),
   );
+  const [verifyError, setVerifyError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [retryToken, setRetryToken] = useState(0);
   const requestedSubdomain = subdomainContextFromSearch(domain, search);
-
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    setState({ status: "loading" });
-    void loadGuide(request, lockdownPath(domain), { signal: controller.signal })
-      .then((guide) => {
-        if (!cancelled) setState({ status: "ready", guide });
-      })
-      .catch((error) => {
-        if (cancelled || error?.name === "AbortError") return;
-        setState({
-          status: "error",
-          detail: error instanceof Error ? error.message : "The lockdown guide could not load.",
-          retryable: true,
-        });
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [domain, request, retryToken]);
 
   async function verify() {
     setBusy(true);
     try {
       const guide = await loadGuide(request, lockdownVerifyPath(domain), { method: "POST" });
-      setState({ status: "ready", guide });
+      state.setData(guide);
     } catch (error) {
-      setState({
-        status: "error",
-        detail: error instanceof Error ? error.message : "Lockdown verification failed.",
-        retryable: false,
-      });
+      setVerifyError(error instanceof Error ? error.message : "Lockdown verification failed.");
     } finally {
       setBusy(false);
     }
@@ -129,15 +104,15 @@ export default function DomainLockdownPage({
         </section>
       )}
       {state.status === "loading" ? (
-        <Skeleton className="h-24 w-full" aria-label="Loading non-sending lockdown" role="status" />
-      ) : state.status === "error" ? (
+        <RouteLoadingState label="Loading non-sending lockdown" />
+      ) : state.status === "error" || verifyError !== null ? (
         <SurfaceError
-          detail={state.detail}
-          onRetry={state.retryable ? () => setRetryToken((current) => current + 1) : undefined}
+          detail={verifyError ?? state.detail}
+          onRetry={verifyError === null ? state.retry : undefined}
           title="The lockdown guide could not load"
         />
       ) : (
-        <LockdownGuide guide={state.guide} busy={busy} onVerify={verify} />
+        <LockdownGuide guide={state.data} busy={busy} onVerify={verify} />
       )}
     </section>
   );
@@ -338,15 +313,11 @@ function RecordStatus({ observation }) {
 }
 
 async function loadGuide(request, path, options) {
-  const response = await request(path, {
-    headers: { accept: "application/json" },
-    ...options,
-  });
-  const body = await response.json().catch(() => null);
-  const guide = lockdownResponse(body, domainFromPath(path));
-  if (!response.ok || guide === null) {
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
-  }
+  const guide = lockdownResponse(
+    await fetchJson(path, { request, ...options }),
+    domainFromPath(path),
+  );
+  if (guide === null) throw new Error("The lockdown response was invalid.");
   return guide;
 }
 

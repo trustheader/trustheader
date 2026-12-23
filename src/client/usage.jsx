@@ -1,42 +1,23 @@
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
-export async function loadUsage(request = defaultFetch) {
-  const response = await request("/api/v1/usage");
-  if (!response.ok) throw new Error("Usage data is unavailable.");
-  const body = await response.json();
-  if (!isUsageResponse(body)) throw new Error("Usage data is invalid.");
-  return body.data;
+export function loadUsage(request = defaultFetch, signal = undefined) {
+  return requestData("/api/v1/usage", {
+    request,
+    signal,
+    validate: isUsage,
+    fallbackError: "Usage data is unavailable.",
+    invalidResponseError: "Usage data is invalid.",
+  });
 }
 
 export default function UsagePage({ request = defaultFetch }) {
-  const [state, setState] = useState({ usage: null, error: "", loading: true });
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setState({ usage: null, error: "", loading: true });
-    void loadUsage(request).then(
-      (usage) => {
-        if (active) setState({ usage, error: "", loading: false });
-      },
-      (error) => {
-        if (active) {
-          setState({
-            usage: null,
-            error: error instanceof Error ? error.message : "Usage unavailable.",
-            loading: false,
-          });
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [request, retryToken]);
+  const state = useLoad(useCallback((signal) => loadUsage(request, signal), [request]));
 
-  if (state.loading) {
+  if (state.status === "loading") {
     return (
       <section
         className="grid min-w-0 gap-6 text-ink"
@@ -47,7 +28,7 @@ export default function UsagePage({ request = defaultFetch }) {
       </section>
     );
   }
-  if (state.error) {
+  if (state.status === "error") {
     return (
       <section
         className="grid min-w-0 gap-6 text-ink"
@@ -57,20 +38,17 @@ export default function UsagePage({ request = defaultFetch }) {
         <ErrorState
           title="Storage and usage data could not load"
           action={
-            <Button
-              aria-label="Try again to load storage and usage data"
-              onClick={() => setRetryToken((current) => current + 1)}
-            >
+            <Button aria-label="Try again to load storage and usage data" onClick={state.retry}>
               Try again
             </Button>
           }
         >
-          {state.error}
+          {state.detail}
         </ErrorState>
       </section>
     );
   }
-  return <UsageView usage={state.usage} />;
+  return <UsageView usage={state.data} />;
 }
 
 export function UsageView({ usage }) {
@@ -214,9 +192,7 @@ function trendText(trend) {
   return `${trend.recentBytes.toLocaleString()} B in the latest ${trend.windowDays}d; ${trend.previousBytes.toLocaleString()} B in the previous ${trend.windowDays}d`;
 }
 
-function isUsageResponse(value) {
-  if (value === null || typeof value !== "object" || value.status !== "ok") return false;
-  const data = value.data;
+function isUsage(data) {
   return (
     data !== null &&
     typeof data === "object" &&

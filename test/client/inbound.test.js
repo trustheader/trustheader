@@ -10,7 +10,6 @@ import InboundPage, {
 import InboundCorrespondentPage, {
   CorrespondentEvidence,
   InboundCorrespondentState,
-  retryInboundCorrespondent,
 } from "../../src/client/inbound-correspondent.jsx";
 import {
   InboundExtractionLossDisclosure,
@@ -23,7 +22,6 @@ import InboundSetupPage, {
 } from "../../src/client/inbound-setup.jsx";
 import InboundSignalsPage, {
   InboundSignalsState,
-  retryInboundSignals,
   SignalList,
 } from "../../src/client/inbound-signals.jsx";
 
@@ -182,23 +180,19 @@ describe("inbound read surfaces", () => {
     [
       "signals",
       InboundSignalsState,
-      retryInboundSignals,
       "Try again to load inbound signals",
       "Loading inbound signals",
     ],
     [
       "correspondent evidence",
       InboundCorrespondentState,
-      retryInboundCorrespondent,
       "Try again to load correspondent evidence",
       "Loading correspondent evidence",
     ],
   ])(
     "keeps %s failure recoverable with one scoped native retry",
-    (name, State, retryHandler, retryLabel, loadingLabel) => {
+    (name, State, retryLabel, loadingLabel) => {
       const retry = vi.fn();
-      const setState = vi.fn();
-      const setRetryToken = vi.fn();
       const stateElement = State({
         state: { status: "error", detail: `${name} failed` },
         onRetry: retry,
@@ -208,9 +202,6 @@ describe("inbound read surfaces", () => {
       expect(failed).toContain(`${name} failed`);
       stateElement.props.action.props.onClick();
       expect(retry).toHaveBeenCalledTimes(1);
-      retryHandler(setState, setRetryToken);
-      expect(setState).toHaveBeenCalledWith({ status: "loading" });
-      expect(setRetryToken).toHaveBeenCalledTimes(1);
       expect(
         renderToStaticMarkup(
           createElement(State, { state: { status: "loading" }, onRetry: retry }),

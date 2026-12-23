@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { useInboundChannelLabels } from "./inbound-channel-labels.js";
 import { InboundEvidenceNotes, InboundSubnav, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { fetchJson, useLoad } from "./surface-shared.jsx";
 
 export const inboundCorrespondentsPath = "/api/v1/inbound/correspondents";
 
@@ -19,33 +20,9 @@ export function inboundCorrespondentsResponse(value) {
 }
 
 export default function InboundPage({ request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,data?:{quality:{channels:object[]},correspondents:object[],extractionLoss:object},detail?:string}} */ ({
-      status: "loading",
-    }),
+  const state = useLoad(
+    useCallback((signal) => loadInboundCorrespondents(request, signal), [request]),
   );
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    setState({ status: "loading" });
-    void loadInboundCorrespondents(request)
-      .then((data) => {
-        if (!cancelled) setState({ status: "ready", data });
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setState({
-            status: "error",
-            detail:
-              error instanceof Error ? error.message : "Inbound correspondents are unavailable.",
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [request, retryToken]);
-
   const data = state.status === "ready" ? state.data : null;
   const channelDirectory = useInboundChannelLabels(
     request,
@@ -78,10 +55,7 @@ export default function InboundPage({ request = defaultFetch }) {
         <ErrorState
           title="Inbound correspondents are unavailable"
           action={
-            <Button
-              aria-label="Try again to load inbound correspondents"
-              onClick={() => setRetryToken((current) => current + 1)}
-            >
+            <Button aria-label="Try again to load inbound correspondents" onClick={state.retry}>
               Try again
             </Button>
           }
@@ -141,14 +115,12 @@ export function InboundSummary({ correspondents }) {
   );
 }
 
-export async function loadInboundCorrespondents(request = defaultFetch) {
-  const response = await request(inboundCorrespondentsPath, {
-    headers: { accept: "application/json" },
-  });
-  const body = await response.json().catch(() => null);
-  const data = inboundCorrespondentsResponse(body);
-  if (!response.ok || data === null)
-    throw new Error(body?.error?.message ?? "Inbound correspondents are unavailable.");
+export async function loadInboundCorrespondents(request = defaultFetch, signal = undefined) {
+  const fallbackError = "Inbound correspondents are unavailable.";
+  const data = inboundCorrespondentsResponse(
+    await fetchJson(inboundCorrespondentsPath, { request, signal, fallbackError }),
+  );
+  if (data === null) throw new Error(fallbackError);
   return data;
 }
 

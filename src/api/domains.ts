@@ -49,6 +49,7 @@ import {
   apiValidationError,
   hasRequestBody,
 } from "./http";
+import { readJsonBody } from "./request-body";
 
 export interface DelegationExitRecordInput {
   readonly dmarcRecord: string;
@@ -84,6 +85,10 @@ export const DOMAINS_PATH = "/api/v1/domains";
 const DOMAIN_DETAIL_PREFIX = `${DOMAINS_PATH}/`;
 const VERIFY_SUFFIX = "/verify";
 const EXIT_SUFFIX = "/exit";
+/** One domain name and an ingest mode: under 1.7 KB with every character sent as a JSON escape. */
+const ADD_BODY_LIMIT_BYTES = 2 * 1024;
+/** An ingest mode and four flags. */
+const CHANGE_BODY_LIMIT_BYTES = 1024;
 const INGEST_MODES = new Set<IngestMode>(["central", "per-zone"]);
 
 export function isDomainsPath(pathname: string): boolean {
@@ -286,6 +291,7 @@ async function mutateDomain(
   reportingDomain: string,
 ): Promise<Response> {
   const body = await parseMutationBody(request);
+  if (body instanceof Response) return body;
   if (body === null) return apiInvalidRequest();
 
   const row = await store.find(dependencies.tenantId, domain);
@@ -408,17 +414,11 @@ async function mutateDomain(
   });
 }
 
-async function parseMutationBody(request: Request): Promise<DomainMutationRequest | null> {
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    return null;
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return null;
-  }
-  const record = value as Record<string, unknown>;
+async function parseMutationBody(
+  request: Request,
+): Promise<DomainMutationRequest | Response | null> {
+  const record = await readJsonBody(request, CHANGE_BODY_LIMIT_BYTES);
+  if (record === null || record instanceof Response) return record;
   const allowed = new Set([
     "ingestMode",
     "isActive",
@@ -552,22 +552,15 @@ async function addDomain(
   snapshots: DomainDnsSnapshotStore,
   reportingDomain: string,
 ): Promise<Response> {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return apiInvalidRequest();
-  }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return apiInvalidRequest();
-  }
+  const body = await readJsonBody(request, ADD_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
+  if (body === null) return apiInvalidRequest();
   const keys = Object.keys(body);
   if (keys.length !== 2 || !keys.includes("domain") || !keys.includes("ingestMode")) {
     return apiInvalidRequest();
   }
-  const record = body as { domain: unknown; ingestMode: unknown };
-  const domain = typeof record.domain === "string" ? normalizeMonitoredDomain(record.domain) : null;
-  const ingestMode = record.ingestMode as IngestMode;
+  const domain = typeof body.domain === "string" ? normalizeMonitoredDomain(body.domain) : null;
+  const ingestMode = body.ingestMode as IngestMode;
   if (domain === null || !INGEST_MODES.has(ingestMode)) {
     return apiValidationError({
       ...(domain === null ? { domain: "Enter a domain such as example.invalid." } : {}),

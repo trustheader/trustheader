@@ -44,6 +44,29 @@ export function Surface({
   );
 }
 
+/** A full-width band between two rules: the plain panel of the domain pages. */
+export function Region({ children, ...props }) {
+  return (
+    <section className="border-y border-border bg-surface px-6 py-4" {...props}>
+      {children}
+    </section>
+  );
+}
+
+/** A table that scrolls sideways on its own. `className` sets the table's minimum width. */
+export function TableRegion({ label, className, children }) {
+  return (
+    <div
+      aria-label={label}
+      className={`w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&_table]:w-full [&_table]:border-collapse [&_table]:text-ink-soft [&_caption]:sr-only [&_th]:h-8 [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_thead_th]:text-ink-muted [&_tbody_th]:text-ink [&_td]:h-10 [&_td]:px-3 [&_td]:text-sm [&_tbody_tr]:border-t [&_tbody_tr]:border-border ${className}`}
+      role="region"
+      tabIndex={0}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function EmptySurface({ title, action = null, children }) {
   return (
     <section className={calloutClass()} role="status">

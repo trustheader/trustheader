@@ -1,6 +1,6 @@
 import { StatusWord } from "@m7kni/ui";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import InboundCaptureWindow from "./inbound-capture.jsx";
@@ -12,6 +12,7 @@ import {
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { fetchJson, requestData, useLoad } from "./surface-shared.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
 
@@ -35,51 +36,13 @@ export function inboundSetupResponse(value) {
 }
 
 export default function InboundSetupPage({ request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,setup?:{enabled:boolean,extractionLoss:object},detail?:string}} */ ({
-      status: "loading",
-    }),
+  const state = useLoad(useCallback((signal) => loadInboundSetup(request, { signal }), [request]));
+  const quality = useLoad(
+    useCallback((signal) => requestData("/api/v1/inbound/signals", { request, signal }), [request]),
   );
-  const [retryToken, setRetryToken] = useState(0);
   const [providerPath, setProviderPath] = useState("microsoft-365");
   const [busy, setBusy] = useState(false);
   const [enableError, setEnableError] = useState(null);
-  const [quality, setQuality] = useState(null);
-
-  useEffect(() => {
-    let active = true;
-    setQuality(null);
-    void request("/api/v1/inbound/signals", { headers: { accept: "application/json" } })
-      .then(async (response) => (response.ok ? response.json() : null))
-      .then((body) => {
-        if (active) setQuality(body?.status === "ok" ? (body.data?.quality ?? null) : null);
-      })
-      .catch(() => {
-        if (active) setQuality(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [request, retryToken]);
-
-  useEffect(() => {
-    let active = true;
-    setState({ status: "loading" });
-    void loadInboundSetup(request).then(
-      (setup) => {
-        if (active) setState({ status: "ready", setup });
-      },
-      (error) =>
-        active &&
-        setState({
-          status: "error",
-          detail: error instanceof Error ? error.message : "Inbound setup could not be loaded.",
-        }),
-    );
-    return () => {
-      active = false;
-    };
-  }, [request, retryToken]);
 
   async function enable(event, createAdditional = false) {
     event.preventDefault();
@@ -94,7 +57,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           ...(createAdditional ? { createAdditional: true } : {}),
         }),
       });
-      setState({ status: "ready", setup });
+      state.setData(setup);
     } catch (error) {
       setEnableError(
         error instanceof Error ? error.message : "Inbound setup could not be enabled.",
@@ -125,7 +88,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       <InboundCopyMechanismGuidance />
       <InboundCoverageDisclosure />
       {state.status === "ready" ? (
-        <InboundExtractionLossDisclosure extractionLoss={state.setup.extractionLoss} />
+        <InboundExtractionLossDisclosure extractionLoss={state.data.extractionLoss} />
       ) : null}
       {state.status === "loading" ? <RouteLoadingState label="Loading inbound setup" /> : null}
       {state.status === "error" ? (
@@ -134,7 +97,10 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           action={
             <Button
               aria-label="Try again to load inbound setup"
-              onClick={() => setRetryToken((current) => current + 1)}
+              onClick={() => {
+                state.retry();
+                quality.retry();
+              }}
             >
               Try again
             </Button>
@@ -143,7 +109,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           {state.detail}
         </ErrorState>
       ) : null}
-      {state.status === "ready" && !state.setup.enabled ? (
+      {state.status === "ready" && !state.data.enabled ? (
         <EnableForm
           busy={busy}
           error={enableError}
@@ -152,9 +118,13 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           providerPath={providerPath}
         />
       ) : null}
-      {state.status === "ready" && state.setup.enabled ? (
+      {state.status === "ready" && state.data.enabled ? (
         <>
-          <SetupGuide quality={quality} request={request} setup={state.setup} />
+          <SetupGuide
+            quality={quality.data?.quality ?? null}
+            request={request}
+            setup={state.data}
+          />
           <EnableForm
             additional
             busy={busy}
@@ -347,13 +317,11 @@ const providerGuidance = {
 };
 
 export async function loadInboundSetup(request = defaultFetch, init = {}) {
-  const headers = new Headers(init.headers);
-  if (!headers.has("accept")) headers.set("accept", "application/json");
-  const response = await request(setupPath, { ...init, headers });
-  const body = await response.json().catch(() => null);
-  const setup = inboundSetupResponse(body);
-  if (!response.ok || setup === null)
-    throw new Error(body?.error?.message ?? "Inbound setup could not be loaded.");
+  const fallbackError = "Inbound setup could not be loaded.";
+  const setup = inboundSetupResponse(
+    await fetchJson(setupPath, { ...init, request, fallbackError }),
+  );
+  if (setup === null) throw new Error(fallbackError);
   return setup;
 }
 

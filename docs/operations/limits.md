@@ -66,6 +66,14 @@ causes a hostile-input rejection (`src/ingest/budget.ts`).
 | D1 logical rows | 12,500 |
 | D1 statements | 900 |
 
+## API request bodies
+
+Every API route that reads a JSON body stops at a size limit chosen for that route. The limit and the
+reason for it are written beside the route in `src/api/`. Limits run from 1 KiB for a single choice to
+512 KiB for an alert rule that lists many domains. A longer body gets `413`, and a body that is not
+complete gets `400`. Hosted SPF, proof DNS, relay, initial MTA-STS, roles, inbound capture, spam check
+and report import answer `400` in both cases.
+
 ## Admission and API rate limits
 
 | Surface | Limit | Key | Rejection behaviour |

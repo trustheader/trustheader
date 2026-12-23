@@ -1,46 +1,23 @@
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
-export async function loadRetention(request = defaultFetch) {
-  const response = await request("/api/v1/retention");
-  if (!response.ok) throw new Error("Retention data is unavailable.");
-  const body = await response.json();
-  if (!isRetentionResponse(body)) throw new Error("Retention data is invalid.");
-  return body.data;
+export function loadRetention(request = defaultFetch, signal = undefined) {
+  return requestData("/api/v1/retention", {
+    request,
+    signal,
+    validate: isRetention,
+    fallbackError: "Retention data is unavailable.",
+    invalidResponseError: "Retention data is invalid.",
+  });
 }
 
 export default function RetentionPage({ request = defaultFetch }) {
-  const [state, setState] = useState({
-    retention: null,
-    error: "",
-    loading: true,
-  });
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setState({ retention: null, error: "", loading: true });
-    void loadRetention(request).then(
-      (retention) => {
-        if (active) setState({ retention, error: "", loading: false });
-      },
-      (error) => {
-        if (active) {
-          setState({
-            retention: null,
-            error: error instanceof Error ? error.message : "Retention data is unavailable.",
-            loading: false,
-          });
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [request, retryToken]);
+  const state = useLoad(useCallback((signal) => loadRetention(request, signal), [request]));
 
-  if (state.loading) {
+  if (state.status === "loading") {
     return (
       <section
         className="grid min-w-0 gap-6 text-ink"
@@ -51,7 +28,7 @@ export default function RetentionPage({ request = defaultFetch }) {
       </section>
     );
   }
-  if (state.error) {
+  if (state.status === "error") {
     return (
       <section
         className="grid min-w-0 gap-6 text-ink"
@@ -61,20 +38,17 @@ export default function RetentionPage({ request = defaultFetch }) {
         <ErrorState
           title="Retention data could not load"
           action={
-            <Button
-              aria-label="Try again to load retention data"
-              onClick={() => setRetryToken((current) => current + 1)}
-            >
+            <Button aria-label="Try again to load retention data" onClick={state.retry}>
               Try again
             </Button>
           }
         >
-          {state.error}
+          {state.detail}
         </ErrorState>
       </section>
     );
   }
-  return <RetentionView retention={state.retention} />;
+  return <RetentionView retention={state.data} />;
 }
 
 export function RetentionView({ retention }) {
@@ -201,9 +175,7 @@ function plural(value, noun) {
   return `${value.toLocaleString()} ${noun}${value === 1 ? "" : "s"}`;
 }
 
-function isRetentionResponse(value) {
-  if (value === null || typeof value !== "object" || value.status !== "ok") return false;
-  const data = value.data;
+function isRetention(data) {
   return (
     data !== null &&
     typeof data === "object" &&

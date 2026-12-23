@@ -1,6 +1,8 @@
 // The internal intake of the self-hosted flavour: it stands where Email Routing stands on
 // Cloudflare, handing one raw message to the existing ingest handler. It is never a public surface.
 
+import { readBoundedBytes } from "../shared/bounded-response";
+
 /** Cloudflare Email Routing's inbound message limit. */
 export const MAX_INTAKE_BYTES = 25 * 1024 * 1024;
 const MAX_HEADER_BYTES = 64 * 1024;
@@ -47,31 +49,6 @@ async function authorised(request: Request, token: string): Promise<boolean> {
   );
 }
 
-/** Reads the body, abandoning it as soon as it passes the limit whatever length it declared. */
-async function readBounded(request: Request, limit: number): Promise<Uint8Array | null> {
-  if (Number(request.headers.get("content-length") ?? 0) > limit) return null;
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = request.body?.getReader();
-  while (reader !== undefined) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
-
 /** The message's top-level header block, unfolded. Lines that are not valid headers are dropped. */
 export function topLevelHeaders(raw: Uint8Array): Headers {
   const text = new TextDecoder("utf-8").decode(raw.subarray(0, MAX_HEADER_BYTES));
@@ -105,7 +82,16 @@ export async function handleIntake(
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
   if (from === null || !to) return reply(400, { status: "invalid-envelope" });
-  const bytes = await readBounded(request, MAX_INTAKE_BYTES);
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_INTAKE_BYTES) {
+    return reply(413, { status: "too-large" });
+  }
+  if (request.body === null) return reply(400, { status: "empty-message" });
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await readBoundedBytes(request.body as ReadableStream<Uint8Array>, MAX_INTAKE_BYTES);
+  } catch {
+    return reply(400, { status: "incomplete-message" });
+  }
   if (bytes === null) return reply(413, { status: "too-large" });
   if (bytes.byteLength === 0) return reply(400, { status: "empty-message" });
 

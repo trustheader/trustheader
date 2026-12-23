@@ -13,8 +13,11 @@ import {
 } from "../security/access";
 import { apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { readJsonBody } from "./request-body";
 
 export const TEMPLATE_TRIGGER_PATH = "/api/v1/alerts/template-trigger";
+/** One name from a fixed list. */
+const BODY_LIMIT_BYTES = 1024;
 
 export interface VerifiedTemplateEmailDelivery {
   /** Bound server-side to the single verified email destination. */
@@ -65,6 +68,7 @@ export async function handleTemplateTriggerRequest(
   }
 
   const template = await parseNamedTemplate(request);
+  if (template instanceof Response) return template;
   if (template === null) return apiInvalidRequest("Request is invalid");
 
   try {
@@ -87,17 +91,12 @@ export async function handleTemplateTriggerRequest(
   }
 }
 
-async function parseNamedTemplate(request: Request): Promise<NamedAlertTemplate | null> {
-  if (!isJson(request.headers.get("content-type")) || request.body === null) return null;
-  try {
-    const body: unknown = await request.json();
-    if (!isRecord(body) || !hasExactKeys(body, ["template"]) || typeof body.template !== "string") {
-      return null;
-    }
-    return isNamedTemplate(body.template) ? body.template : null;
-  } catch {
-    return null;
-  }
+async function parseNamedTemplate(request: Request): Promise<NamedAlertTemplate | Response | null> {
+  if (!isJson(request.headers.get("content-type"))) return null;
+  const body = await readJsonBody(request, BODY_LIMIT_BYTES);
+  if (body === null || body instanceof Response) return body;
+  if (!hasExactKeys(body, ["template"]) || typeof body.template !== "string") return null;
+  return isNamedTemplate(body.template) ? body.template : null;
 }
 
 function hasRecipientOrTemplateHeader(request: Request): boolean {
@@ -124,10 +123,6 @@ function isNamedTemplate(value: string): value is NamedAlertTemplate {
 
 function isJson(value: string | null): boolean {
   return value?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {

@@ -1607,13 +1607,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 it.each([
   {
     key: "chat-deferred",
+    outcome: "deferred" as const,
     statusCode: null,
     detail: "Slack notifications are rate limited; retry will be coordinated.",
   },
-  { key: "http-429", statusCode: 429, detail: "Too many requests" },
+  {
+    key: "http-429",
+    outcome: "retryable-failure" as const,
+    statusCode: 429,
+    detail: "Too many requests",
+  },
 ])(
   "keeps $key unconfirmed but reserved beyond the claim grace period",
-  async ({ key, statusCode, detail }) => {
+  async ({ key, outcome, statusCode, detail }) => {
     const { AlertEventDispatcher } = await import("../../src/alerting/engine");
     const { createAlertRepository, createD1AlertDatabase } = await import(
       "../../src/alerting/repository"
@@ -1647,11 +1653,7 @@ it.each([
         id: () => crypto.randomUUID(),
         delivery: {
           async deliver() {
-            return {
-              outcome: "retryable-failure",
-              statusCode,
-              detail,
-            };
+            return { outcome, statusCode, detail };
           },
         },
       });

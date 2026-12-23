@@ -45,6 +45,7 @@ import {
   REPORT_REPROCESS_PATH,
 } from "./report-import";
 import type { AssessmentListQuery, ReportListQuery } from "./repository";
+import { readJsonBody } from "./request-body";
 import { handleRolloutRequest, ROLLOUT_PATH } from "./rollout";
 import { handleScheduledExportsRequest, isScheduledExportsPath } from "./scheduled-exports";
 import { handleSourceDecisionRequest, isSourceDecisionPath } from "./source-decisions";
@@ -592,6 +593,7 @@ export async function handleAssessmentCollection(
       return apiInvalidRequest();
     }
     const policyDomain = await policyDomainFromAssessmentBody(request);
+    if (policyDomain instanceof Response) return policyDomain;
     if (policyDomain === null) return apiInvalidRequest();
     try {
       const result = await dependencies.coordinator.enqueueSubject("assessment", policyDomain);
@@ -858,14 +860,13 @@ function canonicalInstant(value: string): boolean {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString() === value;
 }
 
-async function policyDomainFromAssessmentBody(request: Request): Promise<string | null> {
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    return null;
-  }
-  if (!isRecord(value) || Object.keys(value).length !== 1) return null;
+/** One domain name: under 1.7 KB with every character sent as a JSON escape. */
+const ASSESSMENT_BODY_LIMIT_BYTES = 2 * 1024;
+
+async function policyDomainFromAssessmentBody(request: Request): Promise<string | Response | null> {
+  const value = await readJsonBody(request, ASSESSMENT_BODY_LIMIT_BYTES);
+  if (value === null || value instanceof Response) return value;
+  if (Object.keys(value).length !== 1) return null;
   return parseDomain(value.policyDomain);
 }
 
@@ -895,10 +896,6 @@ function requiredTenantId(value: string): string {
     throw new Error("API tenantId is not configured");
   }
   return tenantId;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isJsonContentType(value: string | null): boolean {
