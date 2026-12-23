@@ -57,6 +57,14 @@ first. A message outside the 50 most recently received is still taken for 7 days
 so one that was stored late, or that came in a burst, alerts on a later run. A message that is both older
 than 7 days and behind 50 newer ones does not alert.
 
+### Alerts about a sender's security score
+
+`correspondent-posture-regression` alerts once for each regression and rule. A regression is one
+assessment that finds a lower score than the one before it. While the posture stays the same the rule
+does not alert again, whatever its repeat window, also when delivery of the alert failed after its tries.
+It alerts again when the score drops further, and when the score recovers and then drops again. A digest
+lists each regression once. The record of this is the alert history.
+
 ### Spike in mail from new senders
 
 A new sender is a sender address with no earlier message in the stored evidence of any receiving

@@ -54,8 +54,8 @@ export interface InboundAlertPostureObservation {
   readonly regressionDetected: boolean;
 }
 
-/** Leaves out the messages that one rule has already alerted on. */
-export interface InboundAlertOncePerMessage {
+/** Leaves out the messages or posture regressions that one rule has already alerted on. */
+export interface InboundAlertOnce {
   readonly ruleId: number;
   readonly eventType: string;
   readonly now: Date;
@@ -71,7 +71,7 @@ export interface InboundAlertObservationProvider {
     tenantId: string,
     correspondentDomain: string | null,
     kind: InboundSignalKind,
-    once?: InboundAlertOncePerMessage,
+    once?: InboundAlertOnce,
   ): Promise<readonly InboundAlertSignalObservation[]>;
   loadPosture(
     tenantId: string,
@@ -80,6 +80,7 @@ export interface InboundAlertObservationProvider {
   listRegressedPostures?(
     tenantId: string,
     correspondentDomain: string | null,
+    once?: InboundAlertOnce,
   ): Promise<readonly InboundAlertPostureObservation[]>;
 }
 
@@ -215,29 +216,38 @@ export function createD1InboundAlertObservationProvider(
       ).first()) as InboundPostureRow | null;
       return row === null ? null : postureFromRow(row, tenantId, domain);
     },
-    async listRegressedPostures(tenantId, correspondentDomain) {
+    async listRegressedPostures(tenantId, correspondentDomain, once) {
       const domain = correspondentDomain === null ? null : normalizedDomain(correspondentDomain);
+      const scope = domain === null ? "" : "AND correspondent_domain = ?2";
+      const first = domain === null ? 2 : 3;
+      // A regression is identified by the assessment that found the score drop: the next assessment
+      // of an unchanged posture clears the flag. Its event key is the one built by eventKey() below.
+      // Alerted regressions are left out before the limit, so that none hides behind them.
+      const notRaised =
+        once === undefined
+          ? ""
+          : `AND NOT EXISTS (
+              SELECT 1 FROM alert_event AS raised
+               WHERE raised.tenant_id = ?1
+                 AND raised.event_key =
+                     ?${String(first)} || ':' || posture.correspondent_domain || ':' || ?${String(first + 1)}
+                     || ':' || posture.assessed_at)`;
       const result = await prepareTenantScoped(
         database,
         tenantId,
-        domain === null
-          ? `/* inbound-alert:posture-tenant-batch */
+        `/* inbound-alert:posture-batch */
          SELECT tenant_id, correspondent_domain, assessed_at,
                 dmarc_record_validity, dmarc_policy_strength, mta_sts_state,
                 score, previous_score, regression_detected
-           FROM correspondent_posture
-          WHERE tenant_id = ? AND regression_detected = 1
-          ORDER BY assessed_at DESC, correspondent_domain
-          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`
-          : `/* inbound-alert:posture-domain-batch */
-         SELECT tenant_id, correspondent_domain, assessed_at,
-                dmarc_record_validity, dmarc_policy_strength, mta_sts_state,
-                score, previous_score, regression_detected
-           FROM correspondent_posture
-          WHERE tenant_id = ? AND correspondent_domain = ? AND regression_detected = 1
+           FROM correspondent_posture AS posture
+          WHERE tenant_id = ?1 AND regression_detected = 1 ${scope}
+            ${notRaised}
           ORDER BY assessed_at DESC, correspondent_domain
           LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`,
-        domain === null ? [] : [domain],
+        [
+          ...(domain === null ? [] : [domain]),
+          ...(once === undefined ? [] : [String(once.ruleId), once.eventType]),
+        ],
       ).all();
       return (result.results as InboundPostureRow[]).map((row) =>
         postureFromRow(row, tenantId, domain),
@@ -293,7 +303,11 @@ export function createCorrespondentPostureRegressionEvaluator(
       const minimumDrop = nonnegativeThreshold(context, CORRESPONDENT_POSTURE_RULE_TYPE);
       const postures =
         provider.listRegressedPostures !== undefined
-          ? await provider.listRegressedPostures(context.tenantId, null)
+          ? await provider.listRegressedPostures(context.tenantId, null, {
+              ruleId: context.rule.ruleId,
+              eventType: CORRESPONDENT_POSTURE_EVENT_TYPE,
+              now: context.now,
+            })
           : await singleAsArray(() => provider.loadPosture(context.tenantId, null));
       const emitted: AlertEvaluationSignal[] = [];
       for (const posture of postures) {
