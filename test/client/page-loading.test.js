@@ -445,6 +445,61 @@ describe("console page reads", () => {
   );
 
   it(
+    "scheduled-exports keeps the schedule it opened with when a refresh lists another one first",
+    () =>
+      withPage(async (page) => {
+        await page.evaluate(() => {
+          const schedule = (scheduleId) => ({
+            scheduleId,
+            tenantId: "tenant-a",
+            scope: { kind: "policy-domain", policyDomain: `${scheduleId}.example.invalid` },
+            cadence: { unit: "day", interval: 1, atUtc: "07:00" },
+            anchorAt: "2026-08-20T07:00:00.000Z",
+            enabled: true,
+            lastCompletedPeriodEnd: null,
+            emailChannelId: null,
+          });
+          window.listed = ["middle", "last"];
+          window.fetch = async (url) => {
+            const id = url.split("?")[0].split("/api/v1/scheduled-exports/")[1];
+            const data =
+              id === undefined
+                ? { schedules: window.listed.map(schedule) }
+                : { schedule: schedule(id), runs: [], artifacts: [] };
+            return Response.json({ status: "ok", data });
+          };
+          window.mountPage("scheduled-exports", {});
+        });
+        const row = (id) =>
+          page.getByRole("button", { name: `${id}.example.invalid`, exact: true });
+        const refresh = async (listed, id) => {
+          await page.evaluate((ids) => {
+            window.listed = ids;
+          }, listed);
+          await page.getByRole("button", { name: "Refresh" }).click();
+          await row(id).waitFor();
+        };
+        const selected = async (ids) => {
+          const pressed = [];
+          for (const id of ids)
+            if ((await row(id).getAttribute("aria-pressed")) === "true") pressed.push(id);
+          return pressed;
+        };
+
+        await row("middle").waitFor();
+        expect(await selected(["middle", "last"])).toEqual(["middle"]);
+        await refresh(["first", "middle", "last"], "first");
+        expect(await selected(["first", "middle", "last"])).toEqual(["middle"]);
+        // A schedule that is gone gives way to the first one, which then stays selected.
+        await refresh(["last"], "last");
+        expect(await selected(["last"])).toEqual(["last"]);
+        await refresh(["first", "last"], "first");
+        expect(await selected(["first", "last"])).toEqual(["last"]);
+      }),
+    30000,
+  );
+
+  it(
     "failure reports stop reading one report when another is opened or the page closes",
     () =>
       withPage(async (page) => {
