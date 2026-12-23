@@ -11,6 +11,7 @@ import {
   roleResolutionEnvironment,
 } from "../security/roles";
 import { MAX_FAILURE_PURGE_TARGETS_PER_PAGE } from "../storage/failure-retention";
+import { permitsAccess } from "./authorization";
 import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
@@ -37,6 +38,8 @@ export interface FailureReportHandlerDependencies {
   }>;
 }
 
+export const failureReportAccess = "admin-after-configuration";
+
 export function isFailureReportsPath(pathname: string): boolean {
   return pathname === FAILURE_REPORTS_PATH || pathname.startsWith(FAILURE_REPORT_DETAIL_PREFIX);
 }
@@ -51,6 +54,7 @@ export async function handleFailureReportsRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
+      true,
     );
   } catch (error) {
     return apiAccessErrorResponse(error);
@@ -62,7 +66,7 @@ export async function handleFailureReportsRequest(
     const authorization =
       accessAuthorizationFromPayload(identity) ??
       (await resolveAccessAuthorization(identity, roleEnvironment));
-    if (authorization.role !== "admin") {
+    if (!permitsAccess(authorization, failureReportAccess)) {
       return apiError(403, "access-denied", "Access denied");
     }
   } catch {

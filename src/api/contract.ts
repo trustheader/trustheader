@@ -48,10 +48,33 @@ import type { RolloutHandlerDependencies } from "./rollout";
 import type { ScheduledExportsApiStore } from "./scheduled-exports";
 import type { TemplateTriggerDependencies } from "./template-trigger";
 
-export interface ApiRouteDescriptor {
-  readonly method: string;
-  readonly path: string;
-}
+/** Every route binds its access rule and its handler. Only reads can skip role resolution. */
+export type ApiRouteDescriptor = {
+  readonly path: `/api/v1/${string}`;
+  readonly handler: (
+    request: Request,
+    dependencies: ApiHandlerDependencies,
+  ) => Promise<Response | null>;
+} & (
+  | {
+      readonly method: "GET";
+      readonly access:
+        | "authenticated"
+        | "with-role"
+        | "operator"
+        | "admin"
+        | "audited-admin"
+        | "admin-after-configuration";
+    }
+  | {
+      readonly method: "POST" | "PATCH" | "PUT" | "DELETE";
+      readonly access:
+        | "operator"
+        | "admin"
+        | "non-bootstrap-operator"
+        | "admin-after-configuration";
+    }
+);
 
 export interface ApiAssessmentCoordinator {
   enqueueSubject(kind: "assessment", subject: string): Promise<EnqueueResult>;
@@ -108,7 +131,9 @@ export interface ApiHandlerDependencies
   readonly pendingChanges?: PendingChangeService;
   readonly proofDns?: ProofDnsApi;
   readonly inboundSignals?: wave27InboundSignals.InboundSignalsRepository;
-  readonly inboundPosture?: wave27InboundPosture.InboundPostureApiDependencies["inboundPosture"];
+  readonly inboundPosture?: NonNullable<
+    wave27InboundPosture.InboundPostureApiDependencies["inboundPosture"]
+  >;
   readonly inboundChannel?: wave27InboundSetup.InboundSetupHandlerDependencies["inboundChannel"];
   readonly captureWindow?: import("../features/inbound/capture-window").InboundCaptureWindowStore;
   readonly captureDisposition?: import("../features/inbound/capture-disposition").InboundCaptureDispositionStore;

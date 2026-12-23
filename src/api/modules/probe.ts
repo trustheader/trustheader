@@ -8,10 +8,15 @@ import { readJsonBody } from "../request-body";
 /** One action word. */
 const BODY_LIMIT_BYTES = 1024;
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/domains/:domain/probe" },
-  { method: "POST", path: "/api/v1/domains/:domain/probe" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain/probe",
+    access: "authenticated",
+    handler: handle,
+  },
+  { method: "POST", path: "/api/v1/domains/:domain/probe", access: "operator", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export interface ProbeApiDependencies {
   readonly probes?: ProbeAddressStore;

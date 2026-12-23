@@ -21,11 +21,26 @@ export interface HostedSpfApiDependencies {
   readonly hostedSpf?: HostedSpfService;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/domains/:domain/hosted-spf" },
-  { method: "PUT", path: "/api/v1/domains/:domain/hosted-spf" },
-  { method: "DELETE", path: "/api/v1/domains/:domain/hosted-spf" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain/hosted-spf",
+    access: "authenticated",
+    handler: handle,
+  },
+  {
+    method: "PUT",
+    path: "/api/v1/domains/:domain/hosted-spf",
+    access: "operator",
+    handler: handle,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/domains/:domain/hosted-spf",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

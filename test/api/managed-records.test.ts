@@ -31,8 +31,13 @@ describe("managed-records API", () => {
     );
 
     expect(routes).toEqual([
-      { method: "GET", path: "/api/v1/managed-records" },
-      { method: "POST", path: "/api/v1/managed-records/:recordKey/restore" },
+      { method: "GET", path: "/api/v1/managed-records", access: "authenticated", handler: handle },
+      {
+        method: "POST",
+        path: "/api/v1/managed-records/:recordKey/restore",
+        access: "operator",
+        handler: handle,
+      },
     ]);
     expect(listed?.status).toBe(200);
     expect(unconfirmed?.status).toBe(400);

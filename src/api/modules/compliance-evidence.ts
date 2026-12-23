@@ -18,9 +18,9 @@ export interface ComplianceEvidenceDependencies extends ApiHandlerDependencies {
   readonly complianceEvidence?: ComplianceEvidenceRepository;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/compliance-evidence" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/compliance-evidence", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

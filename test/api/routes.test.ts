@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { OVERVIEW_PATH } from "../../src/api/overview";
+import { ROLLOUT_PATH } from "../../src/api/rollout";
 import type { ApiAssessmentRepository, ApiReportRepository } from "../../src/api/repository";
 import {
   API_V1_ROUTES,
@@ -134,7 +136,10 @@ describe("API v1 routing and authentication", () => {
   });
 
   it("defines the frozen versioned routes", () => {
-    expect(API_V1_ROUTES).toEqual([
+    const mounted = API_V1_ROUTES.map(({ method, path }) => ({ method, path }));
+    expect(mounted).toContainEqual({ method: "GET", path: OVERVIEW_PATH });
+    expect(mounted).toContainEqual({ method: "GET", path: ROLLOUT_PATH });
+    expect(mounted).toEqual([
       { method: "GET", path: "/api/v1/inbound/capture-window" },
       { method: "POST", path: "/api/v1/inbound/capture-window" },
       { method: "GET", path: "/api/v1/inbound/capture-disposition" },

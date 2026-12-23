@@ -1,5 +1,6 @@
 import type { AuditEventFilters, AuditEventStore } from "../../audit/recorder";
 import { authenticateAccessRequest } from "../../security/access";
+import { permitsAccess } from "../authorization";
 import { accessAuthorizationFromPayload } from "../../security/roles";
 import {
   type ApiHandlerDependencies,
@@ -16,7 +17,9 @@ export interface AuditHandlerDependencies extends ApiHandlerDependencies {
   readonly audit?: AuditEventStore;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/audit" }];
+export const routes = [
+  { method: "GET", path: "/api/v1/audit", access: "operator", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,
@@ -30,12 +33,13 @@ export async function handle(
       request,
       context.accessEnvironment,
       context.accessVerification,
+      true,
     );
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
   const authorization = accessAuthorizationFromPayload(identity);
-  if (authorization === null || authorization.role === "viewer") {
+  if (!permitsAccess(authorization, routes[0].access)) {
     return apiError(403, "access-denied", "Access denied");
   }
   if (request.method !== "GET") {

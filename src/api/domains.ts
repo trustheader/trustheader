@@ -1,4 +1,5 @@
 import { accessAuthorizationFromPayload } from "../security/roles";
+import { permitsAccess } from "./authorization";
 import { readTxtAnswer } from "../assessment/checks/txt";
 import { publishCustomerDnsRecords, type ProviderDnsClient } from "../onboarding/provider-dns";
 import {
@@ -91,6 +92,8 @@ const ADD_BODY_LIMIT_BYTES = 2 * 1024;
 const CHANGE_BODY_LIMIT_BYTES = 1024;
 const INGEST_MODES = new Set<IngestMode>(["central", "per-zone"]);
 
+export const domainPublicationAccess = "non-bootstrap-operator";
+
 export function isDomainsPath(pathname: string): boolean {
   return pathname === DOMAINS_PATH || pathname.startsWith(DOMAIN_DETAIL_PREFIX);
 }
@@ -134,7 +137,7 @@ export async function handleDomainsRequest(
   if (action) {
     if (request.method !== "POST") return apiMethodNotAllowed("POST");
     const auth = accessAuthorizationFromPayload(identity);
-    if (!auth || auth.bootstrapOpen || (auth.role !== "operator" && auth.role !== "admin"))
+    if (!permitsAccess(auth, domainPublicationAccess))
       return apiError(403, "access-denied", "Access denied");
     if (hasRequestBody(request)) return apiInvalidRequest();
   }

@@ -1,26 +1,31 @@
 import { parseDomain } from "../shared/domain";
 import * as lookalikes from "./modules/lookalikes";
 import { createAuditRecorder } from "../audit/recorder";
-import { authenticateAccessRequest, withVerifiedAccessIdentity } from "../security/access";
+import {
+  type AccessEnvironment,
+  type AccessVerificationOptions,
+  authenticateAccessRequest,
+  withVerifiedAccessIdentity,
+} from "../security/access";
 import { RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH } from "../storage/receipt-authenticity-refresh";
 import { handleAlertsRequest, isAlertsPath } from "./alerts";
 import { authorize } from "./authorization";
-import {
-  DIAGNOSTICS_COUNTER_REBUILD_PATH,
-  DIAGNOSTICS_PATH,
-  handleDiagnosticsRequest,
-} from "./diagnostics";
-import { handleDomainsRequest, isDomainsPath } from "./domains";
+import { handleDiagnosticsRequest } from "./diagnostics";
+import { domainPublicationAccess, handleDomainsRequest, isDomainsPath } from "./domains";
 import { handleDataExport } from "./export";
-import { handleFailureReportsRequest, isFailureReportsPath } from "./failure-reports";
+import {
+  failureReportAccess,
+  handleFailureReportsRequest,
+  isFailureReportsPath,
+} from "./failure-reports";
 import {
   type ApiHandlerDependencies,
   type ApiRouteDescriptor,
   apiInvalidRequest,
 } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
-import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
-import { handleOverviewRequest, OVERVIEW_PATH } from "./overview";
+import { handleMtastsPreviewRequest } from "./mtasts";
+import { handleOverviewRequest } from "./overview";
 import {
   handleAssessmentSurface,
   handleReportSurface,
@@ -31,29 +36,20 @@ import {
 } from "./product-surfaces";
 import {
   handleReceiptAuthenticityRefresh,
-  RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN,
+  receiptRefreshAccess,
 } from "./receipt-authenticity-refresh";
 import {
   createArchivedReplayEnqueuer,
   handleReportAuthenticityRequest,
-  REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN,
 } from "./report-authenticity";
-import {
-  handleReportArchiveRequest,
-  handleReportImportRequest,
-  REPORT_IMPORT_PATH,
-  REPORT_REPROCESS_PATH,
-} from "./report-import";
+import { handleReportArchiveRequest, handleReportImportRequest } from "./report-import";
 import type { AssessmentListQuery, ReportListQuery } from "./repository";
 import { readJsonBody } from "./request-body";
-import { handleRolloutRequest, ROLLOUT_PATH } from "./rollout";
+import { handleRolloutRequest } from "./rollout";
 import { handleScheduledExportsRequest, isScheduledExportsPath } from "./scheduled-exports";
 import { handleSourceDecisionRequest, isSourceDecisionPath } from "./source-decisions";
-import {
-  handleSyntheticTriageControlRequest,
-  SYNTHETIC_TRIAGE_CONTROL_PATH,
-} from "./synthetic-triage-control";
-import { handleTemplateTriggerRequest, TEMPLATE_TRIGGER_PATH } from "./template-trigger";
+import { handleSyntheticTriageControlRequest } from "./synthetic-triage-control";
+import { handleTemplateTriggerRequest } from "./template-trigger";
 
 export const API_V1_ROUTES = [
   ...wave51InboundCapture.routes,
@@ -92,134 +88,490 @@ export const API_V1_ROUTES = [
   ...wave24PendingChanges.routes,
   ...wave28ProofDns.routes,
   ...wave24Instance.routes,
-  { method: "GET", path: "/api/v1/overview" },
-  { method: "GET", path: "/api/v1/reports" },
-  { method: "GET", path: "/api/v1/reports/:reportId" },
-  { method: "GET", path: "/api/v1/reports/:reportId/raw" },
-  { method: "GET", path: "/api/v1/reports/:reportId/evidence" },
-  { method: "PUT", path: "/api/v1/reports/:reportId/authenticity-override" },
-  { method: "DELETE", path: "/api/v1/reports/:reportId/authenticity-override" },
-  { method: "DELETE", path: "/api/v1/failure-reports" },
-  { method: "GET", path: "/api/v1/failure-reports/:reportId" },
-  { method: "DELETE", path: "/api/v1/failure-reports/:reportId" },
-  { method: "POST", path: "/api/v1/reports/import" },
-  { method: "POST", path: "/api/v1/reports/reprocess" },
-  { method: "POST", path: "/api/v1/receipts/:receiptId/authenticity-refresh" },
-  { method: "POST", path: "/api/v1/reports/synthetic-control/resolve" },
-  { method: "POST", path: "/api/v1/assessments" },
-  { method: "GET", path: "/api/v1/assessments" },
-  { method: "GET", path: "/api/v1/assessments/:runId" },
-  { method: "GET", path: "/api/v1/export" },
-  { method: "GET", path: "/api/v1/scheduled-exports" },
-  { method: "POST", path: "/api/v1/scheduled-exports" },
-  { method: "GET", path: "/api/v1/scheduled-exports/:scheduleId" },
-  { method: "PATCH", path: "/api/v1/scheduled-exports/:scheduleId" },
-  { method: "DELETE", path: "/api/v1/scheduled-exports/:scheduleId" },
+  {
+    method: "GET",
+    path: "/api/v1/overview",
+    access: "authenticated",
+    handler: handleOverviewRequest,
+  },
+  { method: "GET", path: "/api/v1/reports", access: "authenticated", handler: handleListReports },
+  {
+    method: "GET",
+    path: "/api/v1/reports/:reportId",
+    access: "authenticated",
+    handler: handleGetReport,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/reports/:reportId/raw",
+    access: "with-role",
+    handler: reportArchive,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/reports/:reportId/evidence",
+    access: "with-role",
+    handler: reportArchive,
+  },
+  {
+    method: "PUT",
+    path: "/api/v1/reports/:reportId/authenticity-override",
+    access: "operator",
+    handler: reportOverride,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/reports/:reportId/authenticity-override",
+    access: "operator",
+    handler: reportOverride,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/failure-reports",
+    access: failureReportAccess,
+    handler: handleFailureReportsRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/failure-reports/:reportId",
+    access: failureReportAccess,
+    handler: handleFailureReportsRequest,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/failure-reports/:reportId",
+    access: failureReportAccess,
+    handler: handleFailureReportsRequest,
+  },
+  { method: "POST", path: "/api/v1/reports/import", access: "operator", handler: reportImport },
+  { method: "POST", path: "/api/v1/reports/reprocess", access: "operator", handler: reportImport },
+  {
+    method: "POST",
+    path: "/api/v1/receipts/:receiptId/authenticity-refresh",
+    access: receiptRefreshAccess,
+    handler: refreshReceipt,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/reports/synthetic-control/resolve",
+    access: "operator",
+    handler: syntheticControl,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/assessments",
+    access: "operator",
+    handler: handleAssessmentCollection,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/assessments",
+    access: "authenticated",
+    handler: handleAssessmentCollection,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/assessments/:runId",
+    access: "authenticated",
+    handler: handleGetAssessment,
+  },
+  { method: "GET", path: "/api/v1/export", access: "authenticated", handler: handleDataExport },
+  {
+    method: "GET",
+    path: "/api/v1/scheduled-exports",
+    access: "authenticated",
+    handler: scheduledExports,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/scheduled-exports",
+    access: "operator",
+    handler: scheduledExports,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/scheduled-exports/:scheduleId",
+    access: "authenticated",
+    handler: scheduledExports,
+  },
+  {
+    method: "PATCH",
+    path: "/api/v1/scheduled-exports/:scheduleId",
+    access: "operator",
+    handler: scheduledExports,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/scheduled-exports/:scheduleId",
+    access: "operator",
+    handler: scheduledExports,
+  },
   {
     method: "GET",
     path: "/api/v1/scheduled-exports/:scheduleId/artifacts/:artifactId",
+    access: "authenticated",
+    handler: scheduledExports,
   },
-  { method: "GET", path: "/api/v1/report-surface" },
-  { method: "GET", path: "/api/v1/assessment-surface" },
-  { method: "GET", path: "/api/v1/sources" },
-  { method: "GET", path: "/api/v1/sources/onboarding" },
-  { method: "PATCH", path: "/api/v1/sources/:sourceIp/onboarding" },
-  { method: "GET", path: "/api/v1/sources/:sourceIp" },
-  { method: "PATCH", path: "/api/v1/sources/:sourceIp" },
-  { method: "POST", path: "/api/v1/sources/decisions" },
-  { method: "GET", path: "/api/v1/sources/:sourceIp/history" },
-  { method: "GET", path: "/api/v1/sources/:sourceIp/observations" },
-  { method: "GET", path: "/api/v1/tls" },
-  { method: "GET", path: "/api/v1/mta-sts/preview" },
-  { method: "GET", path: "/api/v1/domains" },
-  { method: "POST", path: "/api/v1/domains" },
-  { method: "GET", path: "/api/v1/domains/:domain" },
-  { method: "PATCH", path: "/api/v1/domains/:domain" },
-  { method: "DELETE", path: "/api/v1/domains/:domain" },
-  { method: "POST", path: "/api/v1/domains/:domain/verify" },
-  { method: "POST", path: "/api/v1/domains/:domain/provider-dns" },
-  { method: "POST", path: "/api/v1/domains/:domain/hosted-mta-sts" },
-  { method: "GET", path: "/api/v1/domains/:domain/exit" },
-  { method: "GET", path: "/api/v1/alerts/rules" },
-  { method: "PATCH", path: "/api/v1/alerts/rules/:ruleId" },
-  { method: "GET", path: "/api/v1/alerts/channels" },
-  { method: "POST", path: "/api/v1/alerts/channels" },
-  { method: "DELETE", path: "/api/v1/alerts/channels/:channelId" },
-  { method: "POST", path: "/api/v1/alerts/channels/:channelId/test" },
-  { method: "GET", path: "/api/v1/alerts/history" },
-  { method: "GET", path: "/api/v1/alerts/digests" },
-  { method: "POST", path: "/api/v1/alerts/template-trigger" },
-  { method: "GET", path: "/api/v1/rollout" },
-  { method: "GET", path: "/api/v1/diagnostics" },
-  { method: "POST", path: "/api/v1/diagnostics/counters/rebuild" },
-] as const;
+  {
+    method: "GET",
+    path: "/api/v1/report-surface",
+    access: "with-role",
+    handler: handleReportSurface,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/assessment-surface",
+    access: "authenticated",
+    handler: handleAssessmentSurface,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/sources",
+    access: "authenticated",
+    handler: handleSourceCollection,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/sources/onboarding",
+    access: "authenticated",
+    handler: handleSourceDecisionRequest,
+  },
+  {
+    method: "PATCH",
+    path: "/api/v1/sources/:sourceIp/onboarding",
+    access: "operator",
+    handler: handleSourceDecisionRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/sources/:sourceIp",
+    access: "authenticated",
+    handler: handleSourceDetail,
+  },
+  {
+    method: "PATCH",
+    path: "/api/v1/sources/:sourceIp",
+    access: "operator",
+    handler: handleSourceDecisionRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/sources/decisions",
+    access: "operator",
+    handler: handleSourceDecisionRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/sources/:sourceIp/history",
+    access: "authenticated",
+    handler: handleSourceDecisionRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/sources/:sourceIp/observations",
+    access: "authenticated",
+    handler: handleSourceObservations,
+  },
+  { method: "GET", path: "/api/v1/tls", access: "authenticated", handler: handleTlsSurface },
+  {
+    method: "GET",
+    path: "/api/v1/mta-sts/preview",
+    access: "authenticated",
+    handler: handleMtastsPreviewRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/domains",
+    access: "authenticated",
+    handler: handleDomainsRequest,
+  },
+  { method: "POST", path: "/api/v1/domains", access: "operator", handler: handleDomainsRequest },
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain",
+    access: "authenticated",
+    handler: handleDomainsRequest,
+  },
+  {
+    method: "PATCH",
+    path: "/api/v1/domains/:domain",
+    access: "operator",
+    handler: handleDomainsRequest,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/domains/:domain",
+    access: "operator",
+    handler: handleDomainsRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/domains/:domain/verify",
+    access: "operator",
+    handler: handleDomainsRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/domains/:domain/provider-dns",
+    access: domainPublicationAccess,
+    handler: handleDomainsRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/domains/:domain/hosted-mta-sts",
+    access: domainPublicationAccess,
+    handler: handleDomainsRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain/exit",
+    access: "authenticated",
+    handler: handleDomainsRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/alerts/rules",
+    access: "authenticated",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "PATCH",
+    path: "/api/v1/alerts/rules/:ruleId",
+    access: "operator",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/alerts/channels",
+    access: "authenticated",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/alerts/channels",
+    access: "operator",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/alerts/channels/:channelId",
+    access: "operator",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/alerts/channels/:channelId/test",
+    access: "operator",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/alerts/history",
+    access: "authenticated",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/alerts/digests",
+    access: "authenticated",
+    handler: handleAlertsRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/alerts/template-trigger",
+    access: "operator",
+    handler: templateTrigger,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/rollout",
+    access: "authenticated",
+    handler: handleRolloutRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/diagnostics",
+    access: "authenticated",
+    handler: handleDiagnosticsRequest,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/diagnostics/counters/rebuild",
+    access: "admin",
+    handler: handleDiagnosticsRequest,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
-const reportsPath = "/api/v1/reports";
-const reportDetailPrefix = `${reportsPath}/`;
-const assessmentsPath = "/api/v1/assessments";
-const assessmentDetailPrefix = `${assessmentsPath}/`;
-const exportPath = "/api/v1/export";
-const reportSurfacePath = "/api/v1/report-surface";
-const assessmentSurfacePath = "/api/v1/assessment-surface";
-const sourcesPath = "/api/v1/sources";
-const sourceDetailPrefix = `${sourcesPath}/`;
-const tlsPath = "/api/v1/tls";
+const reportDetailPrefix = "/api/v1/reports/";
+const assessmentDetailPrefix = "/api/v1/assessments/";
+const sourceDetailPrefix = "/api/v1/sources/";
 const allowedListQueryKeys = new Set(["policyDomain", "limit", "cursor"]);
+
+// Audit and access have always ignored empty segments. Dispatch must still see the raw path.
+function matchApiRoute(
+  method: string | undefined,
+  pathname: string,
+): ApiRouteDescriptor | undefined {
+  const actual = pathname.split("/").filter(Boolean);
+  return API_V1_ROUTES.find((route) => {
+    if (method !== undefined && route.method !== method.toUpperCase()) return false;
+    const expected = route.path.split("/").slice(1);
+    return (
+      expected.length === actual.length &&
+      expected.every((part, index) => part.startsWith(":") || part === actual[index])
+    );
+  });
+}
+
+/** Resolve role data before rate limiting, without making ordinary reads depend on role storage. */
+export function authenticateApiRequest(
+  request: Request,
+  env: AccessEnvironment,
+  verification: AccessVerificationOptions,
+) {
+  const pathname = new URL(request.url).pathname;
+  const read =
+    request.method === "GET" && !hasEmptySegment(pathname)
+      ? matchApiRoute("GET", pathname)
+      : undefined;
+  const needsRole = read
+    ? read.access !== "authenticated"
+    : pathname.startsWith(wave24Roles.ROLES_PATH) || isFailureReportsPath(pathname);
+  return authenticateAccessRequest(request, env, verification, needsRole);
+}
+
+function hasEmptySegment(pathname: string): boolean {
+  return pathname.includes("//") || pathname.endsWith("/");
+}
+
+// Unsupported methods still pass through the original write gate before the handler returns 405.
+function unmatchedWriteAccess(pathname: string): "admin" | "operator" {
+  // Even unknown descendants of these namespaces require admin access.
+  if (pathname.startsWith(wave24Roles.ROLES_PATH) || pathname.startsWith("/api/v1/proof-dns/")) {
+    return "admin";
+  }
+  const write = API_V1_ROUTES.find((route) => route.method !== "GET" && route.path === pathname);
+  return write?.access === "admin" ? "admin" : "operator";
+}
 
 export async function routeApiV1Request(
   request: Request,
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
-  const url = new URL(request.url);
-  const matchedRoute = matchApiRoute(request.method, url.pathname);
-  const route = matchedRoute ?? {
-    method: request.method.toUpperCase(),
-    path: url.pathname,
-  };
-  const auditRoute = matchedRoute ?? {
-    method: request.method.toUpperCase(),
-    path: "/api/v1/unknown",
-  };
-  if (request.method !== "GET" || route.path === "/api/v1/relay") {
-    let identity;
-    try {
-      identity = await authenticateAccessRequest(
-        request,
-        dependencies.accessEnvironment,
-        dependencies.accessVerification,
-      );
-    } catch (error) {
-      return apiAccessErrorResponse(error);
-    }
-    const decision = await authorize(identity, route, request);
-    if (!decision.allowed) {
-      const response = apiError(403, "access-denied", "Access denied");
-      await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
-      return response;
-    }
-    const response = await dispatchApiV1Request(request, {
+  const { pathname } = new URL(request.url);
+  const matched = matchApiRoute(request.method, pathname);
+  const changing = request.method !== "GET";
+  const access = matched?.access ?? (changing ? unmatchedWriteAccess(pathname) : "authenticated");
+  if (
+    !changing &&
+    (access === "authenticated" ||
+      access === "with-role" ||
+      access === failureReportAccess ||
+      (hasEmptySegment(pathname) && access !== "audited-admin"))
+  ) {
+    return dispatch(request, dependencies, pathname, matched);
+  }
+  let identity;
+  try {
+    identity = await authenticateApiRequest(
+      request,
+      dependencies.accessEnvironment,
+      dependencies.accessVerification,
+    );
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
+  const auditRoute = matched ?? { method: request.method.toUpperCase(), path: "/api/v1/unknown" };
+  // Configuration and query errors precede these handlers' stricter checks.
+  const gate =
+    access === failureReportAccess || access === domainPublicationAccess ? "operator" : access;
+  const decision = await authorize(identity, { access: gate }, request);
+  if (!decision.allowed) {
+    const response = apiError(403, "access-denied", "Access denied");
+    if (changing || access === "audited-admin")
+      await recordAuditOutcome(dependencies, identity, auditRoute, pathname, response.status);
+    return response;
+  }
+  const response = await dispatch(
+    request,
+    {
       ...dependencies,
       accessVerification: withVerifiedAccessIdentity(
         dependencies.accessVerification,
         request,
         identity,
       ),
-    });
-    if (
-      request.method !== "GET" &&
-      !(route.path === RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH && response.status === 200)
-    ) {
-      await recordAuditOutcome(dependencies, identity, auditRoute, url.pathname, response.status);
-    }
-    return response;
+    },
+    pathname,
+    matched,
+  );
+  if (
+    changing &&
+    !(matched?.path === RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH && response.status === 200)
+  ) {
+    await recordAuditOutcome(dependencies, identity, auditRoute, pathname, response.status);
   }
-  return dispatchApiV1Request(request, dependencies);
+  return response;
+}
+
+async function dispatch(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+  pathname: string,
+  matched: ApiRouteDescriptor | undefined,
+): Promise<Response> {
+  if (!hasEmptySegment(pathname)) {
+    // A literal still owns its 405 even when another method's parameter can match it.
+    const route =
+      matched?.path === pathname
+        ? matched
+        : (API_V1_ROUTES.find((entry) => entry.path === pathname) ??
+          matched ??
+          matchApiRoute(undefined, pathname));
+    // A missing source IP leaves a reserved suffix in the parameter position.
+    if (pathname === `${sourceDetailPrefix}history`)
+      return handleSourceDecisionRequest(request, dependencies);
+    if (pathname === `${sourceDetailPrefix}observations`)
+      return handleSourceObservations(request, dependencies);
+    if (
+      route &&
+      (route.handler !== handleSourceDecisionRequest ||
+        isSourceDecisionPath(pathname, request.method))
+    ) {
+      const response = await route.handler(request, dependencies);
+      if (response !== null) return response;
+    }
+  }
+  // These families validate malformed descendants themselves (including empty segments).
+  for (const handle of [
+    wave27InboundCorrespondents.handle,
+    wave24Roles.handle,
+    wave24SourceEntities.handle,
+    wave24ChannelDeliveries.handle,
+  ]) {
+    const response = await handle(request, dependencies);
+    if (response !== null) return response;
+  }
+  if (isDomainsPath(pathname)) return handleDomainsRequest(request, dependencies);
+  if (isScheduledExportsPath(pathname)) return scheduledExports(request, dependencies);
+  if (isAlertsPath(pathname)) return handleAlertsRequest(request, dependencies);
+  if (isFailureReportsPath(pathname)) return handleFailureReportsRequest(request, dependencies);
+  if (isSourceDecisionPath(pathname, request.method))
+    return handleSourceDecisionRequest(request, dependencies);
+  if (pathname.startsWith(sourceDetailPrefix))
+    return pathname.endsWith("/observations")
+      ? handleSourceObservations(request, dependencies)
+      : handleSourceDetail(request, dependencies);
+  if (pathname.startsWith(reportDetailPrefix)) return handleGetReport(request, dependencies);
+  if (pathname.startsWith(assessmentDetailPrefix))
+    return handleGetAssessment(request, dependencies);
+  return apiError(404, "route-not-found", "API route not found");
 }
 
 async function recordAuditOutcome(
   dependencies: ApiHandlerDependencies,
   identity: Parameters<typeof accessIdentityKey>[0],
-  route: ApiRouteDescriptor,
+  route: { readonly method: string; readonly path: string },
   pathname: string,
   outcome: number,
 ): Promise<void> {
@@ -244,268 +596,125 @@ async function recordAuditOutcome(
   }
 }
 
-async function dispatchApiV1Request(
+async function refreshReceipt(
   request: Request,
   dependencies: ApiHandlerDependencies,
 ): Promise<Response> {
-  const pathname = new URL(request.url).pathname;
-  if (RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN.test(pathname)) {
-    return handleReceiptAuthenticityRefresh(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      tenantId: dependencies.tenantId,
-      ...(dependencies.receiptAuthenticityRefresh === undefined
-        ? {}
-        : { refresh: dependencies.receiptAuthenticityRefresh }),
-    });
-  }
-  const inboundCorrespondentsResponse = await wave27InboundCorrespondents.handle(
-    request,
-    dependencies,
-  );
-  if (inboundCorrespondentsResponse !== null) return inboundCorrespondentsResponse;
-  const inboundSignalsResponse = await wave27InboundSignals.handle(request, dependencies);
-  if (inboundSignalsResponse !== null) return inboundSignalsResponse;
-  const inboundPostureResponse = await wave27InboundPosture.handle(request, {
+  return handleReceiptAuthenticityRefresh(request, {
     accessEnvironment: dependencies.accessEnvironment,
     accessVerification: dependencies.accessVerification,
     tenantId: dependencies.tenantId,
-    ...(dependencies.inboundExtractionLoss === undefined
+    ...(dependencies.receiptAuthenticityRefresh === undefined
       ? {}
-      : { inboundExtractionLoss: dependencies.inboundExtractionLoss }),
-    ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
-    ...(dependencies.inboundPosture === undefined
-      ? {}
-      : { inboundPosture: dependencies.inboundPosture }),
+      : { refresh: dependencies.receiptAuthenticityRefresh }),
   });
-  if (inboundPostureResponse !== null) return inboundPostureResponse;
-  const captureWindowResponse = await wave51InboundCapture.handle(request, dependencies);
-  if (captureWindowResponse !== null) return captureWindowResponse;
-  const captureDispositionResponse = await wave52InboundCaptureDisposition.handle(
-    request,
-    dependencies,
-  );
-  if (captureDispositionResponse !== null) return captureDispositionResponse;
-  const inboundSetupResponse = await wave27InboundSetup.handle(request, dependencies);
-  if (inboundSetupResponse !== null) return inboundSetupResponse;
-  const bimiReportingResponse = await wave27BimiReporting.handle(request, dependencies);
-  if (bimiReportingResponse !== null) return bimiReportingResponse;
-  const findings = await lookalikes.handle(request, dependencies);
-  if (findings) return findings;
-  const hostedSpfResponse = await wave27HostedSpf.handle(request, dependencies);
-  if (hostedSpfResponse !== null) return hostedSpfResponse;
-  const initialMtaStsResponse = await wave57InitialMtaSts.handle(request, dependencies);
-  if (initialMtaStsResponse !== null) return initialMtaStsResponse;
-  const relayResponse = await wave27Relay.handle(request, dependencies);
-  if (relayResponse !== null) return relayResponse;
-  const probeResponse = await wave27Probe.handle(request, dependencies);
-  if (probeResponse !== null) return probeResponse;
-  const rolesResponse = await wave24Roles.handle(request, dependencies);
-  if (rolesResponse !== null) return rolesResponse;
-  const auditResponse = await wave24Audit.handle(request, dependencies);
-  if (auditResponse !== null) return auditResponse;
-  const sourceEntitiesResponse = await wave24SourceEntities.handle(request, dependencies);
-  if (sourceEntitiesResponse !== null) return sourceEntitiesResponse;
-  const usageResponse = await wave24Usage.handle(request, dependencies);
-  if (usageResponse !== null) return usageResponse;
-  const retentionResponse = await wave24Retention.handle(request, dependencies);
-  if (retentionResponse !== null) return retentionResponse;
-  const registrationResponse = await wave24Registration.handle(request, dependencies);
-  if (registrationResponse !== null) return registrationResponse;
-  const dependenciesResponse = await wave24Dependencies.handle(request, dependencies);
-  if (dependenciesResponse !== null) return dependenciesResponse;
-  const dkimKeysResponse = await wave24DkimKeys.handle(request, dependencies);
-  if (dkimKeysResponse !== null) return dkimKeysResponse;
-  const reporterCoverageResponse = await wave24ReporterCoverage.handle(request, dependencies);
-  if (reporterCoverageResponse !== null) return reporterCoverageResponse;
-  const subdomainsResponse = await wave24Subdomains.handle(request, dependencies);
-  if (subdomainsResponse !== null) return subdomainsResponse;
-  const spfActivityResponse = await wave24SpfActivity.handle(request, dependencies);
-  if (spfActivityResponse !== null) return spfActivityResponse;
-  const setupJourneyResponse = await wave24SetupJourney.handle(request, dependencies);
-  if (setupJourneyResponse !== null) return setupJourneyResponse;
-  const lockdownResponse = await wave24Lockdown.handle(request, dependencies);
-  if (lockdownResponse !== null) return lockdownResponse;
-  const tlsPolicyEffectivenessResponse = await wave24TlsPolicyEffectiveness.handle(
-    request,
-    dependencies,
-  );
-  if (tlsPolicyEffectivenessResponse !== null) return tlsPolicyEffectivenessResponse;
-  const hostedBimiResponse = await wave24HostedBimi.handle(request, dependencies);
-  if (hostedBimiResponse !== null) return hostedBimiResponse;
-  const managedRecordsResponse = await wave24ManagedRecords.handle(request, dependencies);
-  if (managedRecordsResponse !== null) return managedRecordsResponse;
-  const incidentsResponse = await wave24Incidents.handle(request, dependencies);
-  if (incidentsResponse !== null) return incidentsResponse;
-  const complianceEvidenceResponse = await wave24ComplianceEvidence.handle(request, dependencies);
-  if (complianceEvidenceResponse !== null) return complianceEvidenceResponse;
-  const channelDeliveriesResponse = await wave24ChannelDeliveries.handle(request, dependencies);
-  if (channelDeliveriesResponse !== null) return channelDeliveriesResponse;
-  const searchResponse = await wave24Search.handle(request, dependencies);
-  if (searchResponse !== null) return searchResponse;
-  const spamCheckResponse = await wave24SpamCheck.handle(request, dependencies);
-  if (spamCheckResponse !== null) return spamCheckResponse;
-  const pendingChangesResponse = await wave24PendingChanges.handle(request, dependencies);
-  if (pendingChangesResponse !== null) return pendingChangesResponse;
-  const proofDnsResponse = await wave28ProofDns.handle(request, dependencies);
-  if (proofDnsResponse !== null) return proofDnsResponse;
-  const instanceResponse = await wave24Instance.handle(request, dependencies);
-  if (instanceResponse !== null) return instanceResponse;
-  if (isDomainsPath(pathname)) {
-    return handleDomainsRequest(request, dependencies);
+}
+
+async function scheduledExports(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  return handleScheduledExportsRequest(request, {
+    accessEnvironment: dependencies.accessEnvironment,
+    accessVerification: dependencies.accessVerification,
+    tenantId: dependencies.tenantId,
+    ...(dependencies.scheduledExports === undefined
+      ? {}
+      : { exports: dependencies.scheduledExports }),
+  });
+}
+
+async function templateTrigger(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  if (dependencies.templateTrigger === undefined) {
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
-  if (isScheduledExportsPath(pathname)) {
-    return handleScheduledExportsRequest(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      tenantId: dependencies.tenantId,
-      ...(dependencies.scheduledExports === undefined
-        ? {}
-        : { exports: dependencies.scheduledExports }),
-    });
+  return handleTemplateTriggerRequest(request, {
+    accessEnvironment: dependencies.accessEnvironment,
+    accessVerification: dependencies.accessVerification,
+    ...dependencies.templateTrigger,
+  });
+}
+
+async function reportImport(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  if (dependencies.reportImport === undefined || dependencies.reportSurfaces === undefined) {
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
-  if (pathname === TEMPLATE_TRIGGER_PATH) {
-    if (dependencies.templateTrigger === undefined) {
-      return apiError(500, "configuration-error", "Internal configuration error");
-    }
-    return handleTemplateTriggerRequest(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      ...dependencies.templateTrigger,
-    });
+  return handleReportImportRequest(request, {
+    accessEnvironment: dependencies.accessEnvironment,
+    accessVerification: dependencies.accessVerification,
+    tenantId: dependencies.tenantId,
+    reports: dependencies.reportSurfaces,
+    ...dependencies.reportImport,
+  });
+}
+
+async function syntheticControl(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  return handleSyntheticTriageControlRequest(request, {
+    accessEnvironment: dependencies.accessEnvironment,
+    accessVerification: dependencies.accessVerification,
+    tenantId: dependencies.tenantId,
+    ...(dependencies.syntheticTriageControls === undefined
+      ? {}
+      : { triageControls: dependencies.syntheticTriageControls }),
+  });
+}
+
+async function reportOverride(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  const queue = dependencies.reportImport?.queue;
+  if (
+    dependencies.reportSurfaces === undefined ||
+    dependencies.reportEvidence === undefined ||
+    dependencies.archive === undefined ||
+    queue === undefined
+  ) {
+    return apiError(500, "configuration-error", "Internal configuration error");
   }
-  if (isAlertsPath(pathname)) {
-    return handleAlertsRequest(request, dependencies);
-  }
-  if (pathname === OVERVIEW_PATH) {
-    return handleOverviewRequest(request, dependencies);
-  }
-  if (pathname === MTASTS_PREVIEW_PATH) {
-    return handleMtastsPreviewRequest(request, dependencies);
-  }
-  if (isFailureReportsPath(pathname)) {
-    return handleFailureReportsRequest(request, dependencies);
-  }
-  if (pathname === DIAGNOSTICS_PATH || pathname === DIAGNOSTICS_COUNTER_REBUILD_PATH) {
-    return handleDiagnosticsRequest(request, dependencies);
-  }
-  if (pathname === ROLLOUT_PATH) {
-    return handleRolloutRequest(request, dependencies);
-  }
-  if (pathname === REPORT_IMPORT_PATH || pathname === REPORT_REPROCESS_PATH) {
-    if (dependencies.reportImport === undefined || dependencies.reportSurfaces === undefined) {
-      return apiError(500, "configuration-error", "Internal configuration error");
-    }
-    return handleReportImportRequest(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      tenantId: dependencies.tenantId,
-      reports: dependencies.reportSurfaces,
-      ...dependencies.reportImport,
-    });
-  }
-  if (pathname === SYNTHETIC_TRIAGE_CONTROL_PATH) {
-    return handleSyntheticTriageControlRequest(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      tenantId: dependencies.tenantId,
-      ...(dependencies.syntheticTriageControls === undefined
-        ? {}
-        : { triageControls: dependencies.syntheticTriageControls }),
-    });
-  }
-  if (REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN.test(pathname)) {
-    const queue = dependencies.reportImport?.queue;
-    if (
-      dependencies.reportSurfaces === undefined ||
-      dependencies.reportEvidence === undefined ||
-      dependencies.archive === undefined ||
-      queue === undefined
-    ) {
-      return apiError(500, "configuration-error", "Internal configuration error");
-    }
-    return handleReportAuthenticityRequest(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      tenantId: dependencies.tenantId,
-      overrides: dependencies.reportSurfaces,
-      evidence: dependencies.reportEvidence,
-      enqueueReplay: createArchivedReplayEnqueuer({
-        archive: dependencies.archive,
-        queue,
-      }),
-    });
-  }
-  if (/^\/api\/v1\/reports\/[^/]+\/(?:raw|evidence)$/u.test(pathname)) {
-    if (
-      dependencies.archive === undefined ||
-      dependencies.reportSurfaces === undefined ||
-      dependencies.reportEvidence === undefined
-    ) {
-      return apiError(500, "configuration-error", "Internal configuration error");
-    }
-    return handleReportArchiveRequest(request, {
-      accessEnvironment: dependencies.accessEnvironment,
-      accessVerification: dependencies.accessVerification,
-      tenantId: dependencies.tenantId,
-      reports: {
-        ...dependencies.reportSurfaces,
-        ...dependencies.reportEvidence,
-      },
+  return handleReportAuthenticityRequest(request, {
+    accessEnvironment: dependencies.accessEnvironment,
+    accessVerification: dependencies.accessVerification,
+    tenantId: dependencies.tenantId,
+    overrides: dependencies.reportSurfaces,
+    evidence: dependencies.reportEvidence,
+    enqueueReplay: createArchivedReplayEnqueuer({
       archive: dependencies.archive,
-    });
-  }
-  if (pathname === reportsPath) {
-    return handleListReports(request, dependencies);
-  }
-  if (pathname === exportPath) {
-    return handleDataExport(request, dependencies);
-  }
-  if (pathname === reportSurfacePath) {
-    return handleReportSurface(request, dependencies);
-  }
-  if (pathname === assessmentSurfacePath) {
-    return handleAssessmentSurface(request, dependencies);
-  }
-  if (isSourceDecisionPath(pathname, request.method)) {
-    return handleSourceDecisionRequest(request, dependencies);
-  }
-  if (pathname === sourcesPath) {
-    return handleSourceCollection(request, dependencies);
-  }
-  if (pathname.startsWith(sourceDetailPrefix) && pathname.endsWith("/observations")) {
-    return handleSourceObservations(request, dependencies);
-  }
-  if (pathname.startsWith(sourceDetailPrefix)) {
-    return handleSourceDetail(request, dependencies);
-  }
-  if (pathname === tlsPath) {
-    return handleTlsSurface(request, dependencies);
-  }
-  if (pathname.startsWith(reportDetailPrefix)) {
-    return handleGetReport(request, dependencies);
-  }
-  if (pathname === assessmentsPath) {
-    return handleAssessmentCollection(request, dependencies);
-  }
-  if (pathname.startsWith(assessmentDetailPrefix)) {
-    return handleGetAssessment(request, dependencies);
-  }
-  return apiError(404, "route-not-found", "API route not found");
+      queue,
+    }),
+  });
 }
 
-function matchApiRoute(method: string, pathname: string): ApiRouteDescriptor | null {
-  return API_V1_ROUTES.find((route) => matchesApiRoute(route, method, pathname)) ?? null;
-}
-
-function matchesApiRoute(route: ApiRouteDescriptor, method: string, pathname: string): boolean {
-  if (route.method !== method.toUpperCase()) return false;
-  const expected = route.path.split("/").filter(Boolean);
-  const actual = pathname.split("/").filter(Boolean);
-  return (
-    expected.length === actual.length &&
-    expected.every((part, index) => part.startsWith(":") || part === actual[index])
-  );
+async function reportArchive(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  if (
+    dependencies.archive === undefined ||
+    dependencies.reportSurfaces === undefined ||
+    dependencies.reportEvidence === undefined
+  ) {
+    return apiError(500, "configuration-error", "Internal configuration error");
+  }
+  return handleReportArchiveRequest(request, {
+    accessEnvironment: dependencies.accessEnvironment,
+    accessVerification: dependencies.accessVerification,
+    tenantId: dependencies.tenantId,
+    reports: {
+      ...dependencies.reportSurfaces,
+      ...dependencies.reportEvidence,
+    },
+    archive: dependencies.archive,
+  });
 }
 
 function accessIdentityKey(identity: Record<string, unknown>): string {

@@ -5,7 +5,9 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 
 export const RETENTION_PATH = "/api/v1/retention";
 
-export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/retention" }];
+export const routes = [
+  { method: "GET", path: "/api/v1/retention", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 interface RetentionHandlerDependencies extends ApiHandlerDependencies {
   readonly retention?: RawArchiveRetentionReader;

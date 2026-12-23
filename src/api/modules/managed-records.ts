@@ -24,10 +24,15 @@ const allowedQueryKeys = new Set(["policyDomain"]);
  */
 const RESTORE_BODY_LIMIT_BYTES = 128 * 1024;
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/managed-records" },
-  { method: "POST", path: "/api/v1/managed-records/:recordKey/restore" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/managed-records", access: "authenticated", handler: handle },
+  {
+    method: "POST",
+    path: "/api/v1/managed-records/:recordKey/restore",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

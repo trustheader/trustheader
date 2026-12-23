@@ -25,11 +25,11 @@ import {
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import { hasJsonContentType, readJsonBody } from "../request-body";
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/inbound/setup" },
-  { method: "POST", path: "/api/v1/inbound/setup" },
-  { method: "PATCH", path: "/api/v1/inbound/setup" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/inbound/setup", access: "with-role", handler: handle },
+  { method: "POST", path: "/api/v1/inbound/setup", access: "operator", handler: handle },
+  { method: "PATCH", path: "/api/v1/inbound/setup", access: "operator", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 const setupPath = "/api/v1/inbound/setup";
 /** A receiving route names up to 33 domains, which take 51 KB as JSON escapes. */
@@ -55,6 +55,7 @@ export async function handle(
       request,
       context.accessEnvironment,
       context.accessVerification,
+      true,
     );
   } catch (error) {
     return apiAccessErrorResponse(error);

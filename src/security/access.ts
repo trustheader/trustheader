@@ -297,25 +297,12 @@ export function withVerifiedAccessIdentity(
   return wrapped;
 }
 
-function requiresGetRoleResolution(pathname: string): boolean {
-  return (
-    pathname.startsWith("/api/v1/roles") ||
-    pathname === "/api/v1/relay" ||
-    pathname === "/api/v1/inbound/capture-window" ||
-    pathname === "/api/v1/inbound/capture-disposition" ||
-    pathname === "/api/v1/inbound/setup" ||
-    pathname === "/api/v1/audit" ||
-    pathname === "/api/v1/report-surface" ||
-    pathname === "/api/v1/failure-reports" ||
-    pathname.startsWith("/api/v1/failure-reports/") ||
-    /^\/api\/v1\/reports\/[^/]+\/(?:raw|evidence)$/u.test(pathname)
-  );
-}
-
+/** Resolve roles for writes and for reads whose handler needs role data. */
 export async function authenticateAccessRequest(
   request: Request,
   env: AccessEnvironment,
   options: AccessVerificationOptions = {},
+  resolveReadRole = false,
 ): Promise<JWTPayload> {
   const cached = (options as InternalAccessVerificationOptions)[verifiedAccessSymbol];
   if (cached !== undefined && cached.request === request) {
@@ -335,11 +322,7 @@ export async function authenticateAccessRequest(
     return payload;
   }
   const roleEnvironment = roleResolutionEnvironment(resolvedEnvironment);
-  const pathname = new URL(request.url).pathname;
-  if (
-    roleEnvironment === null ||
-    (request.method === "GET" && !requiresGetRoleResolution(pathname))
-  ) {
+  if (roleEnvironment === null || (request.method === "GET" && !resolveReadRole)) {
     return payload;
   }
   return attachAccessAuthorization(

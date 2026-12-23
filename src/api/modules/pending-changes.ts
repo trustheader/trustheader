@@ -15,12 +15,22 @@ const allowedQueryKeys = new Set(["policyDomain"]);
 /** One domain name: under 1.7 KB with every character sent as a JSON escape. */
 const BODY_LIMIT_BYTES = 2 * 1024;
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/pending-changes" },
-  { method: "POST", path: "/api/v1/pending-changes/detect" },
-  { method: "POST", path: "/api/v1/pending-changes/:changeId/approve" },
-  { method: "POST", path: "/api/v1/pending-changes/:changeId/decline" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/pending-changes", access: "authenticated", handler: handle },
+  { method: "POST", path: "/api/v1/pending-changes/detect", access: "operator", handler: handle },
+  {
+    method: "POST",
+    path: "/api/v1/pending-changes/:changeId/approve",
+    access: "operator",
+    handler: handle,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/pending-changes/:changeId/decline",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

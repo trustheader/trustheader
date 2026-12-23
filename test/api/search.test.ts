@@ -15,7 +15,9 @@ describe("search API", () => {
     const search = { search: vi.fn(async () => emptyResult) };
     const response = await handle(request("/api/v1/search?q=%20needle%20"), dependencies(search));
 
-    expect(routes).toEqual([{ method: "GET", path: "/api/v1/search" }]);
+    expect(routes).toEqual([
+      { method: "GET", path: "/api/v1/search", access: "authenticated", handler: handle },
+    ]);
     expect(response?.status).toBe(200);
     expect(search.search).toHaveBeenCalledWith("tenant-a", "needle");
   });

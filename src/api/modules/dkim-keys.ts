@@ -11,7 +11,9 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 
 export const DKIM_KEYS_PATH = "/api/v1/dkim-keys";
 
-export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/dkim-keys" }];
+export const routes = [
+  { method: "GET", path: "/api/v1/dkim-keys", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 interface DkimKeyHandlerDependencies extends ApiHandlerDependencies {
   readonly dkimKeys?: DkimKeyObservationStore;

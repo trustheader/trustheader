@@ -4,14 +4,14 @@ import {
   type AccessVerificationOptions,
 } from "../security/access";
 import { identityKeyFromAccessPayload } from "../security/roles";
-import {
-  RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH,
-  type ReceiptAuthenticityRefreshInput,
-  type ReceiptAuthenticityRefreshResult,
+import type {
+  ReceiptAuthenticityRefreshInput,
+  ReceiptAuthenticityRefreshResult,
 } from "../storage/receipt-authenticity-refresh";
 import { authorize } from "./authorization";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
+export const receiptRefreshAccess = "operator";
 export const RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN =
   /^\/api\/v1\/receipts\/([^/]+)\/authenticity-refresh$/u;
 export type ReceiptAuthenticityRefreshOperation = (
@@ -37,15 +37,7 @@ export async function handleReceiptAuthenticityRefresh(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (
-    !(
-      await authorize(
-        identity,
-        { method: "POST", path: RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH },
-        request,
-      )
-    ).allowed
-  )
+  if (!(await authorize(identity, { access: receiptRefreshAccess }, request)).allowed)
     return apiError(403, "access-denied", "Access denied");
   if (request.method !== "POST")
     return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });

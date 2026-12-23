@@ -87,6 +87,7 @@ export async function handleReportArchiveRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
+      true,
     );
   } catch (error) {
     return apiAccessErrorResponse(error);

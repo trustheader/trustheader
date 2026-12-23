@@ -31,15 +31,40 @@ export interface IncidentHandlerDependencies {
   readonly incidentClock?: () => Date;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/incidents" },
-  { method: "GET", path: "/api/v1/incidents/:incidentId" },
-  { method: "PATCH", path: "/api/v1/incidents/:incidentId" },
-  { method: "POST", path: "/api/v1/incidents/:incidentId/acknowledge" },
-  { method: "POST", path: "/api/v1/incidents/:incidentId/resolve" },
-  { method: "GET", path: "/api/v1/incidents/:incidentId/evidence" },
-  { method: "GET", path: "/api/v1/incidents/:incidentId/takedown" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/incidents", access: "authenticated", handler: handle },
+  {
+    method: "GET",
+    path: "/api/v1/incidents/:incidentId",
+    access: "authenticated",
+    handler: handle,
+  },
+  { method: "PATCH", path: "/api/v1/incidents/:incidentId", access: "operator", handler: handle },
+  {
+    method: "POST",
+    path: "/api/v1/incidents/:incidentId/acknowledge",
+    access: "operator",
+    handler: handle,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/incidents/:incidentId/resolve",
+    access: "operator",
+    handler: handle,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/incidents/:incidentId/evidence",
+    access: "authenticated",
+    handler: handle,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/incidents/:incidentId/takedown",
+    access: "authenticated",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

@@ -4,7 +4,9 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
 export const SEARCH_PATH = "/api/v1/search";
-export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/search" }];
+export const routes = [
+  { method: "GET", path: "/api/v1/search", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 interface SearchModuleDependencies extends ApiHandlerDependencies {
   readonly search?: SearchRepository;
 }

@@ -1,5 +1,6 @@
 import type { InboundCaptureWindowStore } from "../../features/inbound/capture-window";
 import { authenticateAccessRequest } from "../../security/access";
+import { permitsAccess } from "../authorization";
 import { accessAuthorizationFromPayload } from "../../security/roles";
 import {
   type ApiHandlerDependencies,
@@ -11,10 +12,10 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 import { hasJsonContentType, readRequestBytes } from "../request-body";
 
 export const INBOUND_CAPTURE_WINDOW_PATH = "/api/v1/inbound/capture-window";
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/inbound/capture-window" },
-  { method: "POST", path: "/api/v1/inbound/capture-window" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/inbound/capture-window", access: "operator", handler: handle },
+  { method: "POST", path: "/api/v1/inbound/capture-window", access: "operator", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 interface InboundCaptureHandlerDependencies extends ApiHandlerDependencies {
   readonly captureWindow?: InboundCaptureWindowStore;
@@ -34,15 +35,13 @@ export async function handle(
       request,
       context.accessEnvironment,
       context.accessVerification,
+      true,
     );
     authorization = accessAuthorizationFromPayload(identity);
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (
-    authorization === null ||
-    (authorization.role !== "admin" && authorization.role !== "operator")
-  ) {
+  if (authorization === null || !permitsAccess(authorization, routes[0].access)) {
     return apiError(403, "access-denied", "Access denied");
   }
   if (url.search !== "") return apiInvalidRequest("Invalid request");

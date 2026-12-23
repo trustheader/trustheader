@@ -9,7 +9,9 @@ export interface UsageHandlerDependencies {
   readonly usage?: UsageRepository;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/usage" }];
+export const routes = [
+  { method: "GET", path: "/api/v1/usage", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

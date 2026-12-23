@@ -9,9 +9,14 @@ import {
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/domains/:domain/bimi-reporting" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain/bimi-reporting",
+    access: "authenticated",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export interface BimiReportingApiDependencies {
   readonly bimiReporting?: BimiReportingRepository;

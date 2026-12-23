@@ -14,14 +14,15 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { permitsAccess } from "../authorization";
 import { readRequestJsonObject } from "../request-body";
 
 export const ROLES_PATH = "/api/v1/roles";
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/roles" },
-  { method: "PUT", path: "/api/v1/roles/:identityKey" },
-  { method: "DELETE", path: "/api/v1/roles/:identityKey" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/roles", access: "admin", handler: handle },
+  { method: "PUT", path: "/api/v1/roles/:identityKey", access: "admin", handler: handle },
+  { method: "DELETE", path: "/api/v1/roles/:identityKey", access: "admin", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 interface RoleModuleDependencies extends ApiHandlerDependencies {
   readonly roles?: IdentityRoleRepository;
@@ -41,12 +42,13 @@ export async function handle(
       request,
       context.accessEnvironment,
       context.accessVerification,
+      true,
     );
     authorization = accessAuthorizationFromPayload(identity);
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (authorization?.role !== "admin") {
+  if (authorization === null || !permitsAccess(authorization, routes[0].access)) {
     return apiError(403, "access-denied", "Access denied");
   }
   if (url.search !== "") return apiError(400, "invalid-request", "Invalid request");
