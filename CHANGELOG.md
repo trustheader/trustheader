@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.3](https://github.com/trustheader/trustheader/compare/v1.1.2...v1.1.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **alerts:** alert once for each posture regression ([#130](https://github.com/trustheader/trustheader/issues/130)) ([b9e8680](https://github.com/trustheader/trustheader/commit/b9e8680a549679b1a41cfce46379b90f203df04a))
+* **alerts:** alert once for each received message ([#124](https://github.com/trustheader/trustheader/issues/124)) ([9025417](https://github.com/trustheader/trustheader/commit/9025417098689bb844c70b0941f4a141fe7f5f91))
+* **processor:** run a subject again after a restart interrupts it ([#126](https://github.com/trustheader/trustheader/issues/126)) ([5048366](https://github.com/trustheader/trustheader/commit/5048366ec74d54efac2259fe592cad04179bea53))
+
 ## [1.1.2](https://github.com/trustheader/trustheader/compare/v1.1.1...v1.1.2) (2026-12-23)
 
 
