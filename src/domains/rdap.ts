@@ -1,4 +1,5 @@
 import type { PublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
+import { parseDomain } from "../shared/domain";
 import { defaultFetch } from "../shared/fetcher";
 
 /** IANA's authoritative DNS registration bootstrap. Never replace with a redirector. */
@@ -102,7 +103,7 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
   const hostCooldowns = new Map<string, number>();
   return {
     async lookup(domain) {
-      const monitored = normalizedDomain(domain);
+      const monitored = parseDomain(domain);
       if (monitored === null) throw new Error("RDAP domain is invalid");
       let targetType:
         | "monitored-domain"
@@ -533,16 +534,6 @@ function parseCachedState(value: unknown, endpoint: string): RegistrationState {
   };
 }
 
-function normalizedDomain(value: string): string | null {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (
-    domain.length === 0 ||
-    domain.length > 253 ||
-    domain.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  )
-    return null;
-  return domain;
-}
 function isRdapBaseUrl(value: string): boolean {
   try {
     const url = new URL(value);

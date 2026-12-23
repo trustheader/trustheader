@@ -23,12 +23,7 @@ import {
 import { createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import { createPersistedTemplateTriggerResolver } from "../alerting/template-trigger-live";
-import {
-  type AlertChannelTestDelivery,
-  createAlertApiStore,
-  createAlertChannelTestAttemptStore,
-  createD1AlertStoreDatabase,
-} from "../api/alert-store";
+import { type AlertChannelTestDelivery, createAlertApiStore } from "../api/alert-store";
 import type { DelegationExitRecordInput } from "../api/domains";
 import type { ApiHandlerDependencies } from "../api/contract";
 import { apiAccessErrorResponse, apiError } from "../api/http";
@@ -936,7 +931,7 @@ async function alertApiStore(
   repository: ReturnType<typeof createAlertRepository>,
   coordinator: DurableObjectStub<TenantCoordinator> | undefined,
 ): Promise<ReturnType<typeof createAlertApiStore>> {
-  const database = createD1AlertStoreDatabase(env.DB as D1Database);
+  const database = createD1AlertDatabase(env.DB as D1Database);
   const alertHref = canonicalAlertHref(env.APPLICATION_BASE_URL);
   if (alertHref === null) {
     const unavailable: AlertChannelTestDelivery = {
@@ -975,7 +970,7 @@ async function alertApiStore(
     repository,
     createAlertChannelTestDelivery({
       delivery,
-      attempts: createAlertChannelTestAttemptStore(database),
+      attempts: repository,
     }),
     { approvedExternalHosts },
   );

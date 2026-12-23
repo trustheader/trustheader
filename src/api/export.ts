@@ -1,3 +1,4 @@
+import { parseDomain } from "../shared/domain";
 import type { AssessmentFindingRow, FindingStatus, ReportRow, SourceRow } from "../shared/types";
 import {
   authenticateAccessRequest,
@@ -57,7 +58,6 @@ const allowedQueryKeys = new Set([
   "severity",
   "limit",
 ]);
-const domainLabelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/u;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 const formulaPrefixPattern = /^[=+\-@\t\r\n]/u;
@@ -136,8 +136,7 @@ function exportQueryFromUrl(url: URL): ExportQuery | null {
     return null;
   }
 
-  const policyDomain =
-    policyDomainValue === undefined ? undefined : normalizedDomain(policyDomainValue);
+  const policyDomain = policyDomainValue === undefined ? undefined : parseDomain(policyDomainValue);
   const from = fromValue === undefined ? undefined : validatedInstant(fromValue);
   const to = toValue === undefined ? undefined : validatedInstant(toValue);
   const limit = limitValue === undefined ? DEFAULT_EXPORT_LIMIT : exportLimit(limitValue);
@@ -194,12 +193,6 @@ function singleValue(
   const values = searchParams.getAll(key);
   if (values.length === 0) return required ? null : undefined;
   return values.length === 1 ? values[0] : null;
-}
-
-function normalizedDomain(value: string): string | null {
-  const normalized = value.toLowerCase();
-  if (normalized.length === 0 || normalized.length > 253) return null;
-  return normalized.split(".").every((label) => domainLabelPattern.test(label)) ? normalized : null;
 }
 
 function validatedInstant(value: string): string | null {

@@ -5,6 +5,7 @@ import type {
   BoundedInboundHeaders,
   InboundNotAssessableMessage,
 } from "../../ingest/inbound/types";
+import { parseDomain } from "../../shared/domain";
 
 export type InboundQualityStatus = "assessable" | "not-assessable" | "unavailable";
 
@@ -166,8 +167,6 @@ const MAX_DOMAINS = 16;
 const MAX_REASON_BYTES = 1_024;
 const INBOUND_MX_STALE_AFTER_HOURS = 36;
 const MAX_TENANT_ID_LENGTH = 256;
-const DOMAIN_PATTERN =
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
 
 /**
  * Build the only MX observation that the processor should use for inbound
@@ -1091,11 +1090,7 @@ function boundedDomains(values: readonly string[]): readonly string[] {
 }
 
 function normalizedDomain(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  return normalized.includes(".") && normalized.length <= 253 && DOMAIN_PATTERN.test(normalized)
-    ? normalized
-    : null;
+  return parseDomain(value, { minLabels: 2 });
 }
 
 function isExpectedHeader(value: unknown): value is InboundExpectedHeaderName {

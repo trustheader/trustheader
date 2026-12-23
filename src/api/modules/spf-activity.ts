@@ -2,6 +2,7 @@ import type { SourceDatabase } from "../../features/sources/repository";
 import { buildSpfActivity } from "../../features/spf-activity/model";
 import { loadSpfSourceObservations } from "../../features/spf-activity/repository";
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import {
   type ApiHandlerDependencies,
   apiInvalidRequest,
@@ -36,7 +37,8 @@ export async function handle(
   }
   const policyDomains = url.searchParams.getAll("policyDomain");
   const ranges = url.searchParams.getAll("rangeDays");
-  const policyDomain = policyDomains.length === 1 ? normalizedDomain(policyDomains[0] ?? "") : null;
+  const policyDomain =
+    policyDomains.length === 1 ? parseDomain(policyDomains[0], { minLabels: 2 }) : null;
   const rangeDays = ranges.length <= 1 ? normalizedRange(ranges[0]) : null;
   if (policyDomain === null || rangeDays === null) return apiInvalidRequest();
   const database = context.sourceSurfaces as SourceDatabase | undefined;
@@ -62,14 +64,4 @@ function normalizedRange(value: string | undefined): 7 | 30 | 90 | null {
   if (value === undefined || value === "30") return 30;
   if (value === "7") return 7;
   return value === "90" ? 90 : null;
-}
-
-function normalizedDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = normalized.split(".");
-  return normalized.length <= 253 &&
-    labels.length > 1 &&
-    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? normalized
-    : null;
 }

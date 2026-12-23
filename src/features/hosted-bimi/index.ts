@@ -4,6 +4,7 @@ import {
   markIssue,
   parseMarkCertificateChain,
 } from "../../assessment/checks/bimi/certificate-parser";
+import { parseDomain } from "../../shared/domain";
 
 export const HOSTED_BIMI_LOGO_LIMIT_BYTES = 32 * 1024;
 export const HOSTED_BIMI_CERTIFICATE_LIMIT_BYTES = 256 * 1024;
@@ -360,13 +361,7 @@ function attribute(tag: SaxesTagNS, name: string): string | null {
 }
 
 export function normalizeDomain(value: string): string | null {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = domain.split(".");
-  return domain.length <= 253 &&
-    labels.length > 1 &&
-    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? domain
-    : null;
+  return parseDomain(value, { minLabels: 2 });
 }
 
 async function sha256(bytes: Uint8Array): Promise<string> {

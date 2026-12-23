@@ -9,6 +9,7 @@ import {
 import { authenticateAccessRequest } from "../../security/access";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
+import { readRequestJsonObject } from "../request-body";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/relay" },
@@ -47,7 +48,7 @@ export async function handle(
     return apiError(405, "method-not-allowed", "Method not allowed", {
       allow: "GET, POST",
     });
-  const body = await readJson(request, RELAY_MESSAGE_LIMIT_BYTES);
+  const body = await readRequestJsonObject(request, RELAY_MESSAGE_LIMIT_BYTES);
   if (body === null) return apiError(400, "invalid-request", "Invalid request");
   if (body.action === "issue") {
     const issued = await issueFromBody(body, store, context.tenantId);
@@ -114,7 +115,7 @@ export async function handleSubmission(
   const store = dependencies.relayCredentials;
   if (store === undefined)
     return apiError(500, "configuration-error", "Internal configuration error");
-  const body = await readJson(request, RELAY_MESSAGE_LIMIT_BYTES);
+  const body = await readRequestJsonObject(request, RELAY_MESSAGE_LIMIT_BYTES);
   if (body === null || !isSubmission(body)) {
     return apiError(400, "invalid-request", "Invalid request");
   }
@@ -204,41 +205,4 @@ function isSubmission(body: Record<string, unknown>): body is Record<string, unk
     typeof body.subject === "string" &&
     typeof body.text === "string"
   );
-}
-async function readJson(
-  request: Request,
-  maximum: number,
-): Promise<Record<string, unknown> | null> {
-  const declared = request.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > maximum)) return null;
-  const reader = request.body?.getReader();
-  if (reader === undefined) return null;
-  const parts: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      length += part.value.byteLength;
-      if (length > maximum) return null;
-      parts.push(part.value);
-    }
-    const value = JSON.parse(new TextDecoder().decode(concat(parts, length)));
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  } finally {
-    await reader.cancel();
-  }
-}
-function concat(parts: readonly Uint8Array[], length: number): Uint8Array {
-  const result = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    result.set(part, offset);
-    offset += part.byteLength;
-  }
-  return result;
 }

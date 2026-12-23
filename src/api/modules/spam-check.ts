@@ -7,6 +7,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
+import { readRequestBytes } from "../request-body";
 
 export const SPAM_CHECK_PATH = "/api/v1/spam-check";
 export const POSTMARK_SPAMCHECK_URL = "https://spamcheck.postmarkapp.com/filter";
@@ -61,13 +62,9 @@ export async function handle(
     return apiInvalidRequest();
   }
 
-  let bytes: Uint8Array;
-  try {
-    bytes = await readBounded(request.body, MAX_SPAM_CHECK_BYTES);
-  } catch {
-    return apiInvalidRequest();
-  }
+  const bytes = await readRequestBytes(request, MAX_SPAM_CHECK_BYTES);
   if (
+    bytes === null ||
     bytes.byteLength === 0 ||
     (declaredLength !== undefined && bytes.byteLength !== declaredLength)
   ) {
@@ -229,33 +226,6 @@ function sameRule(rule: Pick<SpamCheckRule, "score" | "description">, row: Repor
 
 function normalizeDescription(value: string): string {
   return value.trim().replace(/\s+/gu, " ");
-}
-
-async function readBounded(
-  stream: ReadableStream<Uint8Array>,
-  maximum: number,
-): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      total += next.value.byteLength;
-      if (total > maximum) throw new Error("spam-check message exceeds the upload ceiling");
-      chunks.push(new Uint8Array(next.value));
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 async function discardResponse(response: Response): Promise<void> {

@@ -10,6 +10,7 @@ import {
   type InboundAssessabilityState,
 } from "../../features/inbound/verdict-quality";
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import {
   type ApiHandlerDependencies,
   apiInvalidRequest,
@@ -284,17 +285,9 @@ function isForbiddenEvidenceKey(value: string): boolean {
 }
 
 function requiredDomain(value: unknown): string {
-  const normalized =
-    typeof value === "string" ? value.trim().toLowerCase().replace(/\.$/u, "") : "";
-  if (
-    normalized.length === 0 ||
-    !normalized.includes(".") ||
-    normalized.length > 253 ||
-    normalized.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  ) {
-    throw new Error("inbound signal domain is invalid");
-  }
-  return normalized;
+  const domain = parseDomain(value, { minLabels: 2 });
+  if (domain === null) throw new Error("inbound signal domain is invalid");
+  return domain;
 }
 
 function requiredTimestamp(value: unknown): string {

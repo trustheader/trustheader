@@ -1,3 +1,4 @@
+import { parseDomain } from "../shared/domain";
 import * as lookalikes from "./modules/lookalikes";
 import { createAuditRecorder } from "../audit/recorder";
 import { authenticateAccessRequest, withVerifiedAccessIdentity } from "../security/access";
@@ -163,7 +164,6 @@ const sourcesPath = "/api/v1/sources";
 const sourceDetailPrefix = `${sourcesPath}/`;
 const tlsPath = "/api/v1/tls";
 const allowedListQueryKeys = new Set(["policyDomain", "limit", "cursor"]);
-const domainLabelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
 export async function routeApiV1Request(
   request: Request,
@@ -790,7 +790,7 @@ function listQueryFromUrl(
     return null;
   }
 
-  const policyDomain = normalizedDomain(policyDomains[0]);
+  const policyDomain = parseDomain(policyDomains[0]);
   const cursor = cursors.length === 0 ? null : decodeListCursor(cursors[0] ?? "");
   if (cursors.length === 1 && cursor === null) return null;
   const explicitLimit = limits.length === 0 ? null : pageLimit(limits[0] ?? "");
@@ -837,7 +837,7 @@ function decodeListCursor(value: string): ListCursor | null {
     return parsed.version === 1 &&
       (parsed.resource === "reports" || parsed.resource === "assessments") &&
       typeof parsed.policyDomain === "string" &&
-      normalizedDomain(parsed.policyDomain) === parsed.policyDomain &&
+      parseDomain(parsed.policyDomain) === parsed.policyDomain &&
       Number.isSafeInteger(parsed.limit) &&
       Number(parsed.limit) >= 1 &&
       Number(parsed.limit) <= 100 &&
@@ -866,15 +866,7 @@ async function policyDomainFromAssessmentBody(request: Request): Promise<string 
     return null;
   }
   if (!isRecord(value) || Object.keys(value).length !== 1) return null;
-  return normalizedDomain(typeof value.policyDomain === "string" ? value.policyDomain : undefined);
-}
-
-function normalizedDomain(value: string | undefined): string | null {
-  if (value === undefined) return null;
-  const normalized = value.toLowerCase();
-  if (normalized.length === 0 || normalized.length > 253) return null;
-  const labels = normalized.split(".");
-  return labels.every((label) => domainLabelPattern.test(label)) ? normalized : null;
+  return parseDomain(value.policyDomain);
 }
 
 function pageLimit(value: string | undefined): number | null {

@@ -88,7 +88,7 @@ instead by the configured Email binding's own destination allowlist), while `web
 
 **An unapproved target is a permanent, non-retryable delivery failure**, not a silent skip.
 `createAlertChannelDelivery().deliver()` checks approval before attempting delivery
-(`src/alerting/channels.ts:244`) and, on failure, returns a `permanent` outcome with detail
+(`src/alerting/channels.ts`) and, on failure, returns a `permanent` outcome with detail
 `"Delivery channel {channelId} has an unsafe target."` — the same permanent-failure path used for a
 delivery channel that does not exist or has been disabled. A permanent failure is recorded and does not get retried; the
 distinction between a permanent and a retryable failure exists precisely so an unapproved target does
@@ -122,15 +122,27 @@ Chat delivery (Slack and Teams) is rate-limited at two layers, and only the seco
   (`src/alerting/channels/channel-ceiling.ts`), backed by the same tenant-scoped coordinator used
   elsewhere for claim/confirm/release semantics. This is the real authority: delivery reserves a slot
   from the durable coordinator first, and only commits the local in-memory limiter's state *after*
-  that durable reservation is confirmed (`reserveChatSlot()`, `src/alerting/channels.ts:568`) — a
+  that durable reservation is confirmed (`reserveChatSlot()`, `src/alerting/channels.ts`) — a
   confirm-before-send sequence, not a fire-and-hope one.
 
 **An unconfigured durable ceiling is a permanent delivery failure, not a fallback to the local
 limiter.** If no `ChatChannelCeiling` was supplied at all, `reserveChatSlot()` returns
 `"unconfigured"`, and the delivery path turns that into a `permanent` outcome with detail naming the
 delivery channel kind and stating plainly that notifications are disabled because the durable rate ceiling is
-not configured (`src/alerting/channels.ts:274`). A durable-ceiling call that fails at request time
-(the coordinator is unreachable) is treated differently and more leniently — a `retryable-failure`,
-since that is a transient condition rather than a missing configuration — and a reservation the
-ceiling actively declines is `suppressed`, also retryable. Only the complete absence of a configured
-ceiling is treated as permanent, because there is no sense in which retrying it later would help.
+not configured (`withheld()`, `src/alerting/channels.ts`). Retrying later would not help, so this is
+the only permanent case.
+
+**A deferral does not use up a try.** When the ceiling declines a reservation, or cannot be reached,
+the destination was never contacted. The delivery returns `deferred`, nothing is written to the
+delivery log, and the alert is tried again 61 seconds later. An hour after an event was raised, or a
+digest was closed, further deferrals are recorded as retryable failures and count as tries, so that a
+channel that stays blocked still ends. A delivery channel test makes one attempt and records a deferral as a
+retryable failure.
+
+## Tries and retries
+
+`src/alerting/delivery-attempt.ts` decides what follows every attempt: the first try of an event, its
+retries and digests. An event or digest gets three tries per delivery channel. The second follows 5
+seconds after the first and the third 10 seconds after the second, or 61 seconds in both cases when
+the failure was a rate limit. A permanent failure is not retried. An event stays `pending` while one
+of its delivery channels is, unless another has delivered it.

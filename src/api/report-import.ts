@@ -27,6 +27,7 @@ import {
 } from "../storage/archive";
 import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { readRequestBytes } from "./request-body";
 
 export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
 export const REPORT_REPROCESS_PATH = "/api/v1/reports/reprocess";
@@ -245,13 +246,8 @@ async function importReport(
     return apiInvalidRequest();
   }
 
-  let bytes: Uint8Array;
-  try {
-    bytes = await readBounded(request.body as ReadableStream<Uint8Array>, dependencies.maxRawBytes);
-  } catch {
-    return apiInvalidRequest();
-  }
-  if (declaredLength !== undefined && bytes.byteLength !== declaredLength) {
+  const bytes = await readRequestBytes(request, dependencies.maxRawBytes);
+  if (bytes === null || (declaredLength !== undefined && bytes.byteLength !== declaredLength)) {
     return apiInvalidRequest();
   }
   const receivedAt = (dependencies.now?.() ?? new Date()).toISOString();
@@ -431,33 +427,6 @@ function detectReportType(bytes: Uint8Array, extension: ArchiveKeyInput["extensi
   } catch {
     return "unknown";
   }
-}
-
-async function readBounded(
-  stream: ReadableStream<Uint8Array>,
-  maximum: number,
-): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      total += next.value.byteLength;
-      if (total > maximum) throw new Error("request body exceeds the ingest ceiling");
-      chunks.push(new Uint8Array(next.value));
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 function streamFrom(bytes: Uint8Array): ReadableStream<Uint8Array> {

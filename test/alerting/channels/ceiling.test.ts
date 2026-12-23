@@ -121,7 +121,7 @@ describe("durable chat channel ceiling", () => {
     });
 
     await expect(delivery.deliver("primary", event, { eventId: 7 })).resolves.toEqual({
-      outcome: "retryable-failure",
+      outcome: "deferred",
       statusCode: null,
       detail: "Slack notifications are rate limited; retry will be coordinated.",
     });
@@ -154,7 +154,7 @@ describe("durable chat channel ceiling", () => {
       outcome: "delivered",
     });
     await expect(delivery.deliver("primary", event, { eventId: 8 })).resolves.toEqual({
-      outcome: "retryable-failure",
+      outcome: "deferred",
       statusCode: null,
       detail: "Slack notifications are rate limited; retry will be coordinated.",
     });
@@ -214,7 +214,7 @@ describe("durable chat channel ceiling", () => {
     });
 
     await expect(delivery.deliver("primary", event, { eventId: 9 })).resolves.toEqual({
-      outcome: "retryable-failure",
+      outcome: "deferred",
       statusCode: null,
       detail:
         "Slack notifications are deferred because the durable rate ceiling is unavailable; retry will be coordinated.",
@@ -285,7 +285,7 @@ describe("durable chat channel ceiling", () => {
 
     // 11th message within the same 60s window is suppressed.
     await expect(delivery.deliver("slack-primary", event, { eventId: 11 })).resolves.toEqual({
-      outcome: "retryable-failure",
+      outcome: "deferred",
       statusCode: null,
       detail: "Slack notifications are rate limited; retry will be coordinated.",
     });

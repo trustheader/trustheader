@@ -2,12 +2,14 @@ import { isValidAlertChannelTarget } from "../alerting/channel-target";
 import { isApprovedAlertChannelTarget } from "../alerting/channels/approval";
 import { parseAlertRuleConfig } from "../alerting/engine";
 import {
+  type AlertDatabase,
   type AlertDeliveryAttempt,
   type AlertHistoryEntry,
   type AlertRepository,
   type AlertRuleRecord,
+  attemptFromRow,
+  isAttemptOutcome,
   isCanonicalTimestamp,
-  validNewAttempt,
 } from "../alerting/repository";
 import { isOneDomainRule } from "../alerting/rule-catalogue";
 import type { AlertSeverity } from "../shared/types";
@@ -37,116 +39,6 @@ export class AlertValidationError extends Error {
   }
 }
 
-export interface AlertStoreQuery {
-  readonly sql: string;
-  readonly params: readonly (string | number | null)[];
-}
-
-export interface AlertStoreDatabase {
-  all(query: AlertStoreQuery): Promise<readonly Record<string, unknown>[]>;
-  first(query: AlertStoreQuery): Promise<Record<string, unknown> | null>;
-  /** The database adapter must execute every query atomically, in order. */
-  batch(
-    queries: readonly AlertStoreQuery[],
-  ): Promise<readonly (readonly Record<string, unknown>[])[]>;
-}
-
-export function createD1AlertStoreDatabase(database: D1Database): AlertStoreDatabase {
-  return {
-    async all(query): Promise<readonly Record<string, unknown>[]> {
-      const result = await database
-        .prepare(query.sql)
-        .bind(...query.params)
-        .all();
-      return result.results;
-    },
-    first(query): Promise<Record<string, unknown> | null> {
-      return database
-        .prepare(query.sql)
-        .bind(...query.params)
-        .first();
-    },
-    async batch(queries) {
-      const results = await database.batch<Record<string, unknown>>(
-        queries.map((query) => database.prepare(query.sql).bind(...query.params)),
-      );
-      return results.map((result) => result.results);
-    },
-  };
-}
-
-export function createAlertChannelTestAttemptStore(database: AlertStoreDatabase): {
-  appendAttempt(tenantId: string, attempt: AlertDeliveryAttempt): Promise<AlertDeliveryAttempt>;
-} {
-  return {
-    async appendAttempt(tenantId, attempt) {
-      const tenant = requiredTenant(tenantId);
-      validNewAttempt(attempt);
-      if (attempt.eventId !== null || attempt.digestId !== null) {
-        throw new Error("alert test attempt is invalid");
-      }
-      const [attemptRows = [], channelRows = []] = await database.batch([
-        {
-          sql: `
-            INSERT INTO alert_delivery_attempt (
-              tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail, idempotency_key
-            )
-            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-            WHERE EXISTS (
-              SELECT 1
-              FROM alert_channel
-              WHERE tenant_id = ? AND channel_id = ?
-            )
-            RETURNING
-              tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail, idempotency_key
-          `,
-          params: [
-            tenant,
-            attempt.attemptId,
-            attempt.eventId,
-            attempt.digestId,
-            attempt.channelId,
-            attempt.attemptNumber,
-            attempt.at,
-            attempt.outcome,
-            attempt.statusCode,
-            attempt.detail,
-            attempt.idempotencyKey ?? null,
-            tenant,
-            attempt.channelId,
-          ],
-        },
-        {
-          sql: `
-            UPDATE alert_channel
-            SET
-              last_attempt_at = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
-                  THEN ?3
-                ELSE last_attempt_at
-              END,
-              last_outcome = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
-                  THEN ?4
-                ELSE last_outcome
-              END
-            WHERE tenant_id = ?1 AND channel_id = ?2
-            RETURNING tenant_id, channel_id
-          `,
-          params: [tenant, attempt.channelId, attempt.at, attempt.outcome],
-        },
-      ]);
-      if (attemptRows.length !== 1 || channelRows.length !== 1) {
-        throw new Error("alert test attempt could not update its channel");
-      }
-      assertTenantRow(channelRows[0] ?? {}, tenant, "alert channel test update");
-      return attemptFromRow(attemptRows[0] ?? {}, tenant);
-    },
-  };
-}
-
 export interface AlertTestChannel {
   readonly channelId: string;
   readonly kind: AlertChannelKind;
@@ -166,7 +58,7 @@ export interface AlertApiStoreOptions {
 type AlertReadRepository = Pick<AlertRepository, "listRules" | "listHistory">;
 
 export function createAlertApiStore(
-  database: AlertStoreDatabase,
+  database: AlertDatabase,
   repository: AlertReadRepository,
   testDelivery: AlertChannelTestDelivery,
   options: AlertApiStoreOptions = {},
@@ -647,38 +539,6 @@ function digestFromRow(row: Record<string, unknown>, tenantId: string): AlertDig
   };
 }
 
-function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDeliveryAttempt {
-  assertTenantRow(row, tenantId, "alert delivery attempt");
-  if (
-    typeof row.attempt_id !== "string" ||
-    !nullablePositiveInteger(row.event_id) ||
-    !nullableString(row.digest_id) ||
-    typeof row.channel_id !== "string" ||
-    !positiveInteger(row.attempt_number) ||
-    row.attempt_number > 3 ||
-    typeof row.at !== "string" ||
-    !isAttemptOutcome(row.outcome) ||
-    !nullableStatusCode(row.status_code) ||
-    !nullableString(row.detail) ||
-    !nullableString(row.idempotency_key) ||
-    (row.event_id !== null && row.digest_id !== null)
-  ) {
-    throw new Error("alert delivery attempt query returned an invalid row");
-  }
-  return {
-    attemptId: row.attempt_id,
-    eventId: row.event_id,
-    digestId: row.digest_id,
-    channelId: row.channel_id,
-    ...(row.idempotency_key === null ? {} : { idempotencyKey: row.idempotency_key }),
-    attemptNumber: row.attempt_number,
-    at: row.at,
-    outcome: row.outcome,
-    statusCode: row.status_code,
-    detail: row.detail,
-  };
-}
-
 function validNewChannel(
   channel: NewAlertChannel,
   approvedExternalHosts: ReadonlySet<string>,
@@ -768,10 +628,6 @@ function positiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-function nullablePositiveInteger(value: unknown): value is number | null {
-  return value === null || positiveInteger(value);
-}
-
 function nullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
@@ -782,15 +638,4 @@ function nullableCanonicalTimestamp(value: unknown): value is string | null {
 
 function nullableOutcome(value: unknown): value is AlertAttemptOutcome | null {
   return value === null || isAttemptOutcome(value);
-}
-
-function isAttemptOutcome(value: unknown): value is AlertAttemptOutcome {
-  return value === "delivered" || value === "retryable-failure" || value === "permanent-failure";
-}
-
-function nullableStatusCode(value: unknown): value is number | null {
-  return (
-    value === null ||
-    (typeof value === "number" && Number.isSafeInteger(value) && value >= 100 && value <= 599)
-  );
 }
