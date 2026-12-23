@@ -1929,6 +1929,93 @@ describe("dashboard asset version-skew protection and version affinity", () => {
     expect(runWrangler.mock.calls[3][0]).toContain(PREVIOUS_VERSIONS.processor);
   });
 
+  function runPinnedIndexRamp(pinnedIndex) {
+    const fixture = createScratchFixture({
+      workers: ["app"],
+      previousVersions: { app: PREVIOUS_VERSIONS.app },
+      newVersions: { app: NEW_VERSIONS.app },
+      appHasAssets: true,
+      clientIndexHtml: SAMPLE_CANARY_HTML,
+    });
+    const healthy = healthyFetcher();
+    const requests = [];
+    const fetcher = async (url, init) => {
+      const { pathname } = new URL(String(url));
+      const pinned = "Cloudflare-Workers-Version-Overrides" in init.headers;
+      if (pathname === "/" && pinned) {
+        requests.push("pinned-index");
+        return pinnedIndex(requests.filter((entry) => entry === "pinned-index").length);
+      }
+      if (pathname === "/api/v1/domains" && pinned) requests.push("pinned-sample");
+      return healthy(url, init);
+    };
+    const delay = vi.fn(async () => {});
+    const ramp = executeCanaryRamp({
+      cwd: fixture.dir,
+      configPath: fixture.configPath,
+      workers: ["app"],
+      versionDir: fixture.dir,
+      previousVersionsPath: fixture.previousPath,
+      clientIndexPath: fixture.clientIndexPath,
+      smokeSamples: 2,
+      settleMs: 0,
+      environment: validSmokeEnv(),
+      verifyVersionAffinity: async () => ({ verified: false, reason: "unverified" }),
+      runWrangler: () => ({ status: 0, stdout: "ok", stderr: "" }),
+      fetcher,
+      delay,
+    });
+    return { ramp, requests, delay };
+  }
+
+  const htmlPage = (body) =>
+    new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+  const previousPage = () => htmlPage(SAMPLE_CANARY_HTML.replaceAll("new123", "old456"));
+
+  it("waits for the pinned version to reach the edge before sampling it, and reports the tries", async () => {
+    const { ramp, requests, delay } = runPinnedIndexRamp((attempt) =>
+      attempt <= 2 ? previousPage() : htmlPage(SAMPLE_CANARY_HTML),
+    );
+
+    const result = await ramp;
+
+    expect(result.status).toBe("promoted");
+    expect(result.smoke.assetProbeSummary).toMatchObject({ reason: "ok", attempts: 3 });
+    expect(delay.mock.calls).toEqual([[5_000], [5_000]]);
+    expect(requests).toEqual(["pinned-index", "pinned-index", "pinned-index", "pinned-sample"]);
+  });
+
+  it("rolls back when the previous page is still served after a minute of retries", async () => {
+    const { ramp, delay } = runPinnedIndexRamp(previousPage);
+
+    const error = await ramp.catch((failure) => failure);
+
+    expect(error.message).toMatch(/dashboard asset probe failed \(html-missing-built-assets\)/u);
+    expect(error.report.status).toBe("rolled-back");
+    expect(error.report.smoke.assetProbeSummary.attempts).toBe(13);
+    expect(delay.mock.calls.reduce((total, [ms]) => total + ms, 0)).toBe(60_000);
+  });
+
+  it.each([
+    ["html-status-500", () => new Response(null, { status: 500 })],
+    [
+      "html-network-error",
+      () => {
+        throw new Error("synthetic network error");
+      },
+    ],
+  ])("does not retry %s away", async (reason, failure) => {
+    const { ramp, delay } = runPinnedIndexRamp((attempt) =>
+      attempt === 1 ? failure() : htmlPage(SAMPLE_CANARY_HTML),
+    );
+
+    const error = await ramp.catch((rejection) => rejection);
+
+    expect(error.report.status).toBe("rolled-back");
+    expect(error.report.smoke.assetProbeSummary.reason).toBe(reason);
+    expect(delay).not.toHaveBeenCalled();
+  });
+
   it("extracts unique hashed asset paths from built HTML", () => {
     expect(extractAssetPaths(SAMPLE_CANARY_HTML)).toEqual([
       "/assets/index-new123.css",
