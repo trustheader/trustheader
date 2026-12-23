@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Download data for offline analysis
 
 Use **Automation → Data export** when you need a bounded copy of report data, observed sending

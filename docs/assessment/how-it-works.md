@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: user
+---
+
 # How assessment works
 
 TrustHeader's domain assessment engine runs a fixed set of checks against a monitored domain's DNS
@@ -73,84 +78,9 @@ check's logic scoped to what it actually tests. For example `dnssec-algorithm` a
 
 ## Scoring
 
-Scoring turns a set of findings into a single number, and the rule that must hold for the product to
-be honest is this: **a skipped check contributes nothing to the numerator and nothing to the
-denominator.**
-
-Each check carries a severity — `critical`, `warn`, or `info` — which maps to a fixed weight
-(`src/assessment/scoring.ts:44`):
-
-| Severity | Weight |
-|---|---|
-| `critical` | 10 |
-| `warn` | 5 |
-| `info` | 1 |
-
-`scoreFindings()` (`src/assessment/scoring.ts:55`) turns each finding into a `ScoreComponent` with a
-`weight`, a `credit` (0 to 1), an `earnedWeight` (`weight × credit`), and an `included` flag. The
-`included` flag is set by exactly one rule: `included = finding.status !== "skipped"`
-(`src/assessment/scoring.ts:77`). A skipped finding gets `credit = 0` unconditionally (its credit is
-never computed from `creditForStatus`) and `included = false`.
-
-The domain score is then:
-
-```
-availableWeight = sum of weight for every component where included is true
-earnedWeight    = sum of earnedWeight for every component (skipped components contribute 0 by construction)
-score           = availableWeight === 0 ? null : round((earnedWeight / availableWeight) * 100, 2)
-```
-
-Because a skipped component is excluded from `availableWeight` — the denominator — and its
-`earnedWeight` is always 0, it cannot move the score in either direction. It is not the same as
-scoring it as a fail (which would count against the denominator and contribute nothing to the
-numerator, actively lowering the score) and it is not the same as scoring it as a pass (which would
-inflate the numerator). It is excluded from the calculation entirely, both sides.
-
-Credit for a non-skipped status (`creditForStatus()`, `src/assessment/scoring.ts:92`): `pass` and
-`info` earn full credit (1), `warn` earns half credit (0.5), `fail` and `error` earn no credit (0).
-
-### Worked example
-
-Take a domain with three registered checks, invented for illustration: `dmarc-policy` (critical,
-weight 10, status `pass`), `spf-record` (warn, weight 5, status `pass`), and `mx-hygiene` (critical,
-weight 10, status `fail`).
-
-```
-availableWeight = 10 + 5 + 10 = 25
-earnedWeight    = (10 × 1) + (5 × 1) + (10 × 0) = 15
-score           = round(15 / 25 × 100, 2) = 60
-```
-
-Now suppose the registry adds a fourth check, `hygiene-blocklist` (warn, weight 5), and on this
-domain it returns `skipped` because there is no observed sender evidence yet
-(`src/assessment/checks/blocklist/assessment.ts:222`):
-
-```
-availableWeight = 10 + 5 + 10 + 0 = 25   (the skipped check contributes 0, not 5)
-earnedWeight    = 15 + 0 = 15             (the skipped check contributes 0, not partial credit)
-score           = round(15 / 25 × 100, 2) = 60   — unchanged
-```
-
-Adding a check that cannot currently run left the score exactly where it was. That is the property
-the scorer is required to hold.
-
-### `null` versus zero
-
-If every registered check on a domain is `skipped` — for example a domain assessed with no resolver
-context available at all — then `availableWeight` is 0 and `score` is `null`, not `0`
-(`src/assessment/scoring.ts:65`). `grade` is likewise `null` in that case, not `"F"`
-(`src/assessment/scoring.ts:69`). A score of 0 means the product evaluated the domain's posture and
-found it fails every assessable check. A score of `null` means the product has no assessable evidence
-at all. Rendering `null` as `0`, or as any grade, would tell an operator their domain failed an
-assessment that never actually happened. The scorer keeps these two states structurally distinct
-rather than leaving a caller to conflate them by convention.
-
-!!! warning
-    A skipped check is never a pass. Assessment findings distinguish `pass` from `skipped`
-    deliberately, and — as shown above — a skipped check is excluded from both the numerator and the
-    denominator of the score. Conflating them, anywhere in a UI or an export, inflates the domain's
-    grade dishonestly. A domain-security tool that overstates a customer's posture is worse than no
-    tool.
+The engine turns a set of findings into a weighted score and a grade. A skipped check contributes
+nothing to either side of the calculation. See [Assessment scoring methodology](methodology.md) for
+the weights, the formula, the grade bands and a worked example.
 
 ## The live SMTP prober seam — wired when configured
 

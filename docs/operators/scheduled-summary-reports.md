@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: user
+---
+
 # Scheduled summary reports
 
 Use a scheduled summary when a stakeholder needs a recurring, human-readable

@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Hosted MTA-STS onboarding projection
+
+This page records a design. For how it works today, see
+[Enforce or roll back an MTA-STS policy](../../operators/mta-sts-enforcement.md).
 
 This design produces three customer-owned CNAME obligations for a monitored
 domain: `_mta-sts`, `mta-sts`, and `_acme-challenge.mta-sts`. The records

@@ -47,7 +47,7 @@ read, while repository records retain only their shape and timing.
 ## Read-only evidence queries
 
 Run these only from the neutral-cwd, explicit-config production procedure in
-[Production Wrangler configuration path](production-deploy-config.md). Bind
+[Production Wrangler configuration path](../docs/runbooks/production-deploy-config.md). Bind
 `<tenant-id>`, `<target-domain>`, `<window-start>`, and `<window-end>` outside
 the repository. Do not save raw result rows, identifiers, RDAP URLs, registrant
 handles, or configuration values in Git, the tracker, test fixtures, or a wave

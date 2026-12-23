@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: approved
+---
+
 # Public domain checker decision
+
+This page records a design. For how it works today, see
+[Security boundaries](../architecture/security-boundaries.md).
 
 Status: decision record for MSS-0270.
 Decision date: 2026-08-26.

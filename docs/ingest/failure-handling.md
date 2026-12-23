@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Failure handling
 
 What happens when something goes wrong after a report has been queued, and how an operator sees it.

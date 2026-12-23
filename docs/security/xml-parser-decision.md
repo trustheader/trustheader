@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # XML parser dependency decision
+
+This page records a design. For how it works today, see
+[Hostile input handling](../ingest/hostile-input.md).
 
 Decision date: 2026-08-20.
 

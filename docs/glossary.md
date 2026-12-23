@@ -1,5 +1,7 @@
 ---
 description: The words TrustHeader uses for tenants, domains, sources, decisions, alerts and channels, and the words to avoid.
+kind: reference
+reader: user
 ---
 
 # Glossary

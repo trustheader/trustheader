@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # TrustHeader quick start and example configuration
 
 This is the shortest path to four locally running TrustHeader Workers and a
@@ -147,65 +152,12 @@ The configuration shape is:
 }
 ```
 
-Each Worker then adds only the bindings and variables listed below. Keep every
-binding name unchanged: application code addresses the binding, not the
-underlying Cloudflare resource name.
-
-## Binding and trigger reference
-
-| Binding or trigger    | Worker(s)              | Configuration shape and safe starting point                                                                                                                           |
-| --------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ASSETS`              | App                    | `assets.binding`; directory `./dist/client`, SPA fallback and `run_worker_first: true`                                                                                |
-| `DB`                  | Processor, app, public | `d1_databases[].binding`; one shared D1 database and `migrations_dir: "migrations"`                                                                                   |
-| `ARCHIVE`             | All four               | `r2_buckets[].binding`; one private shared raw-report bucket                                                                                                          |
-| `REFERENCE_DATA`      | Processor              | `r2_buckets[].binding`; a separate bucket for refreshable public reference data                                                                                       |
-| `CACHE`               | Processor, app         | `kv_namespaces[].binding`; one shared KV cache, never a system of record                                                                                              |
-| `ANALYTICS`           | Processor, app         | `analytics_engine_datasets[].binding`; one shared sampled-rollup dataset                                                                                              |
-| `INGEST_QUEUE`        | All four               | `queues.producers[].binding`; one Queue carrying small R2 pointers                                                                                                    |
-| `INGEST_DLQ`          | Processor              | Queue producer plus a consumer for the dead-letter Queue; keep bounded retries                                                                                        |
-| `EMAIL`               | Processor, app         | `send_email[].name`; omit only if email alert delivery is intentionally unavailable                                                                                   |
-| `TENANT_COORDINATOR`  | Processor, app         | Processor defines the SQLite Durable Object and `v1` migration; app uses a service binding whose `script_name` matches the processor Worker name                      |
-| `TLSRPT_RATE_LIMITER` | Public                 | `ratelimits[].name`; use a deployment-specific namespace ID and keep the tracked 100 requests per 60 seconds until measurements justify a change                      |
-| Email handler         | Ingest                 | Email Routing trigger; production must route the reporting-domain catch-all to this Worker                                                                            |
-| Daily cron            | Processor, app         | `triggers.crons`; the tracked daily schedule is `0 12 * * *`                                                                                                         |
-| Custom route          | App, public            | `routes[].pattern` with `custom_domain: true`; use separate fictional shapes such as `dashboard.example.invalid` and `mta-sts.example.invalid` while reviewing config |
-| Observability         | All four               | `observability.logs` and `.traces`; keep `persist: true`; remove `destinations` unless matching destinations exist in the target account                              |
-
-Local files also declare extra inert D1, KV or Queue bindings where the
-emulator needs a shared persistence shape. The production contract is the
-root configuration (`wrangler.jsonc`), and the self-hosting guide explains
-how to inject deployment-specific D1 and KV identifiers without committing
-them.
-
-## Variable and secret reference
-
-String variables belong under each Worker's `vars`. Secrets must be set with
-`wrangler secret put`; never add a secret name to `vars`, because a later
-deploy can overwrite the secret with the committed value.
-
-| Key                             | Worker(s)                 | Safe example or default                             | Notes                                                                                                                                         |
-| ------------------------------- | ------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REPORTING_DOMAIN`              | All four                  | `reports.example.invalid` for review only           | Replace with the dedicated production reporting domain. It is an envelope-security boundary, not display text.                                |
-| `DEFAULT_TENANT_ID`             | All four                  | `default`                                           | Keep one identical, non-empty value across all Workers in a single-tenant installation.                                                       |
-| `OUT_OF_SCOPE_MAIL_DISPOSITION` | Ingest                    | `reject`                                            | Allowed values are `reject`, `drop` and `forward`; `reject` is the safest default.                                                            |
-| `OUT_OF_SCOPE_MAIL_FORWARD_TO`  | Ingest secret             | Unset                                               | Required only with `forward`; the value must be an already verified Email Routing destination.                                                |
-| `APPLICATION_BASE_URL`          | Processor, app            | `https://dashboard.example.invalid` for review only | Replace with the canonical app origin. It supplies absolute notification links and must be HTTPS without credentials, query or fragment.      |
-| `DETAIL_RETENTION_DAYS`         | Processor, app            | `730`                                               | Positive integer controlling derived aggregate and TLS detail retention.                                                                      |
-| `FAILURE_REPORT_RETENTION_DAYS` | Processor                 | `7`                                                 | Integer from 1 through 365 controlling raw-plus-derived failure-report retention. Failure reports may contain somebody's mail.                |
-| `MAX_RAW_REPORT_BYTES`          | Processor, app, public    | `26214400`                                          | 25 MiB. Lowering it is safe but triages larger reports; do not raise it without reviewing ingest resource limits.                             |
-| `MAX_DECOMPRESSED_BYTES`        | Ingest, processor, public | `26214400`                                          | 25 MiB mandatory hostile-input ceiling. Do not remove or casually raise it.                                                                   |
-| `DNS_RESOLVER_PRIMARY`          | Processor, app            | Keep the tracked production endpoint                | Must be an HTTPS DNS-over-HTTPS endpoint compatible with the resolver's JSON requests. Local `.invalid` values deliberately prevent live DNS. |
-| `DNS_RESOLVER_SECONDARY`        | Processor, app            | Keep the tracked production endpoint                | Must be a distinct HTTPS fallback compatible with the resolver's wire-format requests.                                                        |
-| `ACCESS_TEAM_DOMAIN`            | App secret                | No default                                          | Complete `https://<team-name>.cloudflareaccess.com` origin, without a path. Placeholder values fail closed.                                   |
-| `ACCESS_POLICY_AUD`             | App secret                | No default                                          | Exact Access application AUD tag. Placeholder and all-zero values fail closed.                                                                |
-| `LOCAL_ACCESS_ASSERTION`        | Local app only            | `synthetic-local-assertion`                         | Public fixture value accepted only by `scripts/dev/local-app.ts`; never add it to production configuration.                                   |
-| `REPORT_AUTH_DNS_TOKEN`         | `report_auth_dns` secret  | No default                                          | Zone-scoped token with DNS Read and DNS Edit on the reporting zone only.                                                                      |
-| `REPORT_AUTH_ZONE_ID`           | `report_auth_dns` secret  | No default                                          | Identifier for the same reporting zone; never a monitored customer's zone.                                                                    |
-| `WEBHOOK_SIGNING_SECRET`        | Processor, app secret     | Unset                                               | High-entropy HMAC key. Leave webhook delivery channels disabled until this secret is configured.                                              |
-
-The expected secret value shapes are also annotated in `.dev.vars.example`. Its
-placeholders are not usable credentials and must remain that way in version
-control.
+Each Worker then adds only the bindings and variables it needs. Keep every binding name unchanged:
+application code addresses the binding, not the underlying Cloudflare resource name. The
+[Configuration reference](../operations/configuration.md) lists every binding, variable and secret.
+`.dev.vars.example` shows the expected shape of each secret. `LOCAL_ACCESS_ASSERTION` is a public
+fixture value that only `scripts/dev/local-app.ts` accepts, so never add it to production
+configuration.
 
 ## Moving from local to production
 

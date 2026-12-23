@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Enforce or roll back an MTA-STS policy
 
 Use this workflow to move a stored MTA-STS policy between `testing` and

@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Observability
 
 Where TrustHeader's telemetry goes, the closed vocabulary its Workers emit against, the API error

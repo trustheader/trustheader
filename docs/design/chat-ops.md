@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Interactive chat operations
+
+This page records a design. For how it works today, see
+[Activate chat operations](../operators/chat-ops.md).
 
 Slack and Teams send signed requests to the public Worker. The authenticated application
 exposes four operations through the private `ChatProductEntrypoint` service binding.

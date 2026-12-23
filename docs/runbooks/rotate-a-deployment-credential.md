@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Rotate a deployment credential
 
 Use this page when a credential the deploy pipeline uses must be replaced — suspected exposure, a

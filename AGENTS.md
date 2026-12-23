@@ -47,6 +47,11 @@ test order and compatibility. For `review` or `code-review` use `pre-pr-review`.
 Use the terms in `docs/glossary.md` on screen, in the API and in the docs. A source decision has one set
 of words there, and "channel" always says whether it is a delivery channel or a receiving channel.
 
+## Docs
+
+Every page under `docs/` has `kind` and `reader` front matter, as `.github/docs-style.md` sets out, and
+CI runs the docs check. Contributor notes live in `contributing/`.
+
 ## Read before writing code
 
 These are frozen design documents under `.github/tracker/history/` (`doc-0004`, `doc-0005` and `doc-0003`).

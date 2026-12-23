@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: user
+---
+
 # DKIM key age and rotation
 
 The key-history surface is a projection of immutable DNS snapshots. It never

@@ -26,22 +26,4 @@ deliberately outside the shipped-data inventory.
 | Bulk-sender mandate facts                                                                                                                                | `src/assessment/checks/hygiene/bulk-sender.ts`                                            | Project-authored factual summary bundled with the source                                               | AGPL-3.0-only                                                 | Redistributable with the project. Primary references checked on 2026-08-20: [Google](https://support.google.com/a/answer/81126), [Yahoo](https://senders.yahooinc.com/best-practices/), and [Microsoft](https://techcommunity.microsoft.com/blog/microsoftdefenderforoffice365blog/strengthening-email-ecosystem-outlook%E2%80%99s-new-requirements-for-high%E2%80%90volume-senders/4399730).                                                                                           |
 | [IANA STARTTLS Validation Result Types registry](https://www.iana.org/assignments/starttls-validation-result-types/starttls-validation-result-types.xml) | `src/ingest/parse/tlsrpt.ts`                                                              | Registry facts represented in source code                                                              | [CC0-1.0](https://creativecommons.org/publicdomain/zero/1.0/) | Redistribution is permitted; no attribution is required. This manifest records the registry authority.                                                                                                                                                                                                                                                                                                                                                                                  |
 
-## Adding or refreshing data
-
-No dataset or factual catalogue is added before its redistribution terms and compatibility with
-AGPL-3.0 are confirmed. The change that introduces or refreshes it records all of the following:
-
-- its name, every local path that consumes or packages it, source URL, exact SPDX licence identifier,
-  and licence URL;
-- the checked date and the upstream version, release identifier, or content hash used;
-- whether it is bundled, fetched at runtime, or consumed as a service;
-- an explicit redistribution verdict and the evidence supporting it;
-- where any required attribution must appear in source, generated data, the application, or all
-  three;
-- any key, account, or operator-supplied credential requirement, without recording the credential;
-- the owner and procedure for refresh, validation, promotion, rollback, and removal.
-
-Runtime-derived formats carry provenance inside the derived payload when practical. Refreshes are
-promoted only after complete validation, and the last known-good version remains available for
-rollback. If terms become unclear or incompatible, stop refreshing and serving the affected data;
-do not preserve it as a silent fallback.
+Before you add or refresh a dataset, see [Contributing](https://github.com/trustheader/trustheader/blob/main/CONTRIBUTING.md#add-or-refresh-reference-data).

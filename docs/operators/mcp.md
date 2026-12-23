@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: integrator
+---
+
 # Read-only MCP access
 
 The MCP Worker gives an AI assistant a bounded, read-only view of one tenant. It is a separate

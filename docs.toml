@@ -23,9 +23,11 @@ author = "Rob Knight"
 # reads. Publishing it would put a second, competing description of every
 # surface next to the real one.
 # `maintainers.md` is maintainer-only working notes, never published.
+# `design/README.md` is the contributor note about the handoff, never published.
 exclude = [
     "design/trustheader/**",
     "maintainers.md",
+    "design/README.md",
 ]
 
 [[site.nav]]
@@ -40,8 +42,6 @@ Platform = [
     { "Data flow" = "architecture/data-flow.md" },
     { "Storage and queues" = "architecture/storage.md" },
     { "Security boundaries" = "architecture/security-boundaries.md" },
-    { "Hosted SPF zone authority" = "architecture/hosted-spf-zone-authority.md" },
-    { "Multi-tenant hosting decision" = "architecture/multi-tenant-hosting-decision.md" },
 ]
 
 [[site.nav]]
@@ -68,14 +68,12 @@ Platform = [
         { "IP to ASN" = "data-sources/ip-to-asn.md" },
         { "Public Suffix List" = "data-sources/public-suffix-list.md" },
         { "Receiving channel setup" = "data-sources/inbound-channel-setup.md" },
-        { "Provider API inbound evidence" = "data-sources/provider-api-inbound-evidence-decision.md" },
     ] },
 ]
 
 [[site.nav]]
 Alerting = [
     { "Rules and delivery channels" = "alerting/rules-and-channels.md" },
-    { "Alert rule authority" = "design/alerting-authority.md" },
 ]
 
 [[site.nav]]
@@ -94,6 +92,7 @@ Alerting = [
     { "Compliance evidence export" = "operators/compliance-evidence-export.md" },
     { "MTA-STS enforcement" = "operators/mta-sts-enforcement.md" },
     { "MCP access" = "operators/mcp.md" },
+    { "Hosted SPF" = "operators/hosted-spf.md" },
 ]
 
 [[site.nav]]
@@ -107,6 +106,8 @@ API = [
 Operations = [
     { "Quick start" = "operators/quick-start.md" },
     { "Self-hosting" = "operators/self-hosting.md" },
+    { "Data residency" = "operators/data-residency.md" },
+    { "Secure relay" = "operators/secure-relay.md" },
     { "Configuration reference" = "operations/configuration.md" },
     { Deployment = "operations/deployment.md" },
     { Observability = "operations/observability.md" },
@@ -127,23 +128,22 @@ Runbooks = [
     { "The dead-letter queue is filling" = "runbooks/dead-letter-queue.md" },
     { "Reprocess a stored report" = "runbooks/reprocess-a-report.md" },
     { "Rotate a deployment credential" = "runbooks/rotate-a-deployment-credential.md" },
-    { "Back up and restore" = "runbooks/backup-and-restore.md" },
+    { "Back up an instance" = "runbooks/back-up.md" },
+    { "Restore from a backup" = "runbooks/backup-and-restore.md" },
     { "Assessment result health" = "runbooks/assessment-result-health.md" },
     { "Inbound structure capture" = "runbooks/inbound-structure-capture.md" },
     { "Production deploy configuration" = "runbooks/production-deploy-config.md" },
-    { "Registration change evidence" = "runbooks/registration-change-evidence.md" },
 ]
 
 [[site.nav]]
-Verification = [
-    { "Test strategy" = "testing/test-strategy.md" },
-    { "SPF conformance corpus" = "testing/spf-rfc7208-conformance.md" },
-    { "Seeded corpus" = "testing/seeded-corpus.md" },
+"Security and licensing" = [
+    { "Failure-report privacy" = "security/failure-report-privacy.md" },
+    { "Access roles" = "security/roles.md" },
+    { "Dependency and licence audit" = "legal/dependency-supply-chain-and-licence-audit.md" },
 ]
 
 [[site.nav]]
 "Design records" = [
-    { Overview = "design/README.md" },
     { "Cloudflare for SaaS zone setup" = "design/cloudflare-for-saas/README.md" },
     { "Custom hostname provisioning" = "design/custom-hostname-provisioning/README.md" },
     { "Hosted MTA-STS onboarding" = "design/hosted-mta-sts-onboarding/README.md" },
@@ -157,12 +157,9 @@ Verification = [
     { "Public-domain checker decision" = "design/public-domain-checker-decision.md" },
     { "Relay provider reconciliation" = "design/relay-provider-reconciliation.md" },
     { "Trusted email routing activity" = "design/trusted-email-routing-activity.md" },
-]
-
-[[site.nav]]
-"Security and licensing" = [
+    { "Alert rule authority" = "design/alerting-authority.md" },
+    { "Hosted SPF zone authority" = "architecture/hosted-spf-zone-authority.md" },
+    { "Multi-tenant hosting decision" = "architecture/multi-tenant-hosting-decision.md" },
+    { "Provider API inbound evidence" = "data-sources/provider-api-inbound-evidence-decision.md" },
     { "XML parser decision" = "security/xml-parser-decision.md" },
-    { "Failure-report privacy" = "security/failure-report-privacy.md" },
-    { "Access roles" = "security/roles.md" },
-    { "Dependency and licence audit" = "legal/dependency-supply-chain-and-licence-audit.md" },
 ]

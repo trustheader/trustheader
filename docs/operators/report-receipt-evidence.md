@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Check what was recorded when a report arrived
 
 Use receipt evidence when you need to distinguish what was recorded at ingest from what was derived

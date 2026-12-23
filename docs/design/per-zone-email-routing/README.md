@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: approved
+---
+
 # Per-zone Email Routing as an alternative ingest mode
+
+This page records a design. For how it works today, see
+[Receiving reports](../../ingest/receiving-reports.md).
 
 ## Decision
 
@@ -18,10 +27,10 @@ All examples below use reserved names only:
 Per-zone mode is available only when all of these are true before the operator relies on the published `rua` value:
 
 1. `policy.example` is a Cloudflare DNS zone in an account the operator controls.
-2. Email Routing is enabled for that zone, including the provider-managed MX records required to receive mail.
-3. An Email Routing rule for `reports@policy.example` delivers to this deployment's ingest Worker. Any rule or catch-all must be narrowly scoped enough that unrelated mail is not collected as report input.
-4. The application has an active `per-zone-domain` address-directory entry whose key is exactly `policy.example`.
-5. The operator updates the existing DMARC record's `rua` value to `mailto:reports@policy.example`, preserving every unrelated tag and the published policy.
+1. Email Routing is enabled for that zone, including the provider-managed MX records required to receive mail.
+2. An Email Routing rule for `reports@policy.example` delivers to this deployment's ingest Worker. Any rule or catch-all must be narrowly scoped enough that unrelated mail is not collected as report input.
+3. The application has an active `per-zone-domain` address-directory entry whose key is exactly `policy.example`.
+4. The operator updates the existing DMARC record's `rua` value to `mailto:reports@policy.example`, preserving every unrelated tag and the published policy.
 
 The prerequisite is ownership and control of the DNS zone, not merely the ability to edit a DMARC TXT record. A customer-controlled resolver or a third-party DNS host is insufficient because the receiving MX and Email Routing rule are zone operations.
 
@@ -105,6 +114,8 @@ Deactivation marks the active directory identity inactive. Reactivation restores
 
 Implemented, verified by source and focused tests:
 
+- The email Worker admits `reports@` and `dmarc@` recipients outside `REPORTING_DOMAIN` as per-zone
+  candidates, and the consumer resolves directory membership after archive (`src/workers/ingest.ts`).
 - `monitored_domain.ingest_mode` and `ingest_address` model both modes; the migration constrains the valid mode/kind/key pairs and active-address uniqueness.
 - The recipient parser produces the two frozen `IngestRecipientIdentity` shapes, and the directory resolves both to the same `{ tenantId, policyDomain, ingestMode }` result.
 - The processor-facing resolver treats directory unavailability as retryable and preserves inactive, removed, unknown, and ambiguous outcomes.
@@ -113,7 +124,6 @@ Implemented, verified by source and focused tests:
 
 Not implemented or not proven:
 
-1. The email Worker currently rejects every recipient outside `REPORTING_DOMAIN` before archive or queue work. That makes the documented `reports@policy.example` entry address unreachable, even though the later identity and directory layers support it.
 2. The domain-create API currently requires `ingestMode` in the request body; it does not supply a server-side `central` default for callers that omit it.
 3. No application contract verifies that a requested per-zone domain is a controlled Cloudflare DNS zone with Email Routing/MX and a route to the ingest Worker. The UI says the operator must operate inbound mail, but it does not establish the prerequisite.
 4. No end-to-end test proves a per-zone Email Routing recipient reaches archive, Queue, durable directory resolution, and the reports surface. Existing tests prove only the identity and directory portions.
@@ -121,10 +131,9 @@ Not implemented or not proven:
 
 ## Required integration work
 
-1. **Ingest Worker owner:** replace the single reporting-namespace gate with a fail-closed admission design that accepts either the central reporting namespace or a per-zone recipient only after a safe, local classification. It must still archive, enqueue, and carry the exact recipient identity in the same order; it must not query D1 in `email()`.
-2. **Domain/API owner:** default omitted create-mode input to `central`, while preserving explicit `per-zone`; expose a typed prerequisite/verification state rather than inferring zone control from the domain spelling.
-3. **Cloud integration owner:** define the explicit authorization and verification path for Cloudflare DNS, Email Routing, MX, and the rule delivering `reports@policy.example` to the ingest Worker. This task authorizes no cloud mutation.
-4. **Test owner:** add an applied-schema plus controlled routing proof covering create, mode change, inactive/removal tombstones, and receipt through both address shapes. Use only synthetic reserved domains and payloads.
+1. **Domain/API owner:** default omitted create-mode input to `central`, while preserving explicit `per-zone`; expose a typed prerequisite/verification state rather than inferring zone control from the domain spelling.
+2. **Cloud integration owner:** define the explicit authorization and verification path for Cloudflare DNS, Email Routing, MX, and the rule delivering `reports@policy.example` to the ingest Worker. This task authorizes no cloud mutation.
+3. **Test owner:** add an applied-schema plus controlled routing proof covering create, mode change, inactive/removal tombstones, and receipt through both address shapes. Use only synthetic reserved domains and payloads.
 
 ## Verification record
 

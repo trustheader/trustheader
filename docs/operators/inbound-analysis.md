@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Inbound mail analysis
 
 Inbound analysis is an opt-in way to see authentication results and sender-domain posture from
@@ -92,11 +97,9 @@ the provider-side copy, SMTP transit, or any copy retained by upstream infrastru
 enabling the route, review your organisation's notice, legal-basis, employee-monitoring, retention
 and access-control obligations. Limit access to the authenticated administration surface.
 
-## Provider setup
+## Copy mechanism and coverage
 
-Create the tenant's inbound address in TrustHeader before changing provider routing. Start with a
-small administrative test scope, confirm the privacy and not-assessable behaviour, then expand the
-provider rule. Never use a real mailbox address as the destination.
+For the provider steps, see [Receiving channel setup](../data-sources/inbound-channel-setup.md).
 
 ### Identify the copy mechanism, not a product label
 
@@ -129,7 +132,8 @@ receiving edge honours the chain. Wrapped copies have a different bias: a wrappe
 DKIM-signed or SPF-aligned for the original sender's domain, such as a Microsoft 365 journal report,
 is rejected on DMARC whenever that sender publishes `p=reject`, so a journal route observes only
 non-enforcing senders. The wrapper's outer ARC does not establish which headers survive inside the
-original.
+original. In one production tenant, most journal reports were rejected this way, and each rejection
+can bounce to the tenant's journal undeliverable address.
 
 Stored rows cannot reveal the total number rejected before the Worker, so they provide neither a
 full-flow denominator nor a loss rate. At approximately 18:00Z, the re-sending route was narrowed to
@@ -159,90 +163,10 @@ separate, as do copies with no usable ID. This is not sender authentication or a
 message bodies. The original ID is never stored in clear; only a short-lived tenant-keyed
 correlation value is kept outside the evidence record.
 
-### Controlled provider-side measurement
+### Measuring the loss rate
 
-Cloudflare Email Routing provides a separate, per-event routing feed in the
-`emailRoutingAdaptive` GraphQL dataset. It retains the last 31 days and includes recipient, final
-event, status, matched-rule and authentication fields. That feed can measure a newly controlled
-window for one exact inbound address; it cannot reconstruct a denominator for historic stored
-survivors.
-
-An authorised operator may query a non-overlapping window of at most 31 days with an Analytics Read
-token outside the Worker. Compare the returned recipient with the target address only in memory, then
-discard the event. Do not persist or log the recipient, sender, subject, message ID or session ID.
-Request `datetime`, `to`, `eventType`, `isLastEvent`, `status`, `action`, `ruleMatched`, `spf`, `dkim`
-and `dmarc` from `emailRoutingAdaptive`; the setup guide contains the half-open bounded query shape.
-The GraphQL machine values are lowercase. For exact-target events that are both incoming and final,
-map `status: "delivered"` to handled only with `action: "worker"` and the expected nonblank Worker
-rule identifier. A documented forwarding event also uses `delivered`, so status alone is
-insufficient. Map `status: "rejected"` to pre-Worker rejected only with an empty or null rule match,
-because Cloudflare documents authentication rejection before rule matching and Worker handling after
-it. A matched-rule rejection or any other status/action/rule combination is unclassified and
-invalidates the rate rather than being guessed. Given complete query slices, `D = H + R` and loss is
-`R / D`.
-
-The result is unavailable — never zero — when a query response reaches its requested limit, a window
-has no target final events, or any final target event is unclassified. Split a limit-reaching window
-into smaller non-overlapping slices. The fail-closed operator reducer in
-`scripts/ops/pre-worker-loss.ts` accepts only privacy-minimised booleans and status classes; it does
-not perform provider reads, store provider event data, or ship in a Worker bundle. No provider read
-has yet been made, so this release records no real-traffic denominator or loss rate.
-
-### Microsoft 365 / Exchange Online
-
-Exchange Online journaling sends a journal report to an external SMTP destination. Microsoft states
-that an Exchange Online mailbox cannot be the journaling mailbox and that the original matching
-message is included unaltered as an attachment to the journal report.
-
-1. Copy the tenant-specific inbound address from TrustHeader.
-2. In the Microsoft Purview compliance portal, open **Solutions → Data lifecycle management →
-   Exchange (legacy) → Journal rules**, then create a rule.
-3. Set **Send journal reports to** to the tenant-specific inbound address.
-4. Select the intended recipients. For authentication analysis that includes self-spoofed messages,
-   use the **Global** message scope. Exchange classifies a message whose SMTP `MAIL FROM` uses an
-   accepted domain as internal even when it arrived anonymously, so an External-only rule can miss
-   that case.
-5. Enable the rule only after reviewing the full-copy privacy impact and your alternate-journal
-   failure handling. The ingest pipeline classifies and drops outbound copies produced by the Global
-   scope; that downstream filtering does not reduce what Exchange sends over SMTP.
-6. Send a controlled inbound test and confirm that the application reports receipt. Do not infer
-   header survival from successful journal delivery: Microsoft does not document whether the
-   receiving `Authentication-Results` header survives in the journalled copy.
-
-Monitor journal non-delivery reports (NDRs). Keep the journaling NDR mailbox outside every route
-that copies mail to the TrustHeader inbound address, including dual-delivery rules. The attached
-message in an NDR describes a failed delivery, not another observation of its sender. Standard
-delivery status notifications that reach an enabled inbound address are dropped before admission.
-Count them in the ingest rejection logs under `inbound-delivery-status-notification`; they are not
-MIME extraction failures in the dashboard's extraction-loss count. Microsoft documents retries for
-an unavailable journaling mailbox, but a successful rule does not guarantee complete evidence.
-
-Expect a steady stream of them. Journal reports are system messages that Exchange Online does not
-DKIM-sign, and tenant mail flow rules do not apply to them. The receiving service rejects every
-journal report whose original sender publishes an enforcing DMARC policy, and it has no exemption
-setting. This route therefore covers only senders that do not enforce DMARC; do not read its
-evidence as representative of all inbound mail.
-
-### Google Workspace / Gmail
-
-Use Gmail dual delivery with Gmail as the primary server and the TrustHeader route as the secondary
-destination:
-
-1. Add the reporting route as a non-Gmail host in the Admin console's **Add Route** setting. Route
-   copies to the tenant-specific inbound address, not to a person's mailbox.
-2. Open **Apps → Google Workspace → Gmail → Routing** and add a routing rule for the smallest test
-   organisational unit or group.
-3. Select **Inbound messages** only. Under **Modify message → Also deliver to**, add the secondary
-   recipient, choose **Advanced**, enable **Change route**, and select the route created in step 1.
-4. Save the recipient and routing rule. Google notes that changes can take up to 24 hours.
-5. Send a controlled message from outside the organisation and confirm receipt. Do not treat a
-   delivered copy as proof that its authentication headers survived: Google does not document that
-   property, and the commonly observed `mx.google.com` authentication service identifier still
-   requires an operator-controlled capture before it can be relied upon.
-
-Do not select internal outbound messages for this capability. It is intended to describe received
-mail, and duplicating outbound traffic expands the privacy surface without making inbound verdicts
-more reliable.
+Stored rows cannot give a denominator. To measure one for a new, controlled window, follow
+[Measure the pre-Worker loss rate](../data-sources/inbound-channel-setup.md#measure-the-pre-worker-loss-rate).
 
 ## Published bounds
 

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Triage unresolved arrivals for one domain
 
 Use the domain-keyed triage view when an arrival was attributed to a monitored policy domain but

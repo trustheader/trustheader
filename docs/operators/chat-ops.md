@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Activate chat operations
 
 You can enable Slack and Teams separately. The public callback routes exist even

@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: proposed
+---
+
 # Trusted Email Routing activity source
+
+This page records a design. For how it works today, see
+[Receiving reports](../ingest/receiving-reports.md).
 
 ## Status and purpose
 

@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Audit log
 
 The authenticated audit log records every non-GET application API response after authorization and

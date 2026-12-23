@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: integrator
+---
+
 # Supported data export
 
 The authenticated application exposes this capability at `/data-export` under **Data export**.

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Operational liveness
 
 Start by checking the alert's evaluation state and the last delivery of the relevant telemetry.

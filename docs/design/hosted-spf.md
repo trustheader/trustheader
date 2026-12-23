@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Hosted dynamic SPF serving
+
+This page records a design. For how it works today, see
+[Hosted SPF](../operators/hosted-spf.md).
 
 Status: implemented in the control plane, reporting-zone publisher (`report_auth_dns`), D1 storage
 and authenticated domain UI. Live DNS publication remains gated on each deployment configuring its

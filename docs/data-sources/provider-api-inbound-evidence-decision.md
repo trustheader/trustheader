@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: approved
+---
+
 # Provider API inbound-evidence decision
+
+This page records a design. For how it works today, see
+[Inbound mail analysis](../operators/inbound-analysis.md).
 
 Status: decision record for MSS-0307 (evaluate opt-in provider API inbound-evidence routes).
 Decision date: 2026-08-26.

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Leaving delegated mail-security hosting
 
 The exit bundle lets an operator restore direct control of the DMARC, MTA-STS,

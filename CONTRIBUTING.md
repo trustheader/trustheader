@@ -30,6 +30,44 @@ and the [reference-data inventory](docs/data-sources/README.md) before changing
 a package, Worker binding, or reference-data source. A dataset that lacks a
 documented AGPL-compatible redistribution position must not be bundled.
 
+### Add a DKIM selector
+
+Add static selectors only when an operator's current public documentation identifies an exact selector. Record the operator and the primary source URL alongside the selector. Do not add values copied from customer DNS, private accounts, telemetry, or a list whose redistribution terms are unknown.
+
+Add a rotation convention only when it can be represented with the existing UTC `{YYYYMM}` or `{YYYYMMDD}` placeholders and a bounded look-behind/look-ahead window. Keep the total query budget proportionate to the value of a fallback probe.
+
+Changes must preserve the catalogue metadata: `bestEffort: true`, `complete: false`, the limitation text, and this contribution guide path. API and UI consumers must expose that limitation with the results.
+
+### Add or refresh reference data
+
+No dataset or factual catalogue is added before its redistribution terms and compatibility with
+AGPL-3.0 are confirmed. The change that introduces or refreshes it records all of the following:
+
+- its name, every local path that consumes or packages it, source URL, exact SPDX licence identifier,
+  and licence URL;
+- the checked date and the upstream version, release identifier, or content hash used;
+- whether it is bundled, fetched at runtime, or consumed as a service;
+- an explicit redistribution verdict and the evidence supporting it;
+- where any required attribution must appear in source, generated data, the application, or all
+  three;
+- any key, account, or operator-supplied credential requirement, without recording the credential;
+- the owner and procedure for refresh, validation, promotion, rollback, and removal.
+
+Runtime-derived formats carry provenance inside the derived payload when practical. Refreshes are
+promoted only after complete validation, and the last known-good version remains available for
+rollback. If terms become unclear or incompatible, stop refreshing and serving the affected data;
+do not preserve it as a silent fallback.
+
+### Contributor notes
+
+Notes for people changing the project live in [`contributing/`](contributing/), not in the
+published `docs/`:
+
+- [Test strategy](contributing/test-strategy.md)
+- [Local seeded corpus](contributing/seeded-corpus.md)
+- [SPF conformance corpus](contributing/spf-rfc7208-conformance.md)
+- [Registration change evidence](contributing/registration-change-evidence.md)
+
 ### Development setup
 
 You need Git, Node.js 24 or newer and [`just`](https://just.systems/). From a clean checkout:

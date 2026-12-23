@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: approved
+---
+
 # Multi-tenant hosting decision
+
+This page records a design. For how it works today, see
+[Security boundaries: tenancy](security-boundaries.md#tenancy).
 
 Status: decision record for MSS-0269.
 Decision date: 2026-08-26.

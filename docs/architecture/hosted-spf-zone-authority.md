@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Hosted SPF zone authority — owner decision
+
+This page records a design. For how it works today, see
+[Hosted SPF](../operators/hosted-spf.md).
 
 ## Status and authority
 

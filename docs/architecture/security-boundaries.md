@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Security boundaries
 
 This is the first page a security reviewer should read. It covers where the dashboard is and is not

@@ -201,50 +201,12 @@ decompressed-size and container-nesting ceilings while streaming, and treats the
 at-least-once and unordered. Raw bodies are never placed in queue messages. DNS queries from
 Workers use DNS-over-HTTPS through the shared bounded resolver (`src/shared/resolver.ts`).
 
-## Architecture details
-
-### Nine Workers
-
-All nine Workers are deployed from `wrangler.jsonc`:
-
-| Worker (`env`) | Responsibility | Reachability |
-| --- | --- | --- |
-| `ingest` | Email Routing handler. Admits or rejects inbound report and inbound-analysis mail, writes raw report bytes to R2 or extracts bounded inbound metadata, and enqueues pointer messages. | Anonymous SMTP via Cloudflare Email Routing; no HTTP surface |
-| `processor` | Queue consumer and scheduled Worker (`0 12 * * *` and `*/5 * * * *`). Hardens, decodes, parses, stores and enriches reports; runs scheduled assessments, lookalike/blocklist/RDAP checks, alert evaluation, digests, exports and retention expiry. | No public HTTP surface |
-| `app` | Authenticated React console, `/api/v1` API, `/source` AGPL notice, `PendingChangeWorkflow`, and daily authorisation-cleanup cron. | Cloudflare Access plus mandatory in-code JWT verification |
-| `public` | Anonymous HTTPS surface for hosted MTA-STS policies, hosted BIMI assets, `POST /v1/tls` TLS-report ingest, and signed chat callbacks (`CHAT_PRODUCT` RPC to `app`). | Public by requirement; no dashboard routes |
-| `mcp` | Read-only Streamable HTTP MCP endpoint (`/mcp`) for tenant-scoped domains, reports, sources, assessments and alerts. | Dedicated `workers.dev`; bearer-token protected |
-| `report_auth_dns` | Non-HTTP reporting-zone DNS publisher for external DMARC report-authorisation and dynamic hosted-SPF TXT records. `fetch` returns 404 unconditionally; reachable only via `app`'s `REPORT_AUTH_DNS` service binding with a bind-time tenant. | No external surface |
-| `smtp_probe` | Route-less singleton Cloudflare Container Worker (`SmtpProbeContainer`) performing signed port-25 STARTTLS, certificate and DANE probes. Reachable only via `processor`'s `SMTP_PROBE` service binding. | No external surface |
-| `relay_control` | Route-less D1-backed control plane for secure relay admission, policy checks and state. Reachable only via `relay`'s `RELAY_CONTROL` service binding. | No external surface |
-| `relay` | Isolated outbound email relay Worker with its own custom domain, `EMAIL` send binding and fixed `RELAY_FROM_ADDRESS`; holds no D1 or Secrets Store bindings. | Dedicated custom domain; calls `relay_control` over RPC |
-
-The local development harness starts four of these (`app`, `ingest`, `processor` and `public`).
-The remaining Workers (`report_auth_dns`, `mcp`, `smtp_probe`, `relay_control` and `relay`) are
-validated by unit tests and `just deploy-dry-run`.
-
-### Storage and delivery split
-
-| Resource | Role | Retention and authority |
-| --- | --- | --- |
-| R2 `ARCHIVE` | Immutable raw archive under `raw/{report_type}/{received_date}/{ulid}.{ext}` bound to `ingest`, `processor`, `app` and `public`. | System of record for non-failure aggregate, TLS and unknown reports. Failure-sensitive raw objects expire raw-first under `FAILURE_REPORT_RETENTION_DAYS`. |
-| R2 `HOSTED_ASSETS` | Hosted BIMI asset storage bound to `app` and `public`. | Separate from raw report evidence and inbound copies. |
-| R2 `REFERENCE_DATA` | Versioned Public Suffix List and IP-to-ASN datasets bound to `processor` and `app`. | Mutable, refreshable reference data; previous good version is retained on refresh failure. |
-| D1 `DB` | Tenant-scoped relational state bound to every Worker except `relay`: reports, sources, domains, assessments, alerts, hosted policies, inbound metadata, audit log and triage. | Rolling detail windows with D1 uniqueness constraints for durable deduplication. |
-| Analytics Engine `ANALYTICS` | Sampled report rollups bound to `processor` and `app`. | Derived trend and volume data; queries weight `_sample_interval`. |
-| KV `CACHE` | Bounded DNS and enrichment cache bound to `processor` and `app`. | Non-authoritative; never used for counters, locks or deduplication. |
-| Queues `INGEST_QUEUE` / `INGEST_DLQ` | Pointer queue and dead-letter queue carrying R2 keys and metadata from `ingest`, `public` and `app` to `processor`. | At-least-once delivery; idempotent processing with dead-letter triage. |
-| Durable Objects & Workflow | `TenantCoordinator`, `InboundAdmissionState`, `PreQueueDurableInbox`, `InboundExtractionCounterState`, `AuthenticatedApiRateLimiter`, `MtaStsPublicationCoordinator`, `ChatThreadState`, `ReleaseProofState`, `SmtpProbeContainer`, and `PendingChangeWorkflow`. | Serialised per-tenant state, admission control, rate limiting, container lifecycle and approval workflows. |
-| `EMAIL` | Outbound Send Email binding on `processor`, `app` (destination allowlisted) and `relay`. | Used for alert/digest notifications, scheduled summaries and isolated relay delivery. |
-
-Every D1 table is tenant-scoped, including single-tenant deployments (`default` is a real tenant
-key, never a reason to omit tenant predicates).
-
 ## Documentation
 
 | Topic | Document |
 | --- | --- |
 | Architecture and security boundaries | [Overview](docs/architecture/overview.md), [Data flow](docs/architecture/data-flow.md), [Security boundaries](docs/architecture/security-boundaries.md) |
+| Contributing | [Contributing](CONTRIBUTING.md), [Test strategy](contributing/test-strategy.md) |
 | Self-hosting and configuration | [Quick start](docs/operators/quick-start.md), [Self-hosting](docs/operators/self-hosting.md), [Configuration reference](docs/operations/configuration.md) |
 | API and MCP | [Application API](docs/api/README.md), [MCP access](docs/operators/mcp.md) |
 | Operations and runbooks | [Deployment](docs/operations/deployment.md), [Ingest runbook](docs/runbooks/ingest-not-producing-reports.md) |

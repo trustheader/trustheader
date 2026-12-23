@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: proposed
+---
+
 # Relay provider reconciliation boundary
+
+This page records a design. For how it works today, see
+[Secure relay](../operators/secure-relay.md).
 
 ## Status and scope
 

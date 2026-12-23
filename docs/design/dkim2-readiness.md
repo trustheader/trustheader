@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: proposed
+---
+
 # DKIM2 readiness assessment
+
+This page records a design. For how it works today, see
+[How assessment works](../assessment/how-it-works.md).
 
 ## Decision
 

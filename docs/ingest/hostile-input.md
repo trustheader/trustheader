@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Hostile input handling
 
 The report ingest address is published in DNS. Anyone can mail it anything, and there is no

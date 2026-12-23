@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: approved
+---
+
 # Cloudflare for SaaS zone setup
+
+This page records a design. For how it works today, see
+[Self-hosting: add a monitored domain](../../operators/self-hosting.md#9-add-a-monitored-domain-and-publish-dmarc-records).
 
 This is the attended setup design for serving customer-controlled vanity hostnames through the
 public Worker. It records prerequisites, resource shapes, ordering, evidence, and rollback. It does

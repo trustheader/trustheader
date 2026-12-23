@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Sending sources
 
 The sources page treats a named sending service as the primary row and decision unit. IP addresses

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Deployment
 
 How a commit on `main` becomes a release, and how an operator's deployment workflow takes that

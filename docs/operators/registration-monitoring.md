@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: user
+---
+
 # Registration monitoring
 
 The registration portfolio reads active monitored domains from their

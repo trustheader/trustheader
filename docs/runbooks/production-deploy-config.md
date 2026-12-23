@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Production Wrangler configuration path
 
 Production Wrangler commands must use a neutral working directory and an explicit configuration

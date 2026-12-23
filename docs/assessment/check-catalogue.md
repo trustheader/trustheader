@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # Check catalogue
 
 This is the reference for every check TrustHeader's assessment engine runs. For how the engine

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Assessment result health
 
 This gate detects assessment checks that stop producing useful results across all active monitored
