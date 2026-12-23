@@ -1,16 +1,20 @@
 import type { AlertSeverity } from "../shared/types";
-import { deliveryIdempotencyKey } from "./channels/webhook-delivery";
 import {
-  type AlertDispatchRequest,
-  isChatCeilingDeferral,
-  isRateLimitedFailure,
-  MAX_CAPACITY_DEFERRAL_MS,
-} from "./engine";
-import type { AlertAttemptOutcome, AlertDatabase, AlertQuery } from "./repository";
-
-const RETRY_BASE_MS = 5_000;
-const RATE_LIMIT_RETRY_DELAY_MS = 61_000;
-const MAX_ATTEMPTS = 3;
+  type AlertAttemptOutcome,
+  type AlertDeliveryResult,
+  attemptDelivery,
+  capacityWaitExpired,
+  concludeEvent,
+  type DeliveryAttemptStore,
+  type EventClaim,
+  type EventClaimCoordinator,
+  earliest,
+  holdEventClaim,
+  MAX_DELIVERY_ATTEMPTS,
+  retryReadyAt,
+} from "./delivery-attempt";
+import type { AlertDispatchRequest } from "./engine";
+import type { AlertDatabase, AlertQuery } from "./repository";
 
 export interface RetryableEventChannel {
   readonly eventId: number;
@@ -60,27 +64,12 @@ export interface FrozenAlertDigest extends PendingAlertDigest {
   readonly members: readonly AlertDigestMember[];
 }
 
-export interface AlertMaintenanceStore {
+export interface AlertMaintenanceStore extends DeliveryAttemptStore {
   listEventDeliveryObligations(tenantId: string): Promise<readonly RetryableEventChannel[]>;
   listOpenDigests?(tenantId: string, frozenSince: string): Promise<readonly OpenAlertDigest[]>;
   listPendingDigests(tenantId: string): Promise<readonly PendingAlertDigest[]>;
   freezeDigest(tenantId: string, digestId: string, periodEnd: string): Promise<FrozenAlertDigest>;
   loadDigest(tenantId: string, digestId: string): Promise<FrozenAlertDigest>;
-  appendAttempt(
-    tenantId: string,
-    attempt: {
-      attemptId: string;
-      eventId: number | null;
-      digestId: string | null;
-      channelId: string;
-      idempotencyKey?: string;
-      attemptNumber: number;
-      at: string;
-      outcome: AlertAttemptOutcome;
-      statusCode: number | null;
-      detail: string | null;
-    },
-  ): Promise<void>;
   setEventDeliveryState(
     tenantId: string,
     eventId: number,
@@ -95,17 +84,7 @@ export interface AlertMaintenanceStore {
   ): Promise<void>;
 }
 
-export interface AlertMaintenanceCoordinator {
-  claimEvent?(
-    key: string,
-    withinMs: number,
-  ): Promise<{
-    claimed: boolean;
-    claimToken: string | null;
-    suppressedUntil: number | null;
-  }>;
-  deferEvent(key: string, claimToken: string, withinMs: number): Promise<void>;
-  confirmEvent(key: string, claimToken: string): Promise<boolean>;
+export interface AlertMaintenanceCoordinator extends EventClaimCoordinator {
   scheduleNextRun(kind: "alert-evaluation", atEpochMs: number): Promise<void>;
 }
 
@@ -119,12 +98,6 @@ export interface AlertEventChannelDelivery {
 
 export interface AlertDigestDelivery {
   deliver(digest: FrozenAlertDigest): Promise<AlertDeliveryResult>;
-}
-
-export interface AlertDeliveryResult {
-  readonly outcome: AlertAttemptOutcome;
-  readonly statusCode: number | null;
-  readonly detail: string | null;
 }
 
 export class AlertMaintenanceProcessor {
@@ -165,7 +138,7 @@ export class AlertMaintenanceProcessor {
           obligation.lastOutcome === "delivered" || obligation.anotherChannelDelivered,
       );
       let retryable = false;
-      let rateLimitDeferred = false;
+      let awaitsCapacity = false;
       for (const obligation of obligations) {
         if (deadlineReached(this.#now(), options.deadlineAt)) {
           await this.#coordinator.scheduleNextRun("alert-evaluation", this.#now().getTime());
@@ -177,26 +150,24 @@ export class AlertMaintenanceProcessor {
         ) {
           continue;
         }
-        if (obligation.attemptNumber > MAX_ATTEMPTS) continue;
+        if (obligation.attemptNumber > MAX_DELIVERY_ATTEMPTS) continue;
         const now = this.#now();
         if (
           deferredChannels.has(obligation.channelId) &&
-          !capacityDeferralExpired(obligation.createdAt, now)
+          !capacityWaitExpired(obligation.createdAt, now)
         ) {
+          // The deferral that put the channel in the set has already set the next run.
           retryable = true;
-          rateLimitDeferred = true;
-          nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
+          awaitsCapacity = true;
           continue;
         }
         if (obligation.lastOutcome === "retryable-failure") {
           const lastAttemptAt = obligation.lastAttemptAt;
           if (lastAttemptAt !== null) {
-            const rateLimited = isRateLimitedFailure(
-              obligation.lastStatusCode,
-              obligation.lastDetail,
-            );
-            const readyAt =
-              Date.parse(lastAttemptAt) + retryDelayMs(obligation.attemptNumber - 1, rateLimited);
+            const readyAt = retryReadyAt(lastAttemptAt, obligation.attemptNumber - 1, {
+              statusCode: obligation.lastStatusCode ?? null,
+              detail: obligation.lastDetail ?? null,
+            });
             if (Number.isFinite(readyAt) && now.getTime() < readyAt) {
               retryable = true;
               nextRunAt = earliest(nextRunAt, readyAt);
@@ -204,72 +175,48 @@ export class AlertMaintenanceProcessor {
             }
           }
         }
-        const result = await safeDeliver(() =>
-          this.#eventDelivery.deliver(obligation.channelId, obligation.request, {
-            eventId: obligation.eventId,
-          }),
-        );
-        if (
-          isChatCeilingDeferral(result.outcome, result.statusCode, result.detail) &&
-          !capacityDeferralExpired(obligation.createdAt, now)
-        ) {
-          deferredChannels.add(obligation.channelId);
-          rateLimitDeferred = true;
-          retryable = true;
-          nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
-          continue;
-        }
-        await this.#store.appendAttempt(tenantId, {
-          attemptId: this.#id(),
-          eventId: obligation.eventId,
-          digestId: null,
+        const settlement = await attemptDelivery({
+          store: this.#store,
+          tenantId,
+          parent: { eventId: obligation.eventId },
           channelId: obligation.channelId,
-          idempotencyKey: deliveryIdempotencyKey({
-            eventId: obligation.eventId,
-            channelId: obligation.channelId,
-          }),
           attemptNumber: obligation.attemptNumber,
-          at: now.toISOString(),
-          ...result,
+          waitingSince: obligation.createdAt,
+          deliver: () =>
+            this.#eventDelivery.deliver(obligation.channelId, obligation.request, {
+              eventId: obligation.eventId,
+            }),
+          now: this.#now,
+          id: this.#id,
         });
-        delivered ||= result.outcome === "delivered";
-        if (result.outcome === "retryable-failure" && obligation.attemptNumber < MAX_ATTEMPTS) {
+        if (settlement.next === "delivered") delivered = true;
+        if (settlement.next === "retry") {
           retryable = true;
-          const rateLimited = isRateLimitedFailure(result.statusCode, result.detail);
-          rateLimitDeferred ||= rateLimited;
-          nextRunAt = earliest(
-            nextRunAt,
-            now.getTime() + retryDelayMs(obligation.attemptNumber, rateLimited),
-          );
+          awaitsCapacity ||= settlement.awaitsCapacity;
+          nextRunAt = earliest(nextRunAt, settlement.retryAt);
+          if (settlement.record === null) deferredChannels.add(obligation.channelId);
         }
       }
       const first = obligations[0];
       if (first === undefined) continue;
-      if (delivered) {
-        if (first.deliveryState === "pending") {
-          await this.#store.setEventDeliveryState(
-            tenantId,
-            first.eventId,
-            "delivered",
-            this.#now().toISOString(),
-          );
-          await this.#confirm(first);
-        }
-      } else if (!retryable) {
-        await this.#store.setEventDeliveryState(
+      const claim: EventClaim = {
+        eventKey: first.eventKey,
+        claimToken: first.claimToken,
+        dedupeWindowSeconds: first.request.dedupeWindowSeconds,
+      };
+      if (!delivered && retryable) {
+        // A retry can be the first attempt to meet a limit.
+        if (awaitsCapacity) await holdEventClaim(this.#coordinator, claim);
+      } else if (!delivered || first.deliveryState === "pending") {
+        await concludeEvent({
+          store: this.#store,
+          coordinator: this.#coordinator,
           tenantId,
-          first.eventId,
-          "failed",
-          this.#now().toISOString(),
-        );
-        await this.#confirm(first);
-      } else if (rateLimitDeferred && first.eventKey !== null && first.claimToken !== null) {
-        // A retry can be the first attempt to encounter a rate limit.
-        await this.#coordinator.deferEvent(
-          first.eventKey,
-          first.claimToken,
-          Math.min(MAX_CAPACITY_DEFERRAL_MS, first.request.dedupeWindowSeconds * 1000),
-        );
+          eventId: first.eventId,
+          claim,
+          state: delivered ? "delivered" : "failed",
+          at: this.#now(),
+        });
       }
     }
     if (nextRunAt !== null) {
@@ -325,7 +272,7 @@ export class AlertMaintenanceProcessor {
       }
       if (
         candidate.lastOutcome === "permanent-failure" ||
-        candidate.attemptNumber >= MAX_ATTEMPTS
+        candidate.attemptNumber >= MAX_DELIVERY_ATTEMPTS
       ) {
         await this.#store.failDigestAndCarryForward(tenantId, candidate.digestId, this.#id());
         continue;
@@ -335,9 +282,10 @@ export class AlertMaintenanceProcessor {
         if (lastAttemptAt === null) {
           throw new Error("retryable digest has no attempt timestamp");
         }
-        const rateLimited = isRateLimitedFailure(candidate.lastStatusCode, candidate.lastDetail);
-        const readyAt =
-          Date.parse(lastAttemptAt) + retryDelayMs(candidate.attemptNumber, rateLimited);
+        const readyAt = retryReadyAt(lastAttemptAt, candidate.attemptNumber, {
+          statusCode: candidate.lastStatusCode ?? null,
+          detail: candidate.lastDetail ?? null,
+        });
         if (now.getTime() < readyAt) {
           nextRunAt = earliest(nextRunAt, readyAt);
           continue;
@@ -353,66 +301,31 @@ export class AlertMaintenanceProcessor {
         await this.#store.setDigestDelivered(tenantId, digest.digestId);
         continue;
       }
-      if (
-        deferredChannels.has(digest.channelId) &&
-        !capacityDeferralExpired(digest.periodEnd, now)
-      ) {
-        nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
+      if (deferredChannels.has(digest.channelId) && !capacityWaitExpired(digest.periodEnd, now)) {
         continue;
       }
-      const attemptNumber = candidate.attemptNumber + 1;
-      const result = await safeDeliver(() => this.#digestDelivery.deliver(digest));
-      if (
-        isChatCeilingDeferral(result.outcome, result.statusCode, result.detail) &&
-        !capacityDeferralExpired(digest.periodEnd, now)
-      ) {
-        deferredChannels.add(digest.channelId);
-        nextRunAt = earliest(nextRunAt, now.getTime() + RATE_LIMIT_RETRY_DELAY_MS);
-        continue;
-      }
-      await this.#store.appendAttempt(tenantId, {
-        attemptId: this.#id(),
-        eventId: null,
-        digestId: digest.digestId,
+      const settlement = await attemptDelivery({
+        store: this.#store,
+        tenantId,
+        parent: { digestId: digest.digestId },
         channelId: digest.channelId,
-        idempotencyKey: deliveryIdempotencyKey({
-          digestId: digest.digestId,
-          channelId: digest.channelId,
-        }),
-        attemptNumber,
-        at: now.toISOString(),
-        ...result,
+        attemptNumber: candidate.attemptNumber + 1,
+        waitingSince: digest.periodEnd,
+        deliver: () => this.#digestDelivery.deliver(digest),
+        now: this.#now,
+        id: this.#id,
       });
-      if (result.outcome === "delivered") {
+      if (settlement.next === "retry") {
+        nextRunAt = earliest(nextRunAt, settlement.retryAt);
+        if (settlement.record === null) deferredChannels.add(digest.channelId);
+      } else if (settlement.next === "delivered") {
         await this.#store.setDigestDelivered(tenantId, digest.digestId);
-      } else if (result.outcome === "retryable-failure" && attemptNumber < MAX_ATTEMPTS) {
-        const rateLimited = isRateLimitedFailure(result.statusCode, result.detail);
-        nextRunAt = earliest(nextRunAt, now.getTime() + retryDelayMs(attemptNumber, rateLimited));
       } else {
         await this.#store.failDigestAndCarryForward(tenantId, digest.digestId, this.#id());
       }
     }
     if (nextRunAt !== null) {
       await this.#coordinator.scheduleNextRun("alert-evaluation", nextRunAt);
-    }
-  }
-
-  async #confirm(event: RetryableEventChannel): Promise<void> {
-    if (event.eventKey === null || event.claimToken === null) return;
-    const confirmed = await this.#coordinator.confirmEvent(event.eventKey, event.claimToken);
-    if (confirmed) return;
-    // The alert event is already durably persisted and resolved in D1. If the
-    // 60-second unconfirmed grace period elapsed before retry completed,
-    // re-claim and confirm the dedupe window idempotently instead of throwing
-    // and aborting subsequent retries and digests in this batch.
-    if (this.#coordinator.claimEvent !== undefined) {
-      const reclaimed = await this.#coordinator.claimEvent(
-        event.eventKey,
-        event.request.dedupeWindowSeconds * 1_000,
-      );
-      if (reclaimed.claimed && reclaimed.claimToken !== null) {
-        await this.#coordinator.confirmEvent(event.eventKey, reclaimed.claimToken);
-      }
     }
   }
 }
@@ -910,35 +823,6 @@ function groupByEvent(
     grouped.set(value.eventId, group);
   }
   return grouped;
-}
-
-async function safeDeliver(
-  operation: () => Promise<AlertDeliveryResult>,
-): Promise<AlertDeliveryResult> {
-  try {
-    return await operation();
-  } catch (error: unknown) {
-    return {
-      outcome: "retryable-failure",
-      statusCode: null,
-      detail: error instanceof Error ? error.message : "Delivery failed.",
-    };
-  }
-}
-
-function retryDelayMs(previousAttemptNumber: number, rateLimited = false): number {
-  const baseDelay = RETRY_BASE_MS * 2 ** Math.max(0, previousAttemptNumber - 1);
-  return rateLimited ? Math.max(baseDelay, RATE_LIMIT_RETRY_DELAY_MS) : baseDelay;
-}
-
-function capacityDeferralExpired(createdAt: string | undefined, now: Date): boolean {
-  if (createdAt === undefined) return false;
-  const startedAt = Date.parse(createdAt);
-  return Number.isFinite(startedAt) && now.getTime() - startedAt >= MAX_CAPACITY_DEFERRAL_MS;
-}
-
-function earliest(current: number | null, candidate: number): number {
-  return current === null ? candidate : Math.min(current, candidate);
 }
 
 function requiredTenant(value: string): string {

@@ -593,7 +593,7 @@ it("short-circuits remaining obligations on a capacity-deferred chat channel wit
         operations.push(`deliver:${String(identity.eventId)}:${channelId}`);
         if (channelId === "slack-primary") {
           return Promise.resolve({
-            outcome: "retryable-failure",
+            outcome: "deferred",
             statusCode: null,
             detail: "Slack notifications are rate limited; retry will be coordinated.",
           });
@@ -643,7 +643,7 @@ it("bounds capacity deferrals with a safety age ceiling so stuck channels still 
     eventDelivery: {
       deliver: () =>
         Promise.resolve({
-          outcome: "retryable-failure",
+          outcome: "deferred",
           statusCode: null,
           detail: "Slack notifications are rate limited; retry will be coordinated.",
         }),

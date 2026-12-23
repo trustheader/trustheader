@@ -1,7 +1,5 @@
-import type {
-  AlertChannelDeliveryResult,
-  AlertNotificationIdentity,
-} from "../../alerting/channels";
+import type { AlertNotificationIdentity } from "../../alerting/channels";
+import { type AlertDeliveryResult, recordedResult } from "../../alerting/delivery-attempt";
 import type { AlertDispatchRequest } from "../../alerting/engine";
 import { periodicSummaryData } from "./formats";
 import type {
@@ -23,7 +21,7 @@ export interface ScheduledExportAlertChannel {
     channelId: string,
     event: AlertDispatchRequest,
     identity: AlertNotificationIdentity,
-  ): Promise<AlertChannelDeliveryResult>;
+  ): Promise<AlertDeliveryResult>;
 }
 
 export function createScheduledExportDelivery(options: {
@@ -59,7 +57,7 @@ export function createScheduledExportDelivery(options: {
         eventId: null,
         notificationId,
       };
-      return options.channel.deliver(channelId, event, identity);
+      return recordedResult(await options.channel.deliver(channelId, event, identity));
     },
   };
 }

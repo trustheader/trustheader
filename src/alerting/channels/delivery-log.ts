@@ -1,4 +1,4 @@
-import type { AlertAttemptOutcome } from "../repository";
+import { type AlertAttemptOutcome, MAX_DELIVERY_ATTEMPTS } from "../delivery-attempt";
 import {
   maskedCustomHeaders,
   normalizeCustomHeaders,
@@ -208,7 +208,7 @@ function attemptFromRow(row: Record<string, unknown>): WebhookDeliveryAttemptVie
   if (
     !Number.isSafeInteger(attemptNumber) ||
     Number(attemptNumber) < 1 ||
-    Number(attemptNumber) > 3 ||
+    Number(attemptNumber) > MAX_DELIVERY_ATTEMPTS ||
     !isOutcome(row.outcome) ||
     (statusCode !== null &&
       (!Number.isSafeInteger(statusCode) ||
@@ -231,7 +231,7 @@ function attemptFromRow(row: Record<string, unknown>): WebhookDeliveryAttemptVie
 function deliveryState(attempt: WebhookDeliveryAttemptView): WebhookDeliveryState {
   if (attempt.outcome === "delivered") return "delivered";
   if (attempt.outcome === "permanent-failure") return "permanently-failed";
-  return attempt.attemptNumber >= 3 ? "exhausted" : "retrying";
+  return attempt.attemptNumber >= MAX_DELIVERY_ATTEMPTS ? "exhausted" : "retrying";
 }
 
 function legacyGroupKey(row: Record<string, unknown>, channelId: string): string {
