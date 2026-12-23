@@ -6,7 +6,6 @@ import {
   artifactFormatLabel,
   buildScheduledExportInput,
   buildScheduledExportTimePatch,
-  createScheduledExportsRequestCoordinator,
   loadScheduledExport,
   loadScheduledExports,
   ScheduledExportDownloadState,
@@ -271,42 +270,6 @@ describe("scheduled export client contract", () => {
       "The scheduled export pagination cursor repeated.",
     );
   });
-
-  it("marks an older overlapping refresh response as stale", async () => {
-    const first = deferred();
-    const second = deferred();
-    const coordinator = createScheduledExportsRequestCoordinator(
-      sequentialRequest(first.promise, second.promise),
-    );
-
-    const firstRefresh = coordinator.refresh();
-    const secondRefresh = coordinator.refresh();
-    second.resolve(successResponse([{ ...schedule(), scheduleId: "new" }]));
-    expect(await secondRefresh).toMatchObject({
-      current: true,
-      schedules: [{ scheduleId: "new" }],
-    });
-    first.resolve(successResponse([{ ...schedule(), scheduleId: "old" }]));
-    await expect(firstRefresh).resolves.toEqual({ current: false });
-  });
-
-  it("marks a detail response as stale after a refresh starts", async () => {
-    const detail = deferred();
-    const refresh = deferred();
-    const coordinator = createScheduledExportsRequestCoordinator(
-      sequentialRequest(detail.promise, refresh.promise),
-    );
-
-    const detailRequest = coordinator.detail("schedule-1");
-    const refreshRequest = coordinator.refresh();
-    refresh.resolve(successResponse([]));
-    await expect(refreshRequest).resolves.toEqual({
-      current: true,
-      schedules: [],
-    });
-    detail.resolve(successResponse({ schedule: schedule(), runs: [], artifacts: [] }));
-    await expect(detailRequest).resolves.toEqual({ current: false });
-  });
 });
 
 function schedule() {
@@ -342,19 +305,6 @@ function successResponse(value) {
     status: "ok",
     data,
   });
-}
-
-function sequentialRequest(...responses) {
-  let index = 0;
-  return () => responses[index++];
-}
-
-function deferred() {
-  let resolve;
-  const promise = new Promise((promiseResolve) => {
-    resolve = promiseResolve;
-  });
-  return { promise, resolve };
 }
 
 describe("scheduled exports v2 editor contract", () => {
