@@ -1,7 +1,4 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, onTestFinished } from "vitest";
@@ -11,6 +8,7 @@ import { createD1TlsRptAnalyticsRepository } from "../../../src/features/tls/ana
 import { TlsRptAnalyticsView } from "../../../src/features/tls/analytics-view";
 import { createArchivedReportProcessor } from "../../../src/storage/report-processor";
 import type { ReportDatabase, SqlCommand } from "../../../src/storage/report-writer";
+import { migratedDatabase } from "../../support/migrated-database";
 
 it("carries a hostile-input-bounded TLS-RPT payload through storage into the reachable analytics view", async () => {
   const sqlite = migratedDatabase();
@@ -142,26 +140,6 @@ it("re-verifies and stores a TLS-RPT JSON attachment delivered by email", async 
     sqlite.prepare("SELECT COUNT(*) AS count FROM report WHERE report_type = 'tlsrpt'").get(),
   ).toEqual({ count: 1 });
 });
-
-function migratedDatabase(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  const testDirectory = dirname(fileURLToPath(import.meta.url));
-  for (const migration of [
-    "0001_initial.sql",
-    "0002_ingest_triage.sql",
-    "0003_report_discovery_method.sql",
-    "0004_coordination.sql",
-    "0005_dns_snapshots.sql",
-    "0006_dns_authorization_cleanup.sql",
-    "0008_alerting.sql",
-    "0009_source_decisions.sql",
-    "0010_alerting_state.sql",
-    "0011_report_evidence.sql",
-  ]) {
-    sqlite.exec(readFileSync(resolve(testDirectory, "../../../migrations", migration), "utf8"));
-  }
-  return sqlite;
-}
 
 function sqliteReportDatabase(sqlite: DatabaseSync): ReportDatabase {
   return {

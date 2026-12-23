@@ -1,25 +1,15 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
-
 import { describe, expect, it } from "vitest";
 
 import {
   classifySourceWithPersistedOverride,
   createSourceClassificationOverrideRepository,
 } from "../../src/enrichment/classification-overrides";
-
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("classification overrides against the applied schema", () => {
   it("reloads every classification from migration 0009 without crossing tenants", async () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase();
     try {
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-      sqlite.exec(
-        readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"),
-      );
       seedSources(sqlite);
       const database = sqliteSourceDatabase(sqlite);
       const writer = createSourceClassificationOverrideRepository(database);
@@ -185,9 +175,7 @@ function sqliteSourceDatabase(sqlite, beforeBatch = () => {}) {
 }
 
 function appliedSchema() {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"));
+  const sqlite = migratedDatabase();
   seedSources(sqlite);
   return sqlite;
 }

@@ -1,7 +1,4 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -12,16 +9,14 @@ import {
   type PendingChange,
   type PendingChangeStore,
 } from "../../src/features/pending-changes";
+import { migratedDatabase } from "../support/migrated-database";
 
 const changeId = "01J00000000000000000000000";
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 
 describe("pending changes", () => {
   it("persists and transitions a tenant-scoped change through real SQLite bindings", async () => {
-    const sqlite = new DatabaseSync(":memory:");
+    const sqlite = migratedDatabase();
     try {
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-      sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0040_pending_change.sql"), "utf8"));
       sqlite.exec(`
         INSERT INTO tenant (tenant_id, name, created_at)
         VALUES ('tenant-a', 'Tenant A', '2026-08-24T00:00:00.000Z');

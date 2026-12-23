@@ -15,7 +15,7 @@ const teardown = readFileSync(join(repositoryRoot, "scripts", "demo", "teardown.
 
 describe("demo dataset", () => {
   it("is repeatable, isolated, fictional, non-alerting, and completely removable", () => {
-    const database = migratedDatabase();
+    const database = operatorDatabase();
     try {
       const preexistingTenants = database
         .prepare("SELECT COUNT(*) AS count FROM tenant WHERE tenant_id != 'demo'")
@@ -97,7 +97,7 @@ describe("demo dataset", () => {
 
   it("backfills only disabled alerts when the demo already exists before migration 0103", () => {
     const migration = "0103_assessment_alerts.sql";
-    const database = migratedDatabase(migration);
+    const database = operatorDatabase("0102_graph_inbound_cursor.sql");
     try {
       database.exec(seed);
       database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
@@ -146,7 +146,7 @@ describe("demo dataset", () => {
       "0102_graph_inbound_cursor.sql",
       "0103_assessment_alerts.sql",
     ]);
-    const database = migratedDatabase(migrations[0]);
+    const database = operatorDatabase("0099_release_ingest_proof.sql");
     try {
       database.exec(seed);
       for (const migration of migrations) {
@@ -198,17 +198,9 @@ describe("demo dataset", () => {
   });
 });
 
-function migratedDatabase(stopBefore) {
+function operatorDatabase(through) {
   const database = new DatabaseSync(":memory:");
-  if (stopBefore === undefined) {
-    loadMigrations(database);
-  } else {
-    for (const migration of readdirSync(migrationsDirectory)
-      .filter((name) => name.endsWith(".sql") && name < stopBefore)
-      .sort()) {
-      database.exec(readFileSync(join(migrationsDirectory, migration), "utf8"));
-    }
-  }
+  loadMigrations(database, through);
   database.exec(
     "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('operator', 'Operator', CURRENT_TIMESTAMP)",
   );

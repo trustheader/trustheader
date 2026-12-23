@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createD1ReportsFeatureRepository } from "../../../src/features/reports/repository.ts";
+import { migratedDatabase } from "../../support/migrated-database";
 
 let sqlite;
 
@@ -246,20 +247,7 @@ describe("source volume D1 classification", () => {
 
 describe("report evidence migration compatibility", () => {
   it("keeps legacy reports readable and rejects cross-tenant warning rows", async () => {
-    sqlite = new DatabaseSync(":memory:");
-    for (const name of [
-      "0001_initial.sql",
-      "0002_ingest_triage.sql",
-      "0003_report_discovery_method.sql",
-      "0004_coordination.sql",
-      "0005_dns_snapshots.sql",
-      "0006_dns_authorization_cleanup.sql",
-      "0008_alerting.sql",
-      "0009_source_decisions.sql",
-      "0010_alerting_state.sql",
-    ]) {
-      sqlite.exec(migration(name));
-    }
+    sqlite = migratedDatabase("0010_alerting_state.sql");
     sqlite.exec(`
       INSERT INTO report (
         id, tenant_id, report_type, reporter_org, reporter_email,
@@ -308,23 +296,7 @@ describe("report evidence migration compatibility", () => {
 
 describe("failure report applied schema", () => {
   it("enforces the tenant-inclusive foreign key and supports redacted correlation reads", async () => {
-    sqlite = new DatabaseSync(":memory:");
-    for (const name of [
-      "0001_initial.sql",
-      "0002_ingest_triage.sql",
-      "0003_report_discovery_method.sql",
-      "0004_coordination.sql",
-      "0005_dns_snapshots.sql",
-      "0006_dns_authorization_cleanup.sql",
-      "0008_alerting.sql",
-      "0009_source_decisions.sql",
-      "0010_alerting_state.sql",
-      "0011_report_evidence.sql",
-      "0012_wave9.sql",
-      "0013_failure_reports.sql",
-    ]) {
-      sqlite.exec(migration(name));
-    }
+    sqlite = migratedDatabase();
     sqlite.exec(`
       INSERT INTO tenant VALUES
         ('tenant-a', 'Tenant A', CURRENT_TIMESTAMP),

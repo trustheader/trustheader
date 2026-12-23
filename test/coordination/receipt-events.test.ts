@@ -1,18 +1,17 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { IngestMessage } from "../../src/shared/types";
 import { createD1ReceiptEventDatabase } from "../../src/storage/receipt-events";
 import { expireReceiptEvents } from "../../src/workers/processor";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
-beforeAll(async () => applyD1Migrations(database(), env.TEST_MIGRATIONS));
+beforeAll(async () => copyMigratedDatabase(database()));
 
 describe("receipt event storage", () => {
   it("records once before outcomes and keeps dependency failure distinct from dead letter", async () => {

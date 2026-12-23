@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -7,11 +6,12 @@ import type { ExactValueDnsPublisher } from "../../src/dns/exact-value-publisher
 import {
   applyExactValue,
   type ExactValueDnsOperation,
-  writeMtaStsDiscovery,
   proofHostedSpfFixtureTeardown,
   proofScratchWrite,
   proofTeardown,
+  writeMtaStsDiscovery,
 } from "../../src/workers/report-authorization-dns";
+import { migratedDatabase } from "../support/migrated-database";
 
 const tenantId = "tenant-a";
 const reportingDomain = "reports.example.invalid";
@@ -1141,12 +1141,7 @@ function dnsWireName(name: string): Uint8Array {
 }
 
 function schema(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
-  sqlite.exec(readFileSync("migrations/0048_dns_operation_reservation.sql", "utf8"));
-  sqlite.exec(readFileSync("migrations/0054_inbound_capture.sql", "utf8"));
-  sqlite.exec(readFileSync("migrations/0055_inbound_capture_shape.sql", "utf8"));
-  sqlite.exec(readFileSync("migrations/0049_hosted_spf_state.sql", "utf8"));
+  const sqlite = migratedDatabase();
   sqlite
     .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
     .run(tenantId, "Synthetic tenant", "2026-08-26T00:00:00.000Z");

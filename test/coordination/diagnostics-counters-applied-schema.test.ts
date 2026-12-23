@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it } from "vitest";
 import type { IngestMessage } from "../../src/shared/types";
@@ -26,11 +25,11 @@ import {
   requestTriageReprocess,
   resolveClassifiedTriage,
 } from "../../src/storage/triage";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
@@ -39,7 +38,7 @@ function database(): D1Database {
   return env.DB;
 }
 
-beforeAll(async () => applyD1Migrations(database(), env.TEST_MIGRATIONS));
+beforeAll(async () => copyMigratedDatabase(database()));
 
 const counterWindow = { previousFromDay: "2026-08-01", fromDay: "2026-09-01", toDay: "2026-10-01" };
 

@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -8,11 +7,11 @@ import { createMtaStsInitialPreparationService } from "../../src/mta-sts/initial
 import { createD1MtaStsPolicyRepository } from "../../src/mta-sts/repository";
 import { serveMtaStsPolicy } from "../../src/mta-sts/serving";
 import { attachAccessAuthorization } from "../../src/security/roles";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
@@ -21,7 +20,7 @@ const domain = "example.invalid";
 const createdAt = "2026-09-14T12:00:00.000Z";
 
 beforeAll(async () => {
-  await applyD1Migrations(requiredDatabase(), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(requiredDatabase());
 });
 
 describe("initial MTA-STS preparation against the applied schema", () => {

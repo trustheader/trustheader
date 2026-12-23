@@ -1,15 +1,14 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 
 import { ulid } from "ulid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   createD1HostedSpfService,
-  refreshHostedSpf,
   HostedSpfPublicationError,
+  refreshHostedSpf,
 } from "../../../src/features/hosted-spf/service";
+import { migratedDatabase } from "../../support/migrated-database";
 
 const FIRST_OPERATION = "01J6Y2R7N9Q4B8C3D5F6G7H8JK";
 const SECOND_OPERATION = "01J6Y2R7N9Q4B8C3D5F6G7H8KM";
@@ -18,12 +17,7 @@ describe("D1 hosted SPF service", () => {
   let sqlite;
 
   beforeEach(() => {
-    sqlite = new DatabaseSync(":memory:");
-    sqlite.exec(readFileSync("migrations/0001_initial.sql", "utf8"));
-    sqlite.exec(readFileSync("migrations/0049_hosted_spf_state.sql", "utf8"));
-    for (const file of ["0024_no_report_alerts", "0042_hosted_bimi_asset"])
-      sqlite.exec(readFileSync("migrations/" + file + ".sql", "utf8"));
-    sqlite.exec(readFileSync("migrations/0101_lookalike_findings.sql", "utf8"));
+    sqlite = migratedDatabase();
     sqlite.exec(`
       INSERT INTO tenant (tenant_id, name, created_at)
       VALUES ('tenant-a', 'Tenant A', '2026-08-26T00:00:00.000Z');

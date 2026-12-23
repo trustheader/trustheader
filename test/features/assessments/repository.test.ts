@@ -1,15 +1,11 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
+import type { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
 import type { ApiAssessmentRepository, ApiAssessmentRun } from "../../../src/api/repository";
 import type { TenantDatabase } from "../../../src/data/tenant";
 import { createAssessmentFeatureRepository } from "../../../src/features/assessments/repository";
-
-const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
+import { migratedDatabase } from "../../support/migrated-database";
 
 interface CapturedQuery {
   readonly sql: string;
@@ -257,12 +253,13 @@ describe("assessment feature repository", () => {
           id, tenant_id, report_type, reporter_org, reporter_email,
           external_report_id, policy_domain, period_start, period_end,
           r2_key, schema_generation, received_at, record_count,
-          authenticity_effective_disposition
+          authenticity_confidence_score, authenticity_flagged,
+          authenticity_excluded_by_default, authenticity_effective_disposition
         ) VALUES (
           8, 'default', 'dmarc-aggregate', 'Untrusted Receiver',
           'reports@untrusted.example.invalid', 'report-8', 'example.invalid',
           1787011200, 1787097600, 'raw/excluded.xml', 'v1',
-          '2026-08-18T00:00:00.000Z', 1, 'exclude'
+          '2026-08-18T00:00:00.000Z', 1, 0, 1, 1, 'exclude'
         );
         INSERT INTO dmarc_row (
           id, tenant_id, report_id, source_ip, count, disposition,
@@ -342,22 +339,6 @@ function database(captures: CapturedQuery[]): TenantDatabase {
       return statement;
     },
   };
-}
-
-function migratedDatabase(): DatabaseSync {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-  sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
-  sqlite.exec(`
-    CREATE TABLE report_authenticity_override (
-      tenant_id TEXT NOT NULL,
-      report_id INTEGER NOT NULL,
-      override_id TEXT NOT NULL,
-      decision TEXT NOT NULL,
-      commit_order INTEGER NOT NULL
-    );
-  `);
-  return sqlite;
 }
 
 function seedAssessmentRows(sqlite: DatabaseSync): void {

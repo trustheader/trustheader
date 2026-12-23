@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { unstable_splitSqlQuery } from "wrangler";
 
 import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
+import { migratedStatements } from "../support/migrated-database";
 
 const migrationsDirectory = join(import.meta.dirname, "..", "..", "migrations");
 const selectors = Array.from({ length: 8 }, (_, index) => `selector-${String(index)}`);
@@ -58,8 +59,10 @@ async function measurePersist(historyLength, baseline = false) {
   });
   try {
     const database = await runtime.getD1Database("DB");
+    const base = "0080_inbound_receiving_channel_v2.sql";
+    await database.batch(migratedStatements(base).map((sql) => database.prepare(sql)));
     const migrations = readdirSync(migrationsDirectory)
-      .filter((name) => name.endsWith(".sql"))
+      .filter((name) => name.endsWith(".sql") && name > base)
       .sort();
     for (const name of migrations) {
       if (name.startsWith("0081_")) {

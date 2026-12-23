@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { AlertRuleEvaluationContext } from "../../src/alerting/evaluation";
@@ -9,16 +8,16 @@ import { createD1IngestHealthVolumeProvider } from "../../src/alerting/evaluator
 import { createD1NewSenderProvider } from "../../src/alerting/evaluators/new-sender";
 import { createD1PipelineQuietProvider } from "../../src/alerting/evaluators/pipeline-quiet";
 import { createD1TriageDatabase } from "../../src/storage/triage";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(required(env.DB));
 });
 
 describe("alert evaluator providers against the applied schema", () => {

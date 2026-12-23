@@ -1,10 +1,10 @@
-import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { handle } from "../../src/api/modules/lookalikes";
-import { persistFindings } from "../../src/features/lookalike";
 import { AlertEvaluationEngine } from "../../src/alerting/evaluation";
 import { postureEvaluators } from "../../src/alerting/evaluators/posture";
+import { handle } from "../../src/api/modules/lookalikes";
+import { persistFindings } from "../../src/features/lookalike";
+import { migratedDatabase } from "../support/migrated-database";
+
 let sqlite;
 const domain = "brand.invalid",
   tenantId = "default";
@@ -32,18 +32,10 @@ const db = {
   },
 };
 beforeEach(() => {
-  sqlite = new DatabaseSync(":memory:");
-  for (const name of [
-    "0001_initial",
-    "0024_no_report_alerts",
-    "0042_hosted_bimi_asset",
-    "0049_hosted_spf_state",
-  ])
-    sqlite.exec(readFileSync("migrations/" + name + ".sql", "utf8"));
+  sqlite = migratedDatabase();
   sqlite.exec(
     "INSERT INTO monitored_domain (tenant_id,domain,added_at,ingest_mode,report_token,is_active) VALUES ('default','brand.invalid',CURRENT_TIMESTAMP,'central','test',1)",
   );
-  sqlite.exec(readFileSync("migrations/0101_lookalike_findings.sql", "utf8"));
 });
 afterEach(() => sqlite.close());
 function evaluate(type, now) {

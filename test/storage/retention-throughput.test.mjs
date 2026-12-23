@@ -1,9 +1,8 @@
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Miniflare } from "miniflare";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { unstable_splitSqlQuery } from "wrangler";
 
 import {
   createD1DetailRetentionDatabase,
@@ -17,6 +16,7 @@ import {
   maintainPreResolutionArchives,
   measurePreResolutionRetentionBacklog,
 } from "../../src/storage/pre-resolution-retention";
+import { migratedStatements } from "../support/migrated-database";
 
 const referenceDetailPerDay = 10_000;
 // The issue cites 960 per month (32/day at 30 days). Drive both expiry stages
@@ -25,7 +25,6 @@ const referenceArchivePerDay = 32;
 const retentionDays = 730;
 const dayMs = 86_400_000;
 const firstTick = Date.parse("2026-12-01T12:00:00.000Z");
-const migrations = join(import.meta.dirname, "..", "..", "migrations");
 
 it("bounds D1 work for one archive retention page", async () => {
   await withRetentionDatabase(async (db) => {
@@ -76,22 +75,14 @@ it("bounds D1 work for one detail retention page", async () => {
   });
 }, 30_000);
 
-// workerd takes seconds to replay the migrations, so one database is migrated
+// workerd takes a while to copy the schema, so one database is filled
 // once and each test starts from its own copy of those files.
 const scratch = mkdtempSync(join(tmpdir(), "retention-throughput-"));
 const template = join(scratch, "template");
 
 beforeAll(async () => {
   await withD1(template, async (db) => {
-    for (const migration of readdirSync(migrations)
-      .filter((name) => name.endsWith(".sql"))
-      .sort()) {
-      await db.batch(
-        unstable_splitSqlQuery(readFileSync(join(migrations, migration), "utf8")).map((sql) =>
-          db.prepare(sql),
-        ),
-      );
-    }
+    await db.batch(migratedStatements().map((sql) => db.prepare(sql)));
     await db
       .prepare(
         "INSERT INTO tenant (tenant_id, name, created_at) VALUES ('tenant-b', 'Synthetic B', ?)",

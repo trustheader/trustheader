@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-
 import {
   createLocalJWKSet,
   decodeJwt,
@@ -11,7 +8,6 @@ import {
   SignJWT,
 } from "jose";
 import { Miniflare } from "miniflare";
-import { unstable_splitSqlQuery } from "wrangler";
 
 import {
   type AccessKeyResolver,
@@ -27,6 +23,7 @@ import {
 import type { InboundQueueMessage } from "../../../src/ingest/inbound/types";
 import { handleAppRequest } from "../../../src/workers/app";
 import { handleMcpRequest } from "../../../src/workers/mcp";
+import { migratedStatements } from "../../support/migrated-database";
 
 type AppEnvironment = Parameters<typeof handleAppRequest>[1];
 import type {
@@ -38,8 +35,6 @@ import type {
   McpToolObservation,
   PairedIndistinguishabilityObservation,
 } from "./checks";
-
-const MIGRATIONS_DIR = join(import.meta.dirname, "..", "..", "..", "migrations");
 
 const TENANT_A = "synthetic-tenant-a";
 const TENANT_B = "synthetic-tenant-b";
@@ -356,13 +351,7 @@ export async function createMiniflareGateHarness(): Promise<MiniflareGateHarness
   const archive = (await runtime.getR2Bucket("ARCHIVE")) as unknown as R2Bucket;
   const cache = (await runtime.getKVNamespace("CACHE")) as unknown as KVNamespace;
 
-  const migrationFiles = readdirSync(MIGRATIONS_DIR)
-    .filter((name) => name.endsWith(".sql"))
-    .sort();
-  for (const file of migrationFiles) {
-    const statements = unstable_splitSqlQuery(readFileSync(join(MIGRATIONS_DIR, file), "utf8"));
-    await db.batch(statements.map((sql) => db.prepare(sql)));
-  }
+  await db.batch(migratedStatements().map((sql) => db.prepare(sql)));
 
   const userTablesResult = await db
     .prepare(

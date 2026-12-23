@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it, vi } from "vitest";
 import {
@@ -13,11 +12,12 @@ import { createD1MonitoredDomainStore } from "../../src/data/domains";
 import { createRdapClient, IANA_DNS_BOOTSTRAP_URL } from "../../src/domains/rdap";
 import type { LeaseKind } from "../../src/shared/types";
 import { runScheduledPortfolioMonitoring } from "../../src/workers/processor";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 const DAY = 86_400_000;
 
 beforeAll(async () => {
-  await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(required(env.DB));
 });
 
 it("writes a registration event only after an enabled rule observes a non-initial transition", async () => {

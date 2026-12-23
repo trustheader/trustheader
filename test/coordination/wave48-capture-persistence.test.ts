@@ -1,13 +1,12 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-
+import { createD1InboundCaptureWindowStore } from "../../src/features/inbound/capture-window";
 import { inboundAdmissionCorrespondentKey } from "../../src/ingest/inbound/admission";
 import { createD1InboundCaptureStore } from "../../src/ingest/inbound/capture";
-import { createD1InboundCaptureWindowStore } from "../../src/features/inbound/capture-window";
 import { handleInboundCopyAtEdge } from "../../src/ingest/inbound/edge";
 import { isInboundCopyMessage, persistInboundCopyMessage } from "../../src/ingest/inbound/queue";
 import type { InboundCopyMessage, InboundQueueMessage } from "../../src/ingest/inbound/types";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 const tenantId = "wave48-capture-control";
 const token = "b".repeat(48);
@@ -23,13 +22,12 @@ afterEach(() => vi.restoreAllMocks());
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
 beforeAll(async () => {
   const database = required(env.DB);
-  await applyD1Migrations(database, env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(database);
   await seedInboundTenant(database, tenantId, "d".repeat(32), token);
   await seedInboundTenant(database, expiredTenantId, "e".repeat(32), expiredToken);
 });

@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
-
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -19,6 +16,7 @@ import {
   createD1SourceDatabase,
   loadSourceDecision,
 } from "../../../src/features/sources/repository";
+import { migratedDatabase } from "../../support/migrated-database";
 
 const now = new Date("2026-08-20T00:00:00.000Z");
 const decidedAt = "2026-08-19T12:00:00.000Z";
@@ -33,12 +31,7 @@ let d1;
 let sources;
 
 beforeEach(() => {
-  sqlite = new DatabaseSync(":memory:");
-  for (const file of readdirSync("migrations")
-    .filter((name) => name.endsWith(".sql"))
-    .sort()) {
-    sqlite.exec(readFileSync(`migrations/${file}`, "utf8"));
-  }
+  sqlite = migratedDatabase();
   d1 = d1Database(sqlite);
   sources = createD1SourceDatabase(d1);
   for (const tenant of ["tenant-a", "tenant-b"]) seedTenant(tenant);

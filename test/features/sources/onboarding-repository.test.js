@@ -1,18 +1,12 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath, URL } from "node:url";
-
 import { describe, expect, it } from "vitest";
 
 import { buildRolloutAssessment } from "../../../src/features/rollout";
 import {
   applySenderOnboardingResolution,
-  loadSenderOnboardingQueue,
   loadSenderInventoryForRollout,
+  loadSenderOnboardingQueue,
 } from "../../../src/features/sources/onboarding-repository";
-
-const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
+import { migratedDatabase } from "../../support/migrated-database";
 
 describe("durable sender onboarding queue", () => {
   it("projects tenant-scoped detected evidence and visible queue age", async () => {
@@ -231,11 +225,7 @@ describe("complete sender inventory for rollout", () => {
 });
 
 function createDatabase() {
-  const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0001_initial.sql"), "utf8"));
-  sqlite.exec("ALTER TABLE report ADD COLUMN authenticity_effective_disposition TEXT");
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0009_source_decisions.sql"), "utf8"));
-  sqlite.exec(readFileSync(join(repositoryRoot, "migrations/0033_source_entities.sql"), "utf8"));
+  const sqlite = migratedDatabase();
   sqlite.exec(`
     INSERT INTO tenant (tenant_id, name, created_at)
     VALUES ('tenant-b', 'Second tenant', '2026-06-01T00:00:00.000Z');

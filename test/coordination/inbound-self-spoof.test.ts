@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it, vi } from "vitest";
 
@@ -7,6 +6,7 @@ import { createD1InboundChannelStore } from "../../src/features/inbound/channel"
 import { handleInboundCopyAtEdge } from "../../src/ingest/inbound/edge";
 import type { InboundQueueMessage } from "../../src/ingest/inbound/types";
 import { createProcessorHandler } from "../../src/workers/processor";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 const tenantId = "inbound-self-spoof-test";
 const domain = "monitored.invalid";
@@ -23,7 +23,7 @@ function database(): D1Database {
 
 beforeAll(async () => {
   const db = database();
-  await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(db);
   await db.batch([
     db
       .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")

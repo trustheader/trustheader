@@ -1,18 +1,17 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createD1DiagnosticsRepository } from "../../src/features/diagnostics";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(required(env.DB), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(required(env.DB));
 });
 
 describe("diagnostics repository against the applied schema", () => {

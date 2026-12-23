@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -13,6 +12,7 @@ import {
   createReportArcAuthenticationFixture,
   type ReportArcAuthenticationFixture,
 } from "../fixtures/ingest/report-arc-authentication";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 const tenantId = "arc-applied-schema";
 const policyDomain = "example.invalid";
@@ -22,7 +22,7 @@ let arcFixture: ReportArcAuthenticationFixture;
 
 beforeAll(async () => {
   const database = required(env.DB);
-  await applyD1Migrations(database, env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(database);
   await database
     .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
     .bind(tenantId, "ARC applied schema", receivedAt)

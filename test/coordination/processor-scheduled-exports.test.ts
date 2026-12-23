@@ -1,4 +1,4 @@
-import { applyD1Migrations, env } from "cloudflare:test";
+import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,19 +6,19 @@ import {
   createD1ScheduledExportRepository,
 } from "../../src/features/exports/persistence";
 import { runScheduledExportWork } from "../../src/workers/processor";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
 beforeAll(async () => {
-  if (env.DB === undefined || env.TEST_MIGRATIONS === undefined) {
+  if (env.DB === undefined) {
     throw new Error("processor D1 test bindings are unavailable");
   }
-  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(env.DB);
   await env.DB.prepare(
     "INSERT OR IGNORE INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)",
   )

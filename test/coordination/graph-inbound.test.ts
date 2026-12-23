@@ -1,4 +1,3 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { pollGraphInbox } from "../../src/ingest/graph";
@@ -6,6 +5,7 @@ import {
   createD1InboundEvidenceRetentionDatabase,
   runInboundEvidenceRetention,
 } from "../../src/storage/inbound-retention";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 const tenant = "synthetic-graph";
 const channel = "a".repeat(32);
@@ -63,7 +63,7 @@ const item = {
   ],
 };
 beforeAll(async () => {
-  await applyD1Migrations(db, env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(db);
   await db
     .prepare("INSERT INTO tenant (tenant_id,name,created_at) VALUES (?,?,?)")
     .bind(tenant, "Synthetic", received)

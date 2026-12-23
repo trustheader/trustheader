@@ -1,19 +1,18 @@
-import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, expect, it, vi } from "vitest";
 
 import type { IngestMessage } from "../../src/shared/types";
 import { createProcessorHandler } from "../../src/workers/processor";
+import { copyMigratedDatabase } from "../support/migrated-d1";
 
 declare module "cloudflare:test" {
   interface ProvidedEnv {
     DB: D1Database;
-    TEST_MIGRATIONS: D1Migration[];
   }
 }
 
 beforeAll(async () => {
-  await applyD1Migrations(database(), env.TEST_MIGRATIONS);
+  await copyMigratedDatabase(database());
   await database()
     .prepare("INSERT OR IGNORE INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
     .bind("triage-applied-schema", "Triage applied schema", "2026-08-24T00:00:00.000Z")
