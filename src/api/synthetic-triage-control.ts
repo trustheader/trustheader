@@ -4,6 +4,7 @@ import {
   authenticateAccessRequest,
 } from "../security/access";
 import type { SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
+import { apiInvalidRequest } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const SYNTHETIC_TRIAGE_CONTROL_PATH = "/api/v1/reports/synthetic-control/resolve" as const;
@@ -39,10 +40,10 @@ export async function handleSyntheticTriageControlRequest(
     return apiError(404, "route-not-found", "API route not found");
   }
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   const input = await readInput(request);
-  if (input === null) return invalidRequest();
+  if (input === null) return apiInvalidRequest("Request is invalid");
   const tenantId = dependencies.tenantId.trim();
   if (tenantId === "" || dependencies.triageControls === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
@@ -81,10 +82,6 @@ async function readInput(request: Request): Promise<{ readonly objectKey: string
   const objectKey = value.objectKey;
   if (typeof objectKey !== "string" || !archiveKeyPattern.test(objectKey)) return null;
   return { objectKey };
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request is invalid");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

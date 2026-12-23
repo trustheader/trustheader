@@ -16,8 +16,13 @@ import {
 } from "../../features/inbound/extraction-loss";
 import { authenticateAccessRequest } from "../../security/access";
 import { accessAuthorizationFromPayload } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/inbound/setup" },
@@ -51,7 +56,7 @@ export async function handle(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (url.search !== "") return invalidRequest();
+  if (url.search !== "") return apiInvalidRequest("Invalid request");
   const store = context.inboundChannel;
   const reportingDomain = context.reportingDomain?.trim();
   if (store === undefined || reportingDomain === undefined || reportingDomain === "") {
@@ -60,7 +65,7 @@ export async function handle(
   const authorization = accessAuthorizationFromPayload(identity);
   try {
     if (request.method === "GET") {
-      if (hasRequestBody(request)) return invalidRequest();
+      if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
       const redactAddress = authorization?.role !== "admin" && authorization?.role !== "operator";
       return apiSuccess({
         ...(await readSetupResponse(store, context.tenantId, reportingDomain, { redactAddress })),
@@ -69,16 +74,16 @@ export async function handle(
     }
     if (request.method === "POST") {
       const input = await channelEnableFromRequest(request);
-      if (input === null) return invalidRequest();
+      if (input === null) return apiInvalidRequest("Invalid request");
       await store.enable(context.tenantId, input.providerPath, input.options);
       return apiSuccess({
         ...(await readSetupResponse(store, context.tenantId, reportingDomain)),
         extractionLoss: await readInboundExtractionLoss(context, context.tenantId),
       });
     }
-    if (request.method !== "PATCH") return methodNotAllowed();
+    if (request.method !== "PATCH") return apiMethodNotAllowed("GET, POST, PATCH");
     const input = await receivingRouteFromRequest(request);
-    if (input === null) return invalidRequest();
+    if (input === null) return apiInvalidRequest("Invalid request");
     const channelId = await resolvedRouteChannelId(store, context.tenantId, input.channelId);
     if (channelId === null) return ambiguousChannelSelection();
     return apiSuccess({
@@ -86,7 +91,7 @@ export async function handle(
     });
   } catch (error) {
     if (error instanceof InboundChannelConflictError) return ambiguousChannelSelection();
-    if (error instanceof InboundChannelNotFoundError) return invalidRequest();
+    if (error instanceof InboundChannelNotFoundError) return apiInvalidRequest("Invalid request");
     return apiError(500, "internal-error", "Internal server error");
   }
 }
@@ -232,14 +237,6 @@ function routeForResponse(route: InboundReceivingRoute) {
   });
 }
 
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
-}
-
 function ambiguousChannelSelection(): Response {
   return apiError(409, "invalid-request", "Select an inbound channel");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET, POST, PATCH" });
 }

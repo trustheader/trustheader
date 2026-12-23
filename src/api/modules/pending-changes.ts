@@ -1,8 +1,12 @@
 import type { PendingChangeService } from "../../features/pending-changes";
 import { authenticateAccessRequest } from "../../security/access";
 import { identityKeyFromAccessPayload } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const collectionPath = "/api/v1/pending-changes";
 const actionPattern = /^\/api\/v1\/pending-changes\/([^/]+)\/(approve|decline)$/u;
@@ -45,27 +49,28 @@ export async function handle(
       if (request.method !== "GET") {
         return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
       }
-      if (hasRequestBody(request) || unknownQuery(url)) return invalidRequest();
+      if (hasRequestBody(request) || unknownQuery(url)) return apiInvalidRequest("Invalid request");
       const policyDomain = optionalDomain(url.searchParams.getAll("policyDomain"));
-      if (policyDomain === undefined) return invalidRequest();
+      if (policyDomain === undefined) return apiInvalidRequest("Invalid request");
       return apiSuccess({ changes: await service.list(context.tenantId, policyDomain) });
     }
     if (request.method !== "POST") {
       return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });
     }
-    if (unknownQuery(url)) return invalidRequest();
+    if (unknownQuery(url)) return apiInvalidRequest("Invalid request");
     if (isDetect) {
-      if (!jsonContentType(request.headers.get("content-type"))) return invalidRequest();
+      if (!jsonContentType(request.headers.get("content-type")))
+        return apiInvalidRequest("Invalid request");
       const input = await domainBody(request);
-      if (input === null) return invalidRequest();
+      if (input === null) return apiInvalidRequest("Invalid request");
       return apiSuccess(
         { changes: await service.detect(context.tenantId, input.policyDomain, actor) },
         201,
       );
     }
-    if (hasRequestBody(request)) return invalidRequest();
+    if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
     const changeId = decodeChangeId(action?.[1]);
-    if (changeId === null) return invalidRequest();
+    if (changeId === null) return apiInvalidRequest("Invalid request");
     const change =
       action?.[2] === "approve"
         ? await service.approve(context.tenantId, changeId, actor)
@@ -80,9 +85,6 @@ export async function handle(
 
 function unknownQuery(url: URL): boolean {
   return [...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key));
-}
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }
 function jsonContentType(value: string | null): boolean {
   return value?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";

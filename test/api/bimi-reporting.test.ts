@@ -5,11 +5,11 @@ import {
   handle,
   routes,
 } from "../../src/api/modules/bimi-reporting";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type {
   BimiReportingEvidence,
   BimiReportingRepository,
 } from "../../src/features/bimi-reporting";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

@@ -20,6 +20,7 @@ import {
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import {
   apiAccessErrorResponse,
   apiError,
@@ -106,11 +107,11 @@ export async function handleScheduledExportsRequest(
     }
 
     const detail = parseScheduleDetailPath(url.pathname);
-    if (detail === null) return invalidRequest();
+    if (detail === null) return apiInvalidRequest();
     if (detail.artifactId !== null) {
-      if (request.method !== "GET") return methodNotAllowed("GET");
+      if (request.method !== "GET") return apiMethodNotAllowed("GET");
       if (hasRequestBody(request) || hasQuery(url)) {
-        return invalidRequest();
+        return apiInvalidRequest();
       }
       const artifact = await store.get(tenantId, detail.artifactId);
       if (artifact?.scheduleId !== detail.scheduleId) {
@@ -120,9 +121,9 @@ export async function handleScheduledExportsRequest(
     }
 
     if (request.method === "GET") {
-      if (hasRequestBody(request)) return invalidRequest();
+      if (hasRequestBody(request)) return apiInvalidRequest();
       const page = detailPageFromUrl(url, detail.scheduleId);
-      if (page === null) return invalidRequest();
+      if (page === null) return apiInvalidRequest();
       const schedule = await findSchedule(store, tenantId, detail.scheduleId);
       if (schedule === null) return resourceNotFound();
       const cursor = page.cursor;
@@ -160,9 +161,9 @@ export async function handleScheduledExportsRequest(
       return apiSuccess({ schedule, runs, artifacts, nextCursor });
     }
     if (request.method === "PATCH") {
-      if (hasQuery(url)) return invalidRequest();
+      if (hasQuery(url)) return apiInvalidRequest();
       const patch = await parseSchedulePatch(request);
-      if (patch === null) return invalidRequest();
+      if (patch === null) return apiInvalidRequest();
       const current = await findSchedule(store, tenantId, detail.scheduleId);
       if (current === null) return resourceNotFound();
       const replacement = mergeSchedule(current, patch);
@@ -170,13 +171,13 @@ export async function handleScheduledExportsRequest(
       return updated === null ? resourceNotFound() : apiSuccess({ schedule: updated });
     }
     if (request.method === "DELETE") {
-      if (hasRequestBody(request) || hasQuery(url)) return invalidRequest();
+      if (hasRequestBody(request) || hasQuery(url)) return apiInvalidRequest();
       const removed = await store.removeSchedule(tenantId, detail.scheduleId);
       return removed ? apiSuccess({ scheduleId: detail.scheduleId }) : resourceNotFound();
     }
-    return methodNotAllowed("GET, PATCH, DELETE");
+    return apiMethodNotAllowed("GET, PATCH, DELETE");
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -188,9 +189,9 @@ async function handleScheduleCollection(
   dependencies: ScheduledExportsApiDependencies,
 ): Promise<Response> {
   if (request.method === "GET") {
-    if (hasRequestBody(request)) return invalidRequest();
+    if (hasRequestBody(request)) return apiInvalidRequest();
     const page = schedulePageFromUrl(url);
-    if (page === null) return invalidRequest();
+    if (page === null) return apiInvalidRequest();
     const rows = await store.listSchedules(tenantId, {
       limit: page.limit + 1,
       ...(page.cursor === null ? {} : { after: page.cursor.scheduleId }),
@@ -208,10 +209,10 @@ async function handleScheduleCollection(
         : null;
     return apiSuccess({ schedules, nextCursor });
   }
-  if (request.method !== "POST") return methodNotAllowed("GET, POST");
-  if (hasQuery(url)) return invalidRequest();
+  if (request.method !== "POST") return apiMethodNotAllowed("GET, POST");
+  if (hasQuery(url)) return apiInvalidRequest();
   const input = await parseScheduleInput(request);
-  if (input === null) return invalidRequest();
+  if (input === null) return apiInvalidRequest();
   if (input instanceof Response) return input;
   const scheduleId = dependencies.id?.() ?? crypto.randomUUID();
   if (!isSafeId(scheduleId)) return configurationError();
@@ -633,14 +634,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
 function resourceNotFound(): Response {
   return apiError(404, "resource-not-found", "Scheduled export not found");
 }
@@ -651,8 +644,4 @@ function routeNotFound(): Response {
 
 function configurationError(): Response {
   return apiError(500, "configuration-error", "Internal configuration error");
-}
-
-function internalError(): Response {
-  return apiError(500, "internal-error", "Internal server error");
 }

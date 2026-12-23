@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiAssessmentRepository, ApiReportRepository } from "../../src/api/repository";
 import {
   API_V1_ROUTES,
-  type ApiHandlerDependencies,
   handleAssessmentCollection,
   handleGetAssessment,
   handleGetReport,
@@ -14,6 +13,7 @@ import {
   purgeFailureReport,
 } from "../../src/storage/failure-retention";
 import type { SqlCommand } from "../../src/storage/report-writer";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

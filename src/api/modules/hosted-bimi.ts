@@ -6,8 +6,12 @@ import {
   storeHostedBimiAsset,
 } from "../../features/hosted-bimi";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export interface HostedBimiApiDependencies {
   readonly hostedBimiRepository?: HostedBimiRepository;
@@ -41,7 +45,7 @@ export async function handle(
   const current = await repository.find(context.tenantId, domain);
   if (current === null) return apiError(404, "resource-not-found", "Resource not found");
   if (parsed.kind === null) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
+    if (request.method !== "GET") return apiMethodNotAllowed("GET");
     let record: string | null = null;
     try {
       record =
@@ -62,7 +66,7 @@ export async function handle(
       publishing: "The generated record is displayed only; this service does not publish DNS.",
     });
   }
-  if (request.method !== "PUT") return methodNotAllowed("PUT");
+  if (request.method !== "PUT") return apiMethodNotAllowed("PUT");
   if (
     request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
     expectedContentType(parsed.kind)
@@ -107,8 +111,4 @@ function parsePath(
 
 function expectedContentType(kind: "logo" | "certificate"): string {
   return kind === "logo" ? "image/svg+xml" : "application/pem-certificate-chain";
-}
-
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }

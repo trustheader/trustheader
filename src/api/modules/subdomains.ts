@@ -6,8 +6,12 @@ import {
 } from "../../features/subdomains/model";
 import { authenticateAccessRequest } from "../../security/access";
 import { parseDomain } from "../../shared/domain";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const SUBDOMAINS_PATH = "/api/v1/subdomains";
 const allowedQueryKeys = new Set(["policyDomain"]);
@@ -38,11 +42,11 @@ export async function handle(
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key))
   ) {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   const values = url.searchParams.getAll("policyDomain");
   const policyDomain = values.length === 1 ? parseDomain(values[0], { minLabels: 2 }) : null;
-  if (policyDomain === null) return invalidRequest();
+  if (policyDomain === null) return apiInvalidRequest("Invalid request");
   if (context.subdomains === undefined || context.subdomainResolver === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
@@ -77,8 +81,4 @@ export async function handle(
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }

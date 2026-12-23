@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/mta-sts-initial";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type {
   MtaStsInitialPolicyView,
   MtaStsInitialPreparationService,
@@ -20,6 +19,7 @@ import {
 } from "../../src/mta-sts/initial-preparation";
 import type { MtaStsPublicationService } from "../../src/mta-sts/publication";
 import { attachAccessAuthorization } from "../../src/security/roles";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: `https://team.${["cloudflareaccess", "com"].join(".")}`,

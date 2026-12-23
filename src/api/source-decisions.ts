@@ -19,6 +19,7 @@ import {
   type AccessVerificationOptions,
 } from "../security/access";
 import { parseIpv4, parseIpv6 } from "../shared/ip";
+import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export interface SourceDecisionDependencies {
@@ -92,15 +93,15 @@ async function handleOnboardingResolution(
   identityPayload: JWTPayload,
   url: URL,
 ): Promise<Response> {
-  if (request.method !== "PATCH") return methodNotAllowed("PATCH");
+  if (request.method !== "PATCH") return apiMethodNotAllowed("PATCH");
   if ([...url.searchParams].length !== 0 || !isJson(request)) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   const sourceIp = sourceIpFromPath(url.pathname.slice(0, -onboardingSuffix.length));
   const resolution = onboardingResolution(await readObject(request));
   const identity = accessIdentity(identityPayload);
   if (sourceIp === null || resolution === null || identity === null) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   try {
     const source = await applySenderOnboardingResolution(dependencies.sourceSurfaces, {
@@ -114,7 +115,7 @@ async function handleOnboardingResolution(
       ? apiError(404, "resource-not-found", "Source not found")
       : apiSuccess({ source });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -125,9 +126,9 @@ async function handleOnboardingQueue(
   },
   url: URL,
 ): Promise<Response> {
-  if (request.method !== "GET") return methodNotAllowed("GET");
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (request.body !== null || [...url.searchParams].length !== 0) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   try {
     const onboarding = await loadSenderOnboardingQueue(
@@ -137,7 +138,7 @@ async function handleOnboardingQueue(
     );
     return apiSuccess({ onboarding });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -149,16 +150,16 @@ async function handlePatch(
   identityPayload: JWTPayload,
   url: URL,
 ): Promise<Response> {
-  if (request.method !== "PATCH") return methodNotAllowed("PATCH");
+  if (request.method !== "PATCH") return apiMethodNotAllowed("PATCH");
   if ([...url.searchParams].length !== 0 || !isJson(request)) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   const sourceIp = sourceIpFromPath(url.pathname);
   const body = await readObject(request);
   const patch = sourcePatch(body, patchKeys);
   const identity = accessIdentity(identityPayload);
   if (sourceIp === null || patch === null || identity === null) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   try {
     const source = await applySourceDecision(dependencies.sourceSurfaces, {
@@ -172,7 +173,7 @@ async function handlePatch(
       ? apiError(404, "resource-not-found", "Source not found")
       : apiSuccess({ source });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -184,9 +185,9 @@ async function handleBulk(
   identityPayload: JWTPayload,
   url: URL,
 ): Promise<Response> {
-  if (request.method !== "POST") return methodNotAllowed("POST");
+  if (request.method !== "POST") return apiMethodNotAllowed("POST");
   if ([...url.searchParams].length !== 0 || !isJson(request)) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   const body = await readObject(request);
   const identity = accessIdentity(identityPayload);
@@ -200,11 +201,11 @@ async function handleBulk(
     new Set(body.sourceIps).size !== body.sourceIps.length ||
     identity === null
   ) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
   const { sourceIps, ...patchBody } = body;
   const patch = sourcePatch(patchBody, new Set([...bulkKeys].filter((key) => key !== "sourceIps")));
-  if (patch === null) return invalidRequest();
+  if (patch === null) return apiInvalidRequest("Request is invalid");
   const applied = [];
   const rejected = [];
   const decidedAt = (dependencies.now ?? (() => new Date()))().toISOString();
@@ -236,11 +237,11 @@ async function handleHistory(
   },
   url: URL,
 ): Promise<Response> {
-  if (request.method !== "GET") return methodNotAllowed("GET");
-  if (request.body !== null) return invalidRequest();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
+  if (request.body !== null) return apiInvalidRequest("Request is invalid");
   const sourceIp = sourceIpFromPath(url.pathname.slice(0, -"/history".length));
   const limit = integerQuery(url, "limit", 100);
-  if (sourceIp === null || limit === null) return invalidRequest();
+  if (sourceIp === null || limit === null) return apiInvalidRequest("Request is invalid");
   try {
     const history = await loadSourceDecisionHistory(
       dependencies.sourceSurfaces,
@@ -252,7 +253,7 @@ async function handleHistory(
       ? apiError(404, "resource-not-found", "Source not found")
       : apiSuccess({ history });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -431,18 +432,6 @@ function requiredTenantId(value: string): string {
   return tenantId;
 }
 
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request is invalid");
-}
-
 function configurationError(): Response {
   return apiError(500, "configuration-error", "Internal configuration error");
-}
-
-function internalError(): Response {
-  return apiError(500, "internal-error", "Internal server error");
-}
-
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }

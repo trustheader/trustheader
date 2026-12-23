@@ -8,8 +8,12 @@ import {
   isAccessRole,
   normalizeIdentityKey,
 } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const ROLES_PATH = "/api/v1/roles";
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -59,7 +63,7 @@ export async function handle(
 
   try {
     if (url.pathname === ROLES_PATH) {
-      if (request.method !== "GET") return methodNotAllowed("GET");
+      if (request.method !== "GET") return apiMethodNotAllowed("GET");
       if (hasRequestBody(request)) return apiError(400, "invalid-request", "Invalid request");
       return apiSuccess({
         configuredAdmins: configuredAdminIdentityList(
@@ -125,7 +129,7 @@ export async function handle(
       }
       return apiSuccess({ removed: true });
     }
-    return methodNotAllowed("PUT, DELETE");
+    return apiMethodNotAllowed("PUT, DELETE");
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
@@ -191,10 +195,6 @@ function containsControlCharacter(value: string): boolean {
     const codePoint = character.codePointAt(0) ?? 0;
     return codePoint < 32 || codePoint === 127;
   });
-}
-
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

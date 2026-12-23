@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/hosted-spf";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import {
   HostedSpfPublicationError,
   type HostedSpfService,
 } from "../../src/features/hosted-spf/service";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

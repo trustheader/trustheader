@@ -5,8 +5,8 @@ import {
 import type { CorrespondentPostureRepository } from "../../features/inbound/posture";
 import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiRouteDescriptor } from "../routes";
 
 export const INBOUND_POSTURE_PATH = "/api/v1/inbound/posture";
 

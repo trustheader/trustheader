@@ -1,8 +1,12 @@
 import type { TlsPolicyEffectivenessRepository } from "../../features/tls/policy-effectiveness";
 import { authenticateAccessRequest } from "../../security/access";
 import { parseDomain } from "../../shared/domain";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const TLS_POLICY_EFFECTIVENESS_PATH = "/api/v1/tls-policy-effectiveness";
 
@@ -33,12 +37,12 @@ export async function handle(
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => key !== "policyDomain")
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const values = url.searchParams.getAll("policyDomain");
-  if (values.length !== 1) return invalidRequest();
+  if (values.length !== 1) return apiInvalidRequest();
   const policyDomain = parseDomain(values[0]);
-  if (policyDomain === null) return invalidRequest();
+  if (policyDomain === null) return apiInvalidRequest();
   const repository = (context as TlsPolicyHandlerDependencies).tlsPolicyEffectiveness;
   if (repository === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
@@ -52,8 +56,4 @@ export async function handle(
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
 }

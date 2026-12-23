@@ -9,6 +9,7 @@ import {
 import type { IngestMessage } from "../shared/types";
 import type { ReportType } from "../shared/types";
 import { decodeArchiveMetadata, type ArchiveBucket } from "../storage/archive";
+import { apiInternalError, apiInvalidRequest } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 
 export const REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN =
@@ -72,7 +73,7 @@ export async function handleReportAuthenticityRequest(
   }
   const actor = accessIdentity(payload);
   const tenantId = dependencies.tenantId.trim();
-  if (actor === null || tenantId === "") return invalidRequest();
+  if (actor === null || tenantId === "") return apiInvalidRequest("Request is invalid");
   const url = new URL(request.url);
   const match = REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN.exec(url.pathname);
   const reportId = pathReportId(match?.[1]);
@@ -82,16 +83,16 @@ export async function handleReportAuthenticityRequest(
     (request.method !== "PUT" && request.method !== "DELETE")
   ) {
     return request.method === "PUT" || request.method === "DELETE"
-      ? invalidRequest()
+      ? apiInvalidRequest("Request is invalid")
       : apiError(405, "method-not-allowed", "Method not allowed", {
           allow: "PUT, DELETE",
         });
   }
 
   const decision = await decisionFromRequest(request);
-  if (decision === null) return invalidRequest();
+  if (decision === null) return apiInvalidRequest("Request is invalid");
   const now = dependencies.now?.() ?? new Date();
-  if (!Number.isFinite(now.getTime())) return internalError();
+  if (!Number.isFinite(now.getTime())) return apiInternalError();
   const at = now.toISOString();
   let result: ReportAuthenticityOverrideMutationResult;
   try {
@@ -105,13 +106,13 @@ export async function handleReportAuthenticityRequest(
       at,
     });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   switch (result.status) {
     case "not-found":
       return apiError(404, "resource-not-found", "Report not found");
     case "unavailable":
-      return invalidRequest();
+      return apiInvalidRequest("Request is invalid");
     case "conflict":
       return apiError(409, "invalid-request", "Report disposition changed; retry the override");
     case "applied":
@@ -126,9 +127,9 @@ export async function handleReportAuthenticityRequest(
   }
   try {
     const evidence = await dependencies.evidence.findReportEvidence(tenantId, reportId);
-    return evidence === null ? internalError() : apiSuccess({ evidence });
+    return evidence === null ? apiInternalError() : apiSuccess({ evidence });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -204,12 +205,4 @@ function pathReportId(value: string | undefined): number | null {
   if (value === undefined || !/^[1-9][0-9]*$/u.test(value)) return null;
   const reportId = Number(value);
   return Number.isSafeInteger(reportId) ? reportId : null;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request is invalid");
-}
-
-function internalError(): Response {
-  return apiError(500, "internal-error", "Internal server error");
 }

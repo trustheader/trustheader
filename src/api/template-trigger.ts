@@ -11,6 +11,7 @@ import {
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import { apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const TEMPLATE_TRIGGER_PATH = "/api/v1/alerts/template-trigger";
@@ -54,17 +55,17 @@ export async function handleTemplateTriggerRequest(
   }
 
   const url = new URL(request.url);
-  if (request.method !== "POST") return methodNotAllowed();
+  if (request.method !== "POST") return apiMethodNotAllowed("POST");
   if (
     url.pathname !== TEMPLATE_TRIGGER_PATH ||
     [...url.searchParams].length !== 0 ||
     hasRecipientOrTemplateHeader(request)
   ) {
-    return invalidRequest();
+    return apiInvalidRequest("Request is invalid");
   }
 
   const template = await parseNamedTemplate(request);
-  if (template === null) return invalidRequest();
+  if (template === null) return apiInvalidRequest("Request is invalid");
 
   try {
     const trigger = await dependencies.resolveTrigger(template);
@@ -132,12 +133,4 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function hasExactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
   const keys = Object.keys(value);
   return keys.length === expected.length && keys.every((key) => expected.includes(key));
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request is invalid");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });
 }

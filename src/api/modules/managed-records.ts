@@ -6,8 +6,13 @@ import {
 import { authenticateAccessRequest } from "../../security/access";
 import { identityKeyFromAccessPayload } from "../../security/roles";
 import { parseDomain } from "../../shared/domain";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const collectionPath = "/api/v1/managed-records";
 const restorePattern = /^\/api\/v1\/managed-records\/([^/]+)\/restore$/u;
@@ -41,10 +46,10 @@ export async function handle(
     [...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key)) ||
     url.searchParams.getAll("policyDomain").length !== 1
   ) {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   const domain = parseDomain(url.searchParams.get("policyDomain"), { minLabels: 2 });
-  if (domain === null) return invalidRequest();
+  if (domain === null) return apiInvalidRequest("Invalid request");
   const managedRecords = (
     context as ApiHandlerDependencies & {
       readonly managedRecords?: ManagedRecordService;
@@ -55,25 +60,26 @@ export async function handle(
   }
   try {
     if (url.pathname === collectionPath) {
-      if (request.method !== "GET") return methodNotAllowed("GET");
-      if (hasRequestBody(request)) return invalidRequest();
+      if (request.method !== "GET") return apiMethodNotAllowed("GET");
+      if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
       return apiSuccess({
         policyDomain: domain,
         records: await managedRecords.list(context.tenantId, domain),
       });
     }
-    if (request.method !== "POST") return methodNotAllowed("POST");
-    if (!jsonContentType(request.headers.get("content-type"))) return invalidRequest();
+    if (request.method !== "POST") return apiMethodNotAllowed("POST");
+    if (!jsonContentType(request.headers.get("content-type")))
+      return apiInvalidRequest("Invalid request");
     const input = await restoreInput(request);
     const encodedKey = restoreMatch?.[1];
-    if (input === null || encodedKey === undefined) return invalidRequest();
+    if (input === null || encodedKey === undefined) return apiInvalidRequest("Invalid request");
     let recordKey: string;
     try {
       recordKey = decodeURIComponent(encodedKey);
     } catch {
-      return invalidRequest();
+      return apiInvalidRequest("Invalid request");
     }
-    if (recordKey === "") return invalidRequest();
+    if (recordKey === "") return apiInvalidRequest("Invalid request");
     return apiSuccess(
       await managedRecords.restore({
         tenantId: context.tenantId,
@@ -89,17 +95,9 @@ export async function handle(
     if (error instanceof ManagedRecordNotFoundError) {
       return apiError(404, "resource-not-found", "Managed record not found");
     }
-    if (error instanceof ManagedRecordValidationError) return invalidRequest();
+    if (error instanceof ManagedRecordValidationError) return apiInvalidRequest("Invalid request");
     return apiError(500, "internal-error", "Internal server error");
   }
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
-}
-
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }
 
 function jsonContentType(value: string | null): boolean {

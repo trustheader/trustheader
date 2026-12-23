@@ -5,9 +5,9 @@ import {
   type InboundSetupHandlerDependencies,
   setupResponse,
 } from "../../src/api/modules/inbound-setup";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { InboundChannel, InboundChannelStore } from "../../src/features/inbound/channel";
 import { attachAccessAuthorization } from "../../src/security/roles";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

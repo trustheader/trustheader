@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { routeApiV1Request, type ApiHandlerDependencies } from "../../src/api/routes";
+import { routeApiV1Request } from "../../src/api/routes";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const path = "/api/v1/receipts/8/authenticity-refresh";
 function fixture(role: "operator" | "viewer" = "operator") {
