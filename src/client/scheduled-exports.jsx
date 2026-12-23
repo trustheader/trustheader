@@ -64,6 +64,7 @@ const MAX_CLIENT_PAGES = 1_000;
 
 export default function ScheduledExportsPage({ request = defaultFetch }) {
   const list = useLoad(useCallback((signal) => loadScheduledExports(request, signal), [request]));
+  // Kept while the list is read again, so a new schedule that sorts first does not take its place.
   const [chosenScheduleId, setChosenScheduleId] = useState(null);
   const [actionState, setActionState] = useState({
     busy: false,
@@ -75,6 +76,9 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
     schedules.find((schedule) => schedule.scheduleId === chosenScheduleId) ?? schedules[0];
   // Nothing is selected while the list is read, so reading it again reads the downloads again too.
   const selectedScheduleId = selected?.scheduleId ?? null;
+  useEffect(() => {
+    if (selectedScheduleId !== null) setChosenScheduleId(selectedScheduleId);
+  }, [selectedScheduleId]);
   const detail = useLoad(
     useMemo(
       () =>
