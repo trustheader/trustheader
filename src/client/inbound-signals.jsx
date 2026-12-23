@@ -1,17 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { inboundChannelLabel, useInboundChannelLabels } from "./inbound-channel-labels.js";
 import { InboundEvidenceNotes, InboundSubnav, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
 export const inboundSignalsPath = "/api/v1/inbound/signals";
-
-export function retryInboundSignals(setState, setRetryToken) {
-  setState({ status: "loading" });
-  setRetryToken((current) => current + 1);
-}
 
 const labels = {
   "self-spoof": "Self-spoof observed",
@@ -23,44 +19,20 @@ const labels = {
 };
 
 export default function InboundSignalsPage({ request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,signals?:{receivingChannelId:string}[],quality?:{channels:object[]},extractionLoss?:object,detail?:string}} */ ({
-      status: "loading",
-    }),
+  const state = useLoad(
+    useCallback(
+      (signal) =>
+        requestData(inboundSignalsPath, {
+          request,
+          signal,
+          validate: (data) =>
+            Array.isArray(data?.signals) && inboundExtractionLoss(data.extractionLoss) !== null,
+          fallbackError: "Inbound signals are unavailable.",
+        }),
+      [request],
+    ),
   );
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    void request(inboundSignalsPath, { headers: { accept: "application/json" } })
-      .then(async (response) => {
-        const body = await response.json().catch(() => null);
-        if (
-          !response.ok ||
-          body?.status !== "ok" ||
-          !Array.isArray(body.data?.signals) ||
-          inboundExtractionLoss(body.data?.extractionLoss) === null
-        )
-          throw new Error(body?.error?.message ?? "Inbound signals are unavailable.");
-        if (!cancelled)
-          setState({
-            status: "ready",
-            signals: body.data.signals,
-            quality: body.data.quality,
-            extractionLoss: body.data.extractionLoss,
-          });
-      })
-      .catch((error) => {
-        if (!cancelled)
-          setState({
-            status: "error",
-            detail: error instanceof Error ? error.message : "Inbound signals are unavailable.",
-          });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [request, retryToken]);
-  const ready = state.status === "ready" ? state : null;
+  const ready = state.status === "ready" ? state.data : null;
   const channelDirectory = useInboundChannelLabels(
     request,
     Boolean(
@@ -87,10 +59,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
         </p>
       </header>
       <InboundSubnav current="signals" />
-      <InboundSignalsState
-        state={state}
-        onRetry={() => retryInboundSignals(setState, setRetryToken)}
-      />
+      <InboundSignalsState state={state} onRetry={state.retry} />
       {ready === null ? null : (
         <p className="border-y border-border bg-surface px-4 py-3 text-sm text-ink-soft sm:px-6">
           <strong className="font-mono text-lg text-ink">{ready.signals.length}</strong>{" "}
@@ -102,7 +71,7 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
         extractionLoss={ready?.extractionLoss}
         quality={ready?.quality}
       />
-      {state.status === "ready" && state.signals.length === 0 ? (
+      {ready?.signals.length === 0 ? (
         <section className={calloutClass()} role="status">
           <h2 className="text-sm font-semibold text-ink">No inbound signals</h2>
           <p className="mt-1 text-sm text-ink-soft">
@@ -124,8 +93,8 @@ export default function InboundSignalsPage({ request = defaultFetch }) {
           </div>
         </section>
       ) : null}
-      {state.status === "ready" && state.signals.length > 0 ? (
-        <SignalList channelDirectory={channelDirectory} signals={state.signals} />
+      {ready?.signals.length > 0 ? (
+        <SignalList channelDirectory={channelDirectory} signals={ready.signals} />
       ) : null}
     </section>
   );
