@@ -7,12 +7,7 @@ import {
   type AlertQuery,
   createAlertRepository,
 } from "../../src/alerting/repository";
-import {
-  type AlertChannelTestDelivery,
-  type AlertStoreDatabase,
-  createAlertApiStore,
-  createAlertChannelTestAttemptStore,
-} from "../../src/api/alert-store";
+import { type AlertChannelTestDelivery, createAlertApiStore } from "../../src/api/alert-store";
 import { migratedDatabase } from "../support/migrated-database";
 
 const now = "2026-08-19T14:00:00.000Z";
@@ -20,7 +15,7 @@ const now = "2026-08-19T14:00:00.000Z";
 describe("alert API store", () => {
   it("rejects an invalid channel-test attempt before issuing SQL", async () => {
     let batchCalls = 0;
-    const attempts = createAlertChannelTestAttemptStore({
+    const attempts = createAlertRepository({
       all: () => Promise.reject(new Error("database must not be called")),
       first: () => Promise.reject(new Error("database must not be called")),
       batch: () => {
@@ -576,7 +571,7 @@ describe("alert API store", () => {
         kind: "teams",
         target: "https://teams.example.com/incoming",
       });
-      const attempts = createAlertChannelTestAttemptStore(sqliteStoreDatabase(sqlite));
+      const attempts = createAlertRepository(sqliteStoreDatabase(sqlite));
 
       await expect(
         attempts.appendAttempt("default", {
@@ -629,7 +624,7 @@ describe("alert API store", () => {
   it("does not persist a channel-test attempt after its channel is deleted", async () => {
     const sqlite = migratedDatabase();
     try {
-      const attempts = createAlertChannelTestAttemptStore(sqliteStoreDatabase(sqlite));
+      const attempts = createAlertRepository(sqliteStoreDatabase(sqlite));
 
       await expect(
         attempts.appendAttempt("default", {
@@ -643,7 +638,7 @@ describe("alert API store", () => {
           statusCode: null,
           detail: "Channel was deleted.",
         }),
-      ).rejects.toThrow("could not update its channel");
+      ).rejects.toThrow("alert test attempt channel does not exist");
       expect(
         sqlite
           .prepare(
@@ -745,7 +740,7 @@ function sqliteAlertDatabase(sqlite: DatabaseSync): AlertDatabase {
 function sqliteStoreDatabase(
   sqlite: DatabaseSync,
   options: { readonly failBatchAt?: number } = {},
-): AlertStoreDatabase {
+): AlertDatabase {
   return {
     all(query) {
       return Promise.resolve(sqlite.prepare(query.sql).all(...query.params));

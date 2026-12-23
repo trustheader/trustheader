@@ -409,7 +409,7 @@ describe("notification channel behaviour list", () => {
       outcome: "delivered",
     });
     await expect(delivery.deliver("primary", event, eventIdentity)).resolves.toEqual({
-      outcome: "retryable-failure",
+      outcome: "deferred",
       statusCode: null,
       detail: "Slack notifications are rate limited; retry will be coordinated.",
     });

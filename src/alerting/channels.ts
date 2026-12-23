@@ -16,11 +16,12 @@ import {
   type WebhookCustomHeader,
   webhookRequestHeaders,
 } from "./channels/webhook-delivery";
+import { type AlertDeliveryResult, recordedResult } from "./delivery-attempt";
 import type { EmailLinks } from "./email-templates";
 import { renderAlertDispatchEmail, renderDailyDigestEmail } from "./email-templates";
 import type { AlertDispatchRequest } from "./engine";
 import type { FrozenAlertDigest } from "./maintenance";
-import type { AlertAttemptOutcome, AlertDeliveryAttempt } from "./repository";
+import type { AlertDeliveryAttempt } from "./repository";
 
 export { isValidAlertChannelTarget } from "./channels/target";
 
@@ -98,12 +99,6 @@ export function createAlertChannelTargetStore(
   };
 }
 
-export interface AlertChannelDeliveryResult {
-  readonly outcome: AlertAttemptOutcome;
-  readonly statusCode: number | null;
-  readonly detail: string | null;
-}
-
 /** Versioned JSON shape sent to a generic webhook before HMAC signing. */
 export interface AlertWebhookEventPayload {
   readonly schemaVersion: 1;
@@ -177,7 +172,7 @@ export function createAlertChannelTestDelivery(options: {
         dedupeWindowSeconds: 0,
       };
       const attemptId = id();
-      let result: AlertChannelDeliveryResult;
+      let result: AlertDeliveryResult;
       try {
         result = await options.delivery.deliver(channel.channelId, synthetic, {
           eventId: null,
@@ -201,7 +196,7 @@ export function createAlertChannelTestDelivery(options: {
         }),
         attemptNumber: 1,
         at: now().toISOString(),
-        ...result,
+        ...recordedResult(result),
       });
     },
   };
@@ -286,7 +281,7 @@ export function createAlertChannelDelivery(options: {
       channelId: string,
       event: AlertDispatchRequest,
       identity: AlertNotificationIdentity,
-    ): Promise<AlertChannelDeliveryResult> {
+    ): Promise<AlertDeliveryResult> {
       const channel = await options.channels.find(event.tenantId, channelId);
       if (channel === null) {
         return permanent(`Delivery channel ${channelId} does not exist.`);
@@ -328,21 +323,7 @@ export function createAlertChannelDelivery(options: {
           ceiling: options.chatCeiling,
           nowMs: now().getTime(),
         });
-        if (ceiling !== "allowed") {
-          if (ceiling === "unconfigured") {
-            return permanent(
-              `${channelName(channel.kind)} notifications are disabled because the durable rate ceiling is not configured.`,
-            );
-          }
-          return {
-            outcome: "retryable-failure",
-            statusCode: null,
-            detail:
-              ceiling === "suppressed"
-                ? `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`
-                : `${channelName(channel.kind)} notifications are deferred because the durable rate ceiling is unavailable; retry will be coordinated.`,
-          };
-        }
+        if (ceiling !== "allowed") return withheld(channel.kind, ceiling);
         const payload =
           channel.kind === "slack"
             ? withOptionalSlackLink((href) => renderSlackAlert(event, href), chatAlertHref)
@@ -407,7 +388,7 @@ export function createAlertDigestDelivery(options: {
   const now = options.now ?? (() => new Date());
   const chatRateLimiter = createChannelRateLimiter(options.rateLimit);
   return {
-    async deliver(digest: FrozenAlertDigest): Promise<AlertChannelDeliveryResult> {
+    async deliver(digest: FrozenAlertDigest): Promise<AlertDeliveryResult> {
       const channel = await options.channels.find(options.tenantId, digest.channelId);
       if (channel === null) {
         return permanent(`Delivery channel ${digest.channelId} does not exist.`);
@@ -449,21 +430,7 @@ export function createAlertDigestDelivery(options: {
           ceiling: options.chatCeiling,
           nowMs: now().getTime(),
         });
-        if (ceiling !== "allowed") {
-          if (ceiling === "unconfigured") {
-            return permanent(
-              `${channelName(channel.kind)} notifications are disabled because the durable rate ceiling is not configured.`,
-            );
-          }
-          return {
-            outcome: "retryable-failure",
-            statusCode: null,
-            detail:
-              ceiling === "suppressed"
-                ? `${channelName(channel.kind)} notifications are rate limited; retry will be coordinated.`
-                : `${channelName(channel.kind)} notifications are deferred because the durable rate ceiling is unavailable; retry will be coordinated.`,
-          };
-        }
+        if (ceiling !== "allowed") return withheld(channel.kind, ceiling);
         const payload =
           channel.kind === "slack"
             ? withOptionalSlackLink((href) => renderSlackDigest(digest, href), chatAlertHref)
@@ -564,7 +531,7 @@ async function postJson(options: {
   readonly sign: boolean;
   readonly customHeaders?: readonly WebhookCustomHeader[];
   readonly idempotencyKey?: string;
-}): Promise<AlertChannelDeliveryResult> {
+}): Promise<AlertDeliveryResult> {
   let headers = new Headers({ "content-type": "application/json" });
   if (options.sign) {
     if (options.signingSecret === undefined) {
@@ -731,11 +698,31 @@ function withOptionalTeamsLink(
   };
 }
 
-function permanent(detail: string): AlertChannelDeliveryResult {
+function withheld(
+  kind: "slack" | "teams",
+  ceiling: "suppressed" | "unavailable" | "unconfigured",
+): AlertDeliveryResult {
+  const notifications = `${channelName(kind)} notifications are`;
+  if (ceiling === "unconfigured") {
+    return permanent(
+      `${notifications} disabled because the durable rate ceiling is not configured.`,
+    );
+  }
+  return {
+    outcome: "deferred",
+    statusCode: null,
+    detail:
+      ceiling === "suppressed"
+        ? `${notifications} rate limited; retry will be coordinated.`
+        : `${notifications} deferred because the durable rate ceiling is unavailable; retry will be coordinated.`,
+  };
+}
+
+function permanent(detail: string): AlertDeliveryResult {
   return { outcome: "permanent-failure", statusCode: null, detail };
 }
 
-function emailFailure(error: unknown): AlertChannelDeliveryResult {
+function emailFailure(error: unknown): AlertDeliveryResult {
   const code = emailErrorCode(error);
   if (code === "E_RECIPIENT_NOT_ALLOWED") {
     return permanent("Email recipient is not permitted by the send binding.");

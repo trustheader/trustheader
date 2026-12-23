@@ -21,7 +21,7 @@ authoritative product path is:
    `alert_digest_member` membership in one D1 batch.
 6. `alert_delivery_attempt` records a real delivery channel attempt. It is never created merely because an
    event fired. Retry and digest delivery remain owned by `AlertMaintenanceProcessor` on the same
-   coordinator path.
+   coordinator path. `src/alerting/delivery-attempt.ts` decides what follows each attempt for both.
 
 There is no external-evaluator-to-D1 bridge, callback endpoint, or second rule artifact. Building
 one would add an unauthenticated or separately authenticated firing source, duplicate rule state,
