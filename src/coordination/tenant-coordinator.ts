@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 
+import { type AlertWakeSource, alertRulesWokenBy } from "../alerting/rule-catalogue";
 import { observeDirectOtlp } from "../observability";
 import type {
   ClaimResult,
@@ -24,28 +25,6 @@ export function assessmentScheduleDue(value: string | undefined, cron: string): 
     (schedule === "twice-daily" && cron === TWICE_DAILY_ASSESSMENT_CRON)
   );
 }
-
-const triggerRules = {
-  assessment: [
-    "dns-drift-policy-downgrade",
-    "compliance-posture-regression",
-    "bimi-expiry",
-    "dkim-selector-health",
-    "mx-tls-expiry",
-    "spf-budget-exhausted",
-  ],
-  ingest: [
-    "ingest-pipeline-health",
-    "failure-spike-delivery-health",
-    "new-sender",
-    "compliance-posture-regression",
-  ],
-  inbound: ["inbound-spoof-observed", "lookalike-correspondent-observed", "reply-to-mismatch"],
-  lookalike: ["lookalike"],
-  portfolio: ["registration-change", "dependency-failure", "lockdown-drift"],
-  correspondent: ["correspondent-posture-regression"],
-} as const;
-type AlertSource = keyof typeof triggerRules;
 
 const LEASE_KINDS: readonly LeaseKind[] = [
   "assessment",
@@ -202,7 +181,11 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     return Promise.resolve(true);
   }
 
-  async scheduleNextRun(kind: LeaseKind, atEpochMs: number, source?: AlertSource): Promise<void> {
+  async scheduleNextRun(
+    kind: LeaseKind,
+    atEpochMs: number,
+    source?: AlertWakeSource,
+  ): Promise<void> {
     let scheduledAt = normalizedEpochMs(atEpochMs);
     if (kind === "alert-evaluation" && source) {
       // The cron seals the batch after the final enqueue. A null time means
@@ -466,10 +449,10 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   #alertTriggers(): Record<string, number> {
     const times: Record<string, number> = {};
     for (const { source, triggered_at } of this.ctx.storage.sql.exec<{
-      source: AlertSource;
+      source: AlertWakeSource;
       triggered_at: number;
     }>("SELECT source,triggered_at FROM alert_trigger WHERE triggered_at IS NOT NULL")) {
-      for (const rule of triggerRules[source])
+      for (const rule of alertRulesWokenBy(source))
         times[rule] = Math.max(times[rule] ?? 0, triggered_at);
     }
     return times;

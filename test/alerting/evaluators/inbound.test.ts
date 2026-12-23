@@ -18,12 +18,21 @@ import {
   type InboundAlertPostureObservation,
   type InboundAlertSignalObservation,
 } from "../../../src/alerting/evaluators/inbound";
-import { INBOUND_ALERT_RULE_DEFAULTS } from "../../../src/alerting/inbound-rules";
 import type { AlertRuleRecord } from "../../../src/alerting/repository";
+import { alertRuleDefaultConfig } from "../../../src/alerting/rule-catalogue";
 import type { TenantDatabase, TenantStatement } from "../../../src/data/tenant";
 
 const NOW = new Date("2026-08-26T12:00:00.000Z");
 const DOMAIN = "correspondent.example.invalid";
+const INBOUND_ALERT_RULE_DEFAULTS = (
+  [
+    "inbound-spoof-observed",
+    "correspondent-posture-regression",
+    "lookalike-correspondent-observed",
+    "first-contact-surge",
+    "reply-to-mismatch",
+  ] as const
+).map((ruleType) => ({ ruleType, config: alertRuleDefaultConfig(ruleType, DOMAIN) }));
 
 describe("inbound alert evaluators", () => {
   it("turns each admitted inbound observation into an evidence-linked signal", async () => {

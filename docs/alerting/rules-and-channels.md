@@ -9,9 +9,13 @@ frozen architectural record behind this design, see
 
 ## Rule types
 
-Each rule type is implemented as one evaluator (`src/alerting/evaluators/`) with its own `ruleType`
-string and its own defaults, tunable per rule via stored `threshold`, window, and `parameters`
-fields.
+Each rule type has one evaluator in `src/alerting/evaluators/`, which decides when it fires, and one
+entry in `src/alerting/rule-catalogue.ts`, which holds its name, description, scope, extra settings,
+the work that makes it run early, and the settings a new rule starts with. Each stored rule can be
+tuned through its `threshold`, window and `parameters` fields.
+
+Rules that adding a domain creates start turned off. The rules about received mail apply to the whole
+tenant, except `inbound-spoof-observed`, which belongs to one monitored domain.
 
 | Rule type (`ruleType`) | Detects | Compares against | Threshold defaults |
 |---|---|---|---|
@@ -21,6 +25,20 @@ fields.
 | `new-sender` | A source IP sending at meaningful volume for a domain that has not sent before, and is not **authorized**, muted, or already seen inside the comparison window. | Messages from that source in the comparison window against message-count and prior-observation state. | `threshold` (volume floor): 5 messages. `comparisonWindowDays`: 1. |
 | `no-report` | No qualifying report received for an active, non-intentionally-non-sending domain within the expected reporting interval. | The domain's report-expectation start time and its most recent qualifying report receipt. | `DEFAULT_EXPECTED_REPORT_INTERVAL_SECONDS`: 86,400 (24 hours); bounded between 1 second and 31,536,000 seconds (365 days). |
 | `ingest-pipeline-health` | A spike in unknown-payload ingest volume for the whole tenant (not domain-scoped). | A comparison-window daily rate against a baseline-window daily rate, gated by a minimum comparison-window count and a spike multiplier. | `defaultBaselineWindowDays`: 7. `defaultComparisonWindowDays`: 1. `defaultSpikeMultiplier`: 2×. `minimumBaselineWindowDays` (floor on a configured baseline): 3. |
+| `ingest-pipeline-quiet` | No reports arriving by mail for the whole tenant. While it fires, `no-report` alerts are held back. | The latest report received by mail against the earliest deadline of the active domains that send mail. | Uses the `no-report` interval of each domain. |
+| `lookalike` | A certificate for a name that looks like the domain, where the name also has live DNS records. | Stored findings that have not expired or been dismissed. | Every such finding. |
+| `bimi-expiry` | A BIMI mark certificate that is about to expire. | The expiry date of the hosted certificate and of the one the last assessment saw. | 30, 14 and 7 days left. |
+| `registration-change` | A change to the registration of the domain, or a registration that is about to expire. | The latest registration lookup. | `expiryWarningDays`: 30. |
+| `dependency-failure` | A DNS dependency of the domain's mail that has failed, or that stayed unreachable after a retry. | The stored state of each dependency. | Every such change. |
+| `lockdown-drift` | A domain that should send no mail whose protective records have changed, or that is seen sending. | The published records against the lockdown records, and the messages seen in reports. | Any difference, or any message. |
+| `dkim-selector-health` | A DKIM selector whose key changed, was retired or was revoked, a short key or one in test mode, or a key that is due for rotation. | The stored history of each selector. | Changes in the last 30 days. RSA keys of 1,024 bits or fewer. Keys unchanged for 180 days, `critical` at 365. |
+| `mx-tls-expiry` | A mail server certificate that is about to expire. | The expiry dates that the last assessment saw. | 30 and 14 days left, `critical` at 7. |
+| `spf-budget-exhausted` | An SPF record that uses all of its DNS lookups. | The lookup count from the last assessment. | 10 lookups, `critical` above 10. |
+| `inbound-spoof-observed` | A received message that claims to come from the monitored domain and failed DMARC. | Each message copied to a receiving channel. | `threshold`: 1. |
+| `correspondent-posture-regression` | A drop in the email security score of a domain that writes to you. | The latest score against the one before it. | `threshold`: 10 points. |
+| `lookalike-correspondent-observed` | A received message from a domain that looks like one of yours. | Each message copied to a receiving channel. | `threshold`: 1. |
+| `first-contact-surge` | Meant for a spike in mail from senders that have not written before. TrustHeader does not detect that spike yet, so this rule does not fire. | Nothing yet. | `threshold`: 5 messages. |
+| `reply-to-mismatch` | A received message whose Reply-To address uses a different domain from its sender. | Each message copied to a receiving channel. | `threshold`: 1. |
 
 ## Delivery channel types
 
