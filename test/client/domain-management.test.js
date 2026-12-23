@@ -19,8 +19,8 @@ import {
   domainSurfaceHref,
   ExternalAuthorizationNotice,
   IngestModeDisclosure,
-  loadDomainDetailState,
-  loadDomainListState,
+  loadDomainDetail,
+  loadDomainList,
   MtastsPreview,
   needsManualVerification,
 } from "../../src/client/domain-management.jsx";
@@ -133,14 +133,10 @@ describe("domain loading failure states", () => {
           { status: 503, headers: { "content-type": "application/json" } },
         ),
     );
-    const failed = await loadDomainListState(unavailable);
-    expect(failed).toEqual({
-      status: "error",
-      domains: null,
-      error: "The domain inventory is temporarily unavailable.",
-    });
+    const error = "The domain inventory is temporarily unavailable.";
+    await expect(loadDomainList(unavailable)).rejects.toThrow(error);
 
-    const empty = await loadDomainListState(
+    const empty = await loadDomainList(
       vi.fn(
         async () =>
           new Response(JSON.stringify({ status: "ok", data: { domains: [] } }), {
@@ -148,12 +144,12 @@ describe("domain loading failure states", () => {
           }),
       ),
     );
-    expect(empty).toEqual({ status: "ready", domains: [], error: "" });
+    expect(empty).toEqual([]);
 
     const markup = renderToStaticMarkup(
       createElement(DomainList, {
-        domains: failed.domains,
-        error: failed.error,
+        domains: null,
+        error,
         busy: false,
         onVerify: () => {},
         onRetry: () => {},
@@ -176,19 +172,15 @@ describe("domain loading failure states", () => {
           { status: 502, headers: { "content-type": "application/json" } },
         ),
     );
-    const failed = await loadDomainDetailState("example.invalid", unavailable);
-    expect(failed).toEqual({
-      status: "error",
-      detail: null,
-      error: "The domain detail is temporarily unavailable.",
-    });
+    const error = "The domain detail is temporarily unavailable.";
+    await expect(loadDomainDetail("example.invalid", unavailable)).rejects.toThrow(error);
 
     const markup = renderToStaticMarkup(
       createElement(
         Fragment,
         null,
         createElement(DomainHeader, { domain: "example.invalid", health: null }),
-        createElement(DomainDetailLoadState, { error: failed.error, onRetry: () => {} }),
+        createElement(DomainDetailLoadState, { error, onRetry: () => {} }),
       ),
     );
     expect(markup).toContain('role="alert"');

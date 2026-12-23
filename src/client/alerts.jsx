@@ -7,7 +7,7 @@ import {
   ShieldWarningIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
 import { alertRule, alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
@@ -23,7 +23,7 @@ import {
   ErrorState,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
-import { readJsonResponse } from "./surface-shared.jsx";
+import { readJsonResponse, useLoad } from "./surface-shared.jsx";
 
 function StatusLabel({ tone = "neutral", children }) {
   if (tone === "success" || tone === "ok") return <StatusWord note={children} status="ok" />;
@@ -140,8 +140,8 @@ export async function alertApiRequest(path, options = {}, request = defaultFetch
   return body.data;
 }
 
-async function loadAlertDomains() {
-  const data = await alertApiRequest("/api/v1/domains");
+async function loadAlertDomains(signal) {
+  const data = await alertApiRequest("/api/v1/domains", { signal });
   if (
     !Array.isArray(data.domains) ||
     data.domains.some((item) => typeof item?.domain !== "string")
@@ -151,43 +151,35 @@ async function loadAlertDomains() {
   return data.domains.map((item) => item.domain);
 }
 
+/** Every section settles on its own, so one that fails leaves the others on the page. */
+async function loadAlerts(signal = undefined) {
+  const [rules, channels, history, digests, channelDeliveries] = await Promise.allSettled([
+    alertApiRequest("/api/v1/alerts/rules", { signal }),
+    alertApiRequest("/api/v1/alerts/channels", { signal }),
+    alertApiRequest("/api/v1/alerts/history?limit=50", { signal }),
+    alertApiRequest("/api/v1/alerts/digests?limit=50", { signal }),
+    alertApiRequest("/api/v1/channel-deliveries?limit=50", { signal }),
+  ]);
+  return {
+    rules: alertSectionData(rules, "rules"),
+    channels: alertSectionData(channels, "channels"),
+    events: alertSectionData(history, "events"),
+    digests: alertSectionData(digests, "digests"),
+    channelDeliveries: alertObjectSectionData(channelDeliveries, "channels"),
+    sectionErrors: {
+      ...alertSectionError(rules, "rules"),
+      ...alertSectionError(channels, "channels"),
+      ...alertSectionError(history, "events"),
+      ...alertSectionError(digests, "digests"),
+      ...alertObjectSectionError(channelDeliveries, "channelDeliveries", "channels"),
+    },
+  };
+}
+
 export default function AlertsPage() {
-  const [model, setModel] = useState(null);
+  const model = useLoad(loadAlerts);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-
-  const refresh = useCallback(async (signal = undefined) => {
-    const options = signal === undefined ? {} : { signal };
-    const [rules, channels, history, digests, channelDeliveries] = await Promise.allSettled([
-      alertApiRequest("/api/v1/alerts/rules", options),
-      alertApiRequest("/api/v1/alerts/channels", options),
-      alertApiRequest("/api/v1/alerts/history?limit=50", options),
-      alertApiRequest("/api/v1/alerts/digests?limit=50", options),
-      alertApiRequest("/api/v1/channel-deliveries?limit=50", options),
-    ]);
-    if (signal?.aborted) return;
-    setModel({
-      rules: alertSectionData(rules, "rules"),
-      channels: alertSectionData(channels, "channels"),
-      events: alertSectionData(history, "events"),
-      digests: alertSectionData(digests, "digests"),
-      channelDeliveries: alertObjectSectionData(channelDeliveries, "channels"),
-      sectionErrors: {
-        ...alertSectionError(rules, "rules"),
-        ...alertSectionError(channels, "channels"),
-        ...alertSectionError(history, "events"),
-        ...alertSectionError(digests, "digests"),
-        ...alertObjectSectionError(channelDeliveries, "channelDeliveries", "channels"),
-      },
-    });
-    setError("");
-  }, []);
-
-  useEffect(() => {
-    const controller = new globalThis.AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
-  }, [refresh]);
 
   async function run(action, successMessage, inline = false) {
     setError("");
@@ -195,7 +187,8 @@ export default function AlertsPage() {
     try {
       await action();
       setNotice(successMessage);
-      await refresh();
+      // Keep the page up while the sections are read again.
+      model.setData(await loadAlerts());
       return true;
     } catch (cause) {
       if (inline) throw cause;
@@ -204,7 +197,7 @@ export default function AlertsPage() {
     }
   }
 
-  if (model === null) {
+  if (model.status !== "ready") {
     return <RouteLoadingState label="Loading alerts and notifications" />;
   }
 
@@ -219,7 +212,7 @@ export default function AlertsPage() {
       {error ? <p role="alert">{error}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       <AlertsDashboard
-        {...model}
+        {...model.data}
         loadDomains={loadAlertDomains}
         onSaveRule={(ruleId, patch) =>
           run(
@@ -1227,21 +1220,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
 }
 
 function RuleScopePicker({ allDomains, selected, onModeChange, onSelect, loadDomains }) {
-  const [inventory, setInventory] = useState({ status: "loading", domains: [] });
-  useEffect(() => {
-    let active = true;
-    void loadDomains().then(
-      (domains) => {
-        if (active) setInventory({ status: "ready", domains });
-      },
-      () => {
-        if (active) setInventory({ status: "error", domains: [] });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [loadDomains]);
+  const inventory = useLoad(loadDomains);
   return (
     <>
       <Field id="alert-rule-scope" label="Apply to">
@@ -1266,12 +1245,12 @@ function RuleScopePicker({ allDomains, selected, onModeChange, onSelect, loadDom
       ) : null}
       {allDomains ? null : (
         <>
-          {inventory.status === "ready" && inventory.domains.length === 0 ? (
+          {inventory.status === "ready" && inventory.data.length === 0 ? (
             <p>No monitored domains are available.</p>
           ) : null}
           <CheckChoices
             values={selected}
-            choices={[...new Set(inventory.domains)].sort().map((value) => ({ value }))}
+            choices={[...new Set(inventory.data ?? [])].sort().map((value) => ({ value }))}
             missingLabel={inventory.status === "ready" ? "Not in the monitored list" : undefined}
             onChange={onSelect}
           />

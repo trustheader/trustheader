@@ -28,10 +28,18 @@ import {
   UsersThreeIcon,
   XIcon,
 } from "@phosphor-icons/react";
-import { Component, lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { useSurface } from "./surface-shared.jsx";
-import { scheduleDomainRead } from "./domain-management/requests.js";
+import { requestData, useLoad, useSurface } from "./surface-shared.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
@@ -213,7 +221,13 @@ export default function AppShell({
   const [expandedGroups, setExpandedGroups] = useState(() =>
     Object.fromEntries(navigation.map((group) => [group.label, true])),
   );
-  const [demoMode, setDemoMode] = useState(false);
+  const instance = useLoad(
+    useMemo(
+      () => (hasDemoModeHint() ? (signal) => loadInstanceStatus(instanceRequest, signal) : null),
+      [instanceRequest],
+    ),
+  );
+  const demoMode = instance.data?.demoMode === true;
   const [overviewViewer, setOverviewViewer] = useState(null);
   const sidebarRef = useRef(null);
   const navigationTriggerRef = useRef(null);
@@ -270,22 +284,16 @@ export default function AppShell({
   }, [route, sidebarOpen]);
 
   const awayFromOverview = route !== "/";
-  useEffect(() => {
-    if (!awayFromOverview || overviewViewer !== null) return;
-    return scheduleDomainRead(async (signal) => {
-      try {
-        const response = await defaultFetch("/api/v1/overview", {
-          signal,
-          headers: { accept: "application/json" },
-        });
-        const body = response.ok ? await response.json() : null;
-        if (!signal.aborted && body?.status === "ok" && isViewer(body.data?.viewer))
-          setOverviewViewer(body.data.viewer);
-      } catch {
-        // A failed viewer lookup leaves the explicit unavailable state in place.
-      }
+  // The overview reports its own viewer. Elsewhere it is read once and kept for every page. A failed
+  // read leaves the explicit unavailable state in place.
+  const readViewer = useCallback(async (signal) => {
+    const { viewer } = await requestData("/api/v1/overview", {
+      signal,
+      validate: (data) => isViewer(data?.viewer),
     });
-  }, [awayFromOverview, overviewViewer]);
+    if (!signal.aborted) setOverviewViewer(viewer);
+  }, []);
+  useLoad(awayFromOverview && overviewViewer === null ? readViewer : null);
 
   useEffect(() => writeThemePreference(undefined, theme), [theme]);
   useEffect(() => {
@@ -299,20 +307,6 @@ export default function AppShell({
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
   }, [theme]);
-  useEffect(() => {
-    if (!hasDemoModeHint()) return undefined;
-    let cancelled = false;
-    void loadInstanceStatus(instanceRequest)
-      .then((status) => {
-        if (!cancelled) setDemoMode(status.demoMode);
-      })
-      .catch(() => {
-        if (!cancelled) setDemoMode(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [instanceRequest]);
   useEffect(() => {
     if (!domainScope.restored || globalThis.history?.replaceState === undefined) return;
     const hash = globalThis.location?.hash ?? "";
@@ -684,54 +678,21 @@ export async function loadDelegationExitBundle(domain, request = defaultFetch, s
   return body.data.bundle;
 }
 
-function DelegationExitRoute({ domain }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,bundle?:object, message?:string}} */ ({ status: "loading" }),
-  );
-  const [retryToken, setRetryToken] = useState(0);
-
-  useEffect(() => {
-    if (domain === null) {
-      setState({
-        status: "error",
-        message: "The monitored domain in this exit link is invalid.",
-      });
-      return undefined;
+/** A domain with no hosted policy has no bundle. That is a state to show, not a failure. */
+async function loadExitState(domain, signal) {
+  if (domain === null) throw new Error("The monitored domain in this exit link is invalid.");
+  try {
+    return { bundle: await loadDelegationExitBundle(domain, defaultFetch, signal) };
+  } catch (error) {
+    if ((error?.status === 404 && error?.code === "resource-not-found") || error?.status === 503) {
+      return { bundle: null, message: error.message };
     }
+    throw error;
+  }
+}
 
-    const controller = new globalThis.AbortController();
-    let cancelled = false;
-    setState({ status: "loading" });
-    void loadDelegationExitBundle(domain, defaultFetch, controller.signal)
-      .then((bundle) => {
-        if (!cancelled) setState({ status: "ready", bundle });
-      })
-      .catch((error) => {
-        if (cancelled || error?.name === "AbortError") return;
-        if (
-          (error?.status === 404 && error?.code === "resource-not-found") ||
-          error?.status === 503
-        ) {
-          setState({
-            status: "absent",
-            message:
-              error instanceof Error
-                ? error.message
-                : "No delegated exit bundle is available for this domain.",
-          });
-          return;
-        }
-        setState({
-          status: "error",
-          message: error instanceof Error ? error.message : "The exit bundle could not be loaded.",
-        });
-      });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [domain, retryToken]);
+function DelegationExitRoute({ domain }) {
+  const state = useLoad(useCallback((signal) => loadExitState(domain, signal), [domain]));
 
   if (state.status === "loading") {
     return (
@@ -748,7 +709,7 @@ function DelegationExitRoute({ domain }) {
       </section>
     );
   }
-  if (state.status === "absent") {
+  if (state.status === "ready" && state.data.bundle === null) {
     return (
       <section className="grid min-w-0 gap-6 text-ink" data-screen="delegation-exit">
         <header className="grid gap-1 border-b border-border pb-5">
@@ -764,7 +725,7 @@ function DelegationExitRoute({ domain }) {
           <p className="mt-1 text-sm text-ink-soft">
             {domain
               ? `No hosted MTA-STS policy or delegated exit bundle is configured for ${domain}. When a hosted policy is prepared for this domain, its self-hosting export bundle appears here.`
-              : state.message}
+              : state.data.message}
           </p>
           {domain ? (
             <p className="mt-3 text-sm">
@@ -795,21 +756,18 @@ function DelegationExitRoute({ domain }) {
           title="Exit bundle could not load"
           action={
             domain === null ? null : (
-              <Button
-                aria-label="Retry loading the delegation exit bundle"
-                onClick={() => setRetryToken((current) => current + 1)}
-              >
+              <Button aria-label="Retry loading the delegation exit bundle" onClick={state.retry}>
                 Retry
               </Button>
             )
           }
         >
-          <p>{state.message}</p>
+          <p>{state.detail}</p>
         </ErrorState>
       </section>
     );
   }
-  return <DelegationExitPage bundle={state.bundle} />;
+  return <DelegationExitPage bundle={state.data.bundle} />;
 }
 
 function domainFromExitPath(pathname) {
@@ -932,9 +890,10 @@ export function domainSurfaceHref(path, policyDomain) {
   return `${path}?policyDomain=${encodeURIComponent(policyDomain)}`;
 }
 
-export async function loadInstanceStatus(request = defaultFetch) {
+export async function loadInstanceStatus(request = defaultFetch, signal = undefined) {
   const response = await request("/api/v1/instance", {
     headers: { accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
   });
   const body = await response.json().catch(() => null);
   if (
