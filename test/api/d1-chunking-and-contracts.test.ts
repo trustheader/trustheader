@@ -2,7 +2,8 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createAlertApiStore, createD1AlertStoreDatabase } from "../../src/api/alert-store";
+import { createD1AlertDatabase } from "../../src/alerting/repository";
+import { createAlertApiStore } from "../../src/api/alert-store";
 import { handleAlertsRequest } from "../../src/api/alerts";
 import { handleDiagnosticsRequest } from "../../src/api/diagnostics";
 import { handleDomainsRequest } from "../../src/api/domains";
@@ -196,7 +197,7 @@ describe("D1 100-bound-parameter chunking", () => {
     }
 
     const store = createAlertApiStore(
-      createD1AlertStoreDatabase(sqliteAsD1(sqlite, 100)),
+      createD1AlertDatabase(sqliteAsD1(sqlite, 100)),
       { listRules: vi.fn(), listHistory: vi.fn() },
       { test: vi.fn() },
     );
@@ -880,7 +881,7 @@ describe("API contract bugs and domain removal cleanup", () => {
     applyAllMigrations(sqlite);
     seedTenant(sqlite, "tenant-a");
     const store = createAlertApiStore(
-      createD1AlertStoreDatabase(sqliteAsD1(sqlite)),
+      createD1AlertDatabase(sqliteAsD1(sqlite)),
       { listRules: vi.fn(), listHistory: vi.fn() },
       { test: vi.fn() },
       { approvedExternalHosts: new Set(["hooks.example.com"]) },

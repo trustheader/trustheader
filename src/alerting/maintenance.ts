@@ -14,7 +14,7 @@ import {
   retryReadyAt,
 } from "./delivery-attempt";
 import type { AlertDispatchRequest } from "./engine";
-import type { AlertDatabase, AlertQuery } from "./repository";
+import { type AlertDatabase, createAlertRepository } from "./repository";
 
 export interface RetryableEventChannel {
   readonly eventId: number;
@@ -331,7 +331,10 @@ export class AlertMaintenanceProcessor {
 }
 
 export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMaintenanceStore {
+  const { appendAttempt, setEventDeliveryState } = createAlertRepository(database);
   return {
+    appendAttempt,
+    setEventDeliveryState,
     async listEventDeliveryObligations(tenantId) {
       const tenant = requiredTenant(tenantId);
       const rows = await database.all({
@@ -467,93 +470,6 @@ export function createD1AlertMaintenanceStore(database: AlertDatabase): AlertMai
       });
       if (row === null) throw new Error("pending digest not found");
       return loadFrozenDigest(database, tenant, digestBaseFromRow(row, tenant));
-    },
-    async appendAttempt(tenantId, attempt) {
-      const tenant = requiredTenant(tenantId);
-      const at = validTimestamp(attempt.at, "alert attempt time");
-      const queries: AlertQuery[] = [
-        {
-          sql: `
-            INSERT INTO alert_delivery_attempt (
-              tenant_id, attempt_id, event_id, digest_id, channel_id,
-              attempt_number, at, outcome, status_code, detail, idempotency_key
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `,
-          params: [
-            tenant,
-            attempt.attemptId,
-            attempt.eventId,
-            attempt.digestId,
-            attempt.channelId,
-            attempt.attemptNumber,
-            at,
-            attempt.outcome,
-            attempt.statusCode,
-            attempt.detail,
-            attempt.idempotencyKey ?? null,
-          ],
-        },
-        {
-          sql: `
-            UPDATE alert_channel
-            SET
-              last_attempt_at = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
-                  THEN ?3
-                ELSE last_attempt_at
-              END,
-              last_outcome = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
-                  THEN ?4
-                ELSE last_outcome
-              END
-            WHERE tenant_id = ?1 AND channel_id = ?2
-          `,
-          params: [tenant, attempt.channelId, at, attempt.outcome],
-        },
-      ];
-      if (attempt.eventId !== null) {
-        queries.push({
-          sql: `
-            UPDATE alert_event_channel
-            SET state = CASE
-                  WHEN ?5 = 'delivered' THEN 'delivered'
-                  WHEN ?5 = 'permanent-failure' THEN 'permanently-failed'
-                  WHEN ?4 >= 3 THEN 'exhausted'
-                  ELSE 'pending'
-                END,
-                resolved_at = CASE
-                  WHEN ?5 = 'delivered' OR ?5 = 'permanent-failure' OR ?4 >= 3
-                    THEN ?6
-                  ELSE NULL
-                END
-            WHERE tenant_id = ?1 AND event_id = ?2 AND channel_id = ?3
-          `,
-          params: [
-            tenant,
-            attempt.eventId,
-            attempt.channelId,
-            attempt.attemptNumber,
-            attempt.outcome,
-            at,
-          ],
-        });
-      }
-      await database.batch(queries);
-    },
-    async setEventDeliveryState(tenantId, eventId, state, at) {
-      const tenant = requiredTenant(tenantId);
-      const row = await database.first({
-        sql: `
-          UPDATE alert_event
-          SET delivery_state = ?3,
-              delivered_at = CASE WHEN ?3 = 'delivered' THEN ?4 ELSE NULL END
-          WHERE tenant_id = ?1 AND id = ?2
-          RETURNING tenant_id
-        `,
-        params: [tenant, eventId, state, validTimestamp(at, "event state time")],
-      });
-      if (row?.tenant_id !== tenant) throw new Error("alert event not found");
     },
     async setDigestDelivered(tenantId, digestId) {
       const tenant = requiredTenant(tenantId);

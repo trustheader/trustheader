@@ -10,6 +10,7 @@ export interface AlertQuery {
 export interface AlertDatabase {
   all(query: AlertQuery): Promise<readonly Record<string, unknown>[]>;
   first(query: AlertQuery): Promise<Record<string, unknown> | null>;
+  /** Runs every query atomically, in order. */
   batch(queries: readonly AlertQuery[]): Promise<readonly (readonly Record<string, unknown>[])[]>;
 }
 
@@ -696,7 +697,7 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
   };
 }
 
-export function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
+function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
   if (
     attempt.attemptId.trim() === "" ||
     (attempt.eventId !== null && attempt.digestId !== null) ||
@@ -784,7 +785,10 @@ function isDeliveryState(value: unknown): value is AlertEventDeliveryState {
   return value === "pending" || value === "delivered" || value === "digested" || value === "failed";
 }
 
-function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDeliveryAttempt {
+export function attemptFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertDeliveryAttempt {
   if (row.tenant_id !== tenantId) {
     throw new Error("alert attempt query crossed its tenant boundary");
   }
@@ -931,7 +935,7 @@ function isNullablePositiveInteger(value: unknown): value is number | null {
   return value === null || (typeof value === "number" && Number.isSafeInteger(value) && value > 0);
 }
 
-function isAttemptOutcome(value: unknown): value is AlertAttemptOutcome {
+export function isAttemptOutcome(value: unknown): value is AlertAttemptOutcome {
   return value === "delivered" || value === "retryable-failure" || value === "permanent-failure";
 }
 

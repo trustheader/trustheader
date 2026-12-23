@@ -40,7 +40,7 @@ it("rejects a non-canonical attempt timestamp before issuing SQL", async () => {
       statusCode: 200,
       detail: null,
     }),
-  ).rejects.toThrow("alert attempt time is invalid");
+  ).rejects.toThrow("alert attempt is invalid");
   expect(calls).toBe(0);
 });
 
