@@ -12,6 +12,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { hasJsonContentType, readRequestJsonObject } from "../request-body";
 
 const BODY_LIMIT_BYTES = 64 * 1024;
 const PATH_PATTERN = /^\/api\/v1\/domains\/([^/]+)\/hosted-spf$/u;
@@ -62,7 +63,9 @@ export async function handle(
       return apiSuccess(await service.stageExit(context.tenantId, domain, actor));
     }
     if (request.method !== "PUT") return apiMethodNotAllowed("GET, PUT, DELETE");
-    const body = await readJsonObject(request, BODY_LIMIT_BYTES);
+    const body = hasJsonContentType(request)
+      ? await readRequestJsonObject(request, BODY_LIMIT_BYTES)
+      : null;
     const input = parsePublishBody(body);
     if (input === null) return apiInvalidRequest();
     return apiSuccess(
@@ -159,47 +162,6 @@ function parsePublishBody(body: Record<string, unknown> | null):
     parentSpfRecords: body.parentSpfRecords,
     graphNodes,
   };
-}
-
-async function readJsonObject(
-  request: Request,
-  maximumBytes: number,
-): Promise<Record<string, unknown> | null> {
-  if (
-    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return null;
-  }
-  const declared = request.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > maximumBytes)) {
-    return null;
-  }
-  const reader = request.body?.getReader();
-  if (reader === undefined) return null;
-  const parts: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      length += part.value.byteLength;
-      if (length > maximumBytes) return null;
-      parts.push(part.value);
-    }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const part of parts) {
-      bytes.set(part, offset);
-      offset += part.byteLength;
-    }
-    const value = JSON.parse(new TextDecoder().decode(bytes));
-    return record(value) ? value : null;
-  } catch {
-    return null;
-  } finally {
-    await reader.cancel();
-  }
 }
 
 function stringArray(value: unknown): value is string[] {
