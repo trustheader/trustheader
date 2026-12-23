@@ -20,6 +20,7 @@ const pages = [
   ["inbound-signals", {}],
   ["overview", {}],
   ["registration", {}],
+  ["relay", {}],
   ["retention", {}],
   ["rollout", { search: "" }],
   ["search", { search: "?q=needle" }],
