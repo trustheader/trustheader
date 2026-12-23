@@ -25,6 +25,7 @@ import {
   ErrorState,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
+import { fetchJson, useLoad } from "./surface-shared.jsx";
 
 function Guidance({ id, summary, children }) {
   return (
@@ -61,167 +62,74 @@ export function ScheduledExportsGuidance() {
 
 const MAX_CLIENT_PAGES = 1_000;
 
-export function createScheduledExportsRequestCoordinator(request) {
-  let epoch = 0;
-  return {
-    async refresh() {
-      const requestEpoch = ++epoch;
-      try {
-        const schedules = await loadScheduledExports(request);
-        return requestEpoch === epoch ? { current: true, schedules } : { current: false };
-      } catch (error) {
-        if (requestEpoch !== epoch) return { current: false };
-        throw error;
-      }
-    },
-    async detail(scheduleId) {
-      const requestEpoch = epoch;
-      try {
-        const detail = await loadScheduledExport(scheduleId, request);
-        return requestEpoch === epoch ? { current: true, detail } : { current: false };
-      } catch (error) {
-        if (requestEpoch !== epoch) return { current: false };
-        throw error;
-      }
-    },
-    invalidate() {
-      epoch += 1;
-    },
-  };
-}
-
 export default function ScheduledExportsPage({ request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,schedules?:{scheduleId:string,enabled:boolean,scope:object,cadence:object}[],details?:Record<string,{status:string}>,message?:string}} */ ({
-      status: "loading",
-    }),
-  );
-  const [selectedScheduleId, setSelectedScheduleId] = useState(null);
+  const list = useLoad(useCallback((signal) => loadScheduledExports(request, signal), [request]));
+  // Kept while the list is read again, so a new schedule that sorts first does not take its place.
+  const [chosenScheduleId, setChosenScheduleId] = useState(null);
   const [actionState, setActionState] = useState({
     busy: false,
     error: "",
     notice: "",
   });
-  const requestCoordinator = useMemo(
-    () => createScheduledExportsRequestCoordinator(request),
-    [request],
-  );
-
-  const refresh = useCallback(async () => {
-    setState({ status: "loading" });
-    try {
-      const result = await requestCoordinator.refresh();
-      if (!result.current) return;
-      const schedules = result.schedules;
-      setState({ status: "ready", schedules, details: {} });
-      setSelectedScheduleId((current) =>
-        current !== null && schedules.some((item) => item.scheduleId === current)
-          ? current
-          : (schedules[0]?.scheduleId ?? null),
-      );
-    } catch (error) {
-      setState({
-        status: "error",
-        message: error instanceof Error ? error.message : "Scheduled exports could not load.",
-      });
-    }
-  }, [requestCoordinator]);
-
-  useEffect(() => void refresh(), [refresh]);
-  useEffect(() => () => requestCoordinator.invalidate(), [requestCoordinator]);
-
-  const runAction = useCallback(
-    async (action, successMessage, onError = undefined) => {
-      setActionState({ busy: true, error: "", notice: "" });
-      try {
-        await action();
-        setActionState({ busy: false, error: "", notice: successMessage });
-        await refresh();
-        return true;
-      } catch (error) {
-        setActionState({
-          busy: false,
-          error: onError
-            ? ""
-            : error instanceof Error
-              ? error.message
-              : "The schedule could not be changed.",
-          notice: "",
-        });
-        onError?.(error);
-        return false;
-      }
-    },
-    [refresh],
-  );
-
-  const loadDetails = useCallback(
-    async (scheduleId) => {
-      if (state.status !== "ready") return;
-      setState((current) => ({
-        ...current,
-        details: {
-          ...current.details,
-          [scheduleId]: { status: "loading" },
-        },
-      }));
-      try {
-        const result = await requestCoordinator.detail(scheduleId);
-        if (!result.current) return;
-        const detail = result.detail;
-        setState((current) => ({
-          ...current,
-          details: {
-            ...current.details,
-            [scheduleId]: { status: "ready", detail },
-          },
-        }));
-      } catch (error) {
-        setState((current) => ({
-          ...current,
-          details: {
-            ...current.details,
-            [scheduleId]: {
-              status: "error",
-              message:
-                error instanceof Error
-                  ? error.message
-                  : "The scheduled export detail could not load.",
-            },
-          },
-        }));
-      }
-    },
-    [requestCoordinator, state.status],
-  );
-
+  const schedules = list.data ?? [];
+  const selected =
+    schedules.find((schedule) => schedule.scheduleId === chosenScheduleId) ?? schedules[0];
+  // Nothing is selected while the list is read, so reading it again reads the downloads again too.
+  const selectedScheduleId = selected?.scheduleId ?? null;
   useEffect(() => {
-    if (selectedScheduleId !== null) void loadDetails(selectedScheduleId);
-  }, [loadDetails, selectedScheduleId]);
+    if (selectedScheduleId !== null) setChosenScheduleId(selectedScheduleId);
+  }, [selectedScheduleId]);
+  const detail = useLoad(
+    useMemo(
+      () =>
+        selectedScheduleId === null
+          ? null
+          : (signal) => loadScheduledExport(selectedScheduleId, request, signal),
+      [request, selectedScheduleId],
+    ),
+  );
 
-  if (state.status === "loading") {
+  async function runAction(action, successMessage, onError = undefined) {
+    setActionState({ busy: true, error: "", notice: "" });
+    try {
+      await action();
+      setActionState({ busy: false, error: "", notice: successMessage });
+      list.retry();
+      return true;
+    } catch (error) {
+      setActionState({
+        busy: false,
+        error: onError
+          ? ""
+          : error instanceof Error
+            ? error.message
+            : "The schedule could not be changed.",
+        notice: "",
+      });
+      onError?.(error);
+      return false;
+    }
+  }
+
+  if (list.status === "loading") {
     return (
       <div data-screen="scheduled-exports">
         <RouteLoadingState label="Loading scheduled exports" />
       </div>
     );
   }
-  if (state.status === "error") {
+  if (list.status === "error") {
     return (
       <div data-screen="scheduled-exports">
         <ErrorState
           title="Scheduled exports could not load"
-          action={<Button onClick={() => void refresh()}>Try again</Button>}
+          action={<Button onClick={list.retry}>Try again</Button>}
         >
-          {state.message}
+          {list.detail}
         </ErrorState>
       </div>
     );
   }
-
-  const schedules = state.schedules;
-  const selected = schedules.find((schedule) => schedule.scheduleId === selectedScheduleId);
-  const detailState = selectedScheduleId === null ? null : state.details[selectedScheduleId];
 
   return (
     <div
@@ -237,7 +145,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
             domain or all monitored domains.
           </p>
         </div>
-        <Button intent="secondary" onClick={() => void refresh()}>
+        <Button intent="secondary" onClick={list.retry}>
           <ArrowClockwiseIcon aria-hidden="true" size={16} />
           Refresh
         </Button>
@@ -312,7 +220,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                         aria-pressed={schedule.scheduleId === selectedScheduleId}
                         className="border-0 bg-transparent p-0 text-left font-semibold text-ink underline-offset-2 hover:underline focus-visible:outline-3 focus-visible:outline-ring"
                         type="button"
-                        onClick={() => setSelectedScheduleId(schedule.scheduleId)}
+                        onClick={() => setChosenScheduleId(schedule.scheduleId)}
                       >
                         {scopeLabel(schedule.scope)}
                       </button>
@@ -375,22 +283,15 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
             <Surface data-section="downloads" aria-labelledby="scheduled-export-downloads-title">
               <h2 id="scheduled-export-downloads-title">Downloads</h2>
-              <div
-                aria-live="polite"
-                aria-busy={
-                  selected === undefined ||
-                  detailState === undefined ||
-                  detailState?.status === "loading"
-                }
-              >
+              <div aria-live="polite" aria-busy={detail.status === "loading"}>
                 <ScheduledExportDownloadState
                   schedule={selected}
-                  detailState={detailState}
-                  onRetry={
-                    selectedScheduleId === null
-                      ? undefined
-                      : () => void loadDetails(selectedScheduleId)
-                  }
+                  detailState={{
+                    status: detail.status,
+                    message: detail.detail,
+                    detail: detail.data,
+                  }}
+                  onRetry={detail.retry}
                 />
               </div>
             </Surface>
@@ -905,13 +806,13 @@ function defaultAnchorDate(unit) {
   return date.toISOString().slice(0, 10);
 }
 
-export async function loadScheduledExports(request = defaultFetch) {
+export async function loadScheduledExports(request = defaultFetch, signal = undefined) {
   const schedules = [];
   const seenCursors = new Set();
   let cursor = null;
   for (let page = 0; page < MAX_CLIENT_PAGES; page += 1) {
     const path = pagedPath("/api/v1/scheduled-exports", cursor);
-    const body = await getJson(request, path);
+    const body = await fetchJson(path, { request, signal });
     if (!Array.isArray(body.data?.schedules) || !body.data.schedules.every(isSchedule)) {
       throw new Error("The scheduled export response was invalid.");
     }
@@ -930,7 +831,7 @@ export async function loadScheduledExports(request = defaultFetch) {
   throw new Error("The scheduled export pagination limit was exceeded.");
 }
 
-export async function loadScheduledExport(scheduleId, request = defaultFetch) {
+export async function loadScheduledExport(scheduleId, request = defaultFetch, signal = undefined) {
   if (!isId(scheduleId)) throw new Error("A valid schedule is required.");
   const basePath = `/api/v1/scheduled-exports/${encodeURIComponent(scheduleId)}`;
   const seenCursors = new Set();
@@ -939,7 +840,7 @@ export async function loadScheduledExport(scheduleId, request = defaultFetch) {
   let cursor = null;
   let schedule = null;
   for (let page = 0; page < MAX_CLIENT_PAGES; page += 1) {
-    const body = await getJson(request, pagedPath(basePath, cursor));
+    const body = await fetchJson(pagedPath(basePath, cursor), { request, signal });
     if (
       !isSchedule(body.data?.schedule) ||
       body.data.schedule.scheduleId !== scheduleId ||
@@ -1040,17 +941,6 @@ export function artifactFormatLabel(kind) {
     default:
       return "Unknown format";
   }
-}
-
-async function getJson(request, path) {
-  const response = await request(path, {
-    headers: { accept: "application/json" },
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok") {
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
-  }
-  return body;
 }
 
 function isSchedule(value) {

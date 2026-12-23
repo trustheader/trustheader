@@ -84,7 +84,8 @@ export async function requestData(path, { validate = undefined, ...options } = {
  * `load`. Keep `load` stable with `useCallback`: each new function is a new read. Pass null for
  * nothing to load.
  *
- * `setData` shows data a write returned, without another read.
+ * `setData` shows data a write returned, without another read. It takes the data, or a function of the
+ * data shown now.
  *
  * @param {((signal: AbortSignal) => Promise<any>) | null} load
  * @returns {{status:string, data?:any, detail?:string, retry:()=>void, setData:(data:any)=>void}} */
@@ -101,17 +102,21 @@ export function useLoad(load) {
     const settle = (state) => {
       if (!controller.signal.aborted) setSettled({ load, attempt, state });
     };
-    void load(controller.signal).then(
-      (data) => settle({ status: "ready", data }),
-      (error) =>
-        settle({
-          status: "error",
-          detail:
-            error instanceof Error && error.message !== ""
-              ? error.message
-              : "The surface could not be loaded.",
-        }),
-    );
+    // A mount that React discards at once, as it does in development, never sends its read.
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return;
+      void load(controller.signal).then(
+        (data) => settle({ status: "ready", data }),
+        (error) =>
+          settle({
+            status: "error",
+            detail:
+              error instanceof Error && error.message !== ""
+                ? error.message
+                : "The surface could not be loaded.",
+          }),
+      );
+    });
     return () => controller.abort();
   }, [load, attempt]);
 
@@ -121,8 +126,62 @@ export function useLoad(load) {
     retry: () => setAttempt((value) => value + 1),
     setData: (data) =>
       setSettled((latest) =>
-        latest?.load === load ? { ...latest, state: { status: "ready", data } } : latest,
+        latest?.load === load
+          ? {
+              ...latest,
+              state: {
+                status: "ready",
+                data: typeof data === "function" ? data(latest.state.data) : data,
+              },
+            }
+          : latest,
       ),
+  };
+}
+
+/**
+ * Reads a list a page at a time. `readPage(cursor, signal)` resolves to `{ items, nextCursor }`, and
+ * the first page has a null cursor. Keep it stable, as for `useLoad`. `merge(shown, older)` joins an
+ * older page to the items shown.
+ *
+ * An older page stops with its list, so it never joins a different one. If it fails, the items shown
+ * stay and `loadMore` asks for it again.
+ *
+ * @param {((cursor: any, signal: AbortSignal | undefined) => Promise<{items:any[], nextCursor:any}>) | null} readPage
+ * @param {(shown: any[], older: any[]) => any[]} merge */
+export function usePagedLoad(readPage, merge) {
+  const list = useLoad(
+    useMemo(() => (readPage === null ? null : (signal) => readPage(null, signal)), [readPage]),
+  );
+  const [asked, setAsked] = useState(
+    /** @type {{readPage:unknown, cursor:unknown, load:(signal:AbortSignal)=>Promise<void>}|null} */ (
+      null
+    ),
+  );
+  const cursor = list.data?.nextCursor ?? null;
+  const older = useLoad(
+    asked !== null && asked.readPage === readPage && asked.cursor === cursor ? asked.load : null,
+  );
+  return {
+    ...list,
+    loadingMore: older.status === "loading",
+    loadMoreError: older.status === "error" ? older.detail : null,
+    loadMore: () => {
+      if (readPage === null || cursor === null || older.status === "loading") return;
+      const { setData } = list;
+      setAsked({
+        readPage,
+        cursor,
+        load: async (signal) => {
+          const page = await readPage(cursor, signal);
+          if (signal.aborted) return;
+          setData((shown) => ({
+            items: merge(shown.items, page.items),
+            nextCursor: page.nextCursor,
+          }));
+        },
+      });
+    },
   };
 }
 

@@ -1,9 +1,10 @@
 import { StatusWord } from "@m7kni/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { usePagedLoad } from "./surface-shared.jsx";
 
 const DEFAULT_FILTERS = Object.freeze({
   actor: "",
@@ -37,86 +38,6 @@ export async function loadAuditEvents(
   return body.data;
 }
 
-export function createAuditRequestCoordinator(request = defaultFetch) {
-  let generation = 0;
-  let controller = null;
-  let loadingMore = false;
-  let current = { filters: DEFAULT_FILTERS, events: [], nextCursor: null };
-
-  async function reset(filters = DEFAULT_FILTERS) {
-    controller?.abort();
-    controller = new AbortController();
-    const requestGeneration = generation + 1;
-    generation = requestGeneration;
-    loadingMore = false;
-    current = { filters: { ...DEFAULT_FILTERS, ...filters }, events: [], nextCursor: null };
-    let page;
-    try {
-      page = await loadAuditEvents(current.filters, request, null, {
-        signal: controller.signal,
-      });
-    } catch (error) {
-      if (generation !== requestGeneration) return { current: false };
-      throw error;
-    }
-    if (generation !== requestGeneration) return { current: false };
-    current = { ...current, events: page.events, nextCursor: page.nextCursor };
-    return { current: true, events: current.events, nextCursor: current.nextCursor };
-  }
-
-  async function loadMore() {
-    if (loadingMore) return { current: false };
-    if (current.nextCursor === null) {
-      return { current: true, events: current.events, nextCursor: null };
-    }
-    const requestGeneration = generation;
-    const cursor = current.nextCursor;
-    loadingMore = true;
-    try {
-      let page;
-      try {
-        page = await loadAuditEvents(current.filters, request, cursor, {
-          signal: controller?.signal,
-        });
-      } catch (error) {
-        if (generation !== requestGeneration) return { current: false };
-        throw error;
-      }
-      if (generation !== requestGeneration) return { current: false };
-      current = {
-        ...current,
-        events: mergeAuditEvents(current.events, page.events),
-        nextCursor: page.nextCursor,
-      };
-      return { current: true, events: current.events, nextCursor: current.nextCursor };
-    } finally {
-      if (generation === requestGeneration) loadingMore = false;
-    }
-  }
-
-  function seed(filters, events, nextCursor) {
-    controller?.abort();
-    controller = new AbortController();
-    generation += 1;
-    loadingMore = false;
-    current = { filters: { ...DEFAULT_FILTERS, ...filters }, events: [...events], nextCursor };
-  }
-
-  function cancel() {
-    controller?.abort();
-    generation += 1;
-    loadingMore = false;
-  }
-
-  return {
-    reset,
-    loadMore,
-    seed,
-    cancel,
-    snapshot: () => ({ ...current, events: [...current.events] }),
-  };
-}
-
 function mergeAuditEvents(existing, incoming) {
   const byId = new Map(existing.map((event) => [event.id, event]));
   for (const event of incoming) byId.set(event.id, event);
@@ -124,88 +45,17 @@ function mergeAuditEvents(existing, incoming) {
 }
 
 export default function AuditPage({ request = defaultFetch }) {
-  const [reloadToken, setReloadToken] = useState(0);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
-  const coordinator = useMemo(() => createAuditRequestCoordinator(request), [request]);
-  const [state, setState] = useState({
-    events: [],
-    nextCursor: null,
-    error: "",
-    loading: true,
-    loadingMore: false,
-    loadMoreError: "",
-  });
-  useEffect(() => {
-    let active = true;
-    setState((current) => ({
-      ...current,
-      events: [],
-      nextCursor: null,
-      error: "",
-      loading: true,
-      loadingMore: false,
-      loadMoreError: "",
-    }));
-    void coordinator.reset(filters).then(
-      (result) => {
-        if (active && result.current) {
-          setState({
-            events: result.events,
-            nextCursor: result.nextCursor,
-            error: "",
-            loading: false,
-            loadingMore: false,
-            loadMoreError: "",
-          });
-        }
+  const state = usePagedLoad(
+    useCallback(
+      async (cursor, signal) => {
+        const { events, nextCursor } = await loadAuditEvents(filters, request, cursor, { signal });
+        return { items: events, nextCursor };
       },
-      (error) => {
-        if (active && error?.name !== "AbortError") {
-          setState({
-            events: [],
-            nextCursor: null,
-            error: error instanceof Error ? error.message : "Audit events are unavailable.",
-            loading: false,
-            loadingMore: false,
-            loadMoreError: "",
-          });
-        }
-      },
-    );
-    return () => {
-      active = false;
-      coordinator.cancel();
-    };
-  }, [coordinator, filters, reloadToken]);
-
-  function retry() {
-    setState((current) => ({ ...current, error: "", loading: true }));
-    setReloadToken((current) => current + 1);
-  }
-
-  async function loadMore() {
-    if (state.loadingMore || state.nextCursor === null) return;
-    setState((current) => ({ ...current, loadingMore: true, loadMoreError: "" }));
-    try {
-      const result = await coordinator.loadMore();
-      if (!result.current) return;
-      setState((current) => ({
-        ...current,
-        events: result.events,
-        nextCursor: result.nextCursor,
-        loadingMore: false,
-        loadMoreError: "",
-      }));
-    } catch (error) {
-      if (error?.name === "AbortError") return;
-      setState((current) => ({
-        ...current,
-        loadingMore: false,
-        loadMoreError:
-          error instanceof Error ? error.message : "Older audit events could not load.",
-      }));
-    }
-  }
+      [filters, request],
+    ),
+    mergeAuditEvents,
+  );
 
   return (
     <section
@@ -227,22 +77,22 @@ export default function AuditPage({ request = defaultFetch }) {
         </p>
       </header>
       <AuditFilters onApply={(next) => setFilters({ ...DEFAULT_FILTERS, ...next })} />
-      {state.loading ? <RouteLoadingState label="Loading audit events" /> : null}
-      {state.error ? (
+      {state.status === "loading" ? <RouteLoadingState label="Loading audit events" /> : null}
+      {state.status === "error" ? (
         <ErrorState
           title="Audit events could not load"
-          action={<Button onClick={retry}>Try again</Button>}
+          action={<Button onClick={state.retry}>Try again</Button>}
         >
-          {state.error}
+          {state.detail}
         </ErrorState>
       ) : null}
-      {!state.loading && !state.error ? (
+      {state.status === "ready" ? (
         <AuditLogView
-          events={state.events}
-          hasMore={state.nextCursor !== null}
+          events={state.data.items}
+          hasMore={state.data.nextCursor !== null}
           loadingMore={state.loadingMore}
-          loadMoreError={state.loadMoreError}
-          onLoadMore={loadMore}
+          loadMoreError={state.loadMoreError ?? ""}
+          onLoadMore={state.loadMore}
         />
       ) : null}
     </section>

@@ -1,9 +1,10 @@
 import { ArrowLeftIcon, CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { DOMAIN_SECTIONS } from "../domain-sections.js";
 import { DomainHealthChip } from "./list.jsx";
-import { fetchDomain, fetchLatestDomainAssessment, scheduleDomainRead } from "./requests.js";
+import { useLoad } from "../surface-shared.jsx";
+import { fetchDomain, fetchLatestDomainAssessment } from "./requests.js";
 
 const tabs = [
   { path: "", label: "Records" },
@@ -14,44 +15,33 @@ const gradeLabels = new Set(["A", "B", "C", "D", "F"]);
 
 export const delegationExitHref = (domain) => `/domains/${encodeURIComponent(domain)}/exit`;
 
+async function loadLatestGrade(domain, signal) {
+  const { assessments } = await fetchLatestDomainAssessment(domain, signal);
+  const latest = assessments?.[0];
+  return latest?.policyDomain === domain && gradeLabels.has(latest.grade)
+    ? latest.grade
+    : "Not available";
+}
+
+async function loadHealth(domain, signal) {
+  const data = await fetchDomain(domain, signal);
+  if (data?.domain?.domain !== domain) throw new Error("Invalid domain summary.");
+  return data.domain.health ?? null;
+}
+
 export function DomainHeader({ domain, health = undefined, healthFailed = false, section = "" }) {
   const base = `/domains/${encodeURIComponent(domain)}`;
-  const [loadedHealth, setLoadedHealth] = useState(null);
-  const [latestGrade, setLatestGrade] = useState(null);
   const nav = useRef(null);
   const currentLink = useRef(null);
   const headingClass = "record-title break-all font-semibold text-ink";
   const needsHealth = section !== "";
-  useEffect(() => {
-    return scheduleDomainRead(async (signal) => {
-      try {
-        const { assessments } = await fetchLatestDomainAssessment(domain, signal);
-        const latest = assessments?.[0];
-        if (signal.aborted) return;
-        setLatestGrade({
-          domain,
-          text:
-            latest?.policyDomain === domain && gradeLabels.has(latest.grade)
-              ? latest.grade
-              : "Not available",
-        });
-      } catch {
-        if (!signal.aborted) setLatestGrade({ domain, text: "Unavailable" });
-      }
-    });
-  }, [domain]);
-  useEffect(() => {
-    if (!needsHealth) return undefined;
-    return scheduleDomainRead(async (signal) => {
-      try {
-        const data = await fetchDomain(domain, signal);
-        if (data?.domain?.domain !== domain) throw new Error("Invalid domain summary.");
-        if (!signal.aborted) setLoadedHealth({ domain, health: data.domain.health ?? null });
-      } catch {
-        if (!signal.aborted) setLoadedHealth({ domain, unavailable: true });
-      }
-    });
-  }, [domain, needsHealth]);
+  const latestGrade = useLoad(useCallback((signal) => loadLatestGrade(domain, signal), [domain]));
+  const loadedHealth = useLoad(
+    useMemo(
+      () => (needsHealth ? (signal) => loadHealth(domain, signal) : null),
+      [domain, needsHealth],
+    ),
+  );
   useEffect(() => {
     const strip = nav.current;
     const active = currentLink.current;
@@ -67,10 +57,8 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
     strip.scrollBy({ left: direction * strip.clientWidth * 0.8 });
   }
 
-  const resolvedHealth =
-    needsHealth && loadedHealth?.domain === domain ? loadedHealth.health : health;
-  const healthUnavailable =
-    healthFailed || (needsHealth && loadedHealth?.domain === domain && loadedHealth.unavailable);
+  const resolvedHealth = loadedHealth.status === "ready" ? loadedHealth.data : health;
+  const healthUnavailable = healthFailed || loadedHealth.status === "error";
   const assessmentHref = `/assessments?policyDomain=${encodeURIComponent(domain)}`;
   return (
     <header className="grid min-w-0 gap-3 pb-4">
@@ -101,7 +89,8 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
             className="inline-link rounded-sm border border-border bg-surface px-2 py-1 text-xs font-medium text-ink"
             href={assessmentHref}
           >
-            Latest grade: {latestGrade?.domain === domain ? latestGrade.text : "Loading…"}
+            Latest grade:{" "}
+            {latestGrade.status === "error" ? "Unavailable" : (latestGrade.data ?? "Loading…")}
           </a>
         </div>
       </div>

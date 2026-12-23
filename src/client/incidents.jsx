@@ -1,10 +1,10 @@
 import { Button, StatusWord } from "@m7kni/ui";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
-import { readJsonResponse } from "./surface-shared.jsx";
+import { readJsonResponse, useLoad } from "./surface-shared.jsx";
 
 export async function loadIncidents(request = defaultFetch, signal = undefined) {
   const body = await getJson("/api/v1/incidents", request, signal);
@@ -87,90 +87,64 @@ export function downloadIncidentArtifact(value, filename, environment = globalTh
 }
 
 export default function IncidentsPage({ request = defaultFetch }) {
-  const [reloadToken, setReloadToken] = useState(0);
-  const [state, setState] = useState({
-    status: "loading",
-    incidents: [],
-    selected: null,
-    error: "",
-    notice: "",
-  });
-  useEffect(() => {
-    let active = true;
-    const controller = new globalThis.AbortController();
-    void loadIncidents(request, controller.signal).then(
-      (incidents) => {
-        if (active) setState({ status: "ready", incidents, selected: null, error: "", notice: "" });
-      },
-      (error) => {
-        if (active && error?.name !== "AbortError")
-          setState({
-            status: "error",
-            incidents: [],
-            selected: null,
-            error: message(error),
-            notice: "",
-          });
-      },
-    );
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [request, reloadToken]);
-  async function select(incidentId) {
-    setState((current) => ({
-      ...current,
-      status: "loading-detail",
-      selected: null,
-      error: "",
-      notice: "",
-    }));
-    try {
-      const selected = await loadIncidentArtifacts(incidentId, request);
-      setState((current) => ({ ...current, status: "ready", selected }));
-    } catch (error) {
-      setState((current) => ({ ...current, status: "ready", error: message(error) }));
-    }
+  const list = useLoad(useCallback((signal) => loadIncidents(request, signal), [request]));
+  // A new object each time an incident is opened, so opening the same one reads it again.
+  const [opened, setOpened] = useState(/** @type {{incidentId:string}|null} */ (null));
+  const artifacts = useLoad(
+    useMemo(
+      () =>
+        opened === null
+          ? null
+          : (signal) => loadIncidentArtifacts(opened.incidentId, request, signal),
+      [opened, request],
+    ),
+  );
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState({ error: "", notice: "" });
+  const selected = artifacts.data ?? null;
+  function select(incidentId) {
+    setFeedback({ error: "", notice: "" });
+    setOpened({ incidentId });
   }
   async function save(update) {
-    if (state.selected === null || state.status === "saving") return;
-    setState((current) => ({ ...current, status: "saving", error: "", notice: "" }));
+    if (selected === null || saving) return;
+    setSaving(true);
+    setFeedback({ error: "", notice: "" });
     try {
-      const incidentId = state.selected.incident.incidentId;
+      const incidentId = selected.incident.incidentId;
       const savedIncident =
         typeof update === "string"
           ? await actOnIncident(incidentId, update, request)
           : await updateIncident(incidentId, update, request);
       // A refresh failure must not turn a committed action into a failed save.
-      setState((current) => ({
-        ...current,
-        // Artifacts fetched before this commit are no longer safe to export.
-        selected: { incident: savedIncident, pack: null, letter: null },
-        incidents: current.incidents.map((incident) =>
+      // Artifacts fetched before this commit are no longer safe to export.
+      artifacts.setData({ incident: savedIncident, pack: null, letter: null });
+      list.setData((incidents) =>
+        incidents.map((incident) =>
           incident.incidentId === incidentId ? savedIncident : incident,
         ),
-        notice: "Incident update saved.",
-      }));
+      );
+      setFeedback({ error: "", notice: "Incident update saved." });
       try {
-        const selected = await loadIncidentArtifacts(incidentId, request);
+        const refreshed = await loadIncidentArtifacts(incidentId, request);
         const incidents = await loadIncidents(request);
-        setState((current) => ({ ...current, status: "ready", selected, incidents, error: "" }));
-        return true;
+        artifacts.setData(refreshed);
+        list.setData(incidents);
       } catch (error) {
-        setState((current) => ({
+        setFeedback((current) => ({
           ...current,
-          status: "ready",
           error: `Saved, but refreshed evidence could not load: ${message(error)}`,
         }));
-        return true;
       }
+      return true;
     } catch (error) {
-      setState((current) => ({ ...current, status: "ready", error: message(error), notice: "" }));
+      setFeedback({ error: message(error), notice: "" });
       return false;
+    } finally {
+      setSaving(false);
     }
   }
-  if (state.status === "loading") {
+  if (list.status === "loading") {
     return (
       <section
         aria-labelledby="incidents-heading"
@@ -185,7 +159,7 @@ export default function IncidentsPage({ request = defaultFetch }) {
       </section>
     );
   }
-  if (state.status === "error") {
+  if (list.status === "error") {
     return (
       <section
         aria-labelledby="incidents-heading"
@@ -198,51 +172,41 @@ export default function IncidentsPage({ request = defaultFetch }) {
         </h1>
         <ErrorState
           title="Spoof incidents could not load"
-          action={
-            <Button
-              onClick={() => {
-                setState((current) => ({ ...current, status: "loading", error: "" }));
-                setReloadToken((current) => current + 1);
-              }}
-            >
-              Try again
-            </Button>
-          }
+          action={<Button onClick={list.retry}>Try again</Button>}
         >
-          {state.error}
+          {list.detail}
         </ErrorState>
       </section>
     );
   }
   return (
     <IncidentsView
-      {...state}
+      incidents={list.data}
+      selected={selected}
+      status={saving ? "saving" : artifacts.status === "loading" ? "loading-detail" : "ready"}
+      error={feedback.error || (artifacts.status === "error" ? artifacts.detail : "")}
+      notice={feedback.notice}
       onSelect={select}
       onSave={save}
       onDownload={(kind) => {
-        if (
-          state.status === "saving" ||
-          state.selected?.pack == null ||
-          state.selected?.letter == null
-        )
-          return;
+        if (saving || selected?.pack == null || selected?.letter == null) return;
         try {
           if (kind === "evidence")
             downloadIncidentArtifact(
-              state.selected.pack,
-              `spoof-incident-${state.selected.incident.incidentId}-evidence.json`,
+              selected.pack,
+              `spoof-incident-${selected.incident.incidentId}-evidence.json`,
             );
           else
             downloadIncidentArtifact(
-              state.selected.letter.body,
-              `spoof-incident-${state.selected.incident.incidentId}-takedown.txt`,
+              selected.letter.body,
+              `spoof-incident-${selected.incident.incidentId}-takedown.txt`,
             );
-          setState((current) => ({
+          setFeedback((current) => ({
             ...current,
             notice: "Artifact download started. Nothing was sent.",
           }));
         } catch (error) {
-          setState((current) => ({ ...current, error: message(error), notice: "" }));
+          setFeedback({ error: message(error), notice: "" });
         }
       }}
     />

@@ -19,8 +19,8 @@ function domainPath(domain) {
   return `/api/v1/domains/${encodeURIComponent(domain)}`;
 }
 
-export function fetchDomains(request) {
-  return apiRequest("/api/v1/domains", {}, request);
+export function fetchDomains(request, signal = undefined) {
+  return apiRequest("/api/v1/domains", { signal }, request);
 }
 
 export function fetchDomain(domain, signal, request) {
@@ -46,12 +46,14 @@ export function checkDomainDns(domain) {
   return apiRequest(`${domainPath(domain)}/verify`, { method: "POST" });
 }
 
-export function fetchMtastsPreview(domain) {
-  return apiRequest(`/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`);
+export function fetchMtastsPreview(domain, signal) {
+  return apiRequest(`/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`, {
+    signal,
+  });
 }
 
-export function fetchMtastsPolicy(domain, request) {
-  return apiRequest(`${domainPath(domain)}/mta-sts`, {}, request);
+export function fetchMtastsPolicy(domain, request, signal = undefined) {
+  return apiRequest(`${domainPath(domain)}/mta-sts`, { signal }, request);
 }
 
 export function updateMtastsPolicy(domain, command, request) {
@@ -62,22 +64,14 @@ export function updateMtastsPolicy(domain, command, request) {
   );
 }
 
-export function fetchDomainSetupJourney(domain) {
-  return apiRequest(`/api/v1/setup-journey?policyDomain=${encodeURIComponent(domain)}`);
+export function fetchDomainSetupJourney(domain, signal) {
+  return apiRequest(`/api/v1/setup-journey?policyDomain=${encodeURIComponent(domain)}`, {
+    signal,
+  });
 }
 
 export function fetchLatestDomainAssessment(domain, signal) {
   return apiRequest(`/api/v1/assessments?policyDomain=${encodeURIComponent(domain)}&limit=1`, {
     signal,
   });
-}
-
-// Give effect cleanup a chance to cancel a discarded mount before starting an HTTP request.
-// Do not cache responses or interfere with explicit retries and refreshes.
-export function scheduleDomainRead(read) {
-  const controller = new AbortController();
-  queueMicrotask(() => {
-    if (!controller.signal.aborted) void read(controller.signal);
-  });
-  return () => controller.abort();
 }
