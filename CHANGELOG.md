@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/trustheader/trustheader/compare/v1.1.0...v1.1.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **release:** wait for the pinned version before judging the canary page ([#117](https://github.com/trustheader/trustheader/issues/117)) ([a861e70](https://github.com/trustheader/trustheader/commit/a861e7085e200e8875a93f4fd37bc472a6a05aac))
+
 ## [1.1.0](https://github.com/trustheader/trustheader/compare/v1.0.0...v1.1.0) (2026-12-23)
 
 
