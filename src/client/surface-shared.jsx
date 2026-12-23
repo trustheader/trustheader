@@ -1,6 +1,6 @@
 import { navigate } from "./routes.js";
 import { Button, Skeleton } from "@m7kni/ui";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { calloutClass } from "./shell-primitives.jsx";
@@ -60,41 +60,76 @@ export async function fetchJson(
   return readJsonResponse(response, { fallbackError, invalidResponseError });
 }
 
-export function useSurface(path) {
-  const [retryToken, setRetryToken] = useState(0);
-  const [state, setState] = useState(
-    /** @type {{status:string,data?:any,detail?:string}} */ ({
-      status: path === null ? "idle" : "loading",
-    }),
+/**
+ * Reads one API path and resolves to its `data`. A response that is not ok, or whose data
+ * `validate` refuses, rejects with the server's own message or else the caller's.
+ *
+ * @param {string} path
+ * @param {RequestInit & {request?:typeof fetch, validate?:(data:any)=>boolean, fallbackError?:string, invalidResponseError?:string}} [options] */
+export async function requestData(path, { validate = undefined, ...options } = {}) {
+  const body = await fetchJson(path, options);
+  if (validate !== undefined && !validate(body.data)) {
+    throw new Error(
+      options.invalidResponseError ??
+        options.fallbackError ??
+        "The server returned an unexpected response.",
+    );
+  }
+  return body.data;
+}
+
+/**
+ * Runs `load` when the component mounts, when `load` changes and on `retry`. A run that has been
+ * replaced or unmounted is aborted and its answer is dropped, so data never shows under the wrong
+ * `load`. Keep `load` stable with `useCallback`: each new function is a new read. Pass null for
+ * nothing to load.
+ *
+ * `setData` shows data a write returned, without another read.
+ *
+ * @param {((signal: AbortSignal) => Promise<any>) | null} load
+ * @returns {{status:string, data?:any, detail?:string, retry:()=>void, setData:(data:any)=>void}} */
+export function useLoad(load) {
+  const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState(
+    /** @type {{load:unknown, attempt:number, state:{status:string,data?:any,detail?:string}}|null} */ (
+      null
+    ),
   );
   useEffect(() => {
-    if (path === null) {
-      setState({ status: "idle" });
-      return undefined;
-    }
+    if (load === null) return undefined;
     const controller = new globalThis.AbortController();
-    let ignore = false;
-    setState({ status: "loading" });
-    void fetchJson(path, { signal: controller.signal })
-      .then((body) => {
-        if (!ignore) setState({ status: "ready", data: body.data });
-      })
-      .catch((error) => {
-        if (ignore || error?.name === "AbortError") return;
-        setState({
-          status: "error",
-          detail: error instanceof Error ? error.message : "The surface could not be loaded.",
-        });
-      });
-    return () => {
-      ignore = true;
-      controller.abort();
+    const settle = (state) => {
+      if (!controller.signal.aborted) setSettled({ load, attempt, state });
     };
-  }, [path, retryToken]);
+    void load(controller.signal).then(
+      (data) => settle({ status: "ready", data }),
+      (error) =>
+        settle({
+          status: "error",
+          detail:
+            error instanceof Error && error.message !== ""
+              ? error.message
+              : "The surface could not be loaded.",
+        }),
+    );
+    return () => controller.abort();
+  }, [load, attempt]);
+
+  const current = settled !== null && settled.load === load && settled.attempt === attempt;
   return {
-    ...state,
-    retry: () => setRetryToken((current) => current + 1),
+    ...(load === null ? { status: "idle" } : current ? settled.state : { status: "loading" }),
+    retry: () => setAttempt((value) => value + 1),
+    setData: (data) =>
+      setSettled((latest) =>
+        latest?.load === load ? { ...latest, state: { status: "ready", data } } : latest,
+      ),
   };
+}
+
+export function useSurface(path) {
+  return useLoad(
+    useMemo(() => (path === null ? null : (signal) => requestData(path, { signal })), [path]),
+  );
 }
 
 export function SurfaceState({ state }) {
@@ -225,6 +260,13 @@ function SurfaceLoading({ count, label }) {
       ))}
     </section>
   );
+}
+
+/** The domain a page was opened for, in the form the API expects. */
+export function pageDomain(domain) {
+  const normalized = domain?.trim().toLowerCase() ?? "";
+  if (normalized === "") throw new Error("The monitored domain is invalid.");
+  return normalized;
 }
 
 export function policyDomainHref(path, domain) {
