@@ -1,3 +1,4 @@
+import { parseDomain } from "../../../shared/domain";
 import type { Resolver } from "../../../shared/resolver";
 import { parseMxRecords } from "../mx/dns";
 
@@ -91,14 +92,8 @@ async function generatePolicyId(body: string): Promise<string> {
 }
 
 function normalizeDomain(value: string): string {
-  const domain = value.trim().replace(/\.$/, "").toLowerCase();
-  if (
-    domain.length === 0 ||
-    domain.length > 253 ||
-    domain.split(".").some((label) => !validDnsLabel(label))
-  ) {
-    throw new Error("Policy domain is invalid.");
-  }
+  const domain = parseDomain(value);
+  if (domain === null) throw new Error("Policy domain is invalid.");
   return domain;
 }
 

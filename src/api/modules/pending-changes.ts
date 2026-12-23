@@ -7,10 +7,13 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { readJsonBody } from "../request-body";
 
 const collectionPath = "/api/v1/pending-changes";
 const actionPattern = /^\/api\/v1\/pending-changes\/([^/]+)\/(approve|decline)$/u;
 const allowedQueryKeys = new Set(["policyDomain"]);
+/** One domain name: under 1.7 KB with every character sent as a JSON escape. */
+const BODY_LIMIT_BYTES = 2 * 1024;
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/pending-changes" },
@@ -62,6 +65,7 @@ export async function handle(
       if (!jsonContentType(request.headers.get("content-type")))
         return apiInvalidRequest("Invalid request");
       const input = await domainBody(request);
+      if (input instanceof Response) return input;
       if (input === null) return apiInvalidRequest("Invalid request");
       return apiSuccess(
         { changes: await service.detect(context.tenantId, input.policyDomain, actor) },
@@ -103,19 +107,16 @@ function domain(value: string): string | null {
     ? normalized
     : null;
 }
-async function domainBody(request: Request): Promise<{ readonly policyDomain: string } | null> {
-  try {
-    const value: unknown = await request.json();
-    if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-    const item = value as Record<string, unknown>;
-    const policyDomain =
-      Object.keys(item).length === 1 && typeof item.policyDomain === "string"
-        ? domain(item.policyDomain)
-        : null;
-    return policyDomain === null ? null : { policyDomain };
-  } catch {
-    return null;
-  }
+async function domainBody(
+  request: Request,
+): Promise<{ readonly policyDomain: string } | Response | null> {
+  const item = await readJsonBody(request, BODY_LIMIT_BYTES);
+  if (item === null || item instanceof Response) return item;
+  const policyDomain =
+    Object.keys(item).length === 1 && typeof item.policyDomain === "string"
+      ? domain(item.policyDomain)
+      : null;
+  return policyDomain === null ? null : { policyDomain };
 }
 function decodeChangeId(value: string | undefined): string | null {
   try {

@@ -1,3 +1,5 @@
+import { parseDomain } from "../shared/domain";
+
 export const MCP_MAX_REQUEST_BYTES = 64 * 1024;
 export const MCP_MAX_RESPONSE_BYTES = 64 * 1024;
 export const MAX_TOOL_ITEMS = 50;
@@ -340,7 +342,7 @@ export function validateRequiredDomain(
   if (raw === undefined) {
     return { ok: false, error: `Missing required parameter '${fieldName}'.` };
   }
-  const domain = normalizedDomain(raw);
+  const domain = parseDomain(raw);
   if (domain === null) {
     return {
       ok: false,
@@ -355,7 +357,7 @@ export function validateOptionalDomain(
   fieldName = "policyDomain",
 ): ValidationResult<string | undefined> {
   if (raw === undefined) return { ok: true, value: undefined };
-  const domain = normalizedDomain(raw);
+  const domain = parseDomain(raw);
   if (domain === null) {
     return {
       ok: false,
@@ -425,18 +427,6 @@ export function validateOptionalString(
 ): ValidationResult<string | undefined> {
   if (raw === undefined) return { ok: true, value: undefined };
   return validateRequiredString(raw, fieldName, maxLength);
-}
-
-export function normalizedDomain(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 253) return null;
-  const domain = value.trim().toLowerCase();
-  if (
-    domain === "" ||
-    domain.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  ) {
-    return null;
-  }
-  return domain;
 }
 
 export function configuredTenant(value: string | undefined): string | null {

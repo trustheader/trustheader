@@ -1,4 +1,5 @@
-import { normalizedDomain, record, validateAllowedKeys, validateRequiredString } from "./protocol";
+import { parseDomain } from "../shared/domain";
+import { record, validateAllowedKeys, validateRequiredString } from "./protocol";
 import { type McpDataSource, projectOverviewPayload, sanitizeDomainPosture } from "./tools";
 
 export const OVERVIEW_RESOURCE_URI = "trustheader://overview";
@@ -160,5 +161,5 @@ function parseDomainPostureUri(uri: string): string | null {
   } catch {
     return null;
   }
-  return normalizedDomain(decoded);
+  return parseDomain(decoded);
 }

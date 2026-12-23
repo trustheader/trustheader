@@ -68,6 +68,28 @@ describe("self-hosted intake", () => {
     expect(messages).toHaveLength(0);
   });
 
+  it("answers a broken upload as a bad request without delivering", async () => {
+    const { messages, deliver } = recorder();
+    const broken = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("Message-ID: <one@example.org>"));
+      },
+      pull(controller) {
+        controller.error(new Error("synthetic connection loss"));
+      },
+    });
+    const request = new Request(route, {
+      method: "POST",
+      headers: { authorization: "Bearer synthetic-intake-token" },
+      body: broken,
+      duplex: "half",
+    } as RequestInit);
+
+    expect((await handleIntake(request, env, deliver)).status).toBe(400);
+    expect(messages).toHaveLength(0);
+    expect(request.body?.locked).toBe(false);
+  });
+
   it("reports a rejection and a handler failure as neither accepted", async () => {
     const rejected = recorder((message) => message.setReject("report recipient is not active"));
     const refusal = await handleIntake(post("x"), env, rejected.deliver);

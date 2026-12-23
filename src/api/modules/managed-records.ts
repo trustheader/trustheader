@@ -5,6 +5,7 @@ import {
 } from "../../dns/managed-records";
 import { authenticateAccessRequest } from "../../security/access";
 import { identityKeyFromAccessPayload } from "../../security/roles";
+import { parseDomain } from "../../shared/domain";
 import {
   type ApiHandlerDependencies,
   apiInvalidRequest,
@@ -12,10 +13,16 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { readJsonBody } from "../request-body";
 
 const collectionPath = "/api/v1/managed-records";
 const restorePattern = /^\/api\/v1\/managed-records\/([^/]+)\/restore$/u;
 const allowedQueryKeys = new Set(["policyDomain"]);
+/**
+ * The expected values are one DNS answer, at most 64 KB. This holds it with every character escaped
+ * by a backslash.
+ */
+const RESTORE_BODY_LIMIT_BYTES = 128 * 1024;
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/managed-records" },
@@ -47,7 +54,7 @@ export async function handle(
   ) {
     return apiInvalidRequest("Invalid request");
   }
-  const domain = normalizeDomain(url.searchParams.get("policyDomain") ?? "");
+  const domain = parseDomain(url.searchParams.get("policyDomain"), { minLabels: 2 });
   if (domain === null) return apiInvalidRequest("Invalid request");
   const managedRecords = (
     context as ApiHandlerDependencies & {
@@ -70,6 +77,7 @@ export async function handle(
     if (!jsonContentType(request.headers.get("content-type")))
       return apiInvalidRequest("Invalid request");
     const input = await restoreInput(request);
+    if (input instanceof Response) return input;
     const encodedKey = restoreMatch?.[1];
     if (input === null || encodedKey === undefined) return apiInvalidRequest("Invalid request");
     let recordKey: string;
@@ -99,32 +107,20 @@ export async function handle(
   }
 }
 
-function normalizeDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = normalized.split(".");
-  return normalized.length <= 253 &&
-    labels.length > 1 &&
-    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? normalized
-    : null;
-}
-
 function jsonContentType(value: string | null): boolean {
   return value?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
 }
 
-async function restoreInput(request: Request): Promise<{
-  readonly expectedCurrentValues: readonly string[];
-  readonly operationId: string;
-} | null> {
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    return null;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const object = value as Record<string, unknown>;
+async function restoreInput(request: Request): Promise<
+  | {
+      readonly expectedCurrentValues: readonly string[];
+      readonly operationId: string;
+    }
+  | Response
+  | null
+> {
+  const object = await readJsonBody(request, RESTORE_BODY_LIMIT_BYTES);
+  if (object === null || object instanceof Response) return object;
   if (
     Object.keys(object).some(
       (key) => !["confirm", "expectedCurrentValues", "operationId"].includes(key),

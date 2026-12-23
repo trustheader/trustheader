@@ -11,10 +11,13 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { hasJsonContentType, readJsonBody } from "../request-body";
 
 const CHANNEL_DELIVERIES_PATH = "/api/v1/channel-deliveries";
 const HEADERS_SUFFIX = "/headers";
 const DEFAULT_LIMIT = 50;
+/** Webhook headers may total 4,096 bytes, which take 25 KB as JSON escapes. */
+const HEADERS_BODY_LIMIT_BYTES = 32 * 1024;
 
 export interface ChannelDeliveryHandlerDependencies {
   readonly channelDeliveries?: ChannelDeliveryLogStore;
@@ -66,6 +69,7 @@ export async function handle(
   if (url.search !== "") return apiInvalidRequest("Invalid request");
   const channelId = channelIdFromHeadersPath(url.pathname);
   const headers = await parseHeaders(request);
+  if (headers instanceof Response) return headers;
   if (channelId === null || headers === null) return apiInvalidRequest("Invalid request");
   try {
     const updated = await store.replaceHeaders(context.tenantId, channelId, headers);
@@ -102,17 +106,13 @@ function channelIdFromHeadersPath(pathname: string): string | null {
   }
 }
 
-async function parseHeaders(request: Request): Promise<readonly WebhookCustomHeader[] | null> {
-  if (
-    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return null;
-  }
+async function parseHeaders(
+  request: Request,
+): Promise<readonly WebhookCustomHeader[] | Response | null> {
+  if (!hasJsonContentType(request)) return null;
+  const record = await readJsonBody(request, HEADERS_BODY_LIMIT_BYTES);
+  if (record === null || record instanceof Response) return record;
   try {
-    const body: unknown = await request.json();
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return null;
-    const record = body as Record<string, unknown>;
     if (Object.keys(record).length !== 1 || !Array.isArray(record.headers)) return null;
     return normalizeCustomHeaders(
       record.headers.map((item) => {

@@ -14,7 +14,7 @@ The route accepts these query parameters:
 | -------------- | ------------: | ---------------------------------------------------- |
 | `resource`     |           yes | `reports`, `sources` or `findings`                   |
 | `format`       |           yes | `csv` or `json`                                      |
-| `policyDomain` |            no | a validated DNS domain, normalised to lower case     |
+| `policyDomain` |            no | a DNS domain in any case, with or without a last dot |
 | `from`         |            no | a UTC date (`YYYY-MM-DD`) or UTC instant             |
 | `to`           |            no | a UTC date or UTC instant; must not precede `from`   |
 | `status`       | findings only | `pass`, `fail`, `warn`, `info`, `skipped` or `error` |

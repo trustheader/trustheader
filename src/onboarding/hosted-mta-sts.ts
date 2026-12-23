@@ -1,3 +1,5 @@
+import { parseDomain } from "../shared/domain";
+
 export interface HostedMtaStsCnameRecord {
   readonly name: string;
   readonly type: "CNAME";
@@ -185,15 +187,9 @@ function stalledStep(
 }
 
 function normalizeDomain(value: string): string {
-  const name = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (
-    name.length === 0 ||
-    name.length > 253 ||
-    name.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  ) {
-    throw new Error("Domain name is invalid");
-  }
-  return name;
+  const domain = parseDomain(value);
+  if (domain === null) throw new Error("Domain name is invalid");
+  return domain;
 }
 
 function normalizeCnameTarget(value: string): string {

@@ -5,7 +5,13 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
-import { parseAst, stringLiteralValue, unwrapExpression, walkAst } from "../shared/estree.mjs";
+import {
+  parseAst,
+  propertyKeyName,
+  stringLiteralValue,
+  unwrapExpression,
+  walkAst,
+} from "../shared/estree.mjs";
 import { parseJsonc } from "../shared/jsonc.mjs";
 import { validateAlertUids } from "./alert-uids.mjs";
 import { validateApiRouteAccounting } from "./api-route-accounting.mjs";
@@ -358,6 +364,31 @@ function checkResolverBypass(relativePath, source, failures) {
   );
 }
 
+const wholeBodyReads = new Set(["arrayBuffer", "blob", "bytes", "formData", "json", "text"]);
+
+function checkUnboundedRequestBody(relativePath, source, failures) {
+  if (!relativePath.startsWith("src/api/")) return;
+  let unbounded = false;
+  walkAst(parseAst(relativePath, source), (node) => {
+    if (node.type !== "CallExpression" || node.arguments.length !== 0) return;
+    const callee = unwrapExpression(node.callee);
+    if (
+      callee?.type !== "MemberExpression" ||
+      !wholeBodyReads.has(propertyKeyName(callee.property, callee.computed))
+    )
+      return;
+    // A request can go by any name, so only the name used for an upstream answer is let through.
+    const target = unwrapExpression(callee.object);
+    if (target?.type === "Identifier" && target.name === "response") return;
+    unbounded = true;
+    return false;
+  });
+  if (!unbounded) return;
+  failures.push(
+    `Request body policy: ${relativePath} reads a whole body with no size limit. Use readJsonBody in src/api/request-body.ts with a limit chosen for the route.`,
+  );
+}
+
 function checkTenantScoping(relativePath, source, failures) {
   const createTable =
     /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\(([\s\S]*?)\)\s*(WITHOUT\s+ROWID\s*)?(STRICT\s*)?;/gi;
@@ -686,6 +717,7 @@ async function main() {
       checkUnboundedIo(relativePath, source, failures);
       checkDetachedGlobalFetch(relativePath, source, failures);
       checkResolverBypass(relativePath, source, failures);
+      checkUnboundedRequestBody(relativePath, source, failures);
     }
   } catch (error) {
     failures.push(error.message);

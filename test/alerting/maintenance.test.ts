@@ -40,7 +40,7 @@ it("rejects a non-canonical attempt timestamp before issuing SQL", async () => {
       statusCode: 200,
       detail: null,
     }),
-  ).rejects.toThrow("alert attempt time is invalid");
+  ).rejects.toThrow("alert attempt is invalid");
   expect(calls).toBe(0);
 });
 
@@ -298,11 +298,14 @@ it("freezes a digest once, retries it as a whole, then carries its members", asy
       },
     ],
   };
+  let open = true;
   const store: AlertMaintenanceStore = {
     listEventDeliveryObligations: () => Promise.resolve([]),
-    listPendingDigests: () => Promise.resolve([pending]),
+    listOpenDigests: () => Promise.resolve(open ? [pending] : []),
+    listPendingDigests: () => Promise.resolve(open ? [] : [pending]),
     freezeDigest(_tenantId, _digestId, periodEnd) {
       operations.push(`freeze:${periodEnd}`);
+      open = false;
       pending = { ...pending, periodEnd };
       return Promise.resolve({ ...digest, periodEnd });
     },
@@ -353,11 +356,11 @@ it("freezes a digest once, retries it as a whole, then carries its members", asy
       pending.attemptNumber < 3 ? `attempt-${String(pending.attemptNumber + 1)}` : "digest-2",
   });
 
-  await processor.processDigests("default");
+  await processor.processDigests("default", { freezeOpen: true });
   now += 5_000;
-  await processor.processDigests("default");
+  await processor.processDigests("default", { freezeOpen: true });
   now += 10_000;
-  await processor.processDigests("default");
+  await processor.processDigests("default", { freezeOpen: true });
 
   expect(operations.filter((value) => value.startsWith("freeze:"))).toHaveLength(1);
   expect(operations.filter((value) => value === "deliver:1")).toHaveLength(3);
@@ -593,7 +596,7 @@ it("short-circuits remaining obligations on a capacity-deferred chat channel wit
         operations.push(`deliver:${String(identity.eventId)}:${channelId}`);
         if (channelId === "slack-primary") {
           return Promise.resolve({
-            outcome: "retryable-failure",
+            outcome: "deferred",
             statusCode: null,
             detail: "Slack notifications are rate limited; retry will be coordinated.",
           });
@@ -643,7 +646,7 @@ it("bounds capacity deferrals with a safety age ceiling so stuck channels still 
     eventDelivery: {
       deliver: () =>
         Promise.resolve({
-          outcome: "retryable-failure",
+          outcome: "deferred",
           statusCode: null,
           detail: "Slack notifications are rate limited; retry will be coordinated.",
         }),

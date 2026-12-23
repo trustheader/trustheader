@@ -1,5 +1,6 @@
 import type { TlsPolicyEffectivenessRepository } from "../../features/tls/policy-effectiveness";
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import {
   type ApiHandlerDependencies,
   apiInvalidRequest,
@@ -40,7 +41,7 @@ export async function handle(
   }
   const values = url.searchParams.getAll("policyDomain");
   if (values.length !== 1) return apiInvalidRequest();
-  const policyDomain = normalizedDomain(values[0]);
+  const policyDomain = parseDomain(values[0]);
   if (policyDomain === null) return apiInvalidRequest();
   const repository = (context as TlsPolicyHandlerDependencies).tlsPolicyEffectiveness;
   if (repository === undefined) {
@@ -55,12 +56,4 @@ export async function handle(
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
-}
-
-function normalizedDomain(value: string | undefined): string | null {
-  if (value === undefined) return null;
-  const normalized = value.trim().toLowerCase();
-  if (normalized.length === 0 || normalized.length > 253) return null;
-  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-  return normalized.split(".").every((part) => label.test(part)) ? normalized : null;
 }

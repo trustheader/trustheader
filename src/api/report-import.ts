@@ -27,11 +27,14 @@ import {
 } from "../storage/archive";
 import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { readJsonBody, readRequestBytes } from "./request-body";
 
 export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
 export const REPORT_REPROCESS_PATH = "/api/v1/reports/reprocess";
 export const REPORT_RAW_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/raw$/u;
 export const REPORT_EVIDENCE_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/evidence$/u;
+/** One report number. */
+const REPROCESS_BODY_LIMIT_BYTES = 1024;
 const OPERATOR_UPLOAD_FROM = "operator-upload@invalid";
 const PARSED_REPORT_TYPES = new Set<ReportType>(["dmarc-aggregate", "dmarc-failure", "tlsrpt"]);
 const archiveKeyPattern =
@@ -245,13 +248,8 @@ async function importReport(
     return apiInvalidRequest();
   }
 
-  let bytes: Uint8Array;
-  try {
-    bytes = await readBounded(request.body as ReadableStream<Uint8Array>, dependencies.maxRawBytes);
-  } catch {
-    return apiInvalidRequest();
-  }
-  if (declaredLength !== undefined && bytes.byteLength !== declaredLength) {
+  const bytes = await readRequestBytes(request, dependencies.maxRawBytes);
+  if (bytes === null || (declaredLength !== undefined && bytes.byteLength !== declaredLength)) {
     return apiInvalidRequest();
   }
   const receivedAt = (dependencies.now?.() ?? new Date()).toISOString();
@@ -328,13 +326,9 @@ async function reprocessReport(
   if ([...url.searchParams].length !== 0 || !isJson(request.headers.get("content-type"))) {
     return apiInvalidRequest();
   }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return apiInvalidRequest();
-  }
-  if (!isRecord(body) || Object.keys(body).length !== 1) {
+  const body = await readJsonBody(request, REPROCESS_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
+  if (body === null || Object.keys(body).length !== 1) {
     return apiInvalidRequest();
   }
   const reportId = body.reportId;
@@ -433,33 +427,6 @@ function detectReportType(bytes: Uint8Array, extension: ArchiveKeyInput["extensi
   }
 }
 
-async function readBounded(
-  stream: ReadableStream<Uint8Array>,
-  maximum: number,
-): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      total += next.value.byteLength;
-      if (total > maximum) throw new Error("request body exceeds the ingest ceiling");
-      chunks.push(new Uint8Array(next.value));
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
-
 function streamFrom(bytes: Uint8Array): ReadableStream<Uint8Array> {
   return new ReadableStream({
     start(controller) {
@@ -489,8 +456,4 @@ function isJson(value: string | null): boolean {
 
 function mediaTypeOf(value: string | null): string {
   return value?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

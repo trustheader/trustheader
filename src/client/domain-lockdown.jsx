@@ -3,7 +3,7 @@ import { Button, StatusWord } from "@m7kni/ui";
 import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { alertRuleDisplayName } from "../shared/operator-copy.ts";
+import { alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
 import { fetchJson, parameter, SurfaceError, useLoad } from "./surface-shared.jsx";

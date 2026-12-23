@@ -3,6 +3,7 @@ import {
   relayDeliveryFailureReason,
   RELAY_MESSAGE_LIMIT_BYTES,
 } from "../features/relay";
+import { readBoundedBytes } from "../shared/bounded-response";
 import type {
   RelayControlAdmission,
   RelayControlCompletionInput,
@@ -205,37 +206,17 @@ async function readJson(
 ): Promise<Record<string, unknown> | null> {
   const declared = request.headers.get("content-length");
   if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > maximum)) return null;
-  const reader = request.body?.getReader();
-  if (reader === undefined) return null;
-  const parts: Uint8Array[] = [];
-  let length = 0;
+  if (request.body === null) return null;
   try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      length += part.value.byteLength;
-      if (length > maximum) return null;
-      parts.push(part.value);
-    }
+    const bytes = await readBoundedBytes(request.body as ReadableStream<Uint8Array>, maximum);
+    if (bytes === null) return null;
     const value = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(concat(parts, length)),
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes),
     );
     return typeof value === "object" && value !== null && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : null;
   } catch {
     return null;
-  } finally {
-    await reader.cancel().catch(() => undefined);
   }
-}
-
-function concat(parts: readonly Uint8Array[], length: number): Uint8Array {
-  const result = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    result.set(part, offset);
-    offset += part.byteLength;
-  }
-  return result;
 }

@@ -1,4 +1,5 @@
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import type { DkimKeyObservationStore } from "../../storage/dkim-selectors";
 import {
   type ApiHandlerDependencies,
@@ -38,7 +39,7 @@ export async function handle(
   }
   const policyDomains = url.searchParams.getAll("policyDomain");
   if (policyDomains.length !== 1) return apiInvalidRequest();
-  const policyDomain = normalizedDomain(policyDomains[0]);
+  const policyDomain = parseDomain(policyDomains[0]);
   if (policyDomain === null) return apiInvalidRequest();
 
   const dkimKeys = dkimKeyStore(context);
@@ -57,14 +58,6 @@ export async function handle(
 function dkimKeyStore(context: ApiHandlerDependencies): DkimKeyObservationStore | undefined {
   const candidate = context as DkimKeyHandlerDependencies;
   return candidate.dkimKeys;
-}
-
-function normalizedDomain(value: string | undefined): string | null {
-  if (value === undefined) return null;
-  const normalized = value.trim().toLowerCase();
-  if (normalized.length === 0 || normalized.length > 253) return null;
-  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-  return normalized.split(".").every((part) => label.test(part)) ? normalized : null;
 }
 
 function requiredTenantId(tenantId: string): string {

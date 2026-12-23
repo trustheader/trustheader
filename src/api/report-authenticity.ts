@@ -11,9 +11,13 @@ import type { ReportType } from "../shared/types";
 import { decodeArchiveMetadata, type ArchiveBucket } from "../storage/archive";
 import { apiInternalError, apiInvalidRequest } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
+import { readJsonBody } from "./request-body";
 
 export const REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN =
   /^\/api\/v1\/reports\/([^/]+)\/authenticity-override$/u;
+
+/** One reason of up to 1,000 characters, which take 6 KB when each is sent as a JSON escape. */
+const BODY_LIMIT_BYTES = 8 * 1024;
 
 export interface ReportAuthenticityOverrideMutation {
   readonly tenantId: string;
@@ -90,6 +94,7 @@ export async function handleReportAuthenticityRequest(
   }
 
   const decision = await decisionFromRequest(request);
+  if (decision instanceof Response) return decision;
   if (decision === null) return apiInvalidRequest("Request is invalid");
   const now = dependencies.now?.() ?? new Date();
   if (!Number.isFinite(now.getTime())) return apiInternalError();
@@ -152,10 +157,14 @@ export function createArchivedReplayEnqueuer(options: {
   };
 }
 
-async function decisionFromRequest(request: Request): Promise<{
-  decision: "include" | "exclude" | "clear";
-  reason: string;
-} | null> {
+async function decisionFromRequest(request: Request): Promise<
+  | {
+      decision: "include" | "exclude" | "clear";
+      reason: string;
+    }
+  | Response
+  | null
+> {
   if (request.method === "DELETE") {
     return !hasRequestBody(request)
       ? {
@@ -167,21 +176,9 @@ async function decisionFromRequest(request: Request): Promise<{
   if (request.headers.get("content-type")?.toLowerCase().startsWith("application/json") !== true) {
     return null;
   }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return null;
-  }
-  if (
-    body === null ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    Object.keys(body).sort().join(",") !== "decision,reason"
-  ) {
-    return null;
-  }
-  const record = body as Record<string, unknown>;
+  const record = await readJsonBody(request, BODY_LIMIT_BYTES);
+  if (record === null || record instanceof Response) return record;
+  if (Object.keys(record).sort().join(",") !== "decision,reason") return null;
   const reason = typeof record.reason === "string" ? record.reason.trim() : "";
   if (
     (record.decision !== "include" && record.decision !== "exclude") ||

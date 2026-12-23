@@ -1,4 +1,5 @@
 import { serializeMtaStsPolicy } from "../mta-sts/serving";
+import { parseDomain } from "../shared/domain";
 
 export interface DelegationExitBundleInput {
   readonly domain: string;
@@ -165,14 +166,8 @@ export function createDelegationExitBundle(input: DelegationExitBundleInput): De
 }
 
 function normalizeDomain(value: string): string {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (
-    domain.length === 0 ||
-    domain.length > 253 ||
-    domain.split(".").some((label) => !isDnsLabel(label))
-  ) {
-    throw new Error("Customer domain is invalid");
-  }
+  const domain = parseDomain(value);
+  if (domain === null) throw new Error("Customer domain is invalid");
   return domain;
 }
 
@@ -180,8 +175,4 @@ function assertMtaStsPolicyId(value: string): void {
   if (!/^[A-Za-z0-9]{1,32}$/u.test(value)) {
     throw new Error("MTA-STS policy id is invalid");
   }
-}
-
-function isDnsLabel(value: string): boolean {
-  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(value);
 }

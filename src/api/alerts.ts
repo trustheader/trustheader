@@ -11,10 +11,12 @@ import {
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import { parseDomain } from "../shared/domain";
 import type { AlertSeverity } from "../shared/types";
 import { AlertChannelConflictError, AlertValidationError } from "./alert-store";
 import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
+import { readJsonBody } from "./request-body";
 
 export const ALERTS_PATH = "/api/v1/alerts";
 const RULES_PATH = `${ALERTS_PATH}/rules`;
@@ -25,6 +27,10 @@ const RULE_PREFIX = `${RULES_PATH}/`;
 const CHANNEL_PREFIX = `${CHANNELS_PATH}/`;
 const TEST_SUFFIX = "/test";
 const DEFAULT_LIMIT = 50;
+/** A rule may list every monitored domain: 1,000 of the longest names take 256 KB, so twice that. */
+const RULE_BODY_LIMIT_BYTES = 512 * 1024;
+/** One target of up to 2,048 characters, which take 12 KB when each is sent as a JSON escape. */
+const CHANNEL_BODY_LIMIT_BYTES = 16 * 1024;
 
 export type AlertChannelKind = "webhook" | "email" | "slack" | "teams";
 export type AlertAttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
@@ -128,6 +134,7 @@ export async function handleAlertsRequest(
       if ([...url.searchParams].length !== 0) return apiInvalidRequest();
       const ruleId = positiveSafeInteger(url.pathname.slice(RULE_PREFIX.length));
       const patch = await parseRulePatch(request);
+      if (patch instanceof Response) return patch;
       if (ruleId === null || patch === null) return apiInvalidRequest();
       const rule = await alerts.updateRule(tenantId, ruleId, patch);
       return rule === null ? resourceNotFound("Alert rule not found") : apiSuccess({ rule });
@@ -141,6 +148,7 @@ export async function handleAlertsRequest(
       if (request.method === "POST") {
         if ([...url.searchParams].length !== 0) return apiInvalidRequest();
         const channel = await parseNewChannel(request);
+        if (channel instanceof Response) return channel;
         if (channel === null) return apiInvalidRequest();
         const created = await alerts.createChannel(tenantId, channel);
         return apiSuccess({ channel: publicChannel(created) }, 201);
@@ -215,9 +223,9 @@ function publicChannel(channel: AlertChannelRecord): AlertChannelRecord {
   };
 }
 
-async function parseRulePatch(request: Request): Promise<AlertRulePatch | null> {
-  const body = await parseJsonRecord(request);
-  if (body === null) return null;
+async function parseRulePatch(request: Request): Promise<AlertRulePatch | Response | null> {
+  const body = await parseJsonRecord(request, RULE_BODY_LIMIT_BYTES);
+  if (body === null || body instanceof Response) return body;
   const allowed = new Set([
     "enabled",
     "severity",
@@ -242,8 +250,9 @@ async function parseRulePatch(request: Request): Promise<AlertRulePatch | null> 
   return body;
 }
 
-async function parseNewChannel(request: Request): Promise<NewAlertChannel | null> {
-  const body = await parseJsonRecord(request);
+async function parseNewChannel(request: Request): Promise<NewAlertChannel | Response | null> {
+  const body = await parseJsonRecord(request, CHANNEL_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
   if (
     body === null ||
     !hasExactKeys(body, ["channelId", "kind", "target"]) ||
@@ -262,16 +271,11 @@ async function parseNewChannel(request: Request): Promise<NewAlertChannel | null
   };
 }
 
-async function parseJsonRecord(request: Request): Promise<Record<string, unknown> | null> {
-  if (!isJson(request.headers.get("content-type")) || request.body === null) {
-    return null;
-  }
-  try {
-    const body: unknown = await request.json();
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
+async function parseJsonRecord(
+  request: Request,
+  maxBytes: number,
+): Promise<Record<string, unknown> | Response | null> {
+  return isJson(request.headers.get("content-type")) ? readJsonBody(request, maxBytes) : null;
 }
 
 function historyQuery(url: URL): AlertHistoryQuery | null {
@@ -338,12 +342,7 @@ function isUniqueDomains(values: readonly unknown[]): values is readonly string[
 }
 
 function isPolicyDomain(value: string): boolean {
-  return (
-    value.length <= 253 &&
-    value === value.toLowerCase() &&
-    !value.endsWith(".") &&
-    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  );
+  return parseDomain(value) === value;
 }
 
 function isChannelIds(value: unknown): value is readonly string[] {

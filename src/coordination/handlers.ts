@@ -251,7 +251,7 @@ export function createAlertEvaluationHandler(
   };
 }
 
-function defaultAlertEvaluators(
+export function defaultAlertEvaluators(
   database: D1Database,
   reportingDomain: string,
 ): readonly AlertRuleEvaluatorV1[] {

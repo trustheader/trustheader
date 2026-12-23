@@ -14,6 +14,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { readRequestJsonObject } from "../request-body";
 
 export const ROLES_PATH = "/api/v1/roles";
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -140,35 +141,8 @@ async function readRoleBody(
 ): Promise<{ readonly role: "admin" | "operator" | "viewer" } | null> {
   const declared = request.headers.get("content-length");
   if (declared !== null && (!/^\d{1,4}$/u.test(declared) || Number(declared) > 1_024)) return null;
-  if (request.body === null) return null;
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > 1_024) return null;
-      chunks.push(new Uint8Array(next.value));
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  if (size === 0) return null;
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    return null;
-  }
-  if (!isRecord(value) || Object.keys(value).length !== 1 || !isAccessRole(value.role)) return null;
+  const value = await readRequestJsonObject(request, 1_024);
+  if (value === null || Object.keys(value).length !== 1 || !isAccessRole(value.role)) return null;
   return { role: value.role };
 }
 
@@ -195,8 +169,4 @@ function containsControlCharacter(value: string): boolean {
     const codePoint = character.codePointAt(0) ?? 0;
     return codePoint < 32 || codePoint === 127;
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

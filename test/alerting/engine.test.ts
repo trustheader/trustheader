@@ -240,7 +240,7 @@ it("schedules a rate-limited chat retry past the 60s window reset instead of exh
     delivery: {
       deliver: () =>
         Promise.resolve({
-          outcome: "retryable-failure" as const,
+          outcome: "deferred" as const,
           statusCode: null,
           detail: "Slack notifications are rate limited; retry will be coordinated.",
         }),

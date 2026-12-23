@@ -4,6 +4,8 @@ import {
   markIssue,
   parseMarkCertificateChain,
 } from "../../assessment/checks/bimi/certificate-parser";
+import { readBoundedBytes } from "../../shared/bounded-response";
+import { parseDomain } from "../../shared/domain";
 
 export const HOSTED_BIMI_LOGO_LIMIT_BYTES = 32 * 1024;
 export const HOSTED_BIMI_CERTIFICATE_LIMIT_BYTES = 256 * 1024;
@@ -73,7 +75,7 @@ const DISALLOWED_ELEMENTS = new Set([
 ]);
 
 /** Reads a hostile request incrementally; callers never pass an unbounded body to R2 or a parser. */
-export async function readBoundedUpload(
+async function readBoundedUpload(
   request: Request,
   maximumBytes: number,
 ): Promise<Uint8Array | null> {
@@ -81,26 +83,7 @@ export async function readBoundedUpload(
   if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > maximumBytes))
     return null;
   if (request.body === null) return new Uint8Array();
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  for (;;) {
-    const part = await reader.read();
-    if (part.done) break;
-    length += part.value.byteLength;
-    if (length > maximumBytes) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(part.value);
-  }
-  const body = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
+  return readBoundedBytes(request.body as ReadableStream<Uint8Array>, maximumBytes);
 }
 
 export async function validateHostedBimiUpload(
@@ -110,7 +93,12 @@ export async function validateHostedBimiUpload(
 ): Promise<HostedBimiAssetValidation> {
   const maximum =
     kind === "logo" ? HOSTED_BIMI_LOGO_LIMIT_BYTES : HOSTED_BIMI_CERTIFICATE_LIMIT_BYTES;
-  const bytes = await readBoundedUpload(request, maximum);
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await readBoundedUpload(request, maximum);
+  } catch {
+    return { ok: false, reason: "The upload stopped before it was complete.", bytes: null };
+  }
   if (bytes === null)
     return { ok: false, reason: `Asset exceeds the ${String(maximum)} byte limit.`, bytes: null };
   const reason =
@@ -360,13 +348,7 @@ function attribute(tag: SaxesTagNS, name: string): string | null {
 }
 
 export function normalizeDomain(value: string): string | null {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = domain.split(".");
-  return domain.length <= 253 &&
-    labels.length > 1 &&
-    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? domain
-    : null;
+  return parseDomain(value, { minLabels: 2 });
 }
 
 async function sha256(bytes: Uint8Array): Promise<string> {

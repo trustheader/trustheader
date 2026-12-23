@@ -1,5 +1,8 @@
+import { parseDomain } from "../shared/domain";
 import type { AlertSeverity } from "../shared/types";
+import { type AlertAttemptOutcome, MAX_DELIVERY_ATTEMPTS } from "./delivery-attempt";
 import { type AlertRuleConfigV1, parseAlertRuleConfig } from "./engine";
+import { isOneDomainRule } from "./rule-catalogue";
 
 export interface AlertQuery {
   readonly sql: string;
@@ -9,6 +12,7 @@ export interface AlertQuery {
 export interface AlertDatabase {
   all(query: AlertQuery): Promise<readonly Record<string, unknown>[]>;
   first(query: AlertQuery): Promise<Record<string, unknown> | null>;
+  /** Runs every query atomically, in order. */
   batch(queries: readonly AlertQuery[]): Promise<readonly (readonly Record<string, unknown>[])[]>;
 }
 
@@ -55,7 +59,6 @@ export const WAVE_27_ALERT_RULE_TYPES = [
 
 export type Wave27AlertRuleType = (typeof WAVE_27_ALERT_RULE_TYPES)[number];
 
-export type AlertAttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
 export type AlertEventDeliveryState = "pending" | "delivered" | "digested" | "failed";
 
 export interface AlertDeliveryAttempt {
@@ -627,11 +630,11 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
             SET state = CASE
                   WHEN ?5 = 'delivered' THEN 'delivered'
                   WHEN ?5 = 'permanent-failure' THEN 'permanently-failed'
-                  WHEN ?4 >= 3 THEN 'exhausted'
+                  WHEN ?4 >= ${MAX_DELIVERY_ATTEMPTS} THEN 'exhausted'
                   ELSE 'pending'
                 END,
                 resolved_at = CASE
-                  WHEN ?5 = 'delivered' OR ?5 = 'permanent-failure' OR ?4 >= 3
+                  WHEN ?5 = 'delivered' OR ?5 = 'permanent-failure' OR ?4 >= ${MAX_DELIVERY_ATTEMPTS}
                     THEN ?6
                   ELSE NULL
                 END
@@ -696,7 +699,7 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
   };
 }
 
-export function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
+function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
   if (
     attempt.attemptId.trim() === "" ||
     (attempt.eventId !== null && attempt.digestId !== null) ||
@@ -706,7 +709,7 @@ export function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
     attempt.idempotencyKey?.trim() === "" ||
     !Number.isSafeInteger(attempt.attemptNumber) ||
     attempt.attemptNumber < 1 ||
-    attempt.attemptNumber > 3 ||
+    attempt.attemptNumber > MAX_DELIVERY_ATTEMPTS ||
     !isCanonicalTimestamp(attempt.at) ||
     !isAttemptOutcome(attempt.outcome) ||
     !isNullableStatusCode(attempt.statusCode)
@@ -772,19 +775,17 @@ function randomEventId(): number {
 }
 
 function isPolicyDomain(value: string): boolean {
-  return (
-    value.length <= 253 &&
-    value === value.toLowerCase() &&
-    !value.endsWith(".") &&
-    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  );
+  return parseDomain(value) === value;
 }
 
 function isDeliveryState(value: unknown): value is AlertEventDeliveryState {
   return value === "pending" || value === "delivered" || value === "digested" || value === "failed";
 }
 
-function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDeliveryAttempt {
+export function attemptFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+): AlertDeliveryAttempt {
   if (row.tenant_id !== tenantId) {
     throw new Error("alert attempt query crossed its tenant boundary");
   }
@@ -796,7 +797,7 @@ function attemptFromRow(row: Record<string, unknown>, tenantId: string): AlertDe
     typeof row.attempt_number !== "number" ||
     !Number.isSafeInteger(row.attempt_number) ||
     row.attempt_number < 1 ||
-    row.attempt_number > 3 ||
+    row.attempt_number > MAX_DELIVERY_ATTEMPTS ||
     typeof row.at !== "string" ||
     !isAttemptOutcome(row.outcome) ||
     !isNullableStatusCode(row.status_code) ||
@@ -931,7 +932,7 @@ function isNullablePositiveInteger(value: unknown): value is number | null {
   return value === null || (typeof value === "number" && Number.isSafeInteger(value) && value > 0);
 }
 
-function isAttemptOutcome(value: unknown): value is AlertAttemptOutcome {
+export function isAttemptOutcome(value: unknown): value is AlertAttemptOutcome {
   return value === "delivered" || value === "retryable-failure" || value === "permanent-failure";
 }
 
@@ -953,9 +954,9 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     typeof row.rule_type !== "string" ||
     row.rule_type.trim() === "" ||
     !isNullableString(row.subject_domain) ||
-    (domainScopedRuleTypes.has(row.rule_type) &&
+    (isOneDomainRule(row.rule_type) &&
       (row.subject_domain === null || row.subject_domain.trim() === "")) ||
-    (!domainScopedRuleTypes.has(row.rule_type) && row.subject_domain !== null) ||
+    (!isOneDomainRule(row.rule_type) && row.subject_domain !== null) ||
     typeof row.config_json !== "string" ||
     (row.is_enabled !== 0 && row.is_enabled !== 1)
   ) {
@@ -971,19 +972,6 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
     config: parseAlertRuleConfig(row.config_json, severity),
   };
 }
-
-const domainScopedRuleTypes = new Set([
-  "no-report",
-  "lookalike",
-  "bimi-expiry",
-  "registration-change",
-  "dependency-failure",
-  "lockdown-drift",
-  "dkim-selector-health",
-  "mx-tls-expiry",
-  "spf-budget-exhausted",
-  "inbound-spoof-observed",
-]);
 
 function severityFromConfig(source: string): AlertSeverity {
   const value: unknown = JSON.parse(source);
