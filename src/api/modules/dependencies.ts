@@ -1,5 +1,6 @@
 import type { DependencyStateStore } from "../../dns/dependencies";
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -31,7 +32,7 @@ export async function handle(
     return apiError(400, "invalid-request", "Request input is invalid");
   }
   const values = url.searchParams.getAll("policyDomain");
-  const policyDomain = values.length === 1 ? normalizeDomain(values[0] ?? "") : null;
+  const policyDomain = values.length === 1 ? parseDomain(values[0]) : null;
   if (policyDomain === null) return apiError(400, "invalid-request", "Request input is invalid");
   const states = dependencyStates(context);
   if (states === null) return apiError(500, "configuration-error", "Internal configuration error");
@@ -55,11 +56,4 @@ function dependencyStates(context: ApiHandlerDependencies): DependencyStateStore
     "listTransitionFailures" in candidate
     ? (candidate as DependencyStateStore)
     : null;
-}
-
-function normalizeDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (normalized.length === 0 || normalized.length > 253) return null;
-  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-  return normalized.split(".").every((part) => label.test(part)) ? normalized : null;
 }

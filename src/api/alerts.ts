@@ -11,6 +11,7 @@ import {
   type AccessVerificationOptions,
   authenticateAccessRequest,
 } from "../security/access";
+import { parseDomain } from "../shared/domain";
 import type { AlertSeverity } from "../shared/types";
 import { AlertChannelConflictError, AlertValidationError } from "./alert-store";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
@@ -337,12 +338,7 @@ function isUniqueDomains(values: readonly unknown[]): values is readonly string[
 }
 
 function isPolicyDomain(value: string): boolean {
-  return (
-    value.length <= 253 &&
-    value === value.toLowerCase() &&
-    !value.endsWith(".") &&
-    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  );
+  return parseDomain(value) === value;
 }
 
 function isChannelIds(value: unknown): value is readonly string[] {

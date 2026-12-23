@@ -5,6 +5,7 @@ import {
 } from "../../dns/managed-records";
 import { authenticateAccessRequest } from "../../security/access";
 import { identityKeyFromAccessPayload } from "../../security/roles";
+import { parseDomain } from "../../shared/domain";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -42,7 +43,7 @@ export async function handle(
   ) {
     return invalidRequest();
   }
-  const domain = normalizeDomain(url.searchParams.get("policyDomain") ?? "");
+  const domain = parseDomain(url.searchParams.get("policyDomain"), { minLabels: 2 });
   if (domain === null) return invalidRequest();
   const managedRecords = (
     context as ApiHandlerDependencies & {
@@ -99,16 +100,6 @@ function invalidRequest(): Response {
 
 function methodNotAllowed(allow: string): Response {
   return apiError(405, "method-not-allowed", "Method not allowed", { allow });
-}
-
-function normalizeDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = normalized.split(".");
-  return normalized.length <= 253 &&
-    labels.length > 1 &&
-    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? normalized
-    : null;
 }
 
 function jsonContentType(value: string | null): boolean {

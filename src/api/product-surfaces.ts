@@ -38,6 +38,7 @@ import {
   authenticateAccessRequest,
 } from "../security/access";
 import { accessAuthorizationFromPayload } from "../security/roles";
+import { parseDomain } from "../shared/domain";
 import { parseIpv6 } from "../shared/ip";
 import { FAILURE_REPORT_PRIVACY_NOTICE } from "../storage/failure-retention";
 import { apiError, apiSuccess } from "./http";
@@ -55,7 +56,6 @@ export interface ProductSurfaceDependencies {
   readonly now?: () => Date;
 }
 
-const domainLabelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const supportedRangeDays = new Set([7, 30, 90]);
 const checkCatalogue = createCheckCatalogue(assessmentRegistry);
 
@@ -392,7 +392,7 @@ function reportSurfaceQuery(url: URL): ReportBrowserQuery | null {
   ) {
     return null;
   }
-  const policyDomain = normalizedDomain(policyDomains[0] ?? "");
+  const policyDomain = parseDomain(policyDomains[0]);
   const limit = limits.length === 0 ? 100 : normalizedLimit(limits[0] ?? "");
   const reporter = optionalBoundedText(reporters[0], 200);
   const reportType = reportTypes[0];
@@ -460,7 +460,7 @@ function assessmentSurfaceQuery(url: URL): {
   if (policyDomains.length !== 1 || ranges.length > 1 || runIds.length > 1) {
     return null;
   }
-  const policyDomain = normalizedDomain(policyDomains[0] ?? "");
+  const policyDomain = parseDomain(policyDomains[0]);
   const rangeValue = ranges[0] ?? "30";
   const rangeDays = Number(rangeValue);
   const runId = runIds.length === 0 ? null : normalizedId(runIds[0] ?? "");
@@ -488,7 +488,7 @@ function rangeSurfaceQuery(url: URL): {
   const policyDomains = url.searchParams.getAll("policyDomain");
   const ranges = url.searchParams.getAll("rangeDays");
   if (policyDomains.length !== 1 || ranges.length > 1) return null;
-  const policyDomain = normalizedDomain(policyDomains[0] ?? "");
+  const policyDomain = parseDomain(policyDomains[0]);
   const rangeDays = Number(ranges[0] ?? "30");
   return policyDomain !== null && supportedRangeDays.has(rangeDays)
     ? { policyDomain, rangeDays: rangeDays as 7 | 30 | 90 }
@@ -589,15 +589,6 @@ function decodeObservationCursor(value: string): ObservationCursor | null {
   } catch {
     return null;
   }
-}
-
-function normalizedDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  return normalized.length > 0 &&
-    normalized.length <= 253 &&
-    normalized.split(".").every((label) => domainLabelPattern.test(label))
-    ? normalized
-    : null;
 }
 
 function normalizedLimit(value: string): number | null {

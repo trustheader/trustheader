@@ -4,6 +4,7 @@ import {
   type IngestMode,
 } from "../ingest/addressing";
 import { parseDmarcRecord } from "../assessment/checks/dmarc/record";
+import { parseDomain } from "../shared/domain";
 
 export type RecordKind = "dmarc-policy" | "external-authorization";
 export type RecordStatus = "published" | "missing" | "mismatch" | "unverifiable";
@@ -42,13 +43,9 @@ export interface DomainVerification {
   readonly missingRecords: readonly RequiredDnsRecord[];
 }
 
-const DOMAIN_PATTERN =
-  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/u;
-
 /** Normalises a user-supplied domain, or returns null when it is not usable. */
 export function normalizeMonitoredDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  return DOMAIN_PATTERN.test(normalized) ? normalized : null;
+  return parseDomain(value, { minLabels: 2 });
 }
 
 /**

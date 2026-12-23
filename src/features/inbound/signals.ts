@@ -8,6 +8,7 @@ import type {
   ParsedAuthenticationEvidence,
 } from "../../ingest/inbound/authentication-results";
 import type { BoundedInboundHeaders } from "../../ingest/inbound/types";
+import { parseDomain } from "../../shared/domain";
 import type { InboundSignal } from "./read-model";
 import type { InboundQualityAssessment } from "./verdict-quality";
 
@@ -131,8 +132,6 @@ const MAX_HIGH_VOLUME_DOMAINS = 32;
 const MAX_PERMUTATION_CANDIDATES = 256;
 const MAX_TECHNIQUES = 4;
 const NEWLY_REGISTERED_MAX_AGE_DAYS = 30;
-const DOMAIN_PATTERN =
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
 const TOKEN_PATTERN = /^[a-z][a-z0-9._-]{0,31}$/u;
 
 /**
@@ -505,11 +504,7 @@ function boundedDomains(values: readonly string[], maximum: number): readonly st
 }
 
 function normalizedDomain(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  return normalized.includes(".") && normalized.length <= 253 && DOMAIN_PATTERN.test(normalized)
-    ? normalized
-    : null;
+  return parseDomain(value, { minLabels: 2 });
 }
 
 function boundedToken(value: string): string {

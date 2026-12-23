@@ -1,4 +1,5 @@
 import { ulid } from "ulid";
+import { parseDomain } from "../../shared/domain";
 import type { Resolver } from "../../shared/resolver";
 import { resolveHostedSpf } from "./resolve";
 import {
@@ -792,14 +793,8 @@ function requiredTenant(value: string): string {
 }
 
 function requiredDomain(value: string): string {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (
-    domain.length > 253 ||
-    !domain.includes(".") ||
-    !domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  ) {
-    throw new HostedSpfValidationError("Hosted SPF domain is invalid");
-  }
+  const domain = parseDomain(value, { minLabels: 2 });
+  if (domain === null) throw new HostedSpfValidationError("Hosted SPF domain is invalid");
   return domain;
 }
 

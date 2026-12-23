@@ -1,4 +1,5 @@
 import type { DomainDnsSnapshotRecord } from "../../domains/snapshot";
+import { parseDomain } from "../../shared/domain";
 import type { EvidenceAvailability } from "../reports/models";
 import { parseDmarcRecord } from "../../assessment/checks/dmarc/record";
 
@@ -408,13 +409,7 @@ function unresolvedCurrent(): RecommendedDnsRecord["current"] {
 }
 
 function requiredDomain(value: string): string {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (
-    domain === "" ||
-    domain.length > 253 ||
-    !domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  ) {
-    throw new Error("Policy recommendation domain is invalid.");
-  }
+  const domain = parseDomain(value);
+  if (domain === null) throw new Error("Policy recommendation domain is invalid.");
   return domain;
 }

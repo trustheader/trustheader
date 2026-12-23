@@ -5,6 +5,7 @@ import {
   type PolicyCoverage,
 } from "../../features/subdomains/model";
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
@@ -40,7 +41,7 @@ export async function handle(
     return invalidRequest();
   }
   const values = url.searchParams.getAll("policyDomain");
-  const policyDomain = values.length === 1 ? normalizeDomain(values[0] ?? "") : null;
+  const policyDomain = values.length === 1 ? parseDomain(values[0], { minLabels: 2 }) : null;
   if (policyDomain === null) return invalidRequest();
   if (context.subdomains === undefined || context.subdomainResolver === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
@@ -80,14 +81,4 @@ export async function handle(
 
 function invalidRequest(): Response {
   return apiError(400, "invalid-request", "Invalid request");
-}
-
-function normalizeDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = normalized.split(".");
-  return normalized.length <= 253 &&
-    labels.length > 1 &&
-    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? normalized
-    : null;
 }

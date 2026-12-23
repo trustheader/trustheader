@@ -1,3 +1,4 @@
+import { parseDomain } from "../shared/domain";
 import type { AlertSeverity } from "../shared/types";
 import { type AlertRuleConfigV1, parseAlertRuleConfig } from "./engine";
 
@@ -772,12 +773,7 @@ function randomEventId(): number {
 }
 
 function isPolicyDomain(value: string): boolean {
-  return (
-    value.length <= 253 &&
-    value === value.toLowerCase() &&
-    !value.endsWith(".") &&
-    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  );
+  return parseDomain(value) === value;
 }
 
 function isDeliveryState(value: unknown): value is AlertEventDeliveryState {
