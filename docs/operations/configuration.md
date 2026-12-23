@@ -116,7 +116,7 @@ copying one from this repository. Every identifier remains a placeholder.
 
 | Key | Environments | Default | Purpose | Source reader |
 | --- | --- | --- | --- | --- |
-| `ASSESSMENT_SCHEDULE` | processor | `daily` | Selects the scheduled-assessment cadence (`daily` or `twice-daily`). | `src/workers/processor.ts` |
+| `ASSESSMENT_SCHEDULE` | processor | `daily` | Selects the scheduled-assessment cadence: `daily` (12:00 UTC) or `twice-daily` (12:00 and 15:17 UTC). | `src/workers/processor.ts` |
 | `AUDIT_RETENTION_DAYS` | processor | `365` | Retains append-only audit events for the configured number of days. | `src/workers/processor.ts` |
 | `CORRESPONDENT_ASSESSMENT_BUDGET` | processor | `25` | Caps correspondents considered by each scheduled posture run. | `src/workers/processor.ts` |
 | `INBOUND_EVIDENCE_RETENTION_DAYS` | processor, app | `30` | Retains metadata-only inbound evidence for the configured window. | `src/workers/processor.ts` |

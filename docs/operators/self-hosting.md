@@ -197,8 +197,9 @@ first writes to it. The rate-limit binding is declared in the public Worker conf
 no separately provisioned object. The `TenantCoordinator` Durable Object class and its SQLite
 storage are created by the processor Worker's `v1` migration on first deployment.
 
-The cron triggers are also configuration-owned. The processor has a daily trigger and a five-minute
-trigger for scheduled work. The app has a daily trigger that retries removal of stale external DMARC
+The cron triggers are also configuration-owned. The processor has a daily trigger, a second trigger
+at 15:17 UTC that adds an assessment run when `ASSESSMENT_SCHEDULE` is `twice-daily`, and a
+five-minute trigger for scheduled work. The app has a daily trigger that retries removal of stale external DMARC
 authorization records and refreshes automatic hosted SPF targets.
 
 ## 3. Resolve private resource IDs and validate all bundles

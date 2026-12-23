@@ -22,7 +22,7 @@ service bindings, and gives MCP its own bearer-token surface.
 | Worker (`env`) | Responsibility | Reachability |
 | --- | --- | --- |
 | `ingest` | Email handler for the reporting domain. Admits or rejects inbound report and inbound-analysis mail, writes raw report payloads to R2 or extracts bounded inbound metadata, and enqueues pointers. No HTTP surface. | Anonymous - Email Routing delivers third-party mail to it |
-| `processor` | Queue consumer and scheduled Worker (`0 12 * * *` and `*/5 * * * *`). Decodes, parses, stores, rolls up and enriches report data; runs scheduled assessments, lookalike/blocklist/RDAP checks, alerts, digests, exports and retention expiry. | Not reachable over HTTP |
+| `processor` | Queue consumer and scheduled Worker (`0 12 * * *`, `17 15 * * *` and `*/5 * * * *`). Decodes, parses, stores, rolls up and enriches report data; runs scheduled assessments, lookalike/blocklist/RDAP checks, alerts, digests, exports and retention expiry. | Not reachable over HTTP |
 | `app` | Authenticated React dashboard, `/api/v1` API, `/source` notice, `PendingChangeWorkflow`, and daily authorisation-cleanup cron. | Cloudflare Access, plus mandatory in-code JWT verification |
 | `public` | Anonymous HTTPS surface: `POST /v1/tls` SMTP TLS report ingest, hosted MTA-STS policies, hosted BIMI assets, and signed chat callbacks (`CHAT_PRODUCT` RPC to `app`). | Anonymous - third-party mail infrastructure and chat webhooks |
 | `mcp` | Read-only Streamable HTTP MCP endpoint (`/mcp`) for bounded tenant-scoped report, domain, source, assessment and alert data. | Dedicated `workers.dev`; bearer-token protected |
