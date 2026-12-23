@@ -3,6 +3,10 @@ import { isDnsName, normalizeDomain } from "../../ingest/addressing";
 import { authenticateAccessRequest } from "../../security/access";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
+import { readJsonBody } from "../request-body";
+
+/** One action word. */
+const BODY_LIMIT_BYTES = 1024;
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/domains/:domain/probe" },
@@ -55,20 +59,11 @@ export async function handle(
     return apiError(405, "method-not-allowed", "Method not allowed", {
       allow: "GET, POST",
     });
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const body = await readJsonBody(request, BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
+  if (body === null || typeof body.action !== "string")
     return apiError(400, "invalid-request", "Invalid request");
-  }
-  if (
-    typeof body !== "object" ||
-    body === null ||
-    Array.isArray(body) ||
-    typeof (body as { action?: unknown }).action !== "string"
-  )
-    return apiError(400, "invalid-request", "Invalid request");
-  if ((body as { action: string }).action === "issue") {
+  if (body.action === "issue") {
     try {
       if (context.domains !== undefined) {
         const monitored = await context.domains.find(context.tenantId, domain);
@@ -90,7 +85,7 @@ export async function handle(
       return apiError(500, "internal-error", "Internal server error");
     }
   }
-  if ((body as { action: string }).action === "revoke") {
+  if (body.action === "revoke") {
     try {
       const revoked = await store.revoke(context.tenantId, domain, new Date().toISOString());
       return revoked

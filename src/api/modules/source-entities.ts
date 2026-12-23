@@ -13,6 +13,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { readJsonBody } from "../request-body";
 
 export const SOURCE_ENTITIES_PATH = "/api/v1/source-entities";
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -24,6 +25,10 @@ export const routes: readonly ApiRouteDescriptor[] = [
 const BULK_PATH = `${SOURCE_ENTITIES_PATH}/decisions`;
 const MAX_BULK_ENTITIES = 100;
 const MAX_ENTITY_KEY_LENGTH = 300;
+/** 100 keys of 300 characters take 180 KB when each character is sent as a JSON escape. */
+const BULK_BODY_LIMIT_BYTES = 192 * 1024;
+/** One decision word. */
+const DECISION_BODY_LIMIT_BYTES = 1024;
 const ENTITY_DECISIONS: readonly SourceEntityDecision[] = [
   "uncategorized",
   "authorized",
@@ -83,7 +88,9 @@ export async function handle(
   const decidedBy = identityValue(identity);
   if (bulk) return handleBulk(request, database, context.tenantId, decidedBy);
   const entityKey = entityKeyFromPath(url.pathname);
-  const decision = decisionFromBody(await readBody(request), ["decision"]);
+  const body = await readJsonBody(request, DECISION_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
+  const decision = decisionFromBody(body, ["decision"]);
   if (entityKey === null || decision === null || decidedBy === null) return apiInvalidRequest();
   try {
     const saved = await saveSourceEntityDecision(database, {
@@ -108,7 +115,8 @@ async function handleBulk(
   tenantId: string,
   decidedBy: string | null,
 ): Promise<Response> {
-  const body = await readBody(request);
+  const body = await readJsonBody(request, BULK_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
   const decision = decisionFromBody(body, ["decision", "entityKeys"]);
   const entityKeys = entityKeysFromBody(body);
   if (decision === null || entityKeys === null || decidedBy === null) return apiInvalidRequest();
@@ -144,17 +152,6 @@ function entityKeyFromPath(pathname: string): string | null {
   try {
     const value = decodeURIComponent(encoded).trim();
     return value === "" || value.length > MAX_ENTITY_KEY_LENGTH ? null : value;
-  } catch {
-    return null;
-  }
-}
-
-async function readBody(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const body: unknown = await request.json();
-    return body !== null && typeof body === "object" && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null;
   } catch {
     return null;
   }

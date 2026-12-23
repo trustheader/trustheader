@@ -5246,6 +5246,9 @@
           "404": {
             "$ref": "#/components/responses/ApiError"
           },
+          "413": {
+            "$ref": "#/components/responses/ApiError"
+          },
           "500": {
             "$ref": "#/components/responses/ApiError"
           }

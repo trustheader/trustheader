@@ -46,8 +46,8 @@ curl --fail-with-body -X POST \
   "http://127.0.0.1:8789/intake?from=sender@example.org&to=reports-address@reports.example.com"
 ```
 
-The answer is `202` accepted, `422` rejected with a reason, or `503` try again. You can also upload
-report files in the dashboard.
+The answer is `202` accepted, `400` empty or cut off, `413` too large, `422` rejected with a reason, or
+`503` try again. You can also upload report files in the dashboard.
 
 ## Not supported
 

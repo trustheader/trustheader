@@ -15,7 +15,10 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { readJsonBody } from "../request-body";
 
+/** A note and a resolution of 4,000 characters each take 48 KB as JSON escapes. */
+const BODY_LIMIT_BYTES = 64 * 1024;
 const collectionPath = "/api/v1/incidents";
 const detailPattern = /^\/api\/v1\/incidents\/([^/]+)$/u;
 const evidencePattern = /^\/api\/v1\/incidents\/([^/]+)\/evidence$/u;
@@ -93,6 +96,7 @@ export async function handle(
       return apiInvalidRequest("Invalid request");
     const actor = authorization.identityKey;
     const update = await updateBody(request, actionMatch?.[2]);
+    if (update instanceof Response) return update;
     if (update === null) return apiInvalidRequest("Invalid request");
     try {
       // The named acknowledge action must not reopen a resolved incident.
@@ -177,15 +181,12 @@ function decodeId(value: string | undefined): string | null {
   }
 }
 
-async function updateBody(request: Request, action?: string): Promise<IncidentUpdate | null> {
-  let value: unknown;
-  try {
-    value = await request.json();
-  } catch {
-    return null;
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const input = value as Record<string, unknown>;
+async function updateBody(
+  request: Request,
+  action?: string,
+): Promise<IncidentUpdate | Response | null> {
+  const input = await readJsonBody(request, BODY_LIMIT_BYTES);
+  if (input === null || input instanceof Response) return input;
   if (
     (action === undefined && Object.keys(input).length === 0) ||
     Object.keys(input).some(

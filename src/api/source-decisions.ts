@@ -21,6 +21,7 @@ import {
 import { parseIpv4, parseIpv6 } from "../shared/ip";
 import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { readJsonBody } from "./request-body";
 
 export interface SourceDecisionDependencies {
   readonly accessEnvironment: AccessEnvironment;
@@ -37,6 +38,13 @@ const sourcePrefix = "/api/v1/sources/";
 const forwardingVerdicts = new Set(["confirmed", "rejected"]);
 const patchKeys = new Set(["decision", "tags", "note", "mutedUntil", "forwardingVerdict"]);
 const bulkKeys = new Set(["sourceIps", "decision", "tags", "mutedUntil"]);
+/**
+ * A 1,000 character note or 100 addresses take at most 30 KB as JSON escapes. Tags have a count
+ * limit of 16 but no length limit, so the rest leaves about 2 KB for each.
+ */
+const DECISION_BODY_LIMIT_BYTES = 64 * 1024;
+/** One domain name: under 1.7 KB with every character sent as a JSON escape. */
+const ONBOARDING_BODY_LIMIT_BYTES = 2 * 1024;
 
 export function isSourceDecisionPath(pathname: string, method: string): boolean {
   return (
@@ -98,7 +106,9 @@ async function handleOnboardingResolution(
     return apiInvalidRequest("Request is invalid");
   }
   const sourceIp = sourceIpFromPath(url.pathname.slice(0, -onboardingSuffix.length));
-  const resolution = onboardingResolution(await readObject(request));
+  const body = await readJsonBody(request, ONBOARDING_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
+  const resolution = onboardingResolution(body);
   const identity = accessIdentity(identityPayload);
   if (sourceIp === null || resolution === null || identity === null) {
     return apiInvalidRequest("Request is invalid");
@@ -155,7 +165,8 @@ async function handlePatch(
     return apiInvalidRequest("Request is invalid");
   }
   const sourceIp = sourceIpFromPath(url.pathname);
-  const body = await readObject(request);
+  const body = await readJsonBody(request, DECISION_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
   const patch = sourcePatch(body, patchKeys);
   const identity = accessIdentity(identityPayload);
   if (sourceIp === null || patch === null || identity === null) {
@@ -189,7 +200,8 @@ async function handleBulk(
   if ([...url.searchParams].length !== 0 || !isJson(request)) {
     return apiInvalidRequest("Request is invalid");
   }
-  const body = await readObject(request);
+  const body = await readJsonBody(request, DECISION_BODY_LIMIT_BYTES);
+  if (body instanceof Response) return body;
   const identity = accessIdentity(identityPayload);
   if (
     body === null ||
@@ -409,17 +421,6 @@ function integerQuery(url: URL, key: string, fallback: number): number | null {
 
 function exactKeys(body: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
   return Object.keys(body).every((key) => allowed.has(key));
-}
-
-async function readObject(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const body: unknown = await request.json();
-    return body !== null && typeof body === "object" && !Array.isArray(body)
-      ? (body as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 function isJson(request: Request): boolean {
