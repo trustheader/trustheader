@@ -298,11 +298,14 @@ it("freezes a digest once, retries it as a whole, then carries its members", asy
       },
     ],
   };
+  let open = true;
   const store: AlertMaintenanceStore = {
     listEventDeliveryObligations: () => Promise.resolve([]),
-    listPendingDigests: () => Promise.resolve([pending]),
+    listOpenDigests: () => Promise.resolve(open ? [pending] : []),
+    listPendingDigests: () => Promise.resolve(open ? [] : [pending]),
     freezeDigest(_tenantId, _digestId, periodEnd) {
       operations.push(`freeze:${periodEnd}`);
+      open = false;
       pending = { ...pending, periodEnd };
       return Promise.resolve({ ...digest, periodEnd });
     },
@@ -353,11 +356,11 @@ it("freezes a digest once, retries it as a whole, then carries its members", asy
       pending.attemptNumber < 3 ? `attempt-${String(pending.attemptNumber + 1)}` : "digest-2",
   });
 
-  await processor.processDigests("default");
+  await processor.processDigests("default", { freezeOpen: true });
   now += 5_000;
-  await processor.processDigests("default");
+  await processor.processDigests("default", { freezeOpen: true });
   now += 10_000;
-  await processor.processDigests("default");
+  await processor.processDigests("default", { freezeOpen: true });
 
   expect(operations.filter((value) => value.startsWith("freeze:"))).toHaveLength(1);
   expect(operations.filter((value) => value === "deliver:1")).toHaveLength(3);

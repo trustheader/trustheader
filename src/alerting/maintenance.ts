@@ -232,7 +232,6 @@ export class AlertMaintenanceProcessor {
     } = {},
   ): Promise<void> {
     const pending = [...(await this.#store.listPendingDigests(tenantId))];
-    const alreadyFrozen = new Set<string>();
     if (options.freezeOpen && this.#store.listOpenDigests !== undefined) {
       const frozenAt = this.#now().toISOString();
       const frozenSince = startOfUtcDay(this.#now()).toISOString();
@@ -242,7 +241,6 @@ export class AlertMaintenanceProcessor {
           return;
         }
         const frozen = await this.#store.freezeDigest(tenantId, open.digestId, frozenAt);
-        alreadyFrozen.add(frozen.digestId);
         if (frozen.members.length === 0) {
           await this.#store.setDigestDelivered(tenantId, frozen.digestId);
           continue;
@@ -291,12 +289,7 @@ export class AlertMaintenanceProcessor {
           continue;
         }
       }
-      const digest =
-        candidate.periodEnd === candidate.periodStart &&
-        candidate.attemptNumber === 0 &&
-        !alreadyFrozen.has(candidate.digestId)
-          ? await this.#store.freezeDigest(tenantId, candidate.digestId, now.toISOString())
-          : await this.#store.loadDigest(tenantId, candidate.digestId);
+      const digest = await this.#store.loadDigest(tenantId, candidate.digestId);
       if (digest.members.length === 0) {
         await this.#store.setDigestDelivered(tenantId, digest.digestId);
         continue;
