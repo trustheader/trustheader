@@ -6,60 +6,30 @@ import {
   TabsTrigger,
   Tabs as V2Tabs,
 } from "@m7kni/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { diagnosticsCopy } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
 const alertSeverities = new Set(["warn", "critical", "info"]);
 const deliveryStates = new Set(["pending", "delivered", "digested", "failed"]);
 const throughputStates = new Set(["observed", "expected-empty", "unknown"]);
 
 export async function loadDiagnostics(request = defaultFetch, signal = undefined) {
-  const response = await request("/api/v1/diagnostics", {
-    headers: { accept: "application/json" },
-    ...(signal === undefined ? {} : { signal }),
+  const { diagnostics } = await requestData("/api/v1/diagnostics", {
+    request,
+    signal,
+    validate: (data) => isDiagnostics(data?.diagnostics),
+    invalidResponseError: "The diagnostics response was invalid.",
   });
-  const body = await response.json().catch(() => null);
-  const diagnostics = body?.data?.diagnostics;
-  if (!response.ok || body?.status !== "ok" || !isDiagnostics(diagnostics)) {
-    throw new Error(
-      body?.error?.message ??
-        (response.ok
-          ? "The diagnostics response was invalid."
-          : `The request failed with ${response.status}.`),
-    );
-  }
   return diagnostics;
 }
 
 export default function DiagnosticsPage() {
-  const [state, setState] = useState(
-    /** @type {{status:string,diagnostics?:object,detail?:string}} */ ({ status: "loading" }),
-  );
-  const refresh = useCallback(async (signal = undefined) => {
-    setState({ status: "loading" });
-    try {
-      setState({
-        status: "ready",
-        diagnostics: await loadDiagnostics(defaultFetch, signal),
-      });
-    } catch (error) {
-      if (error?.name === "AbortError") return;
-      setState({
-        status: "error",
-        detail:
-          error instanceof Error ? error.message : "Pipeline diagnostics could not be loaded.",
-      });
-    }
-  }, []);
-  useEffect(() => {
-    const controller = new globalThis.AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
-  }, [refresh]);
+  const state = useLoad(useCallback((signal) => loadDiagnostics(defaultFetch, signal), []));
 
   if (state.status === "loading") {
     return (
@@ -81,14 +51,14 @@ export default function DiagnosticsPage() {
       >
         <ErrorState
           title="Pipeline diagnostics could not load"
-          action={<Button onClick={() => void refresh()}>Try again</Button>}
+          action={<Button onClick={state.retry}>Try again</Button>}
         >
           {state.detail}
         </ErrorState>
       </section>
     );
   }
-  return <DiagnosticsView diagnostics={state.diagnostics} />;
+  return <DiagnosticsView diagnostics={state.data} />;
 }
 
 export function DiagnosticsView({ diagnostics }) {

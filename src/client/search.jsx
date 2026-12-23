@@ -1,9 +1,9 @@
 import { navigate } from "./routes.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, calloutClass } from "./shell-primitives.jsx";
-import { SurfaceError } from "./surface-shared.jsx";
+import { requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 const groupDefinitions = Object.freeze([
   ["domains", "Monitored domains"],
@@ -14,54 +14,31 @@ const groupDefinitions = Object.freeze([
 ]);
 const SEARCH_RESULT_LIMIT = 8;
 
-export async function loadSearch(query, request = defaultFetch) {
+export async function loadSearch(query, request = defaultFetch, signal = undefined) {
   const normalized = query.trim();
   if (normalized === "" || normalized.length > 128) throw new Error("The search query is invalid.");
-  const response = await request(`/api/v1/search?q=${encodeURIComponent(normalized)}`, {
-    headers: { accept: "application/json" },
+  return requestData(`/api/v1/search?q=${encodeURIComponent(normalized)}`, {
+    request,
+    signal,
+    validate: (data) => isSearchResponse(data, normalized),
+    fallbackError: "The search response was invalid.",
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || !isSearchResponse(body.data, normalized)) {
-    throw new Error(body?.error?.message ?? "The search response was invalid.");
-  }
-  return body.data;
 }
 
 export default function SearchPage({ search = "", request = defaultFetch }) {
   const query = queryFromSearch(search);
-  const [state, setState] = useState(
-    /** @type {{status:string,result?:object,message?:string}} */ ({
-      status: query === null ? "idle" : "loading",
-    }),
+  const { status, data, detail, retry } = useLoad(
+    useMemo(
+      () => (query === null ? null : (signal) => loadSearch(query, request, signal)),
+      [query, request],
+    ),
   );
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    if (query === null) {
-      setState({ status: "idle" });
-      return undefined;
-    }
-    const controller = new globalThis.AbortController();
-    setState({ status: "loading" });
-    void loadSearch(query, (input, init) => request(input, { ...init, signal: controller.signal }))
-      .then((result) => {
-        if (!controller.signal.aborted) setState({ status: "ready", result });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted && error?.name !== "AbortError") {
-          setState({
-            status: "error",
-            message: error instanceof Error ? error.message : "Search could not be loaded.",
-          });
-        }
-      });
-    return () => controller.abort();
-  }, [query, request, retryToken]);
   return (
     <SearchView
-      onRetry={() => setRetryToken((current) => current + 1)}
+      onRetry={retry}
       query={query ?? ""}
-      result={state.result}
-      state={state}
+      result={data}
+      state={{ status, message: detail }}
     />
   );
 }

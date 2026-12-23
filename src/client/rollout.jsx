@@ -1,5 +1,5 @@
 import { StatusWord } from "@m7kni/ui";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { rolloutRecordCopy } from "../shared/operator-copy.ts";
@@ -12,6 +12,7 @@ import {
   ErrorState,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
 function StatusLabel({ tone = "neutral", children }) {
   if (tone === "neutral" || tone === "info") {
@@ -80,53 +81,22 @@ const remediationProgress = new Set([
 const remediationAvailability = new Set(["exact", "guidance-only", "unavailable"]);
 
 export async function loadRollout(request = defaultFetch, signal = undefined) {
-  const response = await request("/api/v1/rollout", {
-    headers: { accept: "application/json" },
-    ...(signal === undefined ? {} : { signal }),
+  const { assessments } = await requestData("/api/v1/rollout", {
+    request,
+    signal,
+    validate: (data) =>
+      Array.isArray(data?.assessments) && data.assessments.every(isRolloutAssessment),
+    invalidResponseError: "The rollout response was invalid.",
   });
-  const body = await response.json().catch(() => null);
-  const assessments = body?.data?.assessments;
-  if (
-    !response.ok ||
-    body?.status !== "ok" ||
-    !Array.isArray(assessments) ||
-    !assessments.every(isRolloutAssessment)
-  ) {
-    throw new Error(
-      body?.error?.message ??
-        (response.ok
-          ? "The rollout response was invalid."
-          : `The request failed with ${response.status}.`),
-    );
-  }
   return assessments;
 }
 
 export default function RolloutPage({ search }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,assessments?:object[],detail?:string}} */ ({ status: "loading" }),
-  );
-  const [attempt, setAttempt] = useState(0);
+  const state = useLoad(useCallback((signal) => loadRollout(defaultFetch, signal), []));
   const selectedDomain = new globalThis.URLSearchParams(search).get("domain");
   const heading = useRef(null);
   const previousDomain = useRef(selectedDomain);
 
-  useEffect(() => {
-    const controller = new globalThis.AbortController();
-    void loadRollout(defaultFetch, controller.signal).then(
-      (assessments) => {
-        if (!controller.signal.aborted) setState({ status: "ready", assessments });
-      },
-      (error) => {
-        if (controller.signal.aborted) return;
-        setState({
-          status: "error",
-          detail: error instanceof Error ? error.message : "Rollout guidance could not be loaded.",
-        });
-      },
-    );
-    return () => controller.abort();
-  }, [attempt]);
   useEffect(() => {
     if (previousDomain.current !== selectedDomain && heading.current !== null) {
       heading.current.focus({ preventScroll: true });
@@ -147,29 +117,14 @@ export default function RolloutPage({ search }) {
       <div data-screen="rollout">
         <ErrorState
           title="Rollout guidance could not load"
-          action={
-            <Button
-              onClick={() => {
-                setState({ status: "loading" });
-                setAttempt((current) => current + 1);
-              }}
-            >
-              Try again
-            </Button>
-          }
+          action={<Button onClick={state.retry}>Try again</Button>}
         >
           <p>{state.detail}</p>
         </ErrorState>
       </div>
     );
   }
-  return (
-    <RolloutView
-      assessments={state.assessments}
-      selectedDomain={selectedDomain}
-      heading={heading}
-    />
-  );
+  return <RolloutView assessments={state.data} selectedDomain={selectedDomain} heading={heading} />;
 }
 
 export function RolloutView({ assessments, selectedDomain = null, heading }) {
