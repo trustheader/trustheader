@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.2](https://github.com/trustheader/trustheader/compare/v1.1.1...v1.1.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **alerts:** fire first-contact-surge when new senders spike ([#118](https://github.com/trustheader/trustheader/issues/118)) ([6ad98e8](https://github.com/trustheader/trustheader/commit/6ad98e8a6f0bf1508e93e149facd9de1e2dbb91e))
+* **processor:** keep queued work scheduled after an interrupted run ([#120](https://github.com/trustheader/trustheader/issues/120)) ([32b1c39](https://github.com/trustheader/trustheader/commit/32b1c3927448b9ae70f3a3335eeafbffd8ad7577))
+
 ## [1.1.1](https://github.com/trustheader/trustheader/compare/v1.1.0...v1.1.1) (2026-12-23)
 
 
