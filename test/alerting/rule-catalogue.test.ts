@@ -59,7 +59,12 @@ describe("alert rule catalogue", () => {
         "ingest-pipeline-health",
         "new-sender",
       ],
-      inbound: ["inbound-spoof-observed", "lookalike-correspondent-observed", "reply-to-mismatch"],
+      inbound: [
+        "first-contact-surge",
+        "inbound-spoof-observed",
+        "lookalike-correspondent-observed",
+        "reply-to-mismatch",
+      ],
       lookalike: ["lookalike"],
       portfolio: ["dependency-failure", "lockdown-drift", "registration-change"],
       correspondent: ["correspondent-posture-regression"],
@@ -72,7 +77,6 @@ describe("alert rule catalogue", () => {
     // These wait for their evaluation interval.
     const woken = new Set(Object.values(expected).flat());
     expect(ruleTypes.filter((ruleType) => !woken.has(ruleType)).toSorted()).toEqual([
-      "first-contact-surge",
       "ingest-pipeline-quiet",
       "no-report",
     ]);
