@@ -1,11 +1,12 @@
 import { ulid } from "ulid";
 import { CopyButton } from "./copy-button.jsx";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { useLoad } from "./surface-shared.jsx";
 
 const SPF_VIEW_STATES = Object.freeze(["pending", "active", "failed", "stale", "rollback"]);
 const LOOKUP_LIMIT = 10;
@@ -36,49 +37,41 @@ export async function loadHostedSpf(domain, request = defaultFetch, signal = und
   return body.data;
 }
 
+/** The page's state. A deployment that cannot publish hosted SPF is a state to show, not a failure. */
+async function loadHostedSpfState(domain, request, signal) {
+  try {
+    return { status: "ready", data: await loadHostedSpf(domain, request, signal) };
+  } catch (error) {
+    if (error?.status === 503 && error?.code === "configuration-error") {
+      return { status: "unbound", message: error.message };
+    }
+    throw error;
+  }
+}
+
 export default function DomainHostedSpfPage({ domain, request = defaultFetch }) {
   const normalizedDomain = normalizeDomain(domain);
-  const [state, setState] = useState(() => initialState(normalizedDomain));
-  const [retryToken, setRetryToken] = useState(0);
+  const loaded = useLoad(
+    useCallback(
+      (signal) => loadHostedSpfState(normalizedDomain, request, signal),
+      [normalizedDomain, request],
+    ),
+  );
+  // A publication in progress, or one that failed, takes the place of the loaded state.
+  const [publication, setPublication] = useState(
+    /** @type {{domain:string, status:string, message?:string}|null} */ (null),
+  );
+  const state =
+    publication?.domain === normalizedDomain
+      ? publication
+      : loaded.status === "ready"
+        ? loaded.data
+        : { status: loaded.status, message: loaded.detail };
 
-  useEffect(() => {
-    if (normalizedDomain === "") {
-      setState({ status: "error", message: "The monitored domain is invalid." });
-      return undefined;
-    }
-
-    const controller = new AbortController();
-    let cancelled = false;
-    setState({ status: "loading" });
-    void loadHostedSpf(normalizedDomain, request, controller.signal)
-      .then((data) => {
-        if (!cancelled) setState({ status: "ready", data });
-      })
-      .catch((error) => {
-        if (cancelled || error?.name === "AbortError") return;
-        if (error?.status === 503 && error?.code === "configuration-error") {
-          setState({
-            status: "unbound",
-            message:
-              error instanceof Error
-                ? error.message
-                : "Hosted SPF publication is not enabled in this environment.",
-          });
-          return;
-        }
-        setState({
-          status: "error",
-          message: error instanceof Error ? error.message : "Hosted SPF data could not be loaded.",
-        });
-      });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [normalizedDomain, request, retryToken]);
-
-  const retry = () => setRetryToken((current) => current + 1);
+  const retry = () => {
+    setPublication(null);
+    loaded.retry();
+  };
   const pageData = state.status === "ready" ? state.data : null;
   return (
     <section
@@ -113,7 +106,7 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
       {(pageData?.state === "absent" || pageData?.activeRevisionId === null) && (
         <Button
           onClick={async () => {
-            setState({ status: "loading" });
+            setPublication({ domain: normalizedDomain, status: "loading" });
             try {
               const response = await request(hostedSpfHref(normalizedDomain), {
                 method: "PUT",
@@ -123,7 +116,8 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
               if (!response.ok) throw new Error();
               retry();
             } catch {
-              setState({
+              setPublication({
+                domain: normalizedDomain,
                 status: "error",
                 message:
                   "Could not publish the hosted record. Check that the current SPF policy has eligible ranges and a terminal all.",
@@ -384,14 +378,6 @@ function ProjectionMetric({ label, value }) {
       <dd className="mt-1 font-mono text-sm text-ink">{value}</dd>
     </div>
   );
-}
-
-/** @returns {{status:string, message?:string, data?:{policyDomain:string,state?:'absent',activeRevisionId?:string|null}}} */
-function initialState(domain) {
-  if (typeof document === "undefined") {
-    return { status: "ready", data: { policyDomain: domain, state: "absent" } };
-  }
-  return { status: "loading" };
 }
 
 function normalizeDomain(domain) {
