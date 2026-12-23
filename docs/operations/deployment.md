@@ -145,6 +145,12 @@ Request-specific expressions (such as `http.request.uri.path`, `http.request.hea
 ruleset reads all fall back conservatively to a 0 percent override-targeted canary on `app` while
 still splitting the non-asset Workers at 10 percent.
 
+A new deployment takes a few seconds to reach every edge location, and until it does, a
+[version override](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/)
+is ignored. Before it samples the pinned version, the ramp therefore repeats the pinned asset probe
+every five seconds, for about a minute, while the page lacks the built assets. Any other failure is
+not retried. `smoke.assetProbeSummary.attempts` in the ramp report shows how many tries it took.
+
 ### Authenticated smoke, public readiness, asset freshness and browser smoke
 
 After deploying all Workers and triggers, `production-deploy` runs:

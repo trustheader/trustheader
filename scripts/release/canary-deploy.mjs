@@ -13,6 +13,10 @@ const DEFAULT_SMOKE_SAMPLES = 10;
 const DEFAULT_MAX_ERROR_RATE = 0;
 const DEFAULT_SETTLE_MS = 5_000;
 const PROBE_TIMEOUT_MS = 30_000;
+// A deployment takes a few seconds to reach each edge location, and until then the version
+// override is ignored. Twelve pauses give the new version a minute to appear.
+const PROPAGATION_PAUSE_MS = 5_000;
+const PROPAGATION_ATTEMPTS = 13;
 const WRANGLER_TIMEOUT_MS = 120_000;
 const CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
 
@@ -930,6 +934,7 @@ export async function runCanarySmokeGate({
   expectedClientAssets = undefined,
   releaseSha = undefined,
   verifyAppAssets = true,
+  delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) {
   if (!Number.isSafeInteger(smokeSamples) || smokeSamples < 1) {
     fail("Canary smoke samples must be a positive integer.");
@@ -973,6 +978,31 @@ export async function runCanarySmokeGate({
   let failedSamples = 0;
   const statusCounts = {};
 
+  // Runs before the status samples, so that pinned samples reach the version they ask for.
+  let assetProbeChecked = false;
+  let assetProbePassed = true;
+  let assetProbeSummary = null;
+  if (verifyAppAssets && overrideHeaderValue !== undefined) {
+    assetProbeChecked = true;
+    for (let attempt = 1; attempt <= PROPAGATION_ATTEMPTS; attempt += 1) {
+      const summary = await probeHtmlAndHashedAssets({
+        appOrigin,
+        clientId,
+        clientSecret,
+        extraHeaders: { "Cloudflare-Workers-Version-Overrides": overrideHeaderValue },
+        expectedClientAssets,
+        fetcher,
+      });
+      assetProbeSummary = { ...summary, attempts: attempt };
+      if (summary.reason !== "html-missing-built-assets" || attempt === PROPAGATION_ATTEMPTS) break;
+      await delay(PROPAGATION_PAUSE_MS);
+    }
+    assetProbePassed = assetProbeSummary.passed;
+    if (!assetProbePassed) {
+      failedSamples += Math.max(1, assetProbeSummary.failedAssets);
+    }
+  }
+
   for (let index = 0; index < smokeSamples; index += 1) {
     const isPinned = index < pinnedSamples;
     const headers = {
@@ -1000,25 +1030,6 @@ export async function runCanarySmokeGate({
     } catch {
       statusCounts.network_error = (statusCounts.network_error ?? 0) + 1;
       failedSamples += 1;
-    }
-  }
-
-  let assetProbeChecked = false;
-  let assetProbePassed = true;
-  let assetProbeSummary = null;
-  if (verifyAppAssets && overrideHeaderValue !== undefined) {
-    assetProbeChecked = true;
-    assetProbeSummary = await probeHtmlAndHashedAssets({
-      appOrigin,
-      clientId,
-      clientSecret,
-      extraHeaders: { "Cloudflare-Workers-Version-Overrides": overrideHeaderValue },
-      expectedClientAssets,
-      fetcher,
-    });
-    assetProbePassed = assetProbeSummary.passed;
-    if (!assetProbePassed) {
-      failedSamples += Math.max(1, assetProbeSummary.failedAssets);
     }
   }
 
@@ -1509,6 +1520,7 @@ export async function executeCanaryRamp({
         expectedClientAssets,
         releaseSha: validSha,
         verifyAppAssets: appHasAssets,
+        delay,
       });
     }
   } catch (error) {
