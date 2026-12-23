@@ -1,5 +1,5 @@
 import { CopyButton } from "./copy-button.jsx";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
@@ -10,18 +10,37 @@ import {
   validationControlClass,
 } from "./form-validation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { isDomainList, requestData, useLoad } from "./surface-shared.jsx";
 
 const relayPath = "/api/v1/relay";
 
+async function loadRelayCredentials(request, signal) {
+  const { credentials } = await requestData(relayPath, {
+    request,
+    signal,
+    validate: (data) => Array.isArray(data?.credentials),
+    fallbackError: "Relay credentials could not be loaded.",
+  });
+  return credentials;
+}
+
+async function loadSendingDomains(request, signal) {
+  const { domains } = await requestData("/api/v1/domains", {
+    request,
+    signal,
+    validate: (data) => isDomainList(data?.domains),
+  });
+  return [...new Set(domains.map((row) => row.domain))].sort();
+}
+
 export default function RelayPage({ request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,credentials?:{credentialId:string,fromDomain:string,state:string,rateLimitPerMinute:number,envelopeAllowlist:string[]}[],message?:string}} */ ({
-      status: "loading",
-    }),
+  const credentials = useLoad(
+    useCallback((signal) => loadRelayCredentials(request, signal), [request]),
+  );
+  const sendingDomains = useLoad(
+    useCallback((signal) => loadSendingDomains(request, signal), [request]),
   );
   const [message, setMessage] = useState(null);
-  const [domainOptions, setDomainOptions] = useState({ status: "loading", domains: [] });
-  const [domainReload, setDomainReload] = useState(0);
   const validation = useFormValidation();
   const [issuedCredential, setIssuedCredential] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -30,59 +49,10 @@ export default function RelayPage({ request = defaultFetch }) {
     envelopeRecipient: "",
     rateLimitPerMinute: "5",
   });
-  const refresh = useCallback(async () => {
-    setState({ status: "loading" });
-    try {
-      const response = await request(relayPath, { headers: { accept: "application/json" } });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || body?.status !== "ok" || !Array.isArray(body.data?.credentials)) {
-        throw new Error(body?.error?.message ?? "Relay credentials could not be loaded.");
-      }
-      setState({ status: "ready", credentials: body.data.credentials });
-    } catch (error) {
-      setState({
-        status: "error",
-        message: error instanceof Error ? error.message : "Relay credentials could not be loaded.",
-      });
-    }
-  }, [request]);
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-  useEffect(() => {
-    const controller = new AbortController();
-    setDomainOptions({ status: "loading", domains: [] });
-    void (async () => {
-      try {
-        const response = await request("/api/v1/domains", {
-          headers: { accept: "application/json" },
-          signal: controller.signal,
-        });
-        const body = await response.json();
-        const rows = body?.data?.domains;
-        if (
-          !response.ok ||
-          body?.status !== "ok" ||
-          !Array.isArray(rows) ||
-          rows.some((row) => typeof row?.domain !== "string" || row.domain === "")
-        ) {
-          throw new Error("Monitored domains response was invalid.");
-        }
-        if (!controller.signal.aborted) {
-          setDomainOptions({
-            status: "ready",
-            domains: [...new Set(rows.map((row) => row.domain))].sort(),
-          });
-        }
-      } catch {
-        if (!controller.signal.aborted) setDomainOptions({ status: "error", domains: [] });
-      }
-    })();
-    return () => controller.abort();
-  }, [request, domainReload]);
 
-  const canChooseDomain = domainOptions.status === "ready" && domainOptions.domains.length > 0;
-  const selectedDomain = domainOptions.domains.includes(form.fromDomain) ? form.fromDomain : "";
+  const domains = sendingDomains.data ?? [];
+  const canChooseDomain = domains.length > 0;
+  const selectedDomain = domains.includes(form.fromDomain) ? form.fromDomain : "";
   function changeField(field, value) {
     validation.clearField(field);
     setForm((current) => ({ ...current, [field]: value }));
@@ -103,7 +73,7 @@ export default function RelayPage({ request = defaultFetch }) {
         throw new Error(body?.error?.message ?? "Credential could not be revoked.");
       }
       setMessage("Credential revoked.");
-      await refresh();
+      credentials.retry();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Credential could not be revoked.");
     } finally {
@@ -140,7 +110,7 @@ export default function RelayPage({ request = defaultFetch }) {
       }
       setIssuedCredential(body.data.credentialValue);
       setMessage("Credential issued. It will not be displayed after this page is refreshed.");
-      await refresh();
+      credentials.retry();
     } catch (error) {
       validation.showError(
         error,
@@ -177,20 +147,22 @@ export default function RelayPage({ request = defaultFetch }) {
           evidence is recorded, and a separate new send is authorised.
         </p>
       </header>
-      {state.status === "loading" ? <RouteLoadingState label="Loading relay credentials" /> : null}
-      {state.status === "error" ? (
+      {credentials.status === "loading" ? (
+        <RouteLoadingState label="Loading relay credentials" />
+      ) : null}
+      {credentials.status === "error" ? (
         <ErrorState
           title="Relay is unavailable"
           action={
-            <Button aria-label="Try again to load relay credentials" onClick={() => void refresh()}>
+            <Button aria-label="Try again to load relay credentials" onClick={credentials.retry}>
               Try again
             </Button>
           }
         >
-          {state.message}
+          {credentials.detail}
         </ErrorState>
       ) : null}
-      {state.status === "ready" && state.credentials.length === 0 ? (
+      {credentials.status === "ready" && credentials.data.length === 0 ? (
         <section className={calloutClass()} role="status">
           <h2 className="text-sm font-semibold text-ink">No relay credentials</h2>
           <p className="mt-1 text-sm text-ink-soft">
@@ -220,25 +192,21 @@ export default function RelayPage({ request = defaultFetch }) {
                 <option value="" disabled>
                   Choose a monitored domain
                 </option>
-                {domainOptions.domains.map((domain) => (
+                {domains.map((domain) => (
                   <option key={domain} value={domain}>
                     {domain}
                   </option>
                 ))}
               </select>
               <div id="relay-domain-status" role="status">
-                {domainOptions.status === "loading" ? "Loading monitored domains…" : null}
-                {domainOptions.status === "error" ? "Monitored domains could not load." : null}
-                {domainOptions.status === "ready" && !canChooseDomain
+                {sendingDomains.status === "loading" ? "Loading monitored domains…" : null}
+                {sendingDomains.status === "error" ? "Monitored domains could not load." : null}
+                {sendingDomains.status === "ready" && !canChooseDomain
                   ? "Add a monitored domain before issuing a credential."
                   : null}
               </div>
-              {domainOptions.status === "error" ? (
-                <Button
-                  intent="outline"
-                  type="button"
-                  onClick={() => setDomainReload((value) => value + 1)}
-                >
+              {sendingDomains.status === "error" ? (
+                <Button intent="outline" type="button" onClick={sendingDomains.retry}>
                   Try again to load monitored domains
                 </Button>
               ) : null}
@@ -293,13 +261,13 @@ export default function RelayPage({ request = defaultFetch }) {
           </section>
         )}
       </section>
-      {state.status === "ready" && state.credentials.length > 0 ? (
+      {credentials.status === "ready" && credentials.data.length > 0 ? (
         <section aria-labelledby="relay-credentials-heading" className="grid gap-3">
           <h2 className="text-sm font-semibold text-ink" id="relay-credentials-heading">
             Credentials
           </h2>
           <ul aria-label="Relay credentials" className="grid gap-3">
-            {state.credentials.map((credential) => (
+            {credentials.data.map((credential) => (
               <li
                 className="grid gap-2 border-y border-border bg-surface px-6 py-4"
                 key={credential.credentialId}
