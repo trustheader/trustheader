@@ -1154,6 +1154,7 @@ describe("TenantCoordinator dispatch invariants", () => {
       ).results.map((row) => row.rule_type);
     await runInDurableObject(coordinator(tenantId), async (instance, state) => {
       const worker = instance as TenantCoordinator;
+      const setAlarm = holdPlatformAlarm(state);
       await worker.scheduleNextRun("alert-evaluation", Date.now(), "assessment");
       await worker.alarm();
       const assessmentRules = [
@@ -1166,6 +1167,7 @@ describe("TenantCoordinator dispatch invariants", () => {
       await worker.scheduleNextRun("alert-evaluation", Date.now(), "lookalike");
       await worker.alarm();
       expect(await refreshed()).toEqual([...assessmentRules, "lookalike"].sort());
+      setAlarm.mockRestore();
       await state.storage.deleteAlarm();
     });
   });
@@ -1176,6 +1178,7 @@ describe("TenantCoordinator dispatch invariants", () => {
     try {
       await runInDurableObject(stub, async (instance, state) => {
         const worker = instance as TenantCoordinator;
+        const setAlarm = holdPlatformAlarm(state);
         await worker.enqueueSubject("assessment", "first.invalid", "scheduled");
         await worker.enqueueSubject("assessment", "second.invalid", "scheduled");
         expect(
@@ -1187,6 +1190,7 @@ describe("TenantCoordinator dispatch invariants", () => {
         expect((await worker.getRunState("alert-evaluation")).status).toBe("idle");
         await worker.alarm();
         expect((await worker.getRunState("alert-evaluation")).status).toBe("scheduled");
+        setAlarm.mockRestore();
         state.storage.sql.exec("DELETE FROM schedule");
         await state.storage.deleteAlarm();
       });
@@ -1198,8 +1202,9 @@ describe("TenantCoordinator dispatch invariants", () => {
     const stub = coordinator("default");
     const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fetchSpy = mockEmptyDnsResponses();
+    let setAlarm: ReturnType<typeof holdPlatformAlarm> | undefined;
     try {
-      await runInDurableObject(stub, async (_instance, state) => {
+      await runInDurableObject(stub, (_instance, state) => {
         const now = Date.now();
         // The failing subject was accepted long before the healthy one, as in a tenant whose
         // queue head has failed on every retry since it was first enqueued.
@@ -1213,7 +1218,8 @@ describe("TenantCoordinator dispatch invariants", () => {
           "INSERT INTO schedule (kind, next_run_at) VALUES ('assessment', ?)",
           now - 1,
         );
-        await state.storage.setAlarm(now + 60_000);
+        // A healthy run asks for an immediate continuation, which the passes below stand in for.
+        setAlarm = holdPlatformAlarm(state);
       });
 
       for (let pass = 0; pass < 8; pass += 1) {
@@ -1284,6 +1290,7 @@ describe("TenantCoordinator dispatch invariants", () => {
       fetchSpy.mockRestore();
       errorLog.mockRestore();
       await runInDurableObject(stub, async (_instance, state) => {
+        setAlarm?.mockRestore();
         state.storage.sql.exec("DELETE FROM schedule");
         state.storage.sql.exec("DELETE FROM pending_subject");
         await state.storage.deleteAlarm();
