@@ -1,6 +1,6 @@
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const INSTANCE_PATH = "/api/v1/instance";
 export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/instance" }];

@@ -1,8 +1,12 @@
 import type { AuditEventFilters, AuditEventStore } from "../../audit/recorder";
 import { authenticateAccessRequest } from "../../security/access";
 import { accessAuthorizationFromPayload } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const AUDIT_PATH = "/api/v1/audit";
 const allowedKeys = new Set(["actor", "method", "routePath", "outcome", "cursor", "limit"]);
@@ -41,10 +45,10 @@ export async function handle(
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => !allowedKeys.has(key))
   ) {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   const filters = auditFilters(url.searchParams);
-  if (filters === null) return invalidRequest();
+  if (filters === null) return apiInvalidRequest("Invalid request");
   if (context.audit === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
@@ -94,8 +98,4 @@ function optionalInteger(
   if (!/^[0-9]+$/u.test(value)) return false;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : false;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }

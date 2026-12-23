@@ -4,8 +4,13 @@ import {
 } from "../../alerting/channels/webhook-delivery";
 import type { ChannelDeliveryLogStore } from "../../alerting/channels/delivery-log";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const CHANNEL_DELIVERIES_PATH = "/api/v1/channel-deliveries";
 const HEADERS_SUFFIX = "/headers";
@@ -46,10 +51,10 @@ export async function handle(
   }
 
   if (url.pathname === CHANNEL_DELIVERIES_PATH) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
-    if (hasRequestBody(request)) return invalidRequest();
+    if (request.method !== "GET") return apiMethodNotAllowed("GET");
+    if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
     const limit = limitQuery(url);
-    if (limit === null) return invalidRequest();
+    if (limit === null) return apiInvalidRequest("Invalid request");
     try {
       return apiSuccess(await store.list(context.tenantId, limit));
     } catch {
@@ -57,11 +62,11 @@ export async function handle(
     }
   }
 
-  if (request.method !== "PUT") return methodNotAllowed("PUT");
-  if (url.search !== "") return invalidRequest();
+  if (request.method !== "PUT") return apiMethodNotAllowed("PUT");
+  if (url.search !== "") return apiInvalidRequest("Invalid request");
   const channelId = channelIdFromHeadersPath(url.pathname);
   const headers = await parseHeaders(request);
-  if (channelId === null || headers === null) return invalidRequest();
+  if (channelId === null || headers === null) return apiInvalidRequest("Invalid request");
   try {
     const updated = await store.replaceHeaders(context.tenantId, channelId, headers);
     return updated === null
@@ -128,12 +133,4 @@ async function parseHeaders(request: Request): Promise<readonly WebhookCustomHea
   } catch {
     return null;
   }
-}
-
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }

@@ -2,8 +2,12 @@ import { normalizeMonitoredDomain, requiredRecordsFor } from "../../domains/reco
 import { verificationFromSnapshot } from "../../domains/verification";
 import type { IngestMode } from "../../ingest/addressing";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const SETUP_JOURNEY_PATH = "/api/v1/setup-journey";
 
@@ -60,12 +64,12 @@ export async function handle(
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key))
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const policyDomains = url.searchParams.getAll("policyDomain");
   const policyDomain =
     policyDomains.length === 1 ? normalizeMonitoredDomain(policyDomains[0] ?? "") : null;
-  if (policyDomain === null) return invalidRequest();
+  if (policyDomain === null) return apiInvalidRequest();
 
   const tenantId = context.tenantId.trim();
   const reportingDomain = context.reportingDomain?.trim().toLowerCase();
@@ -412,8 +416,4 @@ function step(value: SetupJourneyStep): SetupJourneyStep {
     throw new Error("An incomplete setup step must carry a completion action");
   }
   return Object.freeze(value);
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
 }

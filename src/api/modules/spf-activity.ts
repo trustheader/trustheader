@@ -2,8 +2,12 @@ import type { SourceDatabase } from "../../features/sources/repository";
 import { buildSpfActivity } from "../../features/spf-activity/model";
 import { loadSpfSourceObservations } from "../../features/spf-activity/repository";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const SPF_ACTIVITY_PATH = "/api/v1/spf-activity";
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -28,13 +32,13 @@ export async function handle(
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => key !== "policyDomain" && key !== "rangeDays")
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const policyDomains = url.searchParams.getAll("policyDomain");
   const ranges = url.searchParams.getAll("rangeDays");
   const policyDomain = policyDomains.length === 1 ? normalizedDomain(policyDomains[0] ?? "") : null;
   const rangeDays = ranges.length <= 1 ? normalizedRange(ranges[0]) : null;
-  if (policyDomain === null || rangeDays === null) return invalidRequest();
+  if (policyDomain === null || rangeDays === null) return apiInvalidRequest();
   const database = context.sourceSurfaces as SourceDatabase | undefined;
   const resolver = context.subdomainResolver;
   if (database === undefined || resolver === undefined) {
@@ -68,8 +72,4 @@ function normalizedDomain(value: string): string | null {
     labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
     ? normalized
     : null;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
 }

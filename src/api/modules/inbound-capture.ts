@@ -1,8 +1,13 @@
 import type { InboundCaptureWindowStore } from "../../features/inbound/capture-window";
 import { authenticateAccessRequest } from "../../security/access";
 import { accessAuthorizationFromPayload } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const INBOUND_CAPTURE_WINDOW_PATH = "/api/v1/inbound/capture-window";
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -39,7 +44,7 @@ export async function handle(
   ) {
     return apiError(403, "access-denied", "Access denied");
   }
-  if (url.search !== "") return invalidRequest();
+  if (url.search !== "") return apiInvalidRequest("Invalid request");
 
   const dependencies = context as InboundCaptureHandlerDependencies;
   const captureWindow = dependencies.captureWindow;
@@ -51,12 +56,12 @@ export async function handle(
 
   try {
     if (request.method === "GET") {
-      if (hasRequestBody(request)) return invalidRequest();
+      if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
       return apiSuccess({ window: await captureWindow.active(context.tenantId, now) });
     }
-    if (request.method !== "POST") return methodNotAllowed();
+    if (request.method !== "POST") return apiMethodNotAllowed("GET, POST");
     const durationSeconds = await durationFromRequest(request);
-    if (durationSeconds === null) return invalidRequest();
+    if (durationSeconds === null) return apiInvalidRequest("Invalid request");
     const result = await captureWindow.open({
       tenantId: context.tenantId,
       openedBy: authorization.identityKey,
@@ -210,14 +215,6 @@ function jsonStringAt(
 function skipWhitespace(value: string, position: number): number {
   while (/\s/u.test(value[position] ?? "")) position += 1;
   return position;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET, POST" });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

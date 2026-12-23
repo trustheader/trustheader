@@ -4,8 +4,12 @@ import {
 } from "../../features/compliance/evidence";
 import type { ComplianceEvidenceRepository } from "../../features/compliance/repository";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const COMPLIANCE_EVIDENCE_PATH = "/api/v1/compliance-evidence";
 const exactTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
@@ -36,12 +40,12 @@ export async function handle(
     });
   }
   if (hasRequestBody(request) || [...url.searchParams.keys()].some((key) => key !== "at")) {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   const requestedPoints = url.searchParams.getAll("at");
-  if (requestedPoints.length > 1) return invalidRequest();
+  if (requestedPoints.length > 1) return apiInvalidRequest("Invalid request");
   const chosenAt = evidencePoint(requestedPoints[0]);
-  if (chosenAt === null) return invalidRequest();
+  if (chosenAt === null) return apiInvalidRequest("Invalid request");
   if (context.complianceEvidence === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
@@ -64,8 +68,4 @@ function evidencePoint(value: string | undefined): Date | null {
   return Number.isNaN(parsed.valueOf()) || parsed.toISOString() !== value || parsed > new Date()
     ? null
     : parsed;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }

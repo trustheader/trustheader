@@ -4,8 +4,8 @@ import {
   type AccessEnvironment,
   type AccessVerificationOptions,
 } from "../security/access";
-import { apiError } from "./http";
-import { apiAccessErrorResponse } from "./routes";
+import { apiInvalidRequest } from "./contract";
+import { apiAccessErrorResponse, apiError } from "./http";
 
 export const EXPORT_RESOURCES = ["reports", "sources", "findings"] as const;
 export const EXPORT_FORMATS = ["csv", "json"] as const;
@@ -89,10 +89,10 @@ export async function handleDataExport(
       allow: "GET",
     });
   }
-  if (request.body !== null) return invalidRequest();
+  if (request.body !== null) return apiInvalidRequest();
 
   const query = exportQueryFromUrl(new URL(request.url));
-  if (query === null) return invalidRequest();
+  if (query === null) return apiInvalidRequest();
   if (dependencies.exports === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
@@ -421,8 +421,4 @@ function requiredTenantId(value: string): string {
   const tenantId = value.trim();
   if (tenantId.length === 0) throw new Error("API tenantId is not configured");
   return tenantId;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
 }

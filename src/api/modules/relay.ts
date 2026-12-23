@@ -7,8 +7,8 @@ import {
   submitRelayMessage,
 } from "../../features/relay";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/relay" },

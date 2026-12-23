@@ -1,6 +1,10 @@
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const REPORTER_COVERAGE_PATH = "/api/v1/reporter-coverage";
 const allowedQueryKeys = new Set(["policyDomain"]);
@@ -25,14 +29,14 @@ export async function handle(
   if (request.method !== "GET") {
     return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
   }
-  if (hasRequestBody(request)) return invalidRequest();
+  if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
   if ([...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key))) {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   const policyDomains = url.searchParams.getAll("policyDomain");
   const policyDomain = policyDomains.length === 1 ? policyDomains[0]?.trim().toLowerCase() : null;
   if (policyDomain === undefined || policyDomain === null || policyDomain === "") {
-    return invalidRequest();
+    return apiInvalidRequest("Invalid request");
   }
   const listReporterCoverage = context.reports.listReporterCoverage;
   if (listReporterCoverage === undefined) {
@@ -54,8 +58,4 @@ export async function handle(
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Invalid request");
 }

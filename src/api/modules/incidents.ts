@@ -8,8 +8,13 @@ import {
 } from "../../features/incidents";
 import { authenticateAccessRequest } from "../../security/access";
 import { accessAuthorizationFromPayload } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const collectionPath = "/api/v1/incidents";
 const detailPattern = /^\/api\/v1\/incidents\/([^/]+)$/u;
@@ -64,11 +69,11 @@ export async function handle(
   if ([...url.searchParams].length !== 0 || context.incidents === undefined) {
     return context.incidents === undefined
       ? apiError(500, "configuration-error", "Internal configuration error")
-      : invalidRequest();
+      : apiInvalidRequest("Invalid request");
   }
   if (url.pathname === collectionPath) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
-    if (hasRequestBody(request)) return invalidRequest();
+    if (request.method !== "GET") return apiMethodNotAllowed("GET");
+    if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
     try {
       return apiSuccess({ incidents: await context.incidents.list(context.tenantId) });
     } catch {
@@ -78,16 +83,17 @@ export async function handle(
   const encodedId =
     actionMatch?.[1] ?? evidenceMatch?.[1] ?? takedownMatch?.[1] ?? detailMatch?.[1];
   const incidentId = decodeId(encodedId);
-  if (incidentId === null) return invalidRequest();
-  if (actionMatch !== null && request.method !== "POST") return methodNotAllowed("POST");
+  if (incidentId === null) return apiInvalidRequest("Invalid request");
+  if (actionMatch !== null && request.method !== "POST") return apiMethodNotAllowed("POST");
   if ((detailMatch !== null && request.method === "PATCH") || actionMatch !== null) {
     const authorization = accessAuthorizationFromPayload(identity);
     if (authorization === null || !["admin", "operator"].includes(authorization.role))
       return apiError(403, "access-denied", "Access denied");
-    if (!jsonContentType(request.headers.get("content-type"))) return invalidRequest();
+    if (!jsonContentType(request.headers.get("content-type")))
+      return apiInvalidRequest("Invalid request");
     const actor = authorization.identityKey;
     const update = await updateBody(request, actionMatch?.[2]);
-    if (update === null) return invalidRequest();
+    if (update === null) return apiInvalidRequest("Invalid request");
     try {
       // The named acknowledge action must not reopen a resolved incident.
       // Generic PATCH retains its existing operator-selected status behavior.
@@ -134,8 +140,8 @@ export async function handle(
     }
   }
   if (request.method !== "GET")
-    return methodNotAllowed(detailMatch === null ? "GET" : "GET, PATCH");
-  if (hasRequestBody(request)) return invalidRequest();
+    return apiMethodNotAllowed(detailMatch === null ? "GET" : "GET, PATCH");
+  if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
   try {
     const incident = await context.incidents.get(
       context.tenantId,
@@ -218,10 +224,4 @@ function validText(value: unknown): value is string {
 }
 function jsonContentType(value: string | null) {
   return value?.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
-}
-function invalidRequest() {
-  return apiError(400, "invalid-request", "Invalid request");
-}
-function methodNotAllowed(allow: string) {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }

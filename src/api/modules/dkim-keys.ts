@@ -1,7 +1,12 @@
 import { authenticateAccessRequest } from "../../security/access";
 import type { DkimKeyObservationStore } from "../../storage/dkim-selectors";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const DKIM_KEYS_PATH = "/api/v1/dkim-keys";
 
@@ -24,17 +29,17 @@ export async function handle(
     return apiAccessErrorResponse(error);
   }
 
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => key !== "policyDomain")
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const policyDomains = url.searchParams.getAll("policyDomain");
-  if (policyDomains.length !== 1) return invalidRequest();
+  if (policyDomains.length !== 1) return apiInvalidRequest();
   const policyDomain = normalizedDomain(policyDomains[0]);
-  if (policyDomain === null) return invalidRequest();
+  if (policyDomain === null) return apiInvalidRequest();
 
   const dkimKeys = dkimKeyStore(context);
   if (dkimKeys === undefined) {
@@ -66,12 +71,4 @@ function requiredTenantId(tenantId: string): string {
   const normalized = tenantId.trim();
   if (normalized === "") throw new Error("API tenantId is not configured");
   return normalized;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
 }

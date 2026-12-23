@@ -1,7 +1,12 @@
 import { authenticateAccessRequest } from "../../security/access";
 import { defaultFetch } from "../../shared/fetcher";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const SPAM_CHECK_PATH = "/api/v1/spam-check";
 export const POSTMARK_SPAMCHECK_URL = "https://spamcheck.postmarkapp.com/filter";
@@ -45,35 +50,35 @@ export async function handle(
     return apiAccessErrorResponse(error);
   }
 
-  if (request.method !== "POST") return methodNotAllowed();
-  if ([...url.searchParams].length !== 0 || request.body === null) return invalidRequest();
+  if (request.method !== "POST") return apiMethodNotAllowed("POST");
+  if ([...url.searchParams].length !== 0 || request.body === null) return apiInvalidRequest();
 
   const declaredLength = declaredBodyLength(request.headers.get("content-length"));
   if (
     declaredLength === false ||
     (typeof declaredLength === "number" && declaredLength > MAX_SPAM_CHECK_BYTES)
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   let bytes: Uint8Array;
   try {
     bytes = await readBounded(request.body, MAX_SPAM_CHECK_BYTES);
   } catch {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   if (
     bytes.byteLength === 0 ||
     (declaredLength !== undefined && bytes.byteLength !== declaredLength)
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   let email: string;
   try {
     email = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   } catch {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   const endpoint = context.spamCheck?.endpoint ?? POSTMARK_SPAMCHECK_URL;
@@ -271,14 +276,6 @@ function declaredBodyLength(value: string | null): number | undefined | false {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
 }
 
 function upstreamFailure(): Response {

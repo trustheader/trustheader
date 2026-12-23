@@ -1,5 +1,5 @@
+import type { ApiRouteDescriptor } from "../contract";
 import { apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiRouteDescriptor } from "../routes";
 export interface LookalikeDependencies {
   readonly lookalikeDatabase?: D1Database;
 }

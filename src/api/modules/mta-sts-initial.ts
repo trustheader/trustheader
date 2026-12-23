@@ -23,8 +23,13 @@ import type { MtaStsPublicationService } from "../../mta-sts/publication";
 import { authenticateAccessRequest } from "../../security/access";
 import { accessAuthorizationFromPayload } from "../../security/roles";
 import { DnsResolutionError } from "../../shared/resolver";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 /** @public */
 export const MTASTS_INITIAL_PATH = "/api/v1/domains/:domain/mta-sts";
@@ -59,7 +64,7 @@ export async function handle(
     return apiAccessErrorResponse(error);
   }
   const domain = decodePathSegment(encodedDomain);
-  if (domain === null) return invalidRequest();
+  if (domain === null) return apiInvalidRequest();
   if (request.method === "PUT") {
     const authorization = accessAuthorizationFromPayload(identity);
     if (
@@ -71,7 +76,7 @@ export async function handle(
   }
 
   const url = new URL(request.url);
-  if (url.search !== "") return invalidRequest();
+  if (url.search !== "") return apiInvalidRequest();
   const service = context.initialMtaSts;
   if (service === undefined) {
     return apiError(503, "configuration-error", "Initial MTA-STS preparation is unavailable");
@@ -79,10 +84,10 @@ export async function handle(
 
   try {
     if (request.method === "GET") {
-      if (hasRequestBody(request)) return invalidRequest();
+      if (hasRequestBody(request)) return apiInvalidRequest();
       return apiSuccess(await service.load(context.tenantId, domain));
     }
-    if (request.method !== "PUT") return methodNotAllowed();
+    if (request.method !== "PUT") return apiMethodNotAllowed("GET, PUT");
     const body = await readJsonObject(request);
     if (isPreparationConfirmation(body)) {
       const result = await service.prepare(context.tenantId, domain);
@@ -189,7 +194,7 @@ export async function handle(
       );
       return apiSuccess({ ...result.view, reverted: result.reverted });
     }
-    return invalidRequest();
+    return apiInvalidRequest();
   } catch (error) {
     if (error instanceof MtaStsInitialDomainNotFoundError) {
       return apiError(404, "resource-not-found", "Monitored domain not found");
@@ -531,14 +536,4 @@ function duplicateRequestKey(value: string): boolean {
     }
   }
   return false;
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", {
-    allow: "GET, PUT",
-  });
 }
