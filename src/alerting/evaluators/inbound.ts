@@ -10,6 +10,11 @@ import type {
 
 const INBOUND_ALERT_BATCH_LIMIT = 50;
 /**
+ * A message that has not alerted yet is still read behind a full batch of newer ones for this long.
+ * It bounds how far back a busy tenant catches up.
+ */
+const INBOUND_ALERT_CATCH_UP_MS = 7 * 86_400_000;
+/**
  * A surge is news for a day. Its signal outlives the 24-hour repeat window of its event key, so an
  * older one would alert again every day.
  */
@@ -49,6 +54,13 @@ export interface InboundAlertPostureObservation {
   readonly regressionDetected: boolean;
 }
 
+/** Leaves out the messages that one rule has already alerted on. */
+export interface InboundAlertOncePerMessage {
+  readonly ruleId: number;
+  readonly eventType: string;
+  readonly now: Date;
+}
+
 export interface InboundAlertObservationProvider {
   latestSignal(
     tenantId: string,
@@ -59,6 +71,7 @@ export interface InboundAlertObservationProvider {
     tenantId: string,
     correspondentDomain: string | null,
     kind: InboundSignalKind,
+    once?: InboundAlertOncePerMessage,
   ): Promise<readonly InboundAlertSignalObservation[]>;
   loadPosture(
     tenantId: string,
@@ -105,8 +118,52 @@ export function createD1InboundAlertObservationProvider(
       ).first()) as InboundSignalRow | null;
       return row === null ? null : signalFromRow(row, tenantId, domain, kind);
     },
-    async listSignals(tenantId, correspondentDomain, kind) {
+    async listSignals(tenantId, correspondentDomain, kind, once) {
       const domain = correspondentDomain === null ? null : normalizedDomain(correspondentDomain);
+      if (once !== undefined) {
+        // One statement for each scope, so that each seeks its own index. The latest batch and the
+        // catch-up window are read apart, each in index order and each with its own limit. The
+        // window is limited after the alerted ones are left out, so that none hides behind them.
+        const scope = domain === null ? "" : "AND subject_correspondent_domain = ?6";
+        // The alert history is kept for longer than any signal, so it is the guard against a repeat.
+        // Its event key is the one built by eventKey() below.
+        const notRaised = (signal: "signal" | "latest") => `NOT EXISTS (
+              SELECT 1 FROM alert_event AS raised
+               WHERE raised.tenant_id = ?1
+                 AND raised.event_key =
+                     ?4 || ':' || ${signal}.subject_correspondent_domain || ':' || ?5 || ':' || ${signal}.signal_id)`;
+        const columns = `tenant_id, signal_id, kind, subject_correspondent_domain,
+                evidence_json, observed_at`;
+        const newestFirst = `ORDER BY observed_at DESC, signal_id DESC
+          LIMIT ${String(INBOUND_ALERT_BATCH_LIMIT)}`;
+        const unraised = await prepareTenantScoped(
+          database,
+          tenantId,
+          `/* inbound-alert:signal-unraised-batch */
+         SELECT ${columns}
+           FROM (SELECT ${columns} FROM inbound_signal
+                  WHERE tenant_id = ?1 AND kind = ?2 ${scope}
+                  ${newestFirst}) AS latest
+          WHERE ${notRaised("latest")}
+          UNION
+         SELECT ${columns}
+           FROM (SELECT ${columns} FROM inbound_signal AS signal
+                  WHERE tenant_id = ?1 AND kind = ?2 ${scope} AND observed_at >= ?3
+                    AND ${notRaised("signal")}
+                  ${newestFirst}) AS caught_up
+          ${newestFirst}`,
+          [
+            kind,
+            new Date(once.now.getTime() - INBOUND_ALERT_CATCH_UP_MS).toISOString(),
+            String(once.ruleId),
+            once.eventType,
+            ...(domain === null ? [] : [domain]),
+          ],
+        ).all();
+        return (unraised.results as InboundSignalRow[]).map((row) =>
+          signalFromRow(row, tenantId, domain, kind),
+        );
+      }
       const result = await prepareTenantScoped(
         database,
         tenantId,
@@ -315,7 +372,15 @@ function createSignalEvaluator(
       const threshold = nonnegativeThreshold(context, ruleType);
       const observations =
         provider.listSignals !== undefined
-          ? await provider.listSignals(context.tenantId, domain, kind)
+          ? await provider.listSignals(
+              context.tenantId,
+              domain,
+              kind,
+              // A surge has its own age limit instead: see FIRST_CONTACT_SURGE_MAX_AGE_MS.
+              kind === "first-contact-surge"
+                ? undefined
+                : { ruleId: context.rule.ruleId, eventType, now: context.now },
+            )
           : await singleAsArray(() => provider.latestSignal(context.tenantId, domain, kind));
       const emitted: AlertEvaluationSignal[] = [];
       for (const signal of observations) {

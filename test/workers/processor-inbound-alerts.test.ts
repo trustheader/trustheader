@@ -1,6 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { alertRuleDefaultConfig } from "../../src/alerting/rule-catalogue";
+import { type AlertRuleType, alertRuleDefaultConfig } from "../../src/alerting/rule-catalogue";
 import { createAlertEvaluationHandler } from "../../src/coordination/handlers";
 import type { InboundCopyMessage } from "../../src/ingest/inbound/types";
 import { createProcessorHandler } from "../../src/workers/processor";
@@ -51,6 +51,16 @@ beforeEach(() => {
       at,
     );
     route(channel, domain, at);
+    // A published MX makes the channel's mail assessable.
+    db.prepare(`INSERT INTO domain_dns_snapshot (tenant_id,id,domain,observed_at,trigger)
+      VALUES (?,?,?,?,'scheduled')`).run(TENANT, channel, domain, at);
+    db.prepare(`INSERT INTO domain_dns_snapshot_record (tenant_id,snapshot_id,record_kind,lookup_name,
+        record_type,selector_key,answer_index,state,value,preference,error_code)
+      VALUES (?,?,'mx',?,'MX','',0,'present','10 synthetic.mail.protection.outlook.com.',10,NULL)`).run(
+      TENANT,
+      channel,
+      domain,
+    );
   }
   binding = {
     prepare(sql: string) {
@@ -170,6 +180,48 @@ it("stays quiet when many new senders a day is normal", async () => {
   expect(alerts()).toEqual([]);
 });
 
+const ONE_PER_MESSAGE = [
+  {
+    ruleType: "inbound-spoof-observed",
+    sender: "established.example.invalid",
+    authentication: "dmarc=fail header.from=established.example.invalid",
+  },
+  { ruleType: "lookalike-correspondent-observed", sender: "establ1shed.example.invalid" },
+  { ruleType: "reply-to-mismatch", sender: "source.invalid", replyTo: "elsewhere.invalid" },
+] as const;
+
+it.each(ONE_PER_MESSAGE)("$ruleType alerts once for each message over 48 hours", async (mail) => {
+  enableRule(1, mail.ruleType);
+  await receive(ESTABLISHED, ["first"], mail);
+  for (let hour = 0; hour < 48; hour += 1) {
+    if (hour === 30) await receive(ESTABLISHED, ["first"], mail);
+    await evaluate();
+    expect(alerts()).toHaveLength(hour < 30 ? 1 : 2);
+    vi.advanceTimersByTime(3_600_000);
+  }
+});
+
+it.each(ONE_PER_MESSAGE)("$ruleType still alerts for late and burst messages", async (mail) => {
+  enableRule(1, mail.ruleType);
+  await receive(ESTABLISHED, Array<string>(50).fill("busy"), mail);
+  await evaluate();
+  expect(alerts()).toHaveLength(50);
+
+  // Received before all of those, but stored after them.
+  await receive(ESTABLISHED, ["late"], {
+    ...mail,
+    receivedAt: new Date(Date.now() - 2 * DAY).toISOString(),
+  });
+  await evaluate();
+  expect(alerts()).toHaveLength(51);
+
+  // More than one read holds: the rest follow on the next run.
+  await receive(ESTABLISHED, Array<string>(60).fill("burst"), mail);
+  await evaluate();
+  await evaluate();
+  expect(alerts()).toHaveLength(111);
+});
+
 function route(channel: string, domain: string, at: string): void {
   db.prepare(`INSERT INTO inbound_receiving_route_v2 (tenant_id,channel_id,receiving_domain,
       expected_mailbox_domains_json,approved_gateway_domains_json,updated_at)
@@ -192,8 +244,16 @@ async function history(
 }
 
 /** Store one message from each sender through the Queue, as the ingest Worker sends it. */
-async function receive(channel: string, from: readonly string[]): Promise<void> {
-  const receivedAt = new Date().toISOString();
+async function receive(
+  channel: string,
+  from: readonly string[],
+  {
+    sender: senderDomain = "source.invalid",
+    authentication = "dmarc=pass",
+    replyTo,
+    receivedAt = new Date().toISOString(),
+  }: { sender?: string; authentication?: string; replyTo?: string; receivedAt?: string } = {},
+): Promise<void> {
   const messages = [];
   for (const sender of from) {
     receipts += 1;
@@ -205,16 +265,17 @@ async function receive(channel: string, from: readonly string[]): Promise<void> 
       tenantId: TENANT,
       receivingChannelId: channel,
       correspondent: {
-        senderDomain: "source.invalid",
+        senderDomain,
         envelopeSenderHmac: hmac,
         headerFromHmac: hmac,
       },
       receivedAt,
       classification: "dual-delivery",
       headers: {
-        senderDomain: "source.invalid",
+        senderDomain,
+        ...(replyTo === undefined ? {} : { replyToDomain: replyTo }),
         recipientDomains: ["example.invalid"],
-        authenticationResults: ["mx.mailbox.invalid; dmarc=pass"],
+        authenticationResults: [`synthetic.mail.protection.outlook.com; ${authentication}`],
         receivedSpf: [],
         arcAuthenticationResults: [],
         arcSeals: [],
@@ -246,12 +307,17 @@ async function receive(channel: string, from: readonly string[]): Promise<void> 
 async function evaluate(): Promise<void> {
   const now = Date.now();
   const result = await createAlertEvaluationHandler(environment() as never, {
-    listPolicyDomains: async () => [],
+    listPolicyDomains: async () => ["established.example.invalid"],
   }).runChunk({
     tenantId: TENANT,
     deadlineAt: now + 60_000,
     // A wake makes the rule due before its hourly interval.
-    triggeredAt: { "first-contact-surge": now + 1 },
+    triggeredAt: Object.fromEntries(
+      ["first-contact-surge", ...ONE_PER_MESSAGE.map(({ ruleType }) => ruleType)].map((rule) => [
+        rule,
+        now + 1,
+      ]),
+    ),
   } as never);
   expect(result).toMatchObject({ outcome: "complete", errorCode: null });
   vi.advanceTimersByTime(1_000);
@@ -294,9 +360,11 @@ function environment() {
   };
 }
 
-function enableRule(threshold = 5): void {
+function enableRule(threshold = 5, ruleType: AlertRuleType = "first-contact-surge"): void {
+  // A spoof rule belongs to one monitored domain.
+  const subject = ruleType === "inbound-spoof-observed" ? "established.example.invalid" : null;
   const config = {
-    ...alertRuleDefaultConfig("first-contact-surge", ""),
+    ...alertRuleDefaultConfig(ruleType, subject ?? ""),
     threshold,
     channelIds: ["operations"],
   };
@@ -306,8 +374,10 @@ function enableRule(threshold = 5): void {
     new Date().toISOString(),
   );
   db.prepare(`INSERT INTO alert_rule (tenant_id,rule_type,subject_domain,config_json,is_enabled,
-      created_at,updated_at) VALUES (?,'first-contact-surge',NULL,?,1,?,?)`).run(
+      created_at,updated_at) VALUES (?,?,?,?,1,?,?)`).run(
     TENANT,
+    ruleType,
+    subject,
     JSON.stringify(config),
     new Date().toISOString(),
     new Date().toISOString(),
