@@ -223,7 +223,7 @@ export function LockdownGuide({ guide, busy, onVerify }) {
             <p className="text-sm text-ink-soft">
               {guide.verification.observedMessageCount === null
                 ? "Sending evidence could not be read; this check is unverified."
-                : `${guide.verification.observedMessageCount} messages were observed in retained report evidence.`}
+                : `${guide.verification.observedMessageCount} messages were observed in DMARC aggregate reports from the last 30 days.`}
             </p>
           </>
         )}

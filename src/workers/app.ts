@@ -33,7 +33,11 @@ import type { DelegationExitRecordInput } from "../api/domains";
 import { apiError } from "../api/http";
 import { createD1InboundSignalsRepository } from "../api/modules/inbound-signals";
 import { isDemoModeEnabled } from "../api/modules/instance";
-import { createD1LockdownStateStore, createLockdownVerifier } from "../api/modules/lockdown";
+import {
+  createD1LockdownStateStore,
+  createLockdownVerifier,
+  lockdownObservedMessageCount,
+} from "../api/modules/lockdown";
 import { createD1RegistrationStore } from "../api/modules/registration";
 import {
   type AuthenticatedApiRateLimiterNamespace,
@@ -685,30 +689,8 @@ export async function handleAppRequest(
         : {
             lockdownVerifier: createLockdownVerifier({
               resolver: createResolver(resolverEndpoints),
-              observedMessageCount: async (scopeTenantId, policyDomain) => {
-                const since = Math.floor(Date.now() / 1_000) - 30 * 86_400;
-                const row = (await database
-                  .prepare(
-                    `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
-                     FROM report
-                     LEFT JOIN dmarc_row
-                       ON dmarc_row.tenant_id = report.tenant_id
-                      AND dmarc_row.report_id = report.id
-                    WHERE report.tenant_id = ?
-                      AND report.policy_domain = ?
-                      AND report.report_type = 'dmarc-aggregate'
-                      AND report.period_end >= ?
-                      AND (report.authenticity_effective_disposition IS NULL
-                        OR report.authenticity_effective_disposition = 'include')`,
-                  )
-                  .bind(scopeTenantId, policyDomain, since)
-                  .first()) as { readonly message_count?: unknown } | null;
-                return typeof row?.message_count === "number" &&
-                  Number.isSafeInteger(row.message_count) &&
-                  row.message_count >= 0
-                  ? row.message_count
-                  : null;
-              },
+              observedMessageCount: (scopeTenantId, policyDomain) =>
+                lockdownObservedMessageCount(database, scopeTenantId, policyDomain, new Date()),
             }),
           }),
       assessments: assessmentRepository,

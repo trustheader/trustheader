@@ -60,6 +60,7 @@ import { createAlertRepository, createD1AlertDatabase } from "../alerting/reposi
 import {
   createD1LockdownStateStore,
   createLockdownVerifier,
+  lockdownObservedMessageCount,
   refreshLockdownPortfolio,
 } from "../api/modules/lockdown";
 import { createCachedResolver } from "../assessment/cache";
@@ -203,7 +204,7 @@ export function createAlertEvaluationHandler(
             verifier: createLockdownVerifier({
               resolver: lockdownResolver,
               observedMessageCount: (scopeTenantId, policyDomain) =>
-                loadLockdownObservedMessageCount(env.DB, scopeTenantId, policyDomain),
+                lockdownObservedMessageCount(env.DB, scopeTenantId, policyDomain, new Date()),
             }),
           });
         } catch {
@@ -273,29 +274,6 @@ function defaultAlertEvaluators(
     createFailureSpikeEvaluator(createD1FailureSpikeProvider(database)),
     ...createInboundAlertEvaluators(createD1InboundAlertObservationProvider(database)),
   ];
-}
-
-async function loadLockdownObservedMessageCount(
-  database: D1Database,
-  tenantId: string,
-  policyDomain: string,
-): Promise<number | null> {
-  const row = (await database
-    .prepare(
-      `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
-       FROM report
-       LEFT JOIN dmarc_row
-         ON dmarc_row.tenant_id = report.tenant_id
-        AND dmarc_row.report_id = report.id
-       WHERE report.tenant_id = ? AND report.policy_domain = ?`,
-    )
-    .bind(tenantId, policyDomain)
-    .first()) as { readonly message_count?: unknown } | null;
-  return typeof row?.message_count === "number" &&
-    Number.isSafeInteger(row.message_count) &&
-    row.message_count >= 0
-    ? row.message_count
-    : null;
 }
 
 function alertDelivery(
