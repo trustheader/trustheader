@@ -467,7 +467,12 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
       kind,
       kind === "assessment" ? ASSESSMENT_LEASE_TTL_MS : HANDLER_LEASE_TTL_MS,
     );
-    if (!lease.acquired || lease.leaseId === null) return;
+    if (!lease.acquired || lease.leaseId === null) {
+      // Alarm runs never overlap, so this lease belongs to a run that a restart cut short. Come back
+      // when it expires: the caller has cleared the schedule, and nothing else would wake the queue.
+      await this.scheduleNextRun(kind, lease.expiresAt);
+      return;
+    }
 
     const tenantId = requiredValue(this.ctx.id.name ?? "", "tenant id");
     const startedAt = Date.now();
