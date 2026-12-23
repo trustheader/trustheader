@@ -5,6 +5,7 @@ import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { reportAddressFor } from "../../domains/records";
 import type { IngestMode } from "../../ingest/addressing";
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import type { Resolver } from "../../shared/resolver";
 import {
   type ApiHandlerDependencies,
@@ -136,7 +137,7 @@ export async function handle(
     return apiInvalidRequest();
   }
   const values = url.searchParams.getAll("policyDomain");
-  const policyDomain = values.length === 1 ? normalizeDomain(values[0] ?? "") : null;
+  const policyDomain = values.length === 1 ? parseDomain(values[0]) : null;
   if (policyDomain === null) return apiInvalidRequest();
   const subdomainValues = url.searchParams.getAll("subdomain");
   if (subdomainValues.length > 1) return apiInvalidRequest();
@@ -514,7 +515,7 @@ function matchesLockdownDmarc(record: string, expectedReportAddress: string): bo
 }
 
 function normalizeSubdomain(value: string, policyDomain: string): string | null {
-  const candidate = normalizeDomain(value);
+  const candidate = parseDomain(value);
   return candidate !== null && candidate.endsWith(`.${policyDomain}`) ? candidate : null;
 }
 
@@ -603,25 +604,10 @@ function isLockdownStatus(value: unknown): value is LockdownStatus {
   return ["locked", "record-drift", "sending-observed", "unverified"].includes(String(value));
 }
 
-function normalizeDomain(value: string): string | null {
-  try {
-    return requiredDomain(value);
-  } catch {
-    return null;
-  }
-}
-
 function requiredDomain(value: string): string {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
-  if (
-    normalized === "" ||
-    normalized.length > 253 ||
-    !normalized.split(".").every((part) => label.test(part))
-  ) {
-    throw new Error("policy domain is invalid");
-  }
-  return normalized;
+  const domain = parseDomain(value);
+  if (domain === null) throw new Error("policy domain is invalid");
+  return domain;
 }
 
 function requiredReportAddress(value: string): string {
@@ -632,7 +618,7 @@ function requiredReportAddress(value: string): string {
     normalized.indexOf("@") !== at ||
     normalized.includes(" ") ||
     normalized.includes(";") ||
-    normalizeDomain(normalized.slice(at + 1)) === null
+    parseDomain(normalized.slice(at + 1)) === null
   ) {
     throw new Error("report address is invalid");
   }

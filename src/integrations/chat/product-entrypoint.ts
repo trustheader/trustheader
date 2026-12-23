@@ -12,6 +12,7 @@ import {
   type PendingChangeService,
   type PendingChangeWorkflowBinding,
 } from "../../features/pending-changes";
+import { parseDomain } from "../../shared/domain";
 import { pendingChangeDecisionCapability } from "./pending-changes";
 import type { ChatProductCapabilities, ChatProductResult } from "./types";
 
@@ -111,7 +112,7 @@ export function createD1ChatProductCapabilities(input: {
   return {
     async queryPosture(request) {
       if (!sameTenant(request.tenantId, tenantId)) return { status: "not-found" };
-      const policyDomain = normalizedDomain(request.policyDomain);
+      const policyDomain = parseDomain(request.policyDomain, { minLabels: 2 });
       if (policyDomain === null) return { status: "not-found" };
       const row = (await prepareTenantScoped(
         input.database,
@@ -279,16 +280,6 @@ function normalizedText(value: unknown, maximum: number): string | null {
   if (typeof value !== "string") return null;
   const normalized = value.trim();
   return normalized.length > 0 && normalized.length <= maximum ? normalized : null;
-}
-
-function normalizedDomain(value: string): string | null {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = domain.split(".");
-  return domain.length <= 253 &&
-    labels.length > 1 &&
-    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? domain
-    : null;
 }
 
 function exactTimestamp(value: Date): string | null {

@@ -1,5 +1,6 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { ParsedBimiReporting } from "../../ingest/parse/bimi-reporting";
+import { parseDomain } from "../../shared/domain";
 
 export const BIMI_REPORTING_NAMESPACE_MAX_BYTES = 2_048;
 export const BIMI_REPORTING_PROJECTION_MAX_BYTES = 16_384;
@@ -264,15 +265,9 @@ function requiredText(value: string, label: string): string {
 }
 
 function requiredDomain(value: string): string {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (
-    normalized.length === 0 ||
-    normalized.length > 253 ||
-    !normalized.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  ) {
-    throw new Error("BIMI reporting policyDomain is invalid.");
-  }
-  return normalized;
+  const domain = parseDomain(value);
+  if (domain === null) throw new Error("BIMI reporting policyDomain is invalid.");
+  return domain;
 }
 
 function requiredTimestamp(value: string): string {

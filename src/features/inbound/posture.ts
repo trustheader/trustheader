@@ -1,4 +1,5 @@
 import type { CheckRegistry } from "../../assessment/registry";
+import { parseDomain } from "../../shared/domain";
 import type { AssessmentContext, Finding } from "../../shared/types";
 
 import type { CorrespondentPosture } from "./read-model";
@@ -441,21 +442,9 @@ function normalizedSelectedDomains(values: readonly string[]): readonly string[]
 }
 
 function normalizedDomain(value: string): string {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  const labels = normalized.split(".");
-  if (
-    normalized.length > 253 ||
-    labels.length < 2 ||
-    labels.some(
-      (label) =>
-        label.length === 0 ||
-        label.length > 63 ||
-        !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label),
-    )
-  ) {
-    throw new Error("Correspondent domain is invalid.");
-  }
-  return normalized;
+  const domain = parseDomain(value, { minLabels: 2 });
+  if (domain === null) throw new Error("Correspondent domain is invalid.");
+  return domain;
 }
 
 function validBudget(value: number): number {

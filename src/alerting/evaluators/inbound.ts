@@ -1,5 +1,6 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { InboundSignal } from "../../features/inbound/read-model";
+import { parseDomain } from "../../shared/domain";
 import type {
   AlertEvaluationSignal,
   AlertRuleEvaluation,
@@ -597,13 +598,8 @@ function requiredTimestamp(value: unknown, label: string): string {
   return value;
 }
 
-const DOMAIN_PATTERN =
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u;
-
 function normalizedDomain(value: string): string {
-  const domain = value.trim().toLowerCase().replace(/\.$/u, "");
-  if (domain.length > 253 || !domain.includes(".") || !DOMAIN_PATTERN.test(domain)) {
-    throw new Error("inbound alert domain is invalid");
-  }
+  const domain = parseDomain(value, { minLabels: 2 });
+  if (domain === null) throw new Error("inbound alert domain is invalid");
   return domain;
 }

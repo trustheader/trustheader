@@ -1,4 +1,5 @@
 import type { DmarcTreeWalkResult } from "../../assessment/checks/dmarc/discovery";
+import { parseDomain } from "../../shared/domain";
 
 export type SubdomainProvenance = "report" | "certificate-transparency";
 export interface ObservedSubdomain {
@@ -27,7 +28,7 @@ export function mergeSubdomainObservations(
   observations: readonly ObservedSubdomain[],
   coverageBySubdomain: ReadonlyMap<string, PolicyCoverage>,
 ): readonly SubdomainInventoryEntry[] {
-  const normalizedPolicyDomain = normalizeDomain(policyDomain);
+  const normalizedPolicyDomain = parseDomain(policyDomain);
   if (normalizedPolicyDomain === null) throw new Error("Policy domain is invalid.");
   const entries = new Map<
     string,
@@ -94,17 +95,10 @@ export function coverageFromTreeWalk(result: DmarcTreeWalkResult): PolicyCoverag
 }
 
 function normalizeObservedSubdomain(value: string, policyDomain: string): string | null {
-  const normalized = normalizeDomain(value);
+  const normalized = parseDomain(value);
   return normalized !== null && normalized.endsWith("." + policyDomain) ? normalized : null;
 }
-function normalizeDomain(value: string): string | null {
-  const normalized = value.trim().toLowerCase().replace(/\.$/u, "");
-  return normalized === "" ||
-    normalized.length > 253 ||
-    normalized.split(".").some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ? null
-    : normalized;
-}
+
 function validTimestamp(value: string): boolean {
   return Number.isFinite(Date.parse(value));
 }

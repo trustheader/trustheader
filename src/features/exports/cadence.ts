@@ -1,3 +1,4 @@
+import { parseDomain } from "../../shared/domain";
 import {
   type DueExportPeriod,
   type ExportCadence,
@@ -7,7 +8,6 @@ import {
   isExportArtifactKind,
 } from "./types";
 
-const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 const UTC_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/u;
 const MAX_DAILY_INTERVAL = 31;
@@ -23,7 +23,7 @@ export function validateExportScope(scope: ExportScope): ExportScope {
   if (!("policyDomain" in scope) || typeof scope.policyDomain !== "string") {
     throw new Error("export policy domain is invalid");
   }
-  const policyDomain = normalizedDomain(scope.policyDomain);
+  const policyDomain = parseDomain(scope.policyDomain);
   if (policyDomain === null) {
     throw new Error("export policy domain is invalid");
   }
@@ -264,12 +264,6 @@ function isCadenceBoundary(candidate: string, anchor: string, cadence: ExportCad
     candidateMonth >= anchorMonth &&
     (candidateMonth - anchorMonth) % cadence.interval === 0
   );
-}
-
-function normalizedDomain(value: string): string | null {
-  const domain = value.trim().toLowerCase();
-  if (domain.length === 0 || domain.length > 253) return null;
-  return domain.split(".").every((label) => DOMAIN_LABEL.test(label)) ? domain : null;
 }
 
 function canonicalUtcInstant(value: string, label: string): string {

@@ -5,6 +5,7 @@ import {
 } from "../../features/inbound/extraction-loss";
 import { INBOUND_EVIDENCE_COVERAGE } from "../../features/inbound/read-model";
 import { authenticateAccessRequest } from "../../security/access";
+import { parseDomain } from "../../shared/domain";
 import {
   type ApiHandlerDependencies,
   apiInvalidRequest,
@@ -103,16 +104,8 @@ function correspondentDomain(pathname: string): string | null {
   const encoded = pathname.slice(collectionPath.length + 1);
   if (encoded === "" || encoded.includes("/")) return null;
   try {
-    const domain = decodeURIComponent(encoded).trim().toLowerCase();
-    return isDomain(domain) ? domain : null;
+    return parseDomain(decodeURIComponent(encoded));
   } catch {
     return null;
   }
-}
-
-function isDomain(value: string): boolean {
-  return (
-    value.length <= 253 &&
-    value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-  );
 }
