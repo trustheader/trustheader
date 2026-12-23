@@ -45,6 +45,18 @@ tenant, except `inbound-spoof-observed`, which belongs to one monitored domain.
 | `first-contact-surge` | A spike in mail from new senders at one receiving channel. See [Spike in mail from new senders](#spike-in-mail-from-new-senders). | The number of new senders in a UTC day against the usual number for that receiving channel. | `threshold`: 5 new senders. |
 | `reply-to-mismatch` | A received message whose Reply-To address uses a different domain from its sender. | Each message copied to a receiving channel. | `threshold`: 1. |
 
+### Alerts about one received message
+
+`inbound-spoof-observed`, `lookalike-correspondent-observed` and `reply-to-mismatch` alert once for each
+message and rule. The same message never alerts again, whatever the rule's repeat window, also when
+delivery of the alert failed after its tries. A new message alerts, also from the same sender. The record
+of this is the alert history.
+
+Each run of a rule takes at most 50 messages that it has not alerted on, the most recently received
+first. A message outside the 50 most recently received is still taken for 7 days after it was received,
+so one that was stored late, or that came in a burst, alerts on a later run. A message that is both older
+than 7 days and behind 50 newer ones does not alert.
+
 ### Spike in mail from new senders
 
 A new sender is a sender address with no earlier message in the stored evidence of any receiving
