@@ -1,13 +1,9 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { TLS_RPT_RESULT_TYPE_MEANINGS } from "../../ingest/parse/tlsrpt";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
-import type {
-  AlertEvaluationSignal,
-  AlertRuleEvaluation,
-  AlertRuleEvaluationContext,
-  AlertRuleEvaluatorV1,
-} from "../evaluation";
+import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
 import { detectFailureSpikeOrTlsIssue } from "../rules";
+import { addPopulationDisclosure } from "./population-disclosure";
 
 export interface FailureSpikeEvaluationInput {
   readonly baseline: readonly {
@@ -333,38 +329,6 @@ export function createFailureSpikeEvaluator(provider: FailureSpikeProvider): Ale
       });
       return addPopulationDisclosure(signal, input.reportInclusionMessageCounts);
     },
-  };
-}
-
-function addPopulationDisclosure(
-  signal: AlertRuleEvaluation | null,
-  counts: ReportInclusionMessageCounts | undefined,
-): AlertRuleEvaluation | null {
-  if (signal === null) return null;
-  return {
-    ...withPopulationDisclosure(signal, counts),
-    ...(signal.additionalSignal === undefined
-      ? {}
-      : { additionalSignal: withPopulationDisclosure(signal.additionalSignal, counts) }),
-  };
-}
-
-function withPopulationDisclosure(
-  signal: AlertEvaluationSignal,
-  counts: ReportInclusionMessageCounts | undefined,
-): AlertEvaluationSignal {
-  return {
-    ...signal,
-    detail: JSON.stringify({
-      ...(signal.detail === null ? {} : JSON.parse(signal.detail)),
-      reportInclusion: {
-        authenticallyIncluded: counts?.authenticallyIncluded ?? 0,
-        operatorIncluded: counts?.operatorIncluded ?? 0,
-        unassessed: counts?.unassessed ?? 0,
-        operatorIncludedNotAuthentic:
-          "Operator-included reports are review decisions, not authentic receipt verdicts.",
-      },
-    }),
   };
 }
 
