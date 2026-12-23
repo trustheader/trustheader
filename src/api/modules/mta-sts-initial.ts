@@ -30,6 +30,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { hasJsonContentType, readRequestBytes } from "../request-body";
 
 /** @public */
 export const MTASTS_INITIAL_PATH = "/api/v1/domains/:domain/mta-sts";
@@ -442,54 +443,12 @@ function isPreparationConfirmation(
 }
 
 async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
-  if (
-    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return null;
-  }
+  if (!hasJsonContentType(request)) return null;
+  const bytes = await readRequestBytes(request, BODY_LIMIT_BYTES);
+  if (bytes === null || bytes.byteLength === 0) return null;
   const declared = request.headers.get("content-length");
-  const declaredBytes = declared === null ? undefined : Number(declared);
-  if (
-    declared !== null &&
-    (!/^\d+$/u.test(declared) ||
-      declaredBytes === undefined ||
-      !Number.isSafeInteger(declaredBytes) ||
-      declaredBytes > BODY_LIMIT_BYTES)
-  ) {
-    return null;
-  }
-  if (request.body === null) return null;
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
+  if (declared !== null && Number(declared) !== bytes.byteLength) return null;
   try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > BODY_LIMIT_BYTES) return null;
-      chunks.push(next.value);
-    }
-  } catch {
-    return null;
-  } finally {
-    try {
-      await reader.cancel();
-    } catch {
-      // The request is already being rejected; cancellation failure is not a server error.
-    }
-    reader.releaseLock();
-  }
-  if (size === 0) return null;
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    if (declaredBytes !== undefined && declaredBytes !== size) return null;
     const text = new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: false,

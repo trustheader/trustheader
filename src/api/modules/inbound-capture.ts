@@ -8,6 +8,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
+import { hasJsonContentType, readRequestBytes } from "../request-body";
 
 export const INBOUND_CAPTURE_WINDOW_PATH = "/api/v1/inbound/capture-window";
 export const routes: readonly ApiRouteDescriptor[] = [
@@ -75,16 +76,11 @@ export async function handle(
 }
 
 async function durationFromRequest(request: Request): Promise<number | null> {
-  if (
-    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return null;
-  }
+  if (!hasJsonContentType(request)) return null;
   const declared = request.headers.get("content-length");
   if (declared !== null && (!/^\d{1,4}$/u.test(declared) || Number(declared) > 1_024)) return null;
-  if (!hasRequestBody(request) || request.body === null) return null;
-  const bytes = await readBoundedBody(request.body, 1_024);
+  if (!hasRequestBody(request)) return null;
+  const bytes = await readRequestBytes(request, 1_024);
   if (bytes === null) return null;
   try {
     const text = new TextDecoder().decode(bytes);
@@ -103,37 +99,6 @@ async function durationFromRequest(request: Request): Promise<number | null> {
   } catch {
     return null;
   }
-}
-
-async function readBoundedBody(
-  stream: ReadableStream<Uint8Array>,
-  limit: number,
-): Promise<Uint8Array | null> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const next = await reader.read();
-      if (next.done) break;
-      length += next.value.byteLength;
-      if (length > limit) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(new Uint8Array(next.value));
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  if (length === 0) return null;
-  const body = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
 }
 
 /** JSON.parse accepts duplicate object members; this wire contract does not. */
