@@ -142,11 +142,53 @@ const rulePresentation = {
     Icon: ShieldWarningIcon,
     description: "Tracks drift from the generated non-sending lockdown posture.",
   },
+  "dkim-selector-health": {
+    Icon: PulseIcon,
+    description:
+      "Fires when a DKIM selector's key changes, is retired or is revoked, when a key is short or in test mode, or when a key is due for rotation.",
+  },
+  "mx-tls-expiry": {
+    Icon: PulseIcon,
+    description: "Warns when a mail server's TLS certificate has 30, 14 or 7 days left.",
+  },
+  "spf-budget-exhausted": {
+    Icon: PulseIcon,
+    description: "Fires when the SPF record needs 10 or more DNS lookups. The limit is 10.",
+  },
+  "inbound-spoof-observed": {
+    Icon: PulseIcon,
+    description:
+      "Fires when a message you received claims to come from your domain and failed DMARC.",
+  },
+  "correspondent-posture-regression": {
+    Icon: PulseIcon,
+    description:
+      "Fires when the email security score of a domain that writes to you drops by the threshold or more. This rule is always tenant-wide.",
+  },
+  "lookalike-correspondent-observed": {
+    Icon: PulseIcon,
+    description:
+      "Fires when a message you received comes from a domain that looks like one of yours. This rule is always tenant-wide.",
+  },
+  "first-contact-surge": {
+    Icon: PulseIcon,
+    description:
+      "For a spike in mail from senders that have not written to you before. TrustHeader does not detect that spike yet, so this rule does not fire.",
+  },
+  "reply-to-mismatch": {
+    Icon: PulseIcon,
+    description:
+      "Fires when the Reply-To address of a message you received uses a different domain from its sender. This rule is always tenant-wide.",
+  },
 };
 
 const ruleScopeKinds = {
   "ingest-pipeline-health": "tenant",
   "ingest-pipeline-quiet": "tenant",
+  "correspondent-posture-regression": "tenant",
+  "lookalike-correspondent-observed": "tenant",
+  "first-contact-surge": "tenant",
+  "reply-to-mismatch": "tenant",
 };
 
 const parameterFields = {
@@ -958,6 +1000,8 @@ function RuleGroups({ rules, onEdit }) {
 }
 
 function displayScope(rule) {
+  // The evaluator ignores a stored domain list on a tenant-wide rule.
+  if (ruleScopeKinds[rule.ruleType] === "tenant") return "all";
   const scope = rule.config.scope;
   if (rule.subjectDomain && (scope === "all" || scope.includes(rule.subjectDomain))) {
     return [rule.subjectDomain];
@@ -1181,7 +1225,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
               <legend className="px-1 text-sm font-semibold">Domain scope</legend>
               {tenantWide || fixedDomain ? (
                 <>
-                  <ScopeChips scope={tenantWide ? "all" : displayScope(rule)} />
+                  <ScopeChips scope={displayScope(rule)} />
                   <p className="m-0 text-sm text-ink-soft">
                     {tenantWide
                       ? "This rule always applies tenant-wide."
