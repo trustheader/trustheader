@@ -3,16 +3,33 @@ import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const domain = "example.invalid";
+// Name, props, and where the page is not the default export of a file of that name, what to import.
+// The alerts page shows a failure in each section and has no retry. The shell's only read with a
+// retry of its own says "Retry".
+const ownedDomains = { status: "ready", data: { domains: [{ domain }] } };
 const pages = [
+  ["alerts", {}, { retry: false }],
+  ["app-shell", { pathname: `/domains/${domain}/exit` }, { retry: false }],
+  [
+    "assessments",
+    { search: `?policyDomain=${domain}`, domains: ownedDomains },
+    { file: "assessment-surface", component: "AssessmentSurfacePage" },
+  ],
+  ["audit", {}],
+  ["compliance", {}],
   ["diagnostics", {}],
   ["domain-bimi", { domain }],
   ["domain-dependencies", { domain }],
   ["domain-dkim-keys", { domain }],
+  ["domain-hosted-spf", { domain }],
+  ["domain-list", { pathname: "/domains" }, { file: "domain-management" }],
+  ["domain-detail", { pathname: `/domains/${domain}` }, { file: "domain-management" }],
   ["domain-lockdown", { domain, search: "" }],
   ["domain-lookalikes", { domain }],
   ["domain-probe", { domain }],
   ["domain-spf-activity", { domain }],
   ["domain-tls-policy", { domain }],
+  ["incidents", {}],
   ["inbound", {}],
   ["inbound-capture", {}],
   ["inbound-correspondent", { domain }],
@@ -22,7 +39,9 @@ const pages = [
   ["registration", {}],
   ["relay", {}],
   ["retention", {}],
+  ["roles", {}],
   ["rollout", { search: "" }],
+  ["scheduled-exports", {}],
   ["search", { search: "?q=needle" }],
   ["usage", {}],
 ];
@@ -38,8 +57,9 @@ beforeAll(async () => {
         import { flushSync } from "react-dom";
         import { createRoot } from "react-dom/client";
         import { useLoad } from "./src/client/surface-shared.jsx";
-        ${pages.map(([name], index) => `import Page${index} from "./src/client/${name}.jsx";`).join("\n")}
-        const pages = {${pages.map(([name], index) => `"${name}": Page${index}`).join(",")}};
+        ${pages.map(([name, , { file = name, component = "default" } = {}], index) => `import { ${component} as Page${index} } from "./src/client/${file}.jsx";`).join("\n")}
+        import { FailureReportControls } from "./src/client/reports.jsx";
+        const pages = {FailureReportControls, ${pages.map(([name], index) => `"${name}": Page${index}`).join(",")}};
         const root = createRoot(document.getElementById("root"));
         function Probe({ load, name }) {
           window.state = useLoad(load);
@@ -195,6 +215,7 @@ describe("console page reads", () => {
               return new Promise(() => {});
             };
             window.mountPage(pageName, pageProps);
+            for (let wait = 0; calls.length === 0 && wait < 200; wait += 1) await settle();
             await settle();
             window.unmount();
             await settle();
@@ -208,7 +229,7 @@ describe("console page reads", () => {
     30000,
   );
 
-  it.each(pages)(
+  it.each(pages.filter(([, , { retry = true } = {}]) => retry))(
     "%s reports a failed read and reads again on Try again",
     (name, props) =>
       withPage(async (page) => {
@@ -262,6 +283,199 @@ describe("console page reads", () => {
         const text = await page.locator("#root").innerText();
         expect(text).toContain("2026-08-24T00:00:00.000Z");
         expect(text).not.toContain("2025-01-01T00:00:00.000Z");
+      }),
+    30000,
+  );
+
+  it(
+    "audit keeps an older page out of a newer filter, and the rows when an older page fails",
+    () =>
+      withPage(async (page) => {
+        await page.evaluate(() => {
+          window.answers = [];
+          window.fetch = (url) =>
+            new Promise((resolve, reject) => {
+              window.answers.push({
+                url,
+                reject,
+                resolve: (ids, nextCursor) =>
+                  resolve(
+                    Response.json({
+                      status: "ok",
+                      data: {
+                        events: ids.map((id) => ({
+                          id,
+                          actor: `actor-${id}`,
+                          method: "PATCH",
+                          routePath: "/api/v1/domains/:domain",
+                          pathParams: {},
+                          outcome: 200,
+                          at: "2026-08-24T22:00:00.000Z",
+                        })),
+                        nextCursor,
+                      },
+                    }),
+                  ),
+              });
+            });
+          window.mountPage("audit", {});
+        });
+        const read = async (count) => {
+          await page.waitForFunction((expected) => window.answers.length === expected, count);
+          return page.evaluate((index) => window.answers[index].url, count - 1);
+        };
+        const answer = (index, ids, nextCursor) =>
+          page.evaluate(
+            (args) => window.answers[args[0]].resolve(args[1], args[2]),
+            [index, ids, nextCursor],
+          );
+        const older = page.getByRole("button", { name: "Load older events" });
+
+        await read(1);
+        await answer(0, [51], 51);
+        await older.click();
+        expect(await read(2)).toContain("cursor=51");
+        await page.getByLabel("Actor identity key").fill("second");
+        await page.getByLabel("Actor identity key").press("Enter");
+        expect(await read(3)).toContain("actor=second");
+        await answer(2, [3], 3);
+        await page.getByText("actor-3").waitFor();
+        await answer(1, [50], null);
+        await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        expect(await page.getByText("actor-50").count()).toBe(0);
+
+        await older.click();
+        await read(4);
+        await page.evaluate(() => window.answers[3].reject(new Error("page unavailable")));
+        await page.getByText("page unavailable").waitFor();
+        expect(await page.getByText("actor-3").count()).toBe(1);
+        await older.click();
+        expect(await read(5)).toContain("cursor=3");
+        await answer(4, [2], null);
+        await page.getByText("actor-2").waitFor();
+        expect(await page.getByText("actor-3").count()).toBe(1);
+        expect(await page.getByText("page unavailable").count()).toBe(0);
+
+        await page.getByLabel("Actor identity key").fill("third");
+        await page.getByLabel("Actor identity key").press("Enter");
+        await read(6);
+        await page.getByLabel("Actor identity key").fill("fourth");
+        await page.getByLabel("Actor identity key").press("Enter");
+        await read(7);
+        await answer(6, [1], null);
+        await page.getByText("actor-1").waitFor();
+        await page.evaluate(() => window.answers[5].reject(new Error("obsolete failure")));
+        await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        expect(await page.getByText("actor-1").count()).toBe(1);
+        expect(await page.getByText("obsolete failure").count()).toBe(0);
+      }),
+    30000,
+  );
+
+  it(
+    "scheduled-exports drops answers from before a refresh",
+    () =>
+      withPage(async (page) => {
+        await page.evaluate(() => {
+          window.answers = [];
+          window.fetch = (url) =>
+            new Promise((resolve) => {
+              window.answers.push({
+                url,
+                resolve: (data) => resolve(Response.json({ status: "ok", data })),
+              });
+            });
+          window.schedule = (scheduleId, policyDomain) => ({
+            scheduleId,
+            tenantId: "tenant-a",
+            scope: { kind: "policy-domain", policyDomain },
+            cadence: { unit: "day", interval: 1, atUtc: "07:00" },
+            anchorAt: "2026-08-20T07:00:00.000Z",
+            enabled: true,
+            lastCompletedPeriodEnd: null,
+            emailChannelId: null,
+          });
+          window.detail = (schedule, filename) => ({
+            schedule,
+            runs: [],
+            artifacts: [
+              {
+                artifactId: filename,
+                scheduleId: schedule.scheduleId,
+                periodKey: "period-1",
+                kind: "json",
+                filename,
+                contentType: "application/json",
+                byteLength: 10,
+                createdAt: "2026-08-21T07:00:00.000Z",
+              },
+            ],
+          });
+          window.mountPage("scheduled-exports", {});
+        });
+        const read = (count) =>
+          page.waitForFunction((expected) => window.answers.length === expected, count);
+        await read(1);
+        await page.evaluate(() =>
+          window.answers[0].resolve({ schedules: [window.schedule("one", "old.example.invalid")] }),
+        );
+        await read(2);
+        await page.getByRole("button", { name: "Refresh" }).click();
+        await read(3);
+        await page.evaluate(() =>
+          window.answers[2].resolve({ schedules: [window.schedule("one", "new.example.invalid")] }),
+        );
+        await read(4);
+        await page.evaluate(() => {
+          const schedule = window.schedule("one", "new.example.invalid");
+          window.answers[1].resolve(window.detail(schedule, "stale.json"));
+        });
+        await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        expect(await page.getByText("Loading downloads").count()).toBe(1);
+        expect(await page.getByText("stale.json").count()).toBe(0);
+        await page.evaluate(() => {
+          const schedule = window.schedule("one", "new.example.invalid");
+          window.answers[3].resolve(window.detail(schedule, "current.json"));
+        });
+        await page.getByText("current.json").waitFor();
+        expect(await page.getByText("new.example.invalid").count()).toBeGreaterThan(0);
+        expect(await page.getByText("old.example.invalid").count()).toBe(0);
+      }),
+    30000,
+  );
+
+  it(
+    "failure reports stop reading one report when another is opened or the page closes",
+    () =>
+      withPage(async (page) => {
+        await page.evaluate(() => {
+          window.calls = [];
+          window.fetch = (url, init) => {
+            window.calls.push({ url, signal: init?.signal });
+            return new Promise(() => {});
+          };
+          const report = (id) => ({
+            id,
+            title: `Report ${id}`,
+            authFailure: [],
+            receivedAt: "2026-08-24T22:00:00.000Z",
+          });
+          window.mountPage("FailureReportControls", {
+            reports: [report(1), report(2)],
+            privacy: { retained: "Retained fields only." },
+            policyDomain: "example.invalid",
+            onDeleted: () => {},
+          });
+        });
+        const open = page.getByRole("button", { name: "Open failure report" });
+        const aborted = () =>
+          page.evaluate(() => window.calls.map((call) => call.signal?.aborted ?? "no signal"));
+        await open.nth(0).click();
+        await open.nth(1).click();
+        await page.waitForFunction(() => window.calls.length === 2);
+        expect(await aborted()).toEqual([true, false]);
+        await page.evaluate(() => window.unmount());
+        expect(await aborted()).toEqual([true, true]);
       }),
     30000,
   );
