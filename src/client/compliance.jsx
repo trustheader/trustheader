@@ -1,10 +1,10 @@
 import { StatusWord } from "@m7kni/ui";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { Button, calloutClass } from "./shell-primitives.jsx";
-import { readJsonResponse } from "./surface-shared.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
 const DOWNLOAD_CONTENT_TYPE = "application/json;charset=utf-8";
 const controlClass =
@@ -14,20 +14,15 @@ const primaryButtonClass =
 const tableHeadClass = "px-4 py-2 text-left text-xs font-medium text-ink-muted sm:px-6";
 const tableCellClass = "px-4 py-3 text-left text-sm text-ink wrap-anywhere sm:px-6";
 
-export async function loadComplianceEvidence(chosenAt, request = defaultFetch, signal = undefined) {
+export function loadComplianceEvidence(chosenAt, request = defaultFetch, signal = undefined) {
   const query = new URLSearchParams({ at: chosenAt });
-  const response = await request(`/api/v1/compliance-evidence?${query.toString()}`, {
-    headers: { accept: "application/json" },
-    ...(signal === undefined ? {} : { signal }),
-  });
-  const body = await readJsonResponse(response, {
+  return requestData(`/api/v1/compliance-evidence?${query.toString()}`, {
+    request,
+    signal,
+    validate: isComplianceEvidencePack,
     fallbackError: "Compliance evidence is unavailable.",
     invalidResponseError: "Compliance evidence is invalid.",
   });
-  if (!isComplianceEvidencePack(body.data)) {
-    throw new Error("Compliance evidence is invalid.");
-  }
-  return body.data;
 }
 
 export function downloadComplianceEvidencePack(pack, environment = globalThis) {
@@ -67,52 +62,26 @@ export function downloadComplianceEvidencePack(pack, environment = globalThis) {
 
 export default function CompliancePage({ request = defaultFetch }) {
   const [chosenAt, setChosenAt] = useState(() => new Date().toISOString());
-  const [retryToken, setRetryToken] = useState(0);
-  const [state, setState] = useState({
-    pack: null,
-    error: "",
-    loading: true,
-    notice: "",
-  });
+  const evidence = useLoad(
+    useCallback((signal) => loadComplianceEvidence(chosenAt, request, signal), [chosenAt, request]),
+  );
+  const pack = evidence.data;
+  // How the last download went. It belongs to one pack, so it goes when another is loaded.
+  const [lastDownload, setLastDownload] = useState(
+    /** @type {{pack:object, notice?:string, error?:string}|null} */ (null),
+  );
+  const download = pack !== undefined && lastDownload?.pack === pack ? lastDownload : null;
+  const error = evidence.status === "error" ? evidence.detail : download?.error;
 
-  useEffect(() => {
-    let active = true;
-    const controller = new globalThis.AbortController();
-    setState({ pack: null, error: "", loading: true, notice: "" });
-    void loadComplianceEvidence(chosenAt, request, controller.signal).then(
-      (pack) => {
-        if (active) setState({ pack, error: "", loading: false, notice: "" });
-      },
-      (error) => {
-        if (active && error?.name !== "AbortError") {
-          setState({
-            pack: null,
-            error: error instanceof Error ? error.message : "Compliance evidence is unavailable.",
-            loading: false,
-            notice: "",
-          });
-        }
-      },
-    );
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [chosenAt, request, retryToken]);
-
-  function download() {
-    if (state.pack === null) return;
+  function startDownload() {
     try {
-      downloadComplianceEvidencePack(state.pack);
-      setState((current) => ({
-        ...current,
-        notice: "Evidence pack download started.",
-      }));
-    } catch (error) {
-      setState((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : "The compliance evidence download failed.",
-      }));
+      downloadComplianceEvidencePack(pack);
+      setLastDownload({ pack, notice: "Evidence pack download started." });
+    } catch (cause) {
+      setLastDownload({
+        pack,
+        error: cause instanceof Error ? cause.message : "The compliance evidence download failed.",
+      });
     }
   }
 
@@ -158,37 +127,37 @@ export default function CompliancePage({ request = defaultFetch }) {
           Load evidence point
         </button>
       </form>
-      {state.loading ? (
+      {evidence.status === "loading" ? (
         <p className={calloutClass({ className: "text-sm text-ink-soft" })} role="status">
           Building compliance evidence…
         </p>
       ) : null}
-      {state.error ? (
+      {error ? (
         <section
           className={calloutClass({ tone: "fail", className: "grid gap-3 text-sm text-ink-soft" })}
           role="alert"
         >
-          <p>{state.error}</p>
+          <p>{error}</p>
           <Button
             aria-label="Try again to load compliance evidence"
             className="w-fit"
-            onClick={() => setRetryToken((current) => current + 1)}
+            onClick={evidence.retry}
             type="button"
           >
             Try again
           </Button>
         </section>
       ) : null}
-      {state.pack === null ? null : (
+      {pack === undefined ? null : (
         <>
-          <ComplianceEvidenceView pack={state.pack} />
-          <button className={primaryButtonClass} onClick={download} type="button">
+          <ComplianceEvidenceView pack={pack} />
+          <button className={primaryButtonClass} onClick={startDownload} type="button">
             Download evidence pack
           </button>
         </>
       )}
       <p aria-live="polite" className="min-h-5 text-sm text-ink-soft" role="status">
-        {state.notice}
+        {download?.notice}
       </p>
     </section>
   );

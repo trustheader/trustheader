@@ -1,5 +1,5 @@
 import { StatusWord } from "@m7kni/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
@@ -10,18 +10,15 @@ import {
   FieldError,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
-import { readJsonResponse } from "./surface-shared.jsx";
+import { readJsonResponse, requestData, useLoad } from "./surface-shared.jsx";
 
-export async function loadRoles(request = defaultFetch, signal = undefined) {
-  const response = await request("/api/v1/roles", {
-    headers: { accept: "application/json" },
-    ...(signal === undefined ? {} : { signal }),
+export function loadRoles(request = defaultFetch, signal = undefined) {
+  return requestData("/api/v1/roles", {
+    request,
+    signal,
+    validate: isRoles,
+    fallbackError: "Roles could not be loaded.",
   });
-  const body = await readJsonResponse(response, { fallbackError: "Roles could not be loaded." });
-  if (!isRoles(body.data)) {
-    throw new Error("Roles could not be loaded.");
-  }
-  return body.data;
 }
 
 export async function assignIdentityRole(identityKey, role, request = defaultFetch) {
@@ -54,44 +51,20 @@ export async function removeIdentityRole(identityKey, request = defaultFetch) {
 }
 
 export default function RolesPage({ request = defaultFetch }) {
-  const [state, setState] = useState({ status: "loading", roles: null, error: "" });
+  const roles = useLoad(useCallback((signal) => loadRoles(request, signal), [request]));
+  const [actionError, setActionError] = useState("");
   const [identityKey, setIdentityKey] = useState("");
   const [role, setRole] = useState("viewer");
   const [selectedIdentityKey, setSelectedIdentityKey] = useState(null);
   const [busy, setBusy] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
-  const [retryToken, setRetryToken] = useState(0);
-
-  const refresh = useCallback(
-    async (signal = undefined) => {
-      setState({ status: "loading", roles: null, error: "" });
-      try {
-        const roles = await loadRoles(request, signal);
-        if (!signal?.aborted) setState({ status: "ready", roles, error: "" });
-      } catch (error) {
-        if (signal?.aborted || error?.name === "AbortError") return;
-        setState({
-          status: "error",
-          roles: null,
-          error: error instanceof Error ? error.message : "Roles could not be loaded.",
-        });
-      }
-    },
-    [request],
-  );
-
-  useEffect(() => {
-    const controller = new globalThis.AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
-  }, [refresh, retryToken]);
 
   function resetEditor() {
     setIdentityKey("");
     setRole("viewer");
     setSelectedIdentityKey(null);
     setConfirmingRemove(false);
-    setState((current) => ({ ...current, error: "" }));
+    setActionError("");
   }
 
   async function submit(event) {
@@ -104,12 +77,12 @@ export default function RolesPage({ request = defaultFetch }) {
       setIdentityKey(assignment.identityKey);
       setRole(assignment.role);
       setSelectedIdentityKey(assignment.identityKey);
-      await refresh();
+      setActionError("");
+      roles.retry();
     } catch (error) {
-      setState((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : "The role assignment could not be saved.",
-      }));
+      setActionError(
+        error instanceof Error ? error.message : "The role assignment could not be saved.",
+      );
     } finally {
       setBusy(false);
     }
@@ -124,39 +97,36 @@ export default function RolesPage({ request = defaultFetch }) {
       setRole("viewer");
       setSelectedIdentityKey(null);
       setConfirmingRemove(false);
-      await refresh();
+      setActionError("");
+      roles.retry();
     } catch (error) {
-      setState((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : "The role assignment could not be removed.",
-      }));
+      setActionError(
+        error instanceof Error ? error.message : "The role assignment could not be removed.",
+      );
     } finally {
       setBusy(false);
     }
   }
 
-  if (state.status === "loading") {
+  if (roles.status === "loading") {
     return (
       <section className="grid min-w-0 gap-6 text-ink" data-screen="roles" data-v2-list="roles">
         <RouteLoadingState label="Loading access roles" />
       </section>
     );
   }
-  if (state.status === "error" && state.roles === null) {
+  if (roles.status === "error") {
     return (
       <section className="grid min-w-0 gap-6 text-ink" data-screen="roles" data-v2-list="roles">
         <ErrorState
           title="Access roles could not load"
           action={
-            <Button
-              aria-label="Try again to load access roles"
-              onClick={() => setRetryToken((current) => current + 1)}
-            >
+            <Button aria-label="Try again to load access roles" onClick={roles.retry}>
               Try again
             </Button>
           }
         >
-          {state.error}
+          {roles.detail}
         </ErrorState>
       </section>
     );
@@ -166,7 +136,7 @@ export default function RolesPage({ request = defaultFetch }) {
     <RolesView
       busy={busy}
       confirmingRemove={confirmingRemove}
-      error={state.error}
+      error={actionError}
       identityKey={identityKey}
       onCancelEdit={resetEditor}
       onCancelRemove={() => setConfirmingRemove(false)}
@@ -186,7 +156,7 @@ export default function RolesPage({ request = defaultFetch }) {
       }}
       onSubmit={submit}
       role={role}
-      roles={state.roles}
+      roles={roles.data}
       selectedIdentityKey={selectedIdentityKey}
     />
   );
