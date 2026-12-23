@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.4](https://github.com/trustheader/trustheader/compare/v1.1.3...v1.1.4) (2026-12-23)
+
+
+### Refactoring
+
+* **alerting:** share chat quiet-since decoding ([#136](https://github.com/trustheader/trustheader/issues/136)) ([8a2bc3f](https://github.com/trustheader/trustheader/commit/8a2bc3f8667c20d1f46112ac2d5900e2af01a19f))
+* **alerting:** share report population disclosure ([#137](https://github.com/trustheader/trustheader/issues/137)) ([9aa07bd](https://github.com/trustheader/trustheader/commit/9aa07bd052a1c4c2d84f249c2e654d42da327082))
+* **api:** bind access and handlers to route declarations ([#134](https://github.com/trustheader/trustheader/issues/134)) ([24c7fe0](https://github.com/trustheader/trustheader/commit/24c7fe0f6f659e0f2a919eb823af9b296309cd16))
+* **enrichment:** share reverse DNS confirmation loop ([#138](https://github.com/trustheader/trustheader/issues/138)) ([3ebcfef](https://github.com/trustheader/trustheader/commit/3ebcfef03ff79624cfc004c778b848e43c6da938))
+* **ingest:** share tolerant IPv6 canonicalisation ([#139](https://github.com/trustheader/trustheader/issues/139)) ([86e04b3](https://github.com/trustheader/trustheader/commit/86e04b3ddd3fa4f105cda5a5b52ec98e7597d0c3))
+* **processor:** put daily jobs in one table ([#133](https://github.com/trustheader/trustheader/issues/133)) ([2a4fbcf](https://github.com/trustheader/trustheader/commit/2a4fbcfaedf87366d7a2c5a92fa15d746f79f0e4))
+
 ## [1.1.3](https://github.com/trustheader/trustheader/compare/v1.1.2...v1.1.3) (2026-12-23)
 
 
