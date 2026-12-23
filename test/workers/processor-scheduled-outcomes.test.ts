@@ -37,8 +37,10 @@ const SCHEDULED_AT = Date.UTC(2026, 0, 1, 12);
 const DAILY = "0 12 * * *";
 const FIVE_MINUTES = "*/5 * * * *";
 // The trigger table the processor is deployed with.
-const SHIPPED_CRONS: readonly string[] = parseJsonc(
-  readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8"),
+const SHIPPED_CRONS = (
+  parseJsonc(readFileSync("wrangler.jsonc", "utf8")) as {
+    env: { processor: { triggers: { crons: readonly string[] } } };
+  }
 ).env.processor.triggers.crons;
 const FIXTURE_DETAIL = "synthetic-private-detail";
 const COMMUNITY_ENDPOINT = "https://community.example.invalid/";
