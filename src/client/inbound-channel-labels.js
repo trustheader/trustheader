@@ -1,20 +1,19 @@
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
+
+import { requestData, useLoad } from "./surface-shared.jsx";
 
 const providers = new Map([
   ["google-workspace", "Google Workspace dual delivery"],
   ["microsoft-365", "Microsoft 365 journal"],
 ]);
 
-export async function loadInboundChannelLabels(request) {
-  const response = await request("/api/v1/inbound/setup", {
-    headers: { accept: "application/json" },
+export async function loadInboundChannelLabels(request, signal = undefined) {
+  const data = await requestData("/api/v1/inbound/setup", {
+    request,
+    signal,
+    validate: (setup) => Array.isArray(setup?.channels) && Array.isArray(setup.receivingRoutes),
+    fallbackError: "Receiving channel names are unavailable.",
   });
-  if (!response.ok) throw new Error("Receiving channel names are unavailable.");
-  const body = await response.json();
-  const data = body?.status === "ok" ? body.data : null;
-  if (!Array.isArray(data?.channels) || !Array.isArray(data.receivingRoutes)) {
-    throw new Error("Receiving channel names are unavailable.");
-  }
 
   // The setup payload includes routing capabilities. Project only the exact ID and display label.
   const domains = new Map();
@@ -48,24 +47,15 @@ export async function loadInboundChannelLabels(request) {
 }
 
 export function useInboundChannelLabels(request, needed) {
-  const [directory, setDirectory] = useState(null);
-  useEffect(() => {
-    if (!needed) return;
-    let active = true;
-    setDirectory({ status: "loading" });
-    void loadInboundChannelLabels(request).then(
-      (labels) => {
-        if (active) setDirectory({ status: "ready", labels });
-      },
-      () => {
-        if (active) setDirectory({ status: "unavailable" });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [request, needed]);
-  return directory;
+  const names = useLoad(
+    useMemo(
+      () => (needed ? (signal) => loadInboundChannelLabels(request, signal) : null),
+      [request, needed],
+    ),
+  );
+  if (names.status === "idle") return null;
+  if (names.status === "ready") return { status: "ready", labels: names.data };
+  return { status: names.status === "error" ? "unavailable" : "loading" };
 }
 
 export function inboundChannelLabel(channelId, directory) {

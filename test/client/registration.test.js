@@ -25,7 +25,9 @@ describe("registration portfolio client", () => {
       { domain: "example.invalid", lockCodes: [], nameservers: [] },
     ]);
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith("/api/v1/registration");
+    expect(request).toHaveBeenCalledWith("/api/v1/registration", {
+      headers: { accept: "application/json" },
+    });
   });
 
   it("rejects a registration row with non-array lock or nameserver fields", async () => {

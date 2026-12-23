@@ -1,9 +1,10 @@
 import { StatusWord } from "@m7kni/ui";
 import { Timestamp } from "./presentation.jsx";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { useLoad } from "./surface-shared.jsx";
 
 const captureWindowPath = "/api/v1/inbound/capture-window";
 const durations = [
@@ -16,88 +17,41 @@ const MIN_TIMEOUT_MS = 1_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export default function InboundCaptureWindow({ request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,retryable?:boolean,window?:{expiresAt:string},detail?:string}} */ ({
-      status: "loading",
-    }),
+  const loaded = useLoad(
+    useCallback((signal) => loadInboundCaptureWindow(request, signal), [request]),
   );
+  // A failed open or timed refresh replaces the panel until the operator tries again.
+  const [actionError, setActionError] = useState(null);
   const [durationSeconds, setDurationSeconds] = useState(300);
   const [busy, setBusy] = useState(false);
-  const [retryToken, setRetryToken] = useState(0);
-  const mounted = useRef(false);
 
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void loadInboundCaptureWindow(request).then(
-      (window) => active && setState({ status: "ready", window }),
-      (error) =>
-        active &&
-        setState({
-          status: "error",
-          detail: error instanceof Error ? error.message : "Capture status is unavailable.",
-          retryable: true,
-        }),
+    if (loaded.status !== "ready" || loaded.data === null) return undefined;
+    return scheduleInboundCaptureWindowRefresh(loaded.data, request, loaded.setData, (error) =>
+      setActionError(error instanceof Error ? error.message : "Capture status is unavailable."),
     );
-    return () => {
-      active = false;
-    };
-  }, [request, retryToken]);
-
-  useEffect(() => {
-    if (state.status !== "ready" || state.window === null) return undefined;
-    let active = true;
-    const dispose = scheduleInboundCaptureWindowRefresh(
-      state.window,
-      request,
-      (window) => {
-        if (active) setState({ status: "ready", window });
-      },
-      (error) => {
-        if (active) {
-          setState({
-            status: "error",
-            detail: error instanceof Error ? error.message : "Capture status is unavailable.",
-            retryable: true,
-          });
-        }
-      },
-    );
-    return () => {
-      active = false;
-      dispose();
-    };
-  }, [request, state.status, state.window]);
+  }, [request, loaded.status, loaded.data]);
 
   async function open() {
     setBusy(true);
     try {
       const result = await openInboundCaptureWindow(request, durationSeconds);
-      if (!mounted.current) return;
-      if (result.state === "conflict") {
-        const window = await loadInboundCaptureWindow(request);
-        if (mounted.current) setState({ status: "ready", window });
-      } else {
-        setState({ status: "ready", window: result });
-      }
+      loaded.setData(
+        result.state === "conflict" ? await loadInboundCaptureWindow(request) : result,
+      );
     } catch (error) {
-      if (mounted.current) {
-        setState({
-          status: "error",
-          detail: error instanceof Error ? error.message : "Capture window could not be opened.",
-          retryable: true,
-        });
-      }
+      setActionError(
+        error instanceof Error ? error.message : "Capture window could not be opened.",
+      );
     } finally {
-      if (mounted.current) setBusy(false);
+      setBusy(false);
     }
   }
+
+  const state =
+    actionError === null
+      ? { ...loaded, retryable: true, window: loaded.data }
+      : { status: "error", detail: actionError, retryable: true };
 
   return (
     <section
@@ -117,8 +71,8 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
         onDurationChange={(event) => setDurationSeconds(Number(event.target.value))}
         onOpen={open}
         onRetry={() => {
-          setState({ status: "loading" });
-          setRetryToken((current) => current + 1);
+          setActionError(null);
+          loaded.retry();
         }}
         busy={busy}
       />
@@ -186,8 +140,11 @@ export function InboundCaptureWindowState({
   );
 }
 
-export async function loadInboundCaptureWindow(request = defaultFetch) {
-  const response = await request(captureWindowPath, { headers: { accept: "application/json" } });
+export async function loadInboundCaptureWindow(request = defaultFetch, signal = undefined) {
+  const response = await request(captureWindowPath, {
+    headers: { accept: "application/json" },
+    signal,
+  });
   const body = await response.json().catch(() => null);
   if (response.status !== 200 || response.ok !== true) {
     throw new Error(body?.error?.message ?? "Capture status is unavailable.");

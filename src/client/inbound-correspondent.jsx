@@ -1,11 +1,12 @@
 import { StatusWord } from "@m7kni/ui";
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { useInboundChannelLabels } from "./inbound-channel-labels.js";
 import { InboundEvidenceNotes, InboundSubnav, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
 export const inboundPosturePath = "/api/v1/inbound/posture";
 
@@ -14,16 +15,14 @@ export function inboundCorrespondentPath(domain) {
 }
 
 export async function loadCorrespondentPosture(domain, request = defaultFetch, signal = undefined) {
-  const response = await request(inboundPosturePath, {
-    headers: { accept: "application/json" },
-    ...(signal === undefined ? {} : { signal }),
+  const { postures } = await requestData(inboundPosturePath, {
+    request,
+    signal,
+    validate: (data) => Array.isArray(data?.postures),
+    fallbackError: "Correspondent posture is unavailable.",
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok || body?.status !== "ok" || !Array.isArray(body.data?.postures)) {
-    throw new Error(body?.error?.message ?? "Correspondent posture is unavailable.");
-  }
   const normalized = domain.trim().toLowerCase();
-  const match = body.data.postures.find(
+  const match = postures.find(
     (entry) =>
       isCorrespondentPosture(entry) &&
       entry.correspondentDomain.trim().toLowerCase() === normalized,
@@ -31,63 +30,23 @@ export async function loadCorrespondentPosture(domain, request = defaultFetch, s
   return match ?? null;
 }
 
-export function retryInboundCorrespondent(setState, setRetryToken) {
-  setState({ status: "loading" });
-  setRetryToken((current) => current + 1);
-}
-
 export default function InboundCorrespondentPage({ domain, request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,data?:{correspondent:object,quality:object,extractionLoss:object},detail?:string}} */ ({
-      status: "loading",
-    }),
+  const state = useLoad(
+    useCallback(
+      (signal) =>
+        requestData(inboundCorrespondentPath(domain), {
+          request,
+          signal,
+          validate: (data) =>
+            data?.correspondent != null && inboundExtractionLoss(data.extractionLoss) !== null,
+          fallbackError: "Inbound correspondent evidence is unavailable.",
+        }),
+      [domain, request],
+    ),
   );
-  const [postureState, setPostureState] = useState({ status: "loading", posture: null });
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new globalThis.AbortController();
-    void request(inboundCorrespondentPath(domain), {
-      headers: { accept: "application/json" },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const body = await response.json().catch(() => null);
-        if (
-          !response.ok ||
-          body?.status !== "ok" ||
-          body.data?.correspondent == null ||
-          inboundExtractionLoss(body.data?.extractionLoss) === null
-        ) {
-          throw new Error(body?.error?.message ?? "Inbound correspondent evidence is unavailable.");
-        }
-        if (!cancelled) setState({ status: "ready", data: body.data });
-      })
-      .catch((error) => {
-        if (!cancelled && error?.name !== "AbortError")
-          setState({
-            status: "error",
-            detail:
-              error instanceof Error
-                ? error.message
-                : "Inbound correspondent evidence is unavailable.",
-          });
-      });
-    setPostureState({ status: "loading", posture: null });
-    void loadCorrespondentPosture(domain, request, controller.signal)
-      .then((posture) => {
-        if (!cancelled) setPostureState({ status: "ready", posture });
-      })
-      .catch((error) => {
-        if (!cancelled && error?.name !== "AbortError") {
-          setPostureState({ status: "error", posture: null });
-        }
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [domain, request, retryToken]);
+  const posture = useLoad(
+    useCallback((signal) => loadCorrespondentPosture(domain, request, signal), [domain, request]),
+  );
 
   return (
     <section
@@ -117,13 +76,16 @@ export default function InboundCorrespondentPage({ domain, request = defaultFetc
       <InboundSubnav current="correspondents" />
       <InboundCorrespondentState
         state={state}
-        onRetry={() => retryInboundCorrespondent(setState, setRetryToken)}
+        onRetry={() => {
+          state.retry();
+          posture.retry();
+        }}
       />
       {state.status === "ready" ? (
         <CorrespondentEvidence
           correspondent={state.data.correspondent}
           extractionLoss={state.data.extractionLoss}
-          postureState={postureState}
+          postureState={{ status: posture.status, posture: posture.data ?? null }}
           quality={state.data.quality}
           request={request}
         />

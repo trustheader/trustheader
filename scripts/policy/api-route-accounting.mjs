@@ -422,6 +422,10 @@ function requestFunctionArguments(program) {
   const known = new Map([
     ["request", new Set([0])],
     ["defaultFetch", new Set([0])],
+    // The console's shared readers in src/client/surface-shared.jsx.
+    ["fetchJson", new Set([0])],
+    ["requestData", new Set([0])],
+    ["useSurface", new Set([0])],
   ]);
   let changed = true;
   while (changed) {
@@ -468,7 +472,7 @@ function requestMethods(node) {
   return methodsFromInit(node.arguments[1]);
 }
 
-function requestOptionArguments(program) {
+function requestOptionArguments(program, knownRequestFunctions) {
   const declarations = functionDeclarations(program);
   const options = new Map();
   for (const [name, declaration] of declarations) {
@@ -477,7 +481,7 @@ function requestOptionArguments(program) {
       if (
         node.type === "CallExpression" &&
         node.callee?.type === "Identifier" &&
-        parameters.has(node.callee.name)
+        (parameters.has(node.callee.name) || knownRequestFunctions.has(node.callee.name))
       ) {
         const init = node.arguments[1];
         if (init?.type === "Identifier" && parameters.has(init.name)) {
@@ -504,15 +508,10 @@ function clientCallers(source, label) {
   const program = parseAst(label, source);
   const resolve = pathShapesForSource(program);
   const knownRequestFunctions = requestFunctionArguments(program);
-  const knownRequestOptions = requestOptionArguments(program);
+  const knownRequestOptions = requestOptionArguments(program, knownRequestFunctions);
   const callers = [];
   walkAst(program, (node) => {
     if (node.type === "CallExpression" && node.callee?.type === "Identifier") {
-      if (node.callee.name === "useSurface") {
-        for (const routePath of resolve(node.arguments[0])) {
-          callers.push({ method: "GET", path: routePath, label });
-        }
-      }
       for (const argumentIndex of knownRequestFunctions.get(node.callee.name) ?? []) {
         for (const routePath of resolve(node.arguments[argumentIndex])) {
           const optionIndex = knownRequestOptions.get(node.callee.name);

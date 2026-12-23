@@ -1,44 +1,37 @@
 import { Button } from "@m7kni/ui";
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { FieldError, RouteLoadingState } from "./shell-primitives.jsx";
+import { requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 export default function DomainLookalikes({ domain, request = defaultFetch }) {
-  return <Findings key={domain} domain={domain} request={request} />;
-}
-function Findings({ domain, request }) {
-  const [rows, setRows] = useState(null);
-  const [error, setError] = useState(false);
+  const [dismissFailed, setDismissFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const url = `/api/v1/domains/${encodeURIComponent(domain)}/lookalikes`;
-  useEffect(() => {
-    let current = true;
-    async function load() {
-      try {
-        const response = await request(url);
-        const body = await response.json();
-        if (!response.ok || !Array.isArray(body?.data?.findings)) throw new Error();
-        if (current) setRows(body.data.findings);
-      } catch {
-        if (current) setError(true);
-      }
-    }
-    void load();
-    return () => {
-      current = false;
-    };
-  }, [url, request]);
+  const state = useLoad(
+    useCallback(
+      (signal) =>
+        requestData(`/api/v1/domains/${encodeURIComponent(domain)}/lookalikes`, {
+          request,
+          signal,
+          validate: (data) => Array.isArray(data?.findings),
+          fallbackError: "Lookalike findings could not be loaded.",
+        }),
+      [domain, request],
+    ),
+  );
+  const rows = state.data?.findings;
   async function dismiss(id) {
     setBusy(true);
-    setError(false);
+    setDismissFailed(false);
     try {
       const response = await request(
         `/api/v1/domains/${encodeURIComponent(domain)}/lookalikes/${id}/dismiss`,
         { method: "POST" },
       );
       if (!response.ok || (await response.json())?.data?.dismissed !== true) throw new Error();
-      setRows((items) => items.filter((item) => item.id !== id));
+      state.setData({ ...state.data, findings: rows.filter((item) => item.id !== id) });
     } catch {
-      setError(true);
+      setDismissFailed(true);
     } finally {
       setBusy(false);
     }
@@ -50,8 +43,17 @@ function Findings({ domain, request }) {
         Review the 100 most recent open findings for {domain}. Dismissing a certificate leaves
         future issuances visible.
       </p>
-      {error && <p role="alert">Could not load or update findings. Refresh to retry.</p>}
-      {!rows && !error && <p>Loading findings…</p>}
+      {dismissFailed && (
+        <FieldError>The finding could not be dismissed. Choose Dismiss to try again.</FieldError>
+      )}
+      {state.status === "loading" && <RouteLoadingState label="Loading lookalike findings" />}
+      {state.status === "error" && (
+        <SurfaceError
+          detail={state.detail}
+          onRetry={state.retry}
+          title="Lookalike findings are unavailable"
+        />
+      )}
       {rows?.length === 0 && <p>No open findings.</p>}
       {rows?.map((row) => (
         <article key={row.id} className="space-y-2 rounded-lg border p-4">

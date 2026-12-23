@@ -1,32 +1,28 @@
 import { StatusWord } from "@m7kni/ui";
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { requestData, useLoad } from "./surface-shared.jsx";
 
 export async function loadRegistrations(request = defaultFetch, signal = undefined) {
-  const response =
-    signal === undefined
-      ? await request("/api/v1/registration")
-      : await request("/api/v1/registration", { signal });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(body?.error?.message ?? "Registration data is unavailable.");
-  }
-  if (
-    body?.status !== "ok" ||
-    !Array.isArray(body.data?.registrations) ||
-    !body.data.registrations.every(
-      (registration) =>
-        registration !== null &&
-        typeof registration === "object" &&
-        Array.isArray(registration.lockCodes) &&
-        Array.isArray(registration.nameservers),
-    )
-  )
-    throw new Error("Registration data is invalid.");
-  return body.data.registrations;
+  const { registrations } = await requestData("/api/v1/registration", {
+    request,
+    signal,
+    validate: (data) =>
+      Array.isArray(data?.registrations) &&
+      data.registrations.every(
+        (registration) =>
+          registration !== null &&
+          typeof registration === "object" &&
+          Array.isArray(registration.lockCodes) &&
+          Array.isArray(registration.nameservers),
+      ),
+    fallbackError: "Registration data is unavailable.",
+    invalidResponseError: "Registration data is invalid.",
+  });
+  return registrations;
 }
 
 export function registrationRefreshOutcomeMessage(item) {
@@ -50,38 +46,7 @@ export function registrationRefreshOutcomeMessage(item) {
 }
 
 export default function RegistrationPage({ request = defaultFetch }) {
-  const [state, setState] = useState({
-    registrations: [],
-    error: "",
-    loading: true,
-  });
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    let active = true;
-    const controller = new globalThis.AbortController();
-    setState({ registrations: [], error: "", loading: true });
-    void loadRegistrations(request, controller.signal).then(
-      (registrations) => {
-        if (active) setState({ registrations, error: "", loading: false });
-      },
-      (error) => {
-        if (active && error?.name !== "AbortError") {
-          setState({
-            registrations: [],
-            error:
-              error instanceof Error && error.message
-                ? error.message
-                : "Registration data is unavailable.",
-            loading: false,
-          });
-        }
-      },
-    );
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [request, retryToken]);
+  const state = useLoad(useCallback((signal) => loadRegistrations(request, signal), [request]));
 
   return (
     <section
@@ -102,25 +67,20 @@ export default function RegistrationPage({ request = defaultFetch }) {
           are not guarantees.
         </p>
       </header>
-      {state.loading ? <RouteLoadingState label="Loading registration state" /> : null}
-      {state.error ? (
+      {state.status === "loading" ? <RouteLoadingState label="Loading registration state" /> : null}
+      {state.status === "error" ? (
         <ErrorState
           title="Registration data could not load"
           action={
-            <Button
-              aria-label="Try again to load registration data"
-              onClick={() => setRetryToken((current) => current + 1)}
-            >
+            <Button aria-label="Try again to load registration data" onClick={state.retry}>
               Try again
             </Button>
           }
         >
-          {state.error}
+          {state.detail}
         </ErrorState>
       ) : null}
-      {!state.loading && !state.error ? (
-        <RegistrationView registrations={state.registrations} />
-      ) : null}
+      {state.status === "ready" ? <RegistrationView registrations={state.data} /> : null}
     </section>
   );
 }

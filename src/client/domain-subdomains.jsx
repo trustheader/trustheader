@@ -2,7 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { calloutClass } from "./shell-primitives.jsx";
+import { calloutClass, TableRegion } from "./shell-primitives.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
 const provenanceLabels = {
@@ -116,7 +116,10 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
           </p>
         </section>
       ) : (
-        <TableRegion label={`Scrollable subdomain policy coverage for ${domain} table`}>
+        <TableRegion
+          className="[&_table]:min-w-[58rem]"
+          label={`Scrollable subdomain policy coverage for ${domain} table`}
+        >
           <table>
             <caption>Subdomain policy coverage</caption>
             <thead>
@@ -159,18 +162,6 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
   );
 }
 
-function TableRegion({ label, children }) {
-  return (
-    <div
-      aria-label={label}
-      className="w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&_table]:min-w-[58rem] [&_table]:w-full [&_table]:border-collapse [&_table]:text-ink-soft [&_caption]:sr-only [&_th]:h-8 [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_thead_th]:text-ink-muted [&_tbody_th]:text-ink [&_td]:h-10 [&_td]:px-3 [&_td]:text-sm [&_tbody_tr]:border-t [&_tbody_tr]:border-border"
-      role="region"
-      tabIndex={0}
-    >
-      {children}
-    </div>
-  );
-}
 function coverageState(coverage) {
   if (coverage.status === "own-record")
     return (

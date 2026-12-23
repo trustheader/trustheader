@@ -2,7 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, calloutClass, ErrorState } from "./shell-primitives.jsx";
+import { Button, calloutClass, ErrorState, TableRegion } from "./shell-primitives.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
 
 export function reporterCoveragePath(domain) {
@@ -110,7 +110,10 @@ export function ReporterCoverage({ data, domain, onRetry = undefined }) {
     );
   return (
     <div className="grid min-w-0 gap-6">
-      <TableRegion label={`Scrollable reporter receipt coverage for ${domain} table`}>
+      <TableRegion
+        className="[&_table]:min-w-[52rem]"
+        label={`Scrollable reporter receipt coverage for ${domain} table`}
+      >
         <table>
           <caption>Observed reporters</caption>
           <thead>
@@ -182,18 +185,6 @@ function ExpectedReporterBoundary({ coverage }) {
       <h2 className="text-base font-semibold">Never-reported reporters</h2>
       <p className="mt-1 text-sm text-ink-soft">{coverage.detail}</p>
     </section>
-  );
-}
-function TableRegion({ label, children }) {
-  return (
-    <div
-      aria-label={label}
-      className="w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&_table]:min-w-[52rem] [&_table]:w-full [&_table]:border-collapse [&_table]:text-ink-soft [&_caption]:sr-only [&_th]:h-8 [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_thead_th]:text-ink-muted [&_tbody_th]:text-ink [&_td]:h-10 [&_td]:px-3 [&_td]:text-sm [&_tbody_tr]:border-t [&_tbody_tr]:border-border"
-      role="region"
-      tabIndex={0}
-    >
-      {children}
-    </div>
   );
 }
 const linkClass =

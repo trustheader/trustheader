@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { calloutClass } from "./shell-primitives.jsx";
-import { SurfaceError } from "./surface-shared.jsx";
+import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
+import { pageDomain, requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 const evidenceCopy = {
   observed: "Observed traffic",
@@ -134,53 +134,18 @@ export function SpfActivityResults({ activity }) {
 
 export default function DomainSpfActivityPage({ domain, request = defaultFetch }) {
   const [rangeDays, setRangeDays] = useState(30);
-  const [state, setState] = useState(
-    /** @type {{status:string,activity?:object,message?:string,retryable?:boolean}} */ ({
-      status: "loading",
-      activity: null,
-    }),
+  const state = useLoad(
+    useCallback(
+      async (signal) =>
+        requestData(spfActivityHref(pageDomain(domain), rangeDays), {
+          request,
+          signal,
+          validate: isSpfActivity,
+          fallbackError: "SPF activity could not be loaded.",
+        }),
+      [domain, rangeDays, request],
+    ),
   );
-  const [retryToken, setRetryToken] = useState(0);
-
-  useEffect(() => {
-    const normalized = domain?.trim().toLowerCase() ?? "";
-    if (normalized === "") {
-      setState({
-        status: "error",
-        activity: null,
-        message: "The monitored domain is invalid.",
-        retryable: false,
-      });
-      return undefined;
-    }
-    const controller = new AbortController();
-    let cancelled = false;
-    setState({ status: "loading", activity: null });
-    void request(spfActivityHref(normalized, rangeDays), {
-      headers: { accept: "application/json" },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const body = await response.json().catch(() => null);
-        if (!response.ok || !isSpfActivityResponse(body)) {
-          throw new Error(body?.error?.message ?? "SPF activity could not be loaded.");
-        }
-        if (!cancelled) setState({ status: "ready", activity: body.data });
-      })
-      .catch((error) => {
-        if (cancelled || error?.name === "AbortError") return;
-        setState({
-          status: "error",
-          activity: null,
-          message: error instanceof Error ? error.message : "SPF activity could not be loaded.",
-          retryable: true,
-        });
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [domain, rangeDays, request, retryToken]);
 
   return (
     <section
@@ -216,28 +181,23 @@ export default function DomainSpfActivityPage({ domain, request = defaultFetch }
           </select>
         </label>
       </header>
-      {state.status === "loading" ? <p aria-live="polite">Loading SPF activity…</p> : null}
+      {state.status === "loading" ? <RouteLoadingState label="Loading SPF activity" /> : null}
       {state.status === "error" ? (
         <SurfaceError
-          detail={state.message}
-          onRetry={state.retryable ? () => setRetryToken((current) => current + 1) : undefined}
+          detail={state.detail}
+          onRetry={state.retry}
           title="SPF activity is unavailable"
         />
       ) : null}
-      {state.status === "ready" ? <SpfActivityResults activity={state.activity} /> : null}
+      {state.status === "ready" ? <SpfActivityResults activity={state.data} /> : null}
     </section>
   );
 }
 
-function isSpfActivityResponse(value) {
+function isSpfActivity(data) {
   return (
-    value !== null &&
-    typeof value === "object" &&
-    value.status === "ok" &&
-    value.data !== null &&
-    typeof value.data === "object" &&
-    Array.isArray(value.data.terms) &&
-    Array.isArray(value.data.caveats) &&
-    value.data.prunePreview?.publishes === false
+    Array.isArray(data?.terms) &&
+    Array.isArray(data.caveats) &&
+    data.prunePreview?.publishes === false
   );
 }

@@ -6,7 +6,7 @@ import DomainDependenciesPage, {
   DependencyList,
   DependencyLoadState,
   dependenciesHref,
-  isDependencyResponse,
+  isDependencyData,
 } from "../../src/client/domain-dependencies.jsx";
 
 describe("domain dependency section", () => {
@@ -64,21 +64,12 @@ describe("domain dependency section", () => {
   });
 
   it("rejects a response whose domain or dependency provenance is invalid", () => {
-    const valid = {
-      status: "ok",
-      data: { policyDomain: "example.invalid", dependencies: [dependency({})] },
-    };
-    expect(isDependencyResponse(valid, "example.invalid")).toBe(true);
-    expect(isDependencyResponse(valid, "other.invalid")).toBe(false);
+    const valid = { policyDomain: "example.invalid", dependencies: [dependency({})] };
+    expect(isDependencyData(valid, "example.invalid")).toBe(true);
+    expect(isDependencyData(valid, "other.invalid")).toBe(false);
     expect(
-      isDependencyResponse(
-        {
-          ...valid,
-          data: {
-            ...valid.data,
-            dependencies: [{ ...dependency({}), checkedAt: null }],
-          },
-        },
+      isDependencyData(
+        { ...valid, dependencies: [{ ...dependency({}), checkedAt: null }] },
         "example.invalid",
       ),
     ).toBe(false);
