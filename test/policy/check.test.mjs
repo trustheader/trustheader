@@ -487,6 +487,42 @@ describe("Workers policy check", () => {
     );
   });
 
+  it.each([
+    "export async function handle(request) { return request.json(); }\n",
+    "export async function handle(request) { return (request as Request).json(); }\n",
+    "export async function handle(request) { return request?.text(); }\n",
+    "export async function handle(req) { return req.clone().arrayBuffer(); }\n",
+    "export async function handle(incoming) { return new Response(incoming.body).json(); }\n",
+  ])("rejects an API route that reads a body without a limit: %s", (source) => {
+    const root = createFixture();
+    mkdirSync(path.join(root, "src/api/modules"), { recursive: true });
+    writeFileSync(path.join(root, "src/api/modules/new-route.ts"), source);
+
+    expect(runPolicy(root)).toContain(
+      "Request body policy: src/api/modules/new-route.ts reads a whole body with no size limit.",
+    );
+  });
+
+  it("allows a bounded request read and an upstream response in an API route", () => {
+    const root = createFixture();
+    writeFileSync(
+      path.join(root, "src/api/new-route.ts"),
+      `import { readJsonBody } from "./request-body";
+       export async function handle(request) {
+         const body = await readJsonBody(request, 1_024);
+         const response = await lookup(body);
+         return Response.json(await response.json());
+       }\n`,
+    );
+    // The same call is outside this rule when the file is not an API route.
+    writeFileSync(
+      path.join(root, "src/shared/reader.ts"),
+      "export async function read(request) { return request.json(); }\n",
+    );
+
+    expect(runPolicy(root)).not.toContain("Request body policy:");
+  });
+
   it("allows a shorthand property for a locally bound fetch", () => {
     const output = runPolicy(
       createFixture({
