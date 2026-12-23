@@ -15,6 +15,8 @@ export function domainBimiReportingHref(domain) {
 }
 
 export default function DomainBimiPage({ domain, request = defaultFetch }) {
+  // Held here because the assets panel closes while the page reads the state an upload changed.
+  const [message, setMessage] = useState(null);
   const hosted = useLoad(
     useCallback(
       async (signal) =>
@@ -67,15 +69,20 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
         />
       ) : null}
       {hosted.status === "ready" ? (
-        <HostedBimiAssets data={hosted.data} request={request} refresh={hosted.retry} />
+        <HostedBimiAssets
+          data={hosted.data}
+          message={message}
+          refresh={hosted.retry}
+          request={request}
+          setMessage={setMessage}
+        />
       ) : null}
       <BimiReportingPanel state={reporting} />
     </section>
   );
 }
 
-function HostedBimiAssets({ data, request, refresh }) {
-  const [message, setMessage] = useState(null);
+function HostedBimiAssets({ data, message, refresh, request, setMessage }) {
   const upload = async (event, kind) => {
     const input = event.currentTarget;
     const file = input.files?.[0];
