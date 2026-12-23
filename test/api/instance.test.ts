@@ -18,7 +18,9 @@ describe("instance API", () => {
   it("registers one authenticated read and reports demo mode without tenant details", async () => {
     const response = await handle(request("/api/v1/instance"), dependencies("true"));
 
-    expect(routes).toEqual([{ method: "GET", path: "/api/v1/instance" }]);
+    expect(routes).toEqual([
+      { method: "GET", path: "/api/v1/instance", access: "authenticated", handler: handle },
+    ]);
     expect(response?.status).toBe(200);
     await expect(response?.json()).resolves.toEqual({
       apiVersion: "v1",

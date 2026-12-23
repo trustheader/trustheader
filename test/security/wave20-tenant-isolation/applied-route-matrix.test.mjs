@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { API_V1_ROUTES } from "../../../src/api/routes";
 import { handleAppRequest, PendingChangeDetector } from "../../../src/workers/app";
+import { CHANGE_ACCESS, READ_ACCESS } from "../../api/route-access";
 import { loadMigrations } from "../../support/migrated-database";
 import { routeInventory, routeKey } from "../wave17-tenant-isolation/route-inventory.mjs";
 
@@ -37,7 +38,7 @@ const FOREIGN_MARKER = "foreign-marker";
 const FOREIGN_CORRESPONDENT = `${FOREIGN_MARKER}.example.invalid`;
 
 describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
-  it("executes every mounted route, bounds every side-effect family, and proves teardown", async () => {
+  async function fixture() {
     const sqlite = migratedDatabase();
     const database = d1Database(sqlite);
     const archive = memoryBucket();
@@ -93,6 +94,148 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
           email: "synthetic-operator@example.invalid",
         }),
     };
+    return {
+      sqlite,
+      archive,
+      referenceData,
+      queue,
+      coordinators,
+      email,
+      reportAuthDns,
+      identifiers,
+      env,
+      verification,
+    };
+  }
+
+  it.each([
+    ["viewer", 62],
+    ["operator", 112],
+    ["admin", 124],
+  ])("checks every route as %s", async (role, count) => {
+    const {
+      sqlite,
+      archive,
+      referenceData,
+      queue,
+      coordinators,
+      email,
+      reportAuthDns,
+      identifiers,
+      env,
+      verification,
+    } = await fixture();
+    try {
+      const access = { ...READ_ACCESS, ...CHANGE_ACCESS };
+      const probes = [...foreignAndCollectionProbes(identifiers), ...createOnlyProbes()];
+      expect(Object.keys(access)).toHaveLength(124);
+      expect(probes.map((p) => p.key).sort()).toEqual(Object.keys(access).sort());
+      expect(API_V1_ROUTES.map(routeKey).sort()).toEqual(Object.keys(access).sort());
+      const caller =
+        role === "admin"
+          ? verification
+          : { verifyToken: async () => ({ sub: role, email: `${role}@example.invalid` }) };
+      if (role === "operator")
+        sqlite
+          .prepare(
+            `INSERT INTO identity_role (tenant_id, identity_key, role, updated_at, updated_by) VALUES (?, 'operator@example.invalid', 'operator', ?, 'synthetic-admin')`,
+          )
+          .run(TENANT_A, NOW);
+      const permitted = ({ key }) =>
+        role === "admin" ||
+        access[key] === "viewer" ||
+        (role === "operator" && access[key] === "operator");
+      const allowed = probes.filter(permitted);
+      expect(allowed).toHaveLength(count);
+      const before = sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators);
+      for (const probe of probes.filter((p) => !permitted(p))) {
+        const auditBefore = tenantTableCount(sqlite, "audit_event", TENANT_A);
+        const result = await executeProbe(probe, env, caller);
+        expect(result.status, probe.key).toBe(403);
+        expect(JSON.parse(result.body), probe.key).toEqual({
+          apiVersion: "v1",
+          status: "error",
+          error: { code: "access-denied", message: "Access denied" },
+        });
+        const audited = !probe.key.startsWith("GET ") || probe.key === "GET /api/v1/relay";
+        expect(tenantTableCount(sqlite, "audit_event", TENANT_A) - auditBefore, probe.key).toBe(
+          Number(audited),
+        );
+      }
+      expect(sideEffectSnapshot(sqlite, archive, referenceData, queue, coordinators)).toEqual(
+        before,
+      );
+      expect(email.send).not.toHaveBeenCalled();
+      for (const operation of Object.values(reportAuthDns))
+        expect(operation).not.toHaveBeenCalled();
+      for (const probe of allowed) {
+        const result = await executeProbe(probe, env, caller);
+        expect(result.status, `${probe.key}: ${result.body}`).toBe(probe.expectedStatus);
+        expect(result.foreignMarkerCount, probe.key).toBe(0);
+      }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves bootstrap restrictions, selective role lookup and literal dispatch", async () => {
+    const { sqlite, env, verification, identifiers, archive } = await fixture();
+    try {
+      const bootstrap = { ...env, ACCESS_ADMIN_IDENTITIES: "" };
+      const restricted = foreignAndCollectionProbes(identifiers).filter(
+        (p) => p.key.endsWith("/provider-dns") || p.key.endsWith("/hosted-mta-sts"),
+      );
+      expect(restricted).toHaveLength(2);
+      for (const probe of restricted) {
+        expect((await executeProbe(probe, bootstrap, verification)).status, probe.key).toBe(403);
+      }
+      const getStatus = async (path, environment, caller) =>
+        (await executeRequest(request("GET", `/api/v1/${path}`), environment, caller)).status;
+      expect(await getStatus("roles", bootstrap, verification)).toBe(200);
+      const unresolved = { verifyToken: async () => ({ sub: "no-role-key" }) };
+      expect(await getStatus("domains", env, unresolved)).toBe(200);
+      expect(await getStatus("audit", env, unresolved)).toBe(403);
+      for (const [path, status] of [
+        ["sources/onboarding", 200],
+        ["reports/import", 405],
+        ["reports/reprocess", 405],
+        ["overview/", 404],
+        ["unknown", 404],
+      ])
+        expect(await getStatus(path, env, verification), path).toBe(status);
+      const failure = seedReport(sqlite, TENANT_A, "dmarc-failure", SHARED_DOMAIN, "own-failure");
+      const key = "raw/dmarc-aggregate/2026-08-23/01K3C000000000000000000000.xml";
+      sqlite
+        .prepare("UPDATE report SET r2_key=? WHERE id=? AND tenant_id=?")
+        .run(key, failure, TENANT_A);
+      await archive.put(key, "mixed archive");
+      const viewer = {
+        verifyToken: async () => ({ sub: "viewer", email: "viewer@example.invalid" }),
+      };
+      for (const id of [failure, identifiers.ownReportId]) {
+        expect(await getStatus(`reports/${id}/raw`, env, viewer)).toBe(403);
+        expect(await getStatus(`reports/${id}/raw`, env, verification)).toBe(200);
+      }
+      expect(await getStatus(`reports/${failure}/evidence`, env, viewer)).toBe(403);
+      expect(await getStatus(`reports/${identifiers.ownReportId}/evidence`, env, viewer)).toBe(200);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("executes every mounted route, bounds every side-effect family, and proves teardown", async () => {
+    const {
+      sqlite,
+      archive,
+      referenceData,
+      queue,
+      coordinators,
+      email,
+      reportAuthDns,
+      identifiers,
+      env,
+      verification,
+    } = await fixture();
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();

@@ -16,11 +16,21 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 import { readJsonBody } from "../request-body";
 
 export const SOURCE_ENTITIES_PATH = "/api/v1/source-entities";
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/source-entities" },
-  { method: "PATCH", path: "/api/v1/source-entities/:entityKey" },
-  { method: "POST", path: "/api/v1/source-entities/decisions" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/source-entities", access: "authenticated", handler: handle },
+  {
+    method: "PATCH",
+    path: "/api/v1/source-entities/:entityKey",
+    access: "operator",
+    handler: handle,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/source-entities/decisions",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 const BULK_PATH = `${SOURCE_ENTITIES_PATH}/decisions`;
 const MAX_BULK_ENTITIES = 100;

@@ -16,9 +16,9 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 const SUBDOMAINS_PATH = "/api/v1/subdomains";
 const allowedQueryKeys = new Set(["policyDomain"]);
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/subdomains" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/subdomains", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

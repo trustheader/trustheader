@@ -64,7 +64,7 @@ export async function handleReportSurface(
   request: Request,
   dependencies: ProductSurfaceDependencies,
 ): Promise<Response> {
-  const auth = await authenticateIdentity(request, dependencies);
+  const auth = await authenticateIdentity(request, dependencies, true);
   if ("error" in auth) return auth.error;
   if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (
@@ -341,12 +341,14 @@ export async function handleTlsSurface(
 async function authenticateIdentity(
   request: Request,
   dependencies: ProductSurfaceDependencies,
+  resolveReadRole = false,
 ): Promise<{ readonly identity: JWTPayload } | { readonly error: Response }> {
   try {
     const identity = await authenticateAccessRequest(
       request,
       dependencies.accessEnvironment,
       dependencies.accessVerification,
+      resolveReadRole,
     );
     return { identity };
   } catch (error) {

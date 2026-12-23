@@ -10,9 +10,9 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
 
 export const REGISTRATION_PATH = "/api/v1/registration";
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/registration" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/registration", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export interface RegistrationItem {
   readonly domain: string;

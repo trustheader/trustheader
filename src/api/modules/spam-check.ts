@@ -34,9 +34,9 @@ export interface SpamCheckDependencies extends ApiHandlerDependencies {
   };
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "POST", path: "/api/v1/spam-check" },
-];
+export const routes = [
+  { method: "POST", path: "/api/v1/spam-check", access: "operator", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

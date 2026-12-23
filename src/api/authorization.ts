@@ -1,7 +1,6 @@
 import type { JWTPayload } from "jose";
 
-import { accessAuthorizationFromPayload } from "../security/roles";
-import { DIAGNOSTICS_COUNTER_REBUILD_PATH } from "./diagnostics";
+import { type AccessAuthorization, accessAuthorizationFromPayload } from "../security/roles";
 import type { ApiRouteDescriptor } from "./contract";
 
 export interface AuthorizationDecision {
@@ -9,27 +8,34 @@ export interface AuthorizationDecision {
   readonly reason: "allowed" | "access-denied";
 }
 
+/** Apply the declared rule, including checks deferred until the handler has validated its context. */
+export function permitsAccess(
+  authorization: AccessAuthorization | null,
+  access: ApiRouteDescriptor["access"],
+): boolean {
+  switch (access) {
+    case "authenticated":
+    case "with-role":
+      return true;
+    case "admin":
+    case "audited-admin":
+    case "admin-after-configuration":
+      return authorization?.role === "admin";
+    case "non-bootstrap-operator":
+    case "operator":
+      return (
+        (authorization?.role === "operator" || authorization?.role === "admin") &&
+        (access === "operator" || !authorization.bootstrapOpen)
+      );
+  }
+}
+
 export async function authorize(
   identity: JWTPayload,
-  route: ApiRouteDescriptor,
+  route: Pick<ApiRouteDescriptor, "access">,
   _request: Request,
 ): Promise<AuthorizationDecision> {
-  const authorization = accessAuthorizationFromPayload(identity);
-  if (authorization === null) return denied();
-  if (authorization.role === "admin") return allowed();
-  if (authorization.role === "viewer") return denied();
-  return route.path.startsWith("/api/v1/roles") ||
-    route.path === DIAGNOSTICS_COUNTER_REBUILD_PATH ||
-    route.path.startsWith("/api/v1/proof-dns/") ||
-    route.path === "/api/v1/relay"
-    ? denied()
-    : allowed();
-}
-
-function allowed(): AuthorizationDecision {
-  return { allowed: true, reason: "allowed" };
-}
-
-function denied(): AuthorizationDecision {
-  return { allowed: false, reason: "access-denied" };
+  return permitsAccess(accessAuthorizationFromPayload(identity), route.access)
+    ? { allowed: true, reason: "allowed" }
+    : { allowed: false, reason: "access-denied" };
 }

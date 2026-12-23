@@ -73,7 +73,7 @@ describe("OpenAPI v1 artifact", () => {
     );
 
     expect(sortedRoutes(operations.map(({ method, path }) => ({ method, path })))).toEqual(
-      sortedRoutes(API_V1_ROUTES),
+      sortedRoutes(API_V1_ROUTES.map(({ method, path }) => ({ method, path }))),
     );
     for (const operation of operations) {
       expect(operation.operationId).toEqual(expect.any(String));

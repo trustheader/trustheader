@@ -10,9 +10,9 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 
 export const INBOUND_POSTURE_PATH = "/api/v1/inbound/posture";
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/inbound/posture" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/inbound/posture", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export interface InboundPostureApiDependencies extends InboundExtractionLossReadDependencies {
   readonly accessEnvironment: Parameters<typeof authenticateAccessRequest>[1];

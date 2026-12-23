@@ -32,14 +32,14 @@ describe("API role authorization", () => {
     await expect(
       authorize(
         operator,
-        { method: "POST", path: "/api/v1/relay" },
+        declared("POST", "/api/v1/relay"),
         new Request("https://dashboard.example.invalid/api/v1/relay", { method: "POST" }),
       ),
     ).resolves.toMatchObject({ allowed: false });
     await expect(
       authorize(
         operator,
-        { method: "POST", path: DIAGNOSTICS_COUNTER_REBUILD_PATH },
+        declared("POST", DIAGNOSTICS_COUNTER_REBUILD_PATH),
         new Request(`https://dashboard.example.invalid${DIAGNOSTICS_COUNTER_REBUILD_PATH}`, {
           method: "POST",
         }),
@@ -48,7 +48,7 @@ describe("API role authorization", () => {
     await expect(
       authorize(
         identity("viewer"),
-        { method: "POST", path: DIAGNOSTICS_COUNTER_REBUILD_PATH },
+        declared("POST", DIAGNOSTICS_COUNTER_REBUILD_PATH),
         new Request(`https://dashboard.example.invalid${DIAGNOSTICS_COUNTER_REBUILD_PATH}`, {
           method: "POST",
         }),
@@ -58,7 +58,7 @@ describe("API role authorization", () => {
       await expect(
         authorize(
           operator,
-          { method: "POST", path },
+          declared("POST", path),
           new Request(`https://dashboard.example.invalid${path}`, { method: "POST" }),
         ),
       ).resolves.toMatchObject({ allowed: false });
@@ -66,14 +66,14 @@ describe("API role authorization", () => {
     await expect(
       authorize(
         operator,
-        { method: "POST", path: "/api/v1/assessments" },
+        declared("POST", "/api/v1/assessments"),
         new Request("https://dashboard.example.invalid/api/v1/assessments", { method: "POST" }),
       ),
     ).resolves.toMatchObject({ allowed: true });
   });
 
   it("allows an admin and fails closed without a resolved role", async () => {
-    const route = { method: "DELETE", path: "/api/v1/domains/:domain" };
+    const route = declared("DELETE", "/api/v1/domains/:domain");
     await expect(authorize(identity("admin"), route, request(route))).resolves.toMatchObject({
       allowed: true,
     });
@@ -84,6 +84,12 @@ describe("API role authorization", () => {
     });
   });
 });
+
+function declared(method: string, path: string) {
+  const route = API_V1_ROUTES.find((entry) => entry.method === method && entry.path === path);
+  if (!route) throw new Error(`Missing declaration: ${method} ${path}`);
+  return route;
+}
 
 function identity(role: "admin" | "operator" | "viewer") {
   return attachAccessAuthorization(

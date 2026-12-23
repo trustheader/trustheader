@@ -40,10 +40,15 @@ export interface MtaStsInitialPreparationApiDependencies {
   readonly mtaStsPublication?: MtaStsPublicationService;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/domains/:domain/mta-sts" },
-  { method: "PUT", path: "/api/v1/domains/:domain/mta-sts" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain/mta-sts",
+    access: "authenticated",
+    handler: handle,
+  },
+  { method: "PUT", path: "/api/v1/domains/:domain/mta-sts", access: "operator", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

@@ -11,10 +11,10 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
 import { readRequestJsonObject } from "../request-body";
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/relay" },
-  { method: "POST", path: "/api/v1/relay" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/relay", access: "audited-admin", handler: handle },
+  { method: "POST", path: "/api/v1/relay", access: "admin", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export interface RelayApiDependencies {
   readonly relayCredentials?: RelayCredentialStore;
@@ -29,7 +29,12 @@ export async function handle(
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== "/api/v1/relay") return null;
   try {
-    await authenticateAccessRequest(request, context.accessEnvironment, context.accessVerification);
+    await authenticateAccessRequest(
+      request,
+      context.accessEnvironment,
+      context.accessVerification,
+      true,
+    );
   } catch (error) {
     return apiAccessErrorResponse(error);
   }

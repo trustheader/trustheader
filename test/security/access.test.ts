@@ -17,6 +17,7 @@ import {
   verifyAccessJwt,
   withVerifiedAccessIdentity,
 } from "../../src/security/access";
+import { authenticateApiRequest } from "../../src/api/routes";
 import { accessAuthorizationFromPayload } from "../../src/security/roles";
 import { handleAppRequest } from "../../src/workers/app";
 
@@ -445,7 +446,7 @@ describe("Access-only authentication", () => {
     expect(verifyToken).toHaveBeenCalledOnce();
   });
 
-  it("preserves ACCESS_ADMIN_IDENTITIES_STORE during role resolution inside authenticateAccessRequest", async () => {
+  it("preserves ACCESS_ADMIN_IDENTITIES_STORE during API role resolution", async () => {
     const adminStore = {
       get: vi.fn(() => Promise.resolve("StoredAdmin@example.invalid")),
     };
@@ -460,7 +461,7 @@ describe("Access-only authentication", () => {
       })),
     };
 
-    const identity = await authenticateAccessRequest(
+    const identity = await authenticateApiRequest(
       new Request("https://dashboard.example.invalid/api/v1/roles", {
         method: "GET",
         headers: { "cf-access-jwt-assertion": "signed-access-token" },
@@ -493,7 +494,7 @@ describe("Access-only authentication", () => {
       ACCESS_POLICY_AUD: audience,
     };
 
-    const first = await authenticateAccessRequest(request, env, { verifyToken });
+    const first = await authenticateApiRequest(request, env, { verifyToken });
     const cachedOptions = withVerifiedAccessIdentity({ verifyToken }, request, first);
     const second = await authenticateAccessRequest(request, env, cachedOptions);
 

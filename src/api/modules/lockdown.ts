@@ -21,10 +21,10 @@ const allowedPostQueryKeys = new Set(["policyDomain"]);
 const MAX_REFRESH_DOMAINS = 32;
 const OBSERVED_MESSAGE_WINDOW_SECONDS = 30 * 86_400;
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/lockdown" },
-  { method: "POST", path: "/api/v1/lockdown/verify" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/lockdown", access: "authenticated", handler: handle },
+  { method: "POST", path: "/api/v1/lockdown/verify", access: "operator", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export type LockdownRecordKind = "mx-null" | "spf" | "dmarc";
 export type LockdownStatus = "locked" | "record-drift" | "sending-observed" | "unverified";

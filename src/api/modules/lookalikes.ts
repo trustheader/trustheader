@@ -3,10 +3,20 @@ import { apiError, apiSuccess, hasRequestBody } from "../http";
 export interface LookalikeDependencies {
   readonly lookalikeDatabase?: D1Database;
 }
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/domains/:domain/lookalikes" },
-  { method: "POST", path: "/api/v1/domains/:domain/lookalikes/:id/dismiss" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain/lookalikes",
+    access: "authenticated",
+    handler: handle,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/domains/:domain/lookalikes/:id/dismiss",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 export async function handle(
   request: Request,
   context: LookalikeDependencies & { tenantId: string },

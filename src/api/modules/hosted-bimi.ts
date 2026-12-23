@@ -20,11 +20,26 @@ export interface HostedBimiApiDependencies {
   readonly hostedBimiPublicBaseUrl?: string;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/domains/:domain/hosted-bimi" },
-  { method: "PUT", path: "/api/v1/domains/:domain/hosted-bimi/logo" },
-  { method: "PUT", path: "/api/v1/domains/:domain/hosted-bimi/certificate" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/domains/:domain/hosted-bimi",
+    access: "authenticated",
+    handler: handle,
+  },
+  {
+    method: "PUT",
+    path: "/api/v1/domains/:domain/hosted-bimi/logo",
+    access: "operator",
+    handler: handle,
+  },
+  {
+    method: "PUT",
+    path: "/api/v1/domains/:domain/hosted-bimi/certificate",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

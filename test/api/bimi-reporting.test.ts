@@ -32,7 +32,14 @@ describe("BIMI reporting API", () => {
       dependencies({ load }),
     );
 
-    expect(routes).toEqual([{ method: "GET", path: "/api/v1/domains/:domain/bimi-reporting" }]);
+    expect(routes).toEqual([
+      {
+        method: "GET",
+        path: "/api/v1/domains/:domain/bimi-reporting",
+        access: "authenticated",
+        handler: handle,
+      },
+    ]);
     expect(response?.status).toBe(200);
     await expect(response?.json()).resolves.toMatchObject({
       status: "ok",

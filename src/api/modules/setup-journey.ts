@@ -40,9 +40,9 @@ interface SourceClassificationStats {
 
 const allowedQueryKeys = new Set(["policyDomain"]);
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/setup-journey" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/setup-journey", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

@@ -10,9 +10,14 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 
 export const TLS_POLICY_EFFECTIVENESS_PATH = "/api/v1/tls-policy-effectiveness";
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/tls-policy-effectiveness" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/tls-policy-effectiveness",
+    access: "authenticated",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 interface TlsPolicyHandlerDependencies extends ApiHandlerDependencies {
   readonly tlsPolicyEffectiveness?: TlsPolicyEffectivenessRepository;

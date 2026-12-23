@@ -15,10 +15,20 @@ import {
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import { type InboundSignalsRepository, unavailableInboundQuality } from "./inbound-signals";
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/inbound/correspondents" },
-  { method: "GET", path: "/api/v1/inbound/correspondents/:domain" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/inbound/correspondents",
+    access: "authenticated",
+    handler: handle,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/inbound/correspondents/:domain",
+    access: "authenticated",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 const collectionPath = "/api/v1/inbound/correspondents";
 

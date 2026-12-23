@@ -23,10 +23,15 @@ export interface ChannelDeliveryHandlerDependencies {
   readonly channelDeliveries?: ChannelDeliveryLogStore;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/channel-deliveries" },
-  { method: "PUT", path: "/api/v1/channel-deliveries/:channelId/headers" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/channel-deliveries", access: "authenticated", handler: handle },
+  {
+    method: "PUT",
+    path: "/api/v1/channel-deliveries/:channelId/headers",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

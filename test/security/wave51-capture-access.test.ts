@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TenantDatabase, TenantStatement } from "../../src/data/tenant";
-import { authenticateAccessRequest } from "../../src/security/access";
+import { authenticateApiRequest } from "../../src/api/routes";
 import { accessAuthorizationFromPayload } from "../../src/security/roles";
 
 function roleDatabase(fails = false): TenantDatabase {
@@ -32,7 +32,7 @@ const verification = { verifyToken: async () => ({ common_name: "fixture-operato
 
 describe("capture status resolves the established Access role", () => {
   it("attaches a stored operator role to the exact GET status path", async () => {
-    const payload = await authenticateAccessRequest(
+    const payload = await authenticateApiRequest(
       request(),
       { ...environment, DB: roleDatabase() },
       verification,
@@ -46,16 +46,12 @@ describe("capture status resolves the established Access role", () => {
 
   it("fails closed when the status role lookup fails", async () => {
     await expect(
-      authenticateAccessRequest(
-        request(),
-        { ...environment, DB: roleDatabase(true) },
-        verification,
-      ),
+      authenticateApiRequest(request(), { ...environment, DB: roleDatabase(true) }, verification),
     ).rejects.toThrow("role storage unavailable");
   });
 
   it("preserves ordinary GET authentication for a neighboring path", async () => {
-    const payload = await authenticateAccessRequest(
+    const payload = await authenticateApiRequest(
       request("/api/v1/inbound/capture-window-extra"),
       { ...environment, DB: roleDatabase(true) },
       verification,

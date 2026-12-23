@@ -18,9 +18,9 @@ import {
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/inbound/signals" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/inbound/signals", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 const SIGNALS_PATH = "/api/v1/inbound/signals";
 const MAX_SIGNAL_ROWS = 100;

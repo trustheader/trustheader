@@ -9,9 +9,9 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "..
 const REPORTER_COVERAGE_PATH = "/api/v1/reporter-coverage";
 const allowedQueryKeys = new Set(["policyDomain"]);
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/reporter-coverage" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/reporter-coverage", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

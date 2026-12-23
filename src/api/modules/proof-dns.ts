@@ -30,11 +30,16 @@ export interface ProofDnsApi {
   proofHostedSpfFixtureTeardown(input: { readonly policyDomain: string }): Promise<ProofDnsResult>;
 }
 
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "POST", path: "/api/v1/proof-dns/scratch" },
-  { method: "POST", path: "/api/v1/proof-dns/teardown" },
-  { method: "POST", path: "/api/v1/proof-dns/hosted-spf-fixture-teardown" },
-];
+export const routes = [
+  { method: "POST", path: "/api/v1/proof-dns/scratch", access: "admin", handler: handle },
+  { method: "POST", path: "/api/v1/proof-dns/teardown", access: "admin", handler: handle },
+  {
+    method: "POST",
+    path: "/api/v1/proof-dns/hosted-spf-fixture-teardown",
+    access: "admin",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

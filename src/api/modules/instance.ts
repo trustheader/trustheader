@@ -3,7 +3,9 @@ import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
 export const INSTANCE_PATH = "/api/v1/instance";
-export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/instance" }];
+export const routes = [
+  { method: "GET", path: "/api/v1/instance", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 interface InstanceModuleDependencies extends ApiHandlerDependencies {
   readonly demoMode?: string;

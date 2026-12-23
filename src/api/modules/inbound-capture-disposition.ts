@@ -1,5 +1,6 @@
 import type { InboundCaptureDispositionStore } from "../../features/inbound/capture-disposition";
 import { authenticateAccessRequest } from "../../security/access";
+import { permitsAccess } from "../authorization";
 import { accessAuthorizationFromPayload } from "../../security/roles";
 import {
   type ApiHandlerDependencies,
@@ -10,10 +11,20 @@ import {
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
 export const INBOUND_CAPTURE_DISPOSITION_PATH = "/api/v1/inbound/capture-disposition";
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/inbound/capture-disposition" },
-  { method: "POST", path: "/api/v1/inbound/capture-disposition" },
-];
+export const routes = [
+  {
+    method: "GET",
+    path: "/api/v1/inbound/capture-disposition",
+    access: "operator",
+    handler: handle,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/inbound/capture-disposition",
+    access: "operator",
+    handler: handle,
+  },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 interface InboundCaptureDispositionHandlerDependencies extends ApiHandlerDependencies {
   readonly captureDisposition?: InboundCaptureDispositionStore;
@@ -33,15 +44,13 @@ export async function handle(
       request,
       context.accessEnvironment,
       context.accessVerification,
+      true,
     );
     authorization = accessAuthorizationFromPayload(identity);
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (
-    authorization === null ||
-    (authorization.role !== "admin" && authorization.role !== "operator")
-  ) {
+  if (!permitsAccess(authorization, routes[0].access)) {
     return apiError(403, "access-denied", "Access denied");
   }
   if (url.search !== "" || hasRequestBody(request)) return apiInvalidRequest("Invalid request");

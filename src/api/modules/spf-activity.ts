@@ -11,9 +11,9 @@ import {
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
 export const SPF_ACTIVITY_PATH = "/api/v1/spf-activity";
-export const routes: readonly ApiRouteDescriptor[] = [
-  { method: "GET", path: "/api/v1/spf-activity" },
-];
+export const routes = [
+  { method: "GET", path: "/api/v1/spf-activity", access: "authenticated", handler: handle },
+] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
   request: Request,

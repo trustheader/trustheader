@@ -46,7 +46,7 @@ import {
   createD1TenantAssessmentStore,
   createD1TenantReportStore,
 } from "../api/repository";
-import { routeApiV1Request } from "../api/routes";
+import { authenticateApiRequest, routeApiV1Request } from "../api/routes";
 import { createAuditRecorder, createD1AuditStore } from "../audit/recorder";
 import { AuthenticatedApiRateLimiter as AuthenticatedApiRateLimiterBase } from "../coordination/authenticated-api-rate-limiter";
 import type { TenantCoordinator } from "../coordination/tenant-coordinator";
@@ -487,7 +487,7 @@ export async function handleAppRequest(
         ...(await resolveAccessEnvironment({ ...env, DEFAULT_TENANT_ID: tenantId })),
         DEFAULT_TENANT_ID: tenantId,
       };
-      identity = await authenticateAccessRequest(request, accessEnvironment, verification);
+      identity = await authenticateApiRequest(request, accessEnvironment, verification);
     } catch (error) {
       if (error instanceof AccessConfigurationError) {
         logAccessConfigurationError(error, context);
