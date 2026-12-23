@@ -1,12 +1,12 @@
 import { StatusWord } from "@m7kni/ui";
 import { ArrowClockwiseIcon, InfoIcon, KeyIcon } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { partitionDkimKeys } from "../features/assessments/selector-visibility.js";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { calloutClass } from "./shell-primitives.jsx";
-import { SurfaceError } from "./surface-shared.jsx";
+import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
+import { pageDomain, requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 const ageGuidanceCopy = {
   current: "Observed for less than 180 days.",
@@ -105,87 +105,42 @@ export function DualSelectorRotationGuidance() {
     </section>
   );
 }
-export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,message?:string,retryable?:boolean,keys?:object[],hiddenCount?:number}} */ ({
-      status: "loading",
-      keys: [],
+async function loadDkimKeys(domain, request, signal) {
+  const policyDomain = pageDomain(domain);
+  const [{ keys }, { selectorHealth }] = await Promise.all([
+    requestData(dkimKeysHref(policyDomain), {
+      request,
+      signal,
+      validate: (data) => Array.isArray(data?.keys),
+      fallbackError: "DKIM key history could not be loaded.",
     }),
+    requestData(
+      `/api/v1/assessment-surface?policyDomain=${encodeURIComponent(policyDomain)}&rangeDays=30`,
+      {
+        request,
+        signal,
+        validate: (data) => isSelectorHealth(data?.selectorHealth, policyDomain),
+        fallbackError: "DKIM selector provenance could not be loaded.",
+      },
+    ),
+  ]);
+  const { selectors } = selectorHealth;
+  if (
+    keys.some(
+      (key) =>
+        !["present", "ambiguous"].includes(key.state) &&
+        key.firstObservedAt == null &&
+        !selectors.some((selector) => selector.selector === key.selector),
+    )
+  )
+    throw new Error("DKIM selector provenance is incomplete.");
+  return partitionDkimKeys(keys, selectors);
+}
+
+export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
+  const state = useLoad(
+    useCallback((signal) => loadDkimKeys(domain, request, signal), [domain, request]),
   );
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    const normalizedDomain = domain?.trim().toLowerCase() ?? "";
-    if (normalizedDomain === "") {
-      setState({
-        status: "error",
-        keys: [],
-        message: "The monitored domain is invalid.",
-        retryable: false,
-      });
-      return undefined;
-    }
-    const controller = new AbortController();
-    let cancelled = false;
-    setState({ status: "loading", keys: [] });
-    const options = {
-      headers: { accept: "application/json" },
-      signal: controller.signal,
-    };
-    void Promise.all([
-      request(dkimKeysHref(normalizedDomain), options).then(async (response) => {
-        const body = await response.json().catch(() => null);
-        if (!response.ok || !isDkimKeysResponse(body))
-          throw new Error(body?.error?.message ?? "DKIM key history could not be loaded.");
-        return body.data.keys;
-      }),
-      request(
-        `/api/v1/assessment-surface?policyDomain=${encodeURIComponent(normalizedDomain)}&rangeDays=30`,
-        options,
-      ).then(async (response) => {
-        const body = await response.json().catch(() => null);
-        const health = body?.data?.selectorHealth;
-        if (
-          !response.ok ||
-          body?.status !== "ok" ||
-          health?.policyDomain !== normalizedDomain ||
-          !Array.isArray(health?.selectors) ||
-          !health.selectors.every(
-            (selector) =>
-              typeof selector.selector === "string" &&
-              Array.isArray(selector.discoverySources) &&
-              typeof selector.dnsState === "string",
-          )
-        )
-          throw new Error("DKIM selector provenance could not be loaded.");
-        return health.selectors;
-      }),
-    ])
-      .then(([keys, selectors]) => {
-        if (
-          keys.some(
-            (key) =>
-              !["present", "ambiguous"].includes(key.state) &&
-              key.firstObservedAt == null &&
-              !selectors.some((selector) => selector.selector === key.selector),
-          )
-        )
-          throw new Error("DKIM selector provenance is incomplete.");
-        if (!cancelled) setState({ status: "ready", ...partitionDkimKeys(keys, selectors) });
-      })
-      .catch((error) => {
-        if (cancelled || error?.name === "AbortError") return;
-        setState({
-          status: "error",
-          keys: [],
-          message: error instanceof Error ? error.message : "DKIM key history could not be loaded.",
-          retryable: true,
-        });
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [domain, request, retryToken]);
   return (
     <section
       aria-labelledby="domain-dkim-keys-heading"
@@ -205,27 +160,24 @@ export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
           create a rotation event.
         </p>
       </header>
-      {state.status === "loading" ? (
-        <p className={calloutClass({ className: "text-sm text-ink-soft" })} aria-live="polite">
-          Loading DKIM key history…
-        </p>
-      ) : null}
+      {state.status === "loading" ? <RouteLoadingState label="Loading DKIM key history" /> : null}
       {state.status === "error" ? (
         <SurfaceError
-          detail={state.message}
-          onRetry={state.retryable ? () => setRetryToken((current) => current + 1) : undefined}
+          detail={state.detail}
+          onRetry={state.retry}
           title="DKIM key history is unavailable"
         />
       ) : null}
       {state.status === "ready" ? (
         <>
-          {state.hiddenCount > 0 ? (
+          {state.data.hiddenCount > 0 ? (
             <p className="text-sm text-ink-soft" role="status">
-              {state.hiddenCount} catalogue-only selector probe{state.hiddenCount === 1 ? "" : "s"}{" "}
-              without key evidence. These are not observed signing selectors or DKIM failures.
+              {state.data.hiddenCount} catalogue-only selector probe
+              {state.data.hiddenCount === 1 ? "" : "s"} without key evidence. These are not observed
+              signing selectors or DKIM failures.
             </p>
           ) : null}
-          <DkimKeyObservationList domain={domain} keys={state.keys} />
+          <DkimKeyObservationList domain={domain} keys={state.data.keys} />
         </>
       ) : null}
       <DualSelectorRotationGuidance />
@@ -259,14 +211,16 @@ function AgeGuidance({ value }) {
     </p>
   );
 }
-function isDkimKeysResponse(value) {
+function isSelectorHealth(health, policyDomain) {
   return (
-    value !== null &&
-    typeof value === "object" &&
-    value.status === "ok" &&
-    value.data !== null &&
-    typeof value.data === "object" &&
-    Array.isArray(value.data.keys)
+    health?.policyDomain === policyDomain &&
+    Array.isArray(health.selectors) &&
+    health.selectors.every(
+      (selector) =>
+        typeof selector.selector === "string" &&
+        Array.isArray(selector.discoverySources) &&
+        typeof selector.dnsState === "string",
+    )
   );
 }
 function formatTimestamp(value) {

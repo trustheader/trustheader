@@ -122,7 +122,7 @@ test("an operator reaches stored DKIM key history for a monitored domain", async
     screen.getByRole("heading", { name: "Rotate without a delivery gap" }),
   ).toBeVisible();
 
-  await expect(screen.getByText("Loading DKIM key history…", { exact: true })).toHaveCount(0);
+  await expect(screen.getByRole("status", { name: "Loading DKIM key history" })).toHaveCount(0);
   await expect(screen.getByText("DKIM key history is unavailable", { exact: true })).toHaveCount(0);
   const cards = screen.locator('[data-v2-list-items="dkim-keys"] > [data-v2-list-item]');
   await expect.poll(() => cards.count()).toBe(visibleKeys.length);

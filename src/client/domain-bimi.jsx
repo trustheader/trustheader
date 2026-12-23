@@ -1,11 +1,10 @@
 import { Timestamp } from "./presentation.jsx";
 import { CopyButton } from "./copy-button.jsx";
-import { Button, Skeleton, StatusWord } from "@m7kni/ui";
-import { CircleNotchIcon, InfoIcon, WarningIcon } from "@phosphor-icons/react";
-import { useCallback, useEffect, useState } from "react";
+import { StatusWord } from "@m7kni/ui";
+import { useCallback, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { calloutClass } from "./shell-primitives.jsx";
-import { SurfaceError } from "./surface-shared.jsx";
+import { EmptySurface, Region, RouteLoadingState } from "./shell-primitives.jsx";
+import { pageDomain, requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 export function domainHostedBimiHref(domain) {
   return `/api/v1/domains/${encodeURIComponent(domain)}/hosted-bimi`;
@@ -16,82 +15,30 @@ export function domainBimiReportingHref(domain) {
 }
 
 export default function DomainBimiPage({ domain, request = defaultFetch }) {
-  const [hostedState, setHostedState] = useState(
-    /** @type {{status:string,message?:string,retryable?:boolean,data?:object}} */ ({
-      status: "loading",
-    }),
+  const hosted = useLoad(
+    useCallback(
+      async (signal) =>
+        requestData(domainHostedBimiHref(pageDomain(domain)), {
+          request,
+          signal,
+          validate: validHostedBimi,
+          fallbackError: "Hosted BIMI could not be loaded.",
+        }),
+      [domain, request],
+    ),
   );
-  const [reportingState, setReportingState] = useState(
-    /** @type {{status:string,message?:string,retryable?:boolean,data?:object}} */ ({
-      status: "loading",
-    }),
+  const reporting = useLoad(
+    useCallback(
+      async (signal) =>
+        requestData(domainBimiReportingHref(pageDomain(domain)), {
+          request,
+          signal,
+          validate: validBimiReporting,
+          fallbackError: "BIMI reporting evidence could not be loaded.",
+        }),
+      [domain, request],
+    ),
   );
-
-  const refreshHosted = useCallback(async () => {
-    const normalized = normalizeDomainInput(domain);
-    if (normalized === null) {
-      setHostedState({
-        status: "error",
-        message: "The monitored domain is invalid.",
-        retryable: false,
-      });
-      return;
-    }
-    setHostedState({ status: "loading" });
-    try {
-      const response = await request(domainHostedBimiHref(normalized), {
-        headers: { accept: "application/json" },
-      });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || body?.status !== "ok" || !validHostedBimi(body.data)) {
-        throw new Error(body?.error?.message ?? "Hosted BIMI could not be loaded.");
-      }
-      setHostedState({ status: "ready", data: body.data });
-    } catch (error) {
-      setHostedState({
-        status: "error",
-        message: error instanceof Error ? error.message : "Hosted BIMI could not be loaded.",
-        retryable: true,
-      });
-    }
-  }, [domain, request]);
-
-  const refreshReporting = useCallback(async () => {
-    const normalized = normalizeDomainInput(domain);
-    if (normalized === null) {
-      setReportingState({
-        status: "error",
-        message: "The monitored domain is invalid.",
-        retryable: false,
-      });
-      return;
-    }
-    setReportingState({ status: "loading" });
-    try {
-      const response = await request(domainBimiReportingHref(normalized), {
-        headers: { accept: "application/json" },
-      });
-      const body = await response.json().catch(() => null);
-      if (!response.ok || body?.status !== "ok" || !validBimiReporting(body.data)) {
-        throw new Error(body?.error?.message ?? "BIMI reporting evidence could not be loaded.");
-      }
-      setReportingState({ status: "ready", data: body.data });
-    } catch (error) {
-      setReportingState({
-        status: "error",
-        message:
-          error instanceof Error ? error.message : "BIMI reporting evidence could not be loaded.",
-        retryable: true,
-      });
-    }
-  }, [domain, request]);
-
-  useEffect(() => {
-    void refreshHosted();
-  }, [refreshHosted]);
-  useEffect(() => {
-    void refreshReporting();
-  }, [refreshReporting]);
 
   return (
     <section
@@ -111,25 +58,18 @@ export default function DomainBimiPage({ domain, request = defaultFetch }) {
         contain the BIMI extended key usage and the SHA-256 hash of this logo. Certificate authority
         trust is not established because this runtime has no receiver trust store.
       </p>
-      {hostedState.status === "loading" ? (
-        <p aria-live="polite" className="text-sm text-ink-muted">
-          Loading hosted BIMI…
-        </p>
-      ) : null}
-      {hostedState.status === "error" ? (
+      {hosted.status === "loading" ? <RouteLoadingState label="Loading hosted BIMI" /> : null}
+      {hosted.status === "error" ? (
         <SurfaceError
-          detail={hostedState.message}
-          onRetry={hostedState.retryable ? refreshHosted : undefined}
+          detail={hosted.detail}
+          onRetry={hosted.retry}
           title="Hosted BIMI is unavailable"
         />
       ) : null}
-      {hostedState.status === "ready" ? (
-        <HostedBimiAssets data={hostedState.data} request={request} refresh={refreshHosted} />
+      {hosted.status === "ready" ? (
+        <HostedBimiAssets data={hosted.data} request={request} refresh={hosted.retry} />
       ) : null}
-      <BimiReportingPanel
-        state={reportingState}
-        onRetry={reportingState.retryable ? refreshReporting : undefined}
-      />
+      <BimiReportingPanel state={reporting} />
     </section>
   );
 }
@@ -159,14 +99,14 @@ function HostedBimiAssets({ data, request, refresh }) {
         throw new Error(body?.error?.message ?? "Asset upload was rejected.");
       }
       setMessage(`${kind === "logo" ? "Logo" : "Certificate"} uploaded and validated.`);
-      await refresh();
+      refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Asset upload was rejected.");
     }
   };
   return (
     <div>
-      <V2Region aria-label="Hosted BIMI assets">
+      <Region aria-label="Hosted BIMI assets">
         <h2>Assets</h2>
         <label>
           SVG Tiny P/S logo{" "}
@@ -193,13 +133,13 @@ function HostedBimiAssets({ data, request, refresh }) {
             : "No validated certificate stored."}
         </p>
         {message === null ? null : <p aria-live="polite">{message}</p>}
-      </V2Region>
-      <V2Region aria-label="Generated BIMI DNS record">
+      </Region>
+      <Region aria-label="Generated BIMI DNS record">
         <h2>Generated BIMI DNS record</h2>
         {data.record === null ? (
-          <V2EmptyState title="Record not ready">
+          <EmptySurface title="Record not ready">
             <p>Upload both validated assets before a record can be generated.</p>
-          </V2EmptyState>
+          </EmptySurface>
         ) : (
           <>
             <code>{data.record}</code>
@@ -207,41 +147,43 @@ function HostedBimiAssets({ data, request, refresh }) {
             <p>{data.publishing}</p>
           </>
         )}
-      </V2Region>
+      </Region>
     </div>
   );
 }
 
-function BimiReportingPanel({ state, onRetry }) {
+function BimiReportingPanel({ state }) {
   return (
-    <V2Region aria-label="BIMI reporting evidence" data-bimi-reporting-state={state.status}>
+    <Region aria-label="BIMI reporting evidence" data-bimi-reporting-state={state.status}>
       <h2>BIMI reporting evidence</h2>
       <p>
         This is typed evidence reported by mail infrastructure. It is separate from hosted assets
         and does not claim DNS, authentication, or brand-posture success.
       </p>
       {state.status === "loading" ? (
-        <V2LoadingState label="Loading BIMI reporting evidence" />
+        <RouteLoadingState label="Loading BIMI reporting evidence" />
       ) : null}
       {state.status === "error" ? (
-        <V2ErrorState onRetry={onRetry} title="Reporting evidence is unavailable">
-          {state.message}
-        </V2ErrorState>
+        <SurfaceError
+          detail={state.detail}
+          onRetry={state.retry}
+          title="Reporting evidence is unavailable"
+        />
       ) : null}
       {state.status === "ready" ? <BimiReportingState data={state.data} /> : null}
-    </V2Region>
+    </Region>
   );
 }
 
 export function BimiReportingState({ data }) {
   if (data.state === "absent") {
     return (
-      <V2EmptyState title="No BIMI reporting evidence">
+      <EmptySurface title="No BIMI reporting evidence">
         <p>
           No BIMI reporting extension evidence has been stored for this active domain. This is an
           absence of evidence, not a pass or failure.
         </p>
-      </V2EmptyState>
+      </EmptySurface>
     );
   }
 
@@ -448,65 +390,6 @@ function validBimiError(value) {
 
 function displayValue(value) {
   return value === null || value === "" ? "not supplied" : value;
-}
-
-function normalizeDomainInput(value) {
-  const normalized = value?.trim().toLowerCase() ?? "";
-  return normalized === "" ? null : normalized;
-}
-
-function V2Region({ className = "", children, ...props }) {
-  return (
-    <section
-      className={["border-y border-border bg-surface px-6 py-4", className]
-        .filter(Boolean)
-        .join(" ")}
-      {...props}
-    >
-      {children}
-    </section>
-  );
-}
-
-function V2LoadingState({ label }) {
-  return (
-    <section className="grid gap-3 border-y border-border bg-surface px-6 py-4" role="status">
-      <Skeleton aria-label={label} className="h-24 w-full" role="status" />
-      <span className="flex items-center gap-2 text-sm text-ink-soft">
-        <CircleNotchIcon aria-hidden="true" className="size-4 animate-spin" />
-        {label}
-      </span>
-    </section>
-  );
-}
-
-function V2ErrorState({ title, children, onRetry }) {
-  return (
-    <section className={calloutClass({ tone: "fail", className: "flex gap-3" })} role="alert">
-      <WarningIcon aria-hidden="true" className="mt-0.5 size-4 text-fail" />
-      <div>
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
-        <div className="mt-1 text-sm text-ink-soft">{children}</div>
-        {typeof onRetry === "function" ? (
-          <Button aria-label="Try again to load this view" className="mt-3 w-fit" onClick={onRetry}>
-            Try again
-          </Button>
-        ) : null}
-      </div>
-    </section>
-  );
-}
-
-function V2EmptyState({ title, children }) {
-  return (
-    <section className={calloutClass({ className: "flex gap-3" })} role="status">
-      <InfoIcon aria-hidden="true" className="mt-0.5 size-4 text-ink-muted" />
-      <div>
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
-        <div className="mt-1 text-sm text-ink-soft">{children}</div>
-      </div>
-    </section>
-  );
 }
 
 function ReportingStatus({ tone, children }) {

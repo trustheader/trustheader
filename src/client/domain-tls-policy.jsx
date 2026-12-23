@@ -1,56 +1,36 @@
 import { formatPeriod } from "./utc-date.ts";
 import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import {
+  Button,
+  calloutClass,
+  ErrorState,
+  RouteLoadingState,
+  TableRegion,
+} from "./shell-primitives.jsx";
+import { pageDomain, requestData, useLoad } from "./surface-shared.jsx";
 
 export function domainTlsPolicyHref(domain) {
   return `/api/v1/tls-policy-effectiveness?policyDomain=${encodeURIComponent(domain)}`;
 }
 
 export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) {
-  const [state, setState] = useState(
-    /** @type {{status:string,data?:object,message?:string}} */ ({ status: "loading" }),
+  const state = useLoad(
+    useCallback(
+      async (signal) =>
+        requestData(domainTlsPolicyHref(pageDomain(domain)), {
+          request,
+          signal,
+          validate: validEffectiveness,
+          fallbackError: "TLS policy evidence could not be loaded.",
+        }),
+      [domain, request],
+    ),
   );
-  const [retryToken, setRetryToken] = useState(0);
-  useEffect(() => {
-    const normalized = domain?.trim().toLowerCase() ?? "";
-    if (normalized === "") {
-      setState({ status: "error", message: "The monitored domain is invalid." });
-      return undefined;
-    }
-    const controller = new AbortController();
-    let cancelled = false;
-    setState({ status: "loading" });
-    void request(domainTlsPolicyHref(normalized), {
-      headers: { accept: "application/json" },
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const body = await response.json().catch(() => null);
-        if (!response.ok || body?.status !== "ok" || !validEffectiveness(body.data)) {
-          throw new Error(body?.error?.message ?? "TLS policy evidence could not be loaded.");
-        }
-        if (!cancelled) setState({ status: "ready", data: body.data });
-      })
-      .catch((error) => {
-        if (cancelled || error?.name === "AbortError") return;
-        setState({
-          status: "error",
-          message:
-            error instanceof Error ? error.message : "TLS policy evidence could not be loaded.",
-        });
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [domain, request, retryToken]);
-
-  const retry = () => setRetryToken((current) => current + 1);
   const title = `MTA-STS effectiveness for ${domain}`;
   return (
     <section
@@ -76,16 +56,16 @@ export default function DomainTlsPolicyPage({ domain, request = defaultFetch }) 
         <ErrorState
           title="TLS policy evidence could not load"
           action={
-            <Button aria-label="Try again to load TLS policy evidence" onClick={retry}>
+            <Button aria-label="Try again to load TLS policy evidence" onClick={state.retry}>
               Try again
             </Button>
           }
         >
-          {state.message}
+          {state.detail}
         </ErrorState>
       ) : null}
       {state.status === "ready" ? (
-        <TlsPolicyEffectiveness domain={domain} data={state.data} onRetry={retry} />
+        <TlsPolicyEffectiveness domain={domain} data={state.data} onRetry={state.retry} />
       ) : null}
     </section>
   );
@@ -153,7 +133,10 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
           ))}
         </div>
       </section>
-      <TableRegion label="Scrollable served MTA-STS policy versions table">
+      <TableRegion
+        className="[&_table]:min-w-[42rem]"
+        label="Scrollable served MTA-STS policy versions table"
+      >
         <table>
           <caption>Served MTA-STS policy versions</caption>
           <thead>
@@ -176,7 +159,10 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
           </tbody>
         </table>
       </TableRegion>
-      <TableRegion label="Scrollable TLS report policy correlation table">
+      <TableRegion
+        className="[&_table]:min-w-[42rem]"
+        label="Scrollable TLS report policy correlation table"
+      >
         <table>
           <caption>Reported periods and candidate policies</caption>
           <thead>
@@ -204,7 +190,10 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
         </table>
       </TableRegion>
       {data.failures.length === 0 ? null : (
-        <TableRegion label="Scrollable classified TLS policy failures table">
+        <TableRegion
+          className="[&_table]:min-w-[42rem]"
+          label="Scrollable classified TLS policy failures table"
+        >
           <table>
             <caption>Classified TLS-RPT failures</caption>
             <thead>
@@ -249,18 +238,6 @@ function Metric({ label, value }) {
     <div className="border-b border-border px-6 py-4 last:border-b-0 sm:border-r sm:last:border-r-0 xl:border-b-0">
       <dt className="text-xs text-ink-muted">{label}</dt>
       <dd className="mt-1 font-mono text-lg font-semibold">{value}</dd>
-    </div>
-  );
-}
-function TableRegion({ label, children }) {
-  return (
-    <div
-      aria-label={label}
-      className="w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&_table]:min-w-[42rem] [&_table]:w-full [&_table]:border-collapse [&_table]:text-ink-soft [&_caption]:sr-only [&_th]:h-8 [&_th]:px-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_thead_th]:text-ink-muted [&_tbody_th]:text-ink [&_td]:h-10 [&_td]:px-3 [&_td]:text-sm [&_tbody_tr]:border-t [&_tbody_tr]:border-border"
-      role="region"
-      tabIndex={0}
-    >
-      {children}
     </div>
   );
 }
