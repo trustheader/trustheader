@@ -14,6 +14,7 @@ export const LOCKDOWN_VERIFY_PATH = "/api/v1/lockdown/verify";
 const allowedGetQueryKeys = new Set(["policyDomain", "subdomain"]);
 const allowedPostQueryKeys = new Set(["policyDomain"]);
 const MAX_REFRESH_DOMAINS = 32;
+const OBSERVED_MESSAGE_WINDOW_SECONDS = 30 * 86_400;
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/lockdown" },
@@ -177,6 +178,40 @@ export async function handle(
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
+}
+
+/**
+ * Messages that count as sending by a locked-down domain: DMARC aggregate reports whose period
+ * ended in the last 30 days, leaving out reports excluded on authenticity.
+ */
+export async function lockdownObservedMessageCount(
+  database: TenantDatabase,
+  tenantId: string,
+  policyDomain: string,
+  now: Date,
+): Promise<number | null> {
+  const since = Math.floor(now.getTime() / 1_000) - OBSERVED_MESSAGE_WINDOW_SECONDS;
+  const row = (await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT COALESCE(SUM(dmarc_row.count), 0) AS message_count
+       FROM report
+       LEFT JOIN dmarc_row
+         ON dmarc_row.tenant_id = report.tenant_id
+        AND dmarc_row.report_id = report.id
+      WHERE report.tenant_id = ?
+        AND report.policy_domain = ?
+        AND report.report_type = 'dmarc-aggregate'
+        AND report.period_end >= ?
+        AND (report.authenticity_effective_disposition IS NULL
+          OR report.authenticity_effective_disposition = 'include')`,
+    [policyDomain, since],
+  ).first()) as { readonly message_count?: unknown } | null;
+  return typeof row?.message_count === "number" &&
+    Number.isSafeInteger(row.message_count) &&
+    row.message_count >= 0
+    ? row.message_count
+    : null;
 }
 
 export function createLockdownVerifier(options: {
