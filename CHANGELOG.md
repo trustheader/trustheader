@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.1.0](https://github.com/trustheader/trustheader/compare/v1.0.0...v1.1.0) (2026-12-23)
+
+
+### Features
+
+* **sources:** decide in bulk and work through new senders on Sources ([#92](https://github.com/trustheader/trustheader/issues/92)) ([88db4c1](https://github.com/trustheader/trustheader/commit/88db4c18dd59ba9ed4119585502fa2cd80c42a0b))
+
+
+### Bug Fixes
+
+* accept a domain written with a last dot everywhere the API asks for one ([#105](https://github.com/trustheader/trustheader/issues/105)) ([e8d728a](https://github.com/trustheader/trustheader/commit/e8d728a4fe32006f47a91222ba0006131464e928))
+* **alerting:** describe each alert rule once and explain all of them in the console ([#102](https://github.com/trustheader/trustheader/issues/102)) ([3daefb1](https://github.com/trustheader/trustheader/commit/3daefb1b671f79ac4fd90f0d9fc3d6505c8f1f80))
+* **alerting:** stop a chat limiter outage using up an alert's three tries ([#104](https://github.com/trustheader/trustheader/issues/104)) ([dbd74dc](https://github.com/trustheader/trustheader/commit/dbd74dc097627594f63ebffa34fedc6764df3f9f))
+* **api:** put a size limit on every JSON request body ([#112](https://github.com/trustheader/trustheader/issues/112)) ([5eb2543](https://github.com/trustheader/trustheader/commit/5eb25434fb399e02aa24acdf027402f956d484bf))
+* **api:** read request bodies through one bounded reader ([#106](https://github.com/trustheader/trustheader/issues/106)) ([e1d0c6c](https://github.com/trustheader/trustheader/commit/e1d0c6cf703836823fc825ff4c7215ac372b6025))
+* **lockdown:** use one message count for the console check and the scheduled refresh ([#98](https://github.com/trustheader/trustheader/issues/98)) ([3e687db](https://github.com/trustheader/trustheader/commit/3e687dbf13e6cd1d9fa4d58c4f2d309ca31677d0))
+* **processor:** run the twice-daily assessment schedule ([#116](https://github.com/trustheader/trustheader/issues/116)) ([bace13d](https://github.com/trustheader/trustheader/commit/bace13d7c4ccdbb769a1843f9c544ff0a06568d4))
+
+
+### Refactoring
+
+* **api:** give API handler modules one contract file ([#101](https://github.com/trustheader/trustheader/issues/101)) ([6a9285f](https://github.com/trustheader/trustheader/commit/6a9285fe62d1b88f0e8604e3596cbe83dcb632fb))
+* check for dead code from what ships and delete what it finds ([#110](https://github.com/trustheader/trustheader/issues/110)) ([248e3aa](https://github.com/trustheader/trustheader/commit/248e3aad358f12fafff82d094ed415ccb18ee080))
+* **console:** load data one way on the last twelve pages ([#115](https://github.com/trustheader/trustheader/issues/115)) ([2c582de](https://github.com/trustheader/trustheader/commit/2c582de63b9cdc0aa7d4bfb3f493f0f338bb32da))
+* **console:** load data one way on twenty pages ([#109](https://github.com/trustheader/trustheader/issues/109)) ([2f6feae](https://github.com/trustheader/trustheader/commit/2f6feae7367afe0518132285ac858fae679b7e83))
+
+
+### Documentation
+
+* give each page one job and one reader ([#113](https://github.com/trustheader/trustheader/issues/113)) ([d90647d](https://github.com/trustheader/trustheader/commit/d90647d609d82439e94b5a58942fb08f3945bf13))
+
+
+### Miscellaneous
+
+* **vended:** sync from rknightion/.github main ([#82](https://github.com/trustheader/trustheader/issues/82)) ([3ce0b3b](https://github.com/trustheader/trustheader/commit/3ce0b3b9fdaf8b82c2ae94280cc9210296a5a0a7))
+
 ## [1.0.0](https://github.com/trustheader/trustheader/compare/v0.42.0...v1.0.0) (2026-12-22)
 
 
