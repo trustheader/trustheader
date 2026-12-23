@@ -1,4 +1,9 @@
-import { adminSecretsStore, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import {
+  abortAllDurableObjects,
+  adminSecretsStore,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { channelCeilingKey } from "../../src/alerting/channels/channel-ceiling";
@@ -1335,6 +1340,117 @@ describe("TenantCoordinator dispatch invariants", () => {
     }
   });
 
+  it("runs an interrupted subject again after a restart, without a new enqueue", async () => {
+    try {
+      await enqueueWithAlarmHeld("interrupted.invalid");
+      expect(await restartDuringRun()).toBe(true);
+
+      // The restart left a live lease behind, so the subject waits until that expires.
+      await runInDurableObject(coordinator("default"), async (instance, state) => {
+        const setAlarm = holdPlatformAlarm(state);
+        const worker = instance as TenantCoordinator;
+        const { leaseExpiresAt } = await worker.getRunState("assessment");
+        expect(leaseExpiresAt).toBeGreaterThan(Date.now());
+        await worker.alarm();
+        expect(setAlarm).toHaveBeenLastCalledWith(leaseExpiresAt);
+        setAlarm.mockRestore();
+      });
+      expect(await assessmentRuns()).toEqual([]);
+
+      await expireLease(coordinator("default"), "assessment");
+      await runDueWork();
+      const runs = await assessmentRuns();
+      expect(runs.map((run) => run.domain)).toEqual(["interrupted.invalid", "interrupted.invalid"]);
+      expect(runs[0]).toMatchObject({ outcome: "failed", error_code: "run-interrupted" });
+      expect(["complete", "partial"]).toContain(runs[1]?.outcome);
+
+      await expireLease(coordinator("default"), "assessment");
+      await runDueWork();
+      expect(await assessmentRuns()).toHaveLength(2);
+    } finally {
+      await resetCoordinator("default");
+    }
+  }, 20_000);
+
+  it("stops a subject whose every run is cut short by a restart", async () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await enqueueWithAlarmHeld("crashing.invalid");
+      let starts = 0;
+      for (let pass = 0; pass < 6; pass += 1) {
+        if (await restartDuringRun()) starts += 1;
+        await expireLease(coordinator("default"), "assessment");
+      }
+      expect(starts).toBe(3);
+      expect(await assessmentRuns()).toEqual(
+        Array.from({ length: 3 }, () => ({
+          domain: "crashing.invalid",
+          outcome: "failed",
+          error_code: "run-interrupted",
+        })),
+      );
+      await runInDurableObject(coordinator("default"), async (instance) => {
+        await expect(
+          (instance as TenantCoordinator).getRunState("assessment"),
+        ).resolves.toMatchObject({ status: "idle", nextRunAt: null, cursor: null });
+      });
+    } finally {
+      errorLog.mockRestore();
+      await resetCoordinator("default");
+    }
+  }, 30_000);
+
+  it("puts an interrupted subject back in the queue when the alarm is poisoned", async () => {
+    try {
+      await enqueueWithAlarmHeld("poisoned.invalid");
+      await restartDuringRun();
+      await expireLease(coordinator("default"), "assessment");
+      await runInDurableObject(coordinator("default"), async (instance, state) => {
+        await (instance as TenantCoordinator).alarm({
+          retryCount: 5,
+          isRetry: true,
+          scheduledTime: Date.now(),
+        });
+        // Nothing wakes a poisoned kind before the next enqueue.
+        await expect(state.storage.getAlarm()).resolves.toBeNull();
+      });
+      await expect(
+        coordinator("default").enqueueSubject("assessment", "poisoned.invalid"),
+      ).resolves.toMatchObject({ enqueued: false, state: "already-queued" });
+    } finally {
+      await resetCoordinator("default");
+    }
+  }, 20_000);
+
+  it("does not repeat a run that a restart cut short after its result was saved", async () => {
+    try {
+      await enqueueWithAlarmHeld("saved.invalid");
+      await restartDuringRun(async () => {
+        const now = new Date().toISOString();
+        await required(env.DB)
+          .prepare(
+            `INSERT INTO assessment_run
+               (tenant_id, domain, started_at, finished_at, kind, outcome)
+             VALUES ('default', 'saved.invalid', ?, ?, 'assessment', 'complete')`,
+          )
+          .bind(now, now)
+          .run();
+      });
+      await expireLease(coordinator("default"), "assessment");
+      await runDueWork();
+      expect(await assessmentRuns()).toEqual([
+        { domain: "saved.invalid", outcome: "complete", error_code: null },
+      ]);
+      await expect(coordinator("default").getRunState("assessment")).resolves.toMatchObject({
+        status: "idle",
+        lastOutcome: "complete",
+        cursor: null,
+      });
+    } finally {
+      await resetCoordinator("default");
+    }
+  }, 20_000);
+
   it("bounds a logged handler error message and redacts mailbox addresses", () => {
     const message = boundedErrorMessage(
       new Error(`lookup failed for mailto:someone@example.invalid ${"x".repeat(400)}`),
@@ -1589,15 +1705,12 @@ function coordinator(name: string) {
 
 async function resetCoordinator(name: string): Promise<void> {
   await runInDurableObject(coordinator(name), async (_instance, state) => {
-    state.storage.sql.exec(`
-      DELETE FROM lease;
-      DELETE FROM schedule;
-      DELETE FROM run_state;
-      DELETE FROM event_claim;
-      DELETE FROM alert_trigger;
-      DELETE FROM pending_subject;
-      DELETE FROM subject_attempt;
-    `);
+    const tables = state.storage.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB '_cf_*'",
+      )
+      .toArray();
+    for (const { name } of tables) state.storage.sql.exec(`DELETE FROM "${name}"`);
     await state.storage.deleteAlarm();
   });
 }
@@ -1609,6 +1722,72 @@ async function resetCoordinator(name: string): Promise<void> {
  */
 function holdPlatformAlarm(state: DurableObjectState) {
   return vi.spyOn(state.storage, "setAlarm").mockResolvedValue(undefined);
+}
+
+/** Queues a subject as the daily schedule does, and leaves it for the test's own alarm() call. */
+async function enqueueWithAlarmHeld(subject: string): Promise<void> {
+  await runInDurableObject(coordinator("default"), async (instance, state) => {
+    const setAlarm = holdPlatformAlarm(state);
+    await (instance as TenantCoordinator).enqueueSubject("assessment", subject, "scheduled");
+    setAlarm.mockRestore();
+  });
+}
+
+/**
+ * Restarts the object while an alarm run waits for DNS, so the next instance finds exactly what a
+ * real restart leaves in storage. Resolves to false when the alarm had nothing to run.
+ */
+async function restartDuringRun(beforeRestart?: () => Promise<void>): Promise<boolean> {
+  let started = false;
+  let settled = false;
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+    started = true;
+    return new Promise<Response>(() => undefined);
+  });
+  try {
+    const run = runInDurableObject(coordinator("default"), async (instance, state) => {
+      holdPlatformAlarm(state);
+      await (instance as TenantCoordinator).alarm();
+    }).then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await vi.waitFor(() => expect(started || settled).toBe(true), { timeout: 10_000 });
+    await beforeRestart?.();
+    await abortAllDurableObjects();
+    await run;
+    return started;
+  } finally {
+    fetchSpy.mockRestore();
+  }
+}
+
+/** Runs one alarm with DNS answering. */
+async function runDueWork(): Promise<void> {
+  const fetchSpy = mockEmptyDnsResponses();
+  try {
+    await runInDurableObject(coordinator("default"), async (instance, state) => {
+      const setAlarm = holdPlatformAlarm(state);
+      await (instance as TenantCoordinator).alarm();
+      setAlarm.mockRestore();
+    });
+  } finally {
+    fetchSpy.mockRestore();
+  }
+}
+
+async function assessmentRuns() {
+  const runs = await required(env.DB)
+    .prepare(
+      "SELECT domain, outcome, error_code FROM assessment_run WHERE tenant_id = ? ORDER BY id",
+    )
+    .bind("default")
+    .all<{ domain: string; outcome: string; error_code: string | null }>();
+  return runs.results;
 }
 
 async function expireLease(stub: ReturnType<typeof coordinator>, kind: string): Promise<void> {
