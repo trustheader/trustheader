@@ -1,16 +1,13 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
-import type {
-  AlertEvaluationSignal,
-  AlertRuleEvaluation,
-  AlertRuleEvaluatorV1,
-} from "../evaluation";
+import type { AlertRuleEvaluatorV1 } from "../evaluation";
 import {
   type ComplianceRegressionInput,
   detectComplianceOrPostureRegression,
   type ReporterMeasurement,
   type ReporterPeriod,
 } from "../rules";
+import { addPopulationDisclosure } from "./population-disclosure";
 
 /**
  * Two completed weeks smooth weekday/reporting cadence, while one completed
@@ -285,38 +282,6 @@ export function createD1ComplianceRegressionProvider(
         reportInclusionMessageCounts,
       };
     },
-  };
-}
-
-function addPopulationDisclosure(
-  signal: AlertRuleEvaluation | null,
-  counts: ReportInclusionMessageCounts | undefined,
-): AlertRuleEvaluation | null {
-  if (signal === null) return null;
-  return {
-    ...withPopulationDisclosure(signal, counts),
-    ...(signal.additionalSignal === undefined
-      ? {}
-      : { additionalSignal: withPopulationDisclosure(signal.additionalSignal, counts) }),
-  };
-}
-
-function withPopulationDisclosure(
-  signal: AlertEvaluationSignal,
-  counts: ReportInclusionMessageCounts | undefined,
-): AlertEvaluationSignal {
-  return {
-    ...signal,
-    detail: JSON.stringify({
-      ...(signal.detail === null ? {} : JSON.parse(signal.detail)),
-      reportInclusion: {
-        authenticallyIncluded: counts?.authenticallyIncluded ?? 0,
-        operatorIncluded: counts?.operatorIncluded ?? 0,
-        unassessed: counts?.unassessed ?? 0,
-        operatorIncludedNotAuthentic:
-          "Operator-included reports are review decisions, not authentic receipt verdicts.",
-      },
-    }),
   };
 }
 

@@ -11,6 +11,7 @@ import type {
   AlertRuleEvaluationContext,
   AlertRuleEvaluatorV1,
 } from "../evaluation";
+import { reportInclusionDetail } from "./population-disclosure";
 
 const NEW_SENDER_BATCH_LIMIT = 50;
 
@@ -305,14 +306,4 @@ function comparisonDays(config: AlertRuleEvaluationContext["config"]): number {
 
 function onboardingUrl(sourceIp: string): string {
   return `/sources/${encodeURIComponent(sourceIp)}`;
-}
-
-function reportInclusionDetail(counts: ReportInclusionMessageCounts | undefined) {
-  return {
-    authenticallyIncluded: counts?.authenticallyIncluded ?? 0,
-    operatorIncluded: counts?.operatorIncluded ?? 0,
-    unassessed: counts?.unassessed ?? 0,
-    operatorIncludedNotAuthentic:
-      "Operator-included reports are review decisions, not authentic receipt verdicts.",
-  };
 }
