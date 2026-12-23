@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Run and review a domain assessment
 
 Use **Monitoring → Assessments** when you want a fresh posture check for one monitored domain or need

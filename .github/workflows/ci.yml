@@ -75,6 +75,9 @@ jobs:
         run: just fmt-check lint gen-check typecheck policy-check
       - name: Verify Weaver telemetry registry and generated artifacts
         run: just semconv-check </dev/null
+      # Page kinds, links and headings in docs/. This job runs on documentation-only pull requests.
+      - name: Check the docs
+        uses: rknightion/.github/.github/actions/docs-check@6b87c19a6b37d32be7853f694fba290b0bd8a58c # v1.64.0
       - name: Run Quint formal specification check
         run: just spec-check
 

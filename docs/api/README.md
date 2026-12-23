@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: integrator
+---
+
 # Application API
 
 The authenticated application API uses the `/api/v1` prefix, served by the `app` Worker. Its checked

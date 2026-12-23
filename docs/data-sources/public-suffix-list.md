@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Public Suffix List
 
 The legacy DMARC discovery comparison downloads the list only from

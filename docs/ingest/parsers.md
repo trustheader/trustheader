@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: integrator
+---
+
 # Report parsers
 
 Three parsers, one per report type, each entered only after the hostile-input defences in

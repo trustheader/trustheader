@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Resolve a blocklist finding
 
 The opt-in `hygiene-blocklist` assessment checks observed sender addresses against

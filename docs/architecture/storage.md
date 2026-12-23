@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Storage and queues
 
 This page covers the durable state layer: the R2 archive, D1 schema, KV cache and the ingest queue,

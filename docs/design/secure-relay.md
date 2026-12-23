@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Secure relay control plane
+
+This page records a design. For how it works today, see
+[Secure relay](../operators/secure-relay.md).
 
 ## Decision
 
@@ -26,37 +35,8 @@ delivery is available.
 
 ## Current implementation boundary
 
-The current source is a bounded control-plane slice, not the complete topology
-described below. The Access-protected app Worker exposes credential list,
-issue, rotation, and revocation at `/api/v1/relay`. The submission handler is a
-reserved module: no current Worker entrypoint invokes it. The app Worker must
-not restore the former bearer shortcut ahead of its Access gate, because that
-would put a public application capability back inside the dashboard
-deployable.
-
-The root integration still required is the separate relay Worker from this
-design. Its root-owned registry and configuration must give it only the
-submission route, the relay-control service binding, and the explicit
-enablement flag. The relay-control Worker remains the sole owner of the relay
-store, quota, idempotency and audit state. The relay Worker alone carries the
-narrowly restricted Email Sending binding after relay-control returns a grant.
-The public relay Worker must not expose dashboard
-actions or inherit the app Worker's routes. This document does not authorise
-that integration, a binding change, or a deployment.
-
-The bounded submission module already rejects oversized input, invalid or
-revoked credentials, From-domain or envelope-allowlist violations, and rate
-exhaustion before adapter hand-off. Migration `0063` adds a nullable provider
-message identifier for future successful submissions, and the adapter result
-is persisted in the same terminal D1 update. Historical rows remain `NULL`.
-This is provider-acceptance correlation only: it is not an idempotency key, a
-status lookup, receiver delivery proof, or aggregate-report join.
-
-Still absent are the separate relay Worker integration, caller idempotency,
-provider reconciliation, and the send-log/aggregate projection. The existing
-`delivered` storage label means only that the adapter returned success and the
-terminal D1 update succeeded; it must not be presented as receiver delivery.
-MSS-0313's signed-mail and aggregate-join criterion therefore remains open.
+The separate relay and relay-control Workers described below are built. [Secure relay](../operators/secure-relay.md)
+says what runs today.
 
 ## Scope and platform constraints
 

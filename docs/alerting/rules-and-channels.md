@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Alert rules and delivery channels
 
 TrustHeader evaluates a fixed set of rule types against a tenant's stored reporting and assessment

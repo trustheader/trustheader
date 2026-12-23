@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Dependency, supply-chain and licence audit
 
 Audit date: 2026-08-21

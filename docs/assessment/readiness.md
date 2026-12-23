@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: user
+---
+
 # Enforcement readiness methodology
 
 TrustHeader computes enforcement readiness per monitored policy domain. It is a conservative,

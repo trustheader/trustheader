@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # IP-to-ASN reference data
 
 The IP-to-ASN index is built from the combined IPv4 and IPv6 feed published by

@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Access roles
 
 The authenticated application enforces three roles in the Worker, after validating the Cloudflare

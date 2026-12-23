@@ -2,7 +2,7 @@
  * Adapted from the OpenSPF RFC 7208 test suite, release 2014.04.
  * Copyright (c) 2006-2008 Stuart D Gathman, 2007-2008 Julian Mehnle,
  * and 2014 Scott Kitterman. Licensed under BSD-3-Clause; the complete
- * notice is recorded in docs/testing/spf-rfc7208-conformance.md.
+ * notice is recorded in contributing/spf-rfc7208-conformance.md.
  *
  * Inputs use RFC 5737/RFC 3849 documentation addresses. The adaptation
  * retains case identities and the conformance property, not live addresses.

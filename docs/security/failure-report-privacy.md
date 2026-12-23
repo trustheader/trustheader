@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Failure-report privacy model
 
 DMARC failure reports describe individual messages. They can include message

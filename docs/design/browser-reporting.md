@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: proposed
+---
+
 # Browser reporting ingest
+
+This page records a design. For how it works today, see
+[Receiving reports](../ingest/receiving-reports.md).
 
 ## Decision
 

@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: user
+---
+
 # DMARC failure reporting
 
 Do not request DMARC failure reports by default. Use aggregate reporting with

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Compliance evidence export
 
 Use **Policy → Compliance evidence** to build and download a point-in-time

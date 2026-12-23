@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Ingest is not producing reports
 
 Use this page when reports for a monitored domain have stopped arriving, or when a newly onboarded

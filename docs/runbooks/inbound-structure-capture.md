@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Inbound structure capture
 
 This runbook produces sanitized provider-shape fixtures from a brief live inbound window.

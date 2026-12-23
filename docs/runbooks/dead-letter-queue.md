@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Dead-letter queue is accumulating, or a report is missing
 
 Use this page when the dead-lettered payload count on the Diagnostics page is rising, or when a

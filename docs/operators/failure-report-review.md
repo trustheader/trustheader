@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Review or delete a DMARC failure report
 
 Use this workflow when a DMARC failure report is available and you need its privacy-reduced detail,

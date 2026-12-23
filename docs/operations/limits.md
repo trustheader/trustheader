@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Ingest and API limits
 
 Every report-receiving path treats its input as hostile. This page records the ceilings enforced by

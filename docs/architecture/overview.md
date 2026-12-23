@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Architecture
 
 TrustHeader is an email-security reporting and posture platform for DMARC aggregate reports, DMARC
@@ -36,28 +41,10 @@ hostnames and a hostname-scoped Access policy enforces nothing on the others. Se
 
 ## Backing services
 
-| Binding | Kind | Used by | Role |
-| --- | --- | --- | --- |
-| `ARCHIVE` | R2 bucket | `ingest`, `processor`, `app`, `public` | Immutable raw-payload archive, the system of record |
-| `HOSTED_ASSETS` | R2 bucket | `app`, `public` | Hosted BIMI asset storage, separate from report archives |
-| `REFERENCE_DATA` | R2 bucket | `processor`, `app` | Versioned Public Suffix List and IP-to-ASN reference data |
-| `DB` | D1 database | `ingest`, `processor`, `app`, `report_auth_dns`, `mcp`, `smtp_probe`, `public`, `relay_control` | Tenant-scoped relational state: reports, triage, sources, domains, assessments, alerts, hosted policies, inbound metadata and audit log |
-| `CACHE` | KV namespace | `processor`, `app` | Non-authoritative DNS and enrichment cache |
-| `INGEST_QUEUE` / `INGEST_DLQ` | Queues | `ingest`, `processor`, `app`, `public` | Carries pointers to archived objects from producer Workers to the `processor` consumer, with dead-letter triage |
-| `ANALYTICS` | Analytics Engine dataset | `processor`, `app` | Sampled report rollups |
-| `TENANT_COORDINATOR` | Durable Object | `processor` (owns class), `app` (binds by `script_name`) | Per-tenant coordination, assessment and alert scheduling state |
-| `INBOUND_ADMISSION_STATE`, `DURABLE_INBOX`, `INBOUND_EXTRACTION_COUNTER` | Durable Objects | `ingest` | Inbound-copy admission quotas, bounded pre-queue durable inbox and extraction counters |
-| `AUTHENTICATED_API_RATE_LIMITER`, `MTA_STS_PUBLICATION_COORDINATOR` | Durable Objects | `app` | Per-identity API rate limiting and serialised MTA-STS publication transitions |
-| `CHAT_THREAD_STATE`, `RELEASE_PROOF_STATE` | Durable Objects | `public` (owns both), `processor` (`RELEASE_PROOF_STATE` by `script_name`) | Chat callback thread/replay state and isolated release-ingest proof permits |
-| `SMTP_PROBE_CONTAINER` | Durable Object + Container | `smtp_probe` | Singleton container runtime for live port-25 SMTP/STARTTLS/DANE probing |
-| `PENDING_CHANGES_WORKFLOW` | Workflow | `app` | Durable approval-gated pending-change orchestration (`PendingChangeWorkflow`) |
-| `EMAIL` | Send Email binding | `processor`, `app`, `relay` | Outbound alert/digest delivery (destination allowlisted on `processor` and `app`) and isolated relay sending |
-| `REPORT_AUTH_DNS` | Service binding | `app` -> `report_auth_dns` | Private RPC path for reporting-zone DNS publication with bind-time tenant |
-| `SMTP_PROBE` | Service binding | `processor` -> `smtp_probe` | Private signed RPC path to the SMTP prober container |
-| `CHAT_PRODUCT` | Service binding | `public` -> `app` (`ChatProductEntrypoint`) | Private RPC path forwarding verified chat callbacks without exposing dashboard routes on `public` |
-| `RELAY_CONTROL` | Service binding | `relay` -> `relay_control` | Private RPC path keeping D1 state off the public-facing relay Worker |
-| Secrets Store bindings | Secrets Store | `ingest`, `processor`, `app`, `report_auth_dns`, `mcp`, `smtp_probe`, `public` | Store-first secret resolution (Access, webhooks, DNS token, blocklist key, probe keys, OTLP auth) |
-| `INGEST_RATE_LIMITER`, `TLSRPT_RATE_LIMITER` | Workers Rate Limiting | `ingest`, `public` | Edge admission rate limits |
+R2 holds the raw archive, D1 holds tenant-scoped state, KV is only a cache, Queues carry pointers to
+archived objects, and Analytics Engine holds sampled rollups. See
+[Storage and queues](storage.md) for what each holds, and the
+[Configuration reference](../operations/configuration.md#bindings) for every binding.
 
 ## Platform constraints that shaped the design
 

@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Historical report backfill
 
 Historical imports use the same immutable archive and processor as live mail.

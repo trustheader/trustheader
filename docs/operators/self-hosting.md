@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Self-hosting TrustHeader
 
 This guide deploys one TrustHeader instance to a Cloudflare account. It covers the repository's
@@ -69,8 +74,8 @@ Do not put its contents in `wrangler.jsonc`, a command argument, a tracked docum
 For a fresh installation whose D1 and R2 storage must use the EU jurisdiction, add
 `--jurisdiction eu`. The flag is create-time only. It does not retrofit existing resources, cover
 KV or Worker compute, or make this release's existing `TenantCoordinator.getByName` Durable Object
-path EU-pinned. The full storage-layer boundary is documented under **EU storage jurisdiction
-(storage layer only)** below.
+path EU-pinned. The full storage-layer boundary is documented in
+[Data residency](data-residency.md).
 
 Bootstrap builds client assets (`npm run build`, unless `--skip-gate` is passed) rather than running
 the full developer test and policy gate. It then discovers or creates one D1 database, three R2
@@ -120,43 +125,11 @@ provisioning procedure that must be completed after the command.
 
 ## What gets deployed
 
+The nine Workers and what each one does are listed in
+[Architecture](../architecture/overview.md#nine-workers-one-deployable-boundary-each), and the
+bindings each one declares in the [Configuration reference](../operations/configuration.md#bindings).
 The binding names are code contracts. Keep them unchanged even when you rename the underlying
 Cloudflare resources.
-
-| Worker | Triggers and bindings |
-| --- | --- |
-| `ingest` | Email handler; D1 `DB`; R2 `ARCHIVE`; Durable Objects `INBOUND_ADMISSION_STATE`, `DURABLE_INBOX`, `INBOUND_EXTRACTION_COUNTER`; Queue producer `INGEST_QUEUE`; rate limiter `INGEST_RATE_LIMITER`; reporting, inbound and tenant variables |
-| `processor` | Consumers for `INGEST_QUEUE` and `INGEST_DLQ`; producers for both queues; D1 `DB`; R2 `ARCHIVE` and `REFERENCE_DATA`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; SQLite Durable Object `TENANT_COORDINATOR`; cross-Worker `RELEASE_PROOF_STATE` on `public`; optional `SMTP_PROBE` service binding; daily (`0 12 * * *`) and five-minute (`*/5 * * * *`) crons |
-| `app` | Authenticated HTTP and static assets `ASSETS`; D1 `DB`; R2 `ARCHIVE`, `HOSTED_ASSETS` and `REFERENCE_DATA`; Queue producer `INGEST_QUEUE`; KV `CACHE`; Analytics Engine `ANALYTICS`; outbound email `EMAIL`; Workflow `PENDING_CHANGES_WORKFLOW`; Durable Objects `AUTHENTICATED_API_RATE_LIMITER`, `MTA_STS_PUBLICATION_COORDINATOR` and cross-Worker `TENANT_COORDINATOR`; service binding to `report_auth_dns`; daily cron; app secrets |
-| `report_auth_dns` | No HTTP surface (`fetch` returns 404); D1 `DB`; DNS-publication secrets; reachable only through `app`'s `REPORT_AUTH_DNS` service binding |
-| `public` | Anonymous HTTP; D1 `DB`; R2 `ARCHIVE` and `HOSTED_ASSETS`; Queue producer `INGEST_QUEUE`; rate limiter `TLSRPT_RATE_LIMITER`; Durable Objects `CHAT_THREAD_STATE` and `RELEASE_PROOF_STATE`; `CHAT_PRODUCT` RPC service binding to `app` |
-| `smtp_probe` | Optional route-less singleton Cloudflare Container (`SmtpProbeContainer`); D1 `DB`; probe-verifying secret; reachable only through `processor`'s `SMTP_PROBE` service binding |
-| `mcp` | Optional read-only Streamable HTTP `/mcp` on dedicated `workers.dev`; D1 `DB`; `DEFAULT_TENANT_ID`; `MCP_AUTH_TOKEN` |
-| `relay_control` | Optional route-less D1-backed relay control plane; reachable only through `relay`'s `RELAY_CONTROL` service binding |
-| `relay` | Optional isolated outbound relay Worker on its own custom domain with `EMAIL`, `RELAY_FROM_ADDRESS` and `RELAY_CONTROL` service binding (no D1 or Secrets Store) |
-
-`ARCHIVE` is the raw-report system of record. `HOSTED_ASSETS` holds hosted BIMI assets.
-`REFERENCE_DATA` holds refreshable public-suffix and IP-to-ASN data. D1 holds tenant-scoped derived
-detail. KV is only a cache. Analytics Engine holds sampled rollups. The queue transports small R2
-pointers and is at-least-once; its dead-letter queue retains repeatedly failed work for triage.
-
-The non-binding configuration is also part of the deployment contract:
-
-| Key                                              | Worker environments       | Purpose                                                                                 |
-| ------------------------------------------------ | ------------------------- | --------------------------------------------------------------------------------------- |
-| `REPORTING_DOMAIN`                               | ingest, processor, report_auth_dns, app, public | Envelope boundary, generated report addresses and public TLS-report tenant resolution   |
-| `DEFAULT_TENANT_ID`                              | ingest, processor, app, public | Single-tenant scope; keep `default` unless the application is changed for multi-tenancy |
-| `OUT_OF_SCOPE_MAIL_DISPOSITION`                  | ingest                    | `reject`, `drop` or `forward` for mail outside the reporting namespace                  |
-| `OUT_OF_SCOPE_MAIL_FORWARD_TO`                   | ingest secret             | Verified forwarding destination when disposition is `forward`                           |
-| `APPLICATION_BASE_URL`                           | processor, app            | Canonical HTTPS origin used in notifications and application links                      |
-| `DETAIL_RETENTION_DAYS`                          | processor, app            | Derived aggregate and TLS detail window                                                 |
-| `FAILURE_REPORT_RETENTION_DAYS`                  | processor                 | Raw-plus-derived failure-report window; the tracked default is seven days               |
-| `MAX_RAW_REPORT_BYTES`                           | processor, app, public    | Raw import and HTTPS ingest ceiling                                                     |
-| `MAX_DECOMPRESSED_BYTES`                         | ingest, processor, public | Decompression ceiling for hostile input                                                 |
-| `DNS_RESOLVER_PRIMARY`, `DNS_RESOLVER_SECONDARY` | processor, app            | Bounded DNS-over-HTTPS resolver endpoints                                               |
-| `ACCESS_TEAM_DOMAIN`, `ACCESS_POLICY_AUD`        | app secrets               | Access issuer and application audience used by in-code JWT verification                 |
-| `REPORT_AUTH_DNS_TOKEN`, `REPORT_AUTH_ZONE_ID`   | report_auth_dns secrets   | Least-privilege external DMARC authorization publisher, invoked only via `app`'s service binding |
-| `WEBHOOK_SIGNING_SECRET`                         | processor and app secrets | Required HMAC signing key; generic webhook delivery fails closed without it             |
 
 ## 1. Prepare the checkout
 
@@ -170,7 +143,7 @@ npx wrangler login
 ```
 
 Review `wrangler.jsonc` before creating anything. Replace every deployment-specific value while
-keeping the binding names above. In particular:
+keeping the binding names. In particular:
 
 - give all nine deployable Workers (or the subset you deploy) names unique to your account; bootstrap
   derives names for the five core Workers plus optional `smtp_probe` (and rewrites `mcp`,
@@ -197,77 +170,9 @@ service exposure.
 
 ## 2. Create the storage and delivery resources
 
-### EU storage jurisdiction (storage layer only)
+For an EU-pinned instance, read [Data residency](data-residency.md) before you create anything.
 
-Data residency is an operator deployment decision, not a product feature. A
-jurisdiction is a **storage-layer** boundary: it controls where the selected
-storage primitive persists and runs its data. It does not on its own restrict
-where a Worker is invoked, where a user connects from, or every service used by
-this application.
-
-For a fresh EU-pinned installation, add `--jurisdiction eu` to the bootstrap
-command above. Bootstrap creates or reuses the D1 database and all three R2 buckets
-with that jurisdiction, and refuses to reuse a resource outside it. The choice
-must be made before any production data is written. If resources are being
-created manually instead, use:
-
-```sh
-npx wrangler d1 create <d1-database-name> --jurisdiction=eu
-npx wrangler r2 bucket create <archive-bucket-name> --jurisdiction=eu
-npx wrangler r2 bucket create <reference-data-bucket-name> --jurisdiction=eu
-npx wrangler r2 bucket create <hosted-assets-bucket-name> --jurisdiction=eu
-```
-
-Every Worker R2 binding for a jurisdictional bucket must also name that
-jurisdiction, for example:
-
-```jsonc
-{ "binding": "ARCHIVE", "bucket_name": "<archive-bucket-name>", "jurisdiction": "eu" }
-```
-
-Do the same for `REFERENCE_DATA` wherever it is bound. The R2 binding is part
-of access correctness, not merely a documentation annotation. Keep the
-resource names and IDs private as elsewhere in this guide.
-
-D1 and R2 jurisdictions are selected only at creation and cannot be added or
-changed later. The supported `eu` jurisdiction keeps the D1 database and R2
-objects stored and processed within the European Union. Existing resources are
-not retrofittable: create replacement EU resources, plan a migration and
-cutover, and retain the old resources until recovery evidence permits their
-removal. A location hint is not an equivalent substitute; it is placement
-advice rather than a jurisdictional guarantee.
-
-Durable Objects have the same create-time principle but a different mechanism:
-the Worker must obtain every new coordinator ID from an EU subnamespace before
-its first use, such as `env.TENANT_COORDINATOR.jurisdiction("eu").idFromName(<tenant-key>)`.
-An existing object made through the ordinary namespace is a distinct ID and
-does not become EU-pinned later. The current application obtains the tenant
-coordinator with `getByName`, so an operator cannot make the present release's
-Durable Object storage jurisdiction-pinned through a Wrangler command or
-dashboard action alone. Do not claim a fully jurisdiction-pinned instance
-until a release implements that EU namespace path and an explicit migration
-for existing coordinator state.
-
-Workers KV is deliberately not part of this guarantee. Its jurisdiction
-feature is currently private beta, permits Workers to access the namespace
-globally, and permits cache copies outside the selected jurisdiction. This
-application uses `CACHE` as a cache only; do not put a durable system of record
-or a residency claim on it.
-
-Likewise, this guide makes no whole-application compute-placement promise.
-Workers can access jurisdictional D1 and Durable Objects globally, and the
-bootstrap's EU option does not set compute placement. Regional Services is a
-separate HTTPS-traffic configuration; evaluate it with the provider's current
-compatibility and coverage documentation before treating it as applicable to
-every application path.
-
-Primary references: [D1 data location](https://developers.cloudflare.com/d1/configuration/data-location/),
-[R2 data location](https://developers.cloudflare.com/r2/reference/data-location/),
-[Durable Objects data location](https://developers.cloudflare.com/durable-objects/reference/data-location/),
-[Workers KV data location](https://developers.cloudflare.com/kv/reference/data-location/),
-and [Regional Services](https://developers.cloudflare.com/data-localization/regional-services/).
-
-Choose private resource names. If you did not choose the EU jurisdiction above, create one D1
+Choose private resource names. If you did not choose the [EU jurisdiction](data-residency.md), create one D1
 database and three R2 buckets now; otherwise those four resources already exist. Every installation
 then creates one KV namespace and two Queues:
 
@@ -292,9 +197,9 @@ first writes to it. The rate-limit binding is declared in the public Worker conf
 no separately provisioned object. The `TenantCoordinator` Durable Object class and its SQLite
 storage are created by the processor Worker's `v1` migration on first deployment.
 
-The two cron triggers are also configuration-owned. The processor cron schedules assessments,
-expires failure reports and refreshes reference data. The app cron retries removal of stale external
-DMARC authorization records.
+The cron triggers are also configuration-owned. The processor has a daily trigger and a five-minute
+trigger for scheduled work. The app has a daily trigger that retries removal of stale external DMARC
+authorization records and refreshes automatic hosted SPF targets.
 
 ## 3. Resolve private resource IDs and validate all bundles
 
@@ -390,7 +295,7 @@ Confirm in the Cloudflare dashboard that:
 - the app binding points to the processor's `TenantCoordinator` class;
 - the app's service binding resolves to the deployed `report_auth_dns` Worker;
 - the app and public custom domains are active with valid certificates;
-- both daily cron triggers exist; and
+- the processor and app cron triggers exist; and
 - the public Worker is not covered by an Access application.
 
 The app fails closed until its Access secrets are set. That temporary failure is safer than exposing
@@ -696,8 +601,4 @@ without retaining them there. See
 
 ## Updating an installation
 
-Before an update, back up D1 and confirm that the R2 archive is intact. Run the gate and dry runs,
-apply pending D1 migrations, then deploy processor, ingest and app changes. Check the existing public
-endpoints before deploying a public-Worker change and verify them again afterward. If a release
-fails, repair forward or redeploy the previous Worker version; never rewrite applied D1 migrations or
-delete raw archives to make the deploy appear clean.
+Follow the [supported upgrade path](../operations/deployment.md#supported-upgrade-path).

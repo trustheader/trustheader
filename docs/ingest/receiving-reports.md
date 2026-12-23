@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: integrator
+---
+
 # Receiving reports
 
 How a report physically arrives at TrustHeader. There are two anonymous entry points: mail to the

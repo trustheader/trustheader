@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Data flow
 
 This page follows a single report end to end, once for a report arriving as email and once for an

@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: operator
+---
+
 # Configuration reference
 
 Every knob TrustHeader reads at runtime, and every binding a deployment declares, drawn from
@@ -215,7 +220,8 @@ configuration error rather than falling through to a stale or absent direct valu
 ## Values deliberately not in the repository
 
 - **`OUT_OF_SCOPE_MAIL_FORWARD_TO`** is bound as a secret, never a variable, because it is a real
-  mailbox address and this repository is intended to go public. A Secrets Store reference is
+  mailbox address and this repository is
+  public. A Secrets Store reference is
   authoritative when configured; the direct Worker secret remains a compatibility path only when
   no Store binding exists. Tracked configuration never assigns the value.
 - **D1 database ID, KV namespace ID, Secrets Store IDs and custom-domain hostnames** are not

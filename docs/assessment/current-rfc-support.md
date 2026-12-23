@@ -1,3 +1,8 @@
+---
+kind: reference
+reader: user
+---
+
 # Current DMARC RFC support
 
 TrustHeader implements the current May 2026 DMARC document set:

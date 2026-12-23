@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Alert rule authority and D1 event bridge
+
+This page records a design. For how it works today, see
+[Alert rules and delivery channels](../alerting/rules-and-channels.md).
 
 Status: implemented. The frozen architecture and per-domain no-report product semantics below are
 wired in D1, the processor alert evaluator (`src/alerting/evaluators/no-report.ts`), the domain

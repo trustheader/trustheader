@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Reprocess a report
 
 Use this page when a specific stored report's derived rows look wrong or stale, or when a report was

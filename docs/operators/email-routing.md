@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Email Routing and report ingest
 
 Enabling Email Routing publishes MX records at the zone apex. Its catch-all is

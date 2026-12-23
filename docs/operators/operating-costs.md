@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # Operating costs
 
 This guide is for an operator deciding whether to self-host the platform. It describes the

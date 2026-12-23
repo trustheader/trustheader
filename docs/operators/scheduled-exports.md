@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: user
+---
+
 # Create and manage scheduled exports
 
 Use **Automation → Scheduled exports** when you want durable reports generated repeatedly for one

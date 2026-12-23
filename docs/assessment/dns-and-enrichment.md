@@ -1,3 +1,8 @@
+---
+kind: explanation
+reader: operator
+---
+
 # DNS resolution and enrichment
 
 Every assessment check and every enrichment lookup in TrustHeader goes through one shared DNS

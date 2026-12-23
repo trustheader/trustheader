@@ -1,3 +1,8 @@
+---
+kind: guide
+reader: operator
+---
+
 # Secrets Store migration (attended)
 
 This runbook moves the app Worker's runtime secrets into Cloudflare Secrets

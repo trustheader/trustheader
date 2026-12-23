@@ -1,4 +1,13 @@
+---
+kind: design
+reader: contributor
+design_status: built
+---
+
 # Provider DNS onboarding
+
+This page records a design. For how it works today, see
+[Self-hosting: add a monitored domain](../../operators/self-hosting.md#9-add-a-monitored-domain-and-publish-dmarc-records).
 
 Provider DNS publication is an optional convenience for a self-hosted or
 single-tenant deployment where the operator also controls the customer zones.
