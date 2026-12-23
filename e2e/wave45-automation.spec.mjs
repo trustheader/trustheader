@@ -290,7 +290,6 @@ function alertRuleTitle(ruleType) {
   const titles = {
     "new-sender": "New sender detected",
     "compliance-posture-regression": "Compliance regression",
-    "assessment-regression": "Assessment score dropped",
     "dns-drift-policy-downgrade": "DNS records changed or policy weakened",
     "failure-spike-delivery-health": "Authentication failures or TLS delivery problems",
     "ingest-pipeline-health": "Unexpected report formats or errors",

@@ -10,8 +10,8 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
+import { alertRule, alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { alertRuleDisplayName } from "../shared/operator-copy.ts";
 import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 import { Timestamp } from "./presentation.jsx";
 import {
@@ -86,91 +86,13 @@ function SwitchField({ label, checked, onChange }) {
 const severities = ["critical", "warn", "info"];
 const deliveryModes = ["immediate", "digest"];
 const channelKinds = ["webhook", "email", "slack", "teams"];
-const rulePresentation = {
-  "new-sender": {
-    Icon: MagnifyingGlassIcon,
-    description:
-      "Fires when a previously unseen source crosses the configured daily message floor. Approved and muted sources do not fire.",
-  },
-  "compliance-posture-regression": {
-    Icon: ChartBarIcon,
-    description:
-      "Compares the current aligned pass rate and posture score with the configured trailing baseline.",
-  },
-  "dns-drift-policy-downgrade": {
-    Icon: GitDiffIcon,
-    description:
-      "Fires when monitored email-security records change or disappear outside an acknowledged product workflow.",
-  },
-  "failure-spike-delivery-health": {
-    Icon: WarningIcon,
-    description:
-      "Fires on authentication failures above baseline or reported TLS delivery failures after enough baseline data exists.",
-  },
-  "ingest-pipeline-health": {
-    Icon: PulseIcon,
-    description:
-      "Tracks unknown and malformed ingest volume against baseline. This rule is always tenant-wide.",
-  },
-  "ingest-pipeline-quiet": {
-    Icon: PulseIcon,
-    description:
-      "Fires when tenant-attributed SMTP receipts stop beyond the earliest applicable domain deadline. This rule is always tenant-wide.",
-  },
-  "no-report": {
-    Icon: PulseIcon,
-    description:
-      "Fires when an active sending domain has no admitted DMARC aggregate report by its configured interval.",
-  },
-  lookalike: {
-    Icon: WarningIcon,
-    description: "Alerts on undismissed lookalike certificates with live DNS records.",
-  },
-  "bimi-expiry": {
-    Icon: WarningIcon,
-    description: "Warns when a mark certificate has 30, 14 or 7 days left.",
-  },
-  "registration-change": {
-    Icon: GitDiffIcon,
-    description: "Tracks material registration changes for monitored domains.",
-  },
-  "dependency-failure": {
-    Icon: WarningIcon,
-    description: "Tracks failures in discovered email-delivery dependencies.",
-  },
-  "lockdown-drift": {
-    Icon: ShieldWarningIcon,
-    description: "Tracks drift from the generated non-sending lockdown posture.",
-  },
-};
-
-const ruleScopeKinds = {
-  "ingest-pipeline-health": "tenant",
-  "ingest-pipeline-quiet": "tenant",
-};
-
-const parameterFields = {
-  "compliance-posture-regression": [
-    { key: "minimumDropPercentagePoints", label: "Minimum drop (percentage points)", min: 0 },
-    { key: "minimumComparedMessages", label: "Minimum compared messages", min: 0, integer: true },
-  ],
-  "failure-spike-delivery-health": [
-    { key: "minimumBaselineDays", label: "Minimum baseline (days)", min: 0 },
-    { key: "minimumSpikePercentagePoints", label: "Minimum spike (percentage points)", min: 0 },
-    { key: "minimumComparedMessages", label: "Minimum compared messages", min: 0 },
-  ],
-  "ingest-pipeline-health": [{ key: "spikeMultiplier", label: "Spike multiplier", min: 1 }],
-  "no-report": [
-    {
-      key: "expectedReportIntervalSeconds",
-      label: "Expected DMARC report interval (seconds)",
-      min: 1,
-      max: 31_536_000,
-      integer: true,
-      required: true,
-    },
-  ],
-  "registration-change": [{ key: "expiryWarningDays", label: "Expiry warning (days)" }],
+const ruleIcons = {
+  search: MagnifyingGlassIcon,
+  trend: ChartBarIcon,
+  change: GitDiffIcon,
+  warning: WarningIcon,
+  pulse: PulseIcon,
+  shield: ShieldWarningIcon,
 };
 
 export function buildRulePatch(draft) {
@@ -958,6 +880,8 @@ function RuleGroups({ rules, onEdit }) {
 }
 
 function displayScope(rule) {
+  // The evaluator ignores a stored domain list on a tenant-wide rule.
+  if (alertRule(rule.ruleType)?.scope === "tenant") return "all";
   const scope = rule.config.scope;
   if (rule.subjectDomain && (scope === "all" || scope.includes(rule.subjectDomain))) {
     return [rule.subjectDomain];
@@ -1001,12 +925,9 @@ function Field({ id, label, error = undefined, children }) {
 }
 
 function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose, onSave }) {
-  const presentation = rulePresentation[rule.ruleType] ?? {
-    Icon: PulseIcon,
-    description: "Choose the alert severity and where to send notifications.",
-  };
-  const RuleIcon = presentation.Icon;
-  const tenantWide = ruleScopeKinds[rule.ruleType] === "tenant";
+  const known = alertRule(rule.ruleType);
+  const RuleIcon = ruleIcons[known?.icon ?? "pulse"];
+  const tenantWide = known?.scope === "tenant";
   const fixedDomain = rule.subjectDomain ?? null;
   const noReport = rule.ruleType === "no-report";
   const [enabled, setEnabled] = useState(rule.enabled);
@@ -1019,7 +940,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
   const [draftParameters, setDraftParameters] = useState({});
   const [errors, setErrors] = useState(/** @type {Record<string,string>} */ ({}));
   const [busy, setBusy] = useState(false);
-  const fields = parameterFields[rule.ruleType] ?? [];
+  const fields = known?.fields ?? [];
   const storedParameters = rule.config.parameters;
   const legacySettings = Object.keys(storedParameters).some(
     (key) => key !== "severity" && !fields.some((field) => field.key === key),
@@ -1131,7 +1052,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
             </h2>
           </div>
           <p className="m-0 text-sm text-ink-soft" id="alert-rule-editor-description">
-            {presentation.description}
+            {known?.description ?? "Choose the alert severity and where to send notifications."}
           </p>
         </header>
         <div className="grid min-w-0 content-start gap-4 overflow-y-auto px-4 py-4 sm:px-6">
@@ -1181,7 +1102,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
               <legend className="px-1 text-sm font-semibold">Domain scope</legend>
               {tenantWide || fixedDomain ? (
                 <>
-                  <ScopeChips scope={tenantWide ? "all" : displayScope(rule)} />
+                  <ScopeChips scope={displayScope(rule)} />
                   <p className="m-0 text-sm text-ink-soft">
                     {tenantWide
                       ? "This rule always applies tenant-wide."

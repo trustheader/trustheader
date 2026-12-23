@@ -1,4 +1,8 @@
-import { INBOUND_ALERT_RULE_DEFAULTS } from "../alerting/inbound-rules";
+import {
+  alertRuleDefaultConfig,
+  alertRulesCreatedWithDomain,
+  isOneDomainRule,
+} from "../alerting/rule-catalogue";
 import type { EvidenceAvailability } from "../features/reports/models";
 import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainRow, ReportInclusionMessageCounts } from "../shared/types";
@@ -100,9 +104,8 @@ export function createD1MonitoredDomainStore(
         ),
         ingestAddressUpsert(database, tenantId, domain, ingestMode, reportToken, "active", addedAt),
         noReportRuleReconcile(database, tenantId, domain, addedAt),
-        pipelineQuietRuleReconcile(database, tenantId, addedAt),
-        ...wave24RuleReconcile(database, tenantId, domain, addedAt),
-        ...wave27InboundRuleReconcile(database, tenantId, domain, addedAt),
+        pipelineQuietRuleReconcile(database, tenantId, domain, addedAt),
+        ...otherRulesReconcile(database, tenantId, domain, addedAt),
       ];
       await atomicBatch(database, statements);
     },
@@ -331,22 +334,7 @@ function noReportRuleReconcile(
   domain: string,
   createdAt: string,
 ): TenantStatement {
-  const config = JSON.stringify({
-    configVersion: 1,
-    delivery: "digest",
-    scope: [domain],
-    channelIds: [],
-    threshold: 1,
-    evaluationIntervalSeconds: 3_600,
-    dedupeWindowSeconds: 86_400,
-    baselineWindowDays: null,
-    comparisonWindowDays: null,
-    suppressions: [],
-    parameters: {
-      severity: "warn",
-      expectedReportIntervalSeconds: 86_400,
-    },
-  });
+  const config = JSON.stringify(alertRuleDefaultConfig("no-report", domain));
   return prepareTenantScoped(
     database,
     tenantId,
@@ -366,21 +354,10 @@ function noReportRuleReconcile(
 function pipelineQuietRuleReconcile(
   database: TenantDatabase,
   tenantId: string,
+  domain: string,
   createdAt: string,
 ): TenantStatement {
-  const config = JSON.stringify({
-    configVersion: 1,
-    delivery: "immediate",
-    scope: "all",
-    channelIds: [],
-    threshold: 1,
-    evaluationIntervalSeconds: 3_600,
-    dedupeWindowSeconds: 86_400,
-    baselineWindowDays: null,
-    comparisonWindowDays: null,
-    suppressions: [],
-    parameters: { severity: "critical" },
-  });
+  const config = JSON.stringify(alertRuleDefaultConfig("ingest-pipeline-quiet", domain));
   return prepareTenantScoped(
     database,
     tenantId,
@@ -397,71 +374,20 @@ function pipelineQuietRuleReconcile(
   );
 }
 
-function wave24RuleReconcile(
+/** Every rule a new domain gets except the two above, which have their own statements. */
+function otherRulesReconcile(
   database: TenantDatabase,
   tenantId: string,
   domain: string,
   createdAt: string,
 ): readonly TenantStatement[] {
-  return [
-    "lookalike",
-    "bimi-expiry",
-    "registration-change",
-    "dependency-failure",
-    "lockdown-drift",
-    "dkim-selector-health",
-    "mx-tls-expiry",
-    "spf-budget-exhausted",
-  ].map((ruleType) => {
-    const config = JSON.stringify({
-      configVersion: 1,
-      delivery: ["dkim-selector-health", "mx-tls-expiry", "spf-budget-exhausted"].includes(ruleType)
-        ? "immediate"
-        : "digest",
-      scope: [domain],
-      channelIds: [],
-      threshold: 1,
-      evaluationIntervalSeconds: 86_400,
-      dedupeWindowSeconds: 86_400,
-      baselineWindowDays: null,
-      comparisonWindowDays: null,
-      suppressions: [],
-      parameters: { severity: "warn" },
-    });
-    return prepareTenantScoped(
-      database,
-      tenantId,
-      `INSERT INTO alert_rule (
-         tenant_id, rule_type, subject_domain, config_json, is_enabled,
-         created_at, updated_at
-       )
-       SELECT ?1, ?2, ?3, ?4, 0, ?5, ?5
-       WHERE NOT EXISTS (
-         SELECT 1 FROM alert_rule
-         WHERE tenant_id = ?1 AND rule_type = ?2 AND subject_domain = ?3
-       )`,
-      [ruleType, domain, config, createdAt],
-    );
-  });
-}
-
-function wave27InboundRuleReconcile(
-  database: TenantDatabase,
-  tenantId: string,
-  domain: string,
-  createdAt: string,
-): readonly TenantStatement[] {
-  return INBOUND_ALERT_RULE_DEFAULTS.map((definition) => {
-    const domainScoped = definition.ruleType === "inbound-spoof-observed";
-    const subjectDomain = domainScoped ? domain : null;
-    const config = JSON.stringify({
-      ...definition.config,
-      scope: domainScoped ? [domain] : "all",
-    });
-    return prepareTenantScoped(
-      database,
-      tenantId,
-      `INSERT INTO alert_rule (
+  return alertRulesCreatedWithDomain()
+    .filter((ruleType) => ruleType !== "no-report" && ruleType !== "ingest-pipeline-quiet")
+    .map((ruleType) =>
+      prepareTenantScoped(
+        database,
+        tenantId,
+        `INSERT INTO alert_rule (
          tenant_id, rule_type, subject_domain, config_json, is_enabled,
          created_at, updated_at
        )
@@ -470,9 +396,14 @@ function wave27InboundRuleReconcile(
          SELECT 1 FROM alert_rule
          WHERE tenant_id = ?1 AND rule_type = ?2 AND subject_domain IS ?3
        )`,
-      [definition.ruleType, subjectDomain, config, createdAt],
+        [
+          ruleType,
+          isOneDomainRule(ruleType) ? domain : null,
+          JSON.stringify(alertRuleDefaultConfig(ruleType, domain)),
+          createdAt,
+        ],
+      ),
     );
-  });
 }
 
 function atomicBatch(
