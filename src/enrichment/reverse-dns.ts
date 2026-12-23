@@ -1,5 +1,5 @@
+import { equalIpGroups, formatIpv6, parseIpv4, parseIpv6 } from "../shared/ip";
 import type { Resolver } from "../shared/resolver";
-import { equalIpGroups, formatIpv6, parseIpv6 } from "../shared/ip";
 
 export type ReverseDnsState = "confirmed" | "missing-ptr" | "forward-mismatch" | "lookup-failed";
 
@@ -19,138 +19,86 @@ export async function resolveReverseDns(
   address: string,
   resolver: Resolver,
 ): Promise<ReverseDnsResult> {
-  const parsed = parseIpv4(address);
-  if (parsed !== null) {
-    const normalizedAddress = parsed.join(".");
-    const reverseName = `${[...parsed].reverse().join(".")}.in-addr.arpa`;
-    let ptrResponse;
+  const ipv4 = parseIpv4(address);
+  const sourceGroups = ipv4 ?? parseIpv6(address);
+  if (sourceGroups === null) {
+    return lookupFailed(address, null, "Source address is invalid.");
+  }
+
+  const isIpv4 = ipv4 !== null;
+  const parseAddress = isIpv4 ? parseIpv4 : parseIpv6;
+  const formatAddress = isIpv4
+    ? (groups: readonly number[]) => groups.join(".")
+    : (groups: readonly number[]) => formatIpv6(groups, { ipv4MappedDotted: true });
+  const normalizedAddress = formatAddress(sourceGroups);
+  const reverseName = isIpv4
+    ? `${[...sourceGroups].reverse().join(".")}.in-addr.arpa`
+    : `${sourceGroups
+        .map((group) => group.toString(16).padStart(4, "0"))
+        .join("")
+        .split("")
+        .reverse()
+        .join(".")}.ip6.arpa`;
+  const forwardType = isIpv4 ? "A" : "AAAA";
+  const forwardRecordType = isIpv4 ? 1 : 28;
+
+  let ptrResponse;
+  try {
+    ptrResponse = await resolver.query(reverseName, "PTR");
+  } catch {
+    return lookupFailed(normalizedAddress, null, "PTR lookup failed.");
+  }
+  if (
+    ptrResponse.transport !== "json" ||
+    (ptrResponse.message.Status !== 0 && ptrResponse.message.Status !== 3)
+  ) {
+    return lookupFailed(normalizedAddress, null, "PTR lookup failed.");
+  }
+  const ptrs = normalizedPtrHostnames(ptrResponse.message.Answer ?? []);
+  let firstMismatch: { ptr: string; forwardAddresses: readonly string[] } | undefined;
+  let failedPtr: string | undefined;
+  for (const ptr of ptrs) {
+    let forward;
     try {
-      ptrResponse = await resolver.query(reverseName, "PTR");
+      forward = await resolver.query(ptr, forwardType);
     } catch {
-      return lookupFailed(normalizedAddress, null, "PTR lookup failed.");
+      failedPtr ??= ptr;
+      continue;
     }
     if (
-      ptrResponse.transport !== "json" ||
-      (ptrResponse.message.Status !== 0 && ptrResponse.message.Status !== 3)
+      forward.transport !== "json" ||
+      (forward.message.Status !== 0 && forward.message.Status !== 3)
     ) {
-      return lookupFailed(normalizedAddress, null, "PTR lookup failed.");
+      failedPtr ??= ptr;
+      continue;
     }
-    const ptrs = normalizedPtrHostnames(ptrResponse.message.Answer ?? []);
-    if (ptrs.length === 0) {
-      return missingPtr(normalizedAddress);
+    const forwardGroups = (forward.message.Answer ?? [])
+      .filter(({ type }) => type === forwardRecordType)
+      .map(({ data }) => parseAddress(data))
+      .filter((value): value is readonly number[] => value !== null);
+    const forwardAddresses = forwardGroups.map(formatAddress);
+    const confirmed = isIpv4
+      ? forwardAddresses.includes(normalizedAddress)
+      : forwardGroups.some((value) => equalIpGroups(value, sourceGroups));
+    if (confirmed) {
+      return {
+        address: normalizedAddress,
+        state: "confirmed",
+        ptr,
+        forwardAddresses,
+        platform: classifyHostnameShape(ptr),
+        failure: null,
+      };
     }
-    let firstMismatch: { ptr: string; forwardAddresses: readonly string[] } | undefined;
-    let failedPtr: string | undefined;
-    for (const ptr of ptrs) {
-      let forward;
-      try {
-        forward = await resolver.query(ptr, "A");
-      } catch {
-        failedPtr ??= ptr;
-        continue;
-      }
-      if (
-        forward.transport !== "json" ||
-        (forward.message.Status !== 0 && forward.message.Status !== 3)
-      ) {
-        failedPtr ??= ptr;
-        continue;
-      }
-      const forwardAddresses = (forward.message.Answer ?? [])
-        .filter(({ type }) => type === 1)
-        .map(({ data }) => parseIpv4(data))
-        .filter((value): value is readonly number[] => value !== null)
-        .map((value) => value.join("."));
-      if (forwardAddresses.includes(normalizedAddress)) {
-        return {
-          address: normalizedAddress,
-          state: "confirmed",
-          ptr,
-          forwardAddresses,
-          platform: classifyHostnameShape(ptr),
-          failure: null,
-        };
-      }
-      firstMismatch ??= { ptr, forwardAddresses };
-    }
-    if (failedPtr !== undefined) {
-      return lookupFailed(normalizedAddress, failedPtr, "Forward-confirmation lookup failed.");
-    }
-    const mismatch = firstMismatch;
-    if (mismatch !== undefined) {
-      return forwardMismatch(normalizedAddress, mismatch.ptr, mismatch.forwardAddresses);
-    }
+    firstMismatch ??= { ptr, forwardAddresses };
   }
-  const ipv6 = parseIpv6(address);
-  if (ipv6 !== null) {
-    const normalizedAddress = formatIpv6(ipv6, { ipv4MappedDotted: true });
-    const reverseName = `${ipv6
-      .map((group) => group.toString(16).padStart(4, "0"))
-      .join("")
-      .split("")
-      .reverse()
-      .join(".")}.ip6.arpa`;
-    let ptrResponse;
-    try {
-      ptrResponse = await resolver.query(reverseName, "PTR");
-    } catch {
-      return lookupFailed(normalizedAddress, null, "PTR lookup failed.");
-    }
-    if (
-      ptrResponse.transport !== "json" ||
-      (ptrResponse.message.Status !== 0 && ptrResponse.message.Status !== 3)
-    ) {
-      return lookupFailed(normalizedAddress, null, "PTR lookup failed.");
-    }
-    const ptrs = normalizedPtrHostnames(ptrResponse.message.Answer ?? []);
-    if (ptrs.length === 0) {
-      return missingPtr(normalizedAddress);
-    }
-    let firstMismatch: { ptr: string; forwardAddresses: readonly string[] } | undefined;
-    let failedPtr: string | undefined;
-    for (const ptr of ptrs) {
-      let forward;
-      try {
-        forward = await resolver.query(ptr, "AAAA");
-      } catch {
-        failedPtr ??= ptr;
-        continue;
-      }
-      if (
-        forward.transport !== "json" ||
-        (forward.message.Status !== 0 && forward.message.Status !== 3)
-      ) {
-        failedPtr ??= ptr;
-        continue;
-      }
-      const forwardGroups = (forward.message.Answer ?? [])
-        .filter(({ type }) => type === 28)
-        .map(({ data }) => parseIpv6(data))
-        .filter((value): value is readonly number[] => value !== null);
-      const forwardAddresses = forwardGroups.map((groups) =>
-        formatIpv6(groups, { ipv4MappedDotted: true }),
-      );
-      if (forwardGroups.some((value) => equalIpGroups(value, ipv6))) {
-        return {
-          address: normalizedAddress,
-          state: "confirmed",
-          ptr,
-          forwardAddresses,
-          platform: classifyHostnameShape(ptr),
-          failure: null,
-        };
-      }
-      firstMismatch ??= { ptr, forwardAddresses };
-    }
-    if (failedPtr !== undefined) {
-      return lookupFailed(normalizedAddress, failedPtr, "Forward-confirmation lookup failed.");
-    }
-    const mismatch = firstMismatch;
-    if (mismatch !== undefined) {
-      return forwardMismatch(normalizedAddress, mismatch.ptr, mismatch.forwardAddresses);
-    }
+  if (failedPtr !== undefined) {
+    return lookupFailed(normalizedAddress, failedPtr, "Forward-confirmation lookup failed.");
   }
-  return lookupFailed(address, null, "Source address is invalid.");
+  if (firstMismatch !== undefined) {
+    return forwardMismatch(normalizedAddress, firstMismatch.ptr, firstMismatch.forwardAddresses);
+  }
+  return missingPtr(normalizedAddress);
 }
 
 function lookupFailed(address: string, ptr: string | null, failure: string): ReverseDnsResult {
@@ -222,19 +170,6 @@ export function classifyHostnameShape(hostname: string): SendingPlatformShape {
     return "address-derived-host";
   }
   return "unclassified";
-}
-
-function parseIpv4(value: string): readonly number[] | null {
-  const parts = value.split(".");
-  if (parts.length !== 4) return null;
-  const octets: number[] = [];
-  for (const part of parts) {
-    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
-    const octet = Number(part);
-    if (octet > 255) return null;
-    octets.push(octet);
-  }
-  return octets;
 }
 
 function normalizeHostname(value: string): string | null {
