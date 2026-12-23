@@ -6,9 +6,8 @@ import {
   findingHeadingClass,
   findingSubheadingClass,
 } from "./forwarded-mail.jsx";
-import { defaultFetch } from "../shared/fetcher.ts";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import SourceDrilldown from "../features/sources/source-drilldown.jsx";
 import { BulkDecisionDialog, bulkDecisionFeedback } from "../features/sources/bulk-decision.jsx";
@@ -29,9 +28,11 @@ import {
 } from "./sources.jsx";
 import {
   parameter,
+  requestData,
   SurfaceError,
   SurfaceState,
   safeDecode,
+  usePagedLoad,
   useSurface,
 } from "./surface-shared.jsx";
 
@@ -295,7 +296,14 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
   const path = sourceIp === "" ? null : `/api/v1/sources/${encodeURIComponent(sourceIp)}`;
   const state = useSurface(path);
   const sourceEntities = useSurface(path === null ? null : "/api/v1/source-entities");
-  const observations = useSourceObservations(sourceIp);
+  const observations = usePagedLoad(
+    useMemo(
+      () =>
+        path === null ? null : (cursor, signal) => fetchObservationPage(sourceIp, cursor, signal),
+      [path, sourceIp],
+    ),
+    appendUniqueObservations,
+  );
   const [decisionState, setDecisionState] = useState({
     decision: null,
     history: [],
@@ -332,7 +340,7 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
   if (path === null) return <SurfaceError detail="The source address is missing." />;
   if (state.status !== "ready") return <SurfaceState state={state} />;
   const history =
-    observations.status === "ready" ? observations.items : state.data.source.data.history;
+    observations.status === "ready" ? observations.data.items : state.data.source.data.history;
   const sourceEntity =
     sourceEntities.status === "ready"
       ? sourceEntityForIp(sourceEntities.data.entities, sourceIp)
@@ -384,118 +392,25 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
         onMarkForwarder={(ip) => applyDecision(ip, { decision: "forwarder" })}
         onForwardingDecision={(ip, forwardingVerdict) => applyDecision(ip, { forwardingVerdict })}
         onTag={(ip, patch) => applyDecision(ip, patch)}
-        historyHasMore={observations.status === "ready" && observations.nextCursor !== null}
-        historyLoading={observations.loadingMore === true}
-        historyError={observations.pageError}
+        historyHasMore={observations.status === "ready" && observations.data.nextCursor !== null}
+        historyLoading={observations.loadingMore}
+        historyError={
+          observations.status === "error" ? observations.detail : observations.loadMoreError
+        }
         onLoadMoreHistory={observations.loadMore}
       />
     </div>
   );
 }
 
-function useSourceObservations(sourceIp) {
-  const activeSource = useRef(sourceIp);
-  const [state, setState] = useState({
-    status: sourceIp === null ? "idle" : "loading",
-    items: [],
-    nextCursor: null,
-    loadingMore: false,
-    pageError: null,
-  });
-  useEffect(() => {
-    activeSource.current = sourceIp;
-    if (sourceIp === null) return undefined;
-    const controller = new globalThis.AbortController();
-    let ignore = false;
-    setState({
-      status: "loading",
-      items: [],
-      nextCursor: null,
-      loadingMore: false,
-      pageError: null,
-    });
-    void fetchObservationPage(sourceIp, null, controller.signal)
-      .then((page) => {
-        if (!ignore) {
-          setState({
-            status: "ready",
-            items: page.observations,
-            nextCursor: page.nextCursor,
-            loadingMore: false,
-            pageError: null,
-          });
-        }
-      })
-      .catch((error) => {
-        if (ignore || error?.name === "AbortError") return;
-        setState({
-          status: "error",
-          items: [],
-          nextCursor: null,
-          loadingMore: false,
-          pageError:
-            error instanceof Error ? error.message : "Source observations could not be loaded.",
-        });
-      });
-    return () => {
-      ignore = true;
-      controller.abort();
-    };
-  }, [sourceIp]);
-
-  const loadMore = useCallback(() => {
-    if (
-      sourceIp === null ||
-      state.status !== "ready" ||
-      state.nextCursor === null ||
-      state.loadingMore
-    ) {
-      return;
-    }
-    const cursor = state.nextCursor;
-    const requestedSource = sourceIp;
-    setState((current) => ({
-      ...current,
-      loadingMore: true,
-      pageError: null,
-    }));
-    void fetchObservationPage(requestedSource, cursor)
-      .then((page) => {
-        if (activeSource.current !== requestedSource) return;
-        setState((current) => ({
-          status: "ready",
-          items: appendUniqueObservations(current.items, page.observations),
-          nextCursor: page.nextCursor,
-          loadingMore: false,
-          pageError: null,
-        }));
-      })
-      .catch((error) => {
-        if (activeSource.current !== requestedSource) return;
-        setState((current) => ({
-          ...current,
-          loadingMore: false,
-          pageError:
-            error instanceof Error ? error.message : "Older observations could not be loaded.",
-        }));
-      });
-  }, [sourceIp, state]);
-
-  return { ...state, loadMore };
-}
-
 async function fetchObservationPage(sourceIp, cursor, signal) {
   const parameters = new globalThis.URLSearchParams({ limit: "50" });
   if (cursor !== null) parameters.set("cursor", cursor);
-  const response = await defaultFetch(
+  const { observations, nextCursor } = await requestData(
     `/api/v1/sources/${encodeURIComponent(sourceIp)}/observations?${parameters.toString()}`,
-    signal === undefined ? undefined : { signal },
+    { signal },
   );
-  const body = await response.json();
-  if (!response.ok || body?.status !== "ok") {
-    throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
-  }
-  return body.data;
+  return { items: observations, nextCursor };
 }
 
 export function appendUniqueObservations(current, next) {
