@@ -5,6 +5,7 @@ import {
   type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
+import { hasJsonContentType, readRequestJsonObject } from "../request-body";
 
 const scratchPath = "/api/v1/proof-dns/scratch";
 const teardownPath = "/api/v1/proof-dns/teardown";
@@ -56,7 +57,9 @@ export async function handle(
     return apiError(405, "method-not-allowed", "Method not allowed", { allow: "POST" });
   }
   if ([...url.searchParams].length !== 0) return apiInvalidRequest("Invalid request");
-  const body = await readJsonObject(request, MAXIMUM_BODY_BYTES);
+  const body = hasJsonContentType(request)
+    ? await readRequestJsonObject(request, MAXIMUM_BODY_BYTES)
+    : null;
   const input = body === null ? null : proofInput(url.pathname, body);
   if (input === null) return apiInvalidRequest("Invalid request");
   const proofDns = context.proofDns;
@@ -159,49 +162,4 @@ function proofInput(
     return { name: body.name, type: "TXT", value: body.value };
   }
   return { name: body.name, type: "TXT" };
-}
-
-async function readJsonObject(
-  request: Request,
-  maximumBytes: number,
-): Promise<Record<string, unknown> | null> {
-  if (
-    request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return null;
-  }
-  const declared = request.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/u.test(declared) || Number(declared) > maximumBytes)) {
-    return null;
-  }
-  const reader = request.body?.getReader();
-  if (reader === undefined) return null;
-  const parts: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      length += part.value.byteLength;
-      if (length > maximumBytes) return null;
-      parts.push(part.value);
-    }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const part of parts) {
-      bytes.set(part, offset);
-      offset += part.byteLength;
-    }
-    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  } finally {
-    await reader.cancel();
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
