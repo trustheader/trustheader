@@ -40,6 +40,7 @@ import {
 import { accessAuthorizationFromPayload } from "../security/roles";
 import { parseIpv6 } from "../shared/ip";
 import { FAILURE_REPORT_PRIVACY_NOTICE } from "../storage/failure-retention";
+import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiError, apiSuccess } from "./http";
 
 export interface ProductSurfaceDependencies {
@@ -65,7 +66,7 @@ export async function handleReportSurface(
 ): Promise<Response> {
   const auth = await authenticateIdentity(request, dependencies);
   if ("error" in auth) return auth.error;
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (
     request.body !== null ||
     dependencies.reportSurfaces === undefined ||
@@ -76,10 +77,10 @@ export async function handleReportSurface(
       dependencies.reportSurfaces.getEvidenceAvailability === undefined ||
       dependencies.failureReports === undefined
       ? configurationError()
-      : invalidRequest();
+      : apiInvalidRequest();
   }
   const query = reportSurfaceQuery(new URL(request.url));
-  if (query === null) return invalidRequest();
+  if (query === null) return apiInvalidRequest();
 
   try {
     const evidenceAvailability = await dependencies.reportSurfaces.getEvidenceAvailability(
@@ -135,7 +136,7 @@ export async function handleReportSurface(
       failureReportPrivacy: FAILURE_REPORT_PRIVACY_NOTICE,
     });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -145,9 +146,9 @@ export async function handleSourceCollection(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (request.body !== null || [...new URL(request.url).searchParams].length) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   if (dependencies.sourceSurfaces === undefined) return configurationError();
   try {
@@ -157,7 +158,7 @@ export async function handleSourceCollection(
     );
     return apiSuccess(inventory);
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -167,14 +168,14 @@ export async function handleSourceDetail(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   const url = new URL(request.url);
   if (request.body !== null || [...url.searchParams].length) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   if (dependencies.sourceSurfaces === undefined) return configurationError();
   const sourceIp = sourceIpFromPath(url.pathname);
-  if (sourceIp === null) return invalidRequest();
+  if (sourceIp === null) return apiInvalidRequest();
   try {
     const source: SourceDrilldownResult | null = await loadSourceDrilldown(
       dependencies.sourceSurfaces,
@@ -197,7 +198,7 @@ export async function handleSourceDetail(
     );
     return apiSuccess({ source: { ...source, decision, decisionHistory } });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -207,14 +208,14 @@ export async function handleSourceObservations(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (request.body !== null || dependencies.sourceSurfaces === undefined) {
-    return dependencies.sourceSurfaces === undefined ? configurationError() : invalidRequest();
+    return dependencies.sourceSurfaces === undefined ? configurationError() : apiInvalidRequest();
   }
   const url = new URL(request.url);
   const sourceIp = sourceIpFromSuffixedPath(url.pathname, "/observations");
   const page = observationPageQuery(url);
-  if (sourceIp === null || page === null) return invalidRequest();
+  if (sourceIp === null || page === null) return apiInvalidRequest();
   try {
     const result = await loadSourceObservationPage(
       dependencies.sourceSurfaces,
@@ -229,14 +230,14 @@ export async function handleSourceObservations(
       return apiError(404, "resource-not-found", "Source not found");
     }
     if (page.after !== null && result.observations.length === 0) {
-      return invalidRequest();
+      return apiInvalidRequest();
     }
     return apiSuccess({
       observations: result.observations,
       nextCursor: result.next === null ? null : encodeObservationCursor(page.limit, result.next),
     });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -246,12 +247,14 @@ export async function handleAssessmentSurface(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (request.body !== null || dependencies.assessmentSurfaces === undefined) {
-    return dependencies.assessmentSurfaces === undefined ? configurationError() : invalidRequest();
+    return dependencies.assessmentSurfaces === undefined
+      ? configurationError()
+      : apiInvalidRequest();
   }
   const query = assessmentSurfaceQuery(new URL(request.url));
-  if (query === null) return invalidRequest();
+  if (query === null) return apiInvalidRequest();
   try {
     const tenantId = requiredTenantId(dependencies.tenantId);
     const runs = await dependencies.assessmentSurfaces.listAssessmentRuns(tenantId, {
@@ -306,7 +309,7 @@ export async function handleAssessmentSurface(
       complianceTrend,
     });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -316,12 +319,12 @@ export async function handleTlsSurface(
 ): Promise<Response> {
   const rejected = await authenticate(request, dependencies);
   if (rejected !== null) return rejected;
-  if (request.method !== "GET") return methodNotAllowed();
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
   if (request.body !== null || dependencies.tlsSurfaces === undefined) {
-    return dependencies.tlsSurfaces === undefined ? configurationError() : invalidRequest();
+    return dependencies.tlsSurfaces === undefined ? configurationError() : apiInvalidRequest();
   }
   const query = rangeSurfaceQuery(new URL(request.url));
-  if (query === null) return invalidRequest();
+  if (query === null) return apiInvalidRequest();
   const now = (dependencies.now ?? (() => new Date()))();
   const receivedSince = new Date(now.getTime() - query.rangeDays * 86_400_000).toISOString();
   try {
@@ -331,7 +334,7 @@ export async function handleTlsSurface(
     );
     return apiSuccess({ analytics, rangeDays: query.rangeDays });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
 }
 
@@ -618,20 +621,6 @@ function requiredTenantId(value: string): string {
   return normalized;
 }
 
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", {
-    allow: "GET",
-  });
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
 function configurationError(): Response {
   return apiError(500, "configuration-error", "Internal configuration error");
-}
-
-function internalError(): Response {
-  return apiError(500, "internal-error", "Internal server error");
 }

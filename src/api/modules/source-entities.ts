@@ -1,4 +1,3 @@
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 import {
   blockerCountBySource,
   loadSourceEntitiesPage,
@@ -7,6 +6,12 @@ import {
 } from "../../features/sources/entities";
 import type { SourceDatabase } from "../../features/sources/repository";
 import { authenticateAccessRequest } from "../../security/access";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
 export const SOURCE_ENTITIES_PATH = "/api/v1/source-entities";
@@ -52,8 +57,8 @@ export async function handle(
   if (database === null)
     return apiError(500, "configuration-error", "Internal configuration error");
   if (url.pathname === SOURCE_ENTITIES_PATH) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
-    if (hasRequestBody(request) || [...url.searchParams].length !== 0) return invalidRequest();
+    if (request.method !== "GET") return apiMethodNotAllowed("GET");
+    if (hasRequestBody(request) || [...url.searchParams].length !== 0) return apiInvalidRequest();
     try {
       const { entities, truncated } = await loadSourceEntitiesPage(database, context.tenantId);
       return apiSuccess({
@@ -67,19 +72,19 @@ export async function handle(
   }
   const bulk = url.pathname === BULK_PATH;
   const allowedMethod = bulk ? "POST" : "PATCH";
-  if (request.method !== allowedMethod) return methodNotAllowed(allowedMethod);
+  if (request.method !== allowedMethod) return apiMethodNotAllowed(allowedMethod);
   if (
     [...url.searchParams].length !== 0 ||
     request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !==
       "application/json"
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const decidedBy = identityValue(identity);
   if (bulk) return handleBulk(request, database, context.tenantId, decidedBy);
   const entityKey = entityKeyFromPath(url.pathname);
   const decision = decisionFromBody(await readBody(request), ["decision"]);
-  if (entityKey === null || decision === null || decidedBy === null) return invalidRequest();
+  if (entityKey === null || decision === null || decidedBy === null) return apiInvalidRequest();
   try {
     const saved = await saveSourceEntityDecision(database, {
       tenantId: context.tenantId,
@@ -106,7 +111,7 @@ async function handleBulk(
   const body = await readBody(request);
   const decision = decisionFromBody(body, ["decision", "entityKeys"]);
   const entityKeys = entityKeysFromBody(body);
-  if (decision === null || entityKeys === null || decidedBy === null) return invalidRequest();
+  if (decision === null || entityKeys === null || decidedBy === null) return apiInvalidRequest();
   const decidedAt = new Date().toISOString();
   const applied = [];
   const rejected = [];
@@ -188,12 +193,4 @@ function identityValue(payload: Record<string, unknown>): string | null {
     if (typeof value === "string" && value.trim() !== "") return value.trim();
   }
   return null;
-}
-
-function invalidRequest() {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-function methodNotAllowed(method: string) {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow: method });
 }

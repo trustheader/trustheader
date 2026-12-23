@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 import type { ApiSuccess } from "../../src/api/http";
 import { handle } from "../../src/api/modules/reporter-coverage";
 import { createApiReportRepository, type TenantReportStore } from "../../src/api/repository";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import {
   createD1ReporterCoverageRepository,
   type ReporterCoverageRow,

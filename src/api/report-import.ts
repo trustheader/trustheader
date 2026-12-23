@@ -25,6 +25,7 @@ import {
   decodeArchiveMetadata,
   type FixedLengthStreamFactory,
 } from "../storage/archive";
+import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
 
 export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
@@ -94,7 +95,7 @@ export async function handleReportArchiveRequest(
   }
   const url = new URL(request.url);
   if ([...url.searchParams].length !== 0 || request.body !== null) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const rawMatch = REPORT_RAW_PATH_PATTERN.exec(url.pathname);
   const evidenceMatch = REPORT_EVIDENCE_PATH_PATTERN.exec(url.pathname);
@@ -102,7 +103,7 @@ export async function handleReportArchiveRequest(
     return apiError(404, "route-not-found", "API route not found");
   }
   const reportId = pathReportId((rawMatch ?? evidenceMatch)?.[1]);
-  if (reportId === null) return invalidRequest();
+  if (reportId === null) return apiInvalidRequest();
   return rawMatch === null
     ? reportEvidence(dependencies, reportId, identity)
     : rawReport(dependencies, reportId, identity);
@@ -120,7 +121,7 @@ async function rawReport(
       reportId,
     );
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   if (reference === null) return reportResourceNotFound();
   if (
@@ -134,7 +135,7 @@ async function rawReport(
   try {
     archived = await dependencies.archive.get(reference.r2Key);
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   if (archived === null) return reportResourceNotFound();
   return new Response(archived.body, {
@@ -160,7 +161,7 @@ async function reportEvidence(
       reportId,
     );
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   if (reference === null) return reportResourceNotFound();
   if (
@@ -173,7 +174,7 @@ async function reportEvidence(
   try {
     evidence = await dependencies.reports.findReportEvidence(dependencies.tenantId, reportId);
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   return evidence === null ? reportResourceNotFound() : apiSuccess({ evidence });
 }
@@ -205,7 +206,7 @@ export async function handleReportImportRequest(
   } catch (error) {
     return apiAccessErrorResponse(error);
   }
-  if (request.method !== "POST") return methodNotAllowed();
+  if (request.method !== "POST") return apiMethodNotAllowed("POST");
   return new URL(request.url).pathname === REPORT_IMPORT_PATH
     ? importReport(request, dependencies)
     : new URL(request.url).pathname === REPORT_REPROCESS_PATH
@@ -220,7 +221,7 @@ async function importReport(
   const url = new URL(request.url);
   const domains = url.searchParams.getAll("policyDomain");
   if ([...url.searchParams.keys()].some((key) => key !== "policyDomain") || domains.length !== 1) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const extension = mediaTypes.get(mediaTypeOf(request.headers.get("content-type")));
   const policyDomain = normalizeDomain(domains[0] ?? "");
@@ -232,26 +233,26 @@ async function importReport(
     (typeof declaredLength === "number" && declaredLength > dependencies.maxRawBytes) ||
     request.body === null
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   let row;
   try {
     row = await dependencies.domains.find(dependencies.tenantId, policyDomain);
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   if (row?.tenant_id !== dependencies.tenantId || row.is_active !== 1) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   let bytes: Uint8Array;
   try {
     bytes = await readBounded(request.body as ReadableStream<Uint8Array>, dependencies.maxRawBytes);
   } catch {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   if (declaredLength !== undefined && bytes.byteLength !== declaredLength) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const receivedAt = (dependencies.now?.() ?? new Date()).toISOString();
   const detectedFormat = detectReportType(bytes, extension);
@@ -281,7 +282,7 @@ async function importReport(
         : { fixedLengthStreamFactory: dependencies.fixedLengthStreamFactory }),
     });
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   const message: IngestMessage = {
     tenantId: dependencies.tenantId,
@@ -325,20 +326,20 @@ async function reprocessReport(
 ): Promise<Response> {
   const url = new URL(request.url);
   if ([...url.searchParams].length !== 0 || !isJson(request.headers.get("content-type"))) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   if (!isRecord(body) || Object.keys(body).length !== 1) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const reportId = body.reportId;
   if (typeof reportId !== "number" || !Number.isSafeInteger(reportId) || reportId < 1) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   let reference;
   try {
@@ -347,7 +348,7 @@ async function reprocessReport(
       reportId,
     );
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   if (reference === null) return reportResourceNotFound();
   if (reference.rawDeletedAt != null) return reportRetentionExpired();
@@ -356,7 +357,7 @@ async function reprocessReport(
     match !== null &&
     (match[1] === reference.reportType ||
       (match[1] === "unknown" && PARSED_REPORT_TYPES.has(reference.reportType)));
-  if (!keyMatchesReportType) return internalError();
+  if (!keyMatchesReportType) return apiInternalError();
   let metadata: Record<string, string> | undefined;
   try {
     if (typeof dependencies.archive.head === "function") {
@@ -370,7 +371,7 @@ async function reprocessReport(
       await archived.body?.cancel?.().catch(() => undefined);
     }
   } catch {
-    return internalError();
+    return apiInternalError();
   }
   const message = ingestMessageFromMetadata(
     dependencies.tenantId,
@@ -378,7 +379,7 @@ async function reprocessReport(
     reference.reportType,
     metadata,
   );
-  if (message === null) return internalError();
+  if (message === null) return apiInternalError();
   let queued = true;
   let rejectedReason: string | null = null;
   try {
@@ -492,18 +493,4 @@ function mediaTypeOf(value: string | null): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", {
-    allow: "POST",
-  });
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-function internalError(): Response {
-  return apiError(500, "internal-error", "Internal server error");
 }

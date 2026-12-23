@@ -5,8 +5,13 @@ import {
 } from "../../features/hosted-spf/service";
 import { authenticateAccessRequest } from "../../security/access";
 import { identityKeyFromAccessPayload } from "../../security/roles";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 const BODY_LIMIT_BYTES = 64 * 1024;
 const PATH_PATTERN = /^\/api\/v1\/domains\/([^/]+)\/hosted-spf$/u;
@@ -41,25 +46,25 @@ export async function handle(
   const actor = identityKeyFromAccessPayload(identity);
   if (actor === null) return apiError(403, "access-denied", "Access denied");
 
-  if ([...new URL(request.url).searchParams.keys()].length > 0) return invalidRequest();
+  if ([...new URL(request.url).searchParams.keys()].length > 0) return apiInvalidRequest();
   const service = context.hostedSpf;
   if (service === undefined)
     return apiError(503, "configuration-error", "Hosted SPF publication is unavailable");
 
   try {
     if (request.method === "GET") {
-      if (hasRequestBody(request)) return invalidRequest();
+      if (hasRequestBody(request)) return apiInvalidRequest();
       const view = await service.load(context.tenantId, domain);
       return apiSuccess(view === null ? { state: "absent", policyDomain: domain } : view);
     }
     if (request.method === "DELETE") {
-      if (hasRequestBody(request)) return invalidRequest();
+      if (hasRequestBody(request)) return apiInvalidRequest();
       return apiSuccess(await service.stageExit(context.tenantId, domain, actor));
     }
-    if (request.method !== "PUT") return methodNotAllowed();
+    if (request.method !== "PUT") return apiMethodNotAllowed("GET, PUT, DELETE");
     const body = await readJsonObject(request, BODY_LIMIT_BYTES);
     const input = parsePublishBody(body);
-    if (input === null) return invalidRequest();
+    if (input === null) return apiInvalidRequest();
     return apiSuccess(
       await service.publish({
         tenantId: context.tenantId,
@@ -69,7 +74,7 @@ export async function handle(
       }),
     );
   } catch (error) {
-    if (error instanceof HostedSpfValidationError) return invalidRequest();
+    if (error instanceof HostedSpfValidationError) return apiInvalidRequest();
     if (error instanceof HostedSpfPublicationError) {
       const status = ["unavailable", "read-back-unavailable"].includes(error.code) ? 503 : 409;
       return apiError(
@@ -203,14 +208,4 @@ function stringArray(value: unknown): value is string[] {
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-function methodNotAllowed(): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", {
-    allow: "GET, PUT, DELETE",
-  });
 }

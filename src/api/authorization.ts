@@ -2,7 +2,7 @@ import type { JWTPayload } from "jose";
 
 import { accessAuthorizationFromPayload } from "../security/roles";
 import { DIAGNOSTICS_COUNTER_REBUILD_PATH } from "./diagnostics";
-import type { ApiRouteDescriptor } from "./routes";
+import type { ApiRouteDescriptor } from "./contract";
 
 export interface AuthorizationDecision {
   readonly allowed: boolean;

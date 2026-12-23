@@ -6,8 +6,8 @@ import {
   type RegistrationState,
 } from "../../domains/rdap";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const REGISTRATION_PATH = "/api/v1/registration";
 export const routes: readonly ApiRouteDescriptor[] = [

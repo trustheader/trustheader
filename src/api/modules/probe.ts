@@ -1,8 +1,8 @@
 import { issueProbeAddress, type ProbeAddressStore } from "../../features/probe";
 import { isDnsName, normalizeDomain } from "../../ingest/addressing";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const routes: readonly ApiRouteDescriptor[] = [
   { method: "GET", path: "/api/v1/domains/:domain/probe" },

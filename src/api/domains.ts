@@ -41,6 +41,7 @@ import {
 } from "../security/access";
 import type { Resolver } from "../shared/resolver";
 import type { MonitoredDomainRow } from "../shared/types";
+import { apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import {
   apiAccessErrorResponse,
   apiError,
@@ -111,7 +112,7 @@ export async function handleDomainsRequest(
   if (store === undefined || snapshots === undefined || !reportingDomain) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
-  if ([...url.searchParams.keys()].length > 0) return invalidRequest();
+  if ([...url.searchParams.keys()].length > 0) return apiInvalidRequest();
 
   if (url.pathname === DOMAINS_PATH) {
     if (request.method === "GET") {
@@ -120,17 +121,17 @@ export async function handleDomainsRequest(
     if (request.method === "POST") {
       return addDomain(request, dependencies, store, snapshots, reportingDomain);
     }
-    return methodNotAllowed("GET, POST");
+    return apiMethodNotAllowed("GET, POST");
   }
 
   const remainder = url.pathname.slice(DOMAIN_DETAIL_PREFIX.length);
   const action = ["/provider-dns", "/hosted-mta-sts"].find((suffix) => remainder.endsWith(suffix));
   if (action) {
-    if (request.method !== "POST") return methodNotAllowed("POST");
+    if (request.method !== "POST") return apiMethodNotAllowed("POST");
     const auth = accessAuthorizationFromPayload(identity);
     if (!auth || auth.bootstrapOpen || (auth.role !== "operator" && auth.role !== "admin"))
       return apiError(403, "access-denied", "Access denied");
-    if (hasRequestBody(request)) return invalidRequest();
+    if (hasRequestBody(request)) return apiInvalidRequest();
   }
   const isVerify = remainder.endsWith(VERIFY_SUFFIX);
   const isExit = remainder.endsWith(EXIT_SUFFIX);
@@ -145,10 +146,10 @@ export async function handleDomainsRequest(
   try {
     decoded = decodeURIComponent(encoded);
   } catch {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const domain = normalizeMonitoredDomain(decoded);
-  if (domain === null) return invalidRequest();
+  if (domain === null) return apiInvalidRequest();
 
   if (!isVerify && !isExit && request.method === "PATCH") {
     return mutateDomain(request, dependencies, store, snapshots, domain, reportingDomain);
@@ -215,12 +216,12 @@ export async function handleDomainsRequest(
     }
   }
   if (isVerify) {
-    if (request.method !== "POST") return methodNotAllowed("POST");
+    if (request.method !== "POST") return apiMethodNotAllowed("POST");
     return verifyDomain(dependencies, snapshots, row, reportingDomain);
   }
   if (isExit) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
-    if (hasRequestBody(request)) return invalidRequest();
+    if (request.method !== "GET") return apiMethodNotAllowed("GET");
+    if (hasRequestBody(request)) return apiInvalidRequest();
     if (dependencies.loadDelegationExitBundle === undefined) {
       return apiError(500, "configuration-error", "Internal configuration error");
     }
@@ -256,16 +257,16 @@ export async function handleDomainsRequest(
     }
   }
   if (request.method === "GET") {
-    if (request.body !== null) return invalidRequest();
+    if (request.body !== null) return apiInvalidRequest();
     return apiSuccess({
       domain: await detailFor(dependencies, store, snapshots, row, reportingDomain),
     });
   }
   if (request.method === "DELETE") {
-    if (await hasRequestPayload(request)) return invalidRequest();
+    if (await hasRequestPayload(request)) return apiInvalidRequest();
     return removeDomain(dependencies, store, row, reportingDomain);
   }
-  return methodNotAllowed("GET, PATCH, DELETE");
+  return apiMethodNotAllowed("GET, PATCH, DELETE");
 }
 
 interface DomainMutationRequest {
@@ -285,7 +286,7 @@ async function mutateDomain(
   reportingDomain: string,
 ): Promise<Response> {
   const body = await parseMutationBody(request);
-  if (body === null) return invalidRequest();
+  if (body === null) return apiInvalidRequest();
 
   const row = await store.find(dependencies.tenantId, domain);
   if (row?.tenant_id !== dependencies.tenantId) {
@@ -358,7 +359,7 @@ async function mutateDomain(
     });
   }
   if (modeChanged && body.acknowledgeAddressChange !== true) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   if (dependencies.createVerificationResolver === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
@@ -555,14 +556,14 @@ async function addDomain(
   try {
     body = await request.json();
   } catch {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const keys = Object.keys(body);
   if (keys.length !== 2 || !keys.includes("domain") || !keys.includes("ingestMode")) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const record = body as { domain: unknown; ingestMode: unknown };
   const domain = typeof record.domain === "string" ? normalizeMonitoredDomain(record.domain) : null;
@@ -921,10 +922,6 @@ function removalOutcome(reports: number, assessmentRuns: number) {
   };
 }
 
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
 async function hasRequestPayload(request: Request): Promise<boolean> {
   if (request.body === null) return false;
 
@@ -947,8 +944,4 @@ async function hasRequestPayload(request: Request): Promise<boolean> {
   } finally {
     await reader.cancel().catch(() => undefined);
   }
-}
-
-function methodNotAllowed(allow: string): Response {
-  return apiError(405, "method-not-allowed", "Method not allowed", { allow });
 }

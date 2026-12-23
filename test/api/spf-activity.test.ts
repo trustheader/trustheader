@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/spf-activity";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { SourceDatabase, SourceQuery } from "../../src/features/sources/repository";
 import type { DnsResponse, RecordType, Resolver } from "../../src/shared/resolver";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

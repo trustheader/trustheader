@@ -1,5 +1,5 @@
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 import type { UsageRepository } from "../../features/usage";
 

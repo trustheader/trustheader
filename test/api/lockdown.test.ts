@@ -7,8 +7,8 @@ import {
   type LockdownStateStore,
   refreshLockdownPortfolio,
 } from "../../src/api/modules/lockdown";
-import type { ApiHandlerDependencies } from "../../src/api/routes";
 import type { Resolver } from "../../src/shared/resolver";
+import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",

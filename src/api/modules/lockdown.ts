@@ -6,8 +6,12 @@ import { reportAddressFor } from "../../domains/records";
 import type { IngestMode } from "../../ingest/addressing";
 import { authenticateAccessRequest } from "../../security/access";
 import type { Resolver } from "../../shared/resolver";
+import {
+  type ApiHandlerDependencies,
+  apiInvalidRequest,
+  type ApiRouteDescriptor,
+} from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const LOCKDOWN_PATH = "/api/v1/lockdown";
 export const LOCKDOWN_VERIFY_PATH = "/api/v1/lockdown/verify";
@@ -129,18 +133,18 @@ export async function handle(
     hasRequestBody(request) ||
     [...url.searchParams.keys()].some((key) => !allowedQueryKeys.has(key))
   ) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   const values = url.searchParams.getAll("policyDomain");
   const policyDomain = values.length === 1 ? normalizeDomain(values[0] ?? "") : null;
-  if (policyDomain === null) return invalidRequest();
+  if (policyDomain === null) return apiInvalidRequest();
   const subdomainValues = url.searchParams.getAll("subdomain");
-  if (subdomainValues.length > 1) return invalidRequest();
+  if (subdomainValues.length > 1) return apiInvalidRequest();
   const subdomain =
     subdomainValues.length === 1
       ? normalizeSubdomain(subdomainValues[0] ?? "", policyDomain)
       : null;
-  if (subdomainValues.length === 1 && subdomain === null) return invalidRequest();
+  if (subdomainValues.length === 1 && subdomain === null) return apiInvalidRequest();
 
   const store = lockdownStore(context);
   if (store === null) return apiError(500, "configuration-error", "Internal configuration error");
@@ -633,10 +637,6 @@ function requiredReportAddress(value: string): string {
     throw new Error("report address is invalid");
   }
   return normalized;
-}
-
-function invalidRequest() {
-  return apiError(400, "invalid-request", "Request input is invalid");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

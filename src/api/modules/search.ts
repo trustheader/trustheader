@@ -1,7 +1,7 @@
 import { createD1SearchRepository, type SearchRepository } from "../../features/search/repository";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
-import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../routes";
 
 export const SEARCH_PATH = "/api/v1/search";
 export const routes: readonly ApiRouteDescriptor[] = [{ method: "GET", path: "/api/v1/search" }];

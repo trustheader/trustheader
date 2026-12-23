@@ -1,52 +1,25 @@
 import * as lookalikes from "./modules/lookalikes";
-import type { ChannelDeliveryLogStore } from "../alerting/channels/delivery-log";
-import type { AuditEventStore } from "../audit/recorder";
 import { createAuditRecorder } from "../audit/recorder";
-import type { DependencyStateStore } from "../dns/dependencies";
-import type { ManagedRecordService } from "../dns/managed-records";
-import type { ComplianceEvidenceRepository } from "../features/compliance/repository";
-import type { AbuseContactLookup, IncidentRepository } from "../features/incidents";
-import type { PendingChangeService } from "../features/pending-changes";
-import type { ReportsFeatureRepository } from "../features/reports/models";
-import type { SubdomainObservationRepository } from "../features/subdomains/repository";
-import type { TlsPolicyEffectivenessRepository } from "../features/tls/policy-effectiveness";
-import type { UsageRepository } from "../features/usage/repository";
-import {
-  type AccessEnvironment,
-  type AccessVerificationOptions,
-  authenticateAccessRequest,
-  withVerifiedAccessIdentity,
-} from "../security/access";
-import type { Resolver } from "../shared/resolver";
-import type { EnqueueResult } from "../shared/types";
-import type { ArchiveBucket } from "../storage/archive";
-import type { DkimKeyObservationStore } from "../storage/dkim-selectors";
-import type { RawArchiveRetentionReader } from "../storage/raw-archive-retention";
+import { authenticateAccessRequest, withVerifiedAccessIdentity } from "../security/access";
 import { RECEIPT_AUTHENTICITY_REFRESH_ROUTE_PATH } from "../storage/receipt-authenticity-refresh";
-import type { SyntheticTriageControlStore } from "../storage/synthetic-triage-control";
-import { type AlertApiStore, handleAlertsRequest, isAlertsPath } from "./alerts";
+import { handleAlertsRequest, isAlertsPath } from "./alerts";
 import { authorize } from "./authorization";
 import {
   DIAGNOSTICS_COUNTER_REBUILD_PATH,
   DIAGNOSTICS_PATH,
-  type DiagnosticsHandlerDependencies,
   handleDiagnosticsRequest,
 } from "./diagnostics";
-import { type DomainHandlerDependencies, handleDomainsRequest, isDomainsPath } from "./domains";
-import { type ExportRepository, handleDataExport } from "./export";
+import { handleDomainsRequest, isDomainsPath } from "./domains";
+import { handleDataExport } from "./export";
+import { handleFailureReportsRequest, isFailureReportsPath } from "./failure-reports";
 import {
-  type FailureReportHandlerDependencies,
-  handleFailureReportsRequest,
-  isFailureReportsPath,
-} from "./failure-reports";
+  type ApiHandlerDependencies,
+  type ApiRouteDescriptor,
+  apiInvalidRequest,
+} from "./contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
-import type { HostedBimiApiDependencies } from "./modules/hosted-bimi";
-import type { HostedSpfApiDependencies } from "./modules/hosted-spf";
-import type { LockdownStateStore, LockdownVerifier } from "./modules/lockdown";
-import type { ProofDnsApi } from "./modules/proof-dns";
-import type { RegistrationStore } from "./modules/registration";
 import { handleMtastsPreviewRequest, MTASTS_PREVIEW_PATH } from "./mtasts";
-import { handleOverviewRequest, OVERVIEW_PATH, type OverviewHandlerDependencies } from "./overview";
+import { handleOverviewRequest, OVERVIEW_PATH } from "./overview";
 import {
   handleAssessmentSurface,
   handleReportSurface,
@@ -54,53 +27,31 @@ import {
   handleSourceDetail,
   handleSourceObservations,
   handleTlsSurface,
-  type ProductSurfaceDependencies,
 } from "./product-surfaces";
 import {
   handleReceiptAuthenticityRefresh,
   RECEIPT_AUTHENTICITY_REFRESH_PATH_PATTERN,
-  type ReceiptAuthenticityRefreshOperation,
 } from "./receipt-authenticity-refresh";
 import {
   createArchivedReplayEnqueuer,
   handleReportAuthenticityRequest,
   REPORT_AUTHENTICITY_OVERRIDE_PATH_PATTERN,
-  type ReportAuthenticityOverrideStore,
 } from "./report-authenticity";
 import {
   handleReportArchiveRequest,
   handleReportImportRequest,
   REPORT_IMPORT_PATH,
   REPORT_REPROCESS_PATH,
-  type ReportImportDependencies,
 } from "./report-import";
-import type {
-  ApiAssessmentRepository,
-  ApiReportRepository,
-  AssessmentListQuery,
-  ReportListQuery,
-} from "./repository";
-import { handleRolloutRequest, ROLLOUT_PATH, type RolloutHandlerDependencies } from "./rollout";
-import {
-  handleScheduledExportsRequest,
-  isScheduledExportsPath,
-  type ScheduledExportsApiStore,
-} from "./scheduled-exports";
+import type { AssessmentListQuery, ReportListQuery } from "./repository";
+import { handleRolloutRequest, ROLLOUT_PATH } from "./rollout";
+import { handleScheduledExportsRequest, isScheduledExportsPath } from "./scheduled-exports";
 import { handleSourceDecisionRequest, isSourceDecisionPath } from "./source-decisions";
 import {
   handleSyntheticTriageControlRequest,
   SYNTHETIC_TRIAGE_CONTROL_PATH,
 } from "./synthetic-triage-control";
-import {
-  handleTemplateTriggerRequest,
-  TEMPLATE_TRIGGER_PATH,
-  type TemplateTriggerDependencies,
-} from "./template-trigger";
-
-export interface ApiRouteDescriptor {
-  readonly method: string;
-  readonly path: string;
-}
+import { handleTemplateTriggerRequest, TEMPLATE_TRIGGER_PATH } from "./template-trigger";
 
 export const API_V1_ROUTES = [
   ...wave51InboundCapture.routes,
@@ -200,76 +151,6 @@ export const API_V1_ROUTES = [
   { method: "GET", path: "/api/v1/diagnostics" },
   { method: "POST", path: "/api/v1/diagnostics/counters/rebuild" },
 ] as const;
-
-export interface ApiAssessmentCoordinator {
-  enqueueSubject(kind: "assessment", subject: string): Promise<EnqueueResult>;
-}
-
-export interface ApiHandlerDependencies
-  extends Omit<ProductSurfaceDependencies, "reportSurfaces">,
-    HostedBimiApiDependencies,
-    lookalikes.LookalikeDependencies,
-    HostedSpfApiDependencies,
-    wave57InitialMtaSts.MtaStsInitialPreparationApiDependencies,
-    wave27BimiReporting.BimiReportingApiDependencies,
-    wave27Relay.RelayApiDependencies,
-    wave27Probe.ProbeApiDependencies,
-    Omit<OverviewHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
-    Omit<DomainHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId">,
-    Omit<
-      FailureReportHandlerDependencies,
-      "accessEnvironment" | "accessVerification" | "tenantId" | "failureReports"
-    >,
-    Omit<DiagnosticsHandlerDependencies, "accessEnvironment" | "accessVerification">,
-    Omit<RolloutHandlerDependencies, "accessEnvironment" | "accessVerification" | "tenantId"> {
-  readonly accessEnvironment: AccessEnvironment;
-  readonly accessVerification: AccessVerificationOptions;
-  readonly tenantId: string;
-  readonly reports: ApiReportRepository;
-  readonly assessments?: ApiAssessmentRepository;
-  readonly coordinator?: ApiAssessmentCoordinator;
-  readonly exports?: ExportRepository;
-  readonly scheduledExports?: ScheduledExportsApiStore;
-  readonly syntheticTriageControls?: SyntheticTriageControlStore;
-  readonly reportImport?: Omit<
-    ReportImportDependencies,
-    "accessEnvironment" | "accessVerification" | "tenantId" | "reports"
-  >;
-  readonly receiptAuthenticityRefresh?: ReceiptAuthenticityRefreshOperation;
-  readonly alerts?: AlertApiStore;
-  readonly audit?: AuditEventStore;
-  readonly archive?: ArchiveBucket;
-  readonly reportSurfaces?: ReportsFeatureRepository & ReportAuthenticityOverrideStore;
-  readonly registration?: RegistrationStore;
-  readonly dependencyStates?: DependencyStateStore;
-  readonly dkimKeys?: DkimKeyObservationStore;
-  readonly subdomains?: SubdomainObservationRepository;
-  readonly subdomainResolver?: Resolver;
-  readonly usage?: UsageRepository;
-  readonly retention?: RawArchiveRetentionReader;
-  readonly complianceEvidence?: ComplianceEvidenceRepository;
-  readonly incidents?: IncidentRepository;
-  readonly incidentAbuseContacts?: AbuseContactLookup;
-  readonly demoMode?: string;
-  readonly channelDeliveries?: ChannelDeliveryLogStore;
-  readonly managedRecords?: ManagedRecordService;
-  readonly pendingChanges?: PendingChangeService;
-  readonly proofDns?: ProofDnsApi;
-  readonly inboundSignals?: wave27InboundSignals.InboundSignalsRepository;
-  readonly inboundPosture?: wave27InboundPosture.InboundPostureApiDependencies["inboundPosture"];
-  readonly inboundChannel?: wave27InboundSetup.InboundSetupHandlerDependencies["inboundChannel"];
-  readonly captureWindow?: import("../features/inbound/capture-window").InboundCaptureWindowStore;
-  readonly captureDisposition?: import("../features/inbound/capture-disposition").InboundCaptureDispositionStore;
-  readonly inboundExtractionLoss?: import("../features/inbound/extraction-loss").InboundExtractionLossReader;
-  readonly now?: () => Date;
-  readonly tlsPolicyEffectiveness?: TlsPolicyEffectivenessRepository;
-  readonly lockdown?: LockdownStateStore;
-  readonly lockdownVerifier?: LockdownVerifier;
-  readonly templateTrigger?: Omit<
-    TemplateTriggerDependencies,
-    "accessEnvironment" | "accessVerification"
-  >;
-}
 
 const reportsPath = "/api/v1/reports";
 const reportDetailPrefix = `${reportsPath}/`;
@@ -672,9 +553,9 @@ export async function handleAssessmentCollection(
     if (dependencies.assessments === undefined) {
       return apiError(500, "configuration-error", "Internal configuration error");
     }
-    if (request.body !== null) return invalidRequest();
+    if (request.body !== null) return apiInvalidRequest();
     const query = assessmentListQueryFromUrl(new URL(request.url));
-    if (query === null) return invalidRequest();
+    if (query === null) return apiInvalidRequest();
     try {
       const rows = await dependencies.assessments.listAssessmentRuns(
         requiredTenantId(dependencies.tenantId),
@@ -706,12 +587,12 @@ export async function handleAssessmentCollection(
       return apiError(500, "configuration-error", "Internal configuration error");
     }
     const url = new URL(request.url);
-    if ([...url.searchParams].length !== 0) return invalidRequest();
+    if ([...url.searchParams].length !== 0) return apiInvalidRequest();
     if (!isJsonContentType(request.headers.get("content-type"))) {
-      return invalidRequest();
+      return apiInvalidRequest();
     }
     const policyDomain = await policyDomainFromAssessmentBody(request);
-    if (policyDomain === null) return invalidRequest();
+    if (policyDomain === null) return apiInvalidRequest();
     try {
       const result = await dependencies.coordinator.enqueueSubject("assessment", policyDomain);
       return apiSuccess({ policyDomain, status: result.state }, 202);
@@ -747,12 +628,12 @@ export async function handleGetAssessment(
   if (dependencies.assessments === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
-  if (request.body !== null) return invalidRequest();
+  if (request.body !== null) return apiInvalidRequest();
 
   const url = new URL(request.url);
   const runId = assessmentRunIdFromPath(url.pathname);
   if (runId === null || [...url.searchParams].length !== 0) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
   try {
     const assessment = await dependencies.assessments.findAssessmentRun(
@@ -787,12 +668,12 @@ export async function handleListReports(
     });
   }
   if (request.body !== null) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   const query = reportListQueryFromUrl(new URL(request.url));
   if (query === null) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   try {
@@ -841,13 +722,13 @@ export async function handleGetReport(
     });
   }
   if (request.body !== null) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   const url = new URL(request.url);
   const reportId = reportIdFromPath(url.pathname);
   if (reportId === null || [...url.searchParams].length !== 0) {
-    return invalidRequest();
+    return apiInvalidRequest();
   }
 
   try {
@@ -1023,12 +904,6 @@ function requiredTenantId(value: string): string {
   }
   return tenantId;
 }
-
-function invalidRequest(): Response {
-  return apiError(400, "invalid-request", "Request input is invalid");
-}
-
-export { apiAccessErrorResponse } from "./http";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
