@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.6](https://github.com/trustheader/trustheader/compare/v1.1.5...v1.1.6) (2026-12-24)
+
+
+### Bug Fixes
+
+* **dns:** refuse a proof reservation made from an outdated read ([#150](https://github.com/trustheader/trustheader/issues/150)) ([856321c](https://github.com/trustheader/trustheader/commit/856321cc8401c6f8fa434c4dfbf6119a295f5748))
+
 ## [1.1.5](https://github.com/trustheader/trustheader/compare/v1.1.4...v1.1.5) (2026-12-24)
 
 
