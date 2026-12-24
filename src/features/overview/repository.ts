@@ -76,7 +76,7 @@ export function createD1OverviewRepository(options: {
            SELECT
              report.tenant_id,
              row.source_ip,
-             row.count,
+             CASE WHEN row.count > 0 THEN CAST(row.count AS REAL) ELSE 0.0 END AS count,
              lower(trim(row.dkim_evaluated)) AS dkim,
              lower(trim(row.spf_evaluated)) AS spf,
              CASE
@@ -111,9 +111,9 @@ export function createD1OverviewRepository(options: {
            tenant_id,
            'total' AS bucket,
            COALESCE(SUM(count), 0) AS message_volume,
-           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0 END), 0) AS aligned_messages,
+           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0.0 END), 0) AS aligned_messages,
            COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' OR (dkim = 'fail' AND spf = 'fail')
-               THEN count ELSE 0 END), 0) AS evaluated_messages,
+               THEN count ELSE 0.0 END), 0) AS evaluated_messages,
            COUNT(DISTINCT source_ip) AS sending_sources
          FROM evaluated
          GROUP BY tenant_id
@@ -122,9 +122,9 @@ export function createD1OverviewRepository(options: {
            tenant_id,
            inclusion_origin AS bucket,
            COALESCE(SUM(count), 0) AS message_volume,
-           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0 END), 0) AS aligned_messages,
+           COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0.0 END), 0) AS aligned_messages,
            COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' OR (dkim = 'fail' AND spf = 'fail')
-               THEN count ELSE 0 END), 0) AS evaluated_messages,
+               THEN count ELSE 0.0 END), 0) AS evaluated_messages,
            COUNT(DISTINCT source_ip) AS sending_sources
          FROM evaluated
          GROUP BY tenant_id, inclusion_origin`,
@@ -183,7 +183,8 @@ async function loadAlignmentTrend(
     database,
     tenant,
     `WITH evaluated AS (
-       SELECT report.tenant_id, date(report.period_start, 'unixepoch') AS day, row.count,
+       SELECT report.tenant_id, date(report.period_start, 'unixepoch') AS day,
+              CASE WHEN row.count > 0 THEN CAST(row.count AS REAL) ELSE 0.0 END AS count,
               lower(trim(row.dkim_evaluated)) AS dkim, lower(trim(row.spf_evaluated)) AS spf
        FROM monitored_domain AS domain
        JOIN report
@@ -197,9 +198,9 @@ async function loadAlignmentTrend(
            OR report.authenticity_effective_disposition = 'include')
      )
      SELECT tenant_id, day,
-            SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0 END) AS aligned,
-            SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' OR (dkim = 'fail' AND spf = 'fail')
-                THEN count ELSE 0 END) AS evaluated
+            COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' THEN count ELSE 0.0 END), 0) AS aligned,
+            COALESCE(SUM(CASE WHEN dkim = 'pass' OR spf = 'pass' OR (dkim = 'fail' AND spf = 'fail')
+                THEN count ELSE 0.0 END), 0) AS evaluated
      FROM evaluated
      GROUP BY tenant_id, day ORDER BY day LIMIT 31`,
     [firstDay, firstDay, until],
@@ -208,16 +209,15 @@ async function loadAlignmentTrend(
   for (const value of results) {
     const row = tenantRow(value, tenant, "overview alignment day");
     const day = calendarDay(row.day);
-    const evaluatedMessages = nonnegativeInteger(row.evaluated, "evaluated messages");
-    const aligned = nonnegativeInteger(row.aligned, "aligned messages");
-    if (aligned > evaluatedMessages || day < dayAt(firstDay) || day > dayAt(until)) {
+    const rawEvaluated = nonnegativeCount(row.evaluated, "evaluated messages");
+    const rawAligned = nonnegativeCount(row.aligned, "aligned messages");
+    if (rawAligned > rawEvaluated || day < dayAt(firstDay) || day > dayAt(until)) {
       throw new Error("overview alignment day is invalid");
     }
     days.set(day, {
       day,
-      evaluatedMessages,
-      alignedPassRate:
-        evaluatedMessages === 0 ? null : Math.round((aligned / evaluatedMessages) * 10_000) / 100,
+      evaluatedMessages: saturateSafeInteger(rawEvaluated),
+      alignedPassRate: computeAlignedPassRate(rawAligned, rawEvaluated),
     });
   }
   return Array.from({ length: RANGE_DAYS }, (_, index) => {
@@ -312,19 +312,18 @@ function trafficSummaryFromRows(
   for (const value of rows) {
     const row = tenantRow(value, tenantId, "overview rollup summary");
     const bucket = nonemptyString(row.bucket, "overview rollup bucket");
-    const messageVolume = nonnegativeInteger(row.message_volume, "message volume");
-    const alignedMessages = nonnegativeInteger(row.aligned_messages, "aligned messages");
-    const evaluatedMessages = nonnegativeInteger(row.evaluated_messages, "evaluated messages");
-    const sendingSources = nonnegativeInteger(row.sending_sources, "sending sources");
-    if (alignedMessages > evaluatedMessages) {
+    const rawMessageVolume = nonnegativeCount(row.message_volume, "message volume");
+    const rawAlignedMessages = nonnegativeCount(row.aligned_messages, "aligned messages");
+    const rawEvaluatedMessages = nonnegativeCount(row.evaluated_messages, "evaluated messages");
+    const sendingSources = saturateSafeInteger(
+      nonnegativeCount(row.sending_sources, "sending sources"),
+    );
+    if (rawAlignedMessages > rawEvaluatedMessages) {
       throw new Error("overview rollup summary aligned messages exceed evaluated messages");
     }
     const population: OverviewTrafficPopulation = Object.freeze({
-      messageVolume,
-      alignedPassRate:
-        evaluatedMessages === 0
-          ? null
-          : Math.round((alignedMessages / evaluatedMessages) * 10_000) / 100,
+      messageVolume: saturateSafeInteger(rawMessageVolume),
+      alignedPassRate: computeAlignedPassRate(rawAlignedMessages, rawEvaluatedMessages),
       sendingSources,
     });
     if (bucket === "total") total = population;
@@ -394,6 +393,32 @@ function nonnegativeInteger(value: unknown, label: string): number {
     throw new Error(`${label} is invalid`);
   }
   return value as number;
+}
+
+function nonnegativeCount(value: unknown, label: string): number {
+  if (typeof value === "bigint") {
+    if (value < 0n) throw new Error(`${label} is invalid`);
+    return Number(value);
+  }
+  if (typeof value !== "number" || Number.isNaN(value) || value < 0) {
+    throw new Error(`${label} is invalid`);
+  }
+  if (Number.isFinite(value) && value <= Number.MAX_SAFE_INTEGER && !Number.isInteger(value)) {
+    throw new Error(`${label} is invalid`);
+  }
+  return value;
+}
+
+function saturateSafeInteger(value: number): number {
+  if (!Number.isFinite(value) || value >= Number.MAX_SAFE_INTEGER) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return Math.trunc(value);
+}
+
+function computeAlignedPassRate(aligned: number, evaluated: number): number | null {
+  if (evaluated === 0 || !Number.isFinite(evaluated)) return null;
+  return Math.round((aligned / evaluated) * 10_000) / 100;
 }
 
 function nonemptyString(value: unknown, label: string): string {
