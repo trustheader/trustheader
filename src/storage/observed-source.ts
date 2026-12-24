@@ -106,7 +106,7 @@ export function observedSourceUpsert(enrichment: SourceEnrichmentWrite): Observe
       ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
       ON CONFLICT (tenant_id, ip) DO UPDATE SET
         ptr = CASE
-          WHEN ? = 'lookup-failed' AND excluded.ptr IS NULL THEN source.ptr
+          WHEN ? = 'lookup-failed' THEN COALESCE(source.ptr, excluded.ptr)
           ELSE excluded.ptr
         END,
         fcrdns_ok = CASE

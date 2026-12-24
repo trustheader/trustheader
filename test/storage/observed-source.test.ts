@@ -5,6 +5,7 @@ import {
   createObservedSourceEnrichmentSink,
   type ObservedSourceSqlCommand,
 } from "../../src/storage/observed-source";
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("observed-source persistence", () => {
   it("maps enrichment into a tenant-scoped source upsert", async () => {
@@ -62,6 +63,48 @@ describe("observed-source persistence", () => {
     expect(command?.sql).toContain(
       "WHEN excluded.last_seen > source.last_seen THEN excluded.last_seen",
     );
+  });
+
+  it("does not overwrite a confirmed PTR with an unconfirmed PTR on lookup-failed", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-a", "Tenant A", "2026-08-18T00:00:00.000Z");
+      const sink = createObservedSourceEnrichmentSink({
+        async run(command) {
+          sqlite.prepare(command.sql).run(...(command.params as never[]));
+        },
+      });
+
+      await sink.upsert(
+        sourceEnrichment({
+          ptr: "mail.confirmed.example",
+          fcrdns_ok: 1,
+          reverse_dns_state: "confirmed",
+          observedAt: "2026-08-18T02:00:00.000Z",
+        }),
+      );
+      await sink.upsert(
+        sourceEnrichment({
+          ptr: "unreachable.other.example",
+          fcrdns_ok: null,
+          reverse_dns_state: "lookup-failed",
+          observedAt: "2026-08-18T03:00:00.000Z",
+        }),
+      );
+
+      expect(
+        sqlite
+          .prepare("SELECT ptr, fcrdns_ok FROM source WHERE tenant_id = ? AND ip = ?")
+          .get("tenant-a", "192.0.2.1"),
+      ).toEqual({
+        ptr: "mail.confirmed.example",
+        fcrdns_ok: 1,
+      });
+    } finally {
+      sqlite.close();
+    }
   });
 });
 
