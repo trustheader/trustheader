@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AUTHENTICATION_EVALUATED_BY_LABEL,
@@ -8,6 +8,8 @@ import {
   AuthenticationHeaderError,
   parseAuthenticationEvidence,
 } from "../../../src/ingest/inbound/authentication-results";
+import { persistInboundCopyMessage } from "../../../src/ingest/inbound/queue";
+import type { InboundCopyMessage } from "../../../src/ingest/inbound/types";
 
 function provisionalFixture(name: string): string {
   const lines = readFileSync(`test/fixtures/ingest/${name}`, "utf8").trim().split(/\r?\n/);
@@ -611,5 +613,84 @@ describe("hostile header bounds and provenance", () => {
 
     expect(parsed.observations).toHaveLength(1);
     expect(parsed.observations[0]?.identityDomain).toBe("sender.invalid");
+  });
+
+  it("classifies method names matching Object.prototype properties as unregistered extensions", () => {
+    for (const methodName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
+      for (const dialect of ["rfc8601", "microsoft-365-provisional"] as const) {
+        const parsed = parseAuthenticationEvidence(
+          { authenticationResults: [`receiver.invalid; ${methodName}=pass`] },
+          { dialect },
+        );
+        expect(parsed.observations).toEqual([
+          expect.objectContaining({
+            method: methodName.toLowerCase(),
+            result: "pass",
+            resultClass: "unregistered-extension",
+            deviations: [],
+          }),
+        ]);
+      }
+    }
+
+    const arcParsed = parseAuthenticationEvidence(
+      {
+        authenticationResults: [],
+        arcAuthenticationResults: ["i=1; relay.invalid; constructor=pass"],
+      },
+      { dialect: "rfc8601", arcAuthenticationResults: "rfc8617" },
+    );
+    expect(arcParsed.observations).toEqual([
+      expect.objectContaining({
+        sourceHeader: "arc-authentication-results",
+        method: "constructor",
+        result: "pass",
+        resultClass: "unregistered-extension",
+      }),
+    ]);
+
+    expect(() =>
+      parseAuthenticationEvidence(
+        { authenticationResults: ["receiver.invalid; __proto__=pass"] },
+        { dialect: "rfc8601" },
+      ),
+    ).toThrow(AuthenticationHeaderError);
+  });
+
+  it("persists an inbound copy with an unregistered Object.prototype method name", async () => {
+    const message: InboundCopyMessage = {
+      kind: "inbound-copy",
+      receiptId: "receipt-synthetic",
+      tenantId: "tenant-synthetic",
+      receivingChannelId: "a".repeat(32),
+      correspondent: { senderDomain: "source.invalid" },
+      receivedAt: "2026-08-24T12:00:00.000Z",
+      classification: "dual-delivery",
+      headers: {
+        senderDomain: "source.invalid",
+        recipientDomains: ["tenant.invalid"],
+        authenticationResults: ["receiver.invalid; constructor=pass"],
+        receivedSpf: [],
+        arcAuthenticationResults: [],
+        arcSeals: [],
+        listIdDomains: [],
+      },
+      authenticationEvidencePolicy: "rfc8601-only",
+      verdictProvenance: "unverified-channel",
+    };
+    const batch = vi.fn(async () => undefined);
+    const prepare = vi.fn(() => ({ bind: vi.fn(() => ({})) }));
+    const markReceiptObserved = vi.fn(async () => undefined);
+
+    await persistInboundCopyMessage({ batch, prepare } as never, message, {
+      markReceiptObserved,
+    });
+
+    expect(batch).toHaveBeenCalledOnce();
+    expect(markReceiptObserved).toHaveBeenCalledExactlyOnceWith(
+      message.tenantId,
+      message.receivingChannelId,
+      message.receivedAt,
+    );
   });
 });
