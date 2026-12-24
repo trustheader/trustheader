@@ -297,4 +297,184 @@ describe("overview repository", () => {
       sqlite.close();
     }
   });
+
+  it("saturates oversized DMARC row sums in overview summary and alignment trend", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadMigrations(sqlite);
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-a', 'Tenant A', '2026-08-01T00:00:00.000Z')
+        ON CONFLICT (tenant_id) DO NOTHING;
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('tenant-a', 'example.com', '2026-08-01T00:00:00.000Z', 'central', printf('%048x', 42), 1);
+      `);
+      const dayTwo = Math.floor(Date.parse("2026-08-18T00:00:00.000Z") / 1_000);
+      const dayOne = dayTwo - 86_400;
+      const insertReport = sqlite.prepare(
+        `INSERT INTO report
+           (tenant_id, report_type, reporter_email, external_report_id, policy_domain,
+            period_start, period_end, r2_key, schema_generation, received_at, record_count,
+            authenticity_provenance_source, authenticity_provenance_observed_at,
+            authenticity_confidence_score, authenticity_flagged,
+            authenticity_excluded_by_default, authenticity_effective_disposition)
+         SELECT 'tenant-a', 'dmarc-aggregate', 'noreply@reporter.example', ?1, 'example.com',
+                ?2, ?3, ?4, 1, '2026-08-18T12:00:00.000Z', 2,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 'operator-upload' END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE '2026-08-18T12:00:00.000Z' END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 1 END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 0 END,
+                CASE WHEN ?5 IS NULL THEN NULL ELSE 0 END,
+                ?5`,
+      );
+      const includedReport = Number(
+        insertReport.run("oversized-safe", dayTwo, dayTwo + 86_400, "raw/safe", "include")
+          .lastInsertRowid,
+      );
+      const unassessedReport = Number(
+        insertReport.run("oversized-int64", dayOne, dayOne + 86_400, "raw/int64", null)
+          .lastInsertRowid,
+      );
+      sqlite.exec(`
+        INSERT INTO dmarc_row
+          (tenant_id, report_id, source_ip, count, disposition, dkim_evaluated, spf_evaluated, header_from)
+        VALUES
+          ('tenant-a', ${String(includedReport)}, '192.0.2.1', 9007199254740991, 'none', 'pass', 'pass', 'example.com'),
+          ('tenant-a', ${String(includedReport)}, '192.0.2.2', 9007199254740991, 'none', 'fail', 'fail', 'example.com'),
+          ('tenant-a', ${String(unassessedReport)}, '198.51.100.1', 9223372036854775807, 'none', 'pass', 'pass', 'example.com'),
+          ('tenant-a', ${String(unassessedReport)}, '198.51.100.2', 9223372036854775807, 'none', 'pass', 'pass', 'example.com');
+      `);
+      const database: TenantDatabase = {
+        prepare(sql) {
+          let values: unknown[] = [];
+          return {
+            bind(...bound) {
+              values = bound;
+              return this;
+            },
+            first: () => Promise.resolve(sqlite.prepare(sql).get(...(values as never[])) ?? null),
+            run: () => Promise.resolve(),
+            all: () =>
+              Promise.resolve({ results: sqlite.prepare(sql).all(...(values as never[])) }),
+          };
+        },
+      };
+      const repository = createD1OverviewRepository({
+        database,
+        domains: createD1MonitoredDomainStore(database),
+        snapshots: { latest: async () => null } as never,
+        alerts: {
+          listRules: vi.fn(() => Promise.resolve([])),
+          listHistory: vi.fn(() => Promise.resolve([])),
+        } as never,
+        reportingDomain: "reports.example.invalid",
+        now: () => new Date("2026-08-19T12:00:00.000Z"),
+      });
+
+      const overview = projectOverview(await repository.load("tenant-a"));
+      expect(overview.messageVolume).toBe(Number.MAX_SAFE_INTEGER);
+      expect(overview.sendingSources).toBe(4);
+      expect(overview.authenticityOrigins.authenticallyIncluded).toEqual({
+        messageVolume: Number.MAX_SAFE_INTEGER,
+        alignedPassRate: 50,
+        sendingSources: 2,
+      });
+      expect(overview.authenticityOrigins.unassessed).toEqual({
+        messageVolume: Number.MAX_SAFE_INTEGER,
+        alignedPassRate: 100,
+        sendingSources: 2,
+      });
+      expect(overview.alignmentTrend.find((entry) => entry.day === "2026-08-18")).toEqual({
+        day: "2026-08-18",
+        evaluatedMessages: Number.MAX_SAFE_INTEGER,
+        alignedPassRate: 50,
+      });
+      expect(overview.alignmentTrend.find((entry) => entry.day === "2026-08-17")).toEqual({
+        day: "2026-08-17",
+        evaluatedMessages: Number.MAX_SAFE_INTEGER,
+        alignedPassRate: 100,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("saturates two safe-integer DMARC row counts whose sum reaches 2^53", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      loadMigrations(sqlite);
+      const period = Math.floor(Date.parse("2026-08-18T00:00:00.000Z") / 1_000);
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+        VALUES ('tenant-a', 'Tenant A', '2026-08-01T00:00:00.000Z')
+        ON CONFLICT (tenant_id) DO NOTHING;
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+        VALUES ('tenant-a', 'example.com', '2026-08-01T00:00:00.000Z', 'central', printf('%048x', 42), 1);
+        INSERT INTO report
+          (id, tenant_id, report_type, reporter_email, external_report_id, policy_domain,
+           period_start, period_end, r2_key, schema_generation, received_at, record_count)
+        VALUES (1, 'tenant-a', 'dmarc-aggregate', 'noreply@reporter.example', 'boundary-sum',
+                'example.com', ${String(period)}, ${String(period + 86_400)}, 'raw/boundary', 1,
+                '2026-08-18T12:00:00.000Z', 2);
+        INSERT INTO dmarc_row
+          (tenant_id, report_id, source_ip, count, disposition, dkim_evaluated, spf_evaluated, header_from)
+        VALUES
+          ('tenant-a', 1, '192.0.2.1', 9007199254740991, 'none', 'pass', 'pass', 'example.com'),
+          ('tenant-a', 1, '192.0.2.2', 1, 'none', 'pass', 'pass', 'example.com');
+      `);
+      const toNumbers = (row: unknown) =>
+        row === undefined || row === null || typeof row !== "object"
+          ? row
+          : Object.fromEntries(
+              Object.entries(row).map(([key, value]) => [
+                key,
+                typeof value === "bigint" ? Number(value) : value,
+              ]),
+            );
+      const database: TenantDatabase = {
+        prepare(sql) {
+          const statement = sqlite.prepare(sql);
+          statement.setReadBigInts(true);
+          let values: unknown[] = [];
+          return {
+            bind(...bound) {
+              values = bound;
+              return this;
+            },
+            first: () => Promise.resolve(toNumbers(statement.get(...(values as never[]))) ?? null),
+            run: () => Promise.resolve(),
+            all: () =>
+              Promise.resolve({
+                results: statement.all(...(values as never[])).map(toNumbers),
+              }),
+          };
+        },
+      };
+      const repository = createD1OverviewRepository({
+        database,
+        domains: createD1MonitoredDomainStore(database),
+        snapshots: { latest: async () => null } as never,
+        alerts: {
+          listRules: vi.fn(() => Promise.resolve([])),
+          listHistory: vi.fn(() => Promise.resolve([])),
+        } as never,
+        reportingDomain: "reports.example.invalid",
+        now: () => new Date("2026-08-19T12:00:00.000Z"),
+      });
+
+      const overview = projectOverview(await repository.load("tenant-a"));
+      expect(overview.messageVolume).toBe(Number.MAX_SAFE_INTEGER);
+      expect(overview.alignedPassRate).toBe(100);
+      expect(overview.sendingSources).toBe(2);
+      expect(overview.alignmentTrend.find((entry) => entry.day === "2026-08-18")).toEqual({
+        day: "2026-08-18",
+        evaluatedMessages: Number.MAX_SAFE_INTEGER,
+        alignedPassRate: 100,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
 });
