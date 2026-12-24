@@ -2,7 +2,10 @@ const PAGE_SIZE = 1_000;
 const DEFAULT_MAX_LIST_PAGES = 10;
 const TREND_WINDOW_DAYS = 30;
 const BYTES_PER_GIGABYTE = 1_000_000_000;
-const R2_STANDARD_STORAGE_USD_PER_GB_MONTH = 0.015;
+const R2_STANDARD_LEGACY_USD_PER_GB_MONTH = 0.015;
+const R2_STANDARD_2027_USD_PER_GB_MONTH = 0.0185;
+const R2_NEW_SUBSCRIPTION_RATE_START = Date.parse("2027-01-01T00:00:00.000Z");
+const R2_EXISTING_SUBSCRIPTION_RATE_START = Date.parse("2027-03-15T00:00:00.000Z");
 const R2_INCLUDED_GB_MONTH = 10;
 const D1_PAID_STORAGE_USD_PER_GB_MONTH = 0.75;
 const D1_PAID_INCLUDED_GB_MONTH = 5;
@@ -147,7 +150,7 @@ export function createUsageRepository(options: {
         measuredAt: at.toISOString(),
         stores: [archive, d1, kv],
         largestConsumers,
-        approximateCost: approximateStorageCost(archive.bytes, d1.bytes),
+        approximateCost: approximateStorageCost(archive.bytes, d1.bytes, at),
       };
     },
   };
@@ -396,21 +399,49 @@ function unavailableStore(
   return { store, label, count: null, bytes: null, trend: null, unavailable };
 }
 
+function r2StandardPricing(measuredAt: Date): {
+  readonly usdPerGbMonth: number;
+  readonly assumption: string;
+} {
+  const timestamp = measuredAt.valueOf();
+  if (timestamp < R2_NEW_SUBSCRIPTION_RATE_START) {
+    return {
+      usdPerGbMonth: R2_STANDARD_LEGACY_USD_PER_GB_MONTH,
+      assumption:
+        "Assumes R2 Standard storage at $0.015 per GB-month (rising to $0.0185 for PAYG subscriptions started or restarted from 2027-01-01 and existing PAYG from 2027-03-15; contract rates hold until renewal) with the account's 10 GB-month included allowance available to this deployment.",
+    };
+  }
+  if (timestamp < R2_EXISTING_SUBSCRIPTION_RATE_START) {
+    return {
+      usdPerGbMonth: R2_STANDARD_LEGACY_USD_PER_GB_MONTH,
+      assumption:
+        "Assumes existing-cohort PAYG R2 Standard storage at $0.015 per GB-month (PAYG subscriptions started or restarted from 2027-01-01 pay $0.0185; existing PAYG moves to $0.0185 on 2027-03-15; contract rates hold until renewal) with the account's 10 GB-month included allowance available to this deployment.",
+    };
+  }
+  return {
+    usdPerGbMonth: R2_STANDARD_2027_USD_PER_GB_MONTH,
+    assumption:
+      "Assumes PAYG R2 Standard storage at $0.0185 per GB-month (contract rates hold until renewal) with the account's 10 GB-month included allowance available to this deployment.",
+  };
+}
+
 function approximateStorageCost(
   r2Bytes: number | null,
   d1Bytes: number | null,
+  measuredAt: Date,
 ): UsageSnapshot["approximateCost"] {
+  const r2Pricing = r2StandardPricing(measuredAt);
   const r2Gb = r2Bytes === null ? 0 : r2Bytes / BYTES_PER_GIGABYTE;
   const d1Gb = d1Bytes === null ? 0 : d1Bytes / BYTES_PER_GIGABYTE;
   const amountUsd =
-    Math.max(0, r2Gb - R2_INCLUDED_GB_MONTH) * R2_STANDARD_STORAGE_USD_PER_GB_MONTH +
+    Math.max(0, r2Gb - R2_INCLUDED_GB_MONTH) * r2Pricing.usdPerGbMonth +
     Math.max(0, d1Gb - D1_PAID_INCLUDED_GB_MONTH) * D1_PAID_STORAGE_USD_PER_GB_MONTH;
   return {
     label: "Approximate monthly storage cost",
     amountUsd: Math.round(amountUsd * 10_000) / 10_000,
     assumptions: [
       "Uses current measured storage as a 30-day average; actual billing uses daily peak storage.",
-      "Assumes R2 Standard storage at $0.015 per GB-month after 10 GB-month included.",
+      r2Pricing.assumption,
       "Assumes D1 paid-plan storage at $0.75 per GB-month after 5 GB included.",
       "Excludes request, row-read, row-write, retrieval, egress, plan-base, and KV charges.",
     ],

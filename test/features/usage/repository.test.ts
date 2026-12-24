@@ -169,6 +169,96 @@ describe("usage repository", () => {
       ]),
     });
   });
+
+  it("prices dated R2 Standard storage across the 2027 PAYG transition boundaries", async () => {
+    const loadAt = async (r2Bytes: number, measuredAtIso: string) =>
+      createUsageRepository({
+        archive: {
+          list: async () => ({
+            objects: [
+              { key: "raw/archive.eml.gz", size: r2Bytes, uploaded: new Date(measuredAtIso) },
+            ],
+            truncated: false,
+          }),
+        },
+        cache: { list: async () => ({ keys: [], list_complete: true }) },
+        database: databaseForUsage(),
+      }).load("tenant-for-test", new Date(measuredAtIso));
+
+    const overAllowanceBytes = 110_000_000_000;
+    const withinAllowanceBytes = 10_000_000_000;
+
+    expect(
+      (await loadAt(overAllowanceBytes, "2026-12-31T23:59:59.999Z")).approximateCost.amountUsd,
+    ).toBe(1.5);
+    expect(
+      (await loadAt(overAllowanceBytes, "2027-01-01T00:00:00.000Z")).approximateCost.amountUsd,
+    ).toBe(1.5);
+    expect(
+      (await loadAt(overAllowanceBytes, "2027-03-14T23:59:59.999Z")).approximateCost.amountUsd,
+    ).toBe(1.5);
+    expect(
+      (await loadAt(overAllowanceBytes, "2027-03-15T00:00:00.000Z")).approximateCost.amountUsd,
+    ).toBe(1.85);
+
+    expect(
+      (await loadAt(withinAllowanceBytes, "2026-12-31T23:59:59.999Z")).approximateCost.amountUsd,
+    ).toBe(0);
+    expect(
+      (await loadAt(withinAllowanceBytes, "2027-03-15T00:00:00.000Z")).approximateCost.amountUsd,
+    ).toBe(0);
+  });
+
+  it("states dated R2 Standard assumptions, contract rates, and account allowance across the 2027 PAYG transitions", async () => {
+    const r2AssumptionAt = async (measuredAtIso: string) => {
+      const usage = await createUsageRepository({
+        archive: {
+          list: async () => ({
+            objects: [
+              {
+                key: "raw/archive.eml.gz",
+                size: 110_000_000_000,
+                uploaded: new Date(measuredAtIso),
+              },
+            ],
+            truncated: false,
+          }),
+        },
+        cache: { list: async () => ({ keys: [], list_complete: true }) },
+        database: databaseForUsage(),
+      }).load("tenant-for-test", new Date(measuredAtIso));
+      const line = usage.approximateCost.assumptions.find((item) =>
+        item.includes("R2 Standard storage"),
+      );
+      expect(line).toBeDefined();
+      return line as string;
+    };
+
+    const beforeJan = await r2AssumptionAt("2026-12-31T23:59:59.999Z");
+    expect(beforeJan).toContain("$0.015");
+    expect(beforeJan).toContain("$0.0185");
+    expect(beforeJan).toContain("2027-01-01");
+    expect(beforeJan).toContain("2027-03-15");
+    expect(beforeJan.toLowerCase()).toContain("contract");
+    expect(beforeJan.toLowerCase()).toContain("account");
+    expect(beforeJan).toContain("10 GB-month");
+
+    const janToMidMarch = await r2AssumptionAt("2027-01-01T00:00:00.000Z");
+    expect(janToMidMarch).toContain("$0.015");
+    expect(janToMidMarch).toContain("$0.0185");
+    expect(janToMidMarch).toContain("2027-01-01");
+    expect(janToMidMarch).toContain("2027-03-15");
+    expect(janToMidMarch.toLowerCase()).toContain("contract");
+    expect(janToMidMarch.toLowerCase()).toContain("account");
+    expect(janToMidMarch).toContain("10 GB-month");
+
+    const fromMidMarch = await r2AssumptionAt("2027-03-15T00:00:00.000Z");
+    expect(fromMidMarch).toContain("$0.0185");
+    expect(fromMidMarch).not.toContain("$0.015");
+    expect(fromMidMarch.toLowerCase()).toContain("contract");
+    expect(fromMidMarch.toLowerCase()).toContain("account");
+    expect(fromMidMarch).toContain("10 GB-month");
+  });
 });
 
 function databaseForUsage(domainRows: readonly Record<string, unknown>[] = []) {

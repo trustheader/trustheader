@@ -59,7 +59,7 @@ Workers Paid account.
 | D1 storage                     | About 1.1 GB after 24 months in the model                     | 5 GB-month/month; then $0.75 per additional GB-month                                                                                                                                                   |                $0 |
 | D1 rows written                | About 500,000/month                                           | 50 million/month; then $1.00 per additional million rows                                                                                                                                               |                $0 |
 | D1 rows read                   | About 10 million/month                                        | 25 billion/month; then $0.001 per additional million rows                                                                                                                                              |                $0 |
-| R2 storage                     | About 2.2 GB after 24 months in the model                     | 10 GB-month/month; then $0.015 per GB-month for Standard storage                                                                                                                                       |                $0 |
+| R2 storage                     | About 2.2 GB after 24 months in the model                     | 10 GB-month/month account-wide; then for PAYG Standard storage $0.015 per GB-month through 2026-12-31, $0.0185 per GB-month from 2027-01-01 for new or restarted PAYG subscriptions, and $0.0185 per GB-month from 2027-03-15 for existing PAYG subscriptions (contract rates hold until renewal) |                $0 |
 | R2 operations                  | Fewer than 10,000/month                                       | 1 million Class A and 10 million Class B operations/month                                                                                                                                              |                $0 |
 | Queue operations               | About 14,000/month                                            | 1 million/month; then $0.40 per additional million operations                                                                                                                                          |                $0 |
 | KV                             | About 10,000 writes/month plus cache reads                    | 1 million writes, 10 million reads, 1 million deletes and 1 million lists/month; then $5.00 per million writes/deletes/lists and $0.50 per million reads                                               |                $0 |
@@ -79,9 +79,13 @@ telemetry destination or other operator-specific services.
 - A queue operation is charged per 64 KB of message data for each write, read, or delete. The
   application sends an R2 pointer rather than a raw report, so one ordinary message is normally
   three operations across its lifecycle. Larger messages consume multiple 64 KB units.
-- R2 storage is the permanent raw archive and reference-data store. R2 egress is free, but operation
-  classes differ: writes are Class A and reads are Class B. A design that repeatedly reads many small
-  objects can cross an operation allowance before it stores much data.
+- R2 storage is the permanent raw archive and reference-data store. The 10 GB-month included
+  allowance applies at the Cloudflare account level rather than per deployment. For PAYG accounts,
+  Standard storage rises from $0.015 to $0.0185 per GB-month on 2027-01-01 for new or restarted
+  subscriptions and on 2027-03-15 for existing subscriptions, while contract accounts retain their
+  contracted rates until renewal. R2 egress is free, but operation classes differ: writes are
+  Class A and reads are Class B. A design that repeatedly reads many small objects can cross an
+  operation allowance before it stores much data.
 - D1 bills rows scanned, not rows returned. The 10-million-row estimate assumes indexed tenant and
   time-window queries. A query that scans a whole detail table can consume the allowance quickly even
   when the response contains only a few rows.
@@ -202,10 +206,12 @@ Worker cost; expose quota and projected charge to the operator before onboarding
 
 ## Sources and refresh date
 
-Primary source pages checked on **2026-08-18**:
+Primary source pages checked on **2026-08-18**, with R2 Standard storage pricing updated from
+Cloudflare's **2026-12-08** changelog:
 
 - [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
 - [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+- [R2 pricing update (2026-12-08)](https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/)
 - [Workers KV pricing](https://developers.cloudflare.com/kv/platform/pricing/)
 - [Queues pricing](https://developers.cloudflare.com/queues/platform/pricing/)
 - [Email Service pricing](https://developers.cloudflare.com/email-service/platform/pricing/)
