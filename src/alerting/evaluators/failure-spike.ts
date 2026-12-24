@@ -1,9 +1,19 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
-import { TLS_RPT_RESULT_TYPE_MEANINGS } from "../../ingest/parse/tlsrpt";
+import { TLS_RPT_RESULT_TYPE_MEANINGS, TLS_RPT_RESULT_TYPES } from "../../ingest/parse/tlsrpt";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
-import type { AlertRuleEvaluationContext, AlertRuleEvaluatorV1 } from "../evaluation";
+import type {
+  AlertEvaluationSignal,
+  AlertRuleEvaluation,
+  AlertRuleEvaluationContext,
+  AlertRuleEvaluatorV1,
+} from "../evaluation";
 import { detectFailureSpikeOrTlsIssue } from "../rules";
 import { addPopulationDisclosure } from "./population-disclosure";
+
+const MAX_QUERY_ROWS = 5_000;
+const MAX_RESPONSIBLE_SOURCES = 100;
+const MAX_TLS_MX_HOSTS = 100;
+const TENANT_BOUNDARY_ERROR = "failure-spike read crossed its tenant boundary";
 
 export interface FailureSpikeEvaluationInput {
   readonly baseline: readonly {
@@ -21,6 +31,9 @@ export interface FailureSpikeEvaluationInput {
   }[];
   readonly responsibleSources: readonly string[];
   readonly tlsReportingSenders?: number | null;
+  readonly tlsMxHosts?: readonly string[];
+  readonly tlsMxHostsTruncated?: boolean;
+  readonly tlsEvaluationFailed?: boolean;
   readonly reportInclusionMessageCounts?: ReportInclusionMessageCounts;
 }
 
@@ -48,80 +61,175 @@ export function createD1FailureSpikeProvider(database: TenantDatabase): FailureS
       }
 
       // Keep D1 operations sequential: platform I/O shares a six-connection cap.
-      const baselineRows = await query(database, tenantId, authenticationRatesSql, [
-        domain,
-        baselineStart,
-        comparisonStart,
-      ]);
-      const comparisonRows = await query(database, tenantId, authenticationRatesSql, [
-        domain,
-        comparisonStart,
-        comparisonEnd,
-      ]);
-      const sourceRows = await query(database, tenantId, responsibleSourcesSql, [
-        domain,
-        comparisonStart,
-        comparisonEnd,
-      ]);
-      const tlsRows = await query(database, tenantId, tlsFailuresSql, [
-        domain,
-        comparisonStart,
-        comparisonEnd,
-      ]);
-      const tlsSenderRows = await query(database, tenantId, tlsReportingSendersSql, [
-        domain,
-        comparisonStart,
-        comparisonEnd,
-      ]);
+      const baselineResult = await boundedQuery(
+        database,
+        tenantId,
+        authenticationRatesSql,
+        [domain, baselineStart, comparisonStart],
+        MAX_QUERY_ROWS,
+      );
+      const comparisonResult = await boundedQuery(
+        database,
+        tenantId,
+        authenticationRatesSql,
+        [domain, comparisonStart, comparisonEnd],
+        MAX_QUERY_ROWS,
+      );
+      const sourceResult = await boundedQuery(
+        database,
+        tenantId,
+        responsibleSourcesSql,
+        [domain, comparisonStart, comparisonEnd],
+        MAX_RESPONSIBLE_SOURCES,
+      );
 
-      const baseline = baselineRows.map((value) => rateRow(value, tenantId));
-      const comparisonMeasurements = comparisonRows.map((value) => rateRow(value, tenantId));
-      const comparison = comparisonMeasurements.reduce(
-        (total, measurement) => ({
-          failedMessages: total.failedMessages + measurement.failedMessages,
-          evaluatedMessages: total.evaluatedMessages + measurement.evaluatedMessages,
-        }),
-        { failedMessages: 0, evaluatedMessages: 0 },
-      );
-      const reportInclusionMessageCounts = [...baselineRows, ...comparisonRows].reduce<{
-        authenticallyIncluded: number;
-        operatorIncluded: number;
-        unassessed: number;
-      }>(
-        (counts, value) => {
-          const row = rateRow(value, tenantId);
-          counts.authenticallyIncluded += row.authenticallyIncludedMessages;
-          counts.operatorIncluded += row.operatorIncludedMessages;
-          counts.unassessed += row.unassessedMessages;
-          return counts;
-        },
-        { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 },
-      );
-      const tlsReportingSenders =
-        tlsSenderRows.length === 0
-          ? null
-          : nullablePositiveInteger(
-              integerField(tenantRow(tlsSenderRows[0], tenantId), "reporting_senders"),
-            );
-      return {
-        baseline,
-        comparison: comparisonMeasurements.length === 0 ? null : comparison,
-        responsibleSources: sourceRows.map((value) =>
-          stringField(tenantRow(value, tenantId), "source_ip"),
-        ),
-        tlsFailures: tlsRows.flatMap((value) => {
+      let tlsFailures: FailureSpikeEvaluationInput["tlsFailures"] = [];
+      let tlsMxHosts: readonly string[] = [];
+      let tlsMxHostsTruncated = false;
+      let tlsReportingSenders: number | null = null;
+      let tlsEvaluationFailed = false;
+
+      try {
+        const tlsResult = await boundedQuery(
+          database,
+          tenantId,
+          tlsFailuresSql,
+          [domain, comparisonStart, comparisonEnd, ...TLS_RPT_RESULT_TYPES],
+          MAX_QUERY_ROWS,
+        );
+        tlsFailures = tlsResult.rows.flatMap((value) => {
           const row = tenantRow(value, tenantId);
           const resultType = stringField(row, "result_type");
           if (!Object.hasOwn(TLS_RPT_RESULT_TYPE_MEANINGS, resultType)) return [];
           return [
             {
               resultType,
-              failedSessions: integerField(row, "failed_sessions"),
-              mxHost: nullableStringField(row, "receiving_mx_hostname"),
+              failedSessions: saturatedIntegerField(row, "failed_sessions"),
+              mxHost: null,
             },
           ];
+        });
+
+        const hasCertificateExpired = tlsFailures.some(
+          (failure) => failure.resultType === "certificate-expired" && failure.failedSessions > 0,
+        );
+        const mxHostResultTypes = hasCertificateExpired
+          ? ["certificate-expired"]
+          : TLS_RPT_RESULT_TYPES;
+
+        try {
+          const mxHostResult = await boundedQuery(
+            database,
+            tenantId,
+            tlsMxHostsSql(mxHostResultTypes.length),
+            [domain, comparisonStart, comparisonEnd, ...mxHostResultTypes],
+            MAX_TLS_MX_HOSTS,
+          );
+          tlsMxHostsTruncated = mxHostResult.truncated;
+          tlsMxHosts = [
+            ...new Set(
+              mxHostResult.rows.map((value) =>
+                stringField(tenantRow(value, tenantId), "receiving_mx_hostname"),
+              ),
+            ),
+          ];
+        } catch (error: unknown) {
+          rethrowIfTenantBoundaryError(error);
+          tlsMxHosts = [];
+          tlsEvaluationFailed = true;
+        }
+
+        try {
+          const tlsSenderResult = await boundedQuery(
+            database,
+            tenantId,
+            tlsReportingSendersSql,
+            [domain, comparisonStart, comparisonEnd],
+            MAX_QUERY_ROWS,
+          );
+          tlsReportingSenders =
+            tlsSenderResult.rows.length === 0
+              ? null
+              : nullablePositiveInteger(
+                  saturatedIntegerField(
+                    tenantRow(tlsSenderResult.rows[0], tenantId),
+                    "reporting_senders",
+                  ),
+                );
+        } catch (error: unknown) {
+          rethrowIfTenantBoundaryError(error);
+          tlsReportingSenders = null;
+        }
+      } catch (error: unknown) {
+        rethrowIfTenantBoundaryError(error);
+        tlsFailures = [];
+        tlsMxHosts = [];
+        tlsMxHostsTruncated = false;
+        tlsReportingSenders = null;
+        tlsEvaluationFailed = true;
+      }
+
+      const rawBaseline = baselineResult.rows.map((value) => rawRateRow(value, tenantId));
+      const rawComparison = comparisonResult.rows.map((value) => rawRateRow(value, tenantId));
+      const totalBaselineEvaluated = rawBaseline.reduce(
+        (sum, row) => sum + row.evaluatedMessages,
+        0,
+      );
+      const baselineScale =
+        totalBaselineEvaluated > Number.MAX_SAFE_INTEGER
+          ? Number.MAX_SAFE_INTEGER / totalBaselineEvaluated
+          : 1;
+      const baseline = rawBaseline.map((row) => ({
+        ...scaleRateTotals(row.failedMessages, row.evaluatedMessages, baselineScale),
+        authenticallyIncludedMessages: row.authenticallyIncludedMessages,
+        operatorIncludedMessages: row.operatorIncludedMessages,
+        unassessedMessages: row.unassessedMessages,
+      }));
+
+      const rawComparisonTotals = rawComparison.reduce(
+        (total, measurement) => ({
+          failedMessages: total.failedMessages + measurement.failedMessages,
+          evaluatedMessages: total.evaluatedMessages + measurement.evaluatedMessages,
         }),
+        { failedMessages: 0, evaluatedMessages: 0 },
+      );
+      const comparisonScale =
+        rawComparisonTotals.evaluatedMessages > Number.MAX_SAFE_INTEGER
+          ? Number.MAX_SAFE_INTEGER / rawComparisonTotals.evaluatedMessages
+          : 1;
+      const comparison = scaleRateTotals(
+        rawComparisonTotals.failedMessages,
+        rawComparisonTotals.evaluatedMessages,
+        comparisonScale,
+      );
+
+      const reportInclusionMessageCounts = [...rawBaseline, ...rawComparison].reduce<{
+        authenticallyIncluded: number;
+        operatorIncluded: number;
+        unassessed: number;
+      }>(
+        (counts, row) => ({
+          authenticallyIncluded: saturatingAdd(
+            counts.authenticallyIncluded,
+            row.authenticallyIncludedMessages,
+          ),
+          operatorIncluded: saturatingAdd(counts.operatorIncluded, row.operatorIncludedMessages),
+          unassessed: saturatingAdd(counts.unassessed, row.unassessedMessages),
+        }),
+        { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 },
+      );
+
+      return {
+        baseline,
+        comparison: rawComparison.length === 0 ? null : comparison,
+        responsibleSources: sourceResult.rows.map((value) =>
+          stringField(tenantRow(value, tenantId), "source_ip"),
+        ),
+        tlsFailures,
         ...(tlsReportingSenders === null ? {} : { tlsReportingSenders }),
+        ...(tlsMxHosts.length === 0 ? {} : { tlsMxHosts }),
+        ...(tlsMxHostsTruncated ? { tlsMxHostsTruncated: true } : {}),
+        ...(tlsEvaluationFailed ? { tlsEvaluationFailed: true } : {}),
         reportInclusionMessageCounts,
       };
     },
@@ -132,18 +240,18 @@ const authenticationRatesSql = `
   SELECT
     report.tenant_id,
     date(report.period_end, 'unixepoch') AS bucket_day,
-    SUM(CASE
+    TOTAL(CASE
       WHEN lower(row.dkim_evaluated) <> 'pass'
        AND lower(row.spf_evaluated) <> 'pass'
       THEN row.count ELSE 0 END) AS failed_messages,
-    SUM(row.count) AS evaluated_messages
-    , SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
+    TOTAL(row.count) AS evaluated_messages
+    , TOTAL(CASE WHEN report.authenticity_effective_disposition = 'include'
          AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
          THEN row.count ELSE 0 END) AS authentically_included_messages
-    , SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
+    , TOTAL(CASE WHEN report.authenticity_effective_disposition = 'include'
          AND latest_override.decision = 'include' THEN row.count ELSE 0 END)
          AS operator_included_messages
-    , SUM(CASE WHEN report.authenticity_effective_disposition IS NULL THEN row.count ELSE 0 END)
+    , TOTAL(CASE WHEN report.authenticity_effective_disposition IS NULL THEN row.count ELSE 0 END)
          AS unassessed_messages
   FROM report
   INNER JOIN dmarc_row AS row
@@ -168,7 +276,7 @@ const authenticationRatesSql = `
 `;
 
 const responsibleSourcesSql = `
-  SELECT report.tenant_id, row.source_ip, SUM(row.count) AS failed_messages
+  SELECT report.tenant_id, row.source_ip, TOTAL(row.count) AS failed_messages
   FROM report
   INNER JOIN dmarc_row AS row
     ON row.tenant_id = report.tenant_id AND row.report_id = report.id
@@ -190,8 +298,7 @@ const tlsFailuresSql = `
   SELECT
     report.tenant_id,
     failure.result_type,
-    failure.receiving_mx_hostname,
-    SUM(failure.failed_session_count) AS failed_sessions
+    TOTAL(failure.failed_session_count) AS failed_sessions
   FROM report
   INNER JOIN tlsrpt_policy AS policy
     ON policy.tenant_id = report.tenant_id AND policy.report_id = report.id
@@ -203,11 +310,40 @@ const tlsFailuresSql = `
     AND report.report_type = 'tlsrpt'
     AND report.period_end >= ?
     AND report.period_end < ?
+    AND failure.failed_session_count > 0
+    AND failure.result_type IN (${placeholders(TLS_RPT_RESULT_TYPES.length)})
   GROUP BY
-    report.tenant_id, failure.result_type, failure.receiving_mx_hostname
+    report.tenant_id, failure.result_type
   ORDER BY failed_sessions DESC, failure.result_type ASC
   LIMIT 5001
 `;
+
+function tlsMxHostsSql(resultTypeCount: number): string {
+  return `
+    SELECT
+      report.tenant_id,
+      failure.receiving_mx_hostname,
+      TOTAL(failure.failed_session_count) AS failed_sessions
+    FROM report
+    INNER JOIN tlsrpt_policy AS policy
+      ON policy.tenant_id = report.tenant_id AND policy.report_id = report.id
+    INNER JOIN tlsrpt_failure AS failure
+      ON failure.tenant_id = policy.tenant_id
+     AND failure.tlsrpt_policy_id = policy.id
+    WHERE report.tenant_id = ?
+      AND policy.policy_domain = ?
+      AND report.report_type = 'tlsrpt'
+      AND report.period_end >= ?
+      AND report.period_end < ?
+      AND failure.failed_session_count > 0
+      AND NULLIF(trim(failure.receiving_mx_hostname), '') IS NOT NULL
+      AND failure.result_type IN (${placeholders(resultTypeCount)})
+    GROUP BY
+      report.tenant_id, failure.receiving_mx_hostname
+    ORDER BY failed_sessions DESC, failure.receiving_mx_hostname ASC
+    LIMIT ${String(MAX_TLS_MX_HOSTS + 1)}
+  `;
+}
 
 const tlsReportingSendersSql = `
   SELECT
@@ -229,32 +365,76 @@ const tlsReportingSendersSql = `
   GROUP BY report.tenant_id
 `;
 
-async function query(
+function placeholders(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+async function boundedQuery(
   database: TenantDatabase,
   tenantId: string,
   sql: string,
   values: readonly unknown[],
-): Promise<readonly unknown[]> {
+  limit: number,
+): Promise<{ readonly rows: readonly unknown[]; readonly truncated: boolean }> {
   const result = await prepareTenantScoped(database, tenantId, sql, [...values]).all();
-  if (result.results.length > 5_000) {
-    throw new Error("failure-spike query row limit exceeded");
+  if (result.results.length > limit) {
+    return {
+      rows: result.results.slice(0, limit),
+      truncated: true,
+    };
   }
-  return result.results;
+  return {
+    rows: result.results,
+    truncated: false,
+  };
 }
 
-function rateRow(value: unknown, tenantId: string) {
+function rawRateRow(value: unknown, tenantId: string) {
   const row = tenantRow(value, tenantId);
   return {
-    failedMessages: integerField(row, "failed_messages"),
-    evaluatedMessages: integerField(row, "evaluated_messages"),
+    failedMessages: nonNegativeFiniteField(row, "failed_messages"),
+    evaluatedMessages: nonNegativeFiniteField(row, "evaluated_messages"),
     authenticallyIncludedMessages: optionalIntegerField(row, "authentically_included_messages"),
     operatorIncludedMessages: optionalIntegerField(row, "operator_included_messages"),
     unassessedMessages: optionalIntegerField(row, "unassessed_messages"),
   };
 }
 
+function scaleRateTotals(
+  failed: number,
+  evaluated: number,
+  scale: number,
+): { readonly failedMessages: number; readonly evaluatedMessages: number } {
+  if (scale >= 1) {
+    return {
+      failedMessages: failed,
+      evaluatedMessages: evaluated,
+    };
+  }
+  const scaledEvaluated = Math.min(Number.MAX_SAFE_INTEGER, Math.round(evaluated * scale));
+  const scaledFailed =
+    failed <= evaluated
+      ? Math.min(scaledEvaluated, Math.round(failed * scale))
+      : Math.round(failed * scale);
+  return {
+    failedMessages: scaledFailed,
+    evaluatedMessages: scaledEvaluated,
+  };
+}
+
 function optionalIntegerField(row: Readonly<Record<string, unknown>>, name: string): number {
-  return row[name] === undefined ? 0 : integerField(row, name);
+  return row[name] === undefined ? 0 : saturatedIntegerField(row, name);
+}
+
+function nonNegativeFiniteField(row: Readonly<Record<string, unknown>>, name: string): number {
+  const value = row[name];
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`failure-spike ${name} is invalid`);
+  }
+  if (value <= Number.MAX_SAFE_INTEGER && !Number.isSafeInteger(value)) {
+    throw new Error(`failure-spike ${name} is invalid`);
+  }
+  return value;
 }
 
 function tenantRow(value: unknown, tenantId: string): Readonly<Record<string, unknown>> {
@@ -263,17 +443,40 @@ function tenantRow(value: unknown, tenantId: string): Readonly<Record<string, un
   }
   const row = value as Readonly<Record<string, unknown>>;
   if (row.tenant_id !== tenantId) {
-    throw new Error("failure-spike read crossed its tenant boundary");
+    throw new Error(TENANT_BOUNDARY_ERROR);
   }
   return row;
 }
 
-function integerField(row: Readonly<Record<string, unknown>>, name: string): number {
+function rethrowIfTenantBoundaryError(error: unknown): void {
+  if (error instanceof Error && error.message === TENANT_BOUNDARY_ERROR) {
+    throw error;
+  }
+}
+
+function saturatedIntegerField(row: Readonly<Record<string, unknown>>, name: string): number {
   const value = row[name];
-  if (!Number.isSafeInteger(value) || (value as number) < 0) {
+  if (typeof value !== "number" || Number.isNaN(value) || value < 0) {
     throw new Error(`failure-spike ${name} is invalid`);
   }
-  return value as number;
+  if (value >= Number.MAX_SAFE_INTEGER) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(`failure-spike ${name} is invalid`);
+  }
+  return value;
+}
+
+function saturatingAdd(left: number, right: number): number {
+  const sum = left + right;
+  return !Number.isFinite(sum) || sum >= Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : sum;
+}
+
+function saturateNonNegativeInteger(value: number): number {
+  return !Number.isFinite(value) || value >= Number.MAX_SAFE_INTEGER
+    ? Number.MAX_SAFE_INTEGER
+    : value;
 }
 
 function nullablePositiveInteger(value: number): number | null {
@@ -282,13 +485,6 @@ function nullablePositiveInteger(value: number): number | null {
 
 function stringField(row: Readonly<Record<string, unknown>>, name: string): string {
   return requiredValue(row[name], name);
-}
-
-function nullableStringField(row: Readonly<Record<string, unknown>>, name: string): string | null {
-  const value = row[name];
-  if (value === null) return null;
-  if (typeof value === "string" && value.trim() === "") return null;
-  return requiredValue(value, name);
 }
 
 function requiredValue(value: unknown, name: string): string {
@@ -321,14 +517,87 @@ export function createFailureSpikeEvaluator(provider: FailureSpikeProvider): Ale
         comparisonStart,
         comparisonEnd: context.now,
       });
-      const signal = await detectFailureSpikeOrTlsIssue({
+      const detectorInput = {
         ...input,
         minimumBaselineDays: numericParameter(context, "minimumBaselineDays", 7),
         minimumSpikePercentagePoints: numericParameter(context, "minimumSpikePercentagePoints", 5),
         minimumComparedMessages: numericParameter(context, "minimumComparedMessages", 100),
+      };
+      let tlsEvaluationUnavailable = input.tlsEvaluationFailed === true;
+      let signal: AlertRuleEvaluation | null;
+      try {
+        signal = await detectFailureSpikeOrTlsIssue(detectorInput);
+      } catch (error: unknown) {
+        if (input.tlsFailures.length === 0) throw error;
+        // Isolate unexpected TLS evaluation errors so DMARC failure-spike evaluation still runs.
+        tlsEvaluationUnavailable = true;
+        signal = await detectFailureSpikeOrTlsIssue({
+          ...detectorInput,
+          tlsFailures: [],
+        });
+      }
+      const decorated = decorateSignals(signal, {
+        tlsMxHosts: input.tlsMxHosts,
+        tlsMxHostsTruncated: input.tlsMxHostsTruncated === true,
+        tlsEvaluationUnavailable,
       });
-      return addPopulationDisclosure(signal, input.reportInclusionMessageCounts);
+      return addPopulationDisclosure(decorated, input.reportInclusionMessageCounts);
     },
+  };
+}
+
+function decorateSignals(
+  signal: AlertRuleEvaluation | null,
+  options: {
+    readonly tlsMxHosts: readonly string[] | undefined;
+    readonly tlsMxHostsTruncated: boolean;
+    readonly tlsEvaluationUnavailable: boolean;
+  },
+): AlertRuleEvaluation | null {
+  if (signal === null) return null;
+  const decorate = (event: AlertEvaluationSignal): AlertEvaluationSignal => {
+    const detail =
+      event.detail === null ? {} : (JSON.parse(event.detail) as Record<string, unknown>);
+    if (
+      event.eventType === "tls-delivery-failure" ||
+      event.eventType === "tls-certificate-expired"
+    ) {
+      const existingHosts = Array.isArray(detail.mxHosts)
+        ? detail.mxHosts.filter((host): host is string => typeof host === "string")
+        : [];
+      const mergedHosts = [...new Set([...existingHosts, ...(options.tlsMxHosts ?? [])])];
+      const truncated = options.tlsMxHostsTruncated || mergedHosts.length > MAX_TLS_MX_HOSTS;
+      const boundedHosts = mergedHosts.slice(0, MAX_TLS_MX_HOSTS);
+      const failedSessions =
+        typeof detail.failedSessions === "number"
+          ? saturateNonNegativeInteger(detail.failedSessions)
+          : detail.failedSessions;
+      return {
+        ...event,
+        value: saturateNonNegativeInteger(event.value),
+        detail: JSON.stringify({
+          ...detail,
+          mxHosts: boundedHosts,
+          ...(truncated ? { mxHostsTruncated: true } : {}),
+          ...(options.tlsEvaluationUnavailable ? { tlsEvaluationUnavailable: true } : {}),
+          failedSessions,
+        }),
+      };
+    }
+    if (!options.tlsEvaluationUnavailable) return event;
+    return {
+      ...event,
+      detail: JSON.stringify({
+        ...detail,
+        tlsEvaluationUnavailable: true,
+      }),
+    };
+  };
+  return {
+    ...decorate(signal),
+    ...(signal.additionalSignal === undefined
+      ? {}
+      : { additionalSignal: decorate(signal.additionalSignal) }),
   };
 }
 
