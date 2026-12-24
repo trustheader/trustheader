@@ -267,6 +267,17 @@ describe("incumbent MTA-STS policy reader", () => {
     expect(sameNormalizedMxSet(["MX.EXAMPLE.INVALID."], ["mx.example.invalid"])).toBe(true);
     expect(sameNormalizedMxSet(["*.example.invalid"], ["mx.example.invalid"])).toBe(false);
   });
+
+  it.each(["localhost", "127.0.0.1", "service.local", "service.internal", "example.invalid:8443"])(
+    "refuses disallowed domain %s without issuing a fetch",
+    async (targetDomain) => {
+      const fetcher = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(enforce, { headers: { "content-type": "text/plain" } }));
+      await expect(fetchMtaStsPolicy(targetDomain, fetcher)).resolves.toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function validPrefixThenOversizeBody(): {

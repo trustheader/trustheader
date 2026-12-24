@@ -406,15 +406,93 @@ describe("MTA-STS assessment", () => {
     expect(absent.status).toBe("warn");
     expect(absent.detail).toContain("No MTA-STS discovery record");
   });
+
+  it.each([
+    ["loopback IPv4", { "mta-sts.example.invalid|A": message([answer(1, "127.0.0.1")]) }],
+    ["private RFC 1918 IPv4", { "mta-sts.example.invalid|A": message([answer(1, "172.16.0.1")]) }],
+    ["link-local IPv4", { "mta-sts.example.invalid|A": message([answer(1, "169.254.169.254")]) }],
+    [
+      "loopback IPv6",
+      {
+        "mta-sts.example.invalid|A": message([]),
+        "mta-sts.example.invalid|AAAA": message([answer(28, "::1")]),
+      },
+    ],
+    [
+      "mixed public and private IPv4",
+      {
+        "mta-sts.example.invalid|A": message([answer(1, "8.8.8.8"), answer(1, "192.168.1.10")]),
+      },
+    ],
+    ["no resolved public addresses", { "mta-sts.example.invalid|A": message([]) }],
+  ] as const)(
+    "refuses to fetch an MTA-STS policy when the policy host resolves to %s",
+    async (_label, overrides) => {
+      const resolver = mappedResolver({
+        "_mta-sts.example.invalid|TXT": message([answer(16, "v=STSv1; id=privatehost;")]),
+        ...overrides,
+      });
+      const fetcher = vi.fn<typeof fetch>(() =>
+        Promise.resolve(
+          policyResponse(
+            ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
+              "\r\n",
+            ),
+          ),
+        ),
+      );
+
+      const finding = await mtasts.check.run({
+        domain: "example.invalid",
+        resolver,
+        fetcher,
+      });
+
+      expect(finding.status).toBe("fail");
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["example.local", "service.internal", "localhost"])(
+    "refuses to fetch an MTA-STS policy for non-public domain %s",
+    async (targetDomain) => {
+      const resolver = mappedResolver({
+        [`_mta-sts.${targetDomain}|TXT`]: message([answer(16, "v=STSv1; id=localdomain;")]),
+        [`mta-sts.${targetDomain}|A`]: message([answer(1, "8.8.8.8")]),
+      });
+      const fetcher = vi.fn<typeof fetch>(() =>
+        Promise.resolve(
+          policyResponse(
+            ["version: STSv1", "mode: enforce", "mx: mx.example.invalid", "max_age: 604800"].join(
+              "\r\n",
+            ),
+          ),
+        ),
+      );
+
+      const finding = await mtasts.check.run({
+        domain: targetDomain,
+        resolver,
+        fetcher,
+      });
+
+      expect(finding.status).toBe("fail");
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
 });
 
 function mappedResolver(responses: Readonly<Record<string, DohJsonMessage>>): Resolver {
+  const defaults: Readonly<Record<string, DohJsonMessage>> = {
+    "mta-sts.example.invalid|A": message([answer(1, "8.8.8.8")]),
+  };
   return {
     query(name, type) {
+      const key = `${name}|${type}`;
       return Promise.resolve({
         transport: "json",
         resolver: "primary",
-        message: responses[`${name}|${type}`] ?? message([]),
+        message: responses[key] ?? defaults[key] ?? message([]),
       });
     },
   };

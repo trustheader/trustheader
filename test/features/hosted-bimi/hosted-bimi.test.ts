@@ -221,6 +221,9 @@ describe("hosted BIMI asset admission", () => {
 
     expect(response?.status).toBe(200);
     expect(response?.headers.get("content-type")).toBe("image/svg+xml");
+    expect(response?.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; base-uri 'none'; form-action 'none'; sandbox",
+    );
     await expect(response?.text()).resolves.toBe(validLogo);
 
     const certificateResponse = await serveHostedBimiAsset({
@@ -310,15 +313,46 @@ describe("hosted BIMI asset admission", () => {
 
   it("allows internal #id SVG href and xlink:href references while rejecting external hrefs", async () => {
     const internalHrefLogo =
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.2" baseProfile="tiny-ps"><title>Brand</title><defs><linearGradient id="g1"/><linearGradient id="g2" xlink:href="#g1"/></defs><use href="#g2"/></svg>';
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.2" baseProfile="tiny-ps"><title>Brand</title><defs><linearGradient id="g1"/><linearGradient id="g2" xlink:href="#g1"/></defs><rect width="10" height="10" fill="url(#g1)"/><use href="#g2"/></svg>';
     const externalHrefLogo =
-      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><use href="https://evil.invalid/x.svg#a"/></svg>';
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><use href="https://assets.example.invalid/x.svg#a"/></svg>';
 
     await expect(
       validateHostedBimiUpload("logo", upload(internalHrefLogo, "image/svg+xml")),
     ).resolves.toMatchObject({ ok: true });
     await expect(
       validateHostedBimiUpload("logo", upload(externalHrefLogo, "image/svg+xml")),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it.each([
+    [
+      "a style attribute with CSS hex escapes",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><rect width="10" height="10" style="fill: \\000075rl(https://assets.example.invalid/x.png)"/></svg>',
+    ],
+    [
+      "a style attribute with image-set",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><rect width="10" height="10" style=\'background-image: image-set("https://assets.example.invalid/x.png" 1x)\'/></svg>',
+    ],
+    [
+      "an inline style attribute",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><rect width="10" height="10" style="fill: #000"/></svg>',
+    ],
+    [
+      "a protocol-relative xml:base attribute",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps" xml:base="//assets.example.invalid/"><title>Brand</title><rect width="10" height="10"/></svg>',
+    ],
+    [
+      "an escaped url function in a presentation attribute",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><rect width="10" height="10" fill="\\000075rl(https://assets.example.invalid/x.svg#g)"/></svg>',
+    ],
+    [
+      "a protocol-relative url function in a presentation attribute",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><rect width="10" height="10" fill="url(//assets.example.invalid/x.svg#g)"/></svg>',
+    ],
+  ] as const)("rejects SVG Tiny P/S uploads containing %s", async (_label, svg) => {
+    await expect(
+      validateHostedBimiUpload("logo", upload(svg, "image/svg+xml")),
     ).resolves.toMatchObject({ ok: false });
   });
 
