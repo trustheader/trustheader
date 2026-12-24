@@ -331,6 +331,50 @@ describe("report ARC authentication", () => {
       ]),
     );
   });
+
+  it("rejects oversized ARC headers and tag values before key lookup", async () => {
+    const raw = await signedMessage();
+    for (const padding of [9_000, 20_000]) {
+      const oversizedTag = `; x=${"a".repeat(padding)}`;
+      const withOversizedSeal = raw.replace("ARC-Seal: i=1;", `ARC-Seal: i=1${oversizedTag};`);
+      let dnsCalls = 0;
+      const countingResolver: Resolver = {
+        query: async (...args) => {
+          dnsCalls += 1;
+          return resolver().query(...args);
+        },
+      };
+
+      const result = await verifyReportArcAuthentication(
+        bytes(withOversizedSeal),
+        "receiver.example.invalid",
+        "2026-08-20T00:00:00.000Z",
+        countingResolver,
+      );
+
+      expect(result).toEqual(unavailable());
+      expect(dnsCalls).toBe(0);
+    }
+  });
+
+  it("parses ARC tags with long interior whitespace runs in linear time", async () => {
+    for (const lines of [100, 300]) {
+      const foldedWhitespace = `\r\n ${" ".repeat(69)}`.repeat(lines);
+      const raw = `From: reports@receiver.example.invalid\r\nARC-Seal: i=1; b=x${foldedWhitespace}y\r\n\r\nbody\r\n`;
+
+      const started = performance.now();
+      const result = await verifyReportArcAuthentication(
+        bytes(raw),
+        "receiver.example.invalid",
+        "2026-08-20T00:00:00.000Z",
+        resolver(),
+      );
+      const elapsedMs = performance.now() - started;
+
+      expect(result).toEqual(unavailable());
+      expect(elapsedMs).toBeLessThan(100);
+    }
+  });
 });
 
 function duplicateArcSet(raw: string): string {

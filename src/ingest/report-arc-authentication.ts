@@ -13,6 +13,8 @@ const TRUSTED_ARC_DOMAIN = "cloudflare-email.net";
 const TRUSTED_AUTHSERV_ID = "mx.cloudflare.net";
 const MAX_HEADER_BYTES = 256 * 1024;
 const MAX_HEADER_FIELDS = 256;
+const MAX_ARC_HEADER_LENGTH = 16 * 1024;
+const MAX_ARC_TAG_VALUE_LENGTH = 8 * 1024;
 
 interface RawHeader {
   readonly name: string;
@@ -258,6 +260,18 @@ function extractArcChain(headers: readonly RawHeader[]): readonly ArcInstanceSet
   const amss = new Map<number, ArcSignature>();
   const seals = new Map<number, ArcSignature>();
   for (const header of headers) {
+    if (
+      header.name === "arc-authentication-results" ||
+      header.name === "arc-message-signature" ||
+      header.name === "arc-seal"
+    ) {
+      if (
+        header.raw.length > MAX_ARC_HEADER_LENGTH ||
+        header.value.length > MAX_ARC_HEADER_LENGTH
+      ) {
+        throw new ReportArcAuthenticationError();
+      }
+    }
     if (header.name === "arc-authentication-results") {
       const instance = parseAarInstance(header.value);
       if (aars.has(instance)) throw new ReportArcAuthenticationError();
@@ -316,15 +330,19 @@ function signature(header: RawHeader): ArcSignature {
 }
 
 function parseTags(value: string): ReadonlyMap<string, string> {
+  if (value.length > MAX_ARC_HEADER_LENGTH) throw new ReportArcAuthenticationError();
   const tags = new Map<string, string>();
   const segments = value.split(";");
   for (const [index, segment] of segments.entries()) {
     if (segment.trim() === "" && index === segments.length - 1) continue;
-    const match = /^\s*([a-z][a-z0-9_]*)\s*=([\s\S]*?)\s*$/iu.exec(segment);
-    if (match === null) throw new ReportArcAuthenticationError();
-    const name = match[1]?.toLowerCase() ?? "";
+    const separator = segment.indexOf("=");
+    if (separator < 0) throw new ReportArcAuthenticationError();
+    const name = segment.slice(0, separator).trim().toLowerCase();
+    if (!/^[a-z][a-z0-9_]*$/i.test(name)) throw new ReportArcAuthenticationError();
     if (tags.has(name)) throw new ReportArcAuthenticationError();
-    tags.set(name, match[2] ?? "");
+    const rawValue = segment.slice(separator + 1);
+    if (rawValue.length > MAX_ARC_TAG_VALUE_LENGTH) throw new ReportArcAuthenticationError();
+    tags.set(name, rawValue.trim());
   }
   return tags;
 }

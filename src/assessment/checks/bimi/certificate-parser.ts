@@ -1,4 +1,6 @@
 const MAX_CERTIFICATES = 8;
+const BEGIN_CERTIFICATE = "-----BEGIN CERTIFICATE-----";
+const END_CERTIFICATE = "-----END CERTIFICATE-----";
 const MARK_TYPE_OID = "1.3.6.1.4.1.53087.1.13";
 const EKU_EXTENSION_OID = "2.5.29.37";
 const BIMI_EKU_OID = "1.3.6.1.5.5.7.3.31";
@@ -27,27 +29,39 @@ export interface ParsedMarkCertificate {
   readonly hasBimiEku: boolean;
 }
 
+function extractCertificateBlocks(source: string): readonly string[] | null {
+  const blocks: string[] = [];
+  let cursor = 0;
+  while (cursor < source.length) {
+    const begin = source.indexOf(BEGIN_CERTIFICATE, cursor);
+    if (begin < 0) {
+      if (source.slice(cursor).trim() !== "") return null;
+      break;
+    }
+    if (source.slice(cursor, begin).trim() !== "") return null;
+    const bodyStart = begin + BEGIN_CERTIFICATE.length;
+    const end = source.indexOf(END_CERTIFICATE, bodyStart);
+    if (end < 0) return null;
+    blocks.push(source.slice(bodyStart, end));
+    if (blocks.length > MAX_CERTIFICATES) return null;
+    cursor = end + END_CERTIFICATE.length;
+  }
+  return blocks.length > 0 ? blocks : null;
+}
+
 export function parseMarkCertificateChain(source: string): ParsedMarkCertificate | null {
-  const blocks = [
-    ...source.matchAll(/-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g),
-  ];
-  if (blocks.length === 0 || blocks.length > MAX_CERTIFICATES) {
+  const blocks = extractCertificateBlocks(source);
+  if (blocks === null) {
     return null;
   }
-  if (
-    source.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, "").trim() !==
-    ""
-  ) {
-    return null;
-  }
-  if (new Set(blocks.map((block) => block[1]?.replace(/\s/g, ""))).size !== blocks.length) {
+  const encodedBlocks = blocks.map((block) => block.replace(/\s/g, ""));
+  if (new Set(encodedBlocks).size !== encodedBlocks.length) {
     return null;
   }
 
   const parsedBlocks: ParsedMarkCertificate[] = [];
-  for (const block of blocks) {
-    const encoded = block[1]?.replace(/\s/g, "");
-    if (encoded === undefined || encoded.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+  for (const encoded of encodedBlocks) {
+    if (encoded.length === 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
       return null;
     }
     const parsed = parseSingleCertificate(encoded);
