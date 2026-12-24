@@ -17,6 +17,24 @@ const clusterWindowMilliseconds = 24 * 60 * 60 * 1000;
 const MAX_INCIDENTS_LIST = 200;
 const MAX_INCIDENT_EVIDENCE_ROWS = 500;
 const MAX_INCIDENT_TIMELINE_ROWS = 500;
+const MAX_INCIDENT_OBSERVATION_VOLUME = 1_000_000_000;
+const MAX_SAFE_SQL_INTEGER = "9007199254740991";
+
+function saturatedTotalSql(column: string): string {
+  return `CASE
+    WHEN TOTAL(${column}) >= ${MAX_SAFE_SQL_INTEGER} THEN ${MAX_SAFE_SQL_INTEGER}
+    WHEN TOTAL(${column}) <= 0 THEN 0
+    ELSE CAST(TOTAL(${column}) AS INTEGER)
+  END`;
+}
+
+function saturatedValueSql(column: string): string {
+  return `CASE
+    WHEN ${column} >= ${MAX_SAFE_SQL_INTEGER} THEN ${MAX_SAFE_SQL_INTEGER}
+    WHEN ${column} <= 0 THEN 0
+    ELSE ${column}
+  END`;
+}
 
 export interface D1IncidentRepository extends IncidentRepository {
   acknowledge(
@@ -48,7 +66,7 @@ export function createD1IncidentRepository(
         )
         SELECT i.tenant_id, i.incident_id, i.source_ip, i.source_network, i.status,
           i.opened_at, i.last_observed_at, i.resolution,
-          COALESCE(SUM(e.volume), 0) AS total_volume,
+          ${saturatedTotalSql("e.volume")} AS total_volume,
           COUNT(e.observation_key) AS observation_count
         FROM recent_incidents i
         LEFT JOIN spoof_incident_evidence e
@@ -59,7 +77,17 @@ export function createD1IncidentRepository(
       `,
         MAX_INCIDENTS_LIST,
       );
-      const incidents = result.results.map((row) => summary(row, tenantId));
+      const incidents: IncidentSummary[] = [];
+      for (const row of result.results) {
+        if (typeof row === "object" && row !== null && !Array.isArray(row)) {
+          assertTenant(row as Record<string, unknown>, tenantId);
+        }
+        try {
+          incidents.push(summary(row, tenantId));
+        } catch {
+          // Isolate one malformed row so the remaining incidents for the tenant stay readable.
+        }
+      }
       const entities = await incidentSourceEntities(
         database,
         tenantId,
@@ -74,7 +102,7 @@ export function createD1IncidentRepository(
         `
         SELECT i.tenant_id, i.incident_id, i.source_ip, i.source_network, i.status,
           i.opened_at, i.last_observed_at, i.resolution,
-          COALESCE(SUM(e.volume), 0) AS total_volume,
+          ${saturatedTotalSql("e.volume")} AS total_volume,
           COUNT(e.observation_key) AS observation_count
         FROM spoof_incident i
         LEFT JOIN spoof_incident_evidence e
@@ -94,6 +122,7 @@ export function createD1IncidentRepository(
     },
     async cluster(observation) {
       validateObservation(observation);
+      const volume = Math.min(observation.volume, MAX_INCIDENT_OBSERVATION_VOLUME);
       const existing = await first(
         database,
         observation.tenantId,
@@ -188,7 +217,7 @@ export function createD1IncidentRepository(
         observation.sourceIp,
         observation.sourceNetwork,
         observation.observedAt,
-        observation.volume,
+        volume,
         observation.verdict,
         observation.verdictQuality,
         observation.policyDomain,
@@ -216,7 +245,7 @@ export function createD1IncidentRepository(
         "observation",
         observation.observedAt,
         "processor",
-        `Aggregate observation added (${observation.volume} messages, ${observation.verdict}/${observation.verdictQuality}).`,
+        `Aggregate observation added (${volume} messages, ${observation.verdict}/${observation.verdictQuality}).`,
       );
       const incident = await this.get(observation.tenantId, incidentId);
       if (incident === null) throw new Error("Incident could not be loaded after clustering.");
@@ -358,7 +387,9 @@ async function incidentAggregates(
       UNION
       SELECT tenant_id, recipient_domain FROM evidence WHERE recipient_domain IS NOT NULL
     )
-    SELECT tenant_id, verdict, verdict_quality, SUM(volume) AS volume, NULL AS domain
+    SELECT tenant_id, verdict, verdict_quality,
+      ${saturatedTotalSql("volume")} AS volume,
+      NULL AS domain
     FROM evidence GROUP BY tenant_id, verdict, verdict_quality
     UNION ALL
     SELECT tenant_id, NULL, NULL, NULL, domain FROM domains
@@ -379,7 +410,7 @@ async function incidentAggregates(
     verdicts.push({
       verdict: stringValue(value.verdict),
       quality,
-      volume: numberValue(value.volume),
+      volume: saturatingNonnegativeInteger(value.volume),
     });
   }
   return { verdicts, affectedDomains };
@@ -395,8 +426,8 @@ async function hydrate(
     tenantId,
     `
     SELECT tenant_id, observation_key, report_id, source_ip, source_network, observed_at,
-      volume, verdict, verdict_quality, policy_domain, recipient_domain, reporter_org,
-      report_period_start, report_period_end
+      ${saturatedValueSql("volume")} AS volume, verdict, verdict_quality, policy_domain,
+      recipient_domain, reporter_org, report_period_start, report_period_end
     FROM spoof_incident_evidence
     WHERE tenant_id = ? AND incident_id = ?
     ORDER BY observed_at, observation_key
@@ -541,8 +572,8 @@ function summary(row: unknown, tenantId: string): IncidentSummary {
     openedAt: stringValue(value.opened_at),
     lastObservedAt: stringValue(value.last_observed_at),
     resolution: nullableString(value.resolution),
-    totalVolume: numberValue(value.total_volume),
-    observationCount: numberValue(value.observation_count),
+    totalVolume: saturatingNonnegativeInteger(value.total_volume),
+    observationCount: saturatingNonnegativeInteger(value.observation_count),
   };
 }
 
@@ -557,7 +588,7 @@ function evidenceObservation(row: unknown, tenantId: string): IncidentEvidenceOb
     sourceIp: stringValue(value.source_ip),
     sourceNetwork: stringValue(value.source_network),
     observedAt: stringValue(value.observed_at),
-    volume: numberValue(value.volume),
+    volume: saturatingNonnegativeInteger(value.volume),
     verdict: stringValue(value.verdict),
     verdictQuality: quality,
     policyDomain: stringValue(value.policy_domain),
@@ -646,4 +677,28 @@ function numberValue(value: unknown): number {
   const parsed = typeof value === "number" ? value : Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error("Invalid incident number.");
   return parsed;
+}
+function saturatingNonnegativeInteger(value: unknown): number {
+  if (typeof value === "bigint") {
+    if (value < 0n) throw new Error("Invalid incident number.");
+    return value > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(value);
+  }
+  if (typeof value === "number") {
+    if (Number.isNaN(value) || value < 0) throw new Error("Invalid incident number.");
+    if (!Number.isFinite(value) || value >= Number.MAX_SAFE_INTEGER) {
+      return Number.MAX_SAFE_INTEGER;
+    }
+    if (!Number.isInteger(value)) throw new Error("Invalid incident number.");
+    return value;
+  }
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      if (!Number.isFinite(parsed) || parsed >= Number.MAX_SAFE_INTEGER) {
+        return Number.MAX_SAFE_INTEGER;
+      }
+      if (Number.isInteger(parsed)) return parsed;
+    }
+  }
+  throw new Error("Invalid incident number.");
 }

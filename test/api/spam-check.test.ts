@@ -363,6 +363,25 @@ describe("parseSpamCheckResult", () => {
       }),
     ).toBeNull();
   });
+
+  it("parses report lines with long interior whitespace runs in linear time", () => {
+    const reportLine = ` 1.5 SAMPLE_RULE a${" ".repeat(25_000)}b `;
+    const started = performance.now();
+    const parsed = parseSpamCheckResult({
+      success: true,
+      score: 1.5,
+      rules: [{ score: 1.5, description: "a b" }],
+      report: reportLine,
+    });
+    const elapsedMs = performance.now() - started;
+
+    expect(parsed).toEqual({
+      score: 1.5,
+      rules: [{ name: "SAMPLE_RULE", score: 1.5, description: "a b" }],
+      report: reportLine,
+    });
+    expect(elapsedMs).toBeLessThan(250);
+  });
 });
 
 function request(

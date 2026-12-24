@@ -38,6 +38,7 @@ const MAX_METADATA_ERRORS = 64;
 const MAX_METADATA_ERROR_LENGTH = 512;
 const MIN_PERIOD_SECONDS = 0;
 const MAX_PERIOD_SECONDS = 4_102_444_800;
+const MAX_DMARC_ROW_COUNT = 1_000_000_000;
 const SAFE_XML_ENTITIES: Record<string, string> = Object.freeze({
   amp: "&",
   apos: "'",
@@ -251,6 +252,33 @@ function integerValue(state: MutableState, value: string | null, path: string): 
     return null;
   }
   return parsed;
+}
+
+function parseRowCount(state: MutableState, value: string | null, path: string): number | null {
+  if (value === null) return null;
+  if (!/^[+-]?\d+$/.test(value)) {
+    warning(state, "invalid-integer", "Expected an integer value.", path);
+    return null;
+  }
+  const parsed = Number(value);
+  if (value.startsWith("-") && parsed !== 0) {
+    if (!Number.isSafeInteger(parsed)) {
+      warning(state, "integer-out-of-range", "Integer value is out of range.", path);
+      return null;
+    }
+    warning(state, "invalid-count", "Record count must be a non-negative integer.", path);
+    return parsed;
+  }
+  if (!Number.isSafeInteger(parsed) || parsed > MAX_DMARC_ROW_COUNT) {
+    warning(
+      state,
+      "count-capped",
+      "Record count exceeded the parser ceiling and was capped.",
+      path,
+    );
+    return MAX_DMARC_ROW_COUNT;
+  }
+  return parsed === 0 ? 0 : parsed;
 }
 
 function normaliseIp(state: MutableState, value: string | null, path: string): string | null {
@@ -510,11 +538,7 @@ function onCloseTag(state: MutableState, tagName: string): void {
     if (frame.local === "source_ip")
       state.currentRecord.row.sourceIp = normaliseIp(state, value, path);
     else if (frame.local === "count") {
-      const parsedCount = integerValue(state, value, path);
-      state.currentRecord.row.count = parsedCount;
-      if (parsedCount !== null && parsedCount < 0) {
-        warning(state, "invalid-count", "Record count must be a non-negative integer.", path);
-      }
+      state.currentRecord.row.count = parseRowCount(state, value, path);
     }
   }
 

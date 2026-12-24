@@ -91,7 +91,17 @@ const d1Services = (dataDirectory) => [
 export const stateDirectories = (dataDirectory) =>
   ["d1", "do", "kv/blobs", "r2", "queues", "cron"].map((part) => `${dataDirectory}/${part}`);
 
-export function requireEnvironment(env) {
+const OPEN_BOOTSTRAP_VALUES = new Set(["true", "1"]);
+
+function hasConfiguredAdmins(value) {
+  return typeof value === "string" && value.split(",").some((identity) => identity.trim() !== "");
+}
+
+function isOpenBootstrapEnabled(env) {
+  return OPEN_BOOTSTRAP_VALUES.has(env.ALLOW_OPEN_BOOTSTRAP?.trim().toLowerCase() ?? "");
+}
+
+export function requireEnvironment(env, { warn = console.warn } = {}) {
   const missing = [
     "REPORTING_DOMAIN",
     "ACCESS_TEAM_DOMAIN",
@@ -103,6 +113,16 @@ export function requireEnvironment(env) {
   // The processor builds alert and export links from this and fails its schedule without HTTPS.
   if (!env.APPLICATION_BASE_URL.trim().startsWith("https://"))
     throw new Error("APPLICATION_BASE_URL must be an https:// origin.");
+  if (!hasConfiguredAdmins(env.ACCESS_ADMIN_IDENTITIES)) {
+    if (!isOpenBootstrapEnabled(env)) {
+      throw new Error(
+        "Set ACCESS_ADMIN_IDENTITIES to at least one comma-separated Access identity before starting, or set ALLOW_OPEN_BOOTSTRAP=true to start in open bootstrap mode.",
+      );
+    }
+    warn(
+      "WARNING: ALLOW_OPEN_BOOTSTRAP is enabled with no ACCESS_ADMIN_IDENTITIES configured; every signed-in Access identity resolves to admin until a role assignment is stored or ACCESS_ADMIN_IDENTITIES is set.",
+    );
+  }
 }
 
 function textBindings(manifest, service, env) {
@@ -187,7 +207,7 @@ export function serviceBindings(manifest, service, env) {
         ...secretBindings(env, [
           "ACCESS_TEAM_DOMAIN",
           "ACCESS_POLICY_AUD",
-          "ACCESS_ADMIN_IDENTITIES",
+          ...(hasConfiguredAdmins(env.ACCESS_ADMIN_IDENTITIES) ? ["ACCESS_ADMIN_IDENTITIES"] : []),
           "WEBHOOK_SIGNING_SECRET",
         ]),
       ];
@@ -218,8 +238,8 @@ function applicationWorker(manifest, service, env, outbound) {
 const header =
   'using Workerd = import "/workerd/workerd.capnp";\nconst config :Workerd.Config = (\n';
 
-export function renderServeConfig(manifest, env, { dataDirectory, accessCa } = {}) {
-  requireEnvironment(env);
+export function renderServeConfig(manifest, env, { dataDirectory, accessCa, warn } = {}) {
+  requireEnvironment(env, { warn });
   const consumers = Object.fromEntries(
     manifest.consumers.map(({ queue, ...settings }) => [
       queue,

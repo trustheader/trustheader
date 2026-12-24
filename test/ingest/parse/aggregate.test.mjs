@@ -416,4 +416,45 @@ describe("DMARC aggregate parser", () => {
       expect(item.length).toBeLessThanOrEqual(512);
     }
   });
+
+  it("caps oversized record counts to the per-row ceiling with a warning while keeping normal counts intact", () => {
+    const xml = `<feedback>
+      <report_metadata>
+        <org_name>Reporter</org_name>
+        <email>reports@reporter.example.invalid</email>
+        <report_id>capped-counts-001</report_id>
+        <date_range><begin>1786924800</begin><end>1787011200</end></date_range>
+      </report_metadata>
+      <policy_published><domain>example.invalid</domain><p>none</p></policy_published>
+      <record>
+        <row><source_ip>192.0.2.1</source_ip><count>${String(Number.MAX_SAFE_INTEGER)}</count>
+          <policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated>
+        </row>
+        <identifiers><header_from>example.invalid</header_from></identifiers>
+        <auth_results><dkim><domain>example.invalid</domain><selector>s1</selector><result>pass</result></dkim></auth_results>
+      </record>
+      <record>
+        <row><source_ip>192.0.2.2</source_ip><count>99999999999999999999</count>
+          <policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated>
+        </row>
+        <identifiers><header_from>example.invalid</header_from></identifiers>
+        <auth_results><dkim><domain>example.invalid</domain><selector>s1</selector><result>pass</result></dkim></auth_results>
+      </record>
+      <record>
+        <row><source_ip>192.0.2.3</source_ip><count>42</count>
+          <policy_evaluated><disposition>none</disposition><dkim>pass</dkim><spf>pass</spf></policy_evaluated>
+        </row>
+        <identifiers><header_from>example.invalid</header_from></identifiers>
+        <auth_results><dkim><domain>example.invalid</domain><selector>s1</selector><result>pass</result></dkim></auth_results>
+      </record>
+    </feedback>`;
+
+    const result = parseAggregateReport(xml);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.records.map((record) => record.row.count)).toEqual([
+      1_000_000_000, 1_000_000_000, 42,
+    ]);
+    expect(result.warnings.filter((warning) => warning.code === "count-capped")).toHaveLength(2);
+  });
 });

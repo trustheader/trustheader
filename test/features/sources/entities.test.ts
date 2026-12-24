@@ -8,14 +8,16 @@ import {
 } from "../../../src/features/sources/entities";
 
 describe("named source entities", () => {
-  it("resolves catalogue, PSL base domain, weak ASN, then unresolved in order", () => {
+  it("resolves catalogue, confirmed PSL base domain, weak ASN, then unresolved in order", () => {
     const common = {
       ip: "192.0.2.1",
       providerKey: null,
       ptr: null,
+      ptrConfirmed: false,
       asn: null,
       networkOperator: null,
     };
+    const publicSuffixIndex = { organisationalDomain: () => "example.invalid" };
     expect(
       resolveSourceEntityIdentity({ ...common, providerKey: "google-workspace" }),
     ).toMatchObject({
@@ -27,10 +29,39 @@ describe("named source entities", () => {
       resolveSourceEntityIdentity({
         ...common,
         ptr: "outbound.mail.example.invalid",
+        ptrConfirmed: true,
         asn: 64500,
-        publicSuffixIndex: { organisationalDomain: () => "example.invalid" },
+        publicSuffixIndex,
       }),
-    ).toMatchObject({ key: "domain:example.invalid", attribution: "ptr-base-domain" });
+    ).toMatchObject({ key: "domain:example.invalid", attribution: "ptr-base-domain", weak: false });
+    expect(
+      resolveSourceEntityIdentity({
+        ...common,
+        ptr: "outbound.mail.example.invalid",
+        ptrConfirmed: false,
+        asn: 64500,
+        networkOperator: "Example network",
+        publicSuffixIndex,
+      }),
+    ).toEqual({
+      key: "asn:64500",
+      name: "Example network",
+      attribution: "asn-weak",
+      weak: true,
+    });
+    expect(
+      resolveSourceEntityIdentity({
+        ...common,
+        ptr: "outbound.mail.example.invalid",
+        ptrConfirmed: false,
+        publicSuffixIndex,
+      }),
+    ).toEqual({
+      key: "address:192.0.2.1",
+      name: "192.0.2.1",
+      attribution: "unresolved",
+      weak: false,
+    });
     expect(
       resolveSourceEntityIdentity({ ...common, asn: 64500, networkOperator: "Example network" }),
     ).toEqual({

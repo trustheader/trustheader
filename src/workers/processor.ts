@@ -1555,11 +1555,12 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               }),
             cache: env.CACHE,
             sink: enrichmentSink,
-            resolveEntity: ({ ip, ptr, asn, networkOperator }) =>
+            resolveEntity: ({ ip, ptr, ptrConfirmed, asn, networkOperator }) =>
               resolveSourceEntityIdentity({
                 ip,
                 providerKey: promotedPlatformKey(ip, platforms),
                 ptr,
+                ptrConfirmed,
                 asn,
                 networkOperator,
                 ...(publicSuffixIndex === undefined ? {} : { publicSuffixIndex }),

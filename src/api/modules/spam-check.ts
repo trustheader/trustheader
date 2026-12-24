@@ -2,9 +2,9 @@ import { authenticateAccessRequest } from "../../security/access";
 import { defaultFetch } from "../../shared/fetcher";
 import {
   type ApiHandlerDependencies,
+  type ApiRouteDescriptor,
   apiInvalidRequest,
   apiMethodNotAllowed,
-  type ApiRouteDescriptor,
 } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "../http";
 import { readRequestBytes } from "../request-body";
@@ -206,7 +206,8 @@ interface ReportRuleRow {
 function parseReportRows(report: string): readonly ReportRuleRow[] {
   const rows: ReportRuleRow[] = [];
   for (const line of report.split(/\r?\n/u)) {
-    const match = /^\s*(\S+)\s+(\S+)\s+(.+?)\s*$/u.exec(line);
+    const trimmed = line.trim();
+    const match = /^(\S+)\s+(\S+)\s+(.+)$/u.exec(trimmed);
     if (match === null) continue;
     const score = numericScore(match[1]);
     const name = match[2];

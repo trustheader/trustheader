@@ -794,4 +794,118 @@ describe("DMARC failure-report parser", () => {
       ]),
     );
   });
+
+  it("trims long interior horizontal-whitespace runs in linear time", async () => {
+    const report = reportWithParts([
+      humanPart("Failure report."),
+      feedbackPart(
+        [
+          "Feedback-Type: auth-failure",
+          "User-Agent: report-generator/1.0",
+          "Version: 1",
+          "Auth-Failure: dmarc",
+          "Identity-Alignment: none",
+          `X-Note: a${" ".repeat(30_000)}b`,
+        ].join("\r\n"),
+      ),
+      headersPart("From: sender@example.invalid\r\n"),
+    ]);
+
+    const started = performance.now();
+    const result = await parseFailureReport(report);
+    const elapsedMs = performance.now() - started;
+
+    expect(result.ok).toBe(true);
+    expect(elapsedMs).toBeLessThan(250);
+  });
+
+  it("stops processing an oversized feedback line immediately and resets the active field", async () => {
+    const report = reportWithParts([
+      humanPart("Failure report."),
+      feedbackPart(
+        [
+          "Feedback-Type: auth-failure",
+          "User-Agent: report-generator/1.0",
+          "Version: 1",
+          "Auth-Failure: dmarc",
+          "Identity-Alignment: none",
+          `X-Large: ${"a".repeat(260_000)} ${"b".repeat(10_000)}`,
+          " folded-after-oversized-line",
+        ].join("\r\n"),
+      ),
+      headersPart("From: sender@example.invalid\r\n"),
+    ]);
+
+    const result = await parseFailureReport(report);
+    const warningCodes = result.warnings.map((entry) => entry.code);
+
+    expect(result.ok).toBe(false);
+    expect(result.data).toBeNull();
+    expect(warningCodes).toContain("feedback-line-too-long");
+    expect(warningCodes).toContain("orphan-folded-line");
+    expect(warningCodes).not.toContain("feedback-field-too-long");
+  });
+
+  it("accepts a multipart/signed failure report whose embedded Content-Type folds before the media type", async () => {
+    const foldedSignedReport = [
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="sig-outer"',
+      "",
+      "--sig-outer",
+      "Content-Type:",
+      ' multipart/report; report-type=feedback-report; boundary="inner-arf"',
+      "",
+      "--inner-arf",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Signed failure report.",
+      "--inner-arf",
+      "Content-Type: message/feedback-report",
+      "",
+      "Feedback-Type: auth-failure",
+      "User-Agent: report-generator/1.0",
+      "Version: 1",
+      "Auth-Failure: dmarc",
+      "Identity-Alignment: none",
+      "Reported-Domain: example.invalid",
+      "--inner-arf",
+      "Content-Type: text/rfc822-headers",
+      "",
+      "From: sender@example.invalid",
+      "--inner-arf--",
+      "--sig-outer",
+      'Content-Type: application/pkcs7-signature; name="smime.p7s"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      "c2lnbmF0dXJl",
+      "--sig-outer--",
+      "",
+    ].join("\r\n");
+
+    const result = await parseFailureReport(foldedSignedReport);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.reportedDomain).toBe("example.invalid");
+  });
+
+  it("checks embedded multipart/report headers in multipart/signed messages in linear time", async () => {
+    const repeatedFolded = "Content-Type:\r\n multipart/report\r\n ".repeat(2_000);
+    const nonFeedbackSigned = [
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="sig-outer"',
+      "",
+      "--sig-outer",
+      repeatedFolded,
+      "--sig-outer--",
+      "",
+    ].join("\r\n");
+
+    const started = performance.now();
+    const result = await parseFailureReport(nonFeedbackSigned);
+    const elapsedMs = performance.now() - started;
+
+    expect(result.ok).toBe(false);
+    expect(result.warnings.map((entry) => entry.code)).toContain("invalid-mime-type");
+    expect(elapsedMs).toBeLessThan(250);
+  });
 });

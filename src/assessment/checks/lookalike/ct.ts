@@ -1,4 +1,4 @@
-import { readBoundedResponseText } from "../../../shared/bounded-response";
+import { readBoundedBytes } from "../../../shared/bounded-response";
 import { defaultFetch } from "../../../shared/fetcher";
 import type { LookalikePermutation } from "./permutations";
 
@@ -16,8 +16,14 @@ export type CtUnavailableReason =
   | "provider-error"
   | "rate-limited"
   | "invalid-response"
+  | "response-too-large"
   | "timeout"
   | "page-limit";
+
+export interface SkippedCtCandidate {
+  readonly candidate: string;
+  readonly reason: CtUnavailableReason;
+}
 
 export interface CtIssuance {
   readonly id: string;
@@ -116,11 +122,10 @@ export function createPrimaryCtClient(options: PrimaryCtClientOptions = {}): Pri
                 retryAfterMs(response.headers.get("retry-after"), now()),
               );
             }
-            const body = await readBoundedResponseText(
-              response,
-              MAX_RESPONSE_BYTES,
-              "Certificate Transparency response exceeded its safety ceiling.",
-            );
+            const body = await readCtResponseText(response);
+            if (body === null) {
+              return unavailable(candidate, "response-too-large", null);
+            }
             const parsed = parseIssuanceArray(body, candidate, now());
             if (parsed === null) {
               return unavailable(candidate, "invalid-response", null);
@@ -167,6 +172,8 @@ export interface QueryCtCandidatesResult {
   readonly results: readonly CtQueryResult[];
   readonly nextStartAt: number;
   readonly exhausted: boolean;
+  readonly skippedCandidates: readonly SkippedCtCandidate[];
+  readonly stalledCandidate: SkippedCtCandidate | null;
 }
 
 export async function queryCtCandidates(
@@ -194,17 +201,66 @@ export async function queryCtCandidates(
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, selected.length) }, () => worker()));
-  // A capped query restarts from page one on every visit. Revisit it on the next sweep.
-  const firstUnavailable = results.findIndex(
-    (result) => result.status === "unavailable" && result.reason !== "page-limit",
+  // Candidate-specific limits and malformed payloads advance past the candidate
+  // instead of pinning the sweep; transient provider failures pause for retry.
+  const firstTransientUnavailable = results.findIndex(
+    (result) => result.status === "unavailable" && !isCandidateSpecificFailure(result.reason),
   );
   const nextStartAt =
-    firstUnavailable === -1 ? startAt + selected.length : startAt + firstUnavailable;
+    firstTransientUnavailable === -1
+      ? startAt + selected.length
+      : startAt + firstTransientUnavailable;
+  const skippedCandidates: SkippedCtCandidate[] = [];
+  for (let index = 0; index < results.length; index += 1) {
+    if (firstTransientUnavailable !== -1 && index >= firstTransientUnavailable) break;
+    const result = results[index];
+    if (
+      result !== undefined &&
+      result.status === "unavailable" &&
+      result.reason !== null &&
+      isCandidateSpecificFailure(result.reason)
+    ) {
+      skippedCandidates.push(Object.freeze({ candidate: result.candidate, reason: result.reason }));
+    }
+  }
+  const stalledResult =
+    firstTransientUnavailable === -1 ? undefined : results[firstTransientUnavailable];
+  const stalledCandidate =
+    stalledResult !== undefined && stalledResult.reason !== null
+      ? Object.freeze({ candidate: stalledResult.candidate, reason: stalledResult.reason })
+      : null;
   return {
     results: Object.freeze(results),
     nextStartAt,
-    exhausted: firstUnavailable === -1 && nextStartAt >= names.length,
+    exhausted: firstTransientUnavailable === -1 && nextStartAt >= names.length,
+    skippedCandidates: Object.freeze(skippedCandidates),
+    stalledCandidate,
   };
+}
+
+async function readCtResponseText(response: Response): Promise<string | null> {
+  const declaredLength = response.headers.get("content-length");
+  if (
+    declaredLength !== null &&
+    /^\d+$/u.test(declaredLength.trim()) &&
+    Number(declaredLength.trim()) > MAX_RESPONSE_BYTES
+  ) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (response.body === null) return "";
+  const bytes = await readBoundedBytes(response.body, MAX_RESPONSE_BYTES);
+  if (bytes === null) return null;
+  return new TextDecoder().decode(bytes);
+}
+
+function isCandidateSpecificFailure(reason: CtUnavailableReason | null): boolean {
+  return (
+    reason === "page-limit" ||
+    reason === "response-too-large" ||
+    reason === "invalid-response" ||
+    reason === "invalid-candidate"
+  );
 }
 
 function parseIssuanceArray(
