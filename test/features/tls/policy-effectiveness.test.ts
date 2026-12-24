@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { TenantDatabase } from "../../../src/data/tenant";
 import {
@@ -7,6 +8,7 @@ import {
   type TlsPolicyReportObservation,
 } from "../../../src/features/tls/policy-effectiveness";
 import { createD1TlsPolicyEffectivenessRepository } from "../../../src/features/tls/policy-effectiveness-repository";
+import { migratedDatabase } from "../../support/migrated-database";
 
 const testingPolicy: ServedMtaStsPolicyVersion = {
   policyId: "testing-1",
@@ -290,7 +292,149 @@ describe("TLS policy effectiveness repository", () => {
     expect(result.failures[0]?.failedSessions).toBe(Number.MAX_SAFE_INTEGER);
     expect(result.failureSummary.deliveryPath).toBe(Number.MAX_SAFE_INTEGER);
   });
+
+  it("retains recent policy transitions and marks potentially overlapping truncated history ambiguous", async () => {
+    const sqlite = migratedDatabase();
+    onTestFinished(() => {
+      sqlite.close();
+    });
+    sqlite.exec(`
+      INSERT OR IGNORE INTO tenant (tenant_id, name, created_at)
+      VALUES ('default', 'Default', '2025-01-01T00:00:00.000Z');
+      INSERT INTO monitored_domain (
+        tenant_id, domain, added_at, ingest_mode, report_token, is_active
+      ) VALUES (
+        'default', 'history-cap.example.invalid', '2025-01-01T00:00:00.000Z',
+        'central', 'synthetic-token', 1
+      );
+    `);
+
+    const baseMs = Date.parse("2026-07-01T00:00:00.000Z");
+    sqlite.exec("BEGIN");
+    const insertPolicy = sqlite.prepare(`
+      INSERT INTO mta_sts_policy_version (
+        tenant_id, domain, policy_id, mode, mx_patterns, max_age, body, created_at, published_at
+      ) VALUES ('default', 'history-cap.example.invalid', ?, ?, '["mx.example.invalid"]', 86400, 'version: STSv1', ?, ?)
+    `);
+    for (let index = 1; index <= 5_000; index += 1) {
+      const publishedAt = new Date(baseMs + index * 1_000).toISOString();
+      insertPolicy.run(`policy${index}`, "testing", publishedAt, publishedAt);
+    }
+    const latestPublishedAt = "2026-08-01T00:00:00.000Z";
+    insertPolicy.run("policy5001", "enforce", latestPublishedAt, latestPublishedAt);
+
+    const reportStart = Math.floor(Date.parse("2026-08-03T00:00:00.000Z") / 1_000);
+    const reportEnd = Math.floor(Date.parse("2026-08-04T00:00:00.000Z") / 1_000);
+    const reportResult = sqlite
+      .prepare(
+        `
+        INSERT INTO report (
+          tenant_id, report_type, reporter_org, reporter_email, external_report_id,
+          policy_domain, period_start, period_end, r2_key, schema_generation, received_at, record_count
+        ) VALUES (
+          'default', 'tlsrpt', 'Receiver Alpha', 'reports@reporter.example.invalid', 'rep-history-1',
+          'history-cap.example.invalid', ?, ?, 'raw/tlsrpt/history-1.json', 'tlsrpt-v1', '2026-08-04T01:00:00.000Z', 1
+        )
+      `,
+      )
+      .run(reportStart, reportEnd);
+    sqlite
+      .prepare(
+        `
+        INSERT INTO tlsrpt_policy (
+          tenant_id, report_id, policy_type, policy_domain, mx_host, success_count, failure_count
+        ) VALUES ('default', ?, 'sts', 'history-cap.example.invalid', 'mx.example.invalid', 100, 0)
+      `,
+      )
+      .run(reportResult.lastInsertRowid);
+    sqlite.exec("COMMIT");
+
+    const repository = createD1TlsPolicyEffectivenessRepository(sqliteTenantDatabase(sqlite));
+    const result = await repository.get("default", "history-cap.example.invalid");
+
+    expect(result.truncated).toBe(true);
+    expect(result.servedPolicies).toHaveLength(5_000);
+    expect(result.servedPolicies.at(-1)).toMatchObject({ policyId: "policy5001", mode: "enforce" });
+    expect(result.periods[0]).toMatchObject({
+      attribution: "ambiguous",
+      candidatePolicies: [{ policyId: "policy5001", mode: "enforce" }],
+    });
+    expect(result.evidenceAvailability).toBe("ambiguous");
+    expect(result.testingToEnforce.state).toBe("cannot-evaluate");
+
+    // A period more than max_age (1 year) after the earliest retained revision is unaffected by truncated history.
+    const farReportStart = Math.floor(Date.parse("2027-08-10T00:00:00.000Z") / 1_000);
+    const farReportEnd = Math.floor(Date.parse("2027-08-11T00:00:00.000Z") / 1_000);
+    const farReportResult = sqlite
+      .prepare(
+        `
+        INSERT INTO report (
+          tenant_id, report_type, reporter_org, reporter_email, external_report_id,
+          policy_domain, period_start, period_end, r2_key, schema_generation, received_at, record_count
+        ) VALUES (
+          'default', 'tlsrpt', 'Receiver Alpha', 'reports@reporter.example.invalid', 'rep-history-2',
+          'history-cap.example.invalid', ?, ?, 'raw/tlsrpt/history-2.json', 'tlsrpt-v1', '2027-08-11T01:00:00.000Z', 1
+        )
+      `,
+      )
+      .run(farReportStart, farReportEnd);
+    sqlite
+      .prepare(
+        `
+        INSERT INTO tlsrpt_policy (
+          tenant_id, report_id, policy_type, policy_domain, mx_host, success_count, failure_count
+        ) VALUES ('default', ?, 'sts', 'history-cap.example.invalid', 'mx.example.invalid', 100, 0)
+      `,
+      )
+      .run(farReportResult.lastInsertRowid);
+
+    const withFarPeriod = await repository.get("default", "history-cap.example.invalid");
+    expect(withFarPeriod.periods[1]).toMatchObject({
+      attribution: "available",
+      candidatePolicies: [{ policyId: "policy5001", mode: "enforce" }],
+    });
+  });
 });
+
+function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {
+  return {
+    prepare(sql) {
+      let bindings: readonly unknown[] = [];
+      const statement = {
+        bind(...values: unknown[]) {
+          bindings = values;
+          return statement;
+        },
+        first() {
+          return Promise.resolve(sqlite.prepare(sql).get(...sqliteBindings(bindings)) ?? null);
+        },
+        all() {
+          return Promise.resolve({
+            results: sqlite.prepare(sql).all(...sqliteBindings(bindings)),
+          });
+        },
+        run() {
+          return Promise.resolve(sqlite.prepare(sql).run(...sqliteBindings(bindings)));
+        },
+      };
+      return statement;
+    },
+  };
+}
+
+function sqliteBindings(values: readonly unknown[]): (string | number | bigint | null)[] {
+  return values.map((value) => {
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "bigint"
+    ) {
+      return value;
+    }
+    throw new Error("test database received a non-SQL binding");
+  });
+}
 
 function database(
   resultSets: readonly (readonly Record<string, unknown>[])[],

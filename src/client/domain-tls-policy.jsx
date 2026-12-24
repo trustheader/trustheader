@@ -1,8 +1,6 @@
-import { formatPeriod } from "./utc-date.ts";
 import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback } from "react";
-
 import { defaultFetch } from "../shared/fetcher.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import {
@@ -13,6 +11,7 @@ import {
   TableRegion,
 } from "./shell-primitives.jsx";
 import { pageDomain, requestData, useLoad } from "./surface-shared.jsx";
+import { formatPeriod } from "./utc-date.ts";
 
 export function domainTlsPolicyHref(domain) {
   return `/api/v1/tls-policy-effectiveness?policyDomain=${encodeURIComponent(domain)}`;
@@ -273,7 +272,10 @@ function candidateLabel(period) {
   const candidates = period.candidatePolicies
     .map((candidate) => `${candidate.policyId} (${modeLabel(candidate.mode)})`)
     .join(", ");
-  return period.attribution === "ambiguous" ? `Ambiguous: ${candidates}` : candidates;
+  if (period.attribution === "ambiguous") {
+    return candidates === "" ? "Ambiguous (history truncated)" : `Ambiguous: ${candidates}`;
+  }
+  return candidates;
 }
 function failureCategoryLabel(category) {
   if (category === "mta-sts-policy") return "MTA-STS policy-attributable";

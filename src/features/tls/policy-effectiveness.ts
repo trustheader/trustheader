@@ -92,8 +92,11 @@ const deliveryPathFailures = new Set([
 ]);
 const unrelatedPolicyFailures = new Set(["tlsa-invalid", "dnssec-invalid", "dane-required"]);
 
+const MAX_MTA_STS_MAX_AGE_SECONDS = 31_557_600;
+
 export interface CorrelateTlsPolicyEffectivenessOptions {
   readonly truncated?: boolean;
+  readonly policyHistoryTruncated?: boolean;
 }
 
 export function correlateTlsPolicyEffectiveness(
@@ -102,11 +105,14 @@ export function correlateTlsPolicyEffectiveness(
   observations: readonly TlsPolicyReportObservation[],
   options: CorrelateTlsPolicyEffectivenessOptions = {},
 ): TlsPolicyEffectiveness {
-  const truncated = options.truncated === true;
+  const truncated = options.truncated === true || options.policyHistoryTruncated === true;
+  const policyHistoryTruncated = options.policyHistoryTruncated === true;
   const versions = [...servedPolicies].sort(
     (left, right) => Date.parse(left.publishedAt) - Date.parse(right.publishedAt),
   );
-  const periods = observations.map((observation) => correlatePeriod(observation, versions));
+  const periods = observations.map((observation) =>
+    correlatePeriod(observation, versions, policyHistoryTruncated),
+  );
   const failures = classifyFailures(observations);
   const failureSummary = summarizeFailures(failures);
   const evidenceAvailability = availability(periods);
@@ -132,6 +138,7 @@ export function correlateTlsPolicyEffectiveness(
 function correlatePeriod(
   observation: TlsPolicyReportObservation,
   versions: readonly ServedMtaStsPolicyVersion[],
+  policyHistoryTruncated: boolean,
 ): CorrelatedTlsPolicyPeriod {
   const candidates =
     observation.policyType === "sts"
@@ -139,8 +146,20 @@ function correlatePeriod(
           overlapsPossibleCacheWindow(observation, version, versions[index + 1]),
         )
       : [];
-  const attribution: PolicyAttribution =
-    candidates.length === 0 ? "not-served" : candidates.length === 1 ? "available" : "ambiguous";
+  const earliestRetainedPublishedAt =
+    versions[0] === undefined ? undefined : Date.parse(versions[0].publishedAt) / 1_000;
+  const overlapsTruncatedHistory =
+    policyHistoryTruncated &&
+    observation.policyType === "sts" &&
+    earliestRetainedPublishedAt !== undefined &&
+    observation.periodStart <= earliestRetainedPublishedAt + MAX_MTA_STS_MAX_AGE_SECONDS;
+  const attribution: PolicyAttribution = overlapsTruncatedHistory
+    ? "ambiguous"
+    : candidates.length === 0
+      ? "not-served"
+      : candidates.length === 1
+        ? "available"
+        : "ambiguous";
   return {
     reportId: observation.reportId,
     reporter: observation.reporter,

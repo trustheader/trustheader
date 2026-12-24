@@ -15,6 +15,8 @@ import {
   type TlsPolicyReportObservation,
 } from "./policy-effectiveness";
 
+// Fetch the newest 5,000 policy revisions so recent transitions and current
+// enforcement windows keep their exact successor boundaries when history truncates.
 const policyHistorySql = `
   SELECT tenant_id, policy_id, mode, mx_patterns, max_age, published_at
   FROM mta_sts_policy_version
@@ -23,7 +25,7 @@ const policyHistorySql = `
     AND published_at IS NOT NULL
     AND published_at NOT LIKE 'pending:%'
     AND published_at NOT LIKE 'removing:%'
-  ORDER BY published_at ASC, id ASC
+  ORDER BY published_at DESC, id DESC
   LIMIT 5001
 `;
 
@@ -60,11 +62,12 @@ export function createD1TlsPolicyEffectivenessRepository(
       const tenant = requiredValue(tenantId, "tenantId");
       const domain = requiredValue(policyDomain, "policyDomain").toLowerCase();
       const policyResult = await query(database, policyHistorySql, tenant, domain);
-      const policies = policyResult.rows.map((row) => policyFromRow(row, tenant));
+      const policies = policyResult.rows.map((row) => policyFromRow(row, tenant)).reverse();
       const evidenceResult = await query(database, tlsEvidenceSql, tenant, domain);
       const observations = observationsFromRows(evidenceResult.rows, tenant);
       return correlateTlsPolicyEffectiveness(domain, policies, observations, {
         truncated: policyResult.truncated || evidenceResult.truncated,
+        policyHistoryTruncated: policyResult.truncated,
       });
     },
   };
