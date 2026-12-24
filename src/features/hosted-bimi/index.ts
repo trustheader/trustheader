@@ -4,6 +4,7 @@ import {
   markIssue,
   parseMarkCertificateChain,
 } from "../../assessment/checks/bimi/certificate-parser";
+import { hasDisallowedSvgResourceValue } from "../../assessment/checks/bimi/media";
 import { readBoundedBytes } from "../../shared/bounded-response";
 import { parseDomain } from "../../shared/domain";
 
@@ -204,14 +205,18 @@ export async function serveHostedBimiAsset(input: {
   if (key === null || record.logoKey === null) return new Response(null, { status: 404 });
   const object = await input.assets.get(key);
   if (object === null) return new Response(null, { status: 404 });
+  const headers: Record<string, string> = {
+    "cache-control": "public, max-age=300",
+    "content-type": parsed.kind === "logo" ? "image/svg+xml" : "application/pem-certificate-chain",
+    etag: object.httpEtag,
+    "x-content-type-options": "nosniff",
+  };
+  if (parsed.kind === "logo") {
+    headers["content-security-policy"] =
+      "default-src 'none'; base-uri 'none'; form-action 'none'; sandbox";
+  }
   return new Response(input.request.method === "HEAD" ? null : object.body, {
-    headers: {
-      "cache-control": "public, max-age=300",
-      "content-type":
-        parsed.kind === "logo" ? "image/svg+xml" : "application/pem-certificate-chain",
-      etag: object.httpEtag,
-      "x-content-type-options": "nosniff",
-    },
+    headers,
   });
 }
 
@@ -327,13 +332,15 @@ function validateSvgAttribute(
   reject: (message: string) => void,
 ): void {
   if (attribute.uri === "http://www.w3.org/2000/xmlns/") return;
+  const local = attribute.local.toLowerCase();
   const value = attribute.value.trim();
-  if (/^on/iu.test(attribute.local))
-    reject("Event-handler attributes are not permitted in SVG Tiny P/S.");
+  if (local.startsWith("on")) reject("Event-handler attributes are not permitted in SVG Tiny P/S.");
+  if (local === "style") reject("Inline style attributes are not permitted in SVG Tiny P/S.");
+  if (local === "base") reject("Base URI attributes are not permitted in SVG Tiny P/S.");
   if (
-    (attribute.local === "href" && !/^#[A-Za-z_][A-Za-z0-9._:-]*$/u.test(value)) ||
-    /url\(\s*(?!#)/iu.test(value) ||
-    /^(?:https?:|data:|javascript:)/iu.test(value)
+    local === "src" ||
+    (local === "href" && !/^#[A-Za-z_][A-Za-z0-9._:-]*$/u.test(value)) ||
+    hasDisallowedSvgResourceValue(value)
   )
     reject("External resources are not permitted in SVG Tiny P/S.");
   if (attribute.local === "externalResourcesRequired" && value !== "false")

@@ -90,7 +90,11 @@ const plugin = defineCheck(
         };
       }
 
-      const logo = await fetchAndValidateLogo(assertion.location, context.fetcher ?? defaultFetch);
+      const logo = await fetchAndValidateLogo(
+        assertion.location,
+        context.fetcher ?? defaultFetch,
+        context.resolver,
+      );
       if (!logo.ok) {
         return {
           checkId: CHECK_ID,

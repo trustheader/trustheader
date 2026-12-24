@@ -1,3 +1,4 @@
+import { parsePublicHttpsUrl } from "../../../shared/outbound-url";
 import type { DnsResponse } from "../../../shared/resolver";
 import { readTxtAnswer } from "../txt";
 
@@ -86,26 +87,12 @@ export function tagValues(record: string): Map<string, string> | null {
 }
 
 function secureUrl(value: string, logo: boolean): URL | null {
-  if (value === "") {
-    return null;
-  }
-  if (value.includes(",")) {
+  if (value === "" || value.includes(",")) {
     return null;
   }
 
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-
-  if (
-    url.protocol !== "https:" ||
-    !url.hostname.includes(".") ||
-    url.username !== "" ||
-    url.password !== ""
-  ) {
+  const url = parsePublicHttpsUrl(value);
+  if (url === null) {
     return null;
   }
   if (logo && !/\.svgz?$/i.test(url.pathname)) {

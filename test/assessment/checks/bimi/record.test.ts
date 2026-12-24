@@ -374,7 +374,7 @@ describe("BIMI record and logo check", () => {
     const finding = await recordPlugin.check.run({
       domain: "example.test",
       resolver: {
-        query: (name: string, type) => {
+        query: (name: string, type: string) => {
           if (type === "A") return Promise.resolve(addressResponse(1, "8.8.8.8"));
           if (type === "AAAA") return Promise.resolve(addressResponse(28));
           return Promise.resolve(
