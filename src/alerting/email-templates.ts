@@ -761,10 +761,27 @@ function comparisonPoints(current: number | null, previous: number | null): stri
 }
 
 function digestBody(input: DailyDigestEmail): EmailBody {
-  const period = `${formatTimestamp(input.periodStart)} to ${formatTimestamp(input.periodEnd)}`;
+  const collectionWindow = `${formatTimestamp(input.periodStart)} to ${formatTimestamp(input.periodEnd)}`;
+  const findingCountText = `${String(input.findings.length)} ${input.findings.length === 1 ? "finding" : "findings"}`;
+  const domainCountText =
+    input.domains.length === 0
+      ? "no named domains with included findings"
+      : `${String(input.domains.length)} ${input.domains.length === 1 ? "domain" : "domains"} with included findings`;
+  const noNamedDomainNote =
+    input.findings.length === 0
+      ? "No named domains have included findings in this digest; domain monitoring remains active."
+      : "No named domains have included findings; included findings apply channel-wide and domain monitoring remains active.";
+  const preheader =
+    input.domains.length === 0
+      ? input.findings.length === 0
+        ? "0 findings; no named domains with included findings."
+        : `${findingCountText} (channel-wide); no named domains with included findings.`
+      : `${findingCountText} across ${domainCountText}.`;
+  const domainScopeNote =
+    input.domains.length === 0 && input.findings.length > 0 ? " (channel-wide only)" : "";
   const domainRows =
     input.domains.length === 0
-      ? detailList([["Domains", "No monitored domains were in this delivery channel snapshot."]])
+      ? detailList([["Domains with included findings", noNamedDomainNote]])
       : `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #e0ded9;border-radius:10px;">${input.domains
           .map(
             (domain, index) =>
@@ -782,18 +799,18 @@ function digestBody(input: DailyDigestEmail): EmailBody {
           .join("")}</table>`;
   return {
     subject: `Your daily TrustHeader digest`,
-    preheader: `${String(input.findings.length)} findings across ${String(input.domains.length)} monitored domains.`,
+    preheader,
     category: "Daily digest",
     tone: "info",
     heading: `Your daily TrustHeader digest`,
-    introduction: `This delivery channel's snapshotted membership contains ${String(input.domains.length)} monitored domains and ${String(input.findings.length)} findings for the half-open period ${period}.`,
-    evidenceHtml: `${sectionLabel("Domains")}${domainRows}${sectionLabel("Open findings")}${findingRows}`,
+    introduction: `This digest includes ${findingCountText} across ${domainCountText}${domainScopeNote}. Collection window: ${collectionWindow}; findings can also be carried forward from earlier failed deliveries.`,
+    evidenceHtml: `${sectionLabel("Domains with included findings")}${domainRows}${sectionLabel("Open findings")}${findingRows}`,
     evidenceText: [
       `Delivery channel: ${input.channelId}`,
-      `Period: [${input.periodStart}, ${input.periodEnd})`,
-      "Domains:",
+      `Collection window: [${input.periodStart}, ${input.periodEnd})`,
+      "Domains with included findings:",
       ...(input.domains.length === 0
-        ? ["- No monitored domains in the delivery channel snapshot."]
+        ? [`- ${noNamedDomainNote}`]
         : input.domains.map(
             (domain) =>
               `- ${domain.policyDomain}: ${domain.summary} (${textHref(domain.surfaceHref)})`,
@@ -807,7 +824,7 @@ function digestBody(input: DailyDigestEmail): EmailBody {
           )),
     ],
     reassurance:
-      "This digest includes only events enrolled in this delivery channel for the stated half-open period. Critical alerts continue to deliver immediately.",
+      "Only domains with included findings are listed; other monitored domains had no included digest findings. Included findings come from the stated collection window or are carried forward from earlier failed deliveries. Critical alerts continue to deliver immediately.",
     actionLabel: "Open your overview",
     actionHref: input.surfaceHref,
     subscriptionReason: `You're receiving this because delivery channel ${input.channelId} is subscribed to the daily digest.`,

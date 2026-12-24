@@ -286,7 +286,9 @@ describe("TrustHeader email templates", () => {
     expect(rendered.subject).toContain("daily");
     expect(rendered.html).toContain("Daily digest");
     expect(rendered.html).not.toContain("Weekly");
-    expect(rendered.text).toContain("Period: [2026-08-18T00:00:00.000Z, 2026-08-19T00:00:00.000Z)");
+    expect(rendered.text).toContain(
+      "Collection window: [2026-08-18T00:00:00.000Z, 2026-08-19T00:00:00.000Z)",
+    );
     expect(rendered.text).toContain("https://app.example.invalid/sources/192.0.2.12");
   });
 
@@ -702,6 +704,106 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).toContain("Quiet since: 2026-08-18T10:00:00.000Z");
     expect(rendered.text).not.toContain("hostile raw report detail");
     expect(rendered.text).not.toContain('{"');
+  });
+
+  it("describes daily digest included-finding domains, collection window, and carried-forward findings", () => {
+    // Models a channel monitoring two domains where only alpha.example.invalid has findings,
+    // including one carried forward from before periodStart.
+    const rendered = renderDailyDigestEmail(
+      {
+        digestId: "digest-carried",
+        channelId: "primary",
+        periodStart: "2026-08-18T03:00:00.000Z",
+        periodEnd: "2026-08-19T03:00:00.000Z",
+        attemptNumber: 1,
+        lastAttemptAt: "2026-08-18T03:05:00.000Z",
+        lastOutcome: "retryable-failure",
+        members: [
+          {
+            eventId: 11,
+            ruleType: "failure-spike-delivery-health",
+            policyDomain: "alpha.example.invalid",
+            eventType: "authentication-failure-spike",
+            severity: "warn",
+            detail: null,
+            createdAt: "2026-08-17T18:00:00.000Z",
+          },
+          {
+            eventId: 12,
+            ruleType: "no-report",
+            policyDomain: "alpha.example.invalid",
+            eventType: "no-report",
+            severity: "warn",
+            detail: JSON.stringify({ lastQualifyingReceivedAt: "2026-08-18T10:00:00.000Z" }),
+            createdAt: "2026-08-18T14:00:00.000Z",
+          },
+        ],
+      },
+      links,
+    );
+
+    const preheader = /<div[^>]*>([^<]*)<\/div>/u.exec(rendered.html)?.[1] ?? "";
+    expect(preheader).toMatch(/domain with included findings/iu);
+    expect(preheader).not.toContain("monitored domain");
+    expect(rendered.text).toContain(
+      "Collection window: [2026-08-18T03:00:00.000Z, 2026-08-19T03:00:00.000Z)",
+    );
+    for (const body of [rendered.html, rendered.text]) {
+      expect(body).toMatch(/domains? with included findings/iu);
+      expect(body).toMatch(/collection window/iu);
+      expect(body).toMatch(/carried forward from earlier failed deliveries/iu);
+      expect(body).not.toContain("1 monitored domain");
+      expect(body).not.toContain("snapshotted membership");
+      expect(body).not.toContain("half-open period");
+      expect(body).toContain("alpha.example.invalid");
+      expect(body).toContain("Authentication failure spike");
+      expect(body).toContain("Quiet since: 2026-08-18T10:00:00.000Z");
+    }
+  });
+
+  it("describes daily digest null-domain findings without implying domain monitoring is off", () => {
+    const rendered = renderDailyDigestEmail(
+      {
+        digestId: "digest-channel-wide",
+        channelId: "primary",
+        periodStart: "2026-08-18T03:00:00.000Z",
+        periodEnd: "2026-08-19T03:00:00.000Z",
+        attemptNumber: 0,
+        lastAttemptAt: null,
+        lastOutcome: null,
+        members: [
+          {
+            eventId: 21,
+            ruleType: "ingest-pipeline-health",
+            policyDomain: null,
+            eventType: "ingest-pipeline-health",
+            severity: "info",
+            detail: null,
+            createdAt: "2026-08-18T13:00:00.000Z",
+          },
+        ],
+      },
+      links,
+    );
+
+    const preheader = /<div[^>]*>([^<]*)<\/div>/u.exec(rendered.html)?.[1] ?? "";
+    expect(preheader).toMatch(/domains with included findings/iu);
+    expect(preheader).not.toContain("0 monitored domains");
+    expect(rendered.text).toContain(
+      "Collection window: [2026-08-18T03:00:00.000Z, 2026-08-19T03:00:00.000Z)",
+    );
+    for (const body of [rendered.html, rendered.text]) {
+      expect(body).toMatch(/domains with included findings/iu);
+      expect(body).toMatch(/no named domains/iu);
+      expect(body).toMatch(/channel-wide/iu);
+      expect(body).toMatch(/monitoring remains active/iu);
+      expect(body).toMatch(/collection window/iu);
+      expect(body).toContain("Ingest pipeline health");
+      expect(body).toContain("All monitored domains");
+      expect(body).not.toContain("No monitored domains were in this delivery channel snapshot");
+      expect(body).not.toContain("No monitored domains in the delivery channel snapshot");
+      expect(body).not.toContain("0 monitored domains");
+    }
   });
 
   it("renders the TrustHeader T monogram instead of the stale L glyph", () => {
