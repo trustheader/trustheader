@@ -414,9 +414,21 @@ function isSignedMultipartContentType(value: string): boolean {
 
 function hasEmbeddedFeedbackReportContentType(bytes: Uint8Array): boolean {
   const sample = decodeUtf8(bytes.subarray(0, Math.min(bytes.byteLength, 64 * 1024)));
-  return /content-type\s*:\s*multipart\/report\b[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*report-type\s*=\s*(?:"feedback-report"|feedback-report)/iu.test(
-    sample,
-  );
+  const lines = sample.split(/\r?\n/u);
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    const headerStart = /content-type\s*:\s*multipart\/report\b/iu.exec(line);
+    if (headerStart === null) continue;
+    let unfolded = line.slice(headerStart.index + headerStart[0].length);
+    while (index + 1 < lines.length && /^[ \t]/u.test(lines[index + 1] ?? "")) {
+      index += 1;
+      unfolded += ` ${lines[index] ?? ""}`;
+    }
+    if (/report-type\s*=\s*(?:"feedback-report"|feedback-report)/iu.test(unfolded)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function headerValue(email: Email, name: string): string | null {
@@ -606,6 +618,7 @@ function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {
   for (const [index, line] of lines.entries()) {
     const lineNumber = index + 1;
     if (line.length > MAX_FEEDBACK_FIELD_LENGTH) {
+      current = null;
       state.invalid = true;
       state.warnings.push(
         warning(
@@ -614,6 +627,7 @@ function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {
           `message/feedback-report/line/${String(lineNumber)}`,
         ),
       );
+      continue;
     }
     if (line === "") {
       if (current !== null && !storeFeedbackField(fields, current, state)) {
@@ -670,7 +684,7 @@ function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {
       name,
       value: appendBounded(
         "",
-        line.slice(separator + 1).replace(/^[ \t]+|[ \t]+$/g, ""),
+        trimHorizontalWhitespace(line.slice(separator + 1)),
         state,
         lineNumber,
       ),
@@ -679,6 +693,21 @@ function parseFieldLines(body: string, state: FeedbackState): readonly Field[] {
   }
   if (current !== null) storeFeedbackField(fields, current, state);
   return fields;
+}
+
+function trimHorizontalWhitespace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && (value.charCodeAt(start) === 0x20 || value.charCodeAt(start) === 0x09)) {
+    start += 1;
+  }
+  while (
+    end > start &&
+    (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)
+  ) {
+    end -= 1;
+  }
+  return value.slice(start, end);
 }
 
 function storeFeedbackField(fields: Field[], field: Field, state: FeedbackState): boolean {

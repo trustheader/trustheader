@@ -206,6 +206,19 @@ describe("report authenticity history", () => {
     expect(result.signals.reporterDomainMatch).toBe("unknown");
     expect(result.signals.reporterIdentityConsistency).toBe("unknown");
   });
+
+  it("normalizes reporter domains with long runs of dots in linear time", () => {
+    const input = currentReport({
+      reporterEmail: `reports@${".".repeat(25_000)}receiver.example.invalid`,
+    });
+
+    const started = performance.now();
+    const result = assessReportAuthenticityFromHistory(input, []);
+    const elapsedMs = performance.now() - started;
+
+    expect(result.signals.reporterDomainMatch).toBe("concerning");
+    expect(elapsedMs).toBeLessThan(250);
+  });
 });
 
 function currentReport(

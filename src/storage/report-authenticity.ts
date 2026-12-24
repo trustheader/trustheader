@@ -640,7 +640,12 @@ function emailDomain(value: string): string | null {
 }
 
 function normalizeDomain(value: string): string {
-  return value.trim().toLowerCase().replace(/\.+$/u, "");
+  const normalized = value.trim().toLowerCase();
+  let end = normalized.length;
+  while (end > 0 && normalized.charCodeAt(end - 1) === 0x2e) {
+    end -= 1;
+  }
+  return normalized.slice(0, end);
 }
 
 function requiredString(value: unknown): string {

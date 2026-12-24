@@ -267,6 +267,20 @@ describe("incumbent MTA-STS policy reader", () => {
     expect(sameNormalizedMxSet(["MX.EXAMPLE.INVALID."], ["mx.example.invalid"])).toBe(true);
     expect(sameNormalizedMxSet(["*.example.invalid"], ["mx.example.invalid"])).toBe(false);
   });
+
+  it("trims extension values with long interior horizontal-whitespace runs in linear time", () => {
+    const policy = `${enforce}x: a${" ".repeat(25_000)}b\r\n`;
+    const started = performance.now();
+    const parsed = parseMtaStsPolicy(policy);
+    const elapsedMs = performance.now() - started;
+
+    expect(parsed).toEqual({
+      mode: "enforce",
+      mxPatterns: ["mx.example.invalid"],
+      maxAge: 1_209_600,
+    });
+    expect(elapsedMs).toBeLessThan(250);
+  });
 });
 
 function validPrefixThenOversizeBody(): {

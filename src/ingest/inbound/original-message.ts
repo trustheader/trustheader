@@ -11,12 +11,27 @@ const DOT_ATOM = /^[a-zA-Z0-9!#$%&'*+\-/=?^_`{|}~]+(?:\.[a-zA-Z0-9!#$%&'*+\-/=?^
 /** Keep only an unambiguous, bounded Message-ID. Unsupported forms are never a rejection. */
 function usableMessageId(value: string | null): string | null {
   if (value === null || value.length > MAX_INBOUND_MESSAGE_ID_LENGTH) return null;
-  const trimmed = value.replace(/^[\t ]+|[\t ]+$/gu, "");
+  const trimmed = trimHorizontalWhitespace(value);
   if (!trimmed.startsWith("<") || !trimmed.endsWith(">")) return null;
   const [left, right, extra] = trimmed.slice(1, -1).split("@");
   if (left === undefined || right === undefined || extra !== undefined) return null;
   // No case folding: two distinct identifiers must not be merged.
   return DOT_ATOM.test(left) && DOT_ATOM.test(right) ? trimmed : null;
+}
+
+function trimHorizontalWhitespace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && (value.charCodeAt(start) === 0x20 || value.charCodeAt(start) === 0x09)) {
+    start += 1;
+  }
+  while (
+    end > start &&
+    (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)
+  ) {
+    end -= 1;
+  }
+  return value.slice(start, end);
 }
 
 /** Stage a correlation hint under the immutable Queue receipt without changing the payload. */

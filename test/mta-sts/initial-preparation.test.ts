@@ -11,11 +11,11 @@ import {
   MtaStsInitialIncumbentMxMismatchError,
   MtaStsInitialIncumbentNotEnforceError,
   MtaStsInitialIncumbentUnreadableError,
-  MtaStsInitialReadableIncumbentError,
   MtaStsInitialInvalidMaxAgeError,
   MtaStsInitialMxUnavailableError,
   MtaStsInitialMxValidationError,
   MtaStsInitialPublicationRequiredError,
+  MtaStsInitialReadableIncumbentError,
   type MtaStsInitialRepositoryState,
   MtaStsInitialStaleRevisionError,
   MtaStsInitialWrongModeError,
@@ -1387,6 +1387,44 @@ describe("initial MTA-STS preparation service", () => {
       service.confirmPublished(tenantId, domain, current.document.policyId, 1),
     ).rejects.toBeInstanceOf(MtaStsInitialDiscoveryMismatchError);
     expect(repository.confirmInitialPublished).not.toHaveBeenCalled();
+  });
+
+  it("rejects discovery TXT fields with long interior horizontal-whitespace runs in linear time", async () => {
+    const template = existingVersion({});
+    const current = {
+      ...template,
+      document: {
+        ...template.document,
+        policyId: await policyIdFromBody(template.document.body),
+      },
+    };
+    const repository = memoryRepository({
+      status: "present",
+      version: current,
+      discovery: "pending",
+      publicationMarker: `pending:${current.document.policyId}`,
+    });
+    const service = createMtaStsInitialPreparationService({
+      repository,
+      domains: domainStore(),
+      createResolver: () =>
+        resolverFor([
+          {
+            name: `_mta-sts.${domain}.`,
+            type: 16,
+            TTL: 300,
+            data: `v=STSv1; id=a${" ".repeat(25_000)}b`,
+          },
+        ]),
+    });
+
+    const started = performance.now();
+    await expect(
+      service.confirmPublished(tenantId, domain, current.document.policyId, 1),
+    ).rejects.toBeInstanceOf(MtaStsInitialDiscoveryMismatchError);
+    const elapsedMs = performance.now() - started;
+
+    expect(elapsedMs).toBeLessThan(250);
   });
 
   it.each([

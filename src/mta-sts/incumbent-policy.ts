@@ -203,7 +203,18 @@ export function parseMtaStsPolicy(body: string): ParsedMtaStsPolicy | null {
 }
 
 function stripRfcWsp(value: string): string {
-  return value.replace(/^[ \t]+|[ \t]+$/g, "");
+  let start = 0;
+  let end = value.length;
+  while (start < end && (value.charCodeAt(start) === 0x20 || value.charCodeAt(start) === 0x09)) {
+    start += 1;
+  }
+  while (
+    end > start &&
+    (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)
+  ) {
+    end -= 1;
+  }
+  return value.slice(start, end);
 }
 
 function parseIncumbentMtaStsPolicy(body: string): ParsedMtaStsPolicy | null {

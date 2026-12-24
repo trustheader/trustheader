@@ -339,6 +339,16 @@ describe("BIMI mark certificate check", () => {
       "The remotely supplied certificate was treated as hostile input.",
     );
   });
+
+  it("rejects repeated unclosed PEM headers in linear time", () => {
+    const repeatedHeaders = "-----BEGIN CERTIFICATE-----".repeat(6_000);
+    const started = performance.now();
+    const parsed = parseMarkCertificateChain(repeatedHeaders);
+    const elapsedMs = performance.now() - started;
+
+    expect(parsed).toBeNull();
+    expect(elapsedMs).toBeLessThan(100);
+  });
 });
 
 function nonAsciiNameCertificate(tag: number): string {

@@ -761,12 +761,35 @@ function normalizeDiscoveryName(value: string): string | null {
   return normalized;
 }
 
+function trimTrailingHorizontalWhitespace(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+function trimHorizontalWhitespace(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && (value.charCodeAt(start) === 0x20 || value.charCodeAt(start) === 0x09)) {
+    start += 1;
+  }
+  while (
+    end > start &&
+    (value.charCodeAt(end - 1) === 0x20 || value.charCodeAt(end - 1) === 0x09)
+  ) {
+    end -= 1;
+  }
+  return value.slice(start, end);
+}
+
 function parseDiscoveryPolicyId(record: string): string | null {
   const fields = record.split(";");
-  if ((fields[0] ?? "").replace(/[\t ]+$/u, "") !== "v=STSv1") return null;
+  if (trimTrailingHorizontalWhitespace(fields[0] ?? "") !== "v=STSv1") return null;
   let policyId: string | null = null;
   for (let index = 1; index < fields.length; index += 1) {
-    const field = (fields[index] ?? "").replace(/^[\t ]+|[\t ]+$/gu, "");
+    const field = trimHorizontalWhitespace(fields[index] ?? "");
     if (field === "" && index === fields.length - 1) continue;
     const separator = field.indexOf("=");
     if (
