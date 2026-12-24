@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.5](https://github.com/trustheader/trustheader/compare/v1.1.4...v1.1.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **alerting:** describe included domains and carried-forward findings accurately in daily digest ([#146](https://github.com/trustheader/trustheader/issues/146)) ([93ecabc](https://github.com/trustheader/trustheader/commit/93ecabc0b94867559b57dfbd9062d065dd544e63))
+* **telemetry:** update registry manifest schema_url to trustheader/trustheader ([#147](https://github.com/trustheader/trustheader/issues/147)) ([fd62514](https://github.com/trustheader/trustheader/commit/fd625142c73ecf63e995be1b11e41602c1e80572))
+* **usage:** use dated R2 Standard storage rates in usage estimate ([#145](https://github.com/trustheader/trustheader/issues/145)) ([74c6ecd](https://github.com/trustheader/trustheader/commit/74c6ecd655457c59ab5f9c03e272d59dea1f295c))
+
 ## [1.1.4](https://github.com/trustheader/trustheader/compare/v1.1.3...v1.1.4) (2026-12-23)
 
 
