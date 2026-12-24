@@ -72,6 +72,22 @@ describe("TLS-RPT analytics view", () => {
     );
     expect(markup).not.toContain("All delivery sessions succeeded");
   });
+
+  it("surfaces truncation and saturation notices when present", () => {
+    const markup = renderToStaticMarkup(
+      createElement(TlsRptAnalyticsView, {
+        analytics: {
+          ...populatedAnalytics(),
+          totals: { successfulSessions: Number.MAX_SAFE_INTEGER, failedSessions: 45 },
+          truncated: true,
+          saturated: true,
+        },
+      }),
+    );
+
+    expect(markup).toContain("exceeded the 5,000-row display limit");
+    expect(markup).toContain("9,007,199,254,740,991");
+  });
 });
 
 function populatedAnalytics(): TlsRptAnalytics {

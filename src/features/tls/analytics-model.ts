@@ -42,6 +42,8 @@ export interface TlsRptAnalytics {
   readonly failureTypes: readonly TlsRptFailureType[];
   readonly failingMxHosts: readonly TlsRptFailingMxHost[];
   readonly reporters: readonly TlsRptReporterCoverage[];
+  readonly truncated?: boolean;
+  readonly saturated?: boolean;
 }
 
 export interface TlsRptAnalyticsRepository {

@@ -1,3 +1,5 @@
+import { saturatingAdd } from "./bounded-counts";
+
 export type MtaStsMode = "none" | "testing" | "enforce";
 export type PolicyEvidenceAvailability = "available" | "ambiguous" | "not-served" | "no-reports";
 export type PolicyAttribution = "available" | "ambiguous" | "not-served";
@@ -68,6 +70,7 @@ export interface TlsPolicyEffectiveness {
   readonly failures: readonly ClassifiedTlsPolicyFailure[];
   readonly failureSummary: TlsPolicyFailureSummary;
   readonly testingToEnforce: TestingToEnforceEvidence;
+  readonly truncated?: boolean;
 }
 
 export interface TlsPolicyEffectivenessRepository {
@@ -89,11 +92,17 @@ const deliveryPathFailures = new Set([
 ]);
 const unrelatedPolicyFailures = new Set(["tlsa-invalid", "dnssec-invalid", "dane-required"]);
 
+export interface CorrelateTlsPolicyEffectivenessOptions {
+  readonly truncated?: boolean;
+}
+
 export function correlateTlsPolicyEffectiveness(
   policyDomain: string,
   servedPolicies: readonly ServedMtaStsPolicyVersion[],
   observations: readonly TlsPolicyReportObservation[],
+  options: CorrelateTlsPolicyEffectivenessOptions = {},
 ): TlsPolicyEffectiveness {
+  const truncated = options.truncated === true;
   const versions = [...servedPolicies].sort(
     (left, right) => Date.parse(left.publishedAt) - Date.parse(right.publishedAt),
   );
@@ -109,7 +118,14 @@ export function correlateTlsPolicyEffectiveness(
     periods,
     failures,
     failureSummary,
-    testingToEnforce: enforceEvidence(versions, observations, periods, evidenceAvailability),
+    testingToEnforce: enforceEvidence(
+      versions,
+      observations,
+      periods,
+      evidenceAvailability,
+      truncated,
+    ),
+    truncated,
   };
 }
 
@@ -158,13 +174,13 @@ function classifyFailures(
   for (const observation of observations) {
     let detailedSessions = 0;
     for (const failure of observation.failureDetails) {
-      detailedSessions += failure.failedSessions;
+      detailedSessions = saturatingAdd(detailedSessions, failure.failedSessions).value;
       const category = failureCategory(failure.resultType);
       const key = `${category}\u0000${failure.resultType}`;
       const current = totals.get(key);
       totals.set(key, {
         resultType: failure.resultType,
-        failedSessions: (current?.failedSessions ?? 0) + failure.failedSessions,
+        failedSessions: saturatingAdd(current?.failedSessions ?? 0, failure.failedSessions).value,
         category,
       });
     }
@@ -174,7 +190,7 @@ function classifyFailures(
       const current = totals.get(key);
       totals.set(key, {
         resultType: "unclassified-failure-detail",
-        failedSessions: (current?.failedSessions ?? 0) + unexplained,
+        failedSessions: saturatingAdd(current?.failedSessions ?? 0, unexplained).value,
         category: "unknown",
       });
     }
@@ -199,11 +215,21 @@ function summarizeFailures(
     unknown: 0,
   };
   for (const failure of failures) {
-    if (failure.category === "mta-sts-policy") summary.policyAttributable += failure.failedSessions;
-    else if (failure.category === "delivery-path") summary.deliveryPath += failure.failedSessions;
-    else if (failure.category === "unrelated-policy") {
-      summary.unrelatedPolicy += failure.failedSessions;
-    } else summary.unknown += failure.failedSessions;
+    if (failure.category === "mta-sts-policy") {
+      summary.policyAttributable = saturatingAdd(
+        summary.policyAttributable,
+        failure.failedSessions,
+      ).value;
+    } else if (failure.category === "delivery-path") {
+      summary.deliveryPath = saturatingAdd(summary.deliveryPath, failure.failedSessions).value;
+    } else if (failure.category === "unrelated-policy") {
+      summary.unrelatedPolicy = saturatingAdd(
+        summary.unrelatedPolicy,
+        failure.failedSessions,
+      ).value;
+    } else {
+      summary.unknown = saturatingAdd(summary.unknown, failure.failedSessions).value;
+    }
   }
   return summary;
 }
@@ -220,8 +246,15 @@ function enforceEvidence(
   observations: readonly TlsPolicyReportObservation[],
   periods: readonly CorrelatedTlsPolicyPeriod[],
   evidenceAvailability: PolicyEvidenceAvailability,
+  truncated: boolean,
 ): TestingToEnforceEvidence {
   const current = versions.at(-1);
+  if (truncated) {
+    return cannotEvaluate(
+      current?.policyId ?? null,
+      "TLS policy effectiveness evidence exceeded the 5,000-row query limit and was truncated.",
+    );
+  }
   if (evidenceAvailability === "no-reports") {
     return cannotEvaluate(null, "No TLS-RPT submissions were observed.");
   }

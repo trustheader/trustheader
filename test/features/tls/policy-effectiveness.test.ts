@@ -229,6 +229,67 @@ describe("TLS policy effectiveness repository", () => {
 
     await expect(repository.get("tenant-a", "example.invalid")).rejects.toThrow("tenant boundary");
   });
+
+  it("caps evidence rows at 5,000 and marks readiness unknown when truncated", async () => {
+    const evidenceRows = Array.from({ length: 5_001 }, (_, index) => ({
+      tenant_id: "tenant-a",
+      report_id: index + 1,
+      policy_row_id: index + 1,
+      reporter: "Example receiver",
+      period_start: Date.parse("2026-08-03T00:00:00.000Z") / 1_000,
+      period_end: Date.parse("2026-08-04T00:00:00.000Z") / 1_000,
+      policy_type: "sts",
+      successful_sessions: 10,
+      failed_sessions: 0,
+      result_type: null,
+      detail_failed_sessions: null,
+    }));
+    const repository = createD1TlsPolicyEffectivenessRepository(
+      database([
+        [
+          {
+            tenant_id: "tenant-a",
+            policy_id: "testing-1",
+            mode: "testing",
+            mx_patterns: '["mx.example.invalid"]',
+            max_age: 86400,
+            published_at: "2026-08-01T00:00:00.000Z",
+          },
+        ],
+        evidenceRows,
+      ]),
+    );
+
+    const result = await repository.get("tenant-a", "example.invalid");
+    expect(result.periods).toHaveLength(5_000);
+    expect(result.truncated).toBe(true);
+    expect(result.testingToEnforce.state).toBe("cannot-evaluate");
+  });
+
+  it("saturates oversized failure sums across observations at Number.MAX_SAFE_INTEGER", async () => {
+    const halfPlus = Math.floor(Number.MAX_SAFE_INTEGER / 2) + 100;
+    const result = correlateTlsPolicyEffectiveness(
+      "example.invalid",
+      [testingPolicy],
+      [
+        observation({
+          reportId: 1,
+          policyRowId: 1,
+          failedSessions: halfPlus,
+          failureDetails: [{ resultType: "certificate-expired", failedSessions: halfPlus }],
+        }),
+        observation({
+          reportId: 2,
+          policyRowId: 2,
+          failedSessions: halfPlus,
+          failureDetails: [{ resultType: "certificate-expired", failedSessions: halfPlus }],
+        }),
+      ],
+    );
+
+    expect(result.failures[0]?.failedSessions).toBe(Number.MAX_SAFE_INTEGER);
+    expect(result.failureSummary.deliveryPath).toBe(Number.MAX_SAFE_INTEGER);
+  });
 });
 
 function database(
