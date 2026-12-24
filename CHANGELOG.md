@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.7](https://github.com/trustheader/trustheader/compare/v1.1.6...v1.1.7) (2026-12-24)
+
+
+### Bug Fixes
+
+* **alerting:** bound failure-spike TLS queries and isolate errors ([#152](https://github.com/trustheader/trustheader/issues/152)) ([7cc9859](https://github.com/trustheader/trustheader/commit/7cc9859551b6fdf3ebf19c0021a0268e63dd67ce))
+* **bimi:** harden SVG Tiny P/S validation and outbound HTTPS destination checks ([#162](https://github.com/trustheader/trustheader/issues/162)) ([84ccd82](https://github.com/trustheader/trustheader/commit/84ccd82d9db578205124596368f8cf4887930848))
+* **compose:** require admin identities or open-bootstrap opt-in ([#158](https://github.com/trustheader/trustheader/issues/158)) ([da8e2bc](https://github.com/trustheader/trustheader/commit/da8e2bc30356fe4ac0c50aa5db31abc266fd2bd0))
+* **ingest:** gate spoof observations and cap per-sender admission ([#159](https://github.com/trustheader/trustheader/issues/159)) ([474d412](https://github.com/trustheader/trustheader/commit/474d4126cc1bd81c98724a059645409465e48b14))
+* **ingest:** harden header method lookup and linearize identity parsing ([#154](https://github.com/trustheader/trustheader/issues/154)) ([dbf08b5](https://github.com/trustheader/trustheader/commit/dbf08b5df98095228a1f2d7d0da79e96c9debbc9))
+* **ingest:** use linear-time parsing for report headers and fields ([#157](https://github.com/trustheader/trustheader/issues/157)) ([1a66f69](https://github.com/trustheader/trustheader/commit/1a66f69c9bef1251a71093b972a0148480a26b6b))
+* **lookalike:** advance CT candidate cursor past oversized and stalled responses ([#160](https://github.com/trustheader/trustheader/issues/160)) ([03adfe7](https://github.com/trustheader/trustheader/commit/03adfe7163e4d670978cabf0d9207072cd34289e))
+* **reports:** cap oversized counts at ingest and saturate sums on read ([#155](https://github.com/trustheader/trustheader/issues/155)) ([08d0c1e](https://github.com/trustheader/trustheader/commit/08d0c1ef90bff0792ae4ae004e1591ea65bbda92))
+* **sources:** require forward-confirmed PTR for domain source entities ([#156](https://github.com/trustheader/trustheader/issues/156)) ([4d09c20](https://github.com/trustheader/trustheader/commit/4d09c20cca21b4bff0d93cc5177741c03c3dd9e0))
+* **tls:** saturate large session sums and truncate oversized analytics groups ([#153](https://github.com/trustheader/trustheader/issues/153)) ([a0066cb](https://github.com/trustheader/trustheader/commit/a0066cbc7c8d50ee5490bd6cb27b22f8d73b6121))
+* **tls:** scope TLS-RPT deduplication by domain, provenance, and digest ([#161](https://github.com/trustheader/trustheader/issues/161)) ([710484f](https://github.com/trustheader/trustheader/commit/710484f70ec14daf1b729c0c929634400ef8e920))
+
 ## [1.1.6](https://github.com/trustheader/trustheader/compare/v1.1.5...v1.1.6) (2026-12-24)
 
 
