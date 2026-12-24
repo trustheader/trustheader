@@ -1,5 +1,3 @@
-import { createResolver } from "../shared/resolver";
-import { persistFindings } from "../features/lookalike";
 import { loadPublicSuffixIndex } from "../assessment/checks/dmarc/public-suffix";
 import {
   type CachedCommunitySupplement,
@@ -8,12 +6,15 @@ import {
   KvLookalikeDismissalStore,
   type LookalikeCronResult,
   runLookalikeCron,
+  type SkippedCtCandidate,
 } from "../assessment/checks/lookalike";
+import { persistFindings } from "../features/lookalike";
 import {
   createD1SubdomainObservationRepository,
   persistReturnedCtSubdomains,
 } from "../features/subdomains/repository";
 import { defaultFetch } from "../shared/fetcher";
+import { createResolver } from "../shared/resolver";
 
 const SCHEDULER_KEY_PREFIX = "lookalike:scheduler:v1";
 const CURSOR_KEY_PREFIX = "lookalike:cursor:v1";
@@ -22,6 +23,7 @@ const DEFAULT_MAX_QUERIES = 16;
 const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_MIN_INTERVAL_MS = 800;
 const MODULE_WALL_CLOCK_BUDGET_MS = 45_000;
+const MAX_CONSECUTIVE_CURSOR_STALLS = 3;
 
 export interface ScheduledLookalikeEnvironment {
   readonly DB: D1Database;
@@ -46,6 +48,7 @@ export interface ScheduledLookalikeSummary {
   readonly failedDomains: number;
   readonly stoppedByBudget: boolean;
   readonly nextDomainCursor: string | null;
+  readonly skippedCandidates: readonly SkippedCtCandidate[];
 }
 
 export interface ScheduledLookalikeOptions {
@@ -63,6 +66,7 @@ interface LookalikeScheduleCursor {
 
 interface LookalikeCandidateCursor {
   readonly nextStartAt: number;
+  readonly consecutiveFailures?: number;
 }
 
 interface MonitoredDomainRow {
@@ -94,6 +98,7 @@ export async function runScheduledLookalikeMonitoring(
       failedDomains: 0,
       stoppedByBudget: false,
       nextDomainCursor: null,
+      skippedCandidates: Object.freeze([]),
     };
   }
 
@@ -150,6 +155,7 @@ export async function runScheduledLookalikeMonitoring(
       failedDomains: 0,
       stoppedByBudget: false,
       nextDomainCursor: null,
+      skippedCandidates: Object.freeze([]),
     };
   }
 
@@ -174,6 +180,7 @@ export async function runScheduledLookalikeMonitoring(
   let domainsExamined = 0;
   let nextDomainCursor: string | null = null;
   let stoppedByBudget = false;
+  const skippedCandidates: SkippedCtCandidate[] = [];
 
   let lastExaminedTenant: string | null = null;
   for (const page of tenantPages) {
@@ -241,7 +248,12 @@ export async function runScheduledLookalikeMonitoring(
         );
         // Observation upserts are idempotent. Advance only after they persist so
         // a transient D1 failure retries this candidate batch on the next run.
-        await persistCandidateCursor(env.CACHE, cursorKey, result);
+        const cursorOutcome = await persistCandidateCursor(env.CACHE, cursorKey, cursor, result);
+        const domainSkipped =
+          cursorOutcome.skippedByStall === null
+            ? result.skippedCandidates
+            : Object.freeze([...result.skippedCandidates, cursorOutcome.skippedByStall]);
+        skippedCandidates.push(...domainSkipped);
         queriesExecuted += result.queriedCount;
         remainingQueries = Math.max(0, remainingQueries - result.queriedCount);
         findings += result.findings.length;
@@ -250,7 +262,7 @@ export async function runScheduledLookalikeMonitoring(
           unavailableSupplements += 1;
         }
         await persistScheduleCursor(env.CACHE, schedulerKey, { domain });
-        logLookalikeResult(tenantId, domain, result);
+        logLookalikeResult(tenantId, domain, result, cursorOutcome, domainSkipped);
       } catch (error: unknown) {
         failedDomains += 1;
         remainingQueries = Math.max(0, remainingQueries - domainBudget);
@@ -306,6 +318,7 @@ export async function runScheduledLookalikeMonitoring(
     failedDomains,
     stoppedByBudget,
     nextDomainCursor,
+    skippedCandidates: Object.freeze(skippedCandidates),
   };
 }
 
@@ -389,20 +402,59 @@ async function readCandidateCursor(
   key: string,
 ): Promise<LookalikeCandidateCursor | null> {
   const value = await kv.get<LookalikeCandidateCursor>(key, "json");
-  return value !== null && Number.isSafeInteger(value.nextStartAt) && value.nextStartAt >= 0
-    ? value
-    : null;
+  if (value === null || !Number.isSafeInteger(value.nextStartAt) || value.nextStartAt < 0) {
+    return null;
+  }
+  const consecutiveFailures =
+    Number.isSafeInteger(value.consecutiveFailures) && (value.consecutiveFailures ?? 0) > 0
+      ? value.consecutiveFailures
+      : undefined;
+  return consecutiveFailures === undefined
+    ? { nextStartAt: value.nextStartAt }
+    : { nextStartAt: value.nextStartAt, consecutiveFailures };
 }
 
 async function persistCandidateCursor(
   kv: KVNamespace,
   key: string,
-  result: Pick<LookalikeCronResult, "nextStartAt" | "exhausted">,
-): Promise<void> {
-  await kv.put(key, JSON.stringify({ nextStartAt: result.exhausted ? 0 : result.nextStartAt }));
+  previousCursor: LookalikeCandidateCursor | null,
+  result: Pick<
+    LookalikeCronResult,
+    "candidates" | "nextStartAt" | "exhausted" | "stalledCandidate"
+  >,
+): Promise<{
+  readonly nextStartAt: number;
+  readonly exhausted: boolean;
+  readonly skippedByStall: SkippedCtCandidate | null;
+}> {
+  if (result.stalledCandidate === null) {
+    const nextStartAt = result.exhausted ? 0 : result.nextStartAt;
+    await kv.put(key, JSON.stringify({ nextStartAt }));
+    return { nextStartAt, exhausted: result.exhausted, skippedByStall: null };
+  }
+  const priorFailures =
+    previousCursor !== null && previousCursor.nextStartAt === result.nextStartAt
+      ? (previousCursor.consecutiveFailures ?? 0)
+      : 0;
+  const consecutiveFailures = priorFailures + 1;
+  if (consecutiveFailures >= MAX_CONSECUTIVE_CURSOR_STALLS) {
+    const advanced = result.nextStartAt + 1;
+    const exhausted = advanced >= result.candidates.length;
+    const nextStartAt = exhausted ? 0 : advanced;
+    await kv.put(key, JSON.stringify({ nextStartAt }));
+    return { nextStartAt, exhausted, skippedByStall: result.stalledCandidate };
+  }
+  await kv.put(key, JSON.stringify({ nextStartAt: result.nextStartAt, consecutiveFailures }));
+  return { nextStartAt: result.nextStartAt, exhausted: false, skippedByStall: null };
 }
 
-function logLookalikeResult(tenantId: string, domain: string, result: LookalikeCronResult): void {
+function logLookalikeResult(
+  tenantId: string,
+  domain: string,
+  result: LookalikeCronResult,
+  cursorOutcome: { readonly nextStartAt: number; readonly exhausted: boolean },
+  skippedCandidates: readonly SkippedCtCandidate[],
+): void {
   console.log(
     JSON.stringify({
       timestamp: new Date().toISOString(),
@@ -413,8 +465,9 @@ function logLookalikeResult(tenantId: string, domain: string, result: LookalikeC
       domain,
       findings: result.findings.length,
       unavailableQueries: result.unavailableQueries,
-      nextStartAt: result.nextStartAt,
-      exhausted: result.exhausted,
+      nextStartAt: cursorOutcome.nextStartAt,
+      exhausted: cursorOutcome.exhausted,
+      skippedCandidates,
       communityStatus: result.community?.status ?? null,
       communityReason: result.community?.reason ?? null,
     }),

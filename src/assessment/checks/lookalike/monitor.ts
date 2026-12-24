@@ -1,8 +1,10 @@
+import type { PublicSuffixIndex } from "../dmarc/public-suffix";
 import {
-  queryCtCandidates,
   type CtIssuance,
   type PrimaryCtClient,
   type QueryCtCandidatesOptions,
+  queryCtCandidates,
+  type SkippedCtCandidate,
 } from "./ct";
 import type { LookalikeDismissalIdentity, LookalikeDismissalStore } from "./dismissals";
 import {
@@ -11,11 +13,10 @@ import {
   type LookalikeTechnique,
 } from "./permutations";
 import {
-  refreshCommunitySupplement,
   type CommunitySupplementCache,
   type CommunitySupplementResult,
+  refreshCommunitySupplement,
 } from "./supplement";
-import type { PublicSuffixIndex } from "../dmarc/public-suffix";
 
 export interface LookalikeFindingInput {
   readonly candidate: string;
@@ -61,6 +62,8 @@ export interface LookalikeCronResult {
   readonly exhausted: boolean;
   readonly community: CommunitySupplementResult | null;
   readonly unavailableQueries: number;
+  readonly skippedCandidates: readonly SkippedCtCandidate[];
+  readonly stalledCandidate: SkippedCtCandidate | null;
 }
 
 export function deduplicateLookalikeFindings(
@@ -199,6 +202,8 @@ export async function runLookalikeCron(
     exhausted: queried.exhausted,
     community,
     unavailableQueries,
+    skippedCandidates: queried.skippedCandidates,
+    stalledCandidate: queried.stalledCandidate,
   };
 }
 
