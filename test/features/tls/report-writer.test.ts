@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-
+import { writeTlsRptReport } from "../../../src/features/tls/report-writer";
 import type { ParsedTlsRptReport } from "../../../src/ingest/parse/tlsrpt";
 import type { ReportDatabase, SqlCommand } from "../../../src/storage/report-writer";
-import { writeTlsRptReport } from "../../../src/features/tls/report-writer";
 
 describe("TLS-RPT report writer", () => {
   it("writes the report, policies, and failures in one ordered transaction", async () => {
@@ -34,14 +33,19 @@ describe("TLS-RPT report writer", () => {
     });
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(lookups[1]?.sql).toContain("SELECT tenant_id, id FROM report");
+    expect(lookups[1]?.sql).toContain(
+      "SELECT tenant_id, id, sha256, authenticity_envelope_from FROM report",
+    );
     expect(lookups[0]?.params).toEqual(["default", "example.invalid"]);
     expect(lookups[1]?.params).toEqual([
       "default",
+      "example.invalid",
       "reports@reporter.example.invalid",
       "synthetic-tlsrpt-001",
       1_786_924_800,
       1_787_011_199,
+      "b".repeat(64),
+      "reports@reporter.example.invalid",
     ]);
     const commands = batch.mock.calls[0]?.[0] ?? [];
     expect(commands).toHaveLength(4);

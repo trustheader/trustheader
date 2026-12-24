@@ -47,7 +47,15 @@ export type TlsRptReportWriteResult =
 
 const MAX_TLSRPT_POLICIES = 100;
 const MAX_TLSRPT_FAILURE_DETAILS = 1_000;
-const MAX_TLSRPT_SESSION_COUNT = Math.floor(Number.MAX_SAFE_INTEGER / MAX_TLSRPT_FAILURE_DETAILS);
+const MAX_TLSRPT_SESSION_COUNT = 1_000_000_000;
+const MAX_FUTURE_PERIOD_SKEW_SECONDS = 24 * 60 * 60;
+
+const CONFLICTING_REPORT_IDENTITY_WARNING: TlsRptParseWarning = {
+  code: "conflicting-report-identity",
+  path: "/report-id",
+  message:
+    "Another TLS-RPT report with the same reporter, policy domain, report ID, and reporting period was already stored with different content or provenance; both reports were retained.",
+};
 
 const insertReportSql = `
   INSERT INTO report (
@@ -82,8 +90,9 @@ export async function writeTlsRptReport(
   options: TlsRptReportWriterOptions = {},
 ): Promise<TlsRptReportWriteResult> {
   validateEvidenceInput(input);
-  const fields = requiredReportFields(input.report);
   const receivedAt = canonicalInstant(input.receivedAt);
+  const fields = requiredReportFields(input.report, receivedAt.epochSeconds);
+  const envelopeFrom = normalizeEnvelopeFrom(input.envelopeFrom);
   const monitored = await database.first<{
     readonly tenant_id: string;
     readonly is_active: number;
@@ -100,21 +109,32 @@ export async function writeTlsRptReport(
     return { status: "unmonitored", policyDomain: fields.policyDomain };
   }
 
-  const duplicate = await findDuplicate(database, input.tenantId, fields);
-  if (duplicate !== null) {
-    return duplicateResult(duplicate.id, input.report);
+  const identityMatch = await findIdentityMatch(
+    database,
+    input.tenantId,
+    fields,
+    envelopeFrom,
+    input.sha256,
+  );
+  if (identityMatch?.kind === "duplicate") {
+    return duplicateResult(identityMatch.id, input.report);
   }
+
+  const warnings: readonly TlsRptParseWarning[] =
+    identityMatch?.kind === "conflict"
+      ? [...input.warnings, CONFLICTING_REPORT_IDENTITY_WARNING]
+      : input.warnings;
 
   const nextId = options.idGenerator ?? generateIntegerId;
   const reportId = nextId();
   const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
   const logicalRowCount =
     1 +
-    input.warnings.length +
+    warnings.length +
     input.report.policies.length +
     input.report.policies.reduce((total, policy) => total + policy.failureDetails.length, 0);
 
-  const warningRows = input.warnings.map(
+  const warningRows = warnings.map(
     (warning, warningIndex) =>
       [
         input.tenantId,
@@ -175,11 +195,11 @@ export async function writeTlsRptReport(
         fields.periodStart,
         fields.periodEnd,
         input.r2Key,
-        receivedAt,
+        receivedAt.iso,
         input.report.policies.length,
         input.rawSize,
         input.sha256,
-        input.envelopeFrom,
+        envelopeFrom,
       ],
     },
     ...batchMultiRowInserts(insertWarningPrefixSql, 6, warningRows),
@@ -193,9 +213,15 @@ export async function writeTlsRptReport(
   try {
     await database.batch(commands);
   } catch (error: unknown) {
-    const concurrentDuplicate = await findDuplicate(database, input.tenantId, fields);
-    if (concurrentDuplicate !== null) {
-      return duplicateResult(concurrentDuplicate.id, input.report);
+    const concurrentMatch = await findIdentityMatch(
+      database,
+      input.tenantId,
+      fields,
+      envelopeFrom,
+      input.sha256,
+    );
+    if (concurrentMatch?.kind === "duplicate") {
+      return duplicateResult(concurrentMatch.id, input.report);
     }
     throw error;
   }
@@ -227,7 +253,10 @@ interface RequiredReportFields {
   readonly periodEnd: number;
 }
 
-function requiredReportFields(report: ParsedTlsRptReport): RequiredReportFields {
+function requiredReportFields(
+  report: ParsedTlsRptReport,
+  receivedAtEpochSeconds: number,
+): RequiredReportFields {
   if (report.policies.length > MAX_TLSRPT_POLICIES) {
     throw new MalformedInput(
       `TLS-RPT report exceeds the ${String(MAX_TLSRPT_POLICIES)} policy limit`,
@@ -268,7 +297,13 @@ function requiredReportFields(report: ParsedTlsRptReport): RequiredReportFields 
 
   const periodStart = epochSeconds(report.dateRange.startDatetime);
   const periodEnd = epochSeconds(report.dateRange.endDatetime);
-  if (periodStart > periodEnd) return invalidParsedReport();
+  if (periodStart < 0 || periodEnd < 0 || periodStart > periodEnd) return invalidParsedReport();
+  if (periodEnd > receivedAtEpochSeconds + MAX_FUTURE_PERIOD_SKEW_SECONDS) {
+    throw new MalformedInput(
+      "TLS-RPT reporting period ends too far in the future relative to receipt time",
+      "invalid-payload",
+    );
+  }
 
   return {
     reporterOrg: report.organizationName,
@@ -281,7 +316,12 @@ function requiredReportFields(report: ParsedTlsRptReport): RequiredReportFields 
 }
 
 function requireBoundedSessionCount(value: number | null): void {
-  if (value === null || value > MAX_TLSRPT_SESSION_COUNT) {
+  if (
+    value === null ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > MAX_TLSRPT_SESSION_COUNT
+  ) {
     throw new MalformedInput(
       `TLS-RPT session count exceeds the ${String(MAX_TLSRPT_SESSION_COUNT)} per-field limit`,
       "invalid-payload",
@@ -322,42 +362,82 @@ function epochSeconds(value: string): number {
   return Math.floor(timestamp / 1_000);
 }
 
-async function findDuplicate(
+type IdentityMatch =
+  | { readonly kind: "duplicate"; readonly id: number }
+  | { readonly kind: "conflict"; readonly id: number };
+
+async function findIdentityMatch(
   database: ReportDatabase,
   tenantId: string,
   fields: RequiredReportFields,
-): Promise<{ readonly id: number } | null> {
+  envelopeFrom: string,
+  sha256: string,
+): Promise<IdentityMatch | null> {
   const existing = await database.first<{
     readonly tenant_id: string;
     readonly id: number;
+    readonly sha256: string | null;
+    readonly authenticity_envelope_from: string | null;
   }>({
-    sql: `SELECT tenant_id, id FROM report
+    sql: `SELECT tenant_id, id, sha256, authenticity_envelope_from FROM report
       WHERE tenant_id = ?
         AND report_type = 'tlsrpt'
+        AND policy_domain = ?
         AND reporter_email = ?
         AND external_report_id = ?
         AND period_start = ?
         AND period_end = ?
+      ORDER BY
+        CASE
+          WHEN sha256 = ?
+            AND lower(trim(trim(COALESCE(authenticity_envelope_from, '')), '<>')) = ?
+          THEN 0
+          ELSE 1
+        END ASC,
+        id ASC
       LIMIT 1`,
     params: [
       tenantId,
+      fields.policyDomain,
       fields.reporterEmail,
       fields.externalReportId,
       fields.periodStart,
       fields.periodEnd,
+      sha256,
+      envelopeFrom,
     ],
   });
   if (existing === null) return null;
   if (existing.tenant_id !== tenantId) {
     throw new Error("TLS-RPT writer lookup crossed its tenant boundary");
   }
-  return { id: existing.id };
+  if (
+    existing.sha256 === sha256 &&
+    normalizeEnvelopeFrom(existing.authenticity_envelope_from ?? "") === envelopeFrom
+  ) {
+    return { kind: "duplicate", id: existing.id };
+  }
+  return { kind: "conflict", id: existing.id };
 }
 
-function canonicalInstant(value: string): string {
+function normalizeEnvelopeFrom(value: string): string {
+  let normalized = value.trim();
+  if (normalized.startsWith("<") && normalized.endsWith(">")) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+  return normalized.toLowerCase();
+}
+
+function canonicalInstant(value: string): {
+  readonly iso: string;
+  readonly epochSeconds: number;
+} {
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) return invalidParsedReport();
-  return new Date(timestamp).toISOString();
+  return {
+    iso: new Date(timestamp).toISOString(),
+    epochSeconds: Math.floor(timestamp / 1_000),
+  };
 }
 
 function duplicateResult(reportId: number, report: ParsedTlsRptReport): DuplicateTlsRptReport {

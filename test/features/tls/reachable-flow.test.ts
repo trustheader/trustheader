@@ -153,52 +153,18 @@ it("stores TLS-RPT reports for different policy domains even when reporter, repo
       ('default', 'alpha.example.invalid', '2026-08-18T00:00:00Z', 'central', 'token-alpha', 1),
       ('default', 'beta.example.invalid', '2026-08-18T00:00:00Z', 'central', 'token-beta', 1)
   `);
-  const payloadAlpha = {
-    ...tlsRptPayload(),
-    "report-id": "shared-report-id-cross-domain",
-    policies: [
-      {
-        ...tlsRptPayload().policies[0],
-        policy: {
-          ...tlsRptPayload().policies[0].policy,
-          "policy-domain": "alpha.example.invalid",
-        },
-        summary: {
-          "total-successful-session-count": 10,
-          "total-failure-session-count": 1,
-        },
-        "failure-details": [
-          {
-            ...tlsRptPayload().policies[0]["failure-details"][0],
-            "failed-session-count": 1,
-          },
-        ],
-      },
-    ],
-  };
-  const payloadBeta = {
-    ...tlsRptPayload(),
-    "report-id": "shared-report-id-cross-domain",
-    policies: [
-      {
-        ...tlsRptPayload().policies[0],
-        policy: {
-          ...tlsRptPayload().policies[0].policy,
-          "policy-domain": "beta.example.invalid",
-        },
-        summary: {
-          "total-successful-session-count": 20,
-          "total-failure-session-count": 4,
-        },
-        "failure-details": [
-          {
-            ...tlsRptPayload().policies[0]["failure-details"][0],
-            "failed-session-count": 4,
-          },
-        ],
-      },
-    ],
-  };
+  const payloadAlpha = tlsRptPayload({
+    reportId: "shared-report-id-cross-domain",
+    policyDomain: "alpha.example.invalid",
+    successfulSessions: 10,
+    failedSessions: 1,
+  });
+  const payloadBeta = tlsRptPayload({
+    reportId: "shared-report-id-cross-domain",
+    policyDomain: "beta.example.invalid",
+    successfulSessions: 20,
+    failedSessions: 4,
+  });
   const archive = new Map<string, string>([
     ["raw/tlsrpt/2026-08-18/alpha.json", JSON.stringify(payloadAlpha)],
     ["raw/tlsrpt/2026-08-18/beta.json", JSON.stringify(payloadBeta)],
@@ -282,41 +248,18 @@ it("deduplicates exact TLS-RPT retransmissions while retaining conflicting paylo
       'central', 'synthetic-token', 1
     )
   `);
-  const firstPayload = {
-    ...tlsRptPayload(),
-    "organization-name": "Receiver First",
-    "report-id": "shared-report-id-conflict",
-    policies: [
-      {
-        ...tlsRptPayload().policies[0],
-        summary: {
-          "total-successful-session-count": 7,
-          "total-failure-session-count": 0,
-        },
-        "failure-details": [],
-      },
-    ],
-  };
-  const secondPayload = {
-    ...tlsRptPayload(),
-    "organization-name": "Receiver Second",
-    "report-id": "shared-report-id-conflict",
-    policies: [
-      {
-        ...tlsRptPayload().policies[0],
-        summary: {
-          "total-successful-session-count": 5,
-          "total-failure-session-count": 2,
-        },
-        "failure-details": [
-          {
-            ...tlsRptPayload().policies[0]["failure-details"][0],
-            "failed-session-count": 2,
-          },
-        ],
-      },
-    ],
-  };
+  const firstPayload = tlsRptPayload({
+    organizationName: "Receiver First",
+    reportId: "shared-report-id-conflict",
+    successfulSessions: 7,
+    failedSessions: 0,
+  });
+  const secondPayload = tlsRptPayload({
+    organizationName: "Receiver Second",
+    reportId: "shared-report-id-conflict",
+    successfulSessions: 5,
+    failedSessions: 2,
+  });
   const archive = new Map<string, string>([
     ["raw/tlsrpt/2026-08-18/first.json", JSON.stringify(firstPayload)],
     ["raw/tlsrpt/2026-08-18/first-retransmit.json", JSON.stringify(firstPayload)],
@@ -657,36 +600,48 @@ function archiveWith(source: string) {
   };
 }
 
-function tlsRptPayload() {
+function tlsRptPayload(
+  options: {
+    readonly organizationName?: string;
+    readonly reportId?: string;
+    readonly policyDomain?: string;
+    readonly successfulSessions?: number;
+    readonly failedSessions?: number;
+  } = {},
+) {
+  const failedSessions = options.failedSessions ?? 3;
   return {
-    "organization-name": "Receiver Alpha",
+    "organization-name": options.organizationName ?? "Receiver Alpha",
     "date-range": {
       "start-datetime": "2026-08-17T00:00:00Z",
       "end-datetime": "2026-08-17T23:59:59Z",
     },
     "contact-info": "reports@reporter.example.invalid",
-    "report-id": "synthetic-tlsrpt-reachable-001",
+    "report-id": options.reportId ?? "synthetic-tlsrpt-reachable-001",
     policies: [
       {
         policy: {
           "policy-type": "sts",
           "policy-string": ["version: STSv1", "mode: testing"],
-          "policy-domain": "example.invalid",
+          "policy-domain": options.policyDomain ?? "example.invalid",
           "mx-host": "mx-a.invalid",
         },
         summary: {
-          "total-successful-session-count": 12,
-          "total-failure-session-count": 3,
+          "total-successful-session-count": options.successfulSessions ?? 12,
+          "total-failure-session-count": failedSessions,
         },
-        "failure-details": [
-          {
-            "result-type": "certificate-expired",
-            "sending-mta-ip": "192.0.2.1",
-            "receiving-mx-hostname": "mx-a.invalid",
-            "receiving-ip": "198.51.100.1",
-            "failed-session-count": 3,
-          },
-        ],
+        "failure-details":
+          failedSessions > 0
+            ? [
+                {
+                  "result-type": "certificate-expired",
+                  "sending-mta-ip": "192.0.2.1",
+                  "receiving-mx-hostname": "mx-a.invalid",
+                  "receiving-ip": "198.51.100.1",
+                  "failed-session-count": failedSessions,
+                },
+              ]
+            : [],
       },
     ],
   };
