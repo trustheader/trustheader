@@ -286,7 +286,9 @@ describe("TrustHeader email templates", () => {
     expect(rendered.subject).toContain("daily");
     expect(rendered.html).toContain("Daily digest");
     expect(rendered.html).not.toContain("Weekly");
-    expect(rendered.text).toContain("Period: [2026-08-18T00:00:00.000Z, 2026-08-19T00:00:00.000Z)");
+    expect(rendered.text).toContain(
+      "Collection window: [2026-08-18T00:00:00.000Z, 2026-08-19T00:00:00.000Z)",
+    );
     expect(rendered.text).toContain("https://app.example.invalid/sources/192.0.2.12");
   });
 
