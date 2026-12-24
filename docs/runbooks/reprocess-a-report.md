@@ -31,10 +31,10 @@ Content-Type: application/json
 
 ## The behaviour that surprises people: reprocessing an already-stored report is usually a no-op
 
-A report's identity — the fields that decide whether it is "the same report" — is the reporter, the
-reporter's own external report ID, and the reporting period the reporter declared, per tenant
-(`migrations/0001_initial.sql`). Storage detects a report matching an identity already on file and
-records it as a **duplicate** instead of writing over the existing rows
+A report's identity determines whether it is the same report. TLS reports also consider policy
+domain, envelope sender and content; see [Storage and queues](../architecture/storage.md).
+Storage detects a report matching an identity already on file and records it as a **duplicate**
+instead of writing over the existing rows
 (`src/storage/report-processor.ts`, the `result.status === "duplicate"` branches).
 
 There is one exception. An operator upload, or an aggregate report with a verified sender, replaces a

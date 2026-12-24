@@ -64,6 +64,13 @@ and the artifact.
 | Rollout | `/api/v1/rollout` - enforcement rollout state. |
 | Diagnostics | `/api/v1/diagnostics`. |
 
+TLS analytics limits each grouped section to 5000 rows. The response marks `truncated` when a section
+is incomplete and `saturated` when a session total was capped at `9007199254740991`; domain-wide
+totals remain independent of a truncated time series. TLS policy effectiveness marks `truncated` when
+its policy history or report evidence exceeds 5000 rows and cannot evaluate readiness for promotion
+from incomplete evidence. Truncated policy history can also make period attribution ambiguous
+(`src/features/tls/analytics-repository.ts`, `src/features/tls/policy-effectiveness.ts`).
+
 The Reports interface uses the collection route to state whether another archive-index page exists,
 and loads the canonical detail together with receipt evidence when an operator chooses **Review
 receipt evidence**. That view deliberately omits the archive object key, envelope sender and

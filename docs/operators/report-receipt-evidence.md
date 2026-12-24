@@ -23,6 +23,9 @@ Evidence does not expose the archive object key, envelope sender or source event
 report that predates evidence capture, the page says **Not recorded** and treats the missing evidence
 as unknown rather than as an empty successful result.
 
+Aggregate reports excluded from analytics do not create spoof-incident observations at ingest. The
+report and its receipt evidence remain available for review.
+
 ## What happens as detail ages
 
 Derived DMARC aggregate rows and SMTP TLS policy/failure details have a 730-day rolling retention

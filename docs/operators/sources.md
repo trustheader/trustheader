@@ -13,6 +13,10 @@ suffix list base domain of confirmed reverse DNS, a clearly labelled weak ASN-de
 unresolved address. Weak ASN names are derived from the current enrichment result and are not an
 attribution cache.
 
+When stored reverse DNS is not forward-confirmed, an upgrade moves its address from a reverse-DNS
+domain group to the weak ASN group or an unresolved address. Existing source and operator decision
+records remain stored. Review the resulting address grouping and decisions after upgrading.
+
 Each source has one decision. The console, the API and these pages use the same five words
 (see the [glossary](../glossary.md)):
 

@@ -219,8 +219,14 @@ configuration error rather than falling through to a stale or absent direct valu
 
 In the self-hosted Docker Compose flavour, `deploy/compose/config.mjs` requires at least one
 non-empty identity in `ACCESS_ADMIN_IDENTITIES` at startup unless `ALLOW_OPEN_BOOTSTRAP=true` (or
-`1`) is set; see `deploy/compose/README.md`. Cloudflare Workers deployments keep the bootstrap-open
+`1`) is set; see `deploy/compose/README.md`. Before upgrading an existing Compose deployment, set
+at least one administrator identity or explicitly opt in to open bootstrap. Otherwise startup fails,
+even if roles are already stored. Cloudflare Workers deployments keep the bootstrap-open
 behaviour described in [security/roles.md](../security/roles.md#bootstrap-open-state).
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `ALLOW_OPEN_BOOTSTRAP` | Empty | Compose-only startup opt-in when no administrator identity is configured. `true` or `1` enables it, ignoring surrounding whitespace and case; startup logs a warning. |
 
 ## Values deliberately not in the repository
 
