@@ -1,5 +1,12 @@
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import {
+  type BoundedRowsResult,
+  MAX_TLS_QUERY_ROWS,
+  saturatingAdd,
+  saturatingSessionCount,
+  sliceBoundedRows,
+} from "./bounded-counts";
+import {
   correlateTlsPolicyEffectiveness,
   type MtaStsMode,
   type ServedMtaStsPolicyVersion,
@@ -8,8 +15,8 @@ import {
   type TlsPolicyReportObservation,
 } from "./policy-effectiveness";
 
-const MAX_ROWS = 5_000;
-
+// Fetch the newest 5,000 policy revisions so recent transitions and current
+// enforcement windows keep their exact successor boundaries when history truncates.
 const policyHistorySql = `
   SELECT tenant_id, policy_id, mode, mx_patterns, max_age, published_at
   FROM mta_sts_policy_version
@@ -18,7 +25,7 @@ const policyHistorySql = `
     AND published_at IS NOT NULL
     AND published_at NOT LIKE 'pending:%'
     AND published_at NOT LIKE 'removing:%'
-  ORDER BY published_at ASC, id ASC
+  ORDER BY published_at DESC, id DESC
   LIMIT 5001
 `;
 
@@ -54,11 +61,14 @@ export function createD1TlsPolicyEffectivenessRepository(
     async get(tenantId, policyDomain) {
       const tenant = requiredValue(tenantId, "tenantId");
       const domain = requiredValue(policyDomain, "policyDomain").toLowerCase();
-      const policyRows = await query(database, policyHistorySql, tenant, domain);
-      const policies = policyRows.map((row) => policyFromRow(row, tenant));
-      const evidenceRows = await query(database, tlsEvidenceSql, tenant, domain);
-      const observations = observationsFromRows(evidenceRows, tenant);
-      return correlateTlsPolicyEffectiveness(domain, policies, observations);
+      const policyResult = await query(database, policyHistorySql, tenant, domain);
+      const policies = policyResult.rows.map((row) => policyFromRow(row, tenant)).reverse();
+      const evidenceResult = await query(database, tlsEvidenceSql, tenant, domain);
+      const observations = observationsFromRows(evidenceResult.rows, tenant);
+      return correlateTlsPolicyEffectiveness(domain, policies, observations, {
+        truncated: policyResult.truncated || evidenceResult.truncated,
+        policyHistoryTruncated: policyResult.truncated,
+      });
     },
   };
 }
@@ -68,13 +78,10 @@ async function query(
   sql: string,
   tenantId: string,
   policyDomain: string,
-): Promise<readonly unknown[]> {
+): Promise<BoundedRowsResult<unknown>> {
   assertTenantScopedSql(sql);
   const result = await database.prepare(sql).bind(tenantId, policyDomain).all();
-  if (result.results.length > MAX_ROWS) {
-    throw new Error("TLS policy effectiveness evidence exceeds the bounded query size");
-  }
-  return result.results;
+  return sliceBoundedRows(result.results, MAX_TLS_QUERY_ROWS);
 }
 
 function policyFromRow(value: unknown, tenantId: string): ServedMtaStsPolicyVersion {
@@ -103,8 +110,8 @@ function observationsFromRows(
       periodStart: nonnegativeInteger(row.period_start, "period_start"),
       periodEnd: nonnegativeInteger(row.period_end, "period_end"),
       policyType: requiredValue(row.policy_type, "policy_type"),
-      successfulSessions: nonnegativeInteger(row.successful_sessions, "successful_sessions"),
-      failedSessions: nonnegativeInteger(row.failed_sessions, "failed_sessions"),
+      successfulSessions: readSessionCount(row.successful_sessions, "successful_sessions"),
+      failedSessions: readSessionCount(row.failed_sessions, "failed_sessions"),
       failureDetails: [],
     };
     const existing = observations.get(policyRowId);
@@ -119,7 +126,7 @@ function observationsFromRows(
   }
   for (const observation of observations.values()) {
     const detailed = observation.failureDetails.reduce(
-      (total, failure) => total + failure.failedSessions,
+      (total, failure) => saturatingAdd(total, failure.failedSessions).value,
       0,
     );
     if (detailed > observation.failedSessions) {
@@ -157,8 +164,16 @@ function sameObservation(left: MutableObservation, right: MutableObservation): b
 function failureFromRow(row: Record<string, unknown>): TlsPolicyFailureObservation {
   return {
     resultType: requiredValue(row.result_type, "result_type"),
-    failedSessions: nonnegativeInteger(row.detail_failed_sessions, "detail_failed_sessions"),
+    failedSessions: readSessionCount(row.detail_failed_sessions, "detail_failed_sessions"),
   };
+}
+
+function readSessionCount(value: unknown, field: string): number {
+  return saturatingSessionCount(
+    value,
+    field,
+    (name) => `TLS policy effectiveness ${name} is invalid`,
+  ).value;
 }
 
 function tenantRow(value: unknown, tenantId: string): Record<string, unknown> {

@@ -1,8 +1,8 @@
 import { StatusWord } from "@m7kni/ui";
-import { formatPeriod } from "../../client/utc-date";
 import { createElement as h, type ReactElement, type ReactNode } from "react";
+import { formatPeriod } from "../../client/utc-date";
 
-import type { TlsRptAnalytics } from "./analytics-model";
+import type { TlsRptAnalytics, TlsRptTimePoint } from "./analytics-model";
 
 export interface TlsRptAnalyticsViewProps {
   readonly analytics: TlsRptAnalytics;
@@ -57,6 +57,26 @@ export function TlsRptAnalyticsView({ analytics }: TlsRptAnalyticsViewProps): Re
         `For ${analytics.policyDomain}, this summarizes what public TLS-RPT submissions claim about delivery; it is not a synthetic probe. Public TLS-RPT submissions are not sender-verified and may be forged.`,
       ),
     ),
+    analytics.truncated === true
+      ? h(
+          "p",
+          {
+            className: "border-l-2 border-warn bg-surface px-6 py-4 text-sm text-ink-soft",
+            role: "note",
+          },
+          "Some sections in this range exceeded the 5,000-row display limit; only the top groups are shown.",
+        )
+      : null,
+    analytics.saturated === true
+      ? h(
+          "p",
+          {
+            className: "border-l-2 border-warn bg-surface px-6 py-4 text-sm text-ink-soft",
+            role: "note",
+          },
+          "One or more session counts exceeded the safe integer limit and were capped at 9,007,199,254,740,991.",
+        )
+      : null,
     h(
       "section",
       {
@@ -123,7 +143,7 @@ export function TlsRptAnalyticsView({ analytics }: TlsRptAnalyticsViewProps): Re
             h(
               "td",
               { className: `${tableCellClass} text-right font-mono tabular-nums` },
-              formatRate(point.successfulSessions, point.failedSessions),
+              formatTimePointRate(point),
             ),
           ),
         ),
@@ -394,6 +414,16 @@ function tableHead(labels: readonly string[]): ReactElement {
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat("en").format(value);
+}
+
+function formatTimePointRate(point: TlsRptTimePoint): string {
+  if (point.successRate !== undefined) {
+    return point.successRate === null ? "Not available" : `${point.successRate.toFixed(1)}%`;
+  }
+  if (point.saturated === true) {
+    return "Not available";
+  }
+  return formatRate(point.successfulSessions, point.failedSessions);
 }
 
 function formatRate(successful: number, failed: number): string {
