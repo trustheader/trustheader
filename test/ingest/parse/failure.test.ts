@@ -846,8 +846,50 @@ describe("DMARC failure-report parser", () => {
     expect(warningCodes).not.toContain("feedback-field-too-long");
   });
 
+  it("accepts a multipart/signed failure report whose embedded Content-Type folds before the media type", async () => {
+    const foldedSignedReport = [
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="sig-outer"',
+      "",
+      "--sig-outer",
+      "Content-Type:",
+      ' multipart/report; report-type=feedback-report; boundary="inner-arf"',
+      "",
+      "--inner-arf",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Signed failure report.",
+      "--inner-arf",
+      "Content-Type: message/feedback-report",
+      "",
+      "Feedback-Type: auth-failure",
+      "User-Agent: report-generator/1.0",
+      "Version: 1",
+      "Auth-Failure: dmarc",
+      "Identity-Alignment: none",
+      "Reported-Domain: example.invalid",
+      "--inner-arf",
+      "Content-Type: text/rfc822-headers",
+      "",
+      "From: sender@example.invalid",
+      "--inner-arf--",
+      "--sig-outer",
+      'Content-Type: application/pkcs7-signature; name="smime.p7s"',
+      "Content-Transfer-Encoding: base64",
+      "",
+      "c2lnbmF0dXJl",
+      "--sig-outer--",
+      "",
+    ].join("\r\n");
+
+    const result = await parseFailureReport(foldedSignedReport);
+
+    expect(result.ok).toBe(true);
+    expect(result.data?.reportedDomain).toBe("example.invalid");
+  });
+
   it("checks embedded multipart/report headers in multipart/signed messages in linear time", async () => {
-    const repeatedFolded = "Content-Type: multipart/report\r\n ".repeat(2_000);
+    const repeatedFolded = "Content-Type:\r\n multipart/report\r\n ".repeat(2_000);
     const nonFeedbackSigned = [
       "MIME-Version: 1.0",
       'Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary="sig-outer"',

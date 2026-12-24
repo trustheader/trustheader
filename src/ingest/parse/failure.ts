@@ -417,14 +417,21 @@ function hasEmbeddedFeedbackReportContentType(bytes: Uint8Array): boolean {
   const lines = sample.split(/\r?\n/u);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    const headerStart = /content-type\s*:\s*multipart\/report\b/iu.exec(line);
+    const headerStart = /content-type[ \t]*:/iu.exec(line);
     if (headerStart === null) continue;
-    let unfolded = line.slice(headerStart.index + headerStart[0].length);
+    const chunks = [line.slice(headerStart.index + headerStart[0].length)];
     while (index + 1 < lines.length && /^[ \t]/u.test(lines[index + 1] ?? "")) {
       index += 1;
-      unfolded += ` ${lines[index] ?? ""}`;
+      chunks.push(lines[index] ?? "");
     }
-    if (/report-type\s*=\s*(?:"feedback-report"|feedback-report)/iu.test(unfolded)) {
+    const unfolded = chunks.join(" ");
+    const mediaType = /^\s*multipart\/report\b/iu.exec(unfolded);
+    if (mediaType === null) continue;
+    if (
+      /report-type\s*=\s*(?:"feedback-report"|feedback-report)/iu.test(
+        unfolded.slice(mediaType[0].length),
+      )
+    ) {
       return true;
     }
   }
