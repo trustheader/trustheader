@@ -27,8 +27,15 @@ All three bind to loopback by default (`APP_BIND`, `PUBLIC_BIND`, `INTAKE_BIND`)
 ## Sign-in
 
 Every dashboard and API request needs a valid Cloudflare Access token, exactly as on Cloudflare. Put
-the app port behind a Cloudflare Tunnel with an Access application, and set the team domain and
-application audience in `.env`. Other identity providers are not supported.
+the app port behind a Cloudflare Tunnel with an Access application, and set the team domain,
+application audience and at least one administrator identity in `ACCESS_ADMIN_IDENTITIES` in `.env`.
+Other identity providers are not supported.
+
+Startup refuses to proceed if `ACCESS_ADMIN_IDENTITIES` is unset, empty or contains no non-empty
+identities after splitting on commas. To start intentionally in the
+[bootstrap-open state](../../docs/security/roles.md#bootstrap-open-state) before storing role
+assignments, set `ALLOW_OPEN_BOOTSTRAP=true` (or `1`); startup logs a warning while open bootstrap
+is active.
 
 The anonymous TLS report upload identifies senders by the `CF-Connecting-IP` header and refuses
 requests without it. A tunnel sets it; another proxy must set it from the connecting address and
