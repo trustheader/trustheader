@@ -422,17 +422,27 @@ describe("scheduled lookalike per-invocation budget", () => {
     });
     const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
-      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      const firstSummary = await runScheduledLookalikeMonitoring(env, {
+        fetcher,
+        minIntervalMs: 0,
+      });
       const firstCursor = JSON.parse(
         kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}",
       ) as { nextStartAt?: number };
       expect(firstCursor.nextStartAt).toBe(2);
+      expect(firstSummary.skippedCandidates).toEqual([
+        { candidate: blockedCandidate, reason: "response-too-large" },
+      ]);
 
-      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      const secondSummary = await runScheduledLookalikeMonitoring(env, {
+        fetcher,
+        minIntervalMs: 0,
+      });
       const secondCursor = JSON.parse(
         kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}",
       ) as { nextStartAt?: number };
       expect(secondCursor.nextStartAt).toBe(4);
+      expect(secondSummary.skippedCandidates).toEqual([]);
       expect(queriedDomains.length).toBe(4);
       expect(new Set(queriedDomains).size).toBe(4);
     } finally {
@@ -458,7 +468,8 @@ describe("scheduled lookalike per-invocation budget", () => {
     const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
       // Run 1: candidate 0 succeeds, candidate 1 fails transiently -> cursor pauses at 1.
-      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      const first = await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(first.skippedCandidates).toEqual([]);
       expect(
         (
           JSON.parse(kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}") as {
@@ -468,7 +479,8 @@ describe("scheduled lookalike per-invocation budget", () => {
       ).toBe(1);
 
       // Run 2: candidate 1 fails again -> cursor still pauses at 1 for retry.
-      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      const second = await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(second.skippedCandidates).toEqual([]);
       expect(
         (
           JSON.parse(kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}") as {
@@ -478,7 +490,10 @@ describe("scheduled lookalike per-invocation budget", () => {
       ).toBe(1);
 
       // Run 3: consecutive stall threshold reached -> cursor advances past candidate 1.
-      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      const third = await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(third.skippedCandidates).toEqual([
+        { candidate: failingCandidate, reason: "provider-error" },
+      ]);
       expect(
         (
           JSON.parse(kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}") as {
@@ -486,6 +501,17 @@ describe("scheduled lookalike per-invocation budget", () => {
           }
         ).nextStartAt,
       ).toBe(2);
+
+      // Run 4: once past the failing candidate, remaining candidates progress normally.
+      const fourth = await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(fourth.skippedCandidates).toEqual([]);
+      expect(
+        (
+          JSON.parse(kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}") as {
+            nextStartAt?: number;
+          }
+        ).nextStartAt,
+      ).toBe(4);
     } finally {
       logs.mockRestore();
     }

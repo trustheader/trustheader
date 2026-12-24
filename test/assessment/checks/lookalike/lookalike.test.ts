@@ -1,23 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
-
-import {
-  CERT_SPOTTER_ISSUANCES_URL,
-  createPrimaryCtClient,
-  deduplicateLookalikeFindings,
-  dismissalKey,
-  generateLookalikePermutations,
-  KvLookalikeDismissalStore,
-  queryCtCandidates,
-  refreshCommunitySupplement,
-  runLookalikeCron,
-  type DismissalKvNamespace,
-  type CtIssuance,
-  type LookalikeDismissalStore,
-} from "../../../../src/assessment/checks/lookalike";
 import {
   buildPublicSuffixIndex,
   decodePublicSuffixIndex,
 } from "../../../../src/assessment/checks/dmarc/public-suffix";
+import {
+  CERT_SPOTTER_ISSUANCES_URL,
+  type CtIssuance,
+  createPrimaryCtClient,
+  type DismissalKvNamespace,
+  deduplicateLookalikeFindings,
+  dismissalKey,
+  generateLookalikePermutations,
+  KvLookalikeDismissalStore,
+  type LookalikeDismissalStore,
+  queryCtCandidates,
+  refreshCommunitySupplement,
+  runLookalikeCron,
+} from "../../../../src/assessment/checks/lookalike";
 
 const NOW = Date.parse("2026-08-20T12:00:00.000Z");
 
@@ -323,12 +322,12 @@ describe("keyless primary CT client", () => {
       now: () => NOW,
       sleep: () => Promise.resolve(),
       minIntervalMs: 0,
-      maxRetries: 0,
+      maxRetries: 2,
     });
 
     await expect(client.query("large.invalid")).resolves.toMatchObject({
       status: "unavailable",
-      reason: "provider-error",
+      reason: "response-too-large",
     });
     expect(body.pulls()).toBe(1);
   });
@@ -422,6 +421,8 @@ describe("bounded CT candidate queries", () => {
 
     expect(result.nextStartAt).toBe(1);
     expect(result.exhausted).toBe(false);
+    expect(result.stalledCandidate).toEqual({ candidate: "b.invalid", reason: "rate-limited" });
+    expect(result.skippedCandidates).toEqual([]);
   });
 
   it("advances past a candidate with an oversized or malformed response so later candidates are checked", async () => {
@@ -448,6 +449,10 @@ describe("bounded CT candidate queries", () => {
     const first = await queryCtCandidates(client, names, { maxQueries: 2, startAt: 0 });
     expect(first.nextStartAt).toBe(2);
     expect(first.exhausted).toBe(false);
+    expect(first.stalledCandidate).toBeNull();
+    expect(first.skippedCandidates).toEqual([
+      { candidate: "b.invalid", reason: "response-too-large" },
+    ]);
 
     const second = await queryCtCandidates(client, names, {
       maxQueries: 2,
@@ -455,8 +460,21 @@ describe("bounded CT candidate queries", () => {
     });
     expect(second.results.map(({ candidate }) => candidate)).toEqual(["c.invalid", "d.invalid"]);
     expect(second.exhausted).toBe(true);
+    expect(second.skippedCandidates).toEqual([
+      { candidate: "c.invalid", reason: "invalid-response" },
+    ]);
     // An oversized response is deterministic per candidate and must not trigger provider retries.
     expect(fetcher).toHaveBeenCalledTimes(4);
+
+    const invalidResult = await queryCtCandidates(client, ["bad candidate", "d.invalid"], {
+      maxQueries: 2,
+      startAt: 0,
+    });
+    expect(invalidResult.nextStartAt).toBe(2);
+    expect(invalidResult.exhausted).toBe(true);
+    expect(invalidResult.skippedCandidates).toEqual([
+      { candidate: "bad candidate", reason: "invalid-candidate" },
+    ]);
   });
 });
 
