@@ -292,7 +292,13 @@ describe("report authenticity processor integration", () => {
   });
 
   it("emits source enrichment and spoof observations when an authenticity replay completes", async () => {
-    const replay = replayReportDatabase([replayPoint("192.0.2.1", 100)]);
+    const replay = replayReportDatabase([
+      replayPoint("192.0.2.1", 100, {
+        dkim_evaluated: "fail",
+        spf_evaluated: "fail",
+        envelope_to: "recipient@dest.example.invalid",
+      }),
+    ]);
     const order: string[] = [];
     const enrichSource = vi.fn(async () => {
       order.push("enrichSource");
@@ -300,9 +306,8 @@ describe("report authenticity processor integration", () => {
     const observeSpoof = vi.fn(async () => {
       order.push("observeSpoof");
     });
-    const failingXml = aggregateXml().replace("<dkim>pass</dkim>", "<dkim>fail</dkim>");
     const processor = createArchivedReportProcessor({
-      archive: archiveWith(failingXml),
+      archive: archiveWith(aggregateXml()),
       reports: replay.database,
       triage: triageDatabase(),
       analytics: { writeDataPoint: () => undefined },
@@ -317,6 +322,12 @@ describe("report authenticity processor integration", () => {
 
     expect(replay.snapshot()).toMatchObject({ state: "completed" });
     expect(order).toEqual(["enrichSource", "observeSpoof"]);
+    expect(enrichSource).toHaveBeenCalledOnce();
+    expect(enrichSource).toHaveBeenCalledWith({
+      tenantId: "default",
+      ip: "192.0.2.1",
+      observedAt: "2026-08-20T00:00:00.000Z",
+    });
     expect(observeSpoof).toHaveBeenCalledOnce();
     expect(observeSpoof).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -324,23 +335,125 @@ describe("report authenticity processor integration", () => {
         observationKey: "41:0",
         reportId: 41,
         sourceIp: "192.0.2.1",
+        observedAt: "2026-08-20T00:00:00.000Z",
         volume: 100,
         verdict: "dkim-fail-spf-fail",
         policyDomain: "example.invalid",
+        recipientDomain: "dest.example.invalid",
         reporterOrg: "Synthetic Reporter",
       }),
     );
   });
 
-  it("does not emit spoof observations when an authenticity replay fails or is cancelled", async () => {
+  it("derives replay enrichment and spoof observations from stored report rows rather than the arriving duplicate", async () => {
     const replay = replayReportDatabase([
-      replayPoint("192.0.2.1", 60),
-      replayPoint("192.0.2.2", 40),
+      replayPoint("192.0.2.10", 15, {
+        reporter_org: "Canonical Stored Reporter",
+        received_at: "2026-08-19T12:00:00.000Z",
+        dkim_evaluated: "fail",
+        spf_evaluated: "fail",
+        envelope_to: "recipient@stored.example.invalid",
+      }),
+    ]);
+    const enrichSource = vi.fn(async () => undefined);
+    const observeSpoof = vi.fn(async () => undefined);
+    const differentDuplicateXml = `<?xml version="1.0" encoding="UTF-8"?>
+<feedback>
+  <report_metadata>
+    <org_name>Different Duplicate Reporter</org_name>
+    <email>reports@receiver.example.invalid</email>
+    <report_id>authenticity-report</report_id>
+    <date_range><begin>1776556800</begin><end>1776643200</end></date_range>
+  </report_metadata>
+  <policy_published><domain>example.invalid</domain><p>reject</p></policy_published>
+  <record>
+    <row>
+      <source_ip>198.51.100.99</source_ip><count>9999</count>
+      <policy_evaluated><disposition>none</disposition><dkim>fail</dkim><spf>fail</spf></policy_evaluated>
+    </row>
+    <identifiers>
+      <envelope_to>other@duplicate.example.invalid</envelope_to>
+      <header_from>example.invalid</header_from>
+    </identifiers>
+    <auth_results/>
+  </record>
+</feedback>`;
+    const processor = createArchivedReportProcessor({
+      archive: archiveWith(differentDuplicateXml),
+      reports: replay.database,
+      triage: triageDatabase(),
+      analytics: { writeDataPoint: () => undefined },
+      rollupBudgetFactory: () => ({ remaining: 250 }),
+      maxDecompressedBytes: 1024 * 1024,
+      now: () => new Date("2026-08-20T09:05:00.000Z"),
+      enrichSource,
+      observeSpoof,
+    });
+
+    await processor.process(
+      {
+        ...message(),
+        r2Key: "raw/dmarc-aggregate/2026-08-20/duplicate-copy.xml",
+        receivedAt: "2026-08-20T09:00:00.000Z",
+      },
+      1,
+    );
+
+    expect(replay.snapshot()).toMatchObject({ state: "completed" });
+    expect(enrichSource).toHaveBeenCalledOnce();
+    expect(enrichSource).toHaveBeenCalledWith({
+      tenantId: "default",
+      ip: "192.0.2.10",
+      observedAt: "2026-08-19T12:00:00.000Z",
+    });
+    expect(observeSpoof).toHaveBeenCalledOnce();
+    expect(observeSpoof).toHaveBeenCalledWith({
+      tenantId: "default",
+      observationKey: "41:0",
+      reportId: 41,
+      sourceIp: "192.0.2.10",
+      observedAt: "2026-08-19T12:00:00.000Z",
+      volume: 15,
+      verdict: "dkim-fail-spf-fail",
+      policyDomain: "example.invalid",
+      recipientDomain: "stored.example.invalid",
+      reporterOrg: "Canonical Stored Reporter",
+      reportPeriodStart: "2026-04-19T00:00:00.000Z",
+      reportPeriodEnd: "2026-04-20T00:00:00.000Z",
+    });
+  });
+
+  it("does not emit spoof observations on replay when stored rows pass even if the duplicate attachment fails", async () => {
+    const replay = replayReportDatabase([
+      replayPoint("192.0.2.1", 100, { dkim_evaluated: "pass", spf_evaluated: "fail" }),
     ]);
     const observeSpoof = vi.fn(async () => undefined);
-    const failingXml = aggregateXml().replace("<dkim>pass</dkim>", "<dkim>fail</dkim>");
+    const failingDuplicateXml = aggregateXml().replace("<dkim>pass</dkim>", "<dkim>fail</dkim>");
     const processor = createArchivedReportProcessor({
-      archive: archiveWith(failingXml),
+      archive: archiveWith(failingDuplicateXml),
+      reports: replay.database,
+      triage: triageDatabase(),
+      analytics: { writeDataPoint: () => undefined },
+      rollupBudgetFactory: () => ({ remaining: 250 }),
+      maxDecompressedBytes: 1024 * 1024,
+      now: () => new Date("2026-08-20T00:01:00.000Z"),
+      observeSpoof,
+    });
+
+    await processor.process(message(), 1);
+
+    expect(replay.snapshot()).toMatchObject({ state: "completed" });
+    expect(observeSpoof).not.toHaveBeenCalled();
+  });
+
+  it("does not emit spoof observations when an authenticity replay fails or is cancelled", async () => {
+    const replay = replayReportDatabase([
+      replayPoint("192.0.2.1", 60, { dkim_evaluated: "fail", spf_evaluated: "fail" }),
+      replayPoint("192.0.2.2", 40, { dkim_evaluated: "fail", spf_evaluated: "fail" }),
+    ]);
+    const observeSpoof = vi.fn(async () => undefined);
+    const processor = createArchivedReportProcessor({
+      archive: archiveWith(aggregateXml()),
       reports: replay.database,
       triage: triageDatabase(),
       analytics: {
@@ -411,19 +524,36 @@ function duplicateReplayProcessor(
   });
 }
 
-function replayPoint(sourceIp: string, messageCount: number) {
+function replayPoint(
+  sourceIp: string,
+  messageCount: number,
+  overrides: Partial<{
+    readonly reporter_org: string | null;
+    readonly received_at: string;
+    readonly period_start: number;
+    readonly period_end: number;
+    readonly dkim_evaluated: string;
+    readonly spf_evaluated: string;
+    readonly envelope_to: string | null;
+  }> = {},
+) {
   return {
     tenant_id: "default",
     report_id: 41,
     report_type: "dmarc-aggregate",
     policy_domain: "example.invalid",
     reporter_org: "Synthetic Reporter",
+    received_at: "2026-08-20T00:00:00.000Z",
+    period_start: 1_776_556_800,
+    period_end: 1_776_643_200,
     source_ip: sourceIp,
     disposition: "reject",
     dkim_evaluated: "pass",
     spf_evaluated: "fail",
     provider_key: "",
     message_count: messageCount,
+    envelope_to: null,
+    ...overrides,
   };
 }
 

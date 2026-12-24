@@ -40,6 +40,8 @@ import {
   redactFailureSensitiveMessage,
 } from "./queue-consumer";
 import {
+  type AuthenticityReplayDetailRow,
+  type AuthenticityReplayReportMetadata,
   claimPendingAuthenticityReplay,
   finishAuthenticityReplay,
   isAuthenticityReplayClaimActive,
@@ -620,7 +622,10 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           ingestOrigin: message.ingestOrigin ?? "smtp",
           storageAdmission: result.status,
         });
-        let replayCompleted = false;
+        let completedReplay: {
+          readonly report: AuthenticityReplayReportMetadata;
+          readonly details: readonly AuthenticityReplayDetailRow[];
+        } | null = null;
         if (result.status === "duplicate") {
           await safeTelemetry(() => options.telemetry?.deduped(message, "dmarc-aggregate"));
           await recordResolvedDuplicateTriage(options.triage, {
@@ -669,9 +674,19 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
                       updatedAt,
                     },
               );
-              replayCompleted = completed;
+              if (completed) {
+                completedReplay = {
+                  report: replayClaim.report,
+                  details: replayClaim.details,
+                };
+              }
               for (const issue of rollupTriageIssues(replayResult)) {
-                await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
+                await triage(
+                  issue.kind,
+                  issue.errorCode,
+                  issue.errorDetail,
+                  replayClaim.report.policyDomain,
+                );
               }
             } catch (error: unknown) {
               await settleUnexpectedAuthenticityReplay(
@@ -698,17 +713,43 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           attachmentIndex,
           resolvedAt: now().toISOString(),
         });
-        const includedForDownstream =
-          (result.status === "stored" && result.includedInAnalytics) || replayCompleted;
         if (result.status === "stored" && result.includedInAnalytics) {
           const rollup = await writeReportRollups(options.analytics, result.rollups, rollupBudget);
           for (const issue of rollupTriageIssues(rollup)) {
             await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
           }
         }
-        if (includedForDownstream && options.enrichSource !== undefined) {
-          for (const { row } of parsed.data.records) {
-            const ip = row.sourceIp;
+        const downstreamTarget =
+          result.status === "stored" && result.includedInAnalytics
+            ? {
+                reportId: result.reportId,
+                observedAt: message.receivedAt,
+                policyDomain: aggregatePolicyDomain,
+                reporterOrg: parsed.data.reportMetadata.orgName,
+                periodStart: parsed.data.reportMetadata.dateRange.begin,
+                periodEnd: parsed.data.reportMetadata.dateRange.end,
+                records: parsed.data.records.map((record) => ({
+                  sourceIp: record.row.sourceIp,
+                  count: record.row.count,
+                  dkimEvaluated: record.row.policyEvaluated.dkim,
+                  spfEvaluated: record.row.policyEvaluated.spf,
+                  envelopeTo: record.identifiers.envelopeTo,
+                })),
+              }
+            : completedReplay !== null
+              ? {
+                  reportId: result.reportId,
+                  observedAt: completedReplay.report.receivedAt,
+                  policyDomain: completedReplay.report.policyDomain,
+                  reporterOrg: completedReplay.report.reporterOrg,
+                  periodStart: completedReplay.report.periodStart,
+                  periodEnd: completedReplay.report.periodEnd,
+                  records: completedReplay.details,
+                }
+              : null;
+        if (downstreamTarget !== null && options.enrichSource !== undefined) {
+          for (const record of downstreamTarget.records) {
+            const ip = record.sourceIp;
             if (ip === null || enrichedSources.has(ip)) continue;
             if (enrichedSources.size >= MAX_ENRICHED_SOURCES_PER_MESSAGE) {
               skippedSources.add(ip);
@@ -719,7 +760,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
               await options.enrichSource({
                 tenantId: message.tenantId,
                 ip,
-                observedAt: message.receivedAt,
+                observedAt: downstreamTarget.observedAt,
               });
             } catch (error: unknown) {
               logger.error("operation-failed", correlation, error, {
@@ -730,18 +771,18 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             }
           }
         }
-        if (includedForDownstream && options.observeSpoof !== undefined) {
-          const periodStart = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.begin);
-          const periodEnd = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.end);
-          for (const [recordIndex, record] of parsed.data.records.entries()) {
-            const { sourceIp, count, policyEvaluated } = record.row;
+        if (downstreamTarget !== null && options.observeSpoof !== undefined) {
+          const periodStart = reportPeriodTimestamp(downstreamTarget.periodStart);
+          const periodEnd = reportPeriodTimestamp(downstreamTarget.periodEnd);
+          for (const [recordIndex, record] of downstreamTarget.records.entries()) {
+            const { sourceIp, count, dkimEvaluated, spfEvaluated } = record;
             if (
               sourceIp === null ||
               count === null ||
               count < 1 ||
-              policyEvaluated.dkim !== "fail" ||
-              policyEvaluated.spf !== "fail" ||
-              aggregatePolicyDomain === null ||
+              dkimEvaluated !== "fail" ||
+              spfEvaluated !== "fail" ||
+              downstreamTarget.policyDomain === null ||
               periodStart === null ||
               periodEnd === null
             ) {
@@ -750,15 +791,15 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             try {
               await options.observeSpoof({
                 tenantId: message.tenantId,
-                observationKey: `${String(result.reportId)}:${String(recordIndex)}`,
-                reportId: result.reportId,
+                observationKey: `${String(downstreamTarget.reportId)}:${String(recordIndex)}`,
+                reportId: downstreamTarget.reportId,
                 sourceIp,
-                observedAt: message.receivedAt,
+                observedAt: downstreamTarget.observedAt,
                 volume: count,
                 verdict: "dkim-fail-spf-fail",
-                policyDomain: aggregatePolicyDomain,
-                recipientDomain: domainFromAddress(record.identifiers.envelopeTo),
-                reporterOrg: parsed.data.reportMetadata.orgName ?? "Unnamed reporter",
+                policyDomain: downstreamTarget.policyDomain,
+                recipientDomain: domainFromAddress(record.envelopeTo),
+                reporterOrg: downstreamTarget.reporterOrg ?? "Unnamed reporter",
                 reportPeriodStart: periodStart,
                 reportPeriodEnd: periodEnd,
               });
