@@ -2,7 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { createElement as h, type ReactElement, type ReactNode } from "react";
 import { formatPeriod } from "../../client/utc-date";
 
-import type { TlsRptAnalytics } from "./analytics-model";
+import type { TlsRptAnalytics, TlsRptTimePoint } from "./analytics-model";
 
 export interface TlsRptAnalyticsViewProps {
   readonly analytics: TlsRptAnalytics;
@@ -143,7 +143,7 @@ export function TlsRptAnalyticsView({ analytics }: TlsRptAnalyticsViewProps): Re
             h(
               "td",
               { className: `${tableCellClass} text-right font-mono tabular-nums` },
-              formatRate(point.successfulSessions, point.failedSessions),
+              formatTimePointRate(point),
             ),
           ),
         ),
@@ -414,6 +414,16 @@ function tableHead(labels: readonly string[]): ReactElement {
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat("en").format(value);
+}
+
+function formatTimePointRate(point: TlsRptTimePoint): string {
+  if (point.successRate !== undefined) {
+    return point.successRate === null ? "Not available" : `${point.successRate.toFixed(1)}%`;
+  }
+  if (point.saturated === true) {
+    return "Not available";
+  }
+  return formatRate(point.successfulSessions, point.failedSessions);
 }
 
 function formatRate(successful: number, failed: number): string {

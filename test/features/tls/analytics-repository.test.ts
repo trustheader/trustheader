@@ -279,6 +279,28 @@ describe("TLS-RPT analytics repository", () => {
     });
     expect(exactMax.totals.successfulSessions).toBe(Number.MAX_SAFE_INTEGER);
     expect(exactMax.saturated).toBe(false);
+
+    // Asymmetric saturated sums preserve the pre-clamping success rate instead of skewing to 50%.
+    sqlite.exec("BEGIN");
+    for (let index = 1; index <= 100; index += 1) {
+      insertTlsPolicy(sqlite, {
+        tenantId: "default",
+        externalReportId: `rep-ratio-${index}`,
+        policyDomain: "ratio-preserve.example.invalid",
+        mxHost: "mx-ratio.example.invalid",
+        successCount: 1_000_000_000_000_000,
+        failureCount: 100_000_000_000_000,
+      });
+    }
+    sqlite.exec("COMMIT");
+    const ratioPreserved = await repository.getDomainAnalytics("default", {
+      policyDomain: "ratio-preserve.example.invalid",
+      receivedSince: "2026-08-01T00:00:00.000Z",
+    });
+    expect(ratioPreserved.timeSeries[0]?.successfulSessions).toBe(Number.MAX_SAFE_INTEGER);
+    expect(ratioPreserved.timeSeries[0]?.failedSessions).toBe(Number.MAX_SAFE_INTEGER);
+    expect(ratioPreserved.timeSeries[0]?.saturated).toBe(true);
+    expect(ratioPreserved.timeSeries[0]?.successRate).toBeCloseTo(90.909, 2);
   });
 
   it("caps grouped failing MX hosts at top 5,000 and sets truncated flag", async () => {

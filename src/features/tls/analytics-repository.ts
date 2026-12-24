@@ -47,7 +47,11 @@ const timeSeriesSql = `
     CAST(MIN(TOTAL(p.success_count), 9007199254740991) AS INTEGER) AS successful_sessions,
     CAST(MIN(TOTAL(p.failure_count), 9007199254740991) AS INTEGER) AS failed_sessions,
     CASE WHEN TOTAL(p.success_count) > 9007199254740991 THEN 1 ELSE 0 END AS successful_sessions_saturated,
-    CASE WHEN TOTAL(p.failure_count) > 9007199254740991 THEN 1 ELSE 0 END AS failed_sessions_saturated
+    CASE WHEN TOTAL(p.failure_count) > 9007199254740991 THEN 1 ELSE 0 END AS failed_sessions_saturated,
+    CASE
+      WHEN TOTAL(p.success_count) + TOTAL(p.failure_count) = 0 THEN NULL
+      ELSE (TOTAL(p.success_count) / (TOTAL(p.success_count) + TOTAL(p.failure_count))) * 100.0
+    END AS success_rate
   FROM report AS r
   INNER JOIN tlsrpt_policy AS p
     ON p.tenant_id = r.tenant_id AND p.report_id = r.id
@@ -257,23 +261,45 @@ function timePointFromRow(
   saturation: SaturationTracker,
 ): TlsRptTimePoint {
   const row = tenantRow(value, tenantId);
+  const successful = saturatingSessionCount(
+    row.successful_sessions,
+    "successful_sessions",
+    (name) => `TLS-RPT analytics returned an invalid ${name}`,
+    row.successful_sessions_saturated,
+  );
+  const failed = saturatingSessionCount(
+    row.failed_sessions,
+    "failed_sessions",
+    (name) => `TLS-RPT analytics returned an invalid ${name}`,
+    row.failed_sessions_saturated,
+  );
+  const rowSaturated = successful.saturated || failed.saturated;
+  if (rowSaturated) {
+    saturation.saturated = true;
+  }
+  const successRate = readSuccessRate(row.success_rate, rowSaturated);
   return {
     periodStart: nonnegativeInteger(row.period_start, "period_start"),
     periodEnd: nonnegativeInteger(row.period_end, "period_end"),
     policyMxTargets: policyMxTargets(row.policy_mx_targets),
-    successfulSessions: readSessionCount(
-      row.successful_sessions,
-      "successful_sessions",
-      row.successful_sessions_saturated,
-      saturation,
-    ),
-    failedSessions: readSessionCount(
-      row.failed_sessions,
-      "failed_sessions",
-      row.failed_sessions_saturated,
-      saturation,
-    ),
+    successfulSessions: successful.value,
+    failedSessions: failed.value,
+    ...(successRate === undefined ? {} : { successRate }),
+    ...(rowSaturated ? { saturated: true } : {}),
   };
+}
+
+function readSuccessRate(value: unknown, rowSaturated: boolean): number | null | undefined {
+  if (value === undefined) {
+    return rowSaturated ? null : undefined;
+  }
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error("TLS-RPT analytics returned an invalid success_rate");
+  }
+  return Math.min(100, value);
 }
 
 function failureTypeFromRow(

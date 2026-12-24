@@ -88,6 +88,51 @@ describe("TLS-RPT analytics view", () => {
     expect(markup).toContain("exceeded the 5,000-row display limit");
     expect(markup).toContain("9,007,199,254,740,991");
   });
+
+  it("uses pre-clamp successRate for saturated points and suppresses missing ratios when saturated", () => {
+    const withPreClampRate = renderToStaticMarkup(
+      createElement(TlsRptAnalyticsView, {
+        analytics: {
+          ...populatedAnalytics(),
+          saturated: true,
+          timeSeries: [
+            {
+              periodStart: 1_787_011_200,
+              periodEnd: 1_787_097_600,
+              policyMxTargets: ["mx-a.invalid"],
+              successfulSessions: Number.MAX_SAFE_INTEGER,
+              failedSessions: Number.MAX_SAFE_INTEGER,
+              successRate: 90.909,
+              saturated: true,
+            },
+          ],
+        },
+      }),
+    );
+    expect(withPreClampRate).toContain("90.9%");
+    expect(withPreClampRate).not.toContain("50.0%");
+
+    const withoutPreClampRate = renderToStaticMarkup(
+      createElement(TlsRptAnalyticsView, {
+        analytics: {
+          ...populatedAnalytics(),
+          saturated: true,
+          timeSeries: [
+            {
+              periodStart: 1_787_011_200,
+              periodEnd: 1_787_097_600,
+              policyMxTargets: ["mx-a.invalid"],
+              successfulSessions: Number.MAX_SAFE_INTEGER,
+              failedSessions: Number.MAX_SAFE_INTEGER,
+              saturated: true,
+            },
+          ],
+        },
+      }),
+    );
+    expect(withoutPreClampRate).toContain("Not available");
+    expect(withoutPreClampRate).not.toContain("50.0%");
+  });
 });
 
 function populatedAnalytics(): TlsRptAnalytics {

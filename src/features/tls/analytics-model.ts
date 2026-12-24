@@ -12,6 +12,8 @@ export interface TlsRptTimePoint extends TlsRptSessionTotals {
   readonly periodStart: number;
   readonly periodEnd: number;
   readonly policyMxTargets: readonly string[];
+  readonly successRate?: number | null;
+  readonly saturated?: boolean;
 }
 
 export interface TlsRptFailureType {
