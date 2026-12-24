@@ -196,7 +196,7 @@ describe("ingest email edge", () => {
         { INGEST_RATE_LIMITER: { limit } },
       ),
     );
-    expect(limit).toHaveBeenCalledOnce();
+    expect(limit).toHaveBeenCalledTimes(2);
     expect([...archive.objects.values()]).toEqual([raw]);
     expect(queued).toMatchObject([
       {
@@ -571,12 +571,12 @@ describe("ingest email edge", () => {
     expect(queued).toHaveLength(0);
   });
 
-  it("admits a legitimate 120-message burst and rejects only N+1 without losing admitted work", async () => {
+  it("admits a legitimate 120-message burst across sender domains and rejects only N+1 without losing admitted work", async () => {
     const archive = memoryArchive();
     const queued: unknown[] = [];
     const rejected: string[] = [];
     const logs: string[] = [];
-    let attempts = 0;
+    const counts = new Map<string, number>();
     let keys = 0;
     const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const handler = createIngestHandler({
@@ -603,7 +603,12 @@ describe("ingest email edge", () => {
       },
       {
         INGEST_RATE_LIMITER: {
-          limit: () => Promise.resolve({ success: ++attempts <= 120 }),
+          limit(input: { readonly key: string; readonly delta?: number }) {
+            const current = counts.get(input.key) ?? 0;
+            if (current >= 120) return Promise.resolve({ success: false });
+            counts.set(input.key, current + (input.delta ?? 1));
+            return Promise.resolve({ success: true });
+          },
         },
       },
     );
@@ -611,11 +616,14 @@ describe("ingest email edge", () => {
     try {
       for (let index = 0; index < 121; index += 1) {
         await handler.email(
-          email(
-            new TextEncoder().encode(`hostile in-namespace mail ${String(index)}`),
-            "same-token@reports.example.invalid",
-            (reason) => rejected.push(reason),
-          ),
+          {
+            ...email(
+              new TextEncoder().encode(`hostile in-namespace mail ${String(index)}`),
+              "same-token@reports.example.invalid",
+              (reason) => rejected.push(reason),
+            ),
+            from: `reporter@sender-${String(index % 5)}.example.invalid`,
+          },
           env,
         );
       }
@@ -623,7 +631,6 @@ describe("ingest email edge", () => {
       consoleLog.mockRestore();
     }
 
-    expect(attempts).toBe(121);
     expect(archive.objects).toHaveLength(120);
     expect(queued).toHaveLength(120);
     expect(rejected).toEqual(["recipient admission budget exceeded"]);
@@ -793,6 +800,106 @@ describe("ingest email edge", () => {
     expect(rejected).toEqual([]);
     expect(archive.objects.has(r2Key)).toBe(true);
   });
+
+  it("caps one sender domain before it can exhaust another sender's recipient admission budget", async () => {
+    const archive = memoryArchive();
+    const queued: unknown[] = [];
+    const rejected: string[] = [];
+    let keys = 0;
+    const counts = new Map<string, number>();
+    const perKeyLimit = 120;
+    const limiter = {
+      limit(input: { readonly key: string; readonly delta?: number }) {
+        const current = counts.get(input.key) ?? 0;
+        if (current >= perKeyLimit) {
+          return Promise.resolve({ success: false });
+        }
+        counts.set(input.key, current + (input.delta ?? 1));
+        return Promise.resolve({ success: true });
+      },
+    };
+    const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const handler = createIngestHandler({
+      now: () => new Date("2026-08-18T01:02:03.000Z"),
+      keyGenerator: () => `raw/unknown/2026-08-18/01K2SBND${String(++keys).padStart(18, "0")}.eml`,
+      fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
+      logger: createLogger("ingest", {
+        log: () => undefined,
+        warn: () => undefined,
+        error: () => undefined,
+      }),
+    });
+    const env = environment(
+      archive.bucket,
+      (message) => {
+        queued.push(message);
+        return Promise.resolve();
+      },
+      { INGEST_RATE_LIMITER: limiter },
+    );
+
+    try {
+      let firstSenderAccepted = 0;
+      for (let index = 0; index < perKeyLimit + 1; index += 1) {
+        let rejectReason: string | undefined;
+        await handler.email(
+          {
+            ...email(
+              new TextEncoder().encode(`sender-a mail ${String(index)}`),
+              "same-token@reports.example.invalid",
+              (reason) => {
+                rejectReason = reason;
+                rejected.push(reason);
+              },
+            ),
+            from: `burst-${String(index)}@sender-a.example.invalid`,
+          },
+          env,
+        );
+        if (rejectReason === undefined) {
+          firstSenderAccepted += 1;
+        } else {
+          break;
+        }
+      }
+
+      expect(firstSenderAccepted).toBeGreaterThan(0);
+      expect(firstSenderAccepted).toBeLessThan(perKeyLimit);
+      expect(rejected).toEqual(["recipient admission budget exceeded"]);
+
+      const otherSenderRejected: string[] = [];
+      await handler.email(
+        {
+          ...email(
+            new TextEncoder().encode("sender-b legitimate report"),
+            "same-token@reports.example.invalid",
+            (reason) => otherSenderRejected.push(reason),
+          ),
+          from: "dmarc@reporter-b.example.invalid",
+        },
+        env,
+      );
+      expect(otherSenderRejected).toEqual([]);
+      expect(queued).toHaveLength(firstSenderAccepted + 1);
+
+      const otherRecipientRejected: string[] = [];
+      await handler.email(
+        {
+          ...email(
+            new TextEncoder().encode("sender-a to other recipient"),
+            "other-token@reports.example.invalid",
+            (reason) => otherRecipientRejected.push(reason),
+          ),
+          from: "burst@sender-a.example.invalid",
+        },
+        env,
+      );
+      expect(otherRecipientRejected).toEqual([]);
+      expect(queued).toHaveLength(firstSenderAccepted + 2);
+    } finally {
+      consoleLog.mockRestore();
+    }
+  });
 });
 
 function handlerFor(id: string, logs: string[] = []) {
@@ -840,7 +947,12 @@ function environment(
     OUT_OF_SCOPE_MAIL_FORWARD_TO_STORE?: { get(): Promise<string> };
     TELEMETRY_SUBJECT_KEY_SECRET?: string;
     TELEMETRY_SUBJECT_KEY_SECRET_STORE?: { get(): Promise<string> };
-    INGEST_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
+    INGEST_RATE_LIMITER?: {
+      limit(input: {
+        readonly key: string;
+        readonly delta?: number;
+      }): Promise<{ success: boolean }>;
+    };
   } = {},
 ) {
   return {

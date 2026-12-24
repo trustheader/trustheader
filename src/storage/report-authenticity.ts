@@ -29,6 +29,22 @@ export interface PendingAuthenticityReplayReference {
   readonly reportType: ReportType;
 }
 
+export interface AuthenticityReplayReportMetadata {
+  readonly policyDomain: string;
+  readonly reporterOrg: string | null;
+  readonly receivedAt: string;
+  readonly periodStart: number;
+  readonly periodEnd: number;
+}
+
+export interface AuthenticityReplayDetailRow {
+  readonly sourceIp: string;
+  readonly count: number;
+  readonly dkimEvaluated: string;
+  readonly spfEvaluated: string;
+  readonly envelopeTo: string | null;
+}
+
 export async function listPendingAuthenticityReplayReferences(
   database: ReportDatabase,
   limit = 32,
@@ -179,6 +195,8 @@ export async function claimPendingAuthenticityReplay(
 ): Promise<{
   readonly claimToken: string;
   readonly points: readonly RollupPoint[];
+  readonly report: AuthenticityReplayReportMetadata;
+  readonly details: readonly AuthenticityReplayDetailRow[];
 } | null> {
   if (database.all === undefined) {
     throw new Error("Atomic authenticity replay claiming is required.");
@@ -219,9 +237,10 @@ export async function claimPendingAuthenticityReplay(
       SELECT
         report.tenant_id, report.id AS report_id, report.report_type,
         report.policy_domain, COALESCE(report.reporter_org, '') AS reporter_org,
+        report.received_at, report.period_start, report.period_end,
         detail.source_ip, detail.disposition, detail.dkim_evaluated,
         detail.spf_evaluated, '' AS provider_key,
-        detail.count AS message_count
+        detail.count AS message_count, detail.envelope_to
       FROM report_authenticity_replay AS replay
       INNER JOIN report
         ON report.tenant_id = replay.tenant_id
@@ -237,17 +256,34 @@ export async function claimPendingAuthenticityReplay(
     `,
     params: [tenantId, reportId, claimToken],
   });
-  if (rows.length === 0) {
+  const firstRow = rows[0];
+  if (firstRow === undefined) {
     await releaseEmptyAuthenticityReplayClaim(all, tenantId, reportId, claimToken, claimTimestamp);
     return null;
   }
+  const report = replayReportFromRow(firstRow, tenantId, reportId);
+  const points: RollupPoint[] = [];
+  const details: AuthenticityReplayDetailRow[] = [];
+  for (const row of rows) {
+    if (row.source_ip === null) {
+      validateEmptyReplayRow(row, tenantId, reportId);
+      continue;
+    }
+    const point = replayPointFromRow(row, tenantId, reportId);
+    points.push(point);
+    details.push({
+      sourceIp: point.sourceIp,
+      count: point.messageCount,
+      dkimEvaluated: point.dkimEvaluated,
+      spfEvaluated: point.spfEvaluated,
+      envelopeTo: optionalReplayString(row.envelope_to),
+    });
+  }
   return {
     claimToken,
-    points: rows.flatMap((row) =>
-      row.source_ip === null
-        ? validateEmptyReplayRow(row, tenantId, reportId)
-        : [replayPointFromRow(row, tenantId, reportId)],
-    ),
+    points,
+    report,
+    details,
   };
 }
 
@@ -389,6 +425,35 @@ async function releaseEmptyAuthenticityReplayClaim(
       claimToken,
     ],
   });
+}
+
+function replayReportFromRow(
+  row: Record<string, unknown>,
+  tenantId: string,
+  reportId: number,
+): AuthenticityReplayReportMetadata {
+  if (row.tenant_id !== tenantId || row.report_id !== reportId) {
+    throw new Error("Stored authenticity replay crossed its tenant boundary.");
+  }
+  if (reportTypeValue(row.report_type) !== "dmarc-aggregate") {
+    throw new Error("Only aggregate reports can be replayed into DMARC rollups.");
+  }
+  const reporterOrg = optionalReplayString(row.reporter_org);
+  return {
+    policyDomain: requiredString(row.policy_domain),
+    reporterOrg,
+    receivedAt: requiredString(row.received_at),
+    periodStart: requiredNumber(row.period_start),
+    periodEnd: requiredNumber(row.period_end),
+  };
+}
+
+function optionalReplayString(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") {
+    throw new Error("Stored report authenticity row is invalid.");
+  }
+  return value === "" ? null : value;
 }
 
 function replayPointFromRow(
