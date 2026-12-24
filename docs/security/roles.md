@@ -48,6 +48,11 @@ In that one state every valid Access identity resolves to `admin`, matching the 
 The Roles and Diagnostics pages show a prominent warning. Adding any role row closes bootstrap-open;
 unlisted identities then become viewers even while the admin secret is absent.
 
+Cloudflare Workers deployments keep this bootstrap-open behaviour when `ACCESS_ADMIN_IDENTITIES` is
+absent. The self-hosted Docker Compose flavour refuses to start without at least one non-empty
+identity in `ACCESS_ADMIN_IDENTITIES` unless `ALLOW_OPEN_BOOTSTRAP=true` (or `1`) is set, in which
+case startup logs a warning; see `deploy/compose/README.md`.
+
 New self-hosted environments require `just bootstrap` to receive a private mode-`0600`
 administrator-source file. Bootstrap deploys its nonempty configured-admin list to the app Worker by
 an ephemeral secrets file, then removes only that generated file. After the remaining Access secrets

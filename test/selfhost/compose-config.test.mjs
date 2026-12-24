@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   capnpText,
   renderServeConfig,
+  requireEnvironment,
   SERVICES,
   serviceBindings,
   UNBOUND,
@@ -47,6 +48,7 @@ const environment = {
   // Passed through by name only; the Worker validates it at run time.
   ACCESS_TEAM_DOMAIN: "https://team.example.com",
   ACCESS_POLICY_AUD: "a".repeat(64),
+  ACCESS_ADMIN_IDENTITIES: "admin@example.com",
   INTAKE_TOKEN: "synthetic-intake-token",
   APPLICATION_BASE_URL: "https://app.example.com",
 };
@@ -72,6 +74,10 @@ const declared = (env) => [
 const replacedVars = ["OTLP_EXPORT_ENDPOINT", "PUBLIC_HOSTED_ASSET_ORIGIN"];
 
 describe("self-hosted workerd configuration", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it.each(SERVICES)("binds or names as unbound every %s declaration", (service) => {
     const rendered = serviceBindings(manifest, service, environment).join("\n");
     const missing = declared(wrangler.env[service]).filter(
@@ -89,8 +95,10 @@ describe("self-hosted workerd configuration", () => {
 
     expect(config).not.toContain("grafana");
     expect(config).not.toContain(environment.INTAKE_TOKEN);
+    expect(config).not.toContain(environment.ACCESS_ADMIN_IDENTITIES);
     expect(config).not.toContain("app-outbound");
     expect(config).toContain('fromEnvironment = "INTAKE_TOKEN"');
+    expect(config).toContain('fromEnvironment = "ACCESS_ADMIN_IDENTITIES"');
   });
 
   it("gives each surface its own port and service", () => {
@@ -109,8 +117,52 @@ describe("self-hosted workerd configuration", () => {
   it.each([
     [{ ...environment, ACCESS_POLICY_AUD: "" }, "ACCESS_POLICY_AUD"],
     [{ ...environment, APPLICATION_BASE_URL: "http://localhost:8787" }, "https://"],
+    [{ ...environment, ACCESS_ADMIN_IDENTITIES: undefined }, "ACCESS_ADMIN_IDENTITIES"],
+    [{ ...environment, ACCESS_ADMIN_IDENTITIES: "" }, "ACCESS_ADMIN_IDENTITIES"],
+    [{ ...environment, ACCESS_ADMIN_IDENTITIES: "   " }, "ACCESS_ADMIN_IDENTITIES"],
+    [{ ...environment, ACCESS_ADMIN_IDENTITIES: " , , " }, "ACCESS_ADMIN_IDENTITIES"],
+    [
+      { ...environment, ACCESS_ADMIN_IDENTITIES: "", ALLOW_OPEN_BOOTSTRAP: "false" },
+      "ACCESS_ADMIN_IDENTITIES",
+    ],
+    [
+      { ...environment, ACCESS_ADMIN_IDENTITIES: "", ALLOW_OPEN_BOOTSTRAP: "0" },
+      "ACCESS_ADMIN_IDENTITIES",
+    ],
+    [
+      { ...environment, ACCESS_ADMIN_IDENTITIES: "", ALLOW_OPEN_BOOTSTRAP: "yes" },
+      "ACCESS_ADMIN_IDENTITIES",
+    ],
   ])("refuses to start without safe settings", (env, message) => {
+    expect(() => requireEnvironment(env)).toThrow(message);
     expect(() => renderServeConfig(manifest, env, { dataDirectory: "/data" })).toThrow(message);
+  });
+
+  it.each([
+    { ...environment, ACCESS_ADMIN_IDENTITIES: " , admin@example.com , " },
+    { ...environment, ACCESS_ADMIN_IDENTITIES: "admin@example.com", ALLOW_OPEN_BOOTSTRAP: "true" },
+  ])("allows startup with configured admin identities without warning", (env) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const config = renderServeConfig(manifest, env, { dataDirectory: "/data" });
+
+    expect(config).toContain('fromEnvironment = "ACCESS_ADMIN_IDENTITIES"');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...environment, ACCESS_ADMIN_IDENTITIES: undefined, ALLOW_OPEN_BOOTSTRAP: "true" },
+    { ...environment, ACCESS_ADMIN_IDENTITIES: "", ALLOW_OPEN_BOOTSTRAP: "1" },
+    { ...environment, ACCESS_ADMIN_IDENTITIES: " , , ", ALLOW_OPEN_BOOTSTRAP: " TRUE " },
+  ])("allows startup in open bootstrap mode with explicit opt-in and emits a warning", (env) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const config = renderServeConfig(manifest, env, { dataDirectory: "/data" });
+
+    expect(config).not.toContain('fromEnvironment = "ACCESS_ADMIN_IDENTITIES"');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("ALLOW_OPEN_BOOTSTRAP");
+    expect(warn.mock.calls[0]?.[0]).toContain("ACCESS_ADMIN_IDENTITIES");
   });
 
   it("cannot be broken out of a text literal", () => {
