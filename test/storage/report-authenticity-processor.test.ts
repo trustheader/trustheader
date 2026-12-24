@@ -290,6 +290,73 @@ describe("report authenticity processor integration", () => {
       "unknown",
     ]);
   });
+
+  it("emits source enrichment and spoof observations when an authenticity replay completes", async () => {
+    const replay = replayReportDatabase([replayPoint("192.0.2.1", 100)]);
+    const order: string[] = [];
+    const enrichSource = vi.fn(async () => {
+      order.push("enrichSource");
+    });
+    const observeSpoof = vi.fn(async () => {
+      order.push("observeSpoof");
+    });
+    const failingXml = aggregateXml().replace("<dkim>pass</dkim>", "<dkim>fail</dkim>");
+    const processor = createArchivedReportProcessor({
+      archive: archiveWith(failingXml),
+      reports: replay.database,
+      triage: triageDatabase(),
+      analytics: { writeDataPoint: () => undefined },
+      rollupBudgetFactory: () => ({ remaining: 250 }),
+      maxDecompressedBytes: 1024 * 1024,
+      now: () => new Date("2026-08-20T00:01:00.000Z"),
+      enrichSource,
+      observeSpoof,
+    });
+
+    await processor.process(message(), 1);
+
+    expect(replay.snapshot()).toMatchObject({ state: "completed" });
+    expect(order).toEqual(["enrichSource", "observeSpoof"]);
+    expect(observeSpoof).toHaveBeenCalledOnce();
+    expect(observeSpoof).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "default",
+        observationKey: "41:0",
+        reportId: 41,
+        sourceIp: "192.0.2.1",
+        volume: 100,
+        verdict: "dkim-fail-spf-fail",
+        policyDomain: "example.invalid",
+        reporterOrg: "Synthetic Reporter",
+      }),
+    );
+  });
+
+  it("does not emit spoof observations when an authenticity replay fails or is cancelled", async () => {
+    const replay = replayReportDatabase([
+      replayPoint("192.0.2.1", 60),
+      replayPoint("192.0.2.2", 40),
+    ]);
+    const observeSpoof = vi.fn(async () => undefined);
+    const failingXml = aggregateXml().replace("<dkim>pass</dkim>", "<dkim>fail</dkim>");
+    const processor = createArchivedReportProcessor({
+      archive: archiveWith(failingXml),
+      reports: replay.database,
+      triage: triageDatabase(),
+      analytics: {
+        writeDataPoint(): void {
+          replay.cancel();
+        },
+      },
+      rollupBudgetFactory: () => ({ remaining: 250 }),
+      maxDecompressedBytes: 1024 * 1024,
+      now: () => new Date("2026-08-20T00:01:00.000Z"),
+      observeSpoof,
+    });
+
+    await expect(processor.process(message(), 1)).rejects.toThrow("claim was lost or cancelled");
+    expect(observeSpoof).not.toHaveBeenCalled();
+  });
 });
 
 function processorWithoutActivity(

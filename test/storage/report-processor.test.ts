@@ -192,6 +192,44 @@ it("hands only observed double-fail aggregate rows to spoof clustering after sou
   );
 });
 
+it("does not emit spoof observations or source enrichment for an excluded unauthenticated aggregate report", async () => {
+  const reports = storingReportDatabase();
+  const batch = vi.spyOn(reports, "batch");
+  const analyticsPoints: unknown[] = [];
+  const enrichSource = vi.fn(async () => undefined);
+  const observeSpoof = vi.fn(async () => undefined);
+  const processor = createArchivedReportProcessor({
+    archive: archiveWith(aggregateXml({ includeReporterEmail: true, failAuth: true })),
+    reports,
+    triage: capturingTriageDatabase([]),
+    analytics: {
+      writeDataPoint(point): void {
+        analyticsPoints.push(point);
+      },
+    },
+    rollupBudgetFactory: () => ({ remaining: 250 }),
+    maxDecompressedBytes: 1024 * 1024,
+    enrichSource,
+    observeSpoof,
+  });
+
+  await processor.process(
+    {
+      ...messageBody("excluded-spoof-observation"),
+      r2Key: "raw/dmarc-aggregate/2026-08-18/excluded-spoof-observation.xml",
+      ingestOrigin: "smtp",
+    },
+    1,
+  );
+
+  const commands = batch.mock.calls[0]?.[0] ?? [];
+  const reportInsert = commands.find((command) => command.sql.includes("INSERT INTO report ("));
+  expect(reportInsert?.params.at(-1)).toBe("exclude");
+  expect(analyticsPoints).toEqual([]);
+  expect(enrichSource).not.toHaveBeenCalled();
+  expect(observeSpoof).not.toHaveBeenCalled();
+});
+
 it("flushes source enrichment and spoof observations per attachment before a later attachment fails", async () => {
   const reportA = aggregateXml({ includeReporterEmail: true, failAuth: true })
     .replace("synthetic-report", "synthetic-report-a")

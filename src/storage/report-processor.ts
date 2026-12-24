@@ -35,9 +35,9 @@ import { recordDmarcAggregateArrival } from "./aggregate-arrivals";
 import type { AnalyticsWriter } from "./analytics";
 import {
   closedFailureCode,
+  isFailureSensitiveIngestMessage,
   PermanentQueueFailure,
   redactFailureSensitiveMessage,
-  isFailureSensitiveIngestMessage,
 } from "./queue-consumer";
 import {
   claimPendingAuthenticityReplay,
@@ -620,6 +620,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           ingestOrigin: message.ingestOrigin ?? "smtp",
           storageAdmission: result.status,
         });
+        let replayCompleted = false;
         if (result.status === "duplicate") {
           await safeTelemetry(() => options.telemetry?.deduped(message, "dmarc-aggregate"));
           await recordResolvedDuplicateTriage(options.triage, {
@@ -650,11 +651,12 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
                 },
               );
               const updatedAt = now().toISOString();
+              const completed = replayResult.failed === 0 && replayResult.overflow === 0;
               await finishAuthenticityReplay(
                 options.reports,
                 message.tenantId,
                 result.reportId,
-                replayResult.failed === 0 && replayResult.overflow === 0
+                completed
                   ? {
                       state: "completed",
                       claimToken: replayClaim.claimToken,
@@ -667,6 +669,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
                       updatedAt,
                     },
               );
+              replayCompleted = completed;
               for (const issue of rollupTriageIssues(replayResult)) {
                 await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
               }
@@ -695,17 +698,15 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           attachmentIndex,
           resolvedAt: now().toISOString(),
         });
-        if (result.status === "stored") {
+        const includedForDownstream =
+          (result.status === "stored" && result.includedInAnalytics) || replayCompleted;
+        if (result.status === "stored" && result.includedInAnalytics) {
           const rollup = await writeReportRollups(options.analytics, result.rollups, rollupBudget);
           for (const issue of rollupTriageIssues(rollup)) {
             await triage(issue.kind, issue.errorCode, issue.errorDetail, aggregatePolicyDomain);
           }
         }
-        if (
-          result.status === "stored" &&
-          result.rollups.length > 0 &&
-          options.enrichSource !== undefined
-        ) {
+        if (includedForDownstream && options.enrichSource !== undefined) {
           for (const { row } of parsed.data.records) {
             const ip = row.sourceIp;
             if (ip === null || enrichedSources.has(ip)) continue;
@@ -729,7 +730,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             }
           }
         }
-        if (result.status === "stored" && options.observeSpoof !== undefined) {
+        if (includedForDownstream && options.observeSpoof !== undefined) {
           const periodStart = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.begin);
           const periodEnd = reportPeriodTimestamp(parsed.data.reportMetadata.dateRange.end);
           for (const [recordIndex, record] of parsed.data.records.entries()) {

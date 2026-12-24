@@ -1,11 +1,11 @@
 import { createD1ProbeAddressStore } from "../features/probe/repository";
 import {
+  isDnsName,
   isRecipientWithinReportingDomain,
   isValidEnvelopeAddress,
-  isDnsName,
   normalizeDomain,
-  parseRecipientEnvelopeAddress,
   parseIngestRecipientIdentity,
+  parseRecipientEnvelopeAddress,
 } from "../ingest/addressing";
 import { PreQueueDurableInbox } from "../ingest/durable-inbox/object";
 import { FIXED_PRE_QUEUE_DURABLE_INBOX_ID } from "../ingest/durable-inbox/state-machine";
@@ -228,6 +228,7 @@ export function createIngestHandler({
       try {
         admission = await decideSmtpAdmission({
           recipient: message.to,
+          sender: message.from,
           maximum,
           limiter,
         });

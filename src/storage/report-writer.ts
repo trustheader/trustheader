@@ -80,6 +80,8 @@ export interface StoredAggregateReport {
   readonly reportId: number;
   readonly detailRowCount: number;
   readonly rollups: readonly RollupPoint[];
+  readonly effectiveDisposition: "include" | "exclude";
+  readonly includedInAnalytics: boolean;
 }
 
 export interface UnmonitoredAggregateReport {
@@ -503,11 +505,14 @@ export async function writeAggregateReport(
     }
     throw error;
   }
+  const includedInAnalytics = effectiveDisposition === "include";
   return {
     status: "stored",
     reportId,
     detailRowCount: input.report.records.length,
-    rollups: effectiveDisposition === "exclude" ? [] : rollups,
+    rollups: includedInAnalytics ? rollups : [],
+    effectiveDisposition,
+    includedInAnalytics,
   };
 }
 

@@ -36,6 +36,8 @@ describe("production report authenticity persistence", () => {
       status: "stored",
       reportId: 1800,
       rollups: [],
+      effectiveDisposition: "exclude",
+      includedInAnalytics: false,
     });
     const commands = batch.mock.calls[0]?.[0] ?? [];
     const reportInsert = requiredCommand(commands, "INSERT INTO report");
@@ -116,7 +118,12 @@ describe("production report authenticity persistence", () => {
       { idGenerator: sequentialIds(1925) },
     );
 
-    expect(result).toMatchObject({ status: "stored", reportId: 1925 });
+    expect(result).toMatchObject({
+      status: "stored",
+      reportId: 1925,
+      effectiveDisposition: "include",
+      includedInAnalytics: true,
+    });
     if (result.status !== "stored") throw new Error("Expected a stored report.");
     expect(result.rollups).toHaveLength(1);
     const commands = batch.mock.calls[0]?.[0] ?? [];
