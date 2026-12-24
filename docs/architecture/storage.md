@@ -65,19 +65,20 @@ names below are verified against `migrations/`.
 | Monitored domains | `monitored_domain`, `domain_change`, `domain_dns_snapshot`, `domain_dns_snapshot_record` |
 | Assessment runs | `assessment_run`, `assessment_finding` |
 
-**Duplicate report suppression is a database constraint, not application logic.** The `report` table
-carries `UNIQUE (tenant_id, report_type, reporter_email, external_report_id, period_start,
-period_end)` (`migrations/0016_report_identity.sql:332-335`, the current shape after the table was
-rebuilt from the original `0001_initial.sql` constraint). An `INSERT` that collides on that tuple is
-a duplicate by construction. The write path also looks for the identity first, to avoid needless work.
+**Duplicate report suppression** uses both a lookup and database indexes. For non-TLS reports the
+identity is the tenant, report type, reporter address, report ID and period. For TLS reports it also
+includes the policy domain, normalised envelope sender and content digest. TLS reports with the same
+reporter, policy domain, ID and period but different content or envelope sender are both retained;
+the later report gets a `conflicting-report-identity` warning (`src/features/tls/report-writer.ts`,
+`migrations/0106_tlsrpt_report_identity.sql`).
 
 **An untrusted aggregate report does not hold its identity against a trusted one.** Anyone can send a
 report with a guessed identity. When an operator upload or a report with a verified sender arrives and the
 stored report is excluded from analytics, the write path does two things in one transaction. It adds
 `[superseded by report <id>]` to the untrusted report's external ID, and it stores the new report under the
 identity. The untrusted report keeps its rows and raw message, and an
-authenticity refresh leaves it excluded while its replacement is stored. TLS and failure reports carry no sender
-evidence that could rank one above another, so the first one stored keeps the identity.
+authenticity refresh leaves it excluded while its replacement is stored. Failure reports carry no
+sender evidence that could rank one above another, so the first one stored keeps the identity.
 
 ## KV
 

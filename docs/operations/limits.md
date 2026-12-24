@@ -56,6 +56,11 @@ Failure-report parsing has narrower, type-specific limits:
 
 These limits and their enforcement are defined in `src/ingest/parse/failure.ts`.
 
+TLS report storage rejects a report with more than 100 policies, more than 1000 failure details,
+or a session-count field outside `0` to `1000000000`. All policies must name the same policy
+domain, and the reporting period must be ordered, non-negative and end no more than 86400 seconds
+after receipt (`src/features/tls/report-writer.ts`). These checks run after parsing.
+
 Each receipt shares one cardinality budget across decoding, parsing, and storage. Exceeding a budget
 causes a hostile-input rejection (`src/ingest/budget.ts`).
 
@@ -83,12 +88,17 @@ and report import answer `400` in both cases.
 
 | Surface | Limit | Key | Rejection behaviour |
 | --- | --- | --- | --- |
-| SMTP report ingest | 120 messages per 60 seconds (`INGEST_RECIPIENT_WINDOW_LIMIT`) | One normalized recipient; the stored limiter key is a SHA-256 digest of that recipient | The SMTP message is rejected before archival or queueing (`wrangler.jsonc`, `src/ingest/smtp-admission.ts`, `src/workers/ingest.ts`). |
+| SMTP report ingest | 120 messages per 60 seconds per recipient, with a 30-message sender-domain sub-budget at that default (`INGEST_RECIPIENT_WINDOW_LIMIT`) | Normalised recipient, and normalised recipient plus envelope sender domain; limiter keys are SHA-256 digests | The SMTP message is rejected before archival or queueing (`wrangler.jsonc`, `src/ingest/smtp-admission.ts`, `src/workers/ingest.ts`). |
 | Public SMTP TLS report HTTP endpoint | 100 requests per 60 seconds | Tenant and client address | The endpoint returns `429` with `Retry-After: 60`; a missing client address is not admitted (`wrangler.jsonc`, `src/workers/public.ts`, `src/ingest/tlsrpt-http.ts`). |
 | Authenticated application API | 100 admitted requests in a rolling 60-second window | Verified Access subject, or verified service common name | The API returns `429` with a calculated `Retry-After` value (`src/coordination/authenticated-api-rate-limiter.ts`, `src/api/rate-limit.ts`). |
 
 Rate limits are admission controls, not a substitute for the content and size ceilings above. When a
 required limiter binding is unavailable, the SMTP ingest path fails closed (`src/workers/ingest.ts`).
+
+For other recipient limits, the sender-domain target is one quarter of the configured limit,
+rounded down to at least one. The rate limiter uses a weighted increment, so the effective limit is
+the configured limit divided by that increment, rounded up. A recipient limit of one has only the
+shared recipient budget. Empty and invalid envelope sender domains each share their own sub-budget.
 
 ### Inbound-copy admission
 

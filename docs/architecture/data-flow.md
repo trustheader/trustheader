@@ -77,9 +77,9 @@ Hop-by-hop, with the file at each step:
 6. **Parse** — the detected report type selects `parseAggregateReport`, `parseFailureReport` or
    `parseTlsRptReport` (`src/ingest/parse`).
 7. **Store** — parsed rows, authenticity evidence and any non-fatal parser warnings are written to
-   D1 (`src/storage/report-writer.ts`); duplicate reports are suppressed by a database uniqueness
-   constraint rather than an application-level check (see [Storage and queues](storage.md)).
-8. **Rollup** — successfully stored reports are rolled up into Analytics Engine
+   D1 (`src/storage/report-writer.ts`); duplicate handling uses a lookup and database indexes
+   (see [Storage and queues](storage.md)).
+8. **Rollup** - aggregate reports included in analytics are rolled up into Analytics Engine
    (`src/storage/report-rollup.ts`).
 9. **Enrich** — observed source IPs from the stored rows are enriched (reverse DNS,
    forward-confirmed reverse DNS, ASN) after the write, capped at 100 sources per message

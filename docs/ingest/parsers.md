@@ -55,6 +55,7 @@ element consumes the shared parsed-child cardinality budget.
 | `empty-element` | An optional element is present but empty, or self-closing | Treated as absent (`null`) |
 | `mixed-case-enum` | An enum value (disposition, DKIM/SPF result, policy field, etc.) is not lowercase | Value is lowercased and stored |
 | `invalid-integer` / `integer-out-of-range` | A numeric field is not a valid or in-range integer | Value stored as `null` |
+| `count-capped` | A record's message count exceeds `1000000000` | Stored as `1000000000`; derived counts can therefore understate the submitted count |
 | `ipv6-normalized` | A source IP used a non-canonical IPv6 form (compressed or fully expanded) | Stored in canonical form |
 | `xml-tag-mismatch` | A closing tag name did not match its opener | Parser recovers using its own stack, not the mismatched name |
 | `missing-selector` | A DKIM authentication result has no `<selector>` child | `selector` stored as `null`; the rest of the result is kept |
@@ -70,8 +71,8 @@ element consumes the shared parsed-child cardinality budget.
 
 All of the deviations above (except the fatal ones) are exercised against real-reporter shapes in
 `test/fixtures/ingest/deviations/`, whose manifest marks each as `observedInWild: true` — including
-duplicate report IDs across separate report bodies (handled at storage time by content hash, not by
-this parser rejecting the second occurrence) and both the compressed and fully-expanded IPv6
+duplicate report IDs across separate report bodies (handled at storage time, not by this parser
+rejecting the second occurrence) and both the compressed and fully-expanded IPv6
 representations.
 
 **Open-enum policy.** `unknown-reason-type` is the concrete instance of a general rule: a value from
@@ -163,8 +164,10 @@ the report.
 | `legacy-field-name` | A failure detail uses `additional-info-uri` instead of `additional-information` | The legacy RFC 8460 field name is accepted as an alias |
 | `ipv6-normalized` | `sending-mta-ip` or `receiving-ip` used a non-canonical IPv6 form | Stored in canonical form |
 | `empty-field` | An optional string field is present but empty after trimming | Treated as absent (`null`) |
-| `invalid-period` | The report's date range starts after it ends | Report is still stored; the period is retained as parsed |
+| `invalid-period` | The report's date range starts after it ends | The parser retains the period and warns; storage rejects the report |
 | `invalid-field` / `missing-field` | A field has the wrong JSON type, or an optional field is entirely absent | Optional fields become `null`; a required field at this position fails the enclosing object |
+
+Storage also applies the [TLS report limits](../operations/limits.md#decoder-and-receipt-limits).
 
 **`no-policy-found` and `policy-string`.** RFC 8460 §4.4 defines three policy types
 (`tlsa`, `sts`, `no-policy-found`); `policy-string` encodes the policy that was applied, so when no

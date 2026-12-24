@@ -25,7 +25,7 @@ tenant, except `inbound-spoof-observed`, which belongs to one monitored domain.
 | Rule type (`ruleType`) | Detects | Compares against | Threshold defaults |
 |---|---|---|---|
 | `compliance-posture-regression` | A statistically significant drop in DMARC-aligned pass rate between two periods, or a drop in assessment score. | Baseline vs. comparison period, restricted to reporters present in both periods; a two-proportion z-test at the 95% confidence level (z ≥ 1.96) gates the alignment-rate signal. | `minimumDropPercentagePoints`: 10. `minimumComparedMessages`: 100 (evaluated messages required in both periods). |
-| `failure-spike-delivery-health` | A statistically significant spike in authentication failure rate, or any TLS delivery failure — with a certificate-expiry failure always taking severity `critical` over other TLS failure types. | A rolling baseline of daily failure-rate measurements vs. the current comparison period; same z ≥ 1.96 significance gate. | `minimumBaselineDays`: 7. `minimumSpikePercentagePoints`: 5. `minimumComparedMessages`: 100. |
+| `failure-spike-delivery-health` | A statistically significant spike in authentication failure rate, or a registered TLS delivery failure with a positive count - with a certificate-expiry failure always taking severity `critical` over other TLS failure types. | A rolling baseline of daily failure-rate measurements vs. the current comparison period; same z ≥ 1.96 significance gate. | `minimumBaselineDays`: 7. `minimumSpikePercentagePoints`: 5. `minimumComparedMessages`: 100. |
 | `dns-drift-policy-downgrade` | An unattributed change to a policy-relevant DNS record (`dmarc`, `spf`, `dkim`, `mx`, `mta-sts`, `tls-rpt`) between two consecutive stored DNS snapshots for a domain. | The two most recent domain DNS snapshots; a change already matched to a recorded `domain_change` row in the same window is treated as attributed and excluded. | Domain-scoped; no separate numeric threshold — every unattributed drift in a tracked record kind is a candidate. |
 | `new-sender` | A source IP sending at meaningful volume for a domain that has not sent before, and is not **authorized**, muted, or already seen inside the comparison window. | Messages from that source in the comparison window against message-count and prior-observation state. | `threshold` (volume floor): 5 messages. `comparisonWindowDays`: 1. |
 | `no-report` | No qualifying report received for an active, non-intentionally-non-sending domain within the expected reporting interval. | The domain's report-expectation start time and its most recent qualifying report receipt. | `DEFAULT_EXPECTED_REPORT_INTERVAL_SECONDS`: 86,400 (24 hours); bounded between 1 second and 31,536,000 seconds (365 days). |
@@ -44,6 +44,11 @@ tenant, except `inbound-spoof-observed`, which belongs to one monitored domain.
 | `lookalike-correspondent-observed` | A received message from a domain that looks like one of yours. | Each message copied to a receiving channel. | `threshold`: 1. |
 | `first-contact-surge` | A spike in mail from new senders at one receiving channel. See [Spike in mail from new senders](#spike-in-mail-from-new-senders). | The number of new senders in a UTC day against the usual number for that receiving channel. | `threshold`: 5 new senders. |
 | `reply-to-mismatch` | A received message whose Reply-To address uses a different domain from its sender. | Each message copied to a receiving channel. | `threshold`: 1. |
+
+Failure-spike evaluation continues for DMARC when TLS evaluation is unavailable. Any resulting event
+includes `tlsEvaluationUnavailable: true` in its detail. TLS event detail lists at most 100 MX hosts;
+`mxHostsTruncated: true` means further hosts were omitted. For certificate-expiry events, the list
+contains hosts associated with expiry failures.
 
 ### Alerts about one received message
 

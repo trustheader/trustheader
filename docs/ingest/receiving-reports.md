@@ -88,12 +88,11 @@ rejected sender never causes an archive write.
 
 | Entry point | Binding | Key | On rejection |
 |---|---|---|---|
-| Mail (SMTP) | `INGEST_RATE_LIMITER` | SHA-256 of `dmarc-reporties:smtp-recipient:v1:<lowercased recipient>` (`src/ingest/smtp-admission.ts:15`), budget size from `INGEST_RECIPIENT_WINDOW_LIMIT` | `setReject("recipient admission budget exceeded")` |
+| Mail (SMTP) | `INGEST_RATE_LIMITER` | Hashed recipient and recipient/sender-domain keys; see [admission limits](../operations/limits.md#admission-and-api-rate-limits) | `setReject("recipient admission budget exceeded")` |
 | HTTPS (`/v1/tls`) | `TLSRPT_RATE_LIMITER` | `<tenantId>:<cf-connecting-ip>` | `429` with `Retry-After: 60`; a request with no client address is never admitted |
 
-The mail key is a hash of the recipient rather than the sender, so the budget is per
-reporting address, not per reporting organisation — a sender cannot exhaust another sender's budget
-by targeting the same address, but many senders reporting to the same address share one budget.
+Mail must pass both the sender-domain sub-budget and the shared recipient budget. Other sender
+domains can still be rejected when their shared recipient budget is exhausted.
 
 ## Format detection
 

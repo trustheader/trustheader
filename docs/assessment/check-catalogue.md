@@ -176,6 +176,10 @@ supporting provider applies its own eligibility and display policy on top, so a 
 never guarantees a logo is actually shown. Remediate by publishing a valid BIMI assertion only after
 DMARC is fully enforced.
 
+Logo validation rejects inline style and base URI attributes and external resource references. Logo
+and certificate retrieval requires a public HTTPS destination whose resolved addresses are public.
+Correct the asset or its destination if the assessment reports that it cannot retrieve or validate it.
+
 **`bimi-certificate`** inspects the mark certificate a BIMI assertion points to for expiry and
 mark/domain match. Certificate type is inferred from the certificate's own `markType` claim rather
 than issuer-authenticated, and full certificate-chain validation is not performed because this
@@ -237,3 +241,9 @@ It is bounded this tightly because CT observation is cron-only and shares one in
 budget across every monitored domain: the budget stays below the query provider's free hourly
 allowance when several domains are monitored from the same invocation, rather than scaling
 unboundedly with tenant count.
+
+A candidate is skipped for the current sweep when its response is invalid, exceeds 1048576 bytes,
+or reaches the page limit. Transient query failures are retried on later runs; after three consecutive
+stalls at the same candidate, monitoring advances past it. The `lookalike-monitoring-complete` log
+includes `skippedCandidates` with each candidate and reason. A skipped candidate has incomplete
+coverage for that sweep.
