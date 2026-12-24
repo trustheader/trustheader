@@ -387,4 +387,107 @@ describe("scheduled lookalike per-invocation budget", () => {
       logs.mockRestore();
     }
   });
+
+  it("advances past a candidate with an oversized response across scheduled runs", async () => {
+    const { env, kv } = syntheticEnvironment(["alpha.invalid"], { queryBudget: "2" });
+    const queriedDomains: string[] = [];
+    let blockedCandidate: string | null = null;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const domain = new URL(String(input)).searchParams.get("domain") ?? "";
+      queriedDomains.push(domain);
+      if (queriedDomains.length === 2 && blockedCandidate === null) {
+        blockedCandidate = domain;
+      }
+      if (domain === blockedCandidate) {
+        const payload = JSON.stringify([
+          {
+            id: "oversized-1",
+            not_before: "2026-08-20T11:00:00Z",
+            not_after: "2026-09-20T11:00:00Z",
+            dns_names: Array.from(
+              { length: 9_000 },
+              (_, index) => `${String(index).padStart(60, "x")}.${"y".repeat(60)}.${domain}`,
+            ),
+          },
+        ]);
+        return new Response(payload, {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "content-length": String(Buffer.byteLength(payload)),
+          },
+        });
+      }
+      return new Response("[]", { status: 200 });
+    });
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      const firstCursor = JSON.parse(
+        kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}",
+      ) as { nextStartAt?: number };
+      expect(firstCursor.nextStartAt).toBe(2);
+
+      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      const secondCursor = JSON.parse(
+        kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}",
+      ) as { nextStartAt?: number };
+      expect(secondCursor.nextStartAt).toBe(4);
+      expect(queriedDomains.length).toBe(4);
+      expect(new Set(queriedDomains).size).toBe(4);
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
+  it("retries transient provider failures briefly before advancing past a persistently failing candidate", async () => {
+    const { env, kv } = syntheticEnvironment(["alpha.invalid"], { queryBudget: "2" });
+    const queriedDomains: string[] = [];
+    let failingCandidate: string | null = null;
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const domain = new URL(String(input)).searchParams.get("domain") ?? "";
+      queriedDomains.push(domain);
+      if (queriedDomains.length === 2 && failingCandidate === null) {
+        failingCandidate = domain;
+      }
+      if (domain === failingCandidate) {
+        return new Response("upstream error", { status: 503, headers: { "retry-after": "0" } });
+      }
+      return new Response("[]", { status: 200 });
+    });
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      // Run 1: candidate 0 succeeds, candidate 1 fails transiently -> cursor pauses at 1.
+      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(
+        (
+          JSON.parse(kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}") as {
+            nextStartAt?: number;
+          }
+        ).nextStartAt,
+      ).toBe(1);
+
+      // Run 2: candidate 1 fails again -> cursor still pauses at 1 for retry.
+      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(
+        (
+          JSON.parse(kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}") as {
+            nextStartAt?: number;
+          }
+        ).nextStartAt,
+      ).toBe(1);
+
+      // Run 3: consecutive stall threshold reached -> cursor advances past candidate 1.
+      await runScheduledLookalikeMonitoring(env, { fetcher, minIntervalMs: 0 });
+      expect(
+        (
+          JSON.parse(kv.get("lookalike:cursor:v1:tenant-synthetic:alpha.invalid") ?? "{}") as {
+            nextStartAt?: number;
+          }
+        ).nextStartAt,
+      ).toBe(2);
+    } finally {
+      logs.mockRestore();
+    }
+  });
 });

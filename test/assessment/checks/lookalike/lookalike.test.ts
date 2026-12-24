@@ -423,6 +423,41 @@ describe("bounded CT candidate queries", () => {
     expect(result.nextStartAt).toBe(1);
     expect(result.exhausted).toBe(false);
   });
+
+  it("advances past a candidate with an oversized or malformed response so later candidates are checked", async () => {
+    const oversizedBody = trackedOversizedResponse(1_048_577, "[]");
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const domain = urlFromFetchInput(input).searchParams.get("domain");
+      if (domain === "b.invalid") {
+        return Promise.resolve(oversizedBody.response);
+      }
+      if (domain === "c.invalid") {
+        return Promise.resolve(new Response("{not-json", { status: 200 }));
+      }
+      return Promise.resolve(new Response("[]", { status: 200 }));
+    });
+    const client = createPrimaryCtClient({
+      fetcher,
+      now: () => NOW,
+      sleep: () => Promise.resolve(),
+      minIntervalMs: 0,
+      maxRetries: 2,
+    });
+    const names = ["a.invalid", "b.invalid", "c.invalid", "d.invalid"];
+
+    const first = await queryCtCandidates(client, names, { maxQueries: 2, startAt: 0 });
+    expect(first.nextStartAt).toBe(2);
+    expect(first.exhausted).toBe(false);
+
+    const second = await queryCtCandidates(client, names, {
+      maxQueries: 2,
+      startAt: first.nextStartAt,
+    });
+    expect(second.results.map(({ candidate }) => candidate)).toEqual(["c.invalid", "d.invalid"]);
+    expect(second.exhausted).toBe(true);
+    // An oversized response is deterministic per candidate and must not trigger provider retries.
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe("community CT supplement", () => {
