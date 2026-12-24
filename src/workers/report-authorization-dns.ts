@@ -558,6 +558,8 @@ async function applyProofOperation(
   if (validatedResolverEndpoints(env) === null) return { status: "unavailable" };
   try {
     const canonicalProposed = canonicalValues(proposed);
+    // Count before the active check and the provider read, so a later reservation is always noticed.
+    const operationCount = await targetOperationCount(env.DB, tenantId, name, type);
     const active = await activeProofOperation(env.DB, tenantId, name, type);
     if (active === "ambiguous") return { status: "unavailable" };
     if (active !== null) {
@@ -590,7 +592,7 @@ async function applyProofOperation(
       expectedCurrent,
       proposed: canonicalProposed,
     } satisfies ExactValueDnsOperation;
-    const reservation = await reserveProofOperation(env.DB, candidate);
+    const reservation = await reserveProofOperation(env.DB, candidate, operationCount);
     if (reservation === "ambiguous") return { status: "unavailable" };
     if (reservation !== "inserted") {
       return sameValues(reservation.proposed, canonicalProposed)
@@ -644,14 +646,33 @@ async function activeProofOperation(
   return (await fingerprintFor(operation)) === fingerprint ? operation : "ambiguous";
 }
 
+async function targetOperationCount(
+  database: D1Database,
+  tenantId: string,
+  name: string,
+  type: string,
+): Promise<number> {
+  const row = (await database
+    .prepare(
+      "SELECT COUNT(*) AS count FROM dns_operation WHERE tenant_id = ? AND name = ? AND record_type = ?",
+    )
+    .bind(tenantId, name, type)
+    .first()) as { count?: unknown } | null;
+  if (typeof row?.count !== "number") throw new Error("DNS operation count is unavailable");
+  return row.count;
+}
+
 /**
  * Atomically reserves an otherwise-unclaimed proof target. The existing
  * fingerprint unique index is proposal-scoped, so it cannot prevent two
- * different proof proposals racing for the same DNS name.
+ * different proof proposals racing for the same DNS name. The count refuses a
+ * reservation whose provider read may predate an operation that has since
+ * finished. Operation rows are kept, so the count only grows.
  */
 async function reserveProofOperation(
   database: D1Database,
   input: ExactValueDnsOperation,
+  operationCount: number,
 ): Promise<"inserted" | ExactValueDnsOperation | "ambiguous"> {
   const fingerprint = await fingerprintFor(input);
   const inserted = await database
@@ -665,7 +686,11 @@ async function reserveProofOperation(
          SELECT 1 FROM dns_operation
           WHERE tenant_id = ? AND name = ? AND record_type = ?
             AND state IN ('reserved', 'published')
-       )`,
+       )
+       AND (
+         SELECT COUNT(*) FROM dns_operation
+          WHERE tenant_id = ? AND name = ? AND record_type = ?
+       ) = ?`,
     )
     .bind(
       input.operationId,
@@ -679,6 +704,10 @@ async function reserveProofOperation(
       input.tenantId,
       input.name,
       input.type,
+      input.tenantId,
+      input.name,
+      input.type,
+      operationCount,
     )
     .run();
   if (inserted.meta.changes === 1) return "inserted";
