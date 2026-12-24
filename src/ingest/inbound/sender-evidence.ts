@@ -25,10 +25,20 @@ export function isInboundSenderHmac(value: unknown): value is string {
 
 export function parseHeaderFromIdentity(value: string | undefined): InboundSenderIdentity | null {
   if (value === undefined) return null;
-  const bracketed = /^(.*?)<\s*([^<>]+)\s*>$/u.exec(value.trim());
-  const address = normalizedMailbox(bracketed?.[2] ?? value);
+  const trimmed = value.trim();
+  let rawAddress = trimmed;
+  let rawDisplayName = "";
+  if (trimmed.endsWith(">")) {
+    const openIndex = trimmed.lastIndexOf("<");
+    if (openIndex !== -1) {
+      const candidate = trimmed.slice(openIndex + 1, -1).trim();
+      if (candidate.includes("<") || candidate.includes(">")) return null;
+      rawAddress = candidate;
+      rawDisplayName = trimmed.slice(0, openIndex).trim();
+    }
+  }
+  const address = normalizedMailbox(rawAddress);
   if (address === null) return null;
-  const rawDisplayName = bracketed?.[1]?.trim() ?? "";
   const displayName = rawDisplayName.replace(/^"|"$/gu, "").trim();
   return { address, displayName: displayName === "" ? null : displayName };
 }
@@ -41,13 +51,18 @@ export function classifyDisplayNameMismatch(
   const display = identity.displayName.trim().toLowerCase();
   const localPart = identity.address.slice(0, identity.address.lastIndexOf("@"));
   if (display === identity.address || display === localPart) return "match";
-  const claimedAddresses = display.match(/[^\s<>(),;]+@[^\s<>(),;]+/gu) ?? [];
+  const claimedAddresses = display.split(/[\s<>(),;]+/u).filter(hasInteriorAtSign);
   if (claimedAddresses.length > 0) {
     return claimedAddresses.some((candidate) => normalizedMailbox(candidate) === identity.address)
       ? "match"
       : "mismatch";
   }
   return "unassessable";
+}
+
+function hasInteriorAtSign(token: string): boolean {
+  const atIndex = token.indexOf("@", 1);
+  return atIndex !== -1 && atIndex < token.length - 1;
 }
 
 function normalizedMailbox(value: string): string | null {

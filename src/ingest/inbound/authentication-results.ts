@@ -95,51 +95,54 @@ export class AuthenticationHeaderError extends Error {
 // IANA Email Authentication Result Names, checked 2026-08-30 against the
 // registry updated 2026-05-22. Deprecated entries remain registered entries;
 // callers may decide separately whether they are useful.
-const registeredResults: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
-  arc: new Set(["none", "pass", "fail"]),
-  auth: new Set(["none", "pass", "fail", "temperror", "permerror"]),
-  dkim: new Set(["none", "pass", "fail", "policy", "neutral", "temperror", "permerror"]),
-  "dkim-adsp": new Set([
-    "discard",
-    "fail",
-    "none",
-    "nxdomain",
-    "pass",
-    "permerror",
-    "temperror",
-    "unknown",
-  ]),
-  "dkim-atps": new Set(["fail", "none", "pass", "permerror", "temperror"]),
-  dmarc: new Set(["none", "pass", "fail", "temperror", "permerror"]),
-  dnswl: new Set(["none", "pass", "permerror", "temperror"]),
-  domainkeys: new Set(["neutral", "none", "pass", "permerror", "policy", "temperror"]),
-  iprev: new Set(["pass", "fail", "temperror", "permerror"]),
-  rrvs: new Set(["fail", "none", "pass", "permerror", "temperror", "unknown"]),
-  "sender-id": new Set([
-    "fail",
-    "hardfail",
-    "neutral",
-    "none",
-    "pass",
-    "permerror",
-    "policy",
-    "softfail",
-    "temperror",
-  ]),
-  smime: new Set(["fail", "neutral", "none", "pass", "permerror", "policy", "temperror"]),
-  spf: new Set([
-    "none",
-    "neutral",
-    "pass",
-    "fail",
-    "hardfail",
-    "softfail",
-    "policy",
-    "temperror",
-    "permerror",
-  ]),
-  vbr: new Set(["fail", "none", "pass", "permerror", "temperror"]),
-});
+const registeredResults: ReadonlyMap<string, ReadonlySet<string>> = new Map<
+  string,
+  ReadonlySet<string>
+>([
+  ["arc", new Set(["none", "pass", "fail"])],
+  ["auth", new Set(["none", "pass", "fail", "temperror", "permerror"])],
+  ["dkim", new Set(["none", "pass", "fail", "policy", "neutral", "temperror", "permerror"])],
+  [
+    "dkim-adsp",
+    new Set(["discard", "fail", "none", "nxdomain", "pass", "permerror", "temperror", "unknown"]),
+  ],
+  ["dkim-atps", new Set(["fail", "none", "pass", "permerror", "temperror"])],
+  ["dmarc", new Set(["none", "pass", "fail", "temperror", "permerror"])],
+  ["dnswl", new Set(["none", "pass", "permerror", "temperror"])],
+  ["domainkeys", new Set(["neutral", "none", "pass", "permerror", "policy", "temperror"])],
+  ["iprev", new Set(["pass", "fail", "temperror", "permerror"])],
+  ["rrvs", new Set(["fail", "none", "pass", "permerror", "temperror", "unknown"])],
+  [
+    "sender-id",
+    new Set([
+      "fail",
+      "hardfail",
+      "neutral",
+      "none",
+      "pass",
+      "permerror",
+      "policy",
+      "softfail",
+      "temperror",
+    ]),
+  ],
+  ["smime", new Set(["fail", "neutral", "none", "pass", "permerror", "policy", "temperror"])],
+  [
+    "spf",
+    new Set([
+      "none",
+      "neutral",
+      "pass",
+      "fail",
+      "hardfail",
+      "softfail",
+      "policy",
+      "temperror",
+      "permerror",
+    ]),
+  ],
+  ["vbr", new Set(["fail", "none", "pass", "permerror", "temperror"])],
+]);
 
 interface ParsedProperties {
   readonly identityProperties: readonly AuthenticationIdentityProperty[];
@@ -353,7 +356,7 @@ function parseReceivedSpfValue(
 ): AuthenticationObservation {
   const segments = splitStructured(value, limits.commentDepth);
   const result = /^([a-z][a-z0-9_-]*)\b/i.exec(segments[0] ?? "")?.[1]?.toLowerCase();
-  if (result === undefined || !registeredResults.spf?.has(result)) {
+  if (result === undefined || !registeredResults.get("spf")?.has(result)) {
     throw new AuthenticationHeaderError("malformed-received-spf");
   }
   chargeResult(budget, limits);
@@ -432,7 +435,7 @@ function classifyResult(
   dialect: AuthenticationDialect,
   deviations: AuthenticationDialectDeviation[],
 ): AuthenticationObservation["resultClass"] {
-  if (registeredResults[method]?.has(result) === true) return "registered";
+  if (registeredResults.get(method)?.has(result) === true) return "registered";
   if (dialect === "microsoft-365-provisional") {
     if (method === "compauth" && ["none", "pass", "fail", "softpass"].includes(result)) {
       deviations.push("receiver-extension-method");
