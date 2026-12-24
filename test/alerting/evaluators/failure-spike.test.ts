@@ -609,6 +609,99 @@ describe("failure-spike evaluator", () => {
       value: 19,
     });
   });
+
+  it("preserves failure-rate ratios when oversized comparison totals exceed MAX_SAFE_INTEGER", async () => {
+    const database = fakeDatabase(
+      [],
+      [
+        Array.from({ length: 14 }, (_, index) => ({
+          tenant_id: "tenant-a",
+          bucket_day: `2026-08-${String(index + 1).padStart(2, "0")}`,
+          failed_messages: 2e15,
+          evaluated_messages: 4e15,
+        })),
+        Array.from({ length: 3 }, (_, index) => ({
+          tenant_id: "tenant-a",
+          bucket_day: `2026-08-${String(index + 17).padStart(2, "0")}`,
+          failed_messages: 2e15,
+          evaluated_messages: 4e15,
+        })),
+        [],
+        [],
+        [],
+        [],
+      ],
+    );
+
+    const evaluator = createFailureSpikeEvaluator(createD1FailureSpikeProvider(database));
+    await expect(evaluator.evaluate(context({ comparisonWindowDays: 3 }))).resolves.toBeNull();
+  });
+
+  it("preserves real authentication spikes and weighted baselines above MAX_SAFE_INTEGER", async () => {
+    const spikeDb = fakeDatabase(
+      [],
+      [
+        Array.from({ length: 14 }, (_, index) => ({
+          tenant_id: "tenant-a",
+          bucket_day: `2026-08-${String(index + 1).padStart(2, "0")}`,
+          failed_messages: 1e15,
+          evaluated_messages: 4e15,
+        })),
+        Array.from({ length: 3 }, (_, index) => ({
+          tenant_id: "tenant-a",
+          bucket_day: `2026-08-${String(index + 17).padStart(2, "0")}`,
+          failed_messages: 2e15,
+          evaluated_messages: 4e15,
+        })),
+        [{ tenant_id: "tenant-a", source_ip: "192.0.2.10" }],
+        [],
+        [],
+        [],
+      ],
+    );
+
+    const spikeSignal = await createFailureSpikeEvaluator(
+      createD1FailureSpikeProvider(spikeDb),
+    ).evaluate(context({ comparisonWindowDays: 3 }));
+
+    expect(spikeSignal).toMatchObject({
+      eventType: "authentication-failure-spike",
+      severity: "warn",
+      value: 25,
+    });
+    expect(JSON.parse(spikeSignal?.detail ?? "{}")).toMatchObject({
+      baselineFailurePercent: 25,
+      comparisonFailurePercent: 50,
+    });
+
+    const weightedSteadyDb = fakeDatabase(
+      [],
+      [
+        Array.from({ length: 14 }, (_, index) => ({
+          tenant_id: "tenant-a",
+          bucket_day: `2026-08-${String(index + 1).padStart(2, "0")}`,
+          failed_messages: index < 7 ? 0 : 4e15,
+          evaluated_messages: 4e15,
+        })),
+        Array.from({ length: 3 }, (_, index) => ({
+          tenant_id: "tenant-a",
+          bucket_day: `2026-08-${String(index + 17).padStart(2, "0")}`,
+          failed_messages: 2e15,
+          evaluated_messages: 4e15,
+        })),
+        [],
+        [],
+        [],
+        [],
+      ],
+    );
+
+    await expect(
+      createFailureSpikeEvaluator(createD1FailureSpikeProvider(weightedSteadyDb)).evaluate(
+        context({ comparisonWindowDays: 3 }),
+      ),
+    ).resolves.toBeNull();
+  });
 });
 
 function evaluatorFor(

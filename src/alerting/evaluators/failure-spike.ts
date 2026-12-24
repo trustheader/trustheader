@@ -169,16 +169,41 @@ export function createD1FailureSpikeProvider(database: TenantDatabase): FailureS
         tlsEvaluationFailed = true;
       }
 
-      const baseline = baselineResult.rows.map((value) => rateRow(value, tenantId));
-      const comparisonMeasurements = comparisonResult.rows.map((value) => rateRow(value, tenantId));
-      const comparison = comparisonMeasurements.reduce(
+      const rawBaseline = baselineResult.rows.map((value) => rawRateRow(value, tenantId));
+      const rawComparison = comparisonResult.rows.map((value) => rawRateRow(value, tenantId));
+      const totalBaselineEvaluated = rawBaseline.reduce(
+        (sum, row) => sum + row.evaluatedMessages,
+        0,
+      );
+      const baselineScale =
+        totalBaselineEvaluated > Number.MAX_SAFE_INTEGER
+          ? Number.MAX_SAFE_INTEGER / totalBaselineEvaluated
+          : 1;
+      const baseline = rawBaseline.map((row) => ({
+        ...scaleRateTotals(row.failedMessages, row.evaluatedMessages, baselineScale),
+        authenticallyIncludedMessages: row.authenticallyIncludedMessages,
+        operatorIncludedMessages: row.operatorIncludedMessages,
+        unassessedMessages: row.unassessedMessages,
+      }));
+
+      const rawComparisonTotals = rawComparison.reduce(
         (total, measurement) => ({
-          failedMessages: saturatingAdd(total.failedMessages, measurement.failedMessages),
-          evaluatedMessages: saturatingAdd(total.evaluatedMessages, measurement.evaluatedMessages),
+          failedMessages: total.failedMessages + measurement.failedMessages,
+          evaluatedMessages: total.evaluatedMessages + measurement.evaluatedMessages,
         }),
         { failedMessages: 0, evaluatedMessages: 0 },
       );
-      const reportInclusionMessageCounts = [...baseline, ...comparisonMeasurements].reduce<{
+      const comparisonScale =
+        rawComparisonTotals.evaluatedMessages > Number.MAX_SAFE_INTEGER
+          ? Number.MAX_SAFE_INTEGER / rawComparisonTotals.evaluatedMessages
+          : 1;
+      const comparison = scaleRateTotals(
+        rawComparisonTotals.failedMessages,
+        rawComparisonTotals.evaluatedMessages,
+        comparisonScale,
+      );
+
+      const reportInclusionMessageCounts = [...rawBaseline, ...rawComparison].reduce<{
         authenticallyIncluded: number;
         operatorIncluded: number;
         unassessed: number;
@@ -196,7 +221,7 @@ export function createD1FailureSpikeProvider(database: TenantDatabase): FailureS
 
       return {
         baseline,
-        comparison: comparisonMeasurements.length === 0 ? null : comparison,
+        comparison: rawComparison.length === 0 ? null : comparison,
         responsibleSources: sourceResult.rows.map((value) =>
           stringField(tenantRow(value, tenantId), "source_ip"),
         ),
@@ -364,19 +389,52 @@ async function boundedQuery(
   };
 }
 
-function rateRow(value: unknown, tenantId: string) {
+function rawRateRow(value: unknown, tenantId: string) {
   const row = tenantRow(value, tenantId);
   return {
-    failedMessages: saturatedIntegerField(row, "failed_messages"),
-    evaluatedMessages: saturatedIntegerField(row, "evaluated_messages"),
+    failedMessages: nonNegativeFiniteField(row, "failed_messages"),
+    evaluatedMessages: nonNegativeFiniteField(row, "evaluated_messages"),
     authenticallyIncludedMessages: optionalIntegerField(row, "authentically_included_messages"),
     operatorIncludedMessages: optionalIntegerField(row, "operator_included_messages"),
     unassessedMessages: optionalIntegerField(row, "unassessed_messages"),
   };
 }
 
+function scaleRateTotals(
+  failed: number,
+  evaluated: number,
+  scale: number,
+): { readonly failedMessages: number; readonly evaluatedMessages: number } {
+  if (scale >= 1) {
+    return {
+      failedMessages: failed,
+      evaluatedMessages: evaluated,
+    };
+  }
+  const scaledEvaluated = Math.min(Number.MAX_SAFE_INTEGER, Math.round(evaluated * scale));
+  const scaledFailed =
+    failed <= evaluated
+      ? Math.min(scaledEvaluated, Math.round(failed * scale))
+      : Math.round(failed * scale);
+  return {
+    failedMessages: scaledFailed,
+    evaluatedMessages: scaledEvaluated,
+  };
+}
+
 function optionalIntegerField(row: Readonly<Record<string, unknown>>, name: string): number {
   return row[name] === undefined ? 0 : saturatedIntegerField(row, name);
+}
+
+function nonNegativeFiniteField(row: Readonly<Record<string, unknown>>, name: string): number {
+  const value = row[name];
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`failure-spike ${name} is invalid`);
+  }
+  if (value <= Number.MAX_SAFE_INTEGER && !Number.isSafeInteger(value)) {
+    throw new Error(`failure-spike ${name} is invalid`);
+  }
+  return value;
 }
 
 function tenantRow(value: unknown, tenantId: string): Readonly<Record<string, unknown>> {
