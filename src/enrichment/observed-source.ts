@@ -42,6 +42,7 @@ export interface ObservedSourceEnrichmentDependencies {
   readonly resolveEntity?: (input: {
     readonly ip: string;
     readonly ptr: string | null;
+    readonly ptrConfirmed: boolean;
     readonly asn: number | null;
     readonly networkOperator: string | null;
   }) => SourceEntityIdentity;
@@ -81,9 +82,11 @@ export async function enrichObservedSource(
   const reverse = await resolveReverseDnsFailOpen(source.ip, dependencies);
   const ip = reverse.address;
   const asn = await resolveAsnFailOpen(ip, dependencies);
+  const ptrConfirmed = reverse.state === "confirmed";
   const entity = dependencies.resolveEntity?.({
     ip,
-    ptr: reverse.ptr,
+    ptr: ptrConfirmed ? reverse.ptr : null,
+    ptrConfirmed,
     asn: asn.lookup?.asn ?? null,
     networkOperator: asn.lookup?.operator ?? null,
   });

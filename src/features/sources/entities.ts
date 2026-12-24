@@ -233,6 +233,7 @@ export function resolveSourceEntityIdentity(input: {
   readonly ip: string;
   readonly providerKey: string | null;
   readonly ptr: string | null;
+  readonly ptrConfirmed: boolean;
   readonly asn: number | null;
   readonly networkOperator: string | null;
   readonly publicSuffixIndex?: Pick<PublicSuffixIndex, "organisationalDomain">;
@@ -246,7 +247,7 @@ export function resolveSourceEntityIdentity(input: {
       weak: false,
     });
   }
-  if (input.ptr !== null && input.publicSuffixIndex !== undefined) {
+  if (input.ptr !== null && input.ptrConfirmed === true && input.publicSuffixIndex !== undefined) {
     try {
       const baseDomain = input.publicSuffixIndex.organisationalDomain(input.ptr);
       if (baseDomain !== null) {
