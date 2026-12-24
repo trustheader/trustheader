@@ -928,9 +928,10 @@ describe("report-authorization exact-value state machine", () => {
     ]);
 
     expect(results).toContainEqual({ status: "verified" });
-    expect(results).toSatisfy((items: Array<{ status: string }>) =>
-      items.some(({ status }) => status === "unavailable" || status === "already-verified"),
-    );
+    // A retry that finds the operation already published finishes its read-back, so both may verify.
+    for (const { status } of results) {
+      expect(["verified", "already-verified", "unavailable"]).toContain(status);
+    }
     expect(replace).toHaveBeenCalledTimes(1);
     expect(
       sqlite
@@ -942,6 +943,71 @@ describe("report-authorization exact-value state machine", () => {
     ).toMatchObject({ count: 1 });
     sqlite.close();
   });
+
+  it.each([
+    { finished: "completely", heldStatus: "unavailable" },
+    { finished: "up to its read-back", heldStatus: "verified" },
+  ])(
+    "calls the provider once when a concurrent proof runs $finished during a provider read",
+    async ({ finished, heldStatus }) => {
+      const sqlite = schema();
+      const database = d1(sqlite);
+      let current = ["old"];
+      const heldRead = Promise.withResolvers<void>();
+      const readStarted = Promise.withResolvers<void>();
+      const heldReadBack = Promise.withResolvers<void>();
+      const readBackStarted = Promise.withResolvers<void>();
+      const read = vi
+        .fn<ExactValueDnsPublisher["read"]>(async () => current)
+        .mockImplementationOnce(async () => {
+          const observed = current;
+          readStarted.resolve();
+          await heldRead.promise;
+          return observed;
+        });
+      const replace = vi.fn<ExactValueDnsPublisher["replace"]>(
+        async (_name, _type, expected, proposed) => {
+          if (same(current, proposed)) return "already-applied";
+          if (!same(current, expected)) return "stale-current";
+          current = [...proposed];
+          return "applied";
+        },
+      );
+      const readBack = vi
+        .fn(async () => ({ status: "verified" as const, values: current }))
+        .mockImplementationOnce(async () => {
+          readBackStarted.resolve();
+          await heldReadBack.promise;
+          return { status: "verified" as const, values: current };
+        });
+      const runtime = { createPublisher: () => ({ read, replace }), readBack };
+      const env = { ...environment(database), DNS_PROOF_ALLOWLIST: operation.name };
+      const input = { name: operation.name, type: "TXT", value: "scratch" } as const;
+
+      const held = proofScratchWrite(env as never, { tenantId }, input, runtime);
+      await readStarted.promise;
+      const other = proofScratchWrite(env as never, { tenantId }, input, runtime);
+      await readBackStarted.promise;
+      if (finished === "completely") {
+        heldReadBack.resolve();
+        await other;
+      }
+      heldRead.resolve();
+      const heldResult = await held;
+      heldReadBack.resolve();
+
+      expect(replace).toHaveBeenCalledTimes(1);
+      expect(heldResult).toEqual({ status: heldStatus });
+      await expect(other).resolves.toEqual({ status: "verified" });
+      expect(sqlite.prepare("SELECT state FROM dns_operation").all()).toMatchObject([
+        { state: "read-back-ok" },
+      ]);
+      expect(
+        sqlite.prepare("SELECT COUNT(*) AS count FROM dns_operation_ledger").get(),
+      ).toMatchObject({ count: 1 });
+      sqlite.close();
+    },
+  );
 
   it("resumes an existing published proof operation through read-back with one ledger row", async () => {
     const sqlite = schema();
