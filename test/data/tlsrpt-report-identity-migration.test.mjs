@@ -34,37 +34,42 @@ describe("TLS-RPT report identity migration 0106", () => {
         policyDomain: "alpha.example.invalid",
         envelopeFrom: "",
         sha256: "1".repeat(64),
+        contentSha256: "a".repeat(64),
         r2Key: "raw/tlsrpt/2026-08-20/alpha.json",
       });
       insertTlsReport(database, {
         policyDomain: "beta.example.invalid",
         envelopeFrom: "",
         sha256: "1".repeat(64),
+        contentSha256: "a".repeat(64),
         r2Key: "raw/tlsrpt/2026-08-20/beta.json",
       });
 
-      // Same policy domain and identity with a different digest also stores (conflict preserved).
+      // Same policy domain and identity with a different content digest also stores (conflict preserved).
       insertTlsReport(database, {
         policyDomain: "alpha.example.invalid",
         envelopeFrom: "",
         sha256: "2".repeat(64),
+        contentSha256: "b".repeat(64),
         r2Key: "raw/tlsrpt/2026-08-20/alpha-conflict.json",
       });
 
-      // Same policy domain, identity, and digest with a different provenance also stores.
+      // Same policy domain, identity, and content digest with a different provenance also stores.
       insertTlsReport(database, {
         policyDomain: "alpha.example.invalid",
         envelopeFrom: "sender@reporter.example.invalid",
-        sha256: "1".repeat(64),
+        sha256: "3".repeat(64),
+        contentSha256: "a".repeat(64),
         r2Key: "raw/tlsrpt/2026-08-20/alpha-email.eml",
       });
 
-      // Exact retransmission (same policy domain, identity, provenance, and digest) is rejected.
+      // Same policy domain, identity, provenance, and decoded content digest is rejected even when raw sha256 differs.
       expect(() =>
         insertTlsReport(database, {
           policyDomain: "alpha.example.invalid",
           envelopeFrom: "",
-          sha256: "1".repeat(64),
+          sha256: "9".repeat(64),
+          contentSha256: "a".repeat(64),
           r2Key: "raw/tlsrpt/2026-08-20/alpha-duplicate.json",
         }),
       ).toThrow();
@@ -122,11 +127,32 @@ describe("TLS-RPT report identity migration 0106", () => {
       database.exec(readMigration("0106_tlsrpt_report_identity.sql"));
       database.exec("COMMIT");
 
-      expect(graphRows(database)).toEqual(rowsBefore);
+      const expectedRowsAfter = {
+        ...rowsBefore,
+        report: rowsBefore.report.map((serialized) => {
+          const row = JSON.parse(serialized);
+          return JSON.stringify({
+            ...row,
+            content_sha256: row.report_type === "tlsrpt" ? row.sha256 : null,
+          });
+        }),
+      };
+      expect(graphRows(database)).toEqual(expectedRowsAfter);
       expect(
         database.prepare("SELECT * FROM diagnostics_daily_counters ORDER BY tenant_id, day").all(),
       ).toEqual(countersBefore);
-      expect(graphColumnInventory(database)).toEqual(columnsBefore);
+      expect(graphColumnInventory(database)).toEqual([
+        ...columnsBefore.filter((column) => column.table === "report"),
+        {
+          table: "report",
+          name: "content_sha256",
+          type: "TEXT",
+          notnull: 0,
+          dflt_value: null,
+          pk: 0,
+        },
+        ...columnsBefore.filter((column) => column.table !== "report"),
+      ]);
       expect(allTriggerInventory(database)).toEqual(triggersBefore);
       expect(graphForeignKeyInventory(database)).toEqual(foreignKeysBefore);
       expect(reportCounts(database)).toEqual(reportCountsBefore);
@@ -180,7 +206,7 @@ describe("TLS-RPT report identity migration 0106", () => {
             "period_start",
             "period_end",
             "authenticity_envelope_from",
-            "sha256",
+            "content_sha256",
           ],
         },
       ].sort((left, right) =>
@@ -212,19 +238,19 @@ function readMigration(name) {
   return readFileSync(join(migrationsDirectory, name), "utf8");
 }
 
-function insertTlsReport(database, { policyDomain, envelopeFrom, sha256, r2Key }) {
+function insertTlsReport(database, { policyDomain, envelopeFrom, sha256, contentSha256, r2Key }) {
   database
     .prepare(
       `INSERT INTO report (
          tenant_id, report_type, reporter_email, external_report_id,
          policy_domain, period_start, period_end, r2_key, schema_generation,
-         received_at, record_count, sha256, authenticity_envelope_from
+         received_at, record_count, sha256, authenticity_envelope_from, content_sha256
        ) VALUES (
          'default', 'tlsrpt', 'tls@example.invalid', 'shared-tls-id',
-         ?, 100, 200, ?, 'rfc8460', '2026-08-20T00:00:00Z', 1, ?, ?
+         ?, 100, 200, ?, 'rfc8460', '2026-08-20T00:00:00Z', 1, ?, ?, ?
        )`,
     )
-    .run(policyDomain, r2Key, sha256, envelopeFrom);
+    .run(policyDomain, r2Key, sha256, envelopeFrom, contentSha256);
 }
 
 function seedCompleteReportGraph(database) {

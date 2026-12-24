@@ -400,6 +400,11 @@ CREATE TABLE report_replacement_0106 (
         'arc-sealed-receipt', 'operator-upload'
       )
     ),
+  content_sha256 TEXT
+    CHECK (
+      content_sha256 IS NULL OR
+      (length(content_sha256) = 64 AND content_sha256 = lower(content_sha256))
+    ),
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id) REFERENCES tenant (tenant_id)
 );
@@ -433,7 +438,8 @@ INSERT INTO report_replacement_0106 (
   authenticity_excluded_by_default,
   authenticity_effective_disposition,
   raw_deleted_at,
-  authenticity_provenance_source
+  authenticity_provenance_source,
+  content_sha256
 )
 SELECT
   id,
@@ -464,7 +470,8 @@ SELECT
   authenticity_excluded_by_default,
   authenticity_effective_disposition,
   raw_deleted_at,
-  authenticity_provenance_source
+  authenticity_provenance_source,
+  CASE WHEN report_type = 'tlsrpt' THEN sha256 ELSE NULL END
 FROM report;
 
 -- Fail before deleting anything if any staging copy lost a row.
@@ -832,7 +839,7 @@ CREATE UNIQUE INDEX report_identity_tlsrpt
     period_start,
     period_end,
     authenticity_envelope_from,
-    sha256
+    content_sha256
   )
   WHERE report_type = 'tlsrpt';
 

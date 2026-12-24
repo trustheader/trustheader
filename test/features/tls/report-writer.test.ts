@@ -34,7 +34,7 @@ describe("TLS-RPT report writer", () => {
 
     expect(batch).toHaveBeenCalledOnce();
     expect(lookups[1]?.sql).toContain(
-      "SELECT tenant_id, id, sha256, authenticity_envelope_from FROM report",
+      "SELECT tenant_id, id, sha256, content_sha256, authenticity_envelope_from FROM report",
     );
     expect(lookups[0]?.params).toEqual(["default", "example.invalid"]);
     expect(lookups[1]?.params).toEqual([
@@ -44,6 +44,7 @@ describe("TLS-RPT report writer", () => {
       "synthetic-tlsrpt-001",
       1_786_924_800,
       1_787_011_199,
+      expect.stringMatching(/^[0-9a-f]{64}$/u),
       "b".repeat(64),
       "reports@reporter.example.invalid",
     ]);
@@ -53,6 +54,9 @@ describe("TLS-RPT report writer", () => {
     expect(commands[1]?.sql).toContain("INSERT INTO report_warning");
     expect(commands[2]?.sql).toContain("INSERT INTO tlsrpt_policy");
     expect(commands[3]?.sql).toContain("INSERT INTO tlsrpt_failure");
+    const insertedContentDigest = commands[0]?.params[14];
+    expect(insertedContentDigest).toMatch(/^[0-9a-f]{64}$/u);
+    expect(insertedContentDigest).not.toBe("b".repeat(64));
     expect(commands[0]?.params).toEqual([
       100,
       "default",
@@ -68,6 +72,7 @@ describe("TLS-RPT report writer", () => {
       256,
       "b".repeat(64),
       "reports@reporter.example.invalid",
+      insertedContentDigest,
     ]);
     expect(commands[1]?.params).toEqual([
       "default",
@@ -561,6 +566,60 @@ describe("TLS-RPT report writer", () => {
     ).toBe(true);
   });
 
+  it("deduplicates identical decoded TLS-RPT content even when the outer archive digest differs", async () => {
+    let storedContentDigest: string | null = null;
+    const batches: (readonly SqlCommand[])[] = [];
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        if (command.sql.includes("FROM monitored_domain")) {
+          return Promise.resolve({ tenant_id: "default", is_active: 1 } as T);
+        }
+        if (storedContentDigest === null) {
+          return Promise.resolve(null);
+        }
+        return Promise.resolve({
+          tenant_id: "default",
+          id: 100,
+          sha256: "b".repeat(64),
+          content_sha256: storedContentDigest,
+          authenticity_envelope_from: "reports@reporter.example.invalid",
+        } as T);
+      },
+      batch: async (commands) => {
+        batches.push(commands);
+        storedContentDigest = String(commands[0]?.params[14] ?? "");
+      },
+    };
+
+    const first = await writeTlsRptReport(database, reportInput(), {
+      idGenerator: sequentialIds(100),
+    });
+    expect(first).toEqual({
+      status: "stored",
+      reportId: 100,
+      policyCount: 1,
+      failureDetailCount: 1,
+    });
+    expect(batches[0]?.[0]?.params[12]).toBe("b".repeat(64));
+
+    const resentWithDifferentOuterDigest = await writeTlsRptReport(
+      database,
+      {
+        ...reportInput(),
+        r2Key: "raw/tlsrpt/2026-08-18/synthetic-resent.gz",
+        sha256: "e".repeat(64),
+      },
+      { idGenerator: sequentialIds(200) },
+    );
+    expect(resentWithDifferentOuterDigest).toEqual({
+      status: "duplicate",
+      reportId: 100,
+      policyCount: 1,
+      failureDetailCount: 1,
+    });
+    expect(batches).toHaveLength(1);
+  });
+
   it("re-throws a write error when a conflicting identity exists rather than returning duplicate", async () => {
     let lookupCount = 0;
     const database: ReportDatabase = {
@@ -576,6 +635,7 @@ describe("TLS-RPT report writer", () => {
                 tenant_id: "default",
                 id: 41,
                 sha256: "c".repeat(64),
+                content_sha256: "d".repeat(64),
                 authenticity_envelope_from: "reports@reporter.example.invalid",
               } as T),
         );

@@ -62,8 +62,8 @@ const insertReportSql = `
     id, tenant_id, report_type, reporter_org, reporter_email,
     external_report_id, policy_domain, period_start, period_end, r2_key,
     schema_generation, received_at, record_count, raw_size, sha256,
-    authenticity_envelope_from
-  ) VALUES (?, ?, 'tlsrpt', ?, ?, ?, ?, ?, ?, ?, 'rfc8460', ?, ?, ?, ?, ?)
+    authenticity_envelope_from, content_sha256
+  ) VALUES (?, ?, 'tlsrpt', ?, ?, ?, ?, ?, ?, ?, 'rfc8460', ?, ?, ?, ?, ?, ?)
 `;
 
 const insertWarningPrefixSql = `
@@ -109,11 +109,13 @@ export async function writeTlsRptReport(
     return { status: "unmonitored", policyDomain: fields.policyDomain };
   }
 
+  const contentSha256 = await canonicalTlsRptContentSha256(fields, input.report);
   const identityMatch = await findIdentityMatch(
     database,
     input.tenantId,
     fields,
     envelopeFrom,
+    contentSha256,
     input.sha256,
   );
   if (identityMatch?.kind === "duplicate") {
@@ -200,6 +202,7 @@ export async function writeTlsRptReport(
         input.rawSize,
         input.sha256,
         envelopeFrom,
+        contentSha256,
       ],
     },
     ...batchMultiRowInserts(insertWarningPrefixSql, 6, warningRows),
@@ -218,6 +221,7 @@ export async function writeTlsRptReport(
       input.tenantId,
       fields,
       envelopeFrom,
+      contentSha256,
       input.sha256,
     );
     if (concurrentMatch?.kind === "duplicate") {
@@ -371,15 +375,17 @@ async function findIdentityMatch(
   tenantId: string,
   fields: RequiredReportFields,
   envelopeFrom: string,
-  sha256: string,
+  contentSha256: string,
+  rawSha256: string,
 ): Promise<IdentityMatch | null> {
   const existing = await database.first<{
     readonly tenant_id: string;
     readonly id: number;
     readonly sha256: string | null;
+    readonly content_sha256?: string | null;
     readonly authenticity_envelope_from: string | null;
   }>({
-    sql: `SELECT tenant_id, id, sha256, authenticity_envelope_from FROM report
+    sql: `SELECT tenant_id, id, sha256, content_sha256, authenticity_envelope_from FROM report
       WHERE tenant_id = ?
         AND report_type = 'tlsrpt'
         AND policy_domain = ?
@@ -389,7 +395,7 @@ async function findIdentityMatch(
         AND period_end = ?
       ORDER BY
         CASE
-          WHEN sha256 = ?
+          WHEN (COALESCE(content_sha256, sha256) = ? OR sha256 = ?)
             AND lower(trim(trim(COALESCE(authenticity_envelope_from, '')), '<>')) = ?
           THEN 0
           ELSE 1
@@ -403,7 +409,8 @@ async function findIdentityMatch(
       fields.externalReportId,
       fields.periodStart,
       fields.periodEnd,
-      sha256,
+      contentSha256,
+      rawSha256,
       envelopeFrom,
     ],
   });
@@ -411,13 +418,59 @@ async function findIdentityMatch(
   if (existing.tenant_id !== tenantId) {
     throw new Error("TLS-RPT writer lookup crossed its tenant boundary");
   }
+  const storedContentDigest = existing.content_sha256 ?? existing.sha256;
+  const sameContent = storedContentDigest === contentSha256 || existing.sha256 === rawSha256;
   if (
-    existing.sha256 === sha256 &&
+    sameContent &&
     normalizeEnvelopeFrom(existing.authenticity_envelope_from ?? "") === envelopeFrom
   ) {
     return { kind: "duplicate", id: existing.id };
   }
   return { kind: "conflict", id: existing.id };
+}
+
+async function canonicalTlsRptContentSha256(
+  fields: RequiredReportFields,
+  report: ParsedTlsRptReport,
+): Promise<string> {
+  const canonical = JSON.stringify({
+    organizationName: fields.reporterOrg,
+    contactInfo: fields.reporterEmail,
+    reportId: fields.externalReportId,
+    policyDomain: fields.policyDomain,
+    periodStart: fields.periodStart,
+    periodEnd: fields.periodEnd,
+    policies: report.policies.map((entry) => {
+      const policyFields = requiredPolicyFields(entry, fields.policyDomain);
+      return {
+        policyType: policyFields.policyType,
+        policyString: entry.policy.policyString,
+        policyDomain: fields.policyDomain,
+        mxHost: policyFields.mxHost,
+        successCount: policyFields.successCount,
+        failureCount: policyFields.failureCount,
+        failureDetails: entry.failureDetails.map((failure) => {
+          if (failure.resultType === null || failure.failedSessionCount === null) {
+            invalidParsedReport();
+          }
+          return {
+            resultType: failure.resultType,
+            sendingMtaIp: failure.sendingMtaIp,
+            receivingMxHostname: failure.receivingMxHostname,
+            receivingMxHelo: failure.receivingMxHelo,
+            receivingIp: failure.receivingIp,
+            failedSessionCount: failure.failedSessionCount,
+            additionalInformation: failure.additionalInformation,
+            failureReasonCode: failure.failureReasonCode,
+          };
+        }),
+      };
+    }),
+  });
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical)),
+  );
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function normalizeEnvelopeFrom(value: string): string {
