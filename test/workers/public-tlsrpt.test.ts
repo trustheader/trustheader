@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import type { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   createTlsrptHttpHandler,
@@ -7,6 +8,7 @@ import {
 } from "../../src/ingest/tlsrpt-http";
 import type { ArchiveBucket } from "../../src/storage/archive";
 import { createProcessorHandler } from "../../src/workers/processor";
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("public TLS report HTTPS ingestion", () => {
   it.each([
@@ -249,9 +251,162 @@ describe("public TLS report HTTPS ingestion", () => {
     expect(queries.some(({ sql }) => sql.includes("INSERT INTO tlsrpt_policy"))).toBe(true);
     expect(queries.some(({ sql }) => sql.includes("pre_resolution_ingest_archive"))).toBe(false);
   });
+
+  it("preserves both POST /v1/tls reports and records a conflict warning when identity matches with different content", async () => {
+    const sqlite = migratedDatabase();
+    onTestFinished(() => {
+      sqlite.close();
+    });
+    sqlite.exec(`
+      INSERT INTO monitored_domain (
+        tenant_id, domain, added_at, ingest_mode, report_token, is_active
+      ) VALUES (
+        'default', 'example.invalid', '2026-08-18T00:00:00Z',
+        'central', 'synthetic-token', 1
+      )
+    `);
+    let keyIndex = 0;
+    const harness = createHarness({
+      maximumRawBytes: 8192,
+      keyGenerator: ({ extension }) =>
+        `raw/tlsrpt/2026-08-18/01K2TLSRPT000000000000000${String(++keyIndex)}.${extension}`,
+    });
+    const firstReport = JSON.stringify({
+      "organization-name": "Synthetic Reporter One",
+      "date-range": {
+        "start-datetime": "2026-08-18T00:00:00Z",
+        "end-datetime": "2026-08-18T23:59:59Z",
+      },
+      "contact-info": "tlsrpt@reporter.example.invalid",
+      "report-id": "http-tlsrpt-shared-id",
+      policies: [
+        {
+          policy: {
+            "policy-type": "sts",
+            "policy-string": ["version: STSv1", "mode: enforce"],
+            "policy-domain": "example.invalid",
+          },
+          summary: {
+            "total-successful-session-count": 7,
+            "total-failure-session-count": 0,
+          },
+        },
+      ],
+    });
+    const secondReport = JSON.stringify({
+      "organization-name": "Synthetic Reporter Two",
+      "date-range": {
+        "start-datetime": "2026-08-18T00:00:00Z",
+        "end-datetime": "2026-08-18T23:59:59Z",
+      },
+      "contact-info": "tlsrpt@reporter.example.invalid",
+      "report-id": "http-tlsrpt-shared-id",
+      policies: [
+        {
+          policy: {
+            "policy-type": "sts",
+            "policy-string": ["version: STSv1", "mode: enforce"],
+            "policy-domain": "example.invalid",
+          },
+          summary: {
+            "total-successful-session-count": 5,
+            "total-failure-session-count": 2,
+          },
+          "failure-details": [
+            {
+              "result-type": "certificate-expired",
+              "failed-session-count": 2,
+            },
+          ],
+        },
+      ],
+    });
+
+    const firstResponse = await harness.handler(
+      reportRequest(new TextEncoder().encode(firstReport), "application/tlsrpt+json"),
+      harness.environment,
+    );
+    const secondResponse = await harness.handler(
+      reportRequest(new TextEncoder().encode(secondReport), "application/tlsrpt+json"),
+      harness.environment,
+    );
+    expect(firstResponse.status).toBe(201);
+    expect(secondResponse.status).toBe(201);
+    expect(harness.queued).toHaveLength(2);
+
+    const db = sqliteD1Adapter(sqlite);
+    const acked: number[] = [];
+    const retried: number[] = [];
+    const dlqMessages: unknown[] = [];
+    const consoleLog = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await createProcessorHandler().queue(
+        {
+          queue: "dmarc-ingest",
+          messages: harness.queued.map((body, index) => ({
+            body,
+            attempts: 1,
+            ack: () => acked.push(index + 1),
+            retry: () => retried.push(index + 1),
+          })),
+        } as unknown as MessageBatch,
+        {
+          DB: db,
+          TENANT_COORDINATOR: {
+            getByName: vi.fn(() => ({ scheduleNextRun: vi.fn(async () => undefined) })),
+          },
+          ARCHIVE: harness.environment.ARCHIVE as unknown as R2Bucket,
+          ANALYTICS: { writeDataPoint: vi.fn() } as unknown as AnalyticsEngineDataset,
+          CACHE: {
+            get: vi.fn(async () => null),
+            put: vi.fn(async () => undefined),
+          } as unknown as KVNamespace,
+          REFERENCE_DATA: {} as unknown as R2Bucket,
+          INGEST_DLQ: {
+            send: vi.fn(async (msg: unknown) => {
+              dlqMessages.push(msg);
+            }),
+          } as unknown as Queue,
+          DNS_RESOLVER_PRIMARY: "https://resolver.example.invalid/primary",
+          DNS_RESOLVER_SECONDARY: "https://resolver.example.invalid/secondary",
+          REPORTING_DOMAIN: "reports.example.invalid",
+          MAX_RAW_REPORT_BYTES: "26214400",
+          MAX_DECOMPRESSED_BYTES: "10485760",
+          TELEMETRY_SERVICE_NAME: "dmarc-processor-test",
+        } as unknown as Cloudflare.ProcessorEnv,
+      );
+    } finally {
+      consoleLog.mockRestore();
+    }
+
+    expect(acked).toEqual([1, 2]);
+    expect(retried).toEqual([]);
+    expect(dlqMessages).toEqual([]);
+    expect(
+      sqlite
+        .prepare(
+          "SELECT reporter_org FROM report WHERE report_type = 'tlsrpt' ORDER BY reporter_org",
+        )
+        .all(),
+    ).toEqual([
+      { reporter_org: "Synthetic Reporter One" },
+      { reporter_org: "Synthetic Reporter Two" },
+    ]);
+    expect(
+      sqlite
+        .prepare("SELECT code, path FROM report_warning WHERE code = 'conflicting-report-identity'")
+        .all(),
+    ).toEqual([{ code: "conflicting-report-identity", path: "/report-id" }]);
+  });
 });
 
-function createHarness(options: { admitted?: boolean; maximumRawBytes?: number } = {}) {
+function createHarness(
+  options: {
+    admitted?: boolean;
+    maximumRawBytes?: number;
+    keyGenerator?: (input: { readonly extension: string }) => string;
+  } = {},
+) {
   const events: string[] = [];
   const objects = new Map<string, Uint8Array>();
   const metadata = new Map<string, Record<string, string> | undefined>();
@@ -296,8 +451,9 @@ function createHarness(options: { admitted?: boolean; maximumRawBytes?: number }
     maximumRawBytes: options.maximumRawBytes ?? 64,
     admit,
     now: () => new Date("2026-08-18T05:06:07.000Z"),
-    keyGenerator: ({ extension }) =>
-      `raw/tlsrpt/2026-08-18/01K2TLSRPT0000000000000000.${extension}`,
+    keyGenerator:
+      options.keyGenerator ??
+      (({ extension }) => `raw/tlsrpt/2026-08-18/01K2TLSRPT0000000000000000.${extension}`),
     fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
   });
 
@@ -348,4 +504,65 @@ async function readStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Arra
 async function sha256(value: Uint8Array): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", value);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function sqliteD1Adapter(sqlite: DatabaseSync): D1Database {
+  const bindValues = (values: readonly unknown[]): (string | number | bigint | null)[] =>
+    values.map((value) => {
+      if (
+        value === null ||
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "bigint"
+      ) {
+        return value;
+      }
+      throw new Error("test D1 adapter received a non-SQL binding");
+    });
+
+  return {
+    prepare(sql: string) {
+      let params: readonly unknown[] = [];
+      const statement = {
+        sql,
+        get params() {
+          return params;
+        },
+        bind(...values: unknown[]) {
+          params = values;
+          return statement;
+        },
+        async first<T>() {
+          return (sqlite.prepare(sql).get(...bindValues(params)) ?? null) as T | null;
+        },
+        async all<T>() {
+          return { results: sqlite.prepare(sql).all(...bindValues(params)) as T[] };
+        },
+        async run() {
+          const result = sqlite.prepare(sql).run(...bindValues(params));
+          return { meta: { changes: Number(result.changes) } };
+        },
+      };
+      return statement;
+    },
+    async batch(
+      statements: readonly {
+        readonly sql: string;
+        readonly params: readonly unknown[];
+      }[],
+    ) {
+      sqlite.exec("BEGIN");
+      try {
+        const results = statements.map((statement) => {
+          const result = sqlite.prepare(statement.sql).run(...bindValues(statement.params));
+          return { meta: { changes: Number(result.changes) } };
+        });
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  } as unknown as D1Database;
 }

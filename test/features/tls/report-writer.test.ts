@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-
+import { writeTlsRptReport } from "../../../src/features/tls/report-writer";
 import type { ParsedTlsRptReport } from "../../../src/ingest/parse/tlsrpt";
 import type { ReportDatabase, SqlCommand } from "../../../src/storage/report-writer";
-import { writeTlsRptReport } from "../../../src/features/tls/report-writer";
 
 describe("TLS-RPT report writer", () => {
   it("writes the report, policies, and failures in one ordered transaction", async () => {
@@ -34,14 +33,20 @@ describe("TLS-RPT report writer", () => {
     });
 
     expect(batch).toHaveBeenCalledOnce();
-    expect(lookups[1]?.sql).toContain("SELECT tenant_id, id FROM report");
+    expect(lookups[1]?.sql).toContain(
+      "SELECT tenant_id, id, sha256, content_sha256, authenticity_envelope_from FROM report",
+    );
     expect(lookups[0]?.params).toEqual(["default", "example.invalid"]);
     expect(lookups[1]?.params).toEqual([
       "default",
+      "example.invalid",
       "reports@reporter.example.invalid",
       "synthetic-tlsrpt-001",
       1_786_924_800,
       1_787_011_199,
+      expect.stringMatching(/^[0-9a-f]{64}$/u),
+      "b".repeat(64),
+      "reports@reporter.example.invalid",
     ]);
     const commands = batch.mock.calls[0]?.[0] ?? [];
     expect(commands).toHaveLength(4);
@@ -49,6 +54,9 @@ describe("TLS-RPT report writer", () => {
     expect(commands[1]?.sql).toContain("INSERT INTO report_warning");
     expect(commands[2]?.sql).toContain("INSERT INTO tlsrpt_policy");
     expect(commands[3]?.sql).toContain("INSERT INTO tlsrpt_failure");
+    const insertedContentDigest = commands[0]?.params[14];
+    expect(insertedContentDigest).toMatch(/^[0-9a-f]{64}$/u);
+    expect(insertedContentDigest).not.toBe("b".repeat(64));
     expect(commands[0]?.params).toEqual([
       100,
       "default",
@@ -64,6 +72,7 @@ describe("TLS-RPT report writer", () => {
       256,
       "b".repeat(64),
       "reports@reporter.example.invalid",
+      insertedContentDigest,
     ]);
     expect(commands[1]?.params).toEqual([
       "default",
@@ -334,6 +343,309 @@ describe("TLS-RPT report writer", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "invalid-payload" });
+  });
+
+  it("rejects session totals above the realistic per-field ceiling before database work", async () => {
+    const input = reportInput();
+    const firstPolicy = input.report.policies[0];
+    if (firstPolicy === undefined) throw new Error("fixture policy is required");
+    const first = vi.fn(() => Promise.reject(new Error("database must not be queried")));
+    const batch = vi.fn(() => Promise.reject(new Error("database must not be written")));
+    const database: ReportDatabase = { first, batch };
+
+    await expect(
+      writeTlsRptReport(database, {
+        ...input,
+        report: {
+          ...input.report,
+          policies: [
+            {
+              ...firstPolicy,
+              summary: {
+                ...firstPolicy.summary,
+                totalSuccessfulSessionCount: 1_000_000_001,
+              },
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalid-payload" });
+    await expect(
+      writeTlsRptReport(database, {
+        ...input,
+        report: {
+          ...input.report,
+          policies: [
+            {
+              ...firstPolicy,
+              summary: {
+                ...firstPolicy.summary,
+                totalFailureSessionCount: 1_000_000_001,
+              },
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalid-payload" });
+    expect(first).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it("rejects failure-detail session counts above the realistic per-field ceiling before database work", async () => {
+    const input = reportInput();
+    const firstPolicy = input.report.policies[0];
+    const firstFailure = firstPolicy?.failureDetails[0];
+    if (firstPolicy === undefined || firstFailure === undefined) {
+      throw new Error("fixture policy and failure are required");
+    }
+    const first = vi.fn(() => Promise.reject(new Error("database must not be queried")));
+    const batch = vi.fn(() => Promise.reject(new Error("database must not be written")));
+    const database: ReportDatabase = { first, batch };
+
+    await expect(
+      writeTlsRptReport(database, {
+        ...input,
+        report: {
+          ...input.report,
+          policies: [
+            {
+              ...firstPolicy,
+              failureDetails: [
+                {
+                  ...firstFailure,
+                  failedSessionCount: 1_000_000_001,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalid-payload" });
+    expect(first).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it("accepts session counts at the per-field ceiling", async () => {
+    const input = reportInput();
+    const firstPolicy = input.report.policies[0];
+    const firstFailure = firstPolicy?.failureDetails[0];
+    if (firstPolicy === undefined || firstFailure === undefined) {
+      throw new Error("fixture policy and failure are required");
+    }
+    const batch = vi.fn(() => Promise.resolve());
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        const row = command.sql.includes("FROM monitored_domain")
+          ? { tenant_id: "default", is_active: 1 }
+          : null;
+        return Promise.resolve(row as T | null);
+      },
+      batch,
+    };
+
+    await expect(
+      writeTlsRptReport(database, {
+        ...input,
+        report: {
+          ...input.report,
+          policies: [
+            {
+              ...firstPolicy,
+              summary: {
+                totalSuccessfulSessionCount: 1_000_000_000,
+                totalFailureSessionCount: 1_000_000_000,
+              },
+              failureDetails: [
+                {
+                  ...firstFailure,
+                  failedSessionCount: 1_000_000_000,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ).resolves.toMatchObject({ status: "stored" });
+    expect(batch).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a reporting period ending far in the future relative to receivedAt", async () => {
+    const input = reportInput();
+    const first = vi.fn(() => Promise.reject(new Error("database must not be queried")));
+    const batch = vi.fn(() => Promise.reject(new Error("database must not be written")));
+    const database: ReportDatabase = { first, batch };
+
+    await expect(
+      writeTlsRptReport(database, {
+        ...input,
+        receivedAt: "2026-08-18T01:00:00.000Z",
+        report: {
+          ...input.report,
+          dateRange: {
+            startDatetime: "2026-08-18T00:00:00Z",
+            endDatetime: "2026-08-19T01:00:01Z",
+          },
+        },
+      }),
+    ).rejects.toMatchObject({ code: "invalid-payload" });
+    expect(first).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it("accepts a reporting period ending within the 24-hour clock and timezone skew window", async () => {
+    const input = reportInput();
+    const batch = vi.fn(() => Promise.resolve());
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        const row = command.sql.includes("FROM monitored_domain")
+          ? { tenant_id: "default", is_active: 1 }
+          : null;
+        return Promise.resolve(row as T | null);
+      },
+      batch,
+    };
+
+    await expect(
+      writeTlsRptReport(database, {
+        ...input,
+        receivedAt: "2026-08-18T01:00:00.000Z",
+        report: {
+          ...input.report,
+          dateRange: {
+            startDatetime: "2026-08-18T00:00:00Z",
+            endDatetime: "2026-08-19T01:00:00Z",
+          },
+        },
+      }),
+    ).resolves.toMatchObject({ status: "stored" });
+    expect(batch).toHaveBeenCalledOnce();
+  });
+
+  it("retains a report with the same identity tuple and digest when provenance differs", async () => {
+    const capturedBatches: (readonly SqlCommand[])[] = [];
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        if (command.sql.includes("FROM monitored_domain")) {
+          return Promise.resolve({ tenant_id: "default", is_active: 1 } as T);
+        }
+        return Promise.resolve({
+          tenant_id: "default",
+          id: 41,
+          sha256: "b".repeat(64),
+          authenticity_envelope_from: "",
+        } as T);
+      },
+      batch: async (commands) => {
+        capturedBatches.push(commands);
+      },
+    };
+
+    await expect(
+      writeTlsRptReport(
+        database,
+        {
+          ...reportInput(),
+          envelopeFrom: "reports@reporter.example.invalid",
+        },
+        { idGenerator: sequentialIds(200) },
+      ),
+    ).resolves.toEqual({
+      status: "stored",
+      reportId: 200,
+      policyCount: 1,
+      failureDetailCount: 1,
+    });
+
+    const commands = capturedBatches[0] ?? [];
+    expect(
+      commands.some(
+        ({ sql, params }) =>
+          sql.includes("INSERT INTO report_warning") &&
+          params.includes("conflicting-report-identity"),
+      ),
+    ).toBe(true);
+  });
+
+  it("deduplicates identical decoded TLS-RPT content even when the outer archive digest differs", async () => {
+    let storedContentDigest: string | null = null;
+    const batches: (readonly SqlCommand[])[] = [];
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        if (command.sql.includes("FROM monitored_domain")) {
+          return Promise.resolve({ tenant_id: "default", is_active: 1 } as T);
+        }
+        if (storedContentDigest === null) {
+          return Promise.resolve(null);
+        }
+        return Promise.resolve({
+          tenant_id: "default",
+          id: 100,
+          sha256: "b".repeat(64),
+          content_sha256: storedContentDigest,
+          authenticity_envelope_from: "reports@reporter.example.invalid",
+        } as T);
+      },
+      batch: async (commands) => {
+        batches.push(commands);
+        storedContentDigest = String(commands[0]?.params[14] ?? "");
+      },
+    };
+
+    const first = await writeTlsRptReport(database, reportInput(), {
+      idGenerator: sequentialIds(100),
+    });
+    expect(first).toEqual({
+      status: "stored",
+      reportId: 100,
+      policyCount: 1,
+      failureDetailCount: 1,
+    });
+    expect(batches[0]?.[0]?.params[12]).toBe("b".repeat(64));
+
+    const resentWithDifferentOuterDigest = await writeTlsRptReport(
+      database,
+      {
+        ...reportInput(),
+        r2Key: "raw/tlsrpt/2026-08-18/synthetic-resent.gz",
+        sha256: "e".repeat(64),
+      },
+      { idGenerator: sequentialIds(200) },
+    );
+    expect(resentWithDifferentOuterDigest).toEqual({
+      status: "duplicate",
+      reportId: 100,
+      policyCount: 1,
+      failureDetailCount: 1,
+    });
+    expect(batches).toHaveLength(1);
+  });
+
+  it("re-throws a write error when a conflicting identity exists rather than returning duplicate", async () => {
+    let lookupCount = 0;
+    const database: ReportDatabase = {
+      first<T>(command: SqlCommand): Promise<T | null> {
+        if (command.sql.includes("FROM monitored_domain")) {
+          return Promise.resolve({ tenant_id: "default", is_active: 1 } as T);
+        }
+        lookupCount += 1;
+        return Promise.resolve(
+          lookupCount === 1
+            ? null
+            : ({
+                tenant_id: "default",
+                id: 41,
+                sha256: "c".repeat(64),
+                content_sha256: "d".repeat(64),
+                authenticity_envelope_from: "reports@reporter.example.invalid",
+              } as T),
+        );
+      },
+      batch: () => Promise.reject(new Error("transient write failure")),
+    };
+
+    await expect(writeTlsRptReport(database, reportInput())).rejects.toThrow(
+      "transient write failure",
+    );
   });
 
   it("batches 1000-detail TLS-RPT reports within D1 statement and 98-parameter limits", async () => {
