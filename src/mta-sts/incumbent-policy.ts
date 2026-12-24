@@ -1,4 +1,6 @@
 import { defaultFetch } from "../shared/fetcher";
+import { guardedPublicHttpsFetch, parsePublicHttpsUrl } from "../shared/outbound-url";
+import type { Resolver } from "../shared/resolver";
 
 export const MTA_STS_POLICY_FETCH_TIMEOUT_MS = 10_000;
 export const MAX_MTA_STS_POLICY_BODY_BYTES = 65_536;
@@ -30,19 +32,30 @@ const RAW_MX_PATTERN = new RegExp(`^(?:\\*\\.)?${DOMAIN}$`, "u");
 export async function fetchMtaStsPolicy(
   domain: string,
   fetcher: typeof fetch = defaultFetch,
+  resolver?: Resolver,
 ): Promise<ParsedMtaStsPolicy | null> {
-  let response: Response;
-  const timeout = AbortSignal.timeout(MTA_STS_POLICY_FETCH_TIMEOUT_MS);
-  try {
-    const policyHost = `mta-sts.${domain}`;
-    const policyPath = `/.well-known/mta-sts.txt`;
-    response = await fetcher(new URL(policyPath, `https://${policyHost}`), {
-      redirect: "manual",
-      signal: timeout,
-    });
-  } catch {
+  const normalizedDomain = domain.toLowerCase();
+  const policyHost = `mta-sts.${normalizedDomain}`;
+  const policyPath = `/.well-known/mta-sts.txt`;
+  const policyUrl = parsePublicHttpsUrl(`https://${policyHost}${policyPath}`);
+  if (
+    policyUrl === null ||
+    policyUrl.hostname !== policyHost ||
+    policyUrl.pathname !== policyPath
+  ) {
     return null;
   }
+
+  const timeout = AbortSignal.timeout(MTA_STS_POLICY_FETCH_TIMEOUT_MS);
+  const fetched = await guardedPublicHttpsFetch(policyUrl, {
+    fetcher,
+    ...(resolver === undefined ? {} : { resolver }),
+    signal: timeout,
+  });
+  if (!fetched.ok) {
+    return null;
+  }
+  const { response } = fetched;
   if (
     response.status !== 200 ||
     !isAcceptableIncumbentPlainText(response.headers.get("content-type"))

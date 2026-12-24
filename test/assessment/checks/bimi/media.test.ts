@@ -49,4 +49,41 @@ describe("BIMI media outbound fetch", () => {
       signal: expect.any(AbortSignal),
     });
   });
+
+  it.each([
+    ["an IPv4 loopback literal", "https://127.0.0.1/logo.svg"],
+    ["a link-local literal", "https://169.254.169.254/logo.svg"],
+    ["an IPv6 literal", "https://[::1]/logo.svg"],
+    ["a non-443 port", "https://media.example.invalid:8443/logo.svg"],
+    ["a .local hostname", "https://media.local/logo.svg"],
+    ["a .internal hostname", "https://media.internal/logo.svg"],
+  ] as const)("refuses %s without issuing an outbound fetch", async (_label, href) => {
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(logo, { headers: { "content-type": "image/svg+xml" } })),
+    );
+    const result = await fetchAndValidateLogo(new URL(href), fetcher);
+    expect(result.ok).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a style attribute with CSS escapes",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Mark</title><rect width="10" height="10" style="fill: \\000075rl(https://assets.example.invalid/x.png)"/></svg>',
+    ],
+    [
+      "a style attribute with image-set",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Mark</title><rect width="10" height="10" style=\'background-image: image-set("https://assets.example.invalid/x.png" 1x)\'/></svg>',
+    ],
+    [
+      "a protocol-relative xml:base attribute",
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps" xml:base="//assets.example.invalid/"><title>Mark</title><rect width="10" height="10"/></svg>',
+    ],
+  ] as const)("rejects fetched SVG containing %s", async (_label, body) => {
+    const result = await fetchAndValidateLogo(
+      new URL("https://media.example.invalid/logo.svg"),
+      () => Promise.resolve(new Response(body, { headers: { "content-type": "image/svg+xml" } })),
+    );
+    expect(result.ok).toBe(false);
+  });
 });

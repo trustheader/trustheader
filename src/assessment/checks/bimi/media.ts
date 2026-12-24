@@ -1,5 +1,7 @@
+import { type SaxesAttributeNS, SaxesParser, type SaxesTagNS } from "saxes";
+import { guardedPublicHttpsFetch } from "../../../shared/outbound-url";
+import type { Resolver } from "../../../shared/resolver";
 import { logoDigest } from "./certificate-parser";
-import { SaxesParser, type SaxesAttributeNS, type SaxesTagNS } from "saxes";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MAX_LOGO_BYTES = 32 * 1024;
@@ -35,16 +37,22 @@ export interface LogoValidation {
 export async function fetchAndValidateLogo(
   url: URL,
   fetcher: typeof fetch,
+  resolver?: Resolver,
 ): Promise<LogoValidation> {
-  let response: Response;
-  try {
-    response = await fetcher(url.href, {
-      redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    return invalidLogo("Logo retrieval failed.", 0);
+  const result = await guardedPublicHttpsFetch(url, {
+    fetcher,
+    ...(resolver === undefined ? {} : { resolver }),
+    timeoutMs: 10_000,
+  });
+  if (!result.ok) {
+    return invalidLogo(
+      result.reason === "disallowed-destination"
+        ? "Logo destination is not an allowed public HTTPS address."
+        : "Logo retrieval failed.",
+      0,
+    );
   }
+  const { response } = result;
   if ((response.status >= 300 && response.status < 400) || !response.ok) {
     return invalidLogo("Logo retrieval returned a non-success status.", 0);
   }
@@ -245,14 +253,21 @@ function validateAttribute(attribute: SaxesAttributeNS, reject: (message: string
     return;
   }
   const localName = attribute.local;
+  const normalizedLocal = localName.toLowerCase();
   const value = attribute.value.trim();
-  if (/^on/i.test(localName)) {
+  if (normalizedLocal.startsWith("on")) {
     reject("Event-handler attributes are not permitted in a BIMI logo.");
   }
-  if (localName === "href") {
+  if (normalizedLocal === "style") {
+    reject("Inline style attributes are not permitted in a BIMI logo.");
+  }
+  if (normalizedLocal === "base") {
+    reject("Base URI attributes are not permitted in a BIMI logo.");
+  }
+  if (normalizedLocal === "href" || normalizedLocal === "src") {
     reject("Linked resources are not permitted in a BIMI logo.");
   }
-  if (/url\(\s*(?!#)/i.test(value) || /^(?:https?:|data:)/i.test(value)) {
+  if (hasDisallowedSvgResourceValue(value)) {
     reject("External resources are not permitted in a BIMI logo.");
   }
   if (localName === "externalResourcesRequired" && value !== "false") {
@@ -264,6 +279,48 @@ function validateAttribute(attribute: SaxesAttributeNS, reject: (message: string
   if (localName === "zoomAndPan" && value !== "disable") {
     reject("zoomAndPan may only be disable.");
   }
+}
+
+export function hasDisallowedSvgResourceValue(value: string): boolean {
+  const candidates = [value, normalizeCssValue(value)];
+  for (const candidate of candidates) {
+    const trimmed = candidate.trim();
+    if (/^(?:\/\/|(?:https?|ftp|file|data|javascript|vbscript|blob):)/iu.test(trimmed)) {
+      return true;
+    }
+    if (/(?:^|[^a-z0-9_-])(?:-webkit-)?image-set\s*\(|@import\b/iu.test(candidate)) {
+      return true;
+    }
+    const urlPattern = /url\s*\(/giu;
+    for (const match of candidate.matchAll(urlPattern)) {
+      const slice = candidate.slice(match.index);
+      if (!/^url\(\s*#[A-Za-z_][A-Za-z0-9._:-]*\s*\)/iu.test(slice)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function normalizeCssValue(value: string): string {
+  const decoded = value.replace(
+    /\\(?:([0-9a-fA-F]{1,6})[ \t\r\n\f]?|([^\r\n\f0-9a-fA-F]))/gu,
+    (_full, hex: string | undefined, escaped: string | undefined) => {
+      if (hex !== undefined) {
+        const codePoint = Number.parseInt(hex, 16);
+        if (
+          codePoint === 0 ||
+          codePoint > 0x10ffff ||
+          (codePoint >= 0xd800 && codePoint <= 0xdfff)
+        ) {
+          return "\uFFFD";
+        }
+        return String.fromCodePoint(codePoint);
+      }
+      return escaped ?? "";
+    },
+  );
+  return decoded.replace(/\/\*[\s\S]*?(?:\*\/|$)/gu, "");
 }
 
 function invalidLogo(issue: string, size: number): LogoValidation {

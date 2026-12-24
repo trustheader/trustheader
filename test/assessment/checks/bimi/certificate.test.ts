@@ -79,8 +79,35 @@ function txtResponse(record: string): DnsResponse {
   };
 }
 
-function resolverFor(record: string): Resolver {
-  return { query: () => Promise.resolve(txtResponse(record)) };
+function addressResponse(type: 1 | 28, ...addresses: string[]): DnsResponse {
+  return {
+    transport: "json",
+    resolver: "primary",
+    message: {
+      Status: 0,
+      Answer: addresses.map((data) => ({
+        name: "assets.example.",
+        type,
+        TTL: 300,
+        data,
+      })),
+    },
+  };
+}
+
+function resolverFor(
+  record: string,
+  addresses: { readonly a?: readonly string[]; readonly aaaa?: readonly string[] } = {
+    a: ["8.8.8.8"],
+  },
+): Resolver {
+  return {
+    query: (_name, type) => {
+      if (type === "A") return Promise.resolve(addressResponse(1, ...(addresses.a ?? [])));
+      if (type === "AAAA") return Promise.resolve(addressResponse(28, ...(addresses.aaaa ?? [])));
+      return Promise.resolve(txtResponse(record));
+    },
+  };
 }
 
 describe("BIMI mark certificate check", () => {
@@ -339,6 +366,65 @@ describe("BIMI mark certificate check", () => {
       "The remotely supplied certificate was treated as hostile input.",
     );
   });
+
+  it.each([
+    [
+      "an IPv4 loopback evidence URL",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://127.0.0.1:8443/mark.pem",
+    ],
+    [
+      "a link-local evidence URL",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://169.254.169.254/mark.pem",
+    ],
+    [
+      "a non-443 evidence port",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example:8443/mark.pem",
+    ],
+    [
+      "a .internal evidence hostname",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.internal/mark.pem",
+    ],
+  ] as const)(
+    "skips certificate fetch for %s without issuing a request",
+    async (_label, record) => {
+      const fetcher = vi.fn<typeof fetch>(() =>
+        Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      );
+      const finding = await certificatePlugin.check.run({
+        domain: "brand.example",
+        resolver: resolverFor(record),
+        fetcher,
+      });
+
+      expect(finding.status).toBe("skipped");
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["loopback IPv4", { a: ["127.0.0.1"] }],
+    ["private IPv4", { a: ["172.16.0.1"] }],
+    ["link-local IPv6", { aaaa: ["fe80::1"] }],
+    ["no public addresses", {}],
+  ] as const)(
+    "refuses certificate fetch when the evidence host resolves to %s",
+    async (_label, addresses) => {
+      const fetcher = vi.fn<typeof fetch>(() =>
+        Promise.resolve(new Response(REGISTERED_MARK_CERTIFICATE)),
+      );
+      const finding = await certificatePlugin.check.run({
+        domain: "brand.example",
+        resolver: resolverFor(
+          "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.example/mark.pem",
+          addresses,
+        ),
+        fetcher,
+      });
+
+      expect(finding.status).toBe("fail");
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects repeated unclosed PEM headers in linear time", () => {
     const repeatedHeaders = "-----BEGIN CERTIFICATE-----".repeat(6_000);

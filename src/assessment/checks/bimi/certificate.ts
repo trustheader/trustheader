@@ -1,9 +1,10 @@
 import { defaultFetch } from "../../../shared/fetcher";
-import { defineCheck } from "../../registry";
+import { guardedPublicHttpsFetch } from "../../../shared/outbound-url";
 import { narrowAssessmentContext } from "../../context";
-import { parseBimiAssertion, txtRecords } from "./shared";
+import { defineCheck } from "../../registry";
 import { markIssue, parseMarkCertificateChain } from "./certificate-parser";
 import { fetchAndValidateLogo, readBoundedBody } from "./media";
+import { parseBimiAssertion, txtRecords } from "./shared";
 
 const CHECK_ID = "bimi-certificate";
 const MAX_CERTIFICATE_BYTES = 256 * 1024;
@@ -54,15 +55,19 @@ const plugin = defineCheck(
         };
       }
 
-      let certificateResponse: Response;
-      try {
-        certificateResponse = await (context.fetcher ?? defaultFetch)(assertion.evidence.href, {
-          redirect: "manual",
-          signal: AbortSignal.timeout(10_000),
-        });
-      } catch {
-        return certificateFailure("Certificate retrieval failed.");
+      const fetchedCertificate = await guardedPublicHttpsFetch(assertion.evidence, {
+        fetcher: context.fetcher ?? defaultFetch,
+        resolver: context.resolver,
+        timeoutMs: 10_000,
+      });
+      if (!fetchedCertificate.ok) {
+        return certificateFailure(
+          fetchedCertificate.reason === "disallowed-destination"
+            ? "Certificate destination is not an allowed public HTTPS address."
+            : "Certificate retrieval failed.",
+        );
       }
+      const certificateResponse = fetchedCertificate.response;
       if (
         (certificateResponse.status >= 300 && certificateResponse.status < 400) ||
         !certificateResponse.ok
@@ -108,7 +113,11 @@ const plugin = defineCheck(
       if (!issue && !expired && !notYetValid) {
         const logo =
           assertion.location &&
-          (await fetchAndValidateLogo(assertion.location, context.fetcher ?? defaultFetch));
+          (await fetchAndValidateLogo(
+            assertion.location,
+            context.fetcher ?? defaultFetch,
+            context.resolver,
+          ));
         if (!logo?.ok || logo.sha256 !== certificate.logoSha256)
           issue = "Served SVG does not match the certificate Logotype SHA-256 hash.";
       }

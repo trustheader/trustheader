@@ -42,6 +42,9 @@ describe("public hosted BIMI assets", () => {
     expect(logo.headers.get("cache-control")).toBe("public, max-age=300");
     expect(logo.headers.get("etag")).toBe('"proof"');
     expect(logo.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(logo.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; base-uri 'none'; form-action 'none'; sandbox",
+    );
     expect(logo.headers.get("x-correlation-id")).toBe("11111111-1111-4111-8111-111111111111");
     await expect(logo.text()).resolves.toBe("<svg/>");
     expect(certificate.status).toBe(200);

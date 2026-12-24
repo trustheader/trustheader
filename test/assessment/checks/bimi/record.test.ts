@@ -20,16 +20,36 @@ function txtResponse(...records: string[]): DnsResponse {
   };
 }
 
-function bimiResolver(): Resolver {
+function addressResponse(type: 1 | 28, ...addresses: string[]): DnsResponse {
   return {
-    query: (name) =>
-      Promise.resolve(
-        txtResponse(
-          name.startsWith("_dmarc.")
-            ? "v=DMARC1; p=reject"
-            : "v=BIMI1; l=https://assets.example/logo.svg; a=",
-        ),
-      ),
+    transport: "json",
+    resolver: "primary",
+    message: {
+      Status: 0,
+      Answer: addresses.map((data) => ({
+        name: "assets.example.",
+        type,
+        TTL: 300,
+        data,
+      })),
+    },
+  };
+}
+
+function bimiResolver(
+  record = "v=BIMI1; l=https://assets.example/logo.svg; a=",
+  addresses: { readonly a?: readonly string[]; readonly aaaa?: readonly string[] } = {
+    a: ["8.8.8.8"],
+  },
+): Resolver {
+  return {
+    query: (name, type) => {
+      if (type === "A") return Promise.resolve(addressResponse(1, ...(addresses.a ?? [])));
+      if (type === "AAAA") return Promise.resolve(addressResponse(28, ...(addresses.aaaa ?? [])));
+      return Promise.resolve(
+        txtResponse(name.startsWith("_dmarc.") ? "v=DMARC1; p=reject" : record),
+      );
+    },
   };
 }
 
@@ -209,6 +229,17 @@ describe("BIMI record and logo check", () => {
     ],
     ["an insecure logo URL", "v=BIMI1; l=http://assets.example/logo.svg"],
     ["an unregistered logo format", "v=BIMI1; l=https://assets.example/logo.png"],
+    ["an IPv4 loopback logo URL", "v=BIMI1; l=https://127.0.0.1/logo.svg"],
+    ["an IPv4 link-local logo URL", "v=BIMI1; l=https://169.254.169.254/logo.svg"],
+    ["an IPv4 private logo URL", "v=BIMI1; l=https://172.16.0.1/logo.svg"],
+    ["an integer-encoded IPv4 logo URL", "v=BIMI1; l=https://2130706433/logo.svg"],
+    ["a hex-encoded IPv4 logo URL", "v=BIMI1; l=https://0x7f.0.0.1/logo.svg"],
+    ["an IPv6 loopback logo URL", "v=BIMI1; l=https://[::1]/logo.svg"],
+    ["an IPv4-mapped IPv6 logo URL", "v=BIMI1; l=https://[::ffff:127.0.0.1]/logo.svg"],
+    ["a non-443 logo port", "v=BIMI1; l=https://assets.example:8443/logo.svg"],
+    ["a .local logo hostname", "v=BIMI1; l=https://assets.local/logo.svg"],
+    ["a .internal logo hostname", "v=BIMI1; l=https://assets.internal/logo.svg"],
+    ["a .localhost logo hostname", "v=BIMI1; l=https://assets.localhost/logo.svg"],
   ] as const)("rejects %s in the assertion syntax", async (_caseName, record) => {
     const fetcher = vi.fn<typeof fetch>();
     const finding = await recordPlugin.check.run({
@@ -248,15 +279,17 @@ describe("BIMI record and logo check", () => {
       '<circle cx="5" cy="5" r="2" fill="#fff"/>',
       "</svg>",
     ].join("");
-    const query = vi.fn<Resolver["query"]>((name) =>
-      Promise.resolve(
+    const query = vi.fn<Resolver["query"]>((name, type) => {
+      if (type === "A") return Promise.resolve(addressResponse(1, "8.8.8.8"));
+      if (type === "AAAA") return Promise.resolve(addressResponse(28));
+      return Promise.resolve(
         txtResponse(
           name.startsWith("_dmarc.")
             ? "v=DMARC1; p=quarantine; pct=100"
             : "v=BIMI1; l=https://assets.example/logo.svg; a=",
         ),
-      ),
-    );
+      );
+    });
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(
         new Response(logo, {
@@ -300,15 +333,17 @@ describe("BIMI record and logo check", () => {
     const compressed = await new Response(
       new Blob([logo]).stream().pipeThrough(new CompressionStream("gzip")),
     ).arrayBuffer();
-    const query = vi.fn<Resolver["query"]>((name) =>
-      Promise.resolve(
+    const query = vi.fn<Resolver["query"]>((name, type) => {
+      if (type === "A") return Promise.resolve(addressResponse(1, "8.8.8.8"));
+      if (type === "AAAA") return Promise.resolve(addressResponse(28));
+      return Promise.resolve(
         txtResponse(
           name.startsWith("_dmarc.")
             ? "v=DMARC1; p=reject"
             : "v=BIMI1; l=https://assets.example/logo.svgz; a=",
         ),
-      ),
-    );
+      );
+    });
 
     const finding = await recordPlugin.check.run({
       domain: "example.test",
@@ -339,14 +374,17 @@ describe("BIMI record and logo check", () => {
     const finding = await recordPlugin.check.run({
       domain: "example.test",
       resolver: {
-        query: (name: string) =>
-          Promise.resolve(
+        query: (name: string, type: string) => {
+          if (type === "A") return Promise.resolve(addressResponse(1, "8.8.8.8"));
+          if (type === "AAAA") return Promise.resolve(addressResponse(28));
+          return Promise.resolve(
             txtResponse(
               name.startsWith("_dmarc.")
                 ? "v=DMARC1; p=reject"
                 : "v=BIMI1; l=https://assets.example/logo.svgz; a=",
             ),
-          ),
+          );
+        },
       },
       fetcher: () =>
         Promise.resolve(
@@ -416,6 +454,33 @@ describe("BIMI record and logo check", () => {
         status: "fail",
         observed: expectedIssue,
       });
+    },
+  );
+
+  it.each([
+    ["loopback IPv4", { a: ["127.0.0.1"] }],
+    ["private RFC 1918 IPv4", { a: ["172.16.0.1"] }],
+    ["link-local IPv4", { a: ["169.254.169.254"] }],
+    ["CGNAT IPv4", { a: ["100.64.0.1"] }],
+    ["loopback IPv6", { aaaa: ["::1"] }],
+    ["link-local IPv6", { aaaa: ["fe80::1"] }],
+    ["unique-local IPv6", { aaaa: ["fc00::1"] }],
+    ["mixed public and private addresses", { a: ["8.8.8.8", "127.0.0.1"] }],
+    ["no resolved public addresses", {}],
+  ] as const)(
+    "refuses to fetch a BIMI logo whose host resolves to %s",
+    async (_label, addresses) => {
+      const fetcher = vi.fn<typeof fetch>(() =>
+        Promise.resolve(new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } })),
+      );
+      const finding = await recordPlugin.check.run({
+        domain: "example.test",
+        resolver: bimiResolver("v=BIMI1; l=https://assets.example/logo.svg; a=", addresses),
+        fetcher,
+      });
+
+      expect(finding.status).toBe("fail");
+      expect(fetcher).not.toHaveBeenCalled();
     },
   );
 });

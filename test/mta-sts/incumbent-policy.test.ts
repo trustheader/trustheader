@@ -268,6 +268,75 @@ describe("incumbent MTA-STS policy reader", () => {
     expect(sameNormalizedMxSet(["*.example.invalid"], ["mx.example.invalid"])).toBe(false);
   });
 
+  it.each(["localhost", "127.0.0.1", "service.local", "service.internal", "example.invalid:8443"])(
+    "refuses disallowed domain %s without issuing a fetch",
+    async (targetDomain) => {
+      const fetcher = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(enforce, { headers: { "content-type": "text/plain" } }));
+      await expect(fetchMtaStsPolicy(targetDomain, fetcher)).resolves.toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses incumbent policy fetch when a supplied resolver returns non-public or empty addresses", async () => {
+    for (const answerData of [["127.0.0.1"], ["172.16.0.1"], ["169.254.169.254"], []]) {
+      const fetcher = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(new Response(enforce, { headers: { "content-type": "text/plain" } }));
+      const resolver = {
+        query: (_name: string, type: string) =>
+          Promise.resolve({
+            transport: "json" as const,
+            resolver: "primary" as const,
+            message: {
+              Status: 0,
+              Answer:
+                type === "A"
+                  ? answerData.map((data) => ({
+                      name: `mta-sts.${domain}.`,
+                      type: 1,
+                      TTL: 300,
+                      data,
+                    }))
+                  : [],
+            },
+          }),
+      };
+
+      await expect(fetchMtaStsPolicy(domain, fetcher, resolver)).resolves.toBeNull();
+      expect(fetcher).not.toHaveBeenCalled();
+    }
+  });
+
+  it("fetches incumbent policy when a supplied resolver returns only public addresses", async () => {
+    const fetcher = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        new Response(enforce, { headers: { "content-type": "text/plain; charset=utf-8" } }),
+      );
+    const resolver = {
+      query: (_name: string, type: string) =>
+        Promise.resolve({
+          transport: "json" as const,
+          resolver: "primary" as const,
+          message: {
+            Status: 0,
+            Answer:
+              type === "A"
+                ? [{ name: `mta-sts.${domain}.`, type: 1, TTL: 300, data: "8.8.8.8" }]
+                : [],
+          },
+        }),
+    };
+
+    await expect(fetchMtaStsPolicy(domain, fetcher, resolver)).resolves.toMatchObject({
+      mode: "enforce",
+      mxPatterns: ["mx.example.invalid"],
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("trims extension values with long interior horizontal-whitespace runs in linear time", () => {
     const policy = `${enforce}x: a${" ".repeat(25_000)}b\r\n`;
     const started = performance.now();

@@ -1,13 +1,14 @@
-import { defaultFetch } from "../../../shared/fetcher";
-import { narrowAssessmentContext } from "../../context";
-import { defineCheck } from "../../registry";
-import type { Finding } from "../../../shared/types";
 import {
   isPlainText,
   matchesMx,
   parseMtaStsPolicy as parsePolicy,
   readBoundedUtf8,
 } from "../../../mta-sts/incumbent-policy";
+import { defaultFetch } from "../../../shared/fetcher";
+import { guardedPublicHttpsFetch, parsePublicHttpsUrl } from "../../../shared/outbound-url";
+import type { Finding } from "../../../shared/types";
+import { narrowAssessmentContext } from "../../context";
+import { defineCheck } from "../../registry";
 
 import { lookupTxt } from "../dmarc/dns";
 import { jsonQuery, parseMxRecords } from "../mx/dns";
@@ -49,20 +50,41 @@ export default defineCheck(
         return finding("fail", record, "The MTA-STS discovery record has invalid syntax.");
       }
 
-      const policyUrl = `https://mta-sts.${context.domain}${POLICY_PATH}`;
-      let response: Response;
-      try {
-        response = await (context.fetcher ?? defaultFetch)(policyUrl, {
-          redirect: "manual",
-          signal: AbortSignal.timeout(POLICY_FETCH_TIMEOUT_MS),
-        });
-      } catch {
+      const normalizedDomain = context.domain.toLowerCase();
+      const policyHost = `mta-sts.${normalizedDomain}`;
+      const policyUrl = parsePublicHttpsUrl(`https://${policyHost}${POLICY_PATH}`);
+      if (
+        policyUrl === null ||
+        policyUrl.hostname !== policyHost ||
+        policyUrl.pathname !== POLICY_PATH
+      ) {
+        return finding(
+          "fail",
+          "Policy host destination is not an allowed public HTTPS address",
+          `Refused to fetch the MTA-STS policy because ${policyHost} is not an allowed public HTTPS destination.`,
+        );
+      }
+
+      const fetchedPolicy = await guardedPublicHttpsFetch(policyUrl, {
+        fetcher: context.fetcher ?? defaultFetch,
+        resolver: context.resolver,
+        timeoutMs: POLICY_FETCH_TIMEOUT_MS,
+      });
+      if (!fetchedPolicy.ok) {
+        if (fetchedPolicy.reason === "disallowed-destination") {
+          return finding(
+            "fail",
+            "Policy host destination is not an allowed public HTTPS address",
+            `Refused to fetch the MTA-STS policy because ${policyHost} did not resolve exclusively to public IP addresses.`,
+          );
+        }
         return finding(
           "fail",
           "HTTPS policy fetch rejected",
           `The runtime rejected HTTPS to mta-sts.${context.domain}; the policy-host certificate hostname, chain, expiry, or endpoint reachability failed, and the Fetch API does not expose which condition caused the rejection.`,
         );
       }
+      const { response } = fetchedPolicy;
       if (response.status >= 300 && response.status < 400) {
         return finding(
           "fail",
