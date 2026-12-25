@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.8](https://github.com/trustheader/trustheader/compare/v1.1.7...v1.1.8) (2026-12-25)
+
+
+### Bug Fixes
+
+* **mta-sts:** check the policy host address before reading an existing policy ([#169](https://github.com/trustheader/trustheader/issues/169)) ([356d1d4](https://github.com/trustheader/trustheader/commit/356d1d49ce67902ef11610a90d9b2b4067fa85c6))
+
+
+### Documentation
+
+* refresh documentation for changes since v1.1.6 ([#167](https://github.com/trustheader/trustheader/issues/167)) ([a5d6ee1](https://github.com/trustheader/trustheader/commit/a5d6ee1cf1cdfb6217e7b12274a4a704b346cac8))
+
+
+### Miscellaneous
+
+* **deps:** update node.js to v26 ([#71](https://github.com/trustheader/trustheader/issues/71)) ([7ffdf1c](https://github.com/trustheader/trustheader/commit/7ffdf1ca61bf5c3cd3d62efff2b42360db298e7e))
+
 ## [1.1.7](https://github.com/trustheader/trustheader/compare/v1.1.6...v1.1.7) (2026-12-24)
 
 
