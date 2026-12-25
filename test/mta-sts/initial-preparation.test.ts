@@ -1755,6 +1755,74 @@ describe("initial MTA-STS preparation service", () => {
   });
 });
 
+describe("initial MTA-STS incumbent fetch destination", () => {
+  // The MX lookup succeeds, while the policy host resolves to a link-local address.
+  const privatePolicyHost = (): Resolver =>
+    ({
+      query: vi.fn((name: string, type: string) =>
+        Promise.resolve({
+          transport: "json" as const,
+          resolver: "primary" as const,
+          message: {
+            Status: 0,
+            Answer:
+              type === "MX"
+                ? [answer(domain, "10 mx.example.invalid")]
+                : type === "A"
+                  ? [{ name, type: 1, TTL: 300, data: "169.254.169.254" }]
+                  : [],
+          },
+        }),
+      ),
+    }) as unknown as Resolver;
+  const served = () =>
+    vi.fn<typeof globalThis.fetch>().mockImplementation(async () => {
+      return new Response(enforceBody(), { headers: { "content-type": "text/plain" } });
+    });
+
+  it("does not request a non-public policy host before first-time enforcement", async () => {
+    const fetch = served();
+    const service = createMtaStsInitialPreparationService({
+      repository: memoryRepository({ status: "absent" }),
+      domains: domainStore(),
+      createResolver: privatePolicyHost,
+      fetch,
+    });
+
+    await service.enforceWithoutReadableIncumbent(tenantId, domain, 86_400).catch(() => undefined);
+
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not request a non-public policy host before first publication", async () => {
+    const current = await currentTestingVersion(["mx.example.invalid"]);
+    const fetch = served();
+    const service = createMtaStsInitialPreparationService({
+      repository: memoryRepository({
+        status: "present",
+        version: current,
+        discovery: "pending",
+        publicationMarker: `pending:${current.document.policyId}`,
+        everPublished: false,
+      }),
+      domains: domainStore(),
+      createResolver: privatePolicyHost,
+      fetch,
+    });
+
+    await expect(
+      service.enforceBeforeFirstPublication(
+        tenantId,
+        domain,
+        current.document.policyId,
+        current.revision,
+        1_209_600,
+      ),
+    ).rejects.toBeInstanceOf(MtaStsInitialIncumbentUnreadableError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 function domainStore(isActive: 0 | 1 = 1, rowTenant = tenantId) {
   return {
     find: vi.fn(() => Promise.resolve(monitoredDomain(isActive, rowTenant))),
@@ -1975,11 +2043,15 @@ function existingVersion(
 
 function resolverFor(answers: readonly unknown[]): Resolver {
   return {
-    query: vi.fn(() =>
+    query: vi.fn((name: string, type: string) =>
       Promise.resolve({
         transport: "json" as const,
         resolver: "primary" as const,
-        message: { Status: 0, Answer: answers },
+        // The policy host must resolve to a public address before it is fetched.
+        message: {
+          Status: 0,
+          Answer: type === "A" ? [{ name, type: 1, TTL: 300, data: "8.8.8.8" }] : answers,
+        },
       }),
     ),
   } as unknown as Resolver;
