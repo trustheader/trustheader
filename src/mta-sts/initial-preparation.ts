@@ -358,7 +358,7 @@ export function createMtaStsInitialPreparationService(
         maxAge,
         "enforce",
       );
-      if ((await fetchMtaStsPolicy(normalizedDomain, fetcher)) !== null) {
+      if ((await fetchMtaStsPolicy(normalizedDomain, fetcher, options.createResolver())) !== null) {
         throw new MtaStsInitialReadableIncumbentError();
       }
       const createdAt = now();
@@ -508,7 +508,11 @@ export function createMtaStsInitialPreparationService(
         maxAge,
         "enforce",
       );
-      const incumbent = await fetchMtaStsPolicy(normalizedDomain, fetcher);
+      const incumbent = await fetchMtaStsPolicy(
+        normalizedDomain,
+        fetcher,
+        options.createResolver(),
+      );
       if (incumbent === null) throw new MtaStsInitialIncumbentUnreadableError();
       if (incumbent.mode !== "enforce") throw new MtaStsInitialIncumbentNotEnforceError();
       if (!sameNormalizedMxSet(incumbent.mxPatterns, document.mxPatterns)) {
