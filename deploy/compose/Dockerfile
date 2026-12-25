@@ -1,5 +1,5 @@
 # Experimental self-hosted image: the repository's Workers on workerd. Build from the repository root.
-FROM node:24-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS build
+FROM node:26-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY vendor ./vendor
@@ -11,7 +11,7 @@ RUN npm run build && node deploy/compose/build.mjs /out/bundle
 # The workerd release miniflare pins, which the repository's own tests run against.
 RUN cp "$(node -e 'const { createRequire } = require("node:module"); const fromMiniflare = createRequire(require.resolve("miniflare")); process.stdout.write(fromMiniflare("workerd").default)')" /out/workerd
 
-FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/workerd /usr/local/bin/workerd
 COPY --from=build --chown=node:node /out/bundle /app/bundle
