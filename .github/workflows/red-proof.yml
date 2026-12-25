@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
-      - uses: rknightion/.github/.github/actions/setup-just@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
+      - uses: rknightion/.github/.github/actions/setup-just@296391240ac63a6a9b2d9a1682ff0fe0d96e04f6 # v1.65.0
       - run: just setup
       - name: Run the selected unit tests and require a pass
         env:
