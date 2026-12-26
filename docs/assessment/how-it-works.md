@@ -54,6 +54,9 @@ load-bearing for scoring and for how an operator should read a result:
 | `skipped` | The check could not run to a conclusion because required evidence, configuration, or a prerequisite was unavailable. This is never a judgement about the domain's posture. |
 | `error` | The check attempted to run and something failed unexpectedly — a DNS error, an unhandled exception, a result that failed the registry's own shape validation (`normalizeFinding()`, `src/assessment/registry.ts:285`). |
 
+In the assessment results, some failed or warning findings link to the relevant controls for the
+same domain. Use the link beside the recommended fix to review those controls.
+
 The registry itself only ever produces two additional synthetic findings, both fixed strings: an
 `error` finding with detail `"Check execution failed."` when a check throws or returns a value that
 does not match the `Finding` shape, and a `skipped` finding with detail `"Skipped because a

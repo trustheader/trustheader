@@ -940,6 +940,20 @@
                                     }
                                   ]
                                 },
+                                "stagedExit": {
+                                  "anyOf": [
+                                    { "type": "null" },
+                                    {
+                                      "type": "object",
+                                      "required": ["portableRecord", "stagedAt", "cleanupAfter"],
+                                      "properties": {
+                                        "portableRecord": { "type": "string" },
+                                        "stagedAt": { "type": "string" },
+                                        "cleanupAfter": { "type": "string" }
+                                      }
+                                    }
+                                  ]
+                                },
                                 "voidLookupCount": {
                                   "anyOf": [
                                     {
@@ -980,7 +994,7 @@
       },
       "put": {
         "operationId": "putHostedSpf",
-        "description": "Send operationId with automatic set to true to resolve provider ranges and refresh daily. Publish the returned parent proposal in your own zone.",
+        "description": "Preview an automatic proposal without publishing DNS, or publish a manual or automatic target. Automatic targets refresh daily. To reject a changed proposal, send its proposalDigest as expectedProposalDigest when publishing; a mismatch returns 409. Publish the returned parent proposal in your own zone.",
         "parameters": [
           {
             "name": "domain",
@@ -1005,144 +1019,211 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "type": "object",
-                          "required": [
-                            "policyDomain",
-                            "targetName",
-                            "status",
-                            "failureCode",
-                            "activeRevisionId",
-                            "txtValue",
-                            "parentSpfAfter",
-                            "lastVerifiedAt",
-                            "pendingAgeSeconds",
-                            "sourceCount",
-                            "packedLength",
-                            "lookupCountBefore",
-                            "lookupCountAfter",
-                            "voidLookupCount"
-                          ],
-                          "properties": {
-                            "policyDomain": {
-                              "type": "string"
-                            },
-                            "targetName": {
-                              "type": "string"
-                            },
-                            "status": {
-                              "type": "string"
-                            },
-                            "failureCode": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
-                                },
-                                {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "required": [
+                                "policyDomain",
+                                "targetName",
+                                "status",
+                                "failureCode",
+                                "activeRevisionId",
+                                "txtValue",
+                                "parentSpfAfter",
+                                "lastVerifiedAt",
+                                "pendingAgeSeconds",
+                                "sourceCount",
+                                "packedLength",
+                                "lookupCountBefore",
+                                "lookupCountAfter",
+                                "voidLookupCount"
+                              ],
+                              "properties": {
+                                "policyDomain": {
                                   "type": "string"
-                                }
-                              ]
-                            },
-                            "activeRevisionId": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
                                 },
-                                {
+                                "targetName": {
                                   "type": "string"
-                                }
-                              ]
-                            },
-                            "txtValue": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
                                 },
-                                {
+                                "status": {
                                   "type": "string"
-                                }
-                              ]
-                            },
-                            "parentSpfAfter": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
                                 },
-                                {
-                                  "type": "string"
-                                }
-                              ]
-                            },
-                            "lastVerifiedAt": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
+                                "failureCode": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "string"
+                                    }
+                                  ]
                                 },
-                                {
-                                  "type": "string"
-                                }
-                              ]
-                            },
-                            "pendingAgeSeconds": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
+                                "activeRevisionId": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "string"
+                                    }
+                                  ]
                                 },
-                                {
-                                  "type": "number"
-                                }
-                              ]
-                            },
-                            "sourceCount": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
+                                "txtValue": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "string"
+                                    }
+                                  ]
                                 },
-                                {
-                                  "type": "number"
-                                }
-                              ]
-                            },
-                            "packedLength": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
+                                "parentSpfAfter": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "string"
+                                    }
+                                  ]
                                 },
-                                {
-                                  "type": "number"
-                                }
-                              ]
-                            },
-                            "lookupCountBefore": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
+                                "lastVerifiedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "string"
+                                    }
+                                  ]
                                 },
-                                {
-                                  "type": "number"
-                                }
-                              ]
-                            },
-                            "lookupCountAfter": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
+                                "pendingAgeSeconds": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
                                 },
-                                {
-                                  "type": "number"
-                                }
-                              ]
-                            },
-                            "voidLookupCount": {
-                              "anyOf": [
-                                {
-                                  "type": "null"
+                                "sourceCount": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
                                 },
-                                {
-                                  "type": "number"
+                                "packedLength": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "lookupCountBefore": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "lookupCountAfter": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                "stagedExit": {
+                                  "anyOf": [
+                                    { "type": "null" },
+                                    {
+                                      "type": "object",
+                                      "required": ["portableRecord", "stagedAt", "cleanupAfter"],
+                                      "properties": {
+                                        "portableRecord": { "type": "string" },
+                                        "stagedAt": { "type": "string" },
+                                        "cleanupAfter": { "type": "string" }
+                                      }
+                                    }
+                                  ]
+                                },
+                                "voidLookupCount": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "type": "number"
+                                    }
+                                  ]
                                 }
-                              ]
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "required": ["preview"],
+                              "properties": {
+                                "preview": {
+                                  "type": "object",
+                                  "required": [
+                                    "policyDomain",
+                                    "targetName",
+                                    "txtValue",
+                                    "parentSpfBefore",
+                                    "parentSpfAfter",
+                                    "sourceCidrs",
+                                    "sourceCount",
+                                    "packedLength",
+                                    "ttl",
+                                    "lookupCountBefore",
+                                    "lookupCountAfter",
+                                    "voidLookupCount",
+                                    "currentTxtValue",
+                                    "txtChanged",
+                                    "proposalDigest"
+                                  ],
+                                  "properties": {
+                                    "policyDomain": { "type": "string" },
+                                    "targetName": { "type": "string" },
+                                    "txtValue": { "type": "string" },
+                                    "parentSpfBefore": { "type": "string" },
+                                    "parentSpfAfter": { "type": "string" },
+                                    "sourceCidrs": {
+                                      "type": "array",
+                                      "items": { "type": "string" }
+                                    },
+                                    "sourceCount": { "type": "integer" },
+                                    "packedLength": { "type": "integer" },
+                                    "ttl": { "const": 300 },
+                                    "lookupCountBefore": { "type": ["integer", "null"] },
+                                    "lookupCountAfter": { "type": ["integer", "null"] },
+                                    "voidLookupCount": { "type": ["integer", "null"] },
+                                    "currentTxtValue": { "type": ["string", "null"] },
+                                    "txtChanged": { "type": "boolean" },
+                                    "proposalDigest": {
+                                      "type": "string",
+                                      "pattern": "^[0-9a-f]{64}$"
+                                    }
+                                  }
+                                }
+                              }
                             }
-                          }
+                          ]
                         }
                       }
                     }
@@ -1160,68 +1241,91 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": ["operationId", "sourceCidrs", "parentSpfRecords", "graphNodes"],
-                "additionalProperties": false,
-                "properties": {
-                  "operationId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "sourceCidrs": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "parentSpfRecords": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "graphNodes": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "required": ["domain", "records"],
-                      "additionalProperties": false,
-                      "properties": {
-                        "domain": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["operationId", "sourceCidrs", "parentSpfRecords", "graphNodes"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "operationId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "sourceCidrs": {
+                        "type": "array",
+                        "items": {
                           "type": "string"
-                        },
-                        "records": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "voidLookups": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "addressCounts": {
+                        }
+                      },
+                      "parentSpfRecords": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "graphNodes": {
+                        "type": "array",
+                        "items": {
                           "type": "object",
+                          "required": ["domain", "records"],
                           "additionalProperties": false,
                           "properties": {
-                            "a": {
+                            "domain": {
+                              "type": "string"
+                            },
+                            "records": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "voidLookups": {
                               "type": "integer",
                               "minimum": 0
                             },
-                            "mx": {
-                              "type": "integer",
-                              "minimum": 0
-                            },
-                            "ptr": {
-                              "type": "integer",
-                              "minimum": 0
+                            "addressCounts": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "a": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "mx": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "ptr": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                }
+                              }
                             }
                           }
                         }
                       }
                     }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["automatic", "operationId"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "automatic": { "const": true },
+                      "operationId": { "type": "string", "minLength": 1 },
+                      "expectedProposalDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["automatic", "preview"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "automatic": { "const": true },
+                      "preview": { "const": true }
+                    }
                   }
-                }
+                ]
               }
             }
           }

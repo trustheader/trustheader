@@ -34,6 +34,13 @@ mail routing — and no amount of looking at the pipeline will show it.
 
 This is the cheapest check and the most common cause for a domain that has *never* produced a report.
 
+The domain's **Setup journey** marks **Receive the first report** complete when a live DMARC
+aggregate report that is not excluded arrives. An operator upload, excluded report, DMARC failure
+report or SMTP TLS report does not complete this step. If required DNS records are incomplete, the
+step directs you to review and verify them. For direct reporting, the routing step also waits for a
+qualifying live aggregate report; central reporting completes that step when the required DNS records
+are verified.
+
 Call the domain's live verification route, which re-reads the domain's DNS at request time and names
 every record it expected but did not find:
 

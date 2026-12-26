@@ -12,11 +12,10 @@ works, what the error and pagination conventions are, and where the authoritativ
 
 ## Authenticity of this description
 
-The OpenAPI artifact is generated to match the router, not written free-hand: a contract test asserts
-that the artifact's path and method set is exactly `API_V1_ROUTES` as declared in `src/api/routes.ts`,
-and fails the build if a route is added to the router without a matching artifact entry, or vice
-versa. Treat the artifact as authoritative for the current route set and shapes; treat this page as
-authoritative for how to read it.
+A contract test asserts that the OpenAPI artifact's path and method set is exactly `API_V1_ROUTES`
+as declared in `src/api/routes.ts`, and fails the build if a route is added to the router without a
+matching artifact entry, or vice versa. Treat the artifact as authoritative for the current route set
+and shapes; treat this page as authoritative for how to read it.
 
 ## Authentication
 
