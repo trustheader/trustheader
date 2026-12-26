@@ -90,7 +90,8 @@
 
 /* The console keeps the full set of sections, scoped routes and account controls. */
 @layer components {
-  .chart {
+  .chart,
+  .chart-canvas {
     width: 100%;
     min-height: 220px;
   }

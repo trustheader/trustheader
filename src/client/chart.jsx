@@ -85,8 +85,8 @@ function readReducedMotion() {
   return Boolean(globalThis.matchMedia(REDUCED_MOTION_QUERY)?.matches);
 }
 
-function buildChartOption(option, label, reducedMotion) {
-  const aria = { ...option.aria, enabled: true, description: label };
+function buildChartOption(option, reducedMotion) {
+  const aria = option.aria ? { ...option.aria, enabled: true } : { enabled: true };
   if (reducedMotion) {
     return {
       ...option,
@@ -103,17 +103,15 @@ function buildChartOption(option, label, reducedMotion) {
   };
 }
 
-export function Chart({ option, label, className = "", palette = "identity" }) {
+export function Chart({ option, label, className = "", palette = "identity", controls = null }) {
   const container = useRef(null);
   const chartRef = useRef(null);
   const [reducedMotion, setReducedMotion] = useState(readReducedMotion);
   const latestOptionRef = useRef(option);
   latestOptionRef.current = option;
-  const latestLabelRef = useRef(label);
-  latestLabelRef.current = label;
   const latestReducedMotionRef = useRef(reducedMotion);
   latestReducedMotionRef.current = reducedMotion;
-  const appliedRef = useRef({ chart: null, option: null, label: null, reducedMotion: null });
+  const appliedRef = useRef({ chart: null, option: null, reducedMotion: null });
 
   useEffect(() => {
     if (typeof globalThis.matchMedia !== "function") return undefined;
@@ -145,15 +143,13 @@ export function Chart({ option, label, className = "", palette = "identity" }) {
       });
       chartRef.current = chart;
       const nextOption = latestOptionRef.current;
-      const nextLabel = latestLabelRef.current;
       const nextReducedMotion = latestReducedMotionRef.current;
-      chart.setOption(buildChartOption(nextOption, nextLabel, nextReducedMotion), {
+      chart.setOption(buildChartOption(nextOption, nextReducedMotion), {
         notMerge: true,
       });
       appliedRef.current = {
         chart,
         option: nextOption,
-        label: nextLabel,
         reducedMotion: nextReducedMotion,
       };
     };
@@ -186,16 +182,18 @@ export function Chart({ option, label, className = "", palette = "identity" }) {
     if (
       appliedRef.current.chart === chart &&
       appliedRef.current.option === option &&
-      appliedRef.current.label === label &&
       appliedRef.current.reducedMotion === reducedMotion
     ) {
       return;
     }
-    chart.setOption(buildChartOption(option, label, reducedMotion), { notMerge: true });
-    appliedRef.current = { chart, option, label, reducedMotion };
-  }, [label, option, reducedMotion]);
+    chart.setOption(buildChartOption(option, reducedMotion), { notMerge: true });
+    appliedRef.current = { chart, option, reducedMotion };
+  }, [option, reducedMotion]);
 
   return (
-    <div className={`chart ${className}`.trim()} ref={container} role="img" aria-label={label} />
+    <div className={`chart ${className}`.trim()} role="group" aria-label={label}>
+      {controls}
+      <div className="chart-canvas min-h-[15rem] w-full min-w-0" ref={container} />
+    </div>
   );
 }
