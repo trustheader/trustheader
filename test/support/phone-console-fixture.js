@@ -142,6 +142,7 @@ const responses = new Map([
     },
   ],
   ["/api/v1/reports/301", { report }],
+  ["/api/v1/reports/301/records", { availability: "available", rows: [], nextOffset: null }],
   [
     "/api/v1/reports/301/evidence",
     {

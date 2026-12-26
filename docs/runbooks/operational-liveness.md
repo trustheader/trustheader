@@ -43,7 +43,7 @@ queue. Check whether deliveries are retrying, the processor consumer is attached
 can write D1 and read the archived payloads. Compare the queue view with the last
 `ingest-queue-backlog-observed` snapshot. Only a valid snapshot with count zero and age zero
 confirms an empty queue. With a positive count, zero age means the oldest message is less than a
-second old. The rule uses the last valid snapshot in its window. A newer failed or malformed
+second old. The rule uses the last valid snapshot in the last 20 minutes (four polls). A newer failed or malformed
 read does not clear it or prove the age is still current. If there is no valid snapshot, a recent
 `ingest-queue-backlog-failed` event identifies a failed read; an observation with invalid fields
 points to encoding or projection. If neither event arrived, check the trigger and log export.

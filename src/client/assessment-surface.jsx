@@ -170,6 +170,7 @@ export function AssessmentRunControls({ policyDomain, state }) {
               <>
                 {" "}
                 <a
+                  className="inline-link"
                   href={`/assessments?policyDomain=${encodeURIComponent(policyDomain)}&runId=${String(feedback.runId)}`}
                 >
                   Open run {String(feedback.runId)}

@@ -64,6 +64,11 @@ and the artifact.
 | Rollout | `/api/v1/rollout` - enforcement rollout state. |
 | Diagnostics | `/api/v1/diagnostics`. |
 
+DMARC aggregate message counts in many overview, report, source and rollout read surfaces are bounded
+at `9007199254740991`. A count at that ceiling may represent a larger total; it is not an exact
+measurement above the ceiling. Some pass rates use the underlying weights before bounding the
+displayed counts (`src/data/message-counts.ts`).
+
 TLS analytics limits each grouped section to 5000 rows. The response marks `truncated` when a section
 is incomplete and `saturated` when a session total was capped at `9007199254740991`; domain-wide
 totals remain independent of a truncated time series. TLS policy effectiveness marks `truncated` when

@@ -1,6 +1,6 @@
 import { StatusWord } from "@m7kni/ui";
 import { Timestamp } from "./presentation.jsx";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
@@ -26,6 +26,7 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
   const [actionError, setActionError] = useState(null);
   const [durationSeconds, setDurationSeconds] = useState(300);
   const [busy, setBusy] = useState(false);
+  const headingRef = useRef(null);
 
   useEffect(() => {
     if (loaded.status !== "ready" || loaded.data === null) return undefined;
@@ -34,18 +35,25 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
     );
   }, [request, loaded.status, loaded.data]);
 
-  async function open() {
+  async function open(event) {
+    const trigger = event.currentTarget;
+    const focusCaptureHeading = () => {
+      const { activeElement, body } = trigger.ownerDocument;
+      if (activeElement === trigger || activeElement === body) headingRef.current?.focus();
+    };
     setBusy(true);
     try {
       const result = await openInboundCaptureWindow(request, durationSeconds);
       const window = result.state === "conflict" ? await loadInboundCaptureWindow(request) : result;
       loaded.setData(window);
       if (window !== null) {
+        focusCaptureHeading();
         announce(
           result.state === "conflict" ? "Capture window already active." : "Capture window opened.",
         );
       }
     } catch (error) {
+      focusCaptureHeading();
       setActionError(
         error instanceof Error ? error.message : "Capture window could not be opened.",
       );
@@ -65,7 +73,9 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
       className="grid gap-4 border-y border-border bg-surface px-6 py-4"
     >
       <div>
-        <h2 className="text-sm font-semibold text-ink">Temporary structure capture</h2>
+        <h2 className="text-sm font-semibold text-ink" ref={headingRef} tabIndex={-1}>
+          Temporary structure capture
+        </h2>
         <p className="mt-1 text-sm text-ink-soft">
           Opens a server-timed window for bounded header structure only. It never retains message
           bodies, subjects, addresses, or header values.

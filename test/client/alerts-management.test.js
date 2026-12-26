@@ -5,9 +5,8 @@ import { expect, it } from "vitest";
 it("edits alert settings with structured controls and guards channel actions", async () => {
   const result = await build({
     stdin: {
-      contents: `import {createRoot} from 'react-dom/client';
-        import AlertsPage from './src/client/alerts.jsx';
-        createRoot(document.getElementById('root')).render(<AlertsPage />);`,
+      // The entry point mounts the shell that feeds URL changes back to the alerts page.
+      contents: 'import "./src/client/main.jsx";',
       resolveDir: process.cwd(),
       loader: "jsx",
     },
@@ -67,6 +66,8 @@ it("edits alert settings with structured controls and guards channel actions", a
             contentType: "application/javascript",
             body: result.outputFiles[0].text,
           });
+        case "/api/v1/overview":
+          return ok({ viewer: { identity: "operator@example.invalid", role: "operator" } });
         case "/api/v1/alerts/rules":
           return ok({ rules: [rule] });
         case "/api/v1/alerts/channels":
@@ -90,6 +91,10 @@ it("edits alert settings with structured controls and guards channel actions", a
 
     await page.goto("http://fixture.invalid/alerts");
     await page.getByRole("heading", { name: "Alerts & notifications" }).waitFor();
+    const channelTab = page.getByRole("tab", { name: "Delivery channels", exact: true });
+    const channelForm = page.getByRole("form", { name: "Add a delivery channel" });
+    await browserExpect(channelTab).toHaveAttribute("aria-selected", "false");
+    await browserExpect(channelForm).toHaveCount(0);
     const groups = page.getByRole("region", { name: "Rules grouped by type" });
     expect(await groups.count(), "the loaded rules are grouped by type").toBe(1);
     await groups.getByRole("button", { name: /^Edit Compliance regression for /u }).click();
@@ -111,8 +116,10 @@ it("edits alert settings with structured controls and guards channel actions", a
     expect(rule.config.scope).toEqual(["unlisted.example.invalid", "second.example.invalid"]);
     expect(rule.config.parameters).toEqual({ minimumComparedMessages: 240, oldSwitch: true });
 
-    await page.getByRole("tab", { name: "Delivery channels" }).click();
-    const channelForm = page.getByRole("form", { name: "Add a delivery channel" });
+    await channelTab.click();
+    await browserExpect(page).toHaveURL("http://fixture.invalid/alerts?tab=channels");
+    await browserExpect(channelTab).toHaveAttribute("aria-selected", "true");
+    await browserExpect(channelForm).toBeVisible();
     await channelForm.getByLabel("Delivery channel name").fill("  Primary!! ");
     await browserExpect(channelForm.getByLabel("Channel ID")).toHaveValue("primary");
     await channelForm.getByRole("button", { name: "Add delivery channel" }).click();

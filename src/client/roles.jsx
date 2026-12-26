@@ -1,7 +1,8 @@
 import { StatusWord } from "@m7kni/ui";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 import { Timestamp } from "./presentation.jsx";
 import {
   Button,
@@ -60,6 +61,14 @@ export default function RolesPage({ request = defaultFetch }) {
   const [selectedIdentityKey, setSelectedIdentityKey] = useState(null);
   const [busy, setBusy] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const focusAfterRemoval = useRef(false);
+  const removalFallbackRef = useRef(null);
+
+  useEffect(() => {
+    if (!focusAfterRemoval.current || roles.status === "loading") return;
+    focusAfterRemoval.current = false;
+    removalFallbackRef.current?.focus();
+  }, [roles.status]);
 
   function resetEditor() {
     setIdentityKey("");
@@ -102,6 +111,7 @@ export default function RolesPage({ request = defaultFetch }) {
       setSelectedIdentityKey(null);
       setConfirmingRemove(false);
       setActionError("");
+      focusAfterRemoval.current = true;
       roles.retry();
     } catch (error) {
       setActionError(
@@ -125,7 +135,11 @@ export default function RolesPage({ request = defaultFetch }) {
         <ErrorState
           title="Access roles could not load"
           action={
-            <Button aria-label="Try again to load access roles" onClick={roles.retry}>
+            <Button
+              aria-label="Try again to load access roles"
+              onClick={roles.retry}
+              ref={removalFallbackRef}
+            >
               Try again
             </Button>
           }
@@ -142,6 +156,7 @@ export default function RolesPage({ request = defaultFetch }) {
       confirmingRemove={confirmingRemove}
       error={actionError}
       identityKey={identityKey}
+      identityRef={removalFallbackRef}
       onCancelEdit={resetEditor}
       onCancelRemove={() => setConfirmingRemove(false)}
       onIdentityKeyChange={(next) => {
@@ -150,7 +165,10 @@ export default function RolesPage({ request = defaultFetch }) {
         setConfirmingRemove(false);
       }}
       onRemove={removeSelectedAssignment}
-      onRequestRemove={() => setConfirmingRemove(true)}
+      onRequestRemove={() => {
+        setActionError("");
+        setConfirmingRemove(true);
+      }}
       onRoleChange={setRole}
       onSelectAssignment={(assignment) => {
         setIdentityKey(assignment.identityKey);
@@ -169,6 +187,7 @@ export default function RolesPage({ request = defaultFetch }) {
 export function RolesView({
   roles,
   identityKey = "",
+  identityRef = undefined,
   role = "viewer",
   error = "",
   selectedIdentityKey = null,
@@ -186,9 +205,6 @@ export function RolesView({
   const selectedAssignment =
     roles.assignments.find((assignment) => assignment.identityKey === selectedIdentityKey) ?? null;
   const isEditing = selectedAssignment !== null;
-  const focusCancel = useCallback((confirmation) => {
-    confirmation?.querySelector("[data-dialog-initial-focus]")?.focus();
-  }, []);
 
   return (
     <section
@@ -343,6 +359,7 @@ export function RolesView({
             onChange={(event) => onIdentityKeyChange(event.currentTarget.value)}
             placeholder="user@example.invalid or service-token common_name"
             readOnly={isEditing}
+            ref={identityRef}
             required
             value={identityKey}
           />
@@ -370,36 +387,45 @@ export function RolesView({
               <Button disabled={busy} intent="outline" onClick={onCancelEdit} type="button">
                 New assignment
               </Button>
-              {confirmingRemove ? null : (
-                <Button
-                  disabled={busy}
-                  intent="destructive"
-                  onClick={onRequestRemove}
-                  type="button"
-                >
-                  Remove role assignment
-                </Button>
-              )}
+              <Button
+                aria-haspopup="dialog"
+                disabled={busy}
+                intent="destructive"
+                onClick={onRequestRemove}
+                type="button"
+              >
+                Remove role assignment
+              </Button>
             </>
           ) : null}
         </div>
-        {isEditing && confirmingRemove ? (
-          <div
-            aria-label="Confirm role assignment removal"
-            className={calloutClass({ tone: "fail", density: "compact", className: "grid gap-3" })}
-            ref={focusCancel}
-            role="alert"
-          >
-            <p className="text-sm text-ink">
+      </form>
+      {isEditing && confirmingRemove ? (
+        <AlertDialog
+          busy={busy}
+          critical
+          describedBy="role-removal-consequence"
+          labelledBy="role-removal-heading"
+          onClose={onCancelRemove}
+          wrapFocus
+        >
+          <div className="grid gap-3 p-4">
+            <h2 className="text-sm font-semibold text-ink" id="role-removal-heading">
+              Confirm role assignment removal
+            </h2>
+            <p className="text-sm text-ink" id="role-removal-consequence">
               Remove the stored role assignment for{" "}
               <code className="font-mono text-xs">{selectedAssignment.identityKey}</code>?
             </p>
+            {error !== "" ? <FieldError className="text-sm">{error}</FieldError> : null}
             <div className="flex flex-wrap gap-2">
               <Button
+                aria-disabled={busy}
                 data-dialog-initial-focus
-                disabled={busy}
                 intent="outline"
-                onClick={onCancelRemove}
+                onClick={(event) => {
+                  if (!busy) closeAlertDialog(event, onCancelRemove);
+                }}
                 type="button"
               >
                 Cancel
@@ -409,9 +435,10 @@ export function RolesView({
               </Button>
             </div>
           </div>
-        ) : null}
-      </form>
-      {error !== "" ? <FieldError className="text-sm">{error}</FieldError> : null}
+        </AlertDialog>
+      ) : error !== "" ? (
+        <FieldError className="text-sm">{error}</FieldError>
+      ) : null}
     </section>
   );
 }

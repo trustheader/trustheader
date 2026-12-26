@@ -103,6 +103,12 @@ export const API_V1_ROUTES = [
   },
   {
     method: "GET",
+    path: "/api/v1/reports/:reportId/records",
+    access: "with-role",
+    handler: handleGetReportRecords,
+  },
+  {
+    method: "GET",
     path: "/api/v1/reports/:reportId/raw",
     access: "with-role",
     handler: reportArchive,
@@ -956,6 +962,58 @@ export async function handleGetReport(
     return report === null
       ? apiError(404, "resource-not-found", "Report not found")
       : apiSuccess({ report });
+  } catch {
+    return apiError(500, "internal-error", "Internal server error");
+  }
+}
+
+async function handleGetReportRecords(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  if (request.method !== "GET") {
+    return apiError(405, "method-not-allowed", "Method not allowed", { allow: "GET" });
+  }
+  const url = new URL(request.url);
+  const suffix = "/records";
+  const reportId = reportIdFromPath(url.pathname.slice(0, -suffix.length));
+  const params = url.searchParams;
+  const limit = pageLimit(params.get("limit") ?? "25");
+  const offsetValue = params.get("offset") ?? "0";
+  const offset = /^(?:0|[1-9][0-9]{0,15})$/u.test(offsetValue) ? Number(offsetValue) : NaN;
+  if (
+    request.body !== null ||
+    reportId === null ||
+    limit === null ||
+    !Number.isSafeInteger(offset + limit) ||
+    [...params].some(([key]) => key !== "limit" && key !== "offset") ||
+    params.getAll("limit").length > 1 ||
+    params.getAll("offset").length > 1
+  ) {
+    return apiInvalidRequest();
+  }
+
+  const { listDmarcRows } = dependencies.reports;
+  if (listDmarcRows === undefined) {
+    return apiError(500, "configuration-error", "Internal configuration error");
+  }
+  try {
+    const tenantId = requiredTenantId(dependencies.tenantId);
+    const report = await dependencies.reports.findReport(tenantId, reportId);
+    if (report?.reportType !== "dmarc-aggregate") {
+      return apiError(404, "resource-not-found", "Aggregate report not found");
+    }
+    const rows = await listDmarcRows(tenantId, reportId, limit + 1, offset);
+    // Retention keeps the summary and removes its detail. An empty later page alone proves nothing.
+    const expired =
+      rows.length === 0 &&
+      report.recordCount > 0 &&
+      (offset === 0 || (await listDmarcRows(tenantId, reportId, 1, 0)).length === 0);
+    return apiSuccess({
+      availability: expired ? "retention-expired" : "available",
+      rows: rows.slice(0, limit),
+      nextOffset: rows.length > limit ? offset + limit : null,
+    });
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }

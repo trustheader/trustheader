@@ -1,3 +1,4 @@
+import { reportWithLatestOverrideCte } from "../../data/latest-report-override";
 import { messageCountSql, messageTotalSql } from "../../data/message-counts";
 import { replaceClassificationOverrideTag } from "../../enrichment/classification-tags";
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
@@ -411,46 +412,38 @@ export async function loadSourceInventory(
   const tenant = requiredTenant(tenantId);
   const rows = await database.all<InventoryRow>({
     sql: `
+      WITH ${reportWithLatestOverrideCte}
       SELECT
         source.tenant_id, source.ip, source.ptr, source.fcrdns_ok,
         source.asn, source.as_org, source.provider_key,
         source.classification, source.first_seen, source.last_seen,
         ${messageTotalSql(`CASE WHEN report.id IS NOT NULL AND (
-            latest_override.decision = 'include'
-            OR ((latest_override.decision IS NULL OR latest_override.decision = 'clear') AND (
+            report.override_decision = 'include'
+            OR ((report.override_decision IS NULL OR report.override_decision = 'clear') AND (
               report.authenticity_effective_disposition IS NULL
               OR report.authenticity_effective_disposition = 'include'
             ))
           ) THEN row.count ELSE 0 END`)} AS message_count,
         ${messageTotalSql(`CASE
           WHEN report.authenticity_effective_disposition = 'include'
-            AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
+            AND (report.override_decision IS NULL OR report.override_decision = 'clear')
           THEN row.count ELSE 0 END`)} AS authentically_included_messages,
         ${messageTotalSql(`CASE
-          WHEN latest_override.decision = 'include'
+          WHEN report.override_decision = 'include'
           THEN row.count ELSE 0 END`)} AS operator_included_messages,
         ${messageTotalSql(`CASE
           WHEN report.id IS NOT NULL
             AND report.authenticity_effective_disposition IS NULL
-            AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
+            AND (report.override_decision IS NULL OR report.override_decision = 'clear')
           THEN row.count ELSE 0 END`)} AS unassessed_messages
       FROM source
       LEFT JOIN dmarc_row AS row
         ON row.tenant_id = source.tenant_id
        AND row.source_ip = source.ip
-      LEFT JOIN report
+      LEFT JOIN report_with_override AS report
         ON report.tenant_id = row.tenant_id
        AND report.id = row.report_id
-      LEFT JOIN report_authenticity_override AS latest_override
-        ON latest_override.tenant_id = report.tenant_id
-       AND latest_override.report_id = report.id
-       AND latest_override.commit_order = (
-         SELECT MAX(candidate.commit_order)
-         FROM report_authenticity_override AS candidate
-         WHERE candidate.tenant_id = report.tenant_id
-           AND candidate.report_id = report.id
-       )
-      WHERE source.tenant_id = ?
+      WHERE source.tenant_id = ?1
       GROUP BY
         source.tenant_id, source.ip, source.ptr, source.fcrdns_ok,
         source.asn, source.as_org, source.provider_key,

@@ -7,7 +7,7 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { parameter, useLoad } from "./surface-shared.jsx";
+import { parameter, requestData, useLoad } from "./surface-shared.jsx";
 import {
   AlignmentBreakdownView,
   ReportBrowserView,
@@ -15,6 +15,7 @@ import {
   SourceVolumeView,
 } from "../features/reports/views.js";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 import * as PhoneTable from "./phone-table.jsx";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import ReportCharts from "./report-charts.jsx";
@@ -97,6 +98,9 @@ export default function ReportsPage({
   reprocessResults = {},
   reportIndex = { status: "idle", retry: undefined },
   onRetryReportIndex = undefined,
+  archivePage = 1,
+  onNextArchivePage = undefined,
+  onPreviousArchivePage = undefined,
   evidenceAvailability = "available",
   request = defaultFetch,
 }) {
@@ -108,7 +112,9 @@ export default function ReportsPage({
   const [authenticityOverrideResults, setAuthenticityOverrideResults] = useState({});
   const [authenticityViews, setAuthenticityViews] = useState({});
   // A new object each time evidence is opened, so opening the same report reads it again.
-  const [reviewed, setReviewed] = useState(/** @type {{reportId:number}|null} */ (null));
+  const [reviewed, setReviewed] = useState(
+    /** @type {{reportId:number,reportType:string}|null} */ (null),
+  );
   const reviewedEvidence = useLoad(
     useMemo(
       () =>
@@ -133,18 +139,16 @@ export default function ReportsPage({
   };
   const reportEvidenceRef = useRef(null);
   const reportEvidenceTriggerRef = useRef(null);
-  const pendingImportScroll = useRef(false);
+  const pendingImportFocus = useRef(false);
   const [visibleFailureReports, setVisibleFailureReports] = useState(failureReports);
   useEffect(() => setVisibleFailureReports(failureReports), [failureReports]);
   useEffect(() => {
-    if (reportEvidenceState.state !== "idle") reportEvidenceRef.current?.focus();
-  }, [reportEvidenceState.state]);
+    if (reviewed !== null) reportEvidenceRef.current?.focus();
+  }, [reviewed]);
   useEffect(() => {
-    if (!pendingImportScroll.current || activeTab !== "reports") return;
-    pendingImportScroll.current = false;
-    globalThis.document
-      ?.getElementById("report-import-heading")
-      ?.scrollIntoView({ block: "start" });
+    if (!pendingImportFocus.current || activeTab !== "reports") return;
+    pendingImportFocus.current = false;
+    focusReportImport();
   }, [activeTab]);
   const displayedReports = reports.map((report) => ({
     ...report,
@@ -190,7 +194,7 @@ export default function ReportsPage({
   };
   const reviewReportEvidence = (report, trigger) => {
     reportEvidenceTriggerRef.current = trigger;
-    setReviewed({ reportId: report.id });
+    setReviewed({ reportId: report.id, reportType: report.reportType });
   };
   const closeReportEvidence = () => {
     setReviewed(null);
@@ -220,11 +224,9 @@ export default function ReportsPage({
           intent="primary"
           onClick={() => {
             if (activeTab === "reports") {
-              globalThis.document
-                ?.getElementById("report-import-heading")
-                ?.scrollIntoView({ block: "start" });
+              focusReportImport();
             } else {
-              pendingImportScroll.current = true;
+              pendingImportFocus.current = true;
               setActiveTab("reports");
             }
           }}
@@ -278,10 +280,6 @@ export default function ReportsPage({
           separately; operator-included means an operator admitted the report after review, not that
           its receipt became authentic.
         </p>
-        <ReportIndexCoverage
-          state={reportIndex}
-          onRetry={onRetryReportIndex ?? reportIndex.retry}
-        />
       </section>
 
       <Tabs className="min-w-0 flex-col" value={activeTab} onValueChange={setActiveTab}>
@@ -327,23 +325,43 @@ export default function ReportsPage({
               }
             />
             <EvidenceAvailabilityNotice availability={evidenceAvailability} />
+            <ReportArchivePages
+              state={reportIndex}
+              page={archivePage}
+              onNext={onNextArchivePage}
+              onPrevious={onPreviousArchivePage}
+              onRetry={onRetryReportIndex ?? reportIndex.retry}
+              onReview={reviewReportEvidence}
+              reviewedReportId={reviewed?.reportId}
+            />
             {reportEvidenceState.state === "idle" ? null : (
               <ReportEvidenceDetail
                 ref={reportEvidenceRef}
                 evidenceState={reportEvidenceState}
                 onClose={closeReportEvidence}
                 rowDetails={
-                  <ReportListEvidence
-                    report={displayedReports.find(({ id }) => id === reportEvidenceState.reportId)}
-                    onReprocess={onReprocess}
-                    reprocessingReportId={reprocessingReportId}
-                    reprocessResult={reprocessResults[reportEvidenceState.reportId]}
-                    onAuthenticityOverride={applyAuthenticityOverride}
-                    authenticityOverrideResult={
-                      authenticityOverrideResults[reportEvidenceState.reportId]
-                    }
-                    hasReceiptEvidence={reportEvidenceState.evidence?.evidenceRecorded === true}
-                  />
+                  <>
+                    {reviewed?.reportType === "dmarc-aggregate" ? (
+                      <DmarcReportRecords
+                        key={reviewed.reportId}
+                        reportId={reviewed.reportId}
+                        request={request}
+                      />
+                    ) : null}
+                    <ReportListEvidence
+                      report={displayedReports.find(
+                        ({ id }) => id === reportEvidenceState.reportId,
+                      )}
+                      onReprocess={onReprocess}
+                      reprocessingReportId={reprocessingReportId}
+                      reprocessResult={reprocessResults[reportEvidenceState.reportId]}
+                      onAuthenticityOverride={applyAuthenticityOverride}
+                      authenticityOverrideResult={
+                        authenticityOverrideResults[reportEvidenceState.reportId]
+                      }
+                      hasReceiptEvidence={reportEvidenceState.evidence?.evidenceRecorded === true}
+                    />
+                  </>
                 }
               />
             )}
@@ -461,6 +479,12 @@ export default function ReportsPage({
       </Tabs>
     </div>
   );
+}
+
+function focusReportImport() {
+  const heading = globalThis.document.getElementById("report-import-heading");
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: "start" });
 }
 
 export function EvidenceAvailabilityNotice({ availability }) {
@@ -738,6 +762,7 @@ function ReportListEvidence({
 
 function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) {
   const [reasonError, setReasonError] = useState("");
+  const reasonErrorId = useId();
   const authenticity = report.authenticity;
   const pending = result?.state === "pending";
   if (
@@ -771,6 +796,8 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
       <label className="grid gap-1 text-xs text-ink-muted">
         Operator reason
         <textarea
+          aria-describedby={reasonError ? reasonErrorId : undefined}
+          aria-invalid={reasonError ? true : undefined}
           className="min-h-16 rounded-sm border border-strong bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           disabled={pending}
           name="reason"
@@ -782,7 +809,7 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
         />
       </label>
       {reasonError === "" ? null : (
-        <p className="text-sm text-fail" role="alert">
+        <p className="text-sm text-fail" id={reasonErrorId} role="alert">
           {reasonError}
         </p>
       )}
@@ -899,7 +926,62 @@ export const FAILURE_REPORT_DELETION_NOTICE =
 export const FAILURE_REPORT_DOMAIN_PURGE_NOTICE =
   "Permanently deletes up to 16 failure reports for this policy domain per request. Each deletion removes the same raw and derived data as single-report deletion. Reports for other policy domains are not removed; repeat only when the result says more remain.";
 
-export function ReportIndexCoverage({ state, onRetry = undefined }) {
+function ReportArchivePages({
+  state,
+  page,
+  onNext,
+  onPrevious,
+  onRetry,
+  onReview,
+  reviewedReportId,
+}) {
+  if (state.status === "idle") return null;
+  const reports =
+    state.status === "ready" && Array.isArray(state.data?.reports) ? state.data.reports : [];
+  const cursor = state.status === "ready" ? state.data?.nextCursor : null;
+  return (
+    <div className="grid min-w-0 gap-3 px-6 py-4 text-sm text-ink-soft">
+      <ReportIndexCoverage state={state} page={page} onRetry={onRetry} />
+      <details className="min-w-0">
+        <summary className="cursor-pointer font-medium text-ink">
+          Browse reports by receipt time
+        </summary>
+        <p className="my-2">All reports for this domain, without the filters above.</p>
+        <div
+          className="flex flex-wrap items-center gap-3"
+          aria-label="Report archive pages"
+          role="group"
+        >
+          <Button disabled={page <= 1 || state.status === "loading"} onClick={onPrevious}>
+            Previous archive page
+          </Button>
+          <p role="status">Page {page}</p>
+          <Button disabled={!isText(cursor)} onClick={() => onNext(cursor)}>
+            Next archive page
+          </Button>
+        </div>
+        <ul className="mt-3 divide-y divide-border">
+          {reports.map((report) => (
+            <li key={report.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0 break-words">
+                {reportTypeLabel(report.reportType)} · <Timestamp value={report.receivedAt} />
+              </span>
+              <Button
+                aria-controls="report-evidence-detail"
+                aria-expanded={reviewedReportId === report.id}
+                onClick={(event) => onReview(report, event.currentTarget)}
+              >
+                View report {report.id}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+export function ReportIndexCoverage({ state, page = 1, onRetry = undefined }) {
   if (state.status === "idle") return null;
   if (state.status === "loading") {
     return (
@@ -944,7 +1026,8 @@ export function ReportIndexCoverage({ state, onRetry = undefined }) {
   }
   return (
     <p className="font-mono text-xs text-ink-muted" aria-label="Report archive index coverage">
-      Report archive index: {String(reports.length)} newest summaries loaded for this domain.{" "}
+      Report archive index: {String(reports.length)} {page === 1 ? "newest " : ""}summaries loaded
+      for this domain.{" "}
       {nextCursor === null
         ? "This is the final page."
         : "More summaries are available through the next archive-index page."}
@@ -993,6 +1076,111 @@ export function ReportEvidenceDetail({ ref, evidenceState, onClose, rowDetails =
       <Button intent="ghost" onClick={onClose}>
         Close receipt evidence
       </Button>
+    </section>
+  );
+}
+
+const reportRecordsPageSize = 25;
+const reportRecordColumns = [
+  ["sourceIp", "Source IP"],
+  ["count", "Messages"],
+  ["disposition", "Disposition"],
+  ["dkimEvaluated", "DKIM alignment"],
+  ["spfEvaluated", "SPF alignment"],
+  ["headerFrom", "Header From"],
+];
+
+function DmarcReportRecords({ reportId, request }) {
+  const [offset, setOffset] = useState(0);
+  const state = useLoad(
+    useMemo(
+      () => (signal) =>
+        requestData(
+          `/api/v1/reports/${String(reportId)}/records?limit=${reportRecordsPageSize}&offset=${offset}`,
+          {
+            request,
+            signal,
+            invalidResponseError: "The parsed records response was invalid.",
+            validate: (data) =>
+              Array.isArray(data?.rows) &&
+              data.rows.length <= reportRecordsPageSize &&
+              (data.availability === "retention-expired"
+                ? data.rows.length === 0 && data.nextOffset === null
+                : data.availability === "available" &&
+                  (data.nextOffset === null ||
+                    (Number.isSafeInteger(data.nextOffset) && data.nextOffset > offset))),
+          },
+        ),
+      [offset, reportId, request],
+    ),
+  );
+  const data = state.data;
+  return (
+    <section className="grid min-w-0 gap-3 text-sm" aria-labelledby="report-records-heading">
+      <h4 className="font-semibold text-ink" id="report-records-heading">
+        Parsed DMARC records
+      </h4>
+      {state.status === "loading" ? <p role="status">Loading parsed records…</p> : null}
+      {state.status === "error" ? (
+        <ErrorState
+          title="Parsed records are unavailable"
+          action={<Button onClick={state.retry}>Try again</Button>}
+        >
+          {state.detail}
+        </ErrorState>
+      ) : null}
+      {data?.availability === "retention-expired" ? (
+        <p role="status">Retention expired for this report's parsed records.</p>
+      ) : data?.rows.length === 0 ? (
+        <p role="status">
+          {offset === 0 ? "This report has no parsed records." : "No more parsed records."}
+        </p>
+      ) : data === undefined ? null : (
+        <div className="phone-list w-full min-w-0">
+          <PhoneTable.Table
+            className="w-full border-collapse text-left text-sm"
+            aria-labelledby="report-records-heading"
+          >
+            <PhoneTable.Head>
+              <PhoneTable.Row>
+                {reportRecordColumns.map(([key, label]) => (
+                  <PhoneTable.Heading className={tableHeadClass} key={key} scope="col">
+                    {label}
+                  </PhoneTable.Heading>
+                ))}
+              </PhoneTable.Row>
+            </PhoneTable.Head>
+            <PhoneTable.Body>
+              {data.rows.map((row) => (
+                <PhoneTable.Row className="border-b border-border" key={row.rowId}>
+                  <PhoneTable.Heading className={tableCellClass} scope="row">
+                    {row.sourceIp}
+                  </PhoneTable.Heading>
+                  {reportRecordColumns.slice(1).map(([key, label]) => (
+                    <PhoneTable.Cell className={`${tableCellClass} wrap-anywhere`} key={key}>
+                      <PhoneTable.Label>{label}</PhoneTable.Label>
+                      {row[key] ?? "Unknown"}
+                    </PhoneTable.Cell>
+                  ))}
+                </PhoneTable.Row>
+              ))}
+            </PhoneTable.Body>
+          </PhoneTable.Table>
+        </div>
+      )}
+      {data?.availability !== "retention-expired" && (offset > 0 || data?.nextOffset != null) ? (
+        <div className="flex flex-wrap gap-2" aria-label="Report record pages" role="group">
+          <Button
+            disabled={offset === 0 || state.status === "loading"}
+            onClick={() => setOffset(offset - reportRecordsPageSize)}
+          >
+            Previous records page
+          </Button>
+          <Button disabled={data?.nextOffset == null} onClick={() => setOffset(data.nextOffset)}>
+            Next records page
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -1286,23 +1474,17 @@ export function FailureReportControls({
   const [purgeStatus, setPurgeStatus] = useState(null);
   const [purgeHasMore, setPurgeHasMore] = useState(false);
   const detailRef = useRef(null);
-  const confirmationRef = useRef(null);
-  const purgeConfirmationRef = useRef(null);
+  const purgeStatusRef = useRef(null);
   const deletionStatusRef = useRef(null);
   const triggerRef = useRef(null);
 
   useEffect(() => {
-    if (detailReady) detailRef.current?.focus();
-  }, [detailReady]);
+    if (detailReady || detailError !== null) detailRef.current?.focus();
+  }, [detailReady, detailError]);
 
   useEffect(() => {
-    if (confirming) confirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
-  }, [confirming]);
-
-  useEffect(() => {
-    if (purgeConfirming)
-      purgeConfirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
-  }, [purgeConfirming]);
+    if (purgeStatus !== null && !purgeConfirming) purgeStatusRef.current?.focus();
+  }, [purgeStatus, purgeConfirming]);
 
   useEffect(() => {
     if (deletionStatus !== null) deletionStatusRef.current?.focus();
@@ -1345,9 +1527,16 @@ export function FailureReportControls({
     }
   };
 
+  const closePurge = () => {
+    setPurgeConfirming(false);
+    setPurgeConfirmationText("");
+    setPurgeStatus(null);
+  };
+
   const confirmDomainPurge = async () => {
     if (purging) return;
     setPurging(true);
+    setPurgeStatus(null);
     try {
       const purge = await purgeFailureReportsForDomain(policyDomain, request);
       if (selectedId !== null && purge.purgedReportIds.includes(selectedId)) {
@@ -1383,14 +1572,16 @@ export function FailureReportControls({
         </h2>
         <p className="mt-1 text-sm text-ink-soft">{privacy.retained}</p>
       </div>
-      {purgeStatus === null ? null : (
+      {purgeStatus === null || purgeConfirming ? null : (
         <p
           className={calloutClass({
             surface: "none",
             density: "tight",
             className: "text-sm text-ink-soft",
           })}
+          ref={purgeStatusRef}
           role="status"
+          tabIndex={-1}
         >
           {purgeStatus}
         </p>
@@ -1478,12 +1669,8 @@ export function FailureReportControls({
               detail={detail.data}
               confirming={confirming}
               deleting={deleting}
-              confirmationRef={confirmationRef}
               onRequestDelete={() => setConfirming(true)}
-              onCancelDelete={() => {
-                setConfirming(false);
-                detailRef.current?.focus();
-              }}
+              onCancelDelete={() => setConfirming(false)}
               onConfirmDelete={() => void confirmDelete()}
             />
           ) : null}
@@ -1492,62 +1679,67 @@ export function FailureReportControls({
           </Button>
         </section>
       )}
-      {!shouldShowFailureReportPurge(
-        reports,
-        policyDomain,
-        purgeHasMore,
-      ) ? null : purgeConfirming ? (
-        <div
-          ref={purgeConfirmationRef}
-          tabIndex={-1}
-          className="grid gap-4 border border-fail bg-raised p-4"
-          role="alertdialog"
-          aria-labelledby="failure-report-domain-purge-heading"
-          aria-describedby="failure-report-domain-purge-consequence"
+      {purgeConfirming ? (
+        <AlertDialog
+          busy={purging}
+          critical
+          describedBy="failure-report-domain-purge-consequence"
+          labelledBy="failure-report-domain-purge-heading"
+          onClose={closePurge}
+          wrapFocus
         >
-          <h3 className="text-sm font-semibold text-ink" id="failure-report-domain-purge-heading">
-            Purge failure reports for {policyDomain}?
-          </h3>
-          <p className="text-sm text-ink-soft" id="failure-report-domain-purge-consequence">
-            {FAILURE_REPORT_DOMAIN_PURGE_NOTICE}
-          </p>
-          <label
-            className="grid gap-1 text-xs text-ink-muted"
-            htmlFor="failure-report-purge-confirmation"
-          >
-            Type <span className="font-mono text-ink">{policyDomain}</span> to confirm
-            <input
-              autoComplete="off"
-              className={filterControlClass}
-              id="failure-report-purge-confirmation"
-              onChange={(event) => setPurgeConfirmationText(event.currentTarget.value)}
-              value={purgeConfirmationText}
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              intent="ghost"
-              onClick={() => {
-                setPurgeConfirming(false);
-                setPurgeConfirmationText("");
-              }}
-              data-dialog-initial-focus
+          <div className="grid gap-4 p-4">
+            <h3 className="text-sm font-semibold text-ink" id="failure-report-domain-purge-heading">
+              Purge failure reports for {policyDomain}?
+            </h3>
+            <p className="text-sm text-ink-soft" id="failure-report-domain-purge-consequence">
+              {FAILURE_REPORT_DOMAIN_PURGE_NOTICE}
+            </p>
+            <label
+              className="grid gap-1 text-xs text-ink-muted"
+              htmlFor="failure-report-purge-confirmation"
             >
-              Keep domain reports
-            </Button>
-            <Button
-              intent="destructive"
-              disabled={
-                purging ||
-                !matchesFailureReportPurgeConfirmation(policyDomain, purgeConfirmationText)
-              }
-              onClick={() => void confirmDomainPurge()}
-            >
-              {purging ? "Purging…" : "Purge up to 16 failure reports"}
-            </Button>
+              Type <span className="font-mono text-ink">{policyDomain}</span> to confirm
+              <input
+                autoComplete="off"
+                className={filterControlClass}
+                disabled={purging}
+                id="failure-report-purge-confirmation"
+                onChange={(event) => setPurgeConfirmationText(event.currentTarget.value)}
+                value={purgeConfirmationText}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                intent="ghost"
+                aria-disabled={purging}
+                onClick={(event) => {
+                  if (!purging) closeAlertDialog(event, closePurge);
+                }}
+                data-dialog-initial-focus
+              >
+                Keep domain reports
+              </Button>
+              <Button
+                intent="destructive"
+                disabled={
+                  purging ||
+                  !matchesFailureReportPurgeConfirmation(policyDomain, purgeConfirmationText)
+                }
+                onClick={() => void confirmDomainPurge()}
+              >
+                {purging ? "Purging…" : "Purge up to 16 failure reports"}
+              </Button>
+            </div>
+            {purgeStatus === null ? null : (
+              <p className="text-sm text-fail" role="alert">
+                {purgeStatus}
+              </p>
+            )}
           </div>
-        </div>
-      ) : (
+        </AlertDialog>
+      ) : null}
+      {shouldShowFailureReportPurge(reports, policyDomain, purgeHasMore) ? (
         <div
           className={calloutClass({
             tone: "fail",
@@ -1559,7 +1751,9 @@ export function FailureReportControls({
           <p className="text-sm text-ink-soft">{FAILURE_REPORT_DOMAIN_PURGE_NOTICE}</p>
           <Button
             intent="destructive"
+            aria-haspopup="dialog"
             onClick={() => {
+              setPurgeStatus(null);
               setPurgeConfirmationText("");
               setPurgeConfirming(true);
             }}
@@ -1567,7 +1761,7 @@ export function FailureReportControls({
             Purge failure reports for this domain
           </Button>
         </div>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -1595,7 +1789,6 @@ export function FailureReportDetailView({
   detail,
   confirming,
   deleting,
-  confirmationRef,
   onRequestDelete,
   onCancelDelete,
   onConfirmDelete,
@@ -1632,44 +1825,52 @@ export function FailureReportDetailView({
         <MinimizedDetailField label="Unnamed headers" field={detail.unnamedHeaders} />
       </dl>
       {confirming ? (
-        <div
-          ref={confirmationRef}
-          tabIndex={-1}
-          className="grid gap-4 border border-fail bg-surface p-4"
-          role="alertdialog"
-          aria-labelledby="failure-report-delete-heading"
-          aria-describedby="failure-report-delete-consequence"
+        <AlertDialog
+          busy={deleting}
+          critical
+          describedBy="failure-report-delete-consequence"
+          labelledBy="failure-report-delete-heading"
+          onClose={onCancelDelete}
+          wrapFocus
         >
-          <h4 className="text-sm font-semibold text-ink" id="failure-report-delete-heading">
-            Permanently delete this failure report?
-          </h4>
-          <p className="text-sm text-ink-soft" id="failure-report-delete-consequence">
-            {FAILURE_REPORT_DELETION_NOTICE}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button data-dialog-initial-focus intent="ghost" onClick={onCancelDelete}>
-              Keep report
-            </Button>
-            <Button intent="destructive" disabled={deleting} onClick={onConfirmDelete}>
-              {deleting ? "Deleting…" : "Permanently delete report"}
-            </Button>
+          <div className="grid gap-4 p-4">
+            <h4 className="text-sm font-semibold text-ink" id="failure-report-delete-heading">
+              Permanently delete this failure report?
+            </h4>
+            <p className="text-sm text-ink-soft" id="failure-report-delete-consequence">
+              {FAILURE_REPORT_DELETION_NOTICE}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                aria-disabled={deleting}
+                data-dialog-initial-focus
+                intent="ghost"
+                onClick={(event) => {
+                  if (!deleting) closeAlertDialog(event, onCancelDelete);
+                }}
+              >
+                Keep report
+              </Button>
+              <Button intent="destructive" disabled={deleting} onClick={onConfirmDelete}>
+                {deleting ? "Deleting…" : "Permanently delete report"}
+              </Button>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div
-          className={calloutClass({
-            tone: "fail",
-            surface: "none",
-            density: "compact",
-            className: "grid gap-3",
-          })}
-        >
-          <p className="text-sm text-ink-soft">{FAILURE_REPORT_DELETION_NOTICE}</p>
-          <Button intent="destructive" onClick={onRequestDelete}>
-            Delete failure report
-          </Button>
-        </div>
-      )}
+        </AlertDialog>
+      ) : null}
+      <div
+        className={calloutClass({
+          tone: "fail",
+          surface: "none",
+          density: "compact",
+          className: "grid gap-3",
+        })}
+      >
+        <p className="text-sm text-ink-soft">{FAILURE_REPORT_DELETION_NOTICE}</p>
+        <Button aria-haspopup="dialog" intent="destructive" onClick={onRequestDelete}>
+          Delete failure report
+        </Button>
+      </div>
     </article>
   );
 }

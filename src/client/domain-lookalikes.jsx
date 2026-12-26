@@ -1,5 +1,5 @@
 import { Button } from "@m7kni/ui";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { FieldError, RouteLoadingState } from "./shell-primitives.jsx";
 import { useStatusAnnouncement } from "./status-announcer.jsx";
@@ -9,6 +9,7 @@ export default function DomainLookalikes({ domain, request = defaultFetch }) {
   const announce = useStatusAnnouncement();
   const [dismissFailed, setDismissFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const headingRef = useRef(null);
   const state = useLoad(
     useCallback(
       (signal) =>
@@ -22,7 +23,7 @@ export default function DomainLookalikes({ domain, request = defaultFetch }) {
     ),
   );
   const rows = state.data?.findings;
-  async function dismiss(id) {
+  async function dismiss(id, trigger) {
     setBusy(true);
     setDismissFailed(false);
     try {
@@ -31,6 +32,8 @@ export default function DomainLookalikes({ domain, request = defaultFetch }) {
         { method: "POST" },
       );
       if (!response.ok || (await response.json())?.data?.dismissed !== true) throw new Error();
+      const { activeElement, body } = trigger.ownerDocument;
+      if (activeElement === trigger || activeElement === body) headingRef.current?.focus();
       state.setData({ ...state.data, findings: rows.filter((item) => item.id !== id) });
       announce("Lookalike certificate dismissed.");
     } catch {
@@ -41,7 +44,9 @@ export default function DomainLookalikes({ domain, request = defaultFetch }) {
   }
   return (
     <section className="space-y-4">
-      <h1>Lookalike certificates</h1>
+      <h1 ref={headingRef} tabIndex={-1}>
+        Lookalike certificates
+      </h1>
       <p>
         Review the 100 most recent open findings for {domain}. Dismissing a certificate leaves
         future issuances visible.
@@ -76,7 +81,7 @@ export default function DomainLookalikes({ domain, request = defaultFetch }) {
           </p>
           <Button
             disabled={busy}
-            onClick={() => dismiss(row.id)}
+            onClick={(event) => dismiss(row.id, event.currentTarget)}
             aria-label={"Dismiss certificate for " + row.candidate}
           >
             Dismiss

@@ -4,8 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const domain = "example.invalid";
 // Name, props, and where the page is not the default export of a file of that name, what to import.
-// The alerts page shows a failure in each section and has no retry. The shell's only read with a
-// retry of its own says "Retry".
+// Alerts retries have their own browser coverage. The shell's only read with a retry of its own
+// says "Retry", rather than "Try again".
 const ownedDomains = { status: "ready", data: { domains: [{ domain }] } };
 const pages = [
   ["alerts", {}, { retry: false }],

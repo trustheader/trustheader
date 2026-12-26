@@ -189,6 +189,43 @@ describe("alert channel delivery", () => {
     expect(sentMessage.html).not.toContain('href="/');
   });
 
+  it.each([
+    ["dns-record-drift", "Review alert", "tab=history&policyDomain=example.invalid"],
+    ["condition", "Review alert", "tab=history&policyDomain=example.invalid"],
+    ["channel-test", "View alert settings", "tab=channels"],
+  ])("links %s email actions to the matching alert view", async (eventType, action, query) => {
+    const send = vi.fn((_message: EmailMessage | EmailMessageBuilder) =>
+      Promise.resolve({ messageId: "message-1" }),
+    );
+    const delivery = createAlertChannelDelivery({
+      channels: channelStore({
+        channelId: "primary",
+        kind: "email",
+        enabled: true,
+        target: "operator@example.invalid",
+      }),
+      email: { send },
+      emailFrom: "alerts@example.invalid",
+      alertHref: "https://app.example.invalid/alerts",
+    });
+    await delivery.deliver(
+      "primary",
+      {
+        ...event,
+        eventType,
+        policyDomain: eventType === "channel-test" ? null : event.policyDomain,
+      },
+      eventIdentity,
+    );
+    const message = send.mock.calls[0]?.[0];
+    if (message === undefined || !("subject" in message)) throw new Error("No alert email sent");
+    const base = "https://app.example.invalid/alerts";
+    expect(message.text).toContain(`${action}: ${base}?${query}`);
+    expect(message.html).toContain(`href="${base}?${query.replaceAll("&", "&amp;")}"`);
+    expect(message.text).toContain(`Manage alert settings: ${base}?tab=rules`);
+    expect(message.html).toContain(`href="${base}?tab=rules"`);
+  });
+
   it("surfaces a restricted-recipient binding rejection as permanent", async () => {
     const error = Object.assign(new Error("do not expose provider detail"), {
       code: "E_RECIPIENT_NOT_ALLOWED",
@@ -289,7 +326,7 @@ describe("alert channel delivery", () => {
     expect(message.subject).toContain("daily");
     expect(message.text).toContain("example.invalid");
     expect(message.text).not.toContain("must stay in the application");
-    expect(message.html).toContain('href="https://app.example.invalid/alerts"');
+    expect(message.html).toContain('href="https://app.example.invalid/alerts?tab=rules"');
     expect(message.html).not.toContain('href="/');
   });
 

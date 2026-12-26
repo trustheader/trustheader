@@ -109,9 +109,9 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
   }
 
   it.each([
-    ["viewer", 62],
-    ["operator", 113],
-    ["admin", 125],
+    ["viewer", 63],
+    ["operator", 114],
+    ["admin", 126],
   ])("checks every route as %s", async (role, count) => {
     const {
       sqlite,
@@ -128,7 +128,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const access = { ...READ_ACCESS, ...CHANGE_ACCESS };
       const probes = [...foreignAndCollectionProbes(identifiers), ...createOnlyProbes()];
-      expect(Object.keys(access)).toHaveLength(125);
+      expect(Object.keys(access)).toHaveLength(126);
       expect(probes.map((p) => p.key).sort()).toEqual(Object.keys(access).sort());
       expect(API_V1_ROUTES.map(routeKey).sort()).toEqual(Object.keys(access).sort());
       const caller =
@@ -223,6 +223,66 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     }
   });
 
+  it("pages only the selected tenant's retained aggregate records and distinguishes expiry", async () => {
+    const { sqlite, env, identifiers } = await fixture();
+    try {
+      const { ownReportId, foreignReportId } = identifiers;
+      const emptyReportId = seedReport(sqlite, TENANT_A, "dmarc-aggregate", SHARED_DOMAIN, "empty");
+      const insert = sqlite.prepare(
+        `INSERT INTO dmarc_row (
+          tenant_id, report_id, source_ip, count, disposition, dkim_evaluated, spf_evaluated, header_from
+        ) VALUES (?, ?, ?, ?, 'none', 'pass', 'fail', ?)`,
+      );
+      insert.run(TENANT_A, ownReportId, "192.0.2.11", 2, SHARED_DOMAIN);
+      insert.run(TENANT_A, ownReportId, "192.0.2.12", 7, SHARED_DOMAIN);
+      insert.run(TENANT_B, foreignReportId, "192.0.2.20", 9, SHARED_DOMAIN);
+      sqlite.prepare("UPDATE report SET record_count = 2 WHERE id = ?").run(ownReportId);
+      const viewer = {
+        verifyToken: async () => ({ sub: "viewer", email: "viewer@example.invalid" }),
+      };
+      const records = (reportId, query = "") =>
+        executeRequest(request("GET", `/api/v1/reports/${reportId}/records${query}`), env, viewer);
+
+      const first = await records(ownReportId, "?limit=1");
+      expect(first.status).toBe(200);
+      const firstPage = JSON.parse(first.body).data;
+      expect(firstPage).toMatchObject({
+        availability: "available",
+        rows: [{ sourceIp: "192.0.2.12", count: 7, dkimEvaluated: "pass", spfEvaluated: "fail" }],
+        nextOffset: 1,
+      });
+      const second = await records(ownReportId, `?limit=1&offset=${firstPage.nextOffset}`);
+      expect(JSON.parse(second.body).data).toMatchObject({
+        availability: "available",
+        rows: [{ sourceIp: "192.0.2.11", count: 2 }],
+        nextOffset: null,
+      });
+      expect((await records(ownReportId, "?limit=101")).status).toBe(400);
+      expect((await records(foreignReportId)).status).toBe(404);
+      expect((await records(ABSENT_ID)).status).toBe(404);
+      const noRole = { verifyToken: async () => ({ sub: "no-role-key" }) };
+      const path = `/api/v1/reports/${ownReportId}/records`;
+      expect((await executeRequest(request("GET", path), env, noRole)).status).toBe(403);
+      expect(
+        (await executeRequest(new Request(`https://dashboard.example.invalid${path}`), env, viewer))
+          .status,
+      ).toBe(401);
+
+      const empty = { availability: "available", rows: [], nextOffset: null };
+      expect(JSON.parse((await records(emptyReportId)).body).data).toEqual(empty);
+      expect(JSON.parse((await records(ownReportId, "?offset=2")).body).data).toEqual(empty);
+      sqlite
+        .prepare("DELETE FROM dmarc_row WHERE tenant_id = ? AND report_id = ?")
+        .run(TENANT_A, ownReportId);
+      expect(JSON.parse((await records(ownReportId, "?offset=1")).body).data).toEqual({
+        ...empty,
+        availability: "retention-expired",
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("executes every mounted route, bounds every side-effect family, and proves teardown", async () => {
     const {
       sqlite,
@@ -239,7 +299,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(114);
+      expect(foreignProbes).toHaveLength(115);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -859,6 +919,10 @@ function foreignAndCollectionProbes(ids) {
     get("/api/v1/overview", 200),
     get(`/api/v1/reports?policyDomain=${SHARED_DOMAIN}`, 200),
     foreignGet(`/api/v1/reports/${ids.foreignReportId}`, `/api/v1/reports/${ABSENT_ID}`),
+    foreignGet(
+      `/api/v1/reports/${ids.foreignReportId}/records`,
+      `/api/v1/reports/${ABSENT_ID}/records`,
+    ),
     foreignGet(`/api/v1/reports/${ids.foreignReportId}/raw`, `/api/v1/reports/${ABSENT_ID}/raw`),
     foreignGet(
       `/api/v1/reports/${ids.foreignReportId}/evidence`,

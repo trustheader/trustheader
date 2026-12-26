@@ -1,7 +1,7 @@
 import { Skeleton, Button as UiButton } from "@m7kni/ui";
 import { CircleNotchIcon, WarningIcon } from "@phosphor-icons/react";
 
-/** @param {React.ButtonHTMLAttributes<HTMLButtonElement> & {intent?: "primary"|"secondary"|"destructive"|"ghost"|"outline", as?: "a"|"button", href?:string, download?:boolean}} props */
+/** @param {React.ComponentPropsWithRef<"button"> & {intent?: "primary"|"secondary"|"destructive"|"ghost"|"outline", as?: "a"|"button", href?:string, download?:boolean}} props */
 export function Button({ intent = "primary", as, href, download, children, ...props }) {
   const variant = intent === "primary" ? "default" : intent;
   return (
