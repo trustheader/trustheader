@@ -237,10 +237,10 @@ describe("reports feature repository", () => {
               unknown_messages: 0,
               source_rank: 1,
               source_count: 4,
-              all_messages: 100,
-              all_pass_messages: 80,
-              all_fail_messages: 20,
-              all_unknown_messages: 0,
+              tail_messages: 10,
+              tail_pass_messages: 5,
+              tail_fail_messages: 5,
+              tail_unknown_messages: 0,
             },
             {
               tenant_id: "tenant-a",
@@ -252,10 +252,10 @@ describe("reports feature repository", () => {
               unknown_messages: 0,
               source_rank: 2,
               source_count: 4,
-              all_messages: 100,
-              all_pass_messages: 80,
-              all_fail_messages: 20,
-              all_unknown_messages: 0,
+              tail_messages: 10,
+              tail_pass_messages: 5,
+              tail_fail_messages: 5,
+              tail_unknown_messages: 0,
             },
           ],
         ],
@@ -295,7 +295,7 @@ describe("reports feature repository", () => {
       },
     });
     expect(captures[0]?.bindings).toEqual(["tenant-a", "tenant-a", "example.invalid", 2]);
-    expect(captures[0]?.sql).toContain("SUM(count) AS total_messages");
+    expect(captures[0]?.sql).toMatch(/TOTAL\(count\).* AS total_messages/u);
   });
 
   it("returns unknown source volume outside the pass and fail denominator", async () => {
@@ -313,10 +313,10 @@ describe("reports feature repository", () => {
               unknown_messages: 6,
               source_rank: 1,
               source_count: 1,
-              all_messages: 10,
-              all_pass_messages: 4,
-              all_fail_messages: 0,
-              all_unknown_messages: 6,
+              tail_messages: 0,
+              tail_pass_messages: 0,
+              tail_fail_messages: 0,
+              tail_unknown_messages: 0,
             },
           ],
         ],

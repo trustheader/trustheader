@@ -7,6 +7,7 @@ export type LogEvent =
   | "worker-unavailable"
   | "request-received"
   | "request-rejected"
+  | "smtp-admission-exhausted"
   | "archive-written"
   | "queue-enqueued"
   | "queue-message-received"

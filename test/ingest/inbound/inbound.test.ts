@@ -7,8 +7,8 @@ import {
   INBOUND_COPY_ADMISSION_MESSAGE_EQUIVALENT_BYTES,
   INBOUND_COPY_ADMISSION_WINDOWS_SECONDS,
   INBOUND_MESSAGE_MAX_BYTES,
-  inboundAdmissionCorrespondentKey,
   type InboundAdmissionConfigEnvironment,
+  inboundAdmissionCorrespondentKey,
   readInboundAdmissionConfig,
 } from "../../../src/ingest/inbound/admission";
 import { classifyInboundCopy } from "../../../src/ingest/inbound/classify";
@@ -507,6 +507,27 @@ describe("header-only extraction", () => {
     expect(result.outer.recipientDomains).toHaveLength(16);
     expect(result.outer.recipientDomains[0]).toBe("tenant.invalid");
     expect(result.outer.recipientDomains[1]).toBe("cc-first.invalid");
+  });
+
+  it("scales with the length of authentication fields and preserves their domains", async () => {
+    async function sample(size: number) {
+      const value = "a=".repeat(size / 2);
+      const input = `Authentication-Results: ${value}\r\nAuthentication-Results: ${value.slice(0, -16)}@example.invalid\r\n\r\n`;
+      const start = performance.now();
+      const result = await extractInboundHeaders(chunkedStream([input]).stream);
+      const elapsed = performance.now() - start;
+      expect(result.outer.authenticationResults).toEqual([value, "a=example.invalid"]);
+      return elapsed;
+    }
+    await sample(4096);
+    const small: number[] = [];
+    const large: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      small.push(await sample(512));
+      large.push(await sample(4096));
+    }
+    const median = (times: number[]) => times.sort((a, b) => a - b)[4] ?? 0;
+    expect(median(large)).toBeLessThan(16 * median(small));
   });
 
   it("accepts verbose authentication headers up to the 4 KiB ceiling and still rejects larger values", async () => {

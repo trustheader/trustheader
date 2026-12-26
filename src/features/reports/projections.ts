@@ -1,3 +1,4 @@
+import { addMessages, boundedMessageCount } from "../../data/message-counts";
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import type {
   AlignmentBreakdown,
@@ -84,6 +85,10 @@ export function rankSourceVolumes(
       const authenticityOrigins = originsBySource.get(row.sourceIp);
       return {
         ...row,
+        totalMessages: boundedMessageCount(row.totalMessages),
+        passMessages: boundedMessageCount(row.passMessages),
+        failMessages: boundedMessageCount(row.failMessages),
+        unknownMessages: boundedMessageCount(row.unknownMessages),
         alignedPassRate: percentage(row.passMessages, row.passMessages + row.failMessages),
         sourceHref: options.sourceHref?.(row.sourceIp) ?? null,
         ...(hasOrigins && authenticityOrigins === undefined
@@ -169,15 +174,15 @@ export function summariseAlignmentBuckets(
     unknownMessages === 0 ? bucketOrder : [...bucketOrder, "unknown" as const];
 
   return {
-    totalMessages,
-    compliantMessages,
-    failedMessages,
-    unknownMessages,
+    totalMessages: boundedMessageCount(totalMessages),
+    compliantMessages: boundedMessageCount(compliantMessages),
+    failedMessages: boundedMessageCount(failedMessages),
+    unknownMessages: boundedMessageCount(unknownMessages),
     alignedPassRate: percentage(compliantMessages, compliantMessages + failedMessages),
     buckets: projectedBucketOrder.map((key) => ({
       key,
       label: bucketLabels[key],
-      messageCount: counts[key],
+      messageCount: boundedMessageCount(counts[key]),
       percentage: percentage(counts[key], totalMessages),
       compliant: key === "unknown" ? null : key !== "neither",
     })),
@@ -204,9 +209,12 @@ function addOriginTotals(
   source: ReportInclusionMessageCounts | undefined,
 ): MutableOriginCounts {
   if (source === undefined) return target;
-  target.authenticallyIncluded += source.authenticallyIncluded;
-  target.operatorIncluded += source.operatorIncluded;
-  target.unassessed += source.unassessed;
+  target.authenticallyIncluded = addMessages(
+    target.authenticallyIncluded,
+    source.authenticallyIncluded,
+  );
+  target.operatorIncluded = addMessages(target.operatorIncluded, source.operatorIncluded);
+  target.unassessed = addMessages(target.unassessed, source.unassessed);
   return target;
 }
 
@@ -215,9 +223,13 @@ function incrementOriginTotals(
   origin: ReportInclusionOrigin,
   count: number,
 ): void {
-  if (origin === "authentically-included") totals.authenticallyIncluded += count;
-  else if (origin === "operator-included") totals.operatorIncluded += count;
-  else totals.unassessed += count;
+  const key =
+    origin === "authentically-included"
+      ? "authenticallyIncluded"
+      : origin === "operator-included"
+        ? "operatorIncluded"
+        : "unassessed";
+  totals[key] = addMessages(totals[key], count);
 }
 
 function assertInclusionOrigin(value: string): asserts value is ReportInclusionOrigin {
@@ -351,5 +363,5 @@ function sum(
   rows: readonly SourceVolumeRow[],
   field: "totalMessages" | "passMessages" | "failMessages" | "unknownMessages",
 ): number {
-  return rows.reduce((total, row) => total + row[field], 0);
+  return rows.reduce((total, row) => addMessages(total, row[field]), 0);
 }

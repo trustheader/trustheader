@@ -7,6 +7,7 @@ import type { EvidenceAvailability } from "../features/reports/models";
 import type { IngestMode } from "../ingest/addressing";
 import type { MonitoredDomainRow, ReportInclusionMessageCounts } from "../shared/types";
 import { type SnapshotPurgeOptions, snapshotPurgeStatements } from "./domain-purge";
+import { messageTotalSql } from "./message-counts";
 import { prepareTenantScoped, type TenantDatabase, type TenantStatement } from "./tenant";
 
 export type DomainDatabase = TenantDatabase;
@@ -208,6 +209,19 @@ export function createD1MonitoredDomainStore(
   };
 }
 
+const unassessedMessagesSql = messageTotalSql(`CASE
+  WHEN report.authenticity_effective_disposition IS NULL THEN dmarc_row.count
+  ELSE 0 END`);
+const operatorIncludedMessagesSql = messageTotalSql(`CASE
+  WHEN report.authenticity_effective_disposition = 'include'
+   AND latest_override.decision = 'include' THEN dmarc_row.count
+  ELSE 0 END`);
+const authenticallyIncludedMessagesSql = messageTotalSql(`CASE
+  WHEN report.authenticity_effective_disposition = 'include'
+   AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
+    THEN dmarc_row.count
+  ELSE 0 END`);
+
 async function loadReportEvidence(
   database: DomainDatabase,
   tenantId: string,
@@ -217,23 +231,14 @@ async function loadReportEvidence(
     database,
     tenantId,
     `SELECT
-       COALESCE(SUM(dmarc_row.count), 0) AS message_count,
+       ${messageTotalSql("dmarc_row.count")} AS message_count,
        COUNT(DISTINCT report.id) AS report_count,
        COUNT(DISTINCT CASE WHEN report.record_count > 0 THEN report.id END)
          AS positive_record_report_count,
        COUNT(dmarc_row.id) AS detail_row_count,
-       COALESCE(SUM(CASE
-         WHEN report.authenticity_effective_disposition IS NULL THEN dmarc_row.count
-         ELSE 0 END), 0) AS unassessed_messages,
-       COALESCE(SUM(CASE
-         WHEN report.authenticity_effective_disposition = 'include'
-          AND latest_override.decision = 'include' THEN dmarc_row.count
-         ELSE 0 END), 0) AS operator_included_messages,
-       COALESCE(SUM(CASE
-         WHEN report.authenticity_effective_disposition = 'include'
-          AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
-           THEN dmarc_row.count
-         ELSE 0 END), 0) AS authentically_included_messages
+       ${unassessedMessagesSql} AS unassessed_messages,
+       ${operatorIncludedMessagesSql} AS operator_included_messages,
+       ${authenticallyIncludedMessagesSql} AS authentically_included_messages
      FROM report
      LEFT JOIN dmarc_row
        ON dmarc_row.tenant_id = report.tenant_id

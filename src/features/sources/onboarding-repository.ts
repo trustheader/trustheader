@@ -1,3 +1,4 @@
+import { addMessages, messageTotalSql } from "../../data/message-counts";
 import {
   classificationOverrideFromTags,
   isSourceClassification,
@@ -24,6 +25,26 @@ import { applySourceDecision, loadSourceDecision, type SourceDatabase } from "./
 
 const NEEDS_INVESTIGATION_TAG = "sender-onboarding:needs-investigation";
 
+// MAX in SQL and across policy domains keeps the strongest positive-volume evidence.
+const authenticationRank = { absent: 0, pass: 1, unknown: 2, fail: 3 } as const;
+
+function authenticationRankSql(pass: string, fail: string): string {
+  return `MAX(CASE
+    WHEN row.count IS NULL OR row.count <= 0 THEN ${authenticationRank.absent}
+    WHEN ${fail} THEN ${authenticationRank.fail}
+    WHEN ${pass} THEN ${authenticationRank.pass}
+    ELSE ${authenticationRank.unknown} END)`;
+}
+
+const dkimPass = "LOWER(row.dkim_evaluated) = 'pass'";
+const dkimFail = "LOWER(row.dkim_evaluated) = 'fail'";
+const spfPass = "LOWER(row.spf_evaluated) = 'pass'";
+const spfFail = "LOWER(row.spf_evaluated) = 'fail'";
+const combinedRankSql = authenticationRankSql(
+  `${dkimPass} OR ${spfPass}`,
+  `${dkimFail} AND ${spfFail}`,
+);
+
 interface OnboardingEvidenceRow {
   readonly tenant_id: string;
   readonly ip: string;
@@ -48,12 +69,9 @@ interface OnboardingEvidenceRow {
   readonly period_end: number | null;
   readonly periods_observed: number;
   readonly message_count: number;
-  readonly dkim_pass_count: number;
-  readonly dkim_fail_count: number;
-  readonly spf_pass_count: number;
-  readonly spf_fail_count: number;
-  readonly auth_pass_count: number;
-  readonly auth_fail_count: number;
+  readonly dkim_rank: number;
+  readonly spf_rank: number;
+  readonly auth_rank: number;
 }
 
 interface InventoryEvidenceRow {
@@ -66,8 +84,7 @@ interface InventoryEvidenceRow {
   readonly period_end: number;
   readonly periods_observed: number;
   readonly message_count: number;
-  readonly auth_pass_count: number;
-  readonly auth_fail_count: number;
+  readonly auth_rank: number;
 }
 
 interface MonitoredDomainRow {
@@ -114,29 +131,10 @@ export async function loadSenderOnboardingQueue(
           CAST(report.period_start AS TEXT) || ':' ||
           CAST(report.period_end AS TEXT)
         ) AS periods_observed,
-        COALESCE(SUM(row.count), 0) AS message_count,
-        COALESCE(SUM(CASE
-          WHEN LOWER(row.dkim_evaluated) = 'pass' THEN row.count ELSE 0
-        END), 0) AS dkim_pass_count,
-        COALESCE(SUM(CASE
-          WHEN LOWER(row.dkim_evaluated) = 'fail' THEN row.count ELSE 0
-        END), 0) AS dkim_fail_count,
-        COALESCE(SUM(CASE
-          WHEN LOWER(row.spf_evaluated) = 'pass' THEN row.count ELSE 0
-        END), 0) AS spf_pass_count,
-        COALESCE(SUM(CASE
-          WHEN LOWER(row.spf_evaluated) = 'fail' THEN row.count ELSE 0
-        END), 0) AS spf_fail_count,
-        COALESCE(SUM(CASE
-          WHEN LOWER(row.dkim_evaluated) = 'pass'
-            OR LOWER(row.spf_evaluated) = 'pass'
-          THEN row.count ELSE 0
-        END), 0) AS auth_pass_count,
-        COALESCE(SUM(CASE
-          WHEN LOWER(row.dkim_evaluated) = 'fail'
-            AND LOWER(row.spf_evaluated) = 'fail'
-          THEN row.count ELSE 0
-        END), 0) AS auth_fail_count
+        ${messageTotalSql("row.count")} AS message_count,
+        ${authenticationRankSql(dkimPass, dkimFail)} AS dkim_rank,
+        ${authenticationRankSql(spfPass, spfFail)} AS spf_rank,
+        ${combinedRankSql} AS auth_rank
       FROM source
       ${sourceDecisionJoins("source.tenant_id", "source.ip")}
       LEFT JOIN dmarc_row AS row
@@ -220,17 +218,8 @@ export async function loadSenderInventoryForRollout(
           CAST(report.period_start AS TEXT) || ':' ||
           CAST(report.period_end AS TEXT)
         ) AS periods_observed,
-        SUM(row.count) AS message_count,
-        SUM(CASE
-          WHEN LOWER(row.dkim_evaluated) = 'pass'
-            OR LOWER(row.spf_evaluated) = 'pass'
-          THEN row.count ELSE 0
-        END) AS auth_pass_count,
-        SUM(CASE
-          WHEN LOWER(row.dkim_evaluated) = 'fail'
-            AND LOWER(row.spf_evaluated) = 'fail'
-          THEN row.count ELSE 0
-        END) AS auth_fail_count
+        ${messageTotalSql("row.count")} AS message_count,
+        ${combinedRankSql} AS auth_rank
       FROM dmarc_row AS row
       INNER JOIN report
         ON report.tenant_id = row.tenant_id
@@ -286,10 +275,8 @@ function projectQueue(
       readonly first: OnboardingEvidenceRow;
       readonly domains: SenderOnboardingDomainEvidence[];
       messageCount: number;
-      dkimPassCount: number;
-      dkimFailCount: number;
-      spfPassCount: number;
-      spfFailCount: number;
+      dkimRank: number;
+      spfRank: number;
     }
   >();
   for (const row of rows) {
@@ -297,16 +284,12 @@ function projectQueue(
       first: row,
       domains: [],
       messageCount: 0,
-      dkimPassCount: 0,
-      dkimFailCount: 0,
-      spfPassCount: 0,
-      spfFailCount: 0,
+      dkimRank: authenticationRank.absent,
+      spfRank: authenticationRank.absent,
     };
-    current.messageCount += row.message_count;
-    current.dkimPassCount += row.dkim_pass_count;
-    current.dkimFailCount += row.dkim_fail_count;
-    current.spfPassCount += row.spf_pass_count;
-    current.spfFailCount += row.spf_fail_count;
+    current.messageCount = addMessages(current.messageCount, row.message_count);
+    current.dkimRank = Math.max(current.dkimRank, row.dkim_rank);
+    current.spfRank = Math.max(current.spfRank, row.spf_rank);
     if (row.policy_domain !== null && row.period_start !== null && row.period_end !== null) {
       current.domains.push(
         Object.freeze({
@@ -315,11 +298,7 @@ function projectQueue(
           lastSeen: epochSecondsToTimestamp(row.period_end),
           messageCount: row.message_count,
           periodsObserved: row.periods_observed,
-          authentication: authenticationStatus(
-            row.message_count,
-            row.auth_pass_count,
-            row.auth_fail_count,
-          ),
+          authentication: authenticationStatus(row.auth_rank),
         }),
       );
     }
@@ -351,16 +330,8 @@ function projectQueue(
           decision,
           messageCount: evidence.messageCount,
           authentication: Object.freeze({
-            dkim: authenticationStatus(
-              evidence.messageCount,
-              evidence.dkimPassCount,
-              evidence.dkimFailCount,
-            ),
-            spf: authenticationStatus(
-              evidence.messageCount,
-              evidence.spfPassCount,
-              evidence.spfFailCount,
-            ),
+            dkim: authenticationStatus(evidence.dkimRank),
+            spf: authenticationStatus(evidence.spfRank),
           }),
           enrichment: Object.freeze({
             platformKey: first.provider_key,
@@ -472,11 +443,7 @@ function inventorySourceFromRow(row: InventoryEvidenceRow): SenderInventorySourc
       row.decision,
       parseSourceDecisionTags(row.tags),
     ),
-    authentication: authenticationStatus(
-      row.message_count,
-      row.auth_pass_count,
-      row.auth_fail_count,
-    ),
+    authentication: authenticationStatus(row.auth_rank),
     messageCount: row.message_count,
     periodsObserved: row.periods_observed,
   });
@@ -496,13 +463,9 @@ function classificationFromEvidence(
   return isSourceClassification(automatic) ? automatic : "unknown";
 }
 
-function authenticationStatus(
-  total: number,
-  passCount: number,
-  failCount: number,
-): SenderAuthenticationStatus {
-  if (failCount > 0) return "fail";
-  if (total > 0 && passCount === total) return "pass";
+function authenticationStatus(rank: number): SenderAuthenticationStatus {
+  if (rank === authenticationRank.fail) return "fail";
+  if (rank === authenticationRank.pass) return "pass";
   return "unknown";
 }
 

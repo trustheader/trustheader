@@ -4,18 +4,19 @@ import {
   type DomainDnsSnapshotStore,
 } from "../../data/domain-snapshots";
 import { createD1MonitoredDomainStore, type MonitoredDomainStore } from "../../data/domains";
+import { addMessages, messageTotalSql } from "../../data/message-counts";
 import { prepareTenantScoped } from "../../data/tenant";
 import type { DomainDnsSnapshot } from "../../domains/snapshot";
 import {
   loadPlatformSourceIntelligence,
   type PlatformSpfDataset,
 } from "../../enrichment/platform-refresh";
+import { createCentralReportAddress } from "../../ingest/addressing";
 import type { VersionedR2Bucket } from "../../reference-data/versioned-r2";
 import type { ReportInclusionOrigin } from "../../shared/types";
-import { createCentralReportAddress } from "../../ingest/addressing";
 import type { EvidenceAvailability } from "../reports/models";
-import { loadSourceEntities, type SourceEntity, sourceEntityCompliance } from "../sources/entities";
 import { EFFECTIVE_SOURCE_DECISION, sourceDecisionJoins } from "../sources/effective-decision";
+import { loadSourceEntities, type SourceEntity } from "../sources/entities";
 import type { SourceDecision } from "../sources/model";
 import type { SenderInventoryInput } from "../sources/onboarding";
 import { loadSenderInventoryForRollout } from "../sources/onboarding-repository";
@@ -312,13 +313,17 @@ function sourceEntitiesForInventory(
         ];
       });
       if (addresses.length === 0) return [];
-      const messageCount = addresses.reduce((sum, address) => sum + address.messageCount, 0);
-      const passingMessages = addresses.reduce((sum, address) => sum + address.passingMessages, 0);
+      const messageCount = addresses.reduce(
+        (sum, address) => addMessages(sum, address.messageCount),
+        0,
+      );
+
       return [
         Object.freeze({
           ...entity,
           messageCount,
-          compliancePercent: sourceEntityCompliance(passingMessages, messageCount),
+          // Rollout checks authentication directly against the domain inventory.
+          compliancePercent: null,
           addresses: Object.freeze(addresses),
         }),
       ];
@@ -631,7 +636,7 @@ async function loadD1ReportObservationRows(
     `SELECT
        row.tenant_id, report.policy_domain, row.source_ip,
        source.provider_key, source.as_org,
-       SUM(row.count) AS message_count,
+       ${messageTotalSql("row.count")} AS message_count,
        row.dkim_evaluated, row.spf_evaluated, row.disposition,
        report.period_start, report.period_end,
        CASE

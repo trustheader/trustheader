@@ -372,7 +372,7 @@ describe("authenticated product surface routes", () => {
         return Promise.resolve({ tenant_id: "tenant-a" } as T);
       },
       all<T>(query: SourceQuery): Promise<readonly T[]> {
-        if (query.sql.includes("row.count AS message_count")) {
+        if (query.sql.includes("AS message_count, row.disposition")) {
           return Promise.resolve([
             observationRow(12, 1_787_097_600),
             observationRow(11, 1_787_011_200),

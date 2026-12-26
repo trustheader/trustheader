@@ -1,3 +1,4 @@
+import { boundedMessageCount, messageTotalSql } from "../data/message-counts";
 import { sourceEntityCompliance } from "../features/sources/entities";
 import type { SourceDatabase } from "../features/sources/repository";
 
@@ -18,6 +19,7 @@ interface EntityRow {
   message_count: number;
   passing_messages: number;
   forwarding_messages: number;
+  has_nonpassing: number;
   address_count: number;
 }
 
@@ -42,8 +44,8 @@ const linkedEntities = `
   )`;
 
 const messageTotals = `
-  SUM(CASE WHEN r.id IS NOT NULL THEN d.count ELSE 0 END) AS message_count,
-  SUM(CASE WHEN r.id IS NOT NULL AND (d.dkim_evaluated = 'pass' OR d.spf_evaluated = 'pass')
+  TOTAL(CASE WHEN r.id IS NOT NULL THEN d.count ELSE 0 END) AS message_count,
+  TOTAL(CASE WHEN r.id IS NOT NULL AND (d.dkim_evaluated = 'pass' OR d.spf_evaluated = 'pass')
            THEN d.count ELSE 0 END) AS passing_messages`;
 
 const observations = `
@@ -65,8 +67,11 @@ export async function sourceSummaries(
       ORDER BY e.name, e.entity_key LIMIT ? OFFSET ?
     )
     SELECT e.*, decision.decision, ${messageTotals},
-      SUM(CASE WHEN r.id IS NOT NULL AND d.dkim_evaluated = 'pass' AND d.spf_evaluated = 'fail'
-               THEN d.count ELSE 0 END) AS forwarding_messages,
+      MAX(CASE WHEN r.id IS NOT NULL AND d.count > 0
+          AND d.dkim_evaluated IS NOT 'pass' AND d.spf_evaluated IS NOT 'pass'
+        THEN 1 ELSE 0 END) AS has_nonpassing,
+      ${messageTotalSql(`CASE WHEN r.id IS NOT NULL AND d.dkim_evaluated = 'pass' AND d.spf_evaluated = 'fail'
+               THEN d.count ELSE 0 END`)} AS forwarding_messages,
       COUNT(DISTINCT a.source_ip) AS address_count
     FROM selected e
     JOIN source_entity_address a ON a.tenant_id = e.tenant_id AND a.entity_key = e.entity_key
@@ -88,8 +93,12 @@ export async function sourceSummaries(
       decision: row.decision ?? "uncategorized",
       proposedDecision: row.proposed_decision ?? (row.forwarding_messages > 0 ? "forwarder" : null),
       decisionConflict: row.decision_conflict,
-      messageCount: row.message_count,
-      compliancePercent: sourceEntityCompliance(row.passing_messages, row.message_count),
+      messageCount: boundedMessageCount(row.message_count),
+      compliancePercent: sourceEntityCompliance(
+        row.passing_messages,
+        row.message_count,
+        row.has_nonpassing === 1,
+      ),
       totalAddresses: row.address_count,
     };
   });
@@ -138,8 +147,8 @@ export async function sourceEntityDetail(
         networkOperator: row.as_org,
         firstSeen: row.first_seen,
         lastSeen: row.message_count === 0 ? null : row.last_seen,
-        messageCount: row.message_count,
-        passingMessages: row.passing_messages,
+        messageCount: boundedMessageCount(row.message_count),
+        passingMessages: boundedMessageCount(row.passing_messages),
       };
     }),
   };

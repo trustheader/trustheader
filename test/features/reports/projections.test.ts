@@ -234,6 +234,41 @@ describe("source-volume projection", () => {
 });
 
 describe("authentication and alignment projection", () => {
+  it.each([3, 6_000_000_000_000_000])(
+    "keeps relative weights for observations of %i messages",
+    (weight) => {
+      const projection = buildAlignmentBreakdown([
+        alignment(1, weight, "pass", "pass"),
+        alignment(2, weight, "pass", "pass"),
+        alignment(3, weight, "fail", "fail"),
+        alignment(4, weight, "unknown", "fail"),
+      ]);
+      expect(projection.totalMessages).toBe(Math.min(4 * weight, Number.MAX_SAFE_INTEGER));
+      expect(projection.compliantMessages).toBe(Math.min(2 * weight, Number.MAX_SAFE_INTEGER));
+      expect(projection.alignedPassRate).toBeCloseTo(200 / 3);
+      expect(projection.buckets.map((bucket) => bucket.percentage)).toEqual([50, 0, 0, 25, 25]);
+      expect(projection.buckets[0]?.messageCount).toBe(
+        Math.min(2 * weight, Number.MAX_SAFE_INTEGER),
+      );
+      const volume = rankSourceVolumes(
+        [
+          source("192.0.2.1", weight, "pass", "pass"),
+          source("192.0.2.1", weight, "pass", "pass"),
+          source("192.0.2.1", weight, "fail", "fail"),
+        ],
+        { maxRows: 1 },
+      );
+      expect(volume.rows[0]?.alignedPassRate).toBeCloseTo(200 / 3);
+      expect(volume.rows[0]?.passMessages).toBe(Math.min(2 * weight, Number.MAX_SAFE_INTEGER));
+    },
+  );
+
+  it("leaves alignment and bucket rates unset without any volume", () => {
+    const projection = buildAlignmentBreakdown([]);
+    expect(projection.alignedPassRate).toBeNull();
+    expect(projection.buckets.map((bucket) => bucket.percentage)).toEqual([null, null, null, null]);
+  });
+
   it("uses count-weighted OR logic for all four alignment buckets", () => {
     const projection = buildAlignmentBreakdown([
       alignment(1, 11, "pass", "pass", "pass", "pass"),

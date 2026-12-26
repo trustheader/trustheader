@@ -8,6 +8,7 @@ import {
 } from "../api/repository";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
+import { messageCountSql } from "../data/message-counts";
 import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import { requiredRecordsFor } from "../domains/records";
 import { domainHealthFromSnapshot, verificationFromSnapshot } from "../domains/verification";
@@ -464,7 +465,7 @@ export function createD1McpDataSource(
       const totals = await prepareTenantScoped(
         database,
         tenantId,
-        `SELECT tenant_id, COUNT(*) AS total, SUM(count) AS messages,
+        `SELECT tenant_id, COUNT(*) AS total, TOTAL(count) AS messages,
                 CASE
                   WHEN lower(dkim_evaluated) = 'pass' AND lower(spf_evaluated) = 'pass' THEN 'both'
                   WHEN lower(dkim_evaluated) = 'pass' THEN 'dkim-only'
@@ -497,7 +498,7 @@ export function createD1McpDataSource(
       const dmarcRowsResult = await prepareTenantScoped(
         database,
         tenantId,
-        `SELECT tenant_id, id, source_ip, count, disposition, dkim_evaluated, spf_evaluated, header_from
+        `SELECT tenant_id, id, source_ip, ${messageCountSql("count")} AS count, disposition, dkim_evaluated, spf_evaluated, header_from
          FROM dmarc_row
          WHERE tenant_id = ? AND report_id = ?
          ORDER BY count DESC, id ASC
@@ -610,7 +611,7 @@ export function createD1McpDataSource(
         tenantId,
         `SELECT row.tenant_id, row.id AS rowId, row.report_id AS reportId,
                 report.policy_domain AS policyDomain, report.period_start AS periodStart,
-                report.period_end AS periodEnd, row.count AS messageCount, row.disposition,
+                report.period_end AS periodEnd, ${messageCountSql("row.count")} AS messageCount, row.disposition,
                 row.dkim_evaluated AS dkimEvaluated, row.spf_evaluated AS spfEvaluated
          ${observationScope}
          ORDER BY report.period_end DESC, row.id DESC
@@ -762,8 +763,7 @@ async function loadOverviewWithoutReportingDomain(
     tenantId,
     `SELECT
        row.tenant_id,
-       1 AS sample_interval,
-       SUM(row.count) AS message_count,
+       TOTAL(CASE WHEN row.count > 0 THEN row.count ELSE 0 END) AS message_weight,
        row.source_ip,
        row.dkim_evaluated,
        row.spf_evaluated,
@@ -816,7 +816,7 @@ async function loadOverviewWithoutReportingDomain(
       const row = record(value) ?? {};
       return {
         _sample_interval: 1,
-        messageCount: typeof row.message_count === "number" ? row.message_count : 0,
+        messageCount: typeof row.message_weight === "number" ? row.message_weight : 0,
         sourceIp: String(row.source_ip ?? ""),
         dkimEvaluated: String(row.dkim_evaluated ?? "unknown"),
         spfEvaluated: String(row.spf_evaluated ?? "unknown"),
