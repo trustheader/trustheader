@@ -1,6 +1,7 @@
 import { buttonVariants, cn } from "@m7kni/ui";
 import { ArrowsClockwiseIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
+import { closeAlertDialog } from "../alert-dialog.jsx";
 import { CopyButton } from "../copy-button.jsx";
 
 import { recommendationDisplayText, recordsCopy } from "../../shared/operator-copy.ts";
@@ -27,6 +28,14 @@ const actionClass = cn(
 const controlClass =
   "min-h-9 w-full rounded-md border border-strong bg-raised px-3 py-2 text-md text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 
+function openFromTrigger(open) {
+  return (event) => {
+    // A pointer click does not focus buttons in every browser. Native close restores this focus.
+    event.currentTarget.focus();
+    open();
+  };
+}
+
 function AlertDialog({ children, busy = false, onClose = () => {}, className = "", ...props }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -35,7 +44,7 @@ function AlertDialog({ children, busy = false, onClose = () => {}, className = "
     if (typeof dialog.showModal === "function" && !dialog.open) {
       dialog.showModal();
     }
-    dialog.focus();
+    dialog.querySelector("[data-dialog-initial-focus]")?.focus();
     return () => {
       if (dialog.open) dialog.close();
     };
@@ -46,10 +55,7 @@ function AlertDialog({ children, busy = false, onClose = () => {}, className = "
       className={`m-auto w-[calc(100%_-_2rem)] max-w-lg border border-strong bg-raised p-5 text-ink shadow-sm backdrop:bg-inverse/20 ${className}`.trim()}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) {
-          event.currentTarget.close();
-          onClose();
-        }
+        if (!busy) closeAlertDialog(event, onClose);
       }}
       ref={ref}
       role="alertdialog"
@@ -355,7 +361,7 @@ export function MtastsInitialPreparation({
           <button
             className={actionClass}
             type="button"
-            onClick={() => setInitialEnforceConfirmationOpen(true)}
+            onClick={openFromTrigger(() => setInitialEnforceConfirmationOpen(true))}
             disabled={busy || !hasValidMaxAge}
           >
             Enforce without a readable incumbent
@@ -364,7 +370,7 @@ export function MtastsInitialPreparation({
         <button
           className={actionClass}
           type="button"
-          onClick={() => setConfirmationOpen(true)}
+          onClick={openFromTrigger(() => setConfirmationOpen(true))}
           disabled={busy}
         >
           Prepare testing policy
@@ -389,7 +395,8 @@ export function MtastsInitialPreparation({
               <button
                 className={actionClass}
                 type="button"
-                onClick={() => setConfirmationOpen(false)}
+                onClick={(event) => closeAlertDialog(event, () => setConfirmationOpen(false))}
+                data-dialog-initial-focus
                 disabled={busy}
               >
                 Cancel
@@ -427,7 +434,10 @@ export function MtastsInitialPreparation({
               <button
                 className={actionClass}
                 type="button"
-                onClick={() => setInitialEnforceConfirmationOpen(false)}
+                onClick={(event) =>
+                  closeAlertDialog(event, () => setInitialEnforceConfirmationOpen(false))
+                }
+                data-dialog-initial-focus
                 disabled={busy}
               >
                 Cancel
@@ -531,7 +541,7 @@ export function MtastsInitialPreparation({
             className={actionClass}
             type="button"
             disabled={busy}
-            onClick={() => setOperationOpen("confirm")}
+            onClick={openFromTrigger(() => setOperationOpen("confirm"))}
           >
             Confirm DNS discovery
           </button>
@@ -553,7 +563,7 @@ export function MtastsInitialPreparation({
                 className={actionClass}
                 type="button"
                 disabled={busy || !validMaxAge}
-                onClick={() => setOperationOpen("prepublication-enforce")}
+                onClick={openFromTrigger(() => setOperationOpen("prepublication-enforce"))}
               >
                 Enforce before first publication
               </button>
@@ -586,7 +596,7 @@ export function MtastsInitialPreparation({
                 className={actionClass}
                 type="button"
                 disabled={busy || !validMaxAge}
-                onClick={() => setOperationOpen("refresh")}
+                onClick={openFromTrigger(() => setOperationOpen("refresh"))}
               >
                 Refresh testing policy
               </button>
@@ -594,7 +604,7 @@ export function MtastsInitialPreparation({
                 className={actionClass}
                 type="button"
                 disabled={busy}
-                onClick={() => setOperationOpen("promote")}
+                onClick={openFromTrigger(() => setOperationOpen("promote"))}
               >
                 Promote to enforce
               </button>
@@ -617,7 +627,7 @@ export function MtastsInitialPreparation({
                 className={actionClass}
                 type="button"
                 disabled={busy || !validMaxAge}
-                onClick={() => setOperationOpen("set-enforce-max-age")}
+                onClick={openFromTrigger(() => setOperationOpen("set-enforce-max-age"))}
               >
                 Set enforce max_age
               </button>
@@ -630,7 +640,7 @@ export function MtastsInitialPreparation({
                 className={actionClass}
                 type="button"
                 disabled={busy}
-                onClick={() => setOperationOpen("revert")}
+                onClick={openFromTrigger(() => setOperationOpen("revert"))}
               >
                 Revert to testing
               </button>
@@ -675,7 +685,8 @@ export function MtastsInitialPreparation({
               className={actionClass}
               type="button"
               disabled={busy}
-              onClick={() => setOperationOpen(null)}
+              onClick={(event) => closeAlertDialog(event, () => setOperationOpen(null))}
+              data-dialog-initial-focus
             >
               Cancel
             </button>
@@ -905,7 +916,12 @@ export function DomainChangePreviewPanel({
         </ol>
       )}
       {modeChanged && (
-        <button className={actionClass} type="button" onClick={onOpenConfirmation} disabled={busy}>
+        <button
+          className={actionClass}
+          type="button"
+          onClick={openFromTrigger(onOpenConfirmation)}
+          disabled={busy}
+        >
           Review address change
         </button>
       )}
@@ -930,7 +946,8 @@ export function DomainChangePreviewPanel({
             <button
               className={actionClass}
               type="button"
-              onClick={onCancelConfirmation}
+              onClick={(event) => closeAlertDialog(event, onCancelConfirmation)}
+              data-dialog-initial-focus
               disabled={busy}
             >
               Cancel
@@ -1296,7 +1313,7 @@ export function DomainDetail({
           <Button
             intent="destructive"
             type="button"
-            onClick={onOpenRemoveConfirmation}
+            onClick={openFromTrigger(onOpenRemoveConfirmation)}
             disabled={busy}
           >
             <TrashIcon aria-hidden="true" size={14} />
@@ -1322,7 +1339,8 @@ export function DomainDetail({
             <button
               className={actionClass}
               type="button"
-              onClick={onCancelRemoveConfirmation}
+              onClick={(event) => closeAlertDialog(event, onCancelRemoveConfirmation)}
+              data-dialog-initial-focus
               disabled={busy}
             >
               Cancel

@@ -161,7 +161,7 @@ export function LockdownGuide({ guide, busy, onVerify }) {
                     </dt>
                     <dd className="mt-1 break-all text-sm">
                       <code>{record.name}</code>
-                      <CopyButton key={record.name} label="Copy DNS name" value={record.name} />
+                      <CopyButton key={record.name} name="DNS name" value={record.name} />
                     </dd>
                   </div>
                   <div>
@@ -170,7 +170,7 @@ export function LockdownGuide({ guide, busy, onVerify }) {
                     </dt>
                     <dd className="mt-1 break-all text-sm">
                       <code>{record.value}</code>
-                      <CopyButton key={record.value} label="Copy DNS value" value={record.value} />
+                      <CopyButton key={record.value} name="DNS value" value={record.value} />
                     </dd>
                   </div>
                 </dl>

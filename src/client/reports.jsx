@@ -766,7 +766,7 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
       <label className="grid gap-1 text-xs text-ink-muted">
         Operator reason
         <textarea
-          className="min-h-16 rounded-sm border border-strong bg-raised px-3 py-2 text-sm text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="min-h-16 rounded-sm border border-strong bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           disabled={pending}
           name="reason"
           onChange={() => {
@@ -1291,11 +1291,12 @@ export function FailureReportControls({
   }, [detailReady]);
 
   useEffect(() => {
-    if (confirming) confirmationRef.current?.focus();
+    if (confirming) confirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
   }, [confirming]);
 
   useEffect(() => {
-    if (purgeConfirming) purgeConfirmationRef.current?.focus();
+    if (purgeConfirming)
+      purgeConfirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
   }, [purgeConfirming]);
 
   useEffect(() => {
@@ -1525,6 +1526,7 @@ export function FailureReportControls({
                 setPurgeConfirming(false);
                 setPurgeConfirmationText("");
               }}
+              data-dialog-initial-focus
             >
               Keep domain reports
             </Button>
@@ -1640,7 +1642,7 @@ export function FailureReportDetailView({
             {FAILURE_REPORT_DELETION_NOTICE}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button intent="ghost" onClick={onCancelDelete}>
+            <Button data-dialog-initial-focus intent="ghost" onClick={onCancelDelete}>
               Keep report
             </Button>
             <Button intent="destructive" disabled={deleting} onClick={onConfirmDelete}>
@@ -1934,7 +1936,7 @@ const reportExplorerClass = "grid gap-6 text-ink max-md:min-w-0 max-md:wrap-anyw
 const reportViewRegionClass =
   "px-6 py-5 [&_h2]:text-md [&_h2]:font-semibold [&_h2]:text-ink [&_h3]:mt-4 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-ink [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:text-ink [&_h5]:mt-3 [&_h5]:font-mono [&_h5]:text-xs [&_h5]:font-medium [&_h5]:text-ink-muted [&_p]:mt-1 [&_p]:text-sm [&_p]:text-ink-soft [&_table]:mt-4 [&_table]:w-full [&_table]:border-collapse [&_caption]:sr-only [&_thead]:sticky [&_thead]:top-0 [&_thead]:bg-surface [&_tbody_tr]:border-b [&_tbody_tr]:border-border [&_th]:h-8 [&_th]:px-2 [&_th]:text-left [&_th]:text-xs [&_th]:font-medium [&_th]:text-ink-muted [&_td]:h-9 [&_td]:px-2 [&_td]:text-sm [&_td]:text-ink [&_ol]:mt-3 [&_ol]:grid [&_ol]:gap-3 [&_ul]:mt-3 [&_ul]:grid [&_ul]:gap-2";
 const filterControlClass =
-  "h-7 min-h-0 min-w-0 w-full rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "h-7 min-h-0 min-w-0 w-full rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 const tableHeadClass =
   "h-8 border-b border-border px-2 text-left text-xs font-medium text-ink-muted";
 const tableHeadFirstClass = `${tableHeadClass} pl-6`;

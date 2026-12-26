@@ -45,6 +45,7 @@ import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
 import { isViewer, navigate, resolveAppRoute } from "./routes";
 import { Avatar, Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { StatusAnnouncerProvider } from "./status-announcer.jsx";
 import {
   applyThemePreference,
   readThemePreference,
@@ -361,7 +362,7 @@ export default function AppShell({
     return () => globalThis.document.removeEventListener("keydown", handleDrawerKeyDown);
   }, [sidebarOpen]);
 
-  return (
+  const shell = (
     <div className="app" data-theme={resolvedTheme}>
       <Toaster
         closeButton
@@ -599,6 +600,7 @@ export default function AppShell({
       </div>
     </div>
   );
+  return <StatusAnnouncerProvider>{shell}</StatusAnnouncerProvider>;
 }
 
 function InboundCorrespondentRoute({ pathname }) {

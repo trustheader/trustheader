@@ -4,11 +4,13 @@ import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher";
 import { ErrorState, FieldError, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { useSurface } from "./surface-shared.jsx";
 
 const pendingChangesPath = "/api/v1/pending-changes";
 
 export default function PendingChangesPage() {
+  const announce = useStatusAnnouncement();
   const [reload, setReload] = useState(0);
   const [submitting, setSubmitting] = useState(null);
   const [decisionError, setDecisionError] = useState(null);
@@ -22,6 +24,7 @@ export default function PendingChangesPage() {
     setDecisionError(null);
     try {
       await submitPendingChangeDecision(change.id, action);
+      announce(action === "approve" ? "Pending change approved." : "Pending change declined.");
       setReload((value) => value + 1);
     } catch (error) {
       setDecisionError(

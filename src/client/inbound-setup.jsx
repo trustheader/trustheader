@@ -12,6 +12,7 @@ import {
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { fetchJson, requestData, useLoad } from "./surface-shared.jsx";
 
 const setupPath = "/api/v1/inbound/setup";
@@ -36,6 +37,7 @@ export function inboundSetupResponse(value) {
 }
 
 export default function InboundSetupPage({ request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const state = useLoad(useCallback((signal) => loadInboundSetup(request, { signal }), [request]));
   const quality = useLoad(
     useCallback((signal) => requestData("/api/v1/inbound/signals", { request, signal }), [request]),
@@ -58,6 +60,7 @@ export default function InboundSetupPage({ request = defaultFetch }) {
         }),
       });
       state.setData(setup);
+      announce(createAdditional ? "Receiving channel added." : "Inbound setup enabled.");
     } catch (error) {
       setEnableError(
         error instanceof Error ? error.message : "Inbound setup could not be enabled.",

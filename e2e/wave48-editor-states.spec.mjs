@@ -57,8 +57,9 @@ for (const theme of themes) {
     await remove.click();
     const dialog = page.getByRole("alertdialog", { name: "Remove scheduled export?", exact: true });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toBeFocused();
-    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cancel).toBeFocused();
+    await cancel.click();
     await expect(dialog).toHaveCount(0);
     await expect(remove).toBeFocused();
     expect(mutations, "Cancelling schedule removal must not delete or modify a schedule.").toEqual(

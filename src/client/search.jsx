@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, calloutClass } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 const groupDefinitions = Object.freeze([
@@ -13,6 +14,7 @@ const groupDefinitions = Object.freeze([
   ["reports", "Report IDs"],
 ]);
 const SEARCH_RESULT_LIMIT = 8;
+const truncatedNotice = "Results are limited. Refine the search to see a narrower set.";
 
 export async function loadSearch(query, request = defaultFetch, signal = undefined) {
   const normalized = query.trim();
@@ -27,12 +29,21 @@ export async function loadSearch(query, request = defaultFetch, signal = undefin
 
 export default function SearchPage({ search = "", request = defaultFetch }) {
   const query = queryFromSearch(search);
+  const announce = useStatusAnnouncement();
   const { status, data, detail, retry } = useLoad(
     useMemo(
       () => (query === null ? null : (signal) => loadSearch(query, request, signal)),
       [query, request],
     ),
   );
+  useEffect(() => {
+    if (status === "loading") announce("Searching…");
+    if (status === "ready") {
+      const { totalResults, truncated } = data;
+      const count = `${totalResults} search ${totalResults === 1 ? "result" : "results"}.`;
+      announce(truncated ? `${count} ${truncatedNotice}` : count);
+    }
+  }, [announce, data, status]);
   return (
     <SearchView
       onRetry={retry}
@@ -107,9 +118,7 @@ export function SearchView({
         <Button type="submit">Search</Button>
       </form>
       {state.status === "loading" ? (
-        <p className={calloutClass({ className: "text-sm text-ink-soft" })} role="status">
-          Searching…
-        </p>
+        <p className={calloutClass({ className: "text-sm text-ink-soft" })}>Searching…</p>
       ) : null}
       {state.status === "error" ? (
         <SurfaceError detail={state.message} onRetry={onRetry} title="Search is unavailable" />
@@ -132,12 +141,8 @@ export function SearchView({
             <SearchGroup key={group.kind} group={group} />
           ))}
           {result.truncated ? (
-            <p
-              aria-live="polite"
-              className={calloutClass({ className: "text-sm text-ink-soft" })}
-              role="status"
-            >
-              Results are limited. Refine the search to see a narrower set.
+            <p className={calloutClass({ className: "text-sm text-ink-soft" })}>
+              {truncatedNotice}
             </p>
           ) : null}
         </div>
@@ -157,10 +162,7 @@ function SearchGroup({ group }) {
         </h2>
       </header>
       {results.length === 0 ? (
-        <p
-          className="border-b border-border bg-surface px-6 py-4 text-sm text-ink-soft"
-          role="status"
-        >
+        <p className="border-b border-border bg-surface px-6 py-4 text-sm text-ink-soft">
           No matches.
         </p>
       ) : (
@@ -270,7 +272,7 @@ function isSearchResponse(value, query) {
 }
 
 const filterControlClass =
-  "h-7 min-w-0 rounded-sm border border-strong bg-raised px-2 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "h-7 min-w-0 rounded-sm border border-strong bg-raised px-2 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 const tableRegionClass =
   "w-full max-w-full overflow-x-auto border-y border-border bg-surface focus-visible:outline-1 focus-visible:outline-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 const tableHeadClass =

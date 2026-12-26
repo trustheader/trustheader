@@ -10,6 +10,7 @@ import {
   FieldError,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { readJsonResponse, requestData, useLoad } from "./surface-shared.jsx";
 
 export function loadRoles(request = defaultFetch, signal = undefined) {
@@ -51,6 +52,7 @@ export async function removeIdentityRole(identityKey, request = defaultFetch) {
 }
 
 export default function RolesPage({ request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const roles = useLoad(useCallback((signal) => loadRoles(request, signal), [request]));
   const [actionError, setActionError] = useState("");
   const [identityKey, setIdentityKey] = useState("");
@@ -78,6 +80,7 @@ export default function RolesPage({ request = defaultFetch }) {
       setRole(assignment.role);
       setSelectedIdentityKey(assignment.identityKey);
       setActionError("");
+      announce("Role assignment saved.");
       roles.retry();
     } catch (error) {
       setActionError(
@@ -92,7 +95,8 @@ export default function RolesPage({ request = defaultFetch }) {
     if (busy || selectedIdentityKey === null) return;
     setBusy(true);
     try {
-      await removeIdentityRole(selectedIdentityKey, request);
+      const removed = await removeIdentityRole(selectedIdentityKey, request);
+      announce(removed ? "Role assignment removed." : "The role assignment no longer exists.");
       setIdentityKey("");
       setRole("viewer");
       setSelectedIdentityKey(null);
@@ -182,6 +186,9 @@ export function RolesView({
   const selectedAssignment =
     roles.assignments.find((assignment) => assignment.identityKey === selectedIdentityKey) ?? null;
   const isEditing = selectedAssignment !== null;
+  const focusCancel = useCallback((confirmation) => {
+    confirmation?.querySelector("[data-dialog-initial-focus]")?.focus();
+  }, []);
 
   return (
     <section
@@ -380,6 +387,7 @@ export function RolesView({
           <div
             aria-label="Confirm role assignment removal"
             className={calloutClass({ tone: "fail", density: "compact", className: "grid gap-3" })}
+            ref={focusCancel}
             role="alert"
           >
             <p className="text-sm text-ink">
@@ -387,11 +395,17 @@ export function RolesView({
               <code className="font-mono text-xs">{selectedAssignment.identityKey}</code>?
             </p>
             <div className="flex flex-wrap gap-2">
+              <Button
+                data-dialog-initial-focus
+                disabled={busy}
+                intent="outline"
+                onClick={onCancelRemove}
+                type="button"
+              >
+                Cancel
+              </Button>
               <Button disabled={busy} intent="destructive" onClick={onRemove} type="button">
                 {busy ? "Removing…" : "Confirm remove"}
-              </Button>
-              <Button disabled={busy} intent="outline" onClick={onCancelRemove} type="button">
-                Cancel
               </Button>
             </div>
           </div>
@@ -412,7 +426,7 @@ function RoleWord({ role }) {
 }
 
 const controlClass =
-  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 const tableHeadClass =
   "h-8 border-b border-border px-2 text-left text-xs font-medium text-ink-muted";
 const tableHeadFirstClass = tableHeadClass + " pl-6";

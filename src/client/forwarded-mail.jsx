@@ -129,7 +129,7 @@ export function ForwardedMailExplanation({
 function ForwardedMailDecisionGuide() {
   return (
     <details className="mt-4 text-sm text-ink-soft">
-      <summary className="cursor-pointer font-medium text-ink focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+      <summary className="cursor-pointer font-medium text-ink focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2">
         How the three cases differ
       </summary>
       <dl

@@ -253,11 +253,7 @@ export default function RelayPage({ request = defaultFetch }) {
           >
             <h3 className="text-sm font-semibold text-ink">New credential</h3>
             <p className="mt-1 font-mono text-xs text-ink break-all">{issuedCredential}</p>
-            <CopyButton
-              key={issuedCredential}
-              label="Copy relay credential"
-              value={issuedCredential}
-            />
+            <CopyButton key={issuedCredential} name="relay credential" value={issuedCredential} />
           </section>
         )}
       </section>
@@ -308,4 +304,4 @@ export default function RelayPage({ request = defaultFetch }) {
 }
 
 const fieldClass = "grid min-w-0 content-start gap-1 text-xs text-ink-muted";
-const controlClass = `h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none ${validationControlClass}`;
+const controlClass = `h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${validationControlClass}`;

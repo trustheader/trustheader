@@ -362,7 +362,9 @@ function redactedDomain(domain) {
  * @param {string} consequence
  */
 async function assertDestructiveDialog(dialog, descriptionId, consequence) {
-  await expect(dialog).toBeFocused();
+  await expect(
+    dialog.getByRole("button", { name: /^Keep (?:domain reports|report)$/u }),
+  ).toBeFocused();
   await expect(dialog).toHaveAttribute("aria-describedby", descriptionId);
   await expect(dialog.locator(`#${descriptionId}`)).toHaveText(consequence);
   await assertContrast(dialog);

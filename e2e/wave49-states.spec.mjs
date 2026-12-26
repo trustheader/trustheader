@@ -131,8 +131,9 @@ for (const theme of themes) {
     const dialog = screen.getByRole("alertdialog", { name: "Remove scheduled export?" });
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveAttribute("aria-describedby", "remove-schedule-consequence");
-    await expect(dialog).toBeFocused();
-    await dialog.getByRole("button", { name: "Cancel" }).click();
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    await expect(cancel).toBeFocused();
+    await cancel.click();
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
     expect(mutations, "Only the earlier intercepted pause may mutate.").toEqual([

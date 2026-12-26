@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build, preview } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { focusAppearance } from "../../e2e/visual-measurements.mjs";
 
 const seenAt = "2026-10-10T11:24:00.000Z";
 const outDir = mkdtempSync(join(tmpdir(), "source-decisions-"));
@@ -95,7 +96,7 @@ it("says which changes failed and keeps only those selected", async () => {
     await browserExpect(alert).toContainText("Not confirmed");
     await browserExpect(alert).toContainText("192.0.2.2 (Internal server error)");
     await browserExpect(alert).toContainText("What did not change is still selected.");
-    await browserExpect(page.getByRole("status")).toHaveCount(0);
+    await browserExpect(page.getByRole("main").getByRole("status")).toHaveCount(0);
     await browserExpect(
       page.getByRole("checkbox", { name: "Select source Fictional Mail" }),
     ).not.toBeChecked();
@@ -203,6 +204,32 @@ it("draws the line under the whole active tab, also when the waiting count chang
     const sender = page.getByRole("article", { name: "Sender 192.0.2.2" });
     await sender.getByRole("button", { name: "Mark forwarder" }).click();
     await expectLineUnderActiveTab(page, "Sender onboarding (1 waiting)");
+  });
+}, 30_000);
+
+it("draws a contrasting keyboard outline on source controls in every colour mode", async () => {
+  await withSources({}, async (page) => {
+    const decision = page.getByRole("combobox", { name: "Decision for Fictional Mail" });
+    const addresses = page
+      .locator("summary")
+      .filter({ hasText: /^1 address$/u })
+      .first();
+    const themePicker = page.getByRole("combobox", { name: "Theme", exact: true });
+    for (const mode of ["light", "dark", "forced colours"]) {
+      const theme = mode === "dark" ? "dark" : "light";
+      await page.emulateMedia({ forcedColors: mode === "forced colours" ? "active" : "none" });
+      await themePicker.selectOption(theme);
+      await browserExpect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      for (const control of [decision, addresses]) {
+        await browserExpect(control).toBeVisible();
+        await control.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await browserExpect(control).toBeFocused();
+        const outline = await focusAppearance(control);
+        expect(outline.visible, `Visible keyboard outline in ${mode}`).toBe(true);
+        expect(outline.contrast, `Keyboard outline contrast in ${mode}`).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 }, 30_000);
 

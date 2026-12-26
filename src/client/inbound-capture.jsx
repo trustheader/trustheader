@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { useLoad } from "./surface-shared.jsx";
 
 const captureWindowPath = "/api/v1/inbound/capture-window";
@@ -17,6 +18,7 @@ const MIN_TIMEOUT_MS = 1_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 export default function InboundCaptureWindow({ request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const loaded = useLoad(
     useCallback((signal) => loadInboundCaptureWindow(request, signal), [request]),
   );
@@ -36,9 +38,13 @@ export default function InboundCaptureWindow({ request = defaultFetch }) {
     setBusy(true);
     try {
       const result = await openInboundCaptureWindow(request, durationSeconds);
-      loaded.setData(
-        result.state === "conflict" ? await loadInboundCaptureWindow(request) : result,
-      );
+      const window = result.state === "conflict" ? await loadInboundCaptureWindow(request) : result;
+      loaded.setData(window);
+      if (window !== null) {
+        announce(
+          result.state === "conflict" ? "Capture window already active." : "Capture window opened.",
+        );
+      }
     } catch (error) {
       setActionError(
         error instanceof Error ? error.message : "Capture window could not be opened.",

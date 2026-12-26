@@ -11,7 +11,7 @@ import { BulkDecisionBar } from "./bulk-decision.jsx";
 import { SourceInclusionLegend } from "./source-inclusion-legend.jsx";
 
 const controlClass =
-  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 const tableClass = "w-full min-w-[68rem] border-collapse text-sm text-ink-soft";
 const tableHeadClass =
   "h-8 border-b border-border bg-surface px-2 text-left text-xs font-medium text-ink-muted";
@@ -225,7 +225,7 @@ export function NamedSourceInventory({
 function AddressEvidence({ entity, decisions, selected, onSelect, busy }) {
   return (
     <details open={entity.showAddressesByDefault}>
-      <summary className="cursor-pointer text-sm font-medium text-ink focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+      <summary className="cursor-pointer text-sm font-medium text-ink focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2">
         {entity.addresses.length} {entity.addresses.length === 1 ? "address" : "addresses"}
       </summary>
       <ul className="mt-2 grid gap-3">
