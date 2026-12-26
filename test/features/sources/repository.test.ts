@@ -291,7 +291,7 @@ describe("tenant-first source drilldown repository", () => {
     });
     expect(captures[0]?.params).toEqual(["tenant-a"]);
     expect(captures[0]?.sql).toContain("source.tenant_id = ?");
-    expect(captures[0]?.sql).toContain("latest_override.decision = 'include'");
+    expect(captures[0]?.sql).toContain("report.override_decision = 'include'");
     expect(captures[0]?.sql).toContain("report.authenticity_effective_disposition = 'include'");
   });
 

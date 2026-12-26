@@ -1,4 +1,5 @@
 import type { PublicSuffixIndex } from "../../assessment/checks/dmarc/public-suffix";
+import { reportWithLatestOverrideCte } from "../../data/latest-report-override";
 import { addMessages, boundedMessageCount, messageTotalSql } from "../../data/message-counts";
 import { PLATFORM_SEEDS } from "../../enrichment/platform-seeds";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
@@ -85,6 +86,7 @@ export async function loadSourceEntitiesPage(
   const tenant = requiredTenant(tenantId);
   const rows = await database.all<SourceEntityRow>({
     sql: `
+      WITH ${reportWithLatestOverrideCte}
       SELECT entity.tenant_id, entity.entity_key, entity.name,
              entity.attribution, entity.weak, entity.proposed_decision,
              entity.decision_conflict, decision.decision,
@@ -104,10 +106,10 @@ export async function loadSourceEntitiesPage(
                THEN row.count ELSE 0 END`)} AS forwarding_messages
              , ${messageTotalSql(`CASE
                WHEN report.authenticity_effective_disposition IS NOT NULL
-                 AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
+                 AND (report.override_decision IS NULL OR report.override_decision = 'clear')
                THEN row.count ELSE 0 END`)} AS authentically_included_messages
              , ${messageTotalSql(`CASE
-               WHEN latest_override.decision = 'include'
+               WHEN report.override_decision = 'include'
                THEN row.count ELSE 0 END`)} AS operator_included_messages
              , ${messageTotalSql(`CASE
                WHEN report.id IS NOT NULL
@@ -126,23 +128,14 @@ export async function loadSourceEntitiesPage(
         LEFT JOIN dmarc_row AS row
           ON row.tenant_id = source.tenant_id
          AND row.source_ip = source.ip
-        LEFT JOIN report
+        LEFT JOIN report_with_override AS report
           ON report.tenant_id = row.tenant_id
          AND report.id = row.report_id
          AND (
            report.authenticity_effective_disposition IS NULL
            OR report.authenticity_effective_disposition = 'include'
          )
-        LEFT JOIN report_authenticity_override AS latest_override
-          ON latest_override.tenant_id = report.tenant_id
-         AND latest_override.report_id = report.id
-         AND latest_override.commit_order = (
-           SELECT MAX(candidate.commit_order)
-           FROM report_authenticity_override AS candidate
-           WHERE candidate.tenant_id = report.tenant_id
-             AND candidate.report_id = report.id
-         )
-       WHERE entity.tenant_id = ?
+       WHERE entity.tenant_id = ?1
        GROUP BY entity.tenant_id, entity.entity_key, entity.name,
                 entity.attribution, entity.weak, entity.proposed_decision,
                 entity.decision_conflict, decision.decision,
