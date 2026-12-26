@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { requiredRecordsFor } from "../../src/domains/records";
 import type { DomainDnsSnapshot } from "../../src/domains/snapshot";
-import { domainHealthFromSnapshot } from "../../src/domains/verification";
+import {
+  domainHealthFromSnapshot,
+  tlsReportingStatusFromSnapshot,
+} from "../../src/domains/verification";
 
 const REPORTING_DOMAIN = "reports.example.invalid";
 const REPORT_TOKEN = "a".repeat(48);
@@ -169,5 +172,132 @@ describe("persisted domain health projection", () => {
     });
     expect(health?.actionNeededCount).toBe(0);
     expect(health?.uncheckedCount).toBe(1);
+  });
+});
+
+describe("optional _smtp._tls verification", () => {
+  const reportAddress = `${REPORT_TOKEN}@${REPORTING_DOMAIN}`;
+
+  function tlsSnapshot(
+    records: readonly DomainDnsSnapshot["records"][number][],
+  ): DomainDnsSnapshot {
+    return {
+      id: "snapshot-tls",
+      tenantId: "tenant-a",
+      domain: "policy.example.invalid",
+      observedAt: "2026-08-20T00:00:00.000Z",
+      trigger: "on-demand",
+      records,
+    };
+  }
+
+  it("returns unchecked when no snapshot or no tls-rpt lookup exists", () => {
+    expect(
+      tlsReportingStatusFromSnapshot("policy.example.invalid", null, { reportAddress }),
+    ).toMatchObject({
+      status: "unchecked",
+      checkedAt: null,
+      required: false,
+    });
+    expect(
+      tlsReportingStatusFromSnapshot("policy.example.invalid", tlsSnapshot([]), { reportAddress }),
+    ).toMatchObject({
+      status: "unchecked",
+      checkedAt: "2026-08-20T00:00:00.000Z",
+      required: false,
+    });
+  });
+
+  it("returns unverifiable when the _smtp._tls lookup did not complete", () => {
+    const result = tlsReportingStatusFromSnapshot(
+      "policy.example.invalid",
+      tlsSnapshot([
+        {
+          recordKind: "tls-rpt",
+          lookupName: "_smtp._tls.policy.example.invalid",
+          recordType: "TXT",
+          selectorKey: "",
+          answerIndex: 0,
+          state: "unresolved",
+          value: null,
+          preference: null,
+          errorCode: "dns-error",
+        },
+      ]),
+      { reportAddress },
+    );
+    expect(result.status).toBe("unverifiable");
+  });
+
+  it("accepts case-insensitive mailto and comma-separated rua destinations", () => {
+    const result = tlsReportingStatusFromSnapshot(
+      "policy.example.invalid",
+      tlsSnapshot([
+        {
+          recordKind: "tls-rpt",
+          lookupName: "_smtp._tls.policy.example.invalid",
+          recordType: "TXT",
+          selectorKey: "",
+          answerIndex: 0,
+          state: "present",
+          value: `v=TLSRPTv1; rua=mailto:other@policy.example.invalid,MAILTO:${REPORT_TOKEN.toUpperCase()}@${REPORTING_DOMAIN.toUpperCase()}`,
+          preference: null,
+          errorCode: null,
+        },
+      ]),
+      { reportAddress },
+    );
+    expect(result.status).toBe("published");
+  });
+
+  it("flags multiple v=TLSRPTv1 records and non-TLSRPT TXT values as malformed", () => {
+    const multiple = tlsReportingStatusFromSnapshot(
+      "policy.example.invalid",
+      tlsSnapshot([
+        {
+          recordKind: "tls-rpt",
+          lookupName: "_smtp._tls.policy.example.invalid",
+          recordType: "TXT",
+          selectorKey: "",
+          answerIndex: 0,
+          state: "present",
+          value: `v=TLSRPTv1; rua=mailto:${reportAddress}`,
+          preference: null,
+          errorCode: null,
+        },
+        {
+          recordKind: "tls-rpt",
+          lookupName: "_smtp._tls.policy.example.invalid",
+          recordType: "TXT",
+          selectorKey: "",
+          answerIndex: 1,
+          state: "present",
+          value: "v=TLSRPTv1; rua=https://mta-sts.example.invalid/v1/tls",
+          preference: null,
+          errorCode: null,
+        },
+      ]),
+      { reportAddress },
+    );
+    expect(multiple.status).toBe("malformed");
+
+    const nonTlsRpt = tlsReportingStatusFromSnapshot(
+      "policy.example.invalid",
+      tlsSnapshot([
+        {
+          recordKind: "tls-rpt",
+          lookupName: "_smtp._tls.policy.example.invalid",
+          recordType: "TXT",
+          selectorKey: "",
+          answerIndex: 0,
+          state: "present",
+          value: "v=spf1 -all",
+          preference: null,
+          errorCode: null,
+        },
+      ]),
+      { reportAddress },
+    );
+    expect(nonTlsRpt.status).toBe("malformed");
   });
 });

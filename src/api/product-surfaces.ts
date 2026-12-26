@@ -2,6 +2,11 @@ import type { JWTPayload } from "jose";
 
 import { createCheckCatalogue } from "../assessment/catalogue";
 import { assessmentRegistry } from "../assessment/index";
+import type { DomainDnsSnapshotStore } from "../data/domain-snapshots";
+import type { MonitoredDomainStore } from "../data/domains";
+import { reportAddressFor } from "../domains/records";
+import { tlsReportingStatusFromSnapshot } from "../domains/verification";
+import type { IngestMode } from "../ingest/addressing";
 import type {
   AssessmentFeatureRepository,
   ComplianceTrendResponse,
@@ -54,6 +59,10 @@ export interface ProductSurfaceDependencies {
   readonly assessmentSurfaces?: AssessmentFeatureRepository;
   readonly sourceSurfaces?: SourceDatabase;
   readonly tlsSurfaces?: TlsRptAnalyticsRepository;
+  readonly domains?: MonitoredDomainStore;
+  readonly snapshots?: DomainDnsSnapshotStore;
+  readonly reportingDomain?: string;
+  readonly hostedBimiPublicBaseUrl?: string;
   readonly now?: () => Date;
 }
 
@@ -332,11 +341,39 @@ export async function handleTlsSurface(
   const now = (dependencies.now ?? (() => new Date()))();
   const receivedSince = new Date(now.getTime() - query.rangeDays * 86_400_000).toISOString();
   try {
-    const analytics = await dependencies.tlsSurfaces.getDomainAnalytics(
-      requiredTenantId(dependencies.tenantId),
-      { policyDomain: query.policyDomain, receivedSince },
-    );
-    return apiSuccess({ analytics, rangeDays: query.rangeDays });
+    const tenantId = requiredTenantId(dependencies.tenantId);
+    const analytics = await dependencies.tlsSurfaces.getDomainAnalytics(tenantId, {
+      policyDomain: query.policyDomain,
+      receivedSince,
+    });
+    const reportingDomain = dependencies.reportingDomain?.trim().toLowerCase();
+    let tlsReporting;
+    if (
+      dependencies.domains !== undefined &&
+      dependencies.snapshots !== undefined &&
+      reportingDomain !== undefined &&
+      reportingDomain !== ""
+    ) {
+      const domainRow = await dependencies.domains.find(tenantId, query.policyDomain);
+      if (domainRow !== null && domainRow.tenant_id === tenantId) {
+        const snapshot = await dependencies.snapshots.latest(tenantId, query.policyDomain);
+        const reportAddress = reportAddressFor(
+          domainRow.domain,
+          domainRow.ingest_mode as IngestMode,
+          domainRow.report_token,
+          reportingDomain,
+        );
+        tlsReporting = tlsReportingStatusFromSnapshot(query.policyDomain, snapshot, {
+          reportAddress,
+          publicOrigin: dependencies.hostedBimiPublicBaseUrl ?? null,
+        });
+      }
+    }
+    return apiSuccess({
+      analytics,
+      rangeDays: query.rangeDays,
+      ...(tlsReporting === undefined ? {} : { tlsReporting }),
+    });
   } catch {
     return apiInternalError();
   }

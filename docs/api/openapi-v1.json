@@ -7769,6 +7769,9 @@
                             "rangeDays": {
                               "type": "integer",
                               "enum": [7, 30, 90]
+                            },
+                            "tlsReporting": {
+                              "$ref": "#/components/schemas/TlsReportingVerification"
                             }
                           },
                           "additionalProperties": false
@@ -10976,6 +10979,60 @@
         },
         "additionalProperties": false
       },
+      "TlsReportingVerification": {
+        "type": "object",
+        "required": [
+          "kind",
+          "required",
+          "name",
+          "expected",
+          "expectedDestinations",
+          "observed",
+          "status",
+          "checkedAt",
+          "detail"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["tls-reporting"]
+          },
+          "required": {
+            "type": "boolean",
+            "enum": [false]
+          },
+          "name": {
+            "type": "string"
+          },
+          "expected": {
+            "type": "string"
+          },
+          "expectedDestinations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "observed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["published", "missing", "mismatch", "malformed", "unverifiable", "unchecked"]
+          },
+          "checkedAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "DomainVerification": {
         "type": "object",
         "required": ["status", "checkedAt", "records", "missingRecords"],
@@ -10999,6 +11056,9 @@
             "items": {
               "$ref": "#/components/schemas/RequiredDnsRecord"
             }
+          },
+          "tlsReporting": {
+            "$ref": "#/components/schemas/TlsReportingVerification"
           }
         },
         "additionalProperties": false
