@@ -553,6 +553,35 @@ describe("MCP Worker end-to-end against applied D1 schema", () => {
     }
   });
 
+  it("bounds message counts in report details and overview rollups", async () => {
+    const { sqlite, db } = createAppliedSqliteDatabase();
+    try {
+      seedDatabase(sqlite);
+      sqlite.exec(`UPDATE dmarc_row SET count=9223372036854775807;
+        INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+        SELECT tenant_id,report_id,source_ip,1,disposition,dkim_evaluated,spf_evaluated,header_from FROM dmarc_row WHERE id=1`);
+      const { callTool } = createClient(db, false);
+      const max = Number.MAX_SAFE_INTEGER;
+      expect(await callTool("get_report_detail", { reportId: 1, limit: 1 })).toMatchObject({
+        report: {
+          alignmentBreakdown: {
+            totalMessages: max,
+            compliantMessages: max,
+            failedMessages: max,
+            alignedPassRate: 50,
+          },
+          rows: { items: [{ count: max }] },
+        },
+      });
+      expect(await callTool("get_overview")).toMatchObject({
+        messageVolume: max,
+        alignedPassRate: 50,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("computes report-wide alignmentBreakdown identically across paginated get_report_detail pages", async () => {
     const { sqlite, db } = createAppliedSqliteDatabase();
     try {
@@ -607,11 +636,11 @@ describe("MCP Worker end-to-end against applied D1 schema", () => {
   });
 });
 
-function createClient(db: TenantDatabase) {
+function createClient(db: TenantDatabase, withReportingDomain = true) {
   const env = {
     DB: db,
     DEFAULT_TENANT_ID: TENANT_A,
-    REPORTING_DOMAIN: "reports.example.invalid",
+    ...(withReportingDomain ? { REPORTING_DOMAIN: "reports.example.invalid" } : {}),
     MCP_AUTH_TOKEN: TOKEN,
   };
 

@@ -72,7 +72,9 @@ describe("m7kni ingest alerts", () => {
         uid: "dmarc-ingest-smtp-admission",
         queries: [
           expect.objectContaining({
-            query: expect.stringContaining('event="smtp-admission-exhausted"'),
+            query: expect.stringContaining(
+              '{service_name="prd-trustheader-ingest"} | json event | event="smtp-admission-exhausted"',
+            ),
           }),
         ],
         condition: { refId: "exhausted", operator: "gt", threshold: 0, unit: "count" },
