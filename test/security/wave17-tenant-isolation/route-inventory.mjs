@@ -304,6 +304,7 @@ export const routeInventory = [
     "alerts",
     "This creates a caller-tenant channel and does not reference a foreign resource. The proof target must define a safe synthetic destination and a create-route expectation.",
   ),
+  route("PATCH", "/api/v1/alerts/channels/:channelId", "alerts", "foreign-mutation", [404]),
   route("DELETE", "/api/v1/alerts/channels/:channelId", "alerts", "foreign-mutation", [404]),
   route("POST", "/api/v1/alerts/channels/:channelId/test", "alerts", "foreign-mutation", [404]),
   route("GET", "/api/v1/alerts/history", "alerts", "tenant-collection"),

@@ -1,5 +1,6 @@
 import { isValidAlertChannelTarget } from "../alerting/channel-target";
 import { isApprovedAlertChannelTarget } from "../alerting/channels/approval";
+import { serializeCustomHeaders } from "../alerting/channels/webhook-delivery";
 import { parseAlertRuleConfig } from "../alerting/engine";
 import {
   type AlertDatabase,
@@ -153,6 +154,100 @@ export function createAlertApiStore(
       }
       if (row === null) throw new Error("alert channel insert returned no row");
       return publicChannelFromRow(row, tenant);
+    },
+
+    async updateChannel(tenantId, channelId, patch): Promise<AlertChannelRecord | null> {
+      const tenant = requiredTenant(tenantId);
+      if (!validChannelId(channelId)) throw new Error("alert channel ID is invalid");
+      const readChannel = () =>
+        database.first({
+          sql: `
+            SELECT tenant_id, channel_id, kind, enabled, target
+            FROM alert_channel
+            WHERE tenant_id = ? AND channel_id = ?
+          `,
+          params: [tenant, channelId],
+        });
+      const row = await readChannel();
+      if (row === null) return null;
+      const current = privateChannelFromRow(row, tenant);
+      if (row.enabled !== 0 && row.enabled !== 1) {
+        throw new Error("alert channel query returned an invalid row");
+      }
+      const target = patch.target ?? current.target;
+      if (
+        (patch.target !== undefined || patch.enabled === true) &&
+        !isApprovedAlertChannelTarget(current.kind, target, approvedExternalHosts)
+      ) {
+        throw new AlertValidationError("delivery channel is invalid");
+      }
+      const rotated = target !== current.target;
+      // Do not send the old destination's credentials to a replacement destination.
+      let headers = rotated && current.kind === "webhook" ? "[]" : null;
+      if (patch.headers !== undefined) {
+        if (current.kind !== "webhook") {
+          throw new AlertValidationError("only webhook delivery channels accept custom headers");
+        }
+        try {
+          headers = serializeCustomHeaders(patch.headers);
+        } catch {
+          throw new AlertValidationError("webhook custom headers are invalid");
+        }
+      }
+      const enabled = patch.enabled === undefined ? row.enabled : Number(patch.enabled);
+      // Check alternatives in the update itself so two pauses cannot both rely on each other.
+      const updated = await database.first({
+        sql: `
+          UPDATE alert_channel
+          SET enabled = ?3, target = ?4,
+              custom_headers_json = COALESCE(?5, custom_headers_json),
+              last_attempt_at = CASE WHEN ?6 = 1 THEN NULL ELSE last_attempt_at END,
+              last_outcome = CASE WHEN ?6 = 1 THEN NULL ELSE last_outcome END
+          WHERE tenant_id = ?1 AND channel_id = ?2
+            AND enabled = ?7 AND target = ?8 AND kind = ?9
+            AND (?3 = 1 OR enabled = 0 OR NOT EXISTS (
+              SELECT 1
+              FROM alert_rule AS rule
+              JOIN json_each(COALESCE(rule.config_json -> '$.channelIds',
+                                      rule.config_json -> '$.channels', '[]')) AS assigned
+              LEFT JOIN alert_channel AS alternative
+                ON alternative.tenant_id = rule.tenant_id
+                AND alternative.channel_id = assigned.value
+                AND alternative.channel_id <> ?2 AND alternative.enabled = 1
+              WHERE rule.tenant_id = ?1 AND rule.rule_type = 'no-report' AND rule.is_enabled = 1
+                AND assigned.type = 'text'
+              GROUP BY rule.id
+              HAVING MAX(assigned.value = ?2) = 1 AND COUNT(alternative.channel_id) = 0
+            ))
+          RETURNING tenant_id, channel_id, kind, enabled, target, created_at,
+                    last_attempt_at, last_outcome
+        `,
+        params: [
+          tenant,
+          channelId,
+          enabled,
+          target,
+          headers,
+          rotated ? 1 : 0,
+          row.enabled,
+          current.target,
+          current.kind,
+        ],
+      });
+      if (updated !== null) return publicChannelFromRow(updated, tenant);
+      const latest = await readChannel();
+      if (latest === null) return null;
+      assertTenantRow(latest, tenant, "alert channel");
+      if (
+        latest.target !== current.target ||
+        latest.enabled !== row.enabled ||
+        latest.kind !== current.kind
+      ) {
+        throw new AlertChannelConflictError("Delivery channel changed; reload and try again");
+      }
+      throw new AlertValidationError(
+        "an enabled no-report rule must retain at least one enabled delivery channel",
+      );
     },
 
     async deleteChannel(tenantId, channelId): Promise<DeletedAlertChannel | null> {

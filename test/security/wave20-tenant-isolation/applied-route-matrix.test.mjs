@@ -1045,6 +1045,12 @@ function foreignAndCollectionProbes(ids) {
       { enabled: false },
     ),
     get("/api/v1/alerts/channels", 200),
+    foreignJson(
+      "PATCH",
+      `/api/v1/alerts/channels/${CREATED_CHANNEL}`,
+      "/api/v1/alerts/channels/absent-channel",
+      { enabled: false },
+    ),
     foreignRequest(
       "DELETE",
       `/api/v1/alerts/channels/${CREATED_CHANNEL}`,

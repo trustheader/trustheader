@@ -7,7 +7,10 @@ import {
   type AlertQuery,
   createAlertRepository,
 } from "../../src/alerting/repository";
+import { createAlertChannelTargetStore } from "../../src/alerting/channels";
 import { type AlertChannelTestDelivery, createAlertApiStore } from "../../src/api/alert-store";
+import type { AlertApiStore } from "../../src/api/alerts";
+import { routeApiV1Request } from "../../src/api/routes";
 import { migratedDatabase } from "../support/migrated-database";
 
 const now = "2026-08-19T14:00:00.000Z";
@@ -165,6 +168,126 @@ describe("alert API store", () => {
           },
         );
       }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("pauses and resumes a channel without stranding a no-report rule or detaching it", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const store = apiStore(sqlite);
+      for (const id of ["primary", "backup"]) {
+        await store.createChannel("default", {
+          channelId: id,
+          kind: "email",
+          target: `${id}@example.invalid`,
+        });
+      }
+      const ruleId = addNoReportRule(sqlite, "default", "example.invalid", [], true);
+      setLegacyRuleChannels(sqlite, "default", ruleId, ["primary", "backup"]);
+      const call = alertRoute(store);
+      const backup = await call("/channels/backup", { enabled: false });
+      expect(backup.status).toBe(200);
+      await expect(backup.json()).resolves.toMatchObject({ data: { channel: { enabled: false } } });
+
+      const refused = await call("/channels/primary", { enabled: false });
+      expect(refused.status).toBe(400);
+      await expect(refused.json()).resolves.toMatchObject({
+        error: {
+          message: "an enabled no-report rule must retain at least one enabled delivery channel",
+        },
+      });
+      const channels = await call("/channels");
+      await expect(channels.json()).resolves.toMatchObject({
+        data: {
+          channels: expect.arrayContaining([
+            expect.objectContaining({ channelId: "primary", enabled: true }),
+          ]),
+        },
+      });
+      const resumed = await call("/channels/backup", { enabled: true });
+      expect(resumed.status).toBe(200);
+      await expect(resumed.json()).resolves.toMatchObject({ data: { channel: { enabled: true } } });
+
+      const rules = await call("/rules");
+      await expect(rules.json()).resolves.toMatchObject({
+        data: {
+          rules: expect.arrayContaining([
+            expect.objectContaining({
+              ruleId,
+              enabled: true,
+              config: expect.objectContaining({
+                channelIds: ["primary", "backup"],
+              }),
+            }),
+          ]),
+        },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("rotates approved destinations in place without disclosing headers or losing history", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const store = apiStore(sqlite);
+      const target = "https://hooks.example.com/previous";
+      const rotatedTarget = "https://hooks.example.com/replacement";
+      await store.createChannel("default", { channelId: "primary", kind: "webhook", target });
+      const ruleId = addNoReportRule(sqlite, "default", "example.invalid", ["primary"], true);
+      const attempts = createAlertRepository(sqliteStoreDatabase(sqlite));
+      await attempts.appendAttempt("default", {
+        attemptId: "before-rotation",
+        eventId: null,
+        digestId: null,
+        channelId: "primary",
+        attemptNumber: 1,
+        at: now,
+        outcome: "delivered",
+        statusCode: 204,
+        detail: null,
+      });
+      const destinations = createAlertChannelTargetStore(sqliteStoreDatabase(sqlite));
+      const call = alertRoute(store);
+      const headers = [{ name: "x-test-token", value: "synthetic-header-value" }];
+      const headerUpdate = await call("/channels/primary", { headers });
+      expect(headerUpdate.status).toBe(200);
+      expect(await headerUpdate.text()).not.toContain("synthetic-header-value");
+      expect(
+        (await call("/channels/primary", { target: "https://unapproved.example.com/path" })).status,
+      ).toBe(400);
+      expect(
+        (
+          await call("/channels/primary", {
+            target: rotatedTarget,
+            headers: [{ name: "content-type", value: "text/plain" }],
+          })
+        ).status,
+      ).toBe(400);
+      await expect(destinations.find("default", "primary")).resolves.toMatchObject({
+        target,
+        customHeaders: headers,
+      });
+
+      const rotated = await call("/channels/primary", { target: rotatedTarget });
+      expect(rotated.status).toBe(200);
+      const result = await rotated.json();
+      expect(result).toMatchObject({
+        data: {
+          channel: { channelId: "primary", enabled: true, lastAttemptAt: null, lastOutcome: null },
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain(rotatedTarget);
+      await expect(destinations.find("default", "primary")).resolves.toMatchObject({
+        target: rotatedTarget,
+        customHeaders: [],
+      });
+      expect(ruleChannels(sqlite, "default", ruleId)).toEqual(["primary"]);
+      expect(
+        sqlite.prepare("SELECT attempt_id, channel_id FROM alert_delivery_attempt").all(),
+      ).toEqual([{ attempt_id: "before-rotation", channel_id: "primary" }]);
     } finally {
       sqlite.close();
     }
@@ -695,6 +818,41 @@ function apiStore(
       ]),
     },
   );
+}
+
+function alertRoute(alerts: AlertApiStore) {
+  return (path: string, patch?: object) =>
+    routeApiV1Request(
+      new Request(`https://dashboard.example.invalid/api/v1/alerts${path}`, {
+        method: patch === undefined ? "GET" : "PATCH",
+        headers: {
+          "cf-access-jwt-assertion": "verified-by-test-double",
+          "content-type": "application/json",
+        },
+        ...(patch === undefined ? {} : { body: JSON.stringify(patch) }),
+      }),
+      {
+        accessEnvironment: {
+          ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+          ACCESS_POLICY_AUD: "a".repeat(32),
+          ACCESS_ADMIN_IDENTITIES: "operator@example.invalid",
+        },
+        accessVerification: {
+          verifyToken: () =>
+            Promise.resolve({ sub: "operator", email: "operator@example.invalid" }),
+        },
+        tenantId: "default",
+        reports: {
+          listReports: () => Promise.resolve([]),
+          findReport: () => Promise.resolve(null),
+        },
+        audit: {
+          append: () => Promise.resolve(),
+          list: () => Promise.resolve({ events: [], nextCursor: null }),
+        },
+        alerts,
+      },
+    );
 }
 
 function successfulTestDelivery(): AlertChannelTestDelivery {

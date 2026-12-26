@@ -92,6 +92,12 @@ export const PROGRAMMATIC_ONLY_ROUTES = [
       "Fail-closed admin proof-window cleanup whose target is derived from durable hosted-SPF state.",
   },
   {
+    method: "PATCH",
+    path: "/api/v1/alerts/channels/:channelId",
+    reason:
+      "Operators can pause delivery or rotate a destination and its write-only headers without removing rule assignments. The dashboard does not edit existing delivery channels.",
+  },
+  {
     method: "POST",
     path: "/api/v1/alerts/template-trigger",
     reason:

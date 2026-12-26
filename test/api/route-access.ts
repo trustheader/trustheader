@@ -123,6 +123,7 @@ export const CHANGE_ACCESS: Readonly<Record<string, "operator" | "admin">> = {
   "POST /api/v1/domains/:domain/hosted-mta-sts": "operator",
   "PATCH /api/v1/alerts/rules/:ruleId": "operator",
   "POST /api/v1/alerts/channels": "operator",
+  "PATCH /api/v1/alerts/channels/:channelId": "operator",
   "DELETE /api/v1/alerts/channels/:channelId": "operator",
   "POST /api/v1/alerts/channels/:channelId/test": "operator",
   "POST /api/v1/alerts/template-trigger": "operator",
