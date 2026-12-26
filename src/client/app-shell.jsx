@@ -398,6 +398,9 @@ export default function AppShell({
   const shell = (
     <div className="app" data-theme={resolvedTheme}>
       <title>{pageTitle}</title>
+      <a className="skip-link" href="#main-content" inert={sidebarOpen ? true : undefined}>
+        Skip to main content
+      </a>
       <div
         id={drawerId}
         ref={sidebarRef}
@@ -515,9 +518,6 @@ export default function AppShell({
             closeButtonAriaLabel: "Dismiss notification",
           }}
         />
-        <a className="skip-link" href="#main-content">
-          Skip to main content
-        </a>
         <DemoModeBanner demoMode={demoMode} />
         <header className="app-topbar">
           <div className="topbar-inner">
