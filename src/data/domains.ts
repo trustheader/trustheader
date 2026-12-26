@@ -209,6 +209,19 @@ export function createD1MonitoredDomainStore(
   };
 }
 
+const unassessedMessagesSql = messageTotalSql(`CASE
+  WHEN report.authenticity_effective_disposition IS NULL THEN dmarc_row.count
+  ELSE 0 END`);
+const operatorIncludedMessagesSql = messageTotalSql(`CASE
+  WHEN report.authenticity_effective_disposition = 'include'
+   AND latest_override.decision = 'include' THEN dmarc_row.count
+  ELSE 0 END`);
+const authenticallyIncludedMessagesSql = messageTotalSql(`CASE
+  WHEN report.authenticity_effective_disposition = 'include'
+   AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
+    THEN dmarc_row.count
+  ELSE 0 END`);
+
 async function loadReportEvidence(
   database: DomainDatabase,
   tenantId: string,
@@ -223,18 +236,9 @@ async function loadReportEvidence(
        COUNT(DISTINCT CASE WHEN report.record_count > 0 THEN report.id END)
          AS positive_record_report_count,
        COUNT(dmarc_row.id) AS detail_row_count,
-       ${messageTotalSql(`CASE
-         WHEN report.authenticity_effective_disposition IS NULL THEN dmarc_row.count
-         ELSE 0 END`)} AS unassessed_messages,
-       ${messageTotalSql(`CASE
-         WHEN report.authenticity_effective_disposition = 'include'
-          AND latest_override.decision = 'include' THEN dmarc_row.count
-         ELSE 0 END`)} AS operator_included_messages,
-       ${messageTotalSql(`CASE
-         WHEN report.authenticity_effective_disposition = 'include'
-          AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
-           THEN dmarc_row.count
-         ELSE 0 END`)} AS authentically_included_messages
+       ${unassessedMessagesSql} AS unassessed_messages,
+       ${operatorIncludedMessagesSql} AS operator_included_messages,
+       ${authenticallyIncludedMessagesSql} AS authentically_included_messages
      FROM report
      LEFT JOIN dmarc_row
        ON dmarc_row.tenant_id = report.tenant_id
