@@ -43,6 +43,125 @@ test("domain detail keeps its section strip on Subdomains and returns to Records
   expect(unexpectedMethods).toEqual([]);
 });
 
+test("assessment and TLS readiness links reach the same domain's existing policy controls", async ({
+  page,
+}) => {
+  const policyDomain = "policy.example.invalid";
+  const records = `/domains/${policyDomain}`;
+  const at = "2026-09-14T12:30:00.000Z";
+  const policy = {
+    id: "testing1",
+    mode: "testing",
+    mx: ["mx.example.invalid"],
+    body: "version: STSv1\r\nmode: testing\r\nmx: mx.example.invalid\r\nmax_age: 86400\r\n",
+    maxAge: 86400,
+    createdAt: at,
+    publishedAt: at,
+    revision: 1,
+  };
+  /** @type {Record<string, unknown>} */
+  const responses = {
+    "/api/v1/domains": { domains: [{ domain: policyDomain }] },
+    [`/api/v1${records}`]: {
+      domain: {
+        domain: policyDomain,
+        reportAddress: "reports@example.invalid",
+        ingestMode: "per-zone",
+        isActive: true,
+        intentionallyNonSending: null,
+        requiredRecords: [],
+        removal: { summary: "Reports and assessments are retained." },
+      },
+    },
+    [`/api/v1${records}/mta-sts`]: {
+      domain: policyDomain,
+      state: "prepared",
+      discovery: "published",
+      policy,
+    },
+    "/api/v1/setup-journey": { policyDomain, mtaStsApplicability: "applicable" },
+    "/api/v1/assessment-surface": {
+      history: [],
+      detail: {
+        policyDomain,
+        runId: 1,
+        outcome: "complete",
+        score: {
+          derivedScore: 0,
+          grade: "F",
+          earnedWeight: 0,
+          availableWeight: 10,
+          skippedCount: 0,
+        },
+        groups: [
+          {
+            findings: [
+              {
+                checkId: "tls-mta-sts",
+                category: "tls",
+                severity: "warn",
+                status: "fail",
+                title: "MTA-STS record and policy",
+                observed: null,
+                expected: "Valid MTA-STS policy",
+                detail: null,
+                remediation: "Review the policy.",
+                catalogueAnchor: "check-catalogue-tls-mta-sts",
+              },
+            ],
+          },
+        ],
+        catalogue: [],
+      },
+      selectorHealth: { policyDomain, catalogueCoverage: {}, selectors: [] },
+      complianceTrend: { policyDomain, rangeDays: 30, coverage: {}, points: [] },
+    },
+    "/api/v1/tls-policy-effectiveness": {
+      policyDomain,
+      evidenceAvailability: "available",
+      servedPolicies: [{ ...policy, policyId: policy.id }],
+      periods: [],
+      failures: [],
+      failureSummary: { policyAttributable: 0, deliveryPath: 0, unrelatedPolicy: 0, unknown: 0 },
+      testingToEnforce: { state: "ready-to-enforce", policyId: policy.id, reasons: [] },
+    },
+  };
+  /** @type {string[]} */
+  const writes = [];
+  await page.route("**/api/**", (route) => {
+    const method = route.request().method();
+    if (method !== "GET") {
+      writes.push(method);
+      return route.abort();
+    }
+    const data = responses[new URL(route.request().url()).pathname];
+    return route.fulfill({ status: data === undefined ? 404 : 200, json: { status: "ok", data } });
+  });
+
+  await page.goto(`/assessments?policyDomain=${policyDomain}`);
+  const finding = page.getByRole("article", { name: "Fail, MTA-STS record and policy" });
+  await expect(finding).toBeVisible();
+  const policyLink = finding.getByRole("link", { name: "Review MTA-STS in Records" });
+  await expect(policyLink).toHaveAttribute("href", records);
+  await policyLink.click();
+  await expect(
+    page.getByRole("heading", { name: `DNS records for ${policyDomain}` }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "MTA-STS effectiveness", exact: true }).click();
+
+  const readiness = page.getByRole("region", { name: "Testing to enforce evidence" });
+  await expect(readiness.getByRole("heading", { name: "Ready to enforce" })).toBeVisible();
+  await expect(readiness.getByRole("button")).toHaveCount(0);
+  await readiness.getByRole("link", { name: "Review promotion in Records" }).click();
+  await expect(page.getByRole("button", { name: "Promote to enforce", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const confirmation = page.getByRole("alertdialog", { name: "Confirm promotion" });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmation).toBeHidden();
+  expect(writes).toEqual([]);
+});
+
 // Mirrors the deployed queue contract in wrangler.jsonc. A dead-letter row cannot exist until the
 // initial delivery has exhausted all five 30-second retries. The additional allowance covers Queue
 // scheduling, the dead-letter consumer, and the next five-second observation without weakening the

@@ -340,7 +340,7 @@ describe("assessment product surface", () => {
           category: "dkim",
           findings: [
             {
-              checkId: "dkim-record",
+              checkId: "dkim-observed-selector-records",
               category: "dkim",
               title: "DKIM record",
               status: "pass",
@@ -358,7 +358,7 @@ describe("assessment product surface", () => {
           category: "dmarc",
           findings: [
             {
-              checkId: "dmarc-record",
+              checkId: "dmarc-policy",
               category: "dmarc",
               title: "DMARC record",
               status: "warn",
@@ -368,7 +368,7 @@ describe("assessment product surface", () => {
               detail: null,
               skipReason: null,
               remediation: "Move the policy to an enforcement mode.",
-              catalogueAnchor: "check-catalogue-dmarc-record",
+              catalogueAnchor: "check-catalogue-dmarc-policy",
             },
           ],
         },
@@ -488,6 +488,19 @@ describe("assessment product surface", () => {
     expect(markup).toMatch(/data-category="dkim"[^>]*data-status="pass"/);
     expect(markup).toMatch(/data-category="dmarc"[^>]*data-status="warn"/);
     expect(markup).toMatch(/data-category="tls"[^>]*data-status="skipped"/);
+    const finding = (category) =>
+      markup.match(
+        new RegExp(`<article[^>]*data-category="${category}"[^>]*>[\\s\\S]*?</article>`),
+      )?.[0];
+    expect(finding("spf"), "failed SPF finding should link to Hosted SPF").toContain(
+      'href="/domains/example.invalid/hosted-spf"',
+    );
+    expect(finding("dmarc"), "DMARC warning should link to Records").toContain(
+      'href="/domains/example.invalid"',
+    );
+    expect(finding("dkim")).not.toContain('href="/domains/');
+    expect(finding("tls")).not.toContain('href="/domains/');
+    expect(finding("other")).not.toContain('href="/domains/');
     expect(markup).toContain("</svg>Fail</span>");
     expect(markup).toContain("</svg>Warning</span>");
     expect(markup).toContain("</svg>Error</span>");
