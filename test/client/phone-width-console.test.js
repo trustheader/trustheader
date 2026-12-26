@@ -376,6 +376,61 @@ it("keeps the TLS reporting range in the address across reload", async () => {
   });
 }, 30_000);
 
+it.each([768, 1023])(
+  "opens a labelled drawer with keyboard controls at %ipx and releases it at desktop width",
+  async (width) => {
+    await withPage(width, async (page) => {
+      const identity = "operator@example.invalid";
+      await page.route("**/api/v1/overview", (route) =>
+        route.fulfill({ json: { status: "ok", data: { viewer: { identity, role: "operator" } } } }),
+      );
+      await open(
+        page,
+        "/domains",
+        page.getByRole("heading", { name: "Monitored domains", exact: true }),
+      );
+      const trigger = page.getByRole("button", { name: "Open navigation" });
+      await browserExpect(trigger).toBeVisible();
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const sidebar = page.locator(".app-sidebar");
+      const nav = sidebar.getByRole("navigation", { name: "Primary navigation" });
+      const column = page.locator(".app-column");
+      await browserExpect(sidebar).toBeFocused();
+      await browserExpect(column).toHaveJSProperty("inert", true);
+      await browserExpect(nav.getByRole("button", { name: "Monitoring" })).not.toHaveCSS(
+        "font-size",
+        "0px",
+      );
+      const labels = nav.getByRole("link").locator("span");
+      const widths = await labels.evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().width),
+      );
+      expect(widths.length).toBeGreaterThan(0);
+      expect(Math.min(...widths)).toBeGreaterThan(1);
+      for (const text of [identity, "operator"]) {
+        const value = sidebar.getByText(text, { exact: true });
+        await browserExpect(value).toBeVisible();
+        expect((await value.boundingBox())?.width).toBeGreaterThan(1);
+      }
+      await page.keyboard.press("Shift+Tab");
+      await browserExpect(nav.getByRole("link", { name: "Pending changes" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await browserExpect(sidebar.getByRole("link", { name: "TrustHeader home" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await browserExpect(sidebar).toBeHidden();
+      await browserExpect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await browserExpect(column).toHaveJSProperty("inert", true);
+      await page.setViewportSize({ width: 1024, height: 844 });
+      await browserExpect(column).toHaveJSProperty("inert", false);
+      await browserExpect(sidebar).toBeVisible();
+      await browserExpect(trigger).toBeHidden();
+    });
+  },
+  30_000,
+);
+
 it("keeps the current section readable in both themes and opens search from the keyboard", async () => {
   await withPage(1440, async (page) => {
     await open(page, "/", page.getByRole("heading", { name: "Overview", exact: true }));

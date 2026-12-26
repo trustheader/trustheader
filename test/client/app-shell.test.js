@@ -86,6 +86,11 @@ describe("authenticated application shell", () => {
     ]);
   });
 
+  it("gives each navigation destination a distinct icon", () => {
+    const destinations = navigation.flatMap((group) => group.items);
+    expect(new Set(destinations.map(({ icon }) => icon)).size).toBe(destinations.length);
+  });
+
   it("mounts the first-run and domain-management SPA paths", () => {
     expect(resolveAppRoute("/")).toBe("/");
     expect(resolveAppRoute("/domains")).toBe("/domains");
