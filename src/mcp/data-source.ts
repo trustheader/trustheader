@@ -5,6 +5,7 @@ import {
   createApiReportRepository,
   createD1TenantAssessmentStore,
   createD1TenantReportStore,
+  readDmarcReportRows,
 } from "../api/repository";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
@@ -495,21 +496,14 @@ export function createD1McpDataSource(
       }
       const alignmentBreakdown = summariseAlignmentBuckets(counts);
 
-      const dmarcRowsResult = await prepareTenantScoped(
+      const rows = await readDmarcReportRows(
         database,
         tenantId,
-        `SELECT tenant_id, id, source_ip, ${messageCountSql("count")} AS count, disposition, dkim_evaluated, spf_evaluated, header_from
-         FROM dmarc_row
-         WHERE tenant_id = ? AND report_id = ?
-         ORDER BY count DESC, id ASC
-         LIMIT ? OFFSET ?`,
-        [reportId, query.limit, query.offset],
-      ).all();
-      assertTenantRows(dmarcRowsResult.results, tenantId, "MCP DMARC row query");
-
-      const rowIds = dmarcRowsResult.results
-        .map((value) => record(value)?.id)
-        .filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id));
+        reportId,
+        query.limit,
+        query.offset,
+      );
+      const rowIds = rows.map((row) => row.rowId);
 
       const dkimByRow = new Map<number, Record<string, unknown>[]>();
       const spfByRow = new Map<number, Record<string, unknown>[]>();
@@ -565,21 +559,11 @@ export function createD1McpDataSource(
         metadata,
         authenticity,
         alignmentBreakdown,
-        rows: dmarcRowsResult.results.map((value) => {
-          const row = record(value) ?? {};
-          const rowId = typeof row.id === "number" ? row.id : 0;
-          return {
-            rowId,
-            sourceIp: row.source_ip,
-            count: row.count,
-            disposition: row.disposition,
-            dkimEvaluated: row.dkim_evaluated,
-            spfEvaluated: row.spf_evaluated,
-            headerFrom: row.header_from,
-            dkimAuth: dkimByRow.get(rowId) ?? [],
-            spfAuth: spfByRow.get(rowId) ?? [],
-          };
-        }),
+        rows: rows.map((row) => ({
+          ...row,
+          dkimAuth: dkimByRow.get(row.rowId) ?? [],
+          spfAuth: spfByRow.get(row.rowId) ?? [],
+        })),
         totalRows,
         rowsAlreadyPaged: true,
       };

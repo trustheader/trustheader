@@ -830,6 +830,37 @@ test("a person reaches the report index, canonical detail and privacy-reduced re
   await expect(review).toBeFocused();
 });
 
+test("a person reads parsed DMARC records for the selected report", async ({ page }) => {
+  for (const domain of await monitoredDomains(page)) {
+    const query = new URLSearchParams({ policyDomain: domain, reportType: "dmarc-aggregate" });
+    const surface = await page.request.get(`/api/v1/report-surface?${query}`);
+    expect(surface.ok()).toBe(true);
+    const report = (await surface.json()).data.reports.find(
+      (/** @type {{ recordCount: number }} */ item) => item.recordCount > 0,
+    );
+    if (!report) continue;
+
+    await page.goto(`/reports?${query}`);
+    const row = page.locator(`[data-report-row="${report.id}"]`);
+    await expect(row).toBeVisible();
+    const recordsRequest = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === `/api/v1/reports/${report.id}/records`,
+    );
+    await row.getByRole("button", { name: "Receipt evidence", exact: true }).click();
+    const response = await recordsRequest;
+    expect(response.ok()).toBe(true);
+    const { data } = await response.json();
+    expect(data.availability).toBe("available");
+    expect(data.rows.length).toBeGreaterThan(0);
+    const table = page.getByRole("table", { name: "Parsed DMARC records" });
+    await expect(table.getByRole("rowheader").first()).toHaveText(data.rows[0].sourceIp);
+    return;
+  }
+  throw new Error(
+    "No monitored domain has an aggregate report with records for deployed-person proof.",
+  );
+});
+
 test("domain-keyed synthetic triage is isolated, observed, and resolved without deleting evidence", async ({
   page,
 }) => {

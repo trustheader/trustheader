@@ -235,6 +235,7 @@ const reports = async (path, { method } = {}) => {
   }
   if (path === "/api/v1/failure-reports/17") return ok({ failureReport: failure });
   if (path === "/api/v1/reports/42") return ok({ report: archived });
+  if (path.startsWith("/api/v1/reports/42/records?")) return ok({ availability: "available", rows: [], nextOffset: null });
   if (path === "/api/v1/reports/42/evidence") return ok({ evidence: {
     reportId: 42, receivedAt: date, detectedFormat: "dmarc-aggregate", schemaGeneration: "v1",
     evidenceRecorded: false, reason: "predates-evidence-capture", rawSize: null, sha256: null,
