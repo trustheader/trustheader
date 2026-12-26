@@ -108,6 +108,8 @@ Four delivery channel kinds exist (`AlertChannelKind`, `src/api/alerts.ts:27`): 
 The console can add, test and remove delivery channels. To pause or resume one, change its
 destination, or replace its webhook headers, use the operator-only update in the
 [API reference](../api/openapi-v1.json). These updates retain rule assignments and delivery history.
+After you test a delivery channel, its card shows whether the test notification was delivered or
+failed, with the HTTP status and detail when available.
 Changing a destination clears its latest delivery outcome and, for a webhook, clears its old custom
 headers unless you provide replacements. Header values are write-only. Approve a replacement external
 host before updating or resuming its delivery channel.

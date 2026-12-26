@@ -44,6 +44,9 @@ routed, so treat it as a real policy rather than a private draft
 
 ## Promote a published testing policy
 
+On **MTA-STS effectiveness**, use **Review promotion in Records** to reach the promotion control
+when the latest served policy is in `testing` mode. The link does not promote the policy.
+
 1. In the stored-policy view, verify that the displayed mode is `testing`, then
    record the displayed policy ID and revision. The transition is guarded by
    both values, so a changed policy is refused as stale rather than silently
