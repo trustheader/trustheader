@@ -301,6 +301,99 @@ it.each([768, 1450])(
   30_000,
 );
 
+it("opens a report beyond the first archive page and pages its retained records", async () => {
+  await withPage(390, async (page) => {
+    const olderReport = {
+      id: 100,
+      reportType: "dmarc-aggregate",
+      policyDomain: phoneDomain,
+      periodStart: 1,
+      periodEnd: 2,
+      receivedAt: "2026-08-18T12:00:00.000Z",
+      recordCount: 26,
+    };
+    const ok = (route, data) => route.fulfill({ json: { apiVersion: "v1", status: "ok", data } });
+    await page.route(/\/api\/v1\/reports\?/u, (route) => {
+      const { searchParams } = new URL(route.request().url());
+      expect(searchParams.get("policyDomain")).toBe(phoneDomain);
+      expect(searchParams.get("limit")).toBe("100");
+      return searchParams.get("cursor") === "older-cursor"
+        ? ok(route, { reports: [olderReport], nextCursor: null })
+        : ok(route, {
+            reports: Array.from({ length: 100 }, (_, index) => ({
+              ...olderReport,
+              id: 200 - index,
+            })),
+            nextCursor: "older-cursor",
+          });
+    });
+    await page.route("**/api/v1/reports/100", (route) => ok(route, { report: olderReport }));
+    await page.route("**/api/v1/reports/100/evidence", (route) =>
+      ok(route, {
+        evidence: {
+          reportId: olderReport.id,
+          evidenceRecorded: false,
+          receivedAt: olderReport.receivedAt,
+          detectedFormat: olderReport.reportType,
+          schemaGeneration: "rfc9990",
+          rawSize: null,
+          sha256: null,
+          reason: "predates-evidence-capture",
+          warnings: null,
+          authenticity: null,
+        },
+      }),
+    );
+    let expired = false;
+    await page.route(/\/api\/v1\/reports\/100\/records(?:\?|$)/u, (route) => {
+      const second = new URL(route.request().url()).searchParams.get("offset") === "25";
+      return ok(
+        route,
+        expired
+          ? { availability: "retention-expired", rows: [], nextOffset: null }
+          : {
+              availability: "available",
+              rows: [
+                {
+                  rowId: second ? 2 : 1,
+                  sourceIp: second ? "192.0.2.12" : "192.0.2.11",
+                  count: 7,
+                  disposition: "none",
+                  dkimEvaluated: "pass",
+                  spfEvaluated: "fail",
+                  headerFrom: phoneDomain,
+                },
+              ],
+              nextOffset: second ? null : 25,
+            },
+      );
+    });
+
+    const coverage = page.getByLabel("Report archive index coverage");
+    await open(page, `/reports?policyDomain=${phoneDomain}`, coverage);
+    await page.getByText("Browse reports by receipt time", { exact: true }).click();
+    await browserExpect(
+      page.getByRole("button", { name: "View report 200", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Next archive page", exact: true }).click();
+    const view = page.getByRole("button", { name: "View report 100", exact: true });
+    const detail = page.locator("#report-evidence-detail");
+    await view.click();
+    await browserExpect(detail.getByText("192.0.2.11", { exact: true })).toBeVisible();
+    await detail.getByRole("button", { name: "Next records page", exact: true }).click();
+    await browserExpect(detail.getByText("192.0.2.12", { exact: true })).toBeVisible();
+    await browserExpect(detail.getByText("192.0.2.11", { exact: true })).toHaveCount(0);
+    await expectNoPageScroll(page);
+    await detail.getByRole("button", { name: "Close receipt evidence", exact: true }).click();
+    expired = true;
+    await view.click();
+    await browserExpect(
+      detail.getByText("Retention expired for this report's parsed records."),
+    ).toBeVisible();
+    await browserExpect(detail.getByText("192.0.2.12", { exact: true })).toHaveCount(0);
+  });
+});
+
 it("returns from a report's source to the same working set", async () => {
   await withPage(1440, async (page) => {
     const ip = "192.0.2.10";
