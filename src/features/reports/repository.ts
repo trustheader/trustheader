@@ -214,6 +214,15 @@ const reportEvidenceSql = `
 // Choose the page first, then resolve each tenant/domain/source key once,
 // including misses. Keep the legacy case-insensitive domain match and pin the
 // detail seeks to the report index so each probe stays within one report.
+const failureReportDomainFilterSql = "lower(COALESCE(f.reported_domain, r.policy_domain)) = ?";
+
+const failureReportCountSql = `
+  SELECT ?1 AS tenant_id, COUNT(*) AS failure_count
+  FROM dmarc_failure_report f
+  CROSS JOIN report r ON r.tenant_id = f.tenant_id AND r.id = f.report_id
+  WHERE f.tenant_id = ?1 AND ${failureReportDomainFilterSql}
+`;
+
 function failureReportSelect(filterSql: string): string {
   return `
   WITH target_failure AS MATERIALIZED (
@@ -396,11 +405,16 @@ export function createD1ReportsFeatureRepository(
     async listFailureReports(tenantId, policyDomain, limit) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
-      const sql = failureReportSelect(
-        "AND lower(COALESCE(f.reported_domain, r.policy_domain)) = ?",
-      );
+      const sql = failureReportSelect(`AND ${failureReportDomainFilterSql}`);
       const result = await query(database, tenant, sql, domain, requiredLimit(limit));
       return result.results.map((row) => failureReportFromRow(row, tenant));
+    },
+
+    async countFailureReports(tenantId, policyDomain) {
+      const tenant = requiredTenantId(tenantId);
+      const domain = requiredPolicyDomain(policyDomain);
+      const result = await query(database, tenant, failureReportCountSql, domain);
+      return failureReportCountFromRows(result.results, tenant);
     },
 
     async findFailureReport(tenantId, reportId) {
@@ -412,6 +426,14 @@ export function createD1ReportsFeatureRepository(
       return row === undefined ? null : failureReportFromRow(row, tenant);
     },
   };
+}
+
+function failureReportCountFromRows(values: readonly unknown[], tenantId: string): number {
+  if (values.length !== 1) {
+    throw new Error("Failure report count query did not return one tenant row");
+  }
+  const row = tenantRow(values[0], tenantId, "Failure report count");
+  return nonNegativeInteger(row, "failure_count");
 }
 
 function evidenceAvailabilityFromRows(

@@ -643,6 +643,92 @@ describe("TrustHeader reports screen", () => {
     expect(markup.match(/data-failure-report-source="192\.0\.2\.3"/gu)).toHaveLength(2);
   });
 
+  it("renders a restricted failure-report state with honest count for non-admin users", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportsPage, {
+        policyDomain: "example.invalid",
+        filters: { policyDomain: "example.invalid" },
+        reports: [
+          reportForStats("dmarc-aggregate", 12, 1),
+          reportForStats("dmarc-failure", 1, 2),
+          reportForStats("dmarc-failure", 1, 3),
+        ],
+        failureReports: [],
+        failureReportsRestricted: true,
+        failureReportCount: 2,
+        failureReportPrivacy,
+        triageItems: [],
+        sourceVolume: { rows: [], longTail: null },
+        alignment: emptyAlignment,
+        importOutcomes: [],
+        importBusy: false,
+        onImportFiles: () => {},
+      }),
+    );
+
+    expect(markup).toMatch(/data-stat="failures"(?:(?!data-stat=)[\s\S])*?>2<\/div>/u);
+    expect(markup).toMatch(
+      /data-stat="failures"(?:(?!data-stat=)[\s\S])*?>Admin access required<\/div>/u,
+    );
+    expect(markup).toContain('data-failure-reports-restricted="true"');
+    expect(markup).toContain("Failure report details require administrator access");
+    expect(markup).toContain("2 failure reports are recorded for this domain.");
+    expect(markup).not.toContain("No failure reports received");
+    expect(markup).not.toContain("Most major providers do not send DMARC failure reports");
+    expect(markup).not.toContain("Open failure report");
+    expect(markup).not.toContain("Purge failure reports for this domain");
+  });
+
+  it("still shows the restricted state when zero failure reports exist for non-admin users", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportsPage, {
+        policyDomain: "example.invalid",
+        filters: { policyDomain: "example.invalid" },
+        reports: [],
+        failureReports: [],
+        failureReportsRestricted: true,
+        failureReportCount: 0,
+        failureReportPrivacy,
+        triageItems: [],
+        sourceVolume: { rows: [], longTail: null },
+        alignment: emptyAlignment,
+        importOutcomes: [],
+        importBusy: false,
+        onImportFiles: () => {},
+      }),
+    );
+
+    expect(markup).toMatch(/data-stat="failures"(?:(?!data-stat=)[\s\S])*?>0<\/div>/u);
+    expect(markup).toContain('data-failure-reports-restricted="true"');
+    expect(markup).toContain("Failure report details require administrator access");
+    expect(markup).toContain("0 failure reports are recorded for this domain.");
+    expect(markup).not.toContain("No failure reports received");
+  });
+
+  it("keeps the normal empty failure-report state for unrestricted admin views", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportsPage, {
+        policyDomain: "example.invalid",
+        filters: { policyDomain: "example.invalid" },
+        reports: [],
+        failureReports: [],
+        failureReportsRestricted: false,
+        failureReportCount: 0,
+        failureReportPrivacy,
+        triageItems: [],
+        sourceVolume: { rows: [], longTail: null },
+        alignment: emptyAlignment,
+        importOutcomes: [],
+        importBusy: false,
+        onImportFiles: () => {},
+      }),
+    );
+
+    expect(markup).toContain("No failure reports received");
+    expect(markup).not.toContain('data-failure-reports-restricted="true"');
+    expect(markup).not.toContain("Failure report details require administrator access");
+  });
+
   it("builds raw download links from the tenant-scoped report ID route", () => {
     const markup = renderToStaticMarkup(createElement(RawDownloadLink, { reportId: 12 }));
 

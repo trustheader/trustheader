@@ -83,37 +83,39 @@ export async function handleReportSurface(
   if (query === null) return apiInvalidRequest();
 
   try {
+    const tenantId = requiredTenantId(dependencies.tenantId);
     const evidenceAvailability = await dependencies.reportSurfaces.getEvidenceAvailability(
-      requiredTenantId(dependencies.tenantId),
+      tenantId,
       query.policyDomain,
     );
     const sourceVolume = await dependencies.reportSurfaces.getSourceVolume(
-      requiredTenantId(dependencies.tenantId),
+      tenantId,
       query.policyDomain,
       Math.min(query.limit, 25),
     );
     const alignmentRows = await dependencies.reportSurfaces.listAlignmentObservations(
-      requiredTenantId(dependencies.tenantId),
+      tenantId,
       query.policyDomain,
       query.limit,
     );
-    const reports = await dependencies.reportSurfaces.listReportBrowserItems(
-      requiredTenantId(dependencies.tenantId),
-      query,
-    );
+    const reports = await dependencies.reportSurfaces.listReportBrowserItems(tenantId, query);
     const triageItems = await dependencies.reportSurfaces.listTriageBrowserItems(
-      requiredTenantId(dependencies.tenantId),
+      tenantId,
       query.policyDomain,
       query.limit,
     );
     const canReadFailureReports = accessAuthorizationFromPayload(auth.identity)?.role === "admin";
     const failureReports = canReadFailureReports
       ? await dependencies.failureReports.listFailureReports(
-          requiredTenantId(dependencies.tenantId),
+          tenantId,
           query.policyDomain,
           query.limit,
         )
       : [];
+    const failureReportCount = await dependencies.failureReports.countFailureReports(
+      tenantId,
+      query.policyDomain,
+    );
     return apiSuccess({
       policyDomain: query.policyDomain,
       sourceVolume: {
@@ -133,6 +135,8 @@ export async function handleReportSurface(
           "Rows received before domain-scoped triage recording are excluded; this is not total triage history.",
       },
       failureReports,
+      failureReportsRestricted: !canReadFailureReports,
+      failureReportCount,
       failureReportPrivacy: FAILURE_REPORT_PRIVACY_NOTICE,
     });
   } catch {

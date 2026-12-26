@@ -174,6 +174,25 @@ describe("reports feature repository", () => {
     );
   });
 
+  it("counts failure reports per tenant and policy domain without reading payloads", async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createD1ReportsFeatureRepository(
+      database([[{ tenant_id: "tenant-a", failure_count: 3 }]], captures),
+    );
+
+    await expect(repository.countFailureReports("tenant-a", "Example.INVALID")).resolves.toBe(3);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid"]);
+    expect(captures[0]?.sql).toContain("COUNT(*) AS failure_count");
+    expect(captures[0]?.sql).toContain("WHERE f.tenant_id = ?1");
+
+    const crossTenant = createD1ReportsFeatureRepository(
+      database([[{ tenant_id: "tenant-b", failure_count: 1 }]], []),
+    );
+    await expect(crossTenant.countFailureReports("tenant-a", "example.invalid")).rejects.toThrow(
+      "Failure report count query crossed its tenant boundary",
+    );
+  });
+
   it("loads one redacted failure-report detail through a tenant-first lookup", async () => {
     const captures: CapturedQuery[] = [];
     const row = {

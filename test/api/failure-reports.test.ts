@@ -29,6 +29,7 @@ function dependencies(): FailureReportHandlerDependencies {
     tenantId: "tenant-a",
     failureReports: {
       listFailureReports: vi.fn(() => Promise.resolve([])),
+      countFailureReports: vi.fn(() => Promise.resolve(0)),
       findFailureReport: vi.fn((_tenantId, reportId) =>
         Promise.resolve(reportId === 7 ? ({ id: 7, title: "Synthetic source" } as never) : null),
       ),
