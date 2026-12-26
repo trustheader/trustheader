@@ -2,6 +2,7 @@ import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { domainSectionHref, MTASTS_PROMOTION_CONTROL_ID } from "./domain-sections.js";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import {
   Button,
@@ -130,6 +131,14 @@ export function TlsPolicyEffectiveness({ domain, data, onRetry = undefined }) {
           {data.testingToEnforce.reasons.map((reason) => (
             <p key={reason}>{reason}</p>
           ))}
+          {data.servedPolicies.at(-1)?.mode === "testing" ? (
+            <a
+              className="inline-link w-fit"
+              href={`${domainSectionHref(domain)}#${MTASTS_PROMOTION_CONTROL_ID}`}
+            >
+              Review promotion in Records
+            </a>
+          ) : null}
         </div>
       </section>
       <TableRegion

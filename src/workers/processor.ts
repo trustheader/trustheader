@@ -1567,12 +1567,14 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
               }),
           });
         },
-        async observeSpoof(observation): Promise<void> {
-          await incidents.cluster({
-            ...observation,
-            sourceNetwork: sourceNetwork(observation.sourceIp),
-            verdictQuality: "observed",
-          });
+        async observeSpoof(observations): Promise<void> {
+          await incidents.recordReport(
+            observations.map((observation) => ({
+              ...observation,
+              sourceNetwork: sourceNetwork(observation.sourceIp),
+              verdictQuality: "observed",
+            })),
+          );
         },
         telemetry: {
           parsed: async (message, reportType) => {

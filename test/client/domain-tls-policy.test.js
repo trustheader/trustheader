@@ -81,6 +81,24 @@ describe("domain TLS policy effectiveness", () => {
     ).toContain('data-v2-explorer="domain-tls-policy"');
   });
 
+  it("links testing readiness to the existing Records promotion control", () => {
+    const data = readinessFixture("ready-to-enforce");
+    data.servedPolicies = [
+      {
+        policyId: "testing-1",
+        mode: "testing",
+        maxAge: 86400,
+        publishedAt: "2026-08-01T00:00:00.000Z",
+      },
+    ];
+    const markup = renderToStaticMarkup(
+      createElement(TlsPolicyEffectiveness, { domain: "example.invalid", data }),
+    );
+
+    expect(markup).toContain('href="/domains/example.invalid#mtasts-promote"');
+    expect(markup).not.toContain("<button");
+  });
+
   it("renders no-report evidence as unknown", () => {
     const markup = renderToStaticMarkup(
       createElement(TlsPolicyEffectiveness, {
@@ -109,6 +127,7 @@ describe("domain TLS policy effectiveness", () => {
     expect(markup).toContain("No TLS reports to correlate");
     expect(markup).toContain("Unknown");
     expect(markup).not.toContain(">Ready to enforce<");
+    expect(markup).not.toContain("#mtasts-promote");
   });
 
   it("keeps unknown readiness states ungraded rather than passing them", () => {

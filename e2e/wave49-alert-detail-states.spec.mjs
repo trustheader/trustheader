@@ -66,7 +66,7 @@ for (const theme of themes) {
     expect(mutations).toEqual(["POST /api/v1/alerts/channels"]);
     await added.getByRole("button", { name: "Test", exact: true }).click();
     await testDialog.getByRole("button", { name: "Send test", exact: true }).click();
-    await expect(screen.getByText("Test attempt recorded.", { exact: true })).toBeVisible();
+    await expect(added.getByRole("status")).toContainText("Test notification delivered");
     await expect(added).toContainText("delivered");
 
     await added.getByRole("button", { name: "Remove", exact: true }).click();
@@ -187,7 +187,14 @@ async function installAlertFixtures(page, fixtures) {
         throw new Error("The synthetic channel was not added before testing.");
       channel.lastAttemptAt = "2026-09-07T12:01:00.000Z";
       channel.lastOutcome = "delivered";
-      await fulfill(route, { attempt: deliveryAttempt("delivered") });
+      await fulfill(route, {
+        attempt: {
+          ...deliveryAttempt("delivered"),
+          channelId: channel.channelId,
+          eventId: null,
+          attemptNumber: 1,
+        },
+      });
       return;
     }
     if (request.method() === "DELETE" && url.pathname === "/api/v1/alerts/channels/added-webhook") {

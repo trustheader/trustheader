@@ -76,20 +76,22 @@ export interface ArchivedReportProcessorOptions {
   readonly maxDecompressedBytes: number;
   readonly maxRawBytes?: number;
   readonly enrichSource?: (source: ObservedSource) => Promise<void>;
-  readonly observeSpoof?: (observation: {
-    readonly tenantId: string;
-    readonly observationKey: string;
-    readonly reportId: number;
-    readonly sourceIp: string;
-    readonly observedAt: string;
-    readonly volume: number;
-    readonly verdict: string;
-    readonly policyDomain: string;
-    readonly recipientDomain: string | null;
-    readonly reporterOrg: string;
-    readonly reportPeriodStart: string;
-    readonly reportPeriodEnd: string;
-  }) => Promise<void>;
+  readonly observeSpoof?: (
+    observations: readonly {
+      readonly tenantId: string;
+      readonly observationKey: string;
+      readonly reportId: number;
+      readonly sourceIp: string;
+      readonly observedAt: string;
+      readonly volume: number;
+      readonly verdict: string;
+      readonly policyDomain: string;
+      readonly recipientDomain: string | null;
+      readonly reporterOrg: string;
+      readonly reportPeriodStart: string;
+      readonly reportPeriodEnd: string;
+    }[],
+  ) => Promise<void>;
   readonly arcAuthenticationResolver?: Resolver;
   readonly arcOptions?: ReportArcAuthenticationOptions;
   readonly now?: () => Date;
@@ -772,6 +774,7 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           }
         }
         if (downstreamTarget !== null && options.observeSpoof !== undefined) {
+          const observations: Parameters<typeof options.observeSpoof>[0][number][] = [];
           const periodStart = reportPeriodTimestamp(downstreamTarget.periodStart);
           const periodEnd = reportPeriodTimestamp(downstreamTarget.periodEnd);
           for (const [recordIndex, record] of downstreamTarget.records.entries()) {
@@ -788,27 +791,38 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
             ) {
               continue;
             }
+            observations.push({
+              tenantId: message.tenantId,
+              observationKey: `${String(downstreamTarget.reportId)}:${String(recordIndex)}`,
+              reportId: downstreamTarget.reportId,
+              sourceIp,
+              observedAt: downstreamTarget.observedAt,
+              volume: count,
+              verdict: "dkim-fail-spf-fail",
+              policyDomain: downstreamTarget.policyDomain,
+              recipientDomain: domainFromAddress(record.envelopeTo),
+              reporterOrg: downstreamTarget.reporterOrg ?? "Unnamed reporter",
+              reportPeriodStart: periodStart,
+              reportPeriodEnd: periodEnd,
+            });
+          }
+          if (observations.length > 0) {
             try {
-              await options.observeSpoof({
-                tenantId: message.tenantId,
-                observationKey: `${String(downstreamTarget.reportId)}:${String(recordIndex)}`,
-                reportId: downstreamTarget.reportId,
-                sourceIp,
-                observedAt: downstreamTarget.observedAt,
-                volume: count,
-                verdict: "dkim-fail-spf-fail",
-                policyDomain: downstreamTarget.policyDomain,
-                recipientDomain: domainFromAddress(record.envelopeTo),
-                reporterOrg: downstreamTarget.reporterOrg ?? "Unnamed reporter",
-                reportPeriodStart: periodStart,
-                reportPeriodEnd: periodEnd,
-              });
+              await options.observeSpoof(observations);
             } catch (error: unknown) {
-              logger.error("operation-failed", correlation, error, {
-                reportType: "dmarc-aggregate",
-                outcome: "unavailable",
-                dependency: "d1",
-              });
+              // Isolate malformed rows as before. Already committed chunks are idempotent.
+              for (const observation of observations) {
+                try {
+                  if (observations.length === 1) throw error;
+                  await options.observeSpoof([observation]);
+                } catch (rowError: unknown) {
+                  logger.error("operation-failed", correlation, rowError, {
+                    reportType: "dmarc-aggregate",
+                    outcome: "unavailable",
+                    dependency: "d1",
+                  });
+                }
+              }
             }
           }
         }

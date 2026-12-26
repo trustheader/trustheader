@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
@@ -16,7 +17,11 @@ it("edits alert settings with structured controls and guards channel actions", a
     jsx: "automatic",
     loader: { ".css": "empty" },
   });
-  const browser = await chromium.launch({ headless: true });
+  // The focused hosted check has system Chrome, but does not install Playwright browsers.
+  const browser = await chromium.launch({
+    headless: true,
+    channel: existsSync(chromium.executablePath()) ? undefined : "chrome",
+  });
   try {
     const page = await browser.newPage({ serviceWorkers: "block" });
     page.setDefaultTimeout(5_000);
@@ -34,12 +39,19 @@ it("edits alert settings with structured controls and guards channel actions", a
         parameters: { minimumComparedMessages: 100, oldSwitch: true },
       },
     };
+    const destination = "https://alerts.example.invalid/private-path";
+    const rawResponse = "Synthetic private response body";
+    const failureDetail = "The endpoint is temporarily unavailable.";
     const channel = {
       channelId: "primary",
       kind: "webhook",
       enabled: true,
       targetPreview: "https://alerts.example.invalid/••••••••",
     };
+    const attempts = [
+      { outcome: "retryable-failure", statusCode: 503, detail: failureDetail },
+      { outcome: "delivered", statusCode: 204, detail: null },
+    ];
     const mutations = [];
     await page.route("**/*", async (route) => {
       const request = route.request();
@@ -52,6 +64,17 @@ it("edits alert settings with structured controls and guards channel actions", a
           const patch = request.postDataJSON();
           rule = { ...rule, config: { ...rule.config, ...patch } };
           return ok({ rule });
+        }
+        if (
+          request.method() === "POST" &&
+          url.pathname === "/api/v1/alerts/channels/primary/test"
+        ) {
+          const attempt = attempts.shift();
+          if (attempt !== undefined) {
+            return ok({
+              attempt: { ...attempt, channelId: channel.channelId, destination, rawResponse },
+            });
+          }
         }
         return route.abort();
       }
@@ -145,6 +168,34 @@ it("edits alert settings with structured controls and guards channel actions", a
     ).toContainText("This detaches the delivery channel from its rules.");
     await page.keyboard.press("Escape");
     expect(mutations).toEqual(["PATCH /api/v1/alerts/rules/1"]);
+
+    const card = page.locator("section").filter({
+      has: page.getByRole("heading", { name: channel.channelId, exact: true }),
+    });
+    const testStatus = card.getByRole("status");
+    await test.click();
+    await confirmation.getByRole("button", { name: "Send test", exact: true }).click();
+    await browserExpect(confirmation).toBeHidden();
+    await browserExpect(
+      testStatus,
+      "The delivery channel should show the returned test failure",
+    ).toHaveText(
+      /^Test notification failed \(HTTP 503\)\. The endpoint is temporarily unavailable\.$/u,
+    );
+    await browserExpect(card).not.toContainText(destination);
+    await browserExpect(card).not.toContainText(rawResponse);
+
+    await test.click();
+    await confirmation.getByRole("button", { name: "Send test", exact: true }).click();
+    await browserExpect(confirmation).toBeHidden();
+    await browserExpect(testStatus).toHaveText(/^Test notification delivered \(HTTP 204\)\.$/u);
+    await browserExpect(card).not.toContainText(destination);
+    await browserExpect(card).not.toContainText(rawResponse);
+    expect(mutations).toEqual([
+      "PATCH /api/v1/alerts/rules/1",
+      "POST /api/v1/alerts/channels/primary/test",
+      "POST /api/v1/alerts/channels/primary/test",
+    ]);
   } finally {
     await browser.close();
   }
