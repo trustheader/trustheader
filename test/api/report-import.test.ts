@@ -1422,4 +1422,87 @@ describe("manual import outcome status API", () => {
       sqlite.close();
     }
   });
+
+  it("exposes duplicate child domains alongside stored reports for a mixed ZIP", async () => {
+    const { sqlite, apiDeps, processQueued } = createImportHarness();
+    try {
+      const seedResponse = await routeApiV1Request(
+        new Request(
+          "https://dashboard.example.invalid/api/v1/reports/import?policyDomain=other.example.invalid",
+          {
+            method: "POST",
+            headers: {
+              "cf-access-jwt-assertion": "synthetic-access-token",
+              "content-type": "application/gzip",
+            },
+            body: aggregateReportXml("other.example.invalid", "duplicate-other-1"),
+          },
+        ),
+        apiDeps,
+      );
+      expect(seedResponse.status).toBe(202);
+      await processQueued();
+
+      const encoder = new TextEncoder();
+      const mixedZip = zipSync({
+        "01-selected-new.xml": encoder.encode(
+          aggregateReportXmlText("selected.example.invalid", "selected-new-1"),
+        ),
+        "02-other-dup.xml": encoder.encode(
+          aggregateReportXmlText("other.example.invalid", "duplicate-other-1"),
+        ),
+      });
+      const uploadResponse = await routeApiV1Request(
+        new Request(
+          "https://dashboard.example.invalid/api/v1/reports/import?policyDomain=selected.example.invalid",
+          {
+            method: "POST",
+            headers: {
+              "cf-access-jwt-assertion": "synthetic-access-token",
+              "content-type": "application/zip",
+            },
+            body: mixedZip,
+          },
+        ),
+        apiDeps,
+      );
+      expect(uploadResponse.status).toBe(202);
+      const uploaded = (await dataOf(uploadResponse)) as { import: { objectKey: string } };
+
+      await processQueued();
+
+      const statusResponse = await routeApiV1Request(
+        new Request(
+          `https://dashboard.example.invalid/api/v1/reports/import-status?objectKey=${encodeURIComponent(uploaded.import.objectKey)}`,
+          {
+            method: "GET",
+            headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+          },
+        ),
+        apiDeps,
+      );
+      expect(statusResponse.status).toBe(200);
+      await expect(dataOf(statusResponse)).resolves.toMatchObject({
+        importStatus: {
+          objectKey: uploaded.import.objectKey,
+          state: "stored",
+          reports: [expect.objectContaining({ policyDomain: "selected.example.invalid" })],
+          triageItems: [
+            expect.objectContaining({
+              kind: "duplicate",
+              policyDomain: "other.example.invalid",
+              detectedReportType: "dmarc-aggregate",
+              reprocessStatus: "resolved",
+            }),
+          ],
+          receipt: expect.objectContaining({
+            parsedAt: "2026-08-19T12:00:05.000Z",
+            completedAt: "2026-08-19T12:00:05.000Z",
+          }),
+        },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
 });

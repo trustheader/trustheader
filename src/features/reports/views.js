@@ -762,18 +762,39 @@ function importOutcomeView(outcome, options = {}) {
 
 function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus) {
   if (importStatus.state === "stored") {
-    const parsedDomains = uniqueNonEmpty(importStatus.reports.map((report) => report.policyDomain));
-    const parsedTypes = uniqueNonEmpty(importStatus.reports.map((report) => report.reportType));
+    const storedDomains = uniqueNonEmpty(importStatus.reports.map((report) => report.policyDomain));
+    const duplicateItems = importStatus.triageItems.filter((item) => item.kind === "duplicate");
+    const extraTriage = importStatus.triageItems.filter(
+      (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
+    );
+    const duplicateDomains = uniqueNonEmpty(duplicateItems.map((item) => item.policyDomain));
+    const extraTriageDomains = uniqueNonEmpty(extraTriage.map((item) => item.policyDomain));
+    const parsedDomains = uniqueNonEmpty([
+      ...storedDomains,
+      ...duplicateDomains,
+      ...extraTriageDomains,
+    ]);
+    const parsedTypes = uniqueNonEmpty([
+      ...importStatus.reports.map((report) => report.reportType),
+      ...duplicateItems.map((item) => item.detectedReportType),
+      ...extraTriage.map((item) => item.detectedReportType),
+    ]);
     const mismatchedDomains =
       selectedPolicyDomain === null
         ? []
         : parsedDomains.filter(
             (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
           );
+    const linkedMismatchedDomains =
+      selectedPolicyDomain === null
+        ? []
+        : uniqueNonEmpty([...storedDomains, ...duplicateDomains]).filter(
+            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+          );
     const hasMismatch = mismatchedDomains.length > 0;
-    const extraTriage = importStatus.triageItems.filter(
-      (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
-    );
+    const includesSelectedDomain =
+      selectedPolicyDomain !== null &&
+      parsedDomains.some((domain) => domain.toLowerCase() === selectedPolicyDomain.toLowerCase());
     return h(
       Fragment,
       null,
@@ -782,15 +803,17 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
             "p",
             { role: "status", "data-import-domain-mismatch": "true" },
             h("strong", null, "Domain mismatch. "),
-            `Parsed as ${parsedTypes.join(", ")} for ${parsedDomains.join(", ")}, not the selected domain ${selectedPolicyDomain}. The report was filed under ${parsedDomains.join(", ")} rather than ${selectedPolicyDomain}.`,
+            includesSelectedDomain
+              ? `Parsed as ${parsedTypes.join(", ")} covering ${parsedDomains.join(", ")}, including ${mismatchedDomains.join(", ")} outside the selected domain ${selectedPolicyDomain}.`
+              : `Parsed as ${parsedTypes.join(", ")} for ${parsedDomains.join(", ")}, not the selected domain ${selectedPolicyDomain}. The report was filed under ${storedDomains.join(", ")} rather than ${selectedPolicyDomain}.`,
           )
         : h(
             "p",
             { role: "status" },
             h("strong", null, "Parsed and stored. "),
-            `Filed as ${parsedTypes.join(", ")} for ${parsedDomains.join(", ")}.`,
+            `Filed as ${parsedTypes.join(", ")} for ${storedDomains.join(", ")}.`,
           ),
-      ...mismatchedDomains.map((domain) =>
+      ...linkedMismatchedDomains.map((domain) =>
         h(
           "p",
           { key: `view-domain-${domain}` },
@@ -804,12 +827,30 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
           ),
         ),
       ),
+      duplicateItems.length === 0
+        ? null
+        : h(
+            "p",
+            { role: "status" },
+            `Additional duplicate payload items already stored: ${duplicateItems
+              .map((item) => {
+                const type = item.detectedReportType ?? "report";
+                return item.policyDomain ? `${type} for ${item.policyDomain}` : type;
+              })
+              .join("; ")}.`,
+          ),
       extraTriage.length === 0
         ? null
         : h(
             "p",
             { role: "status" },
-            `Additional payload items in triage: ${extraTriage.map((item) => `${item.kind} (${item.errorCode})`).join("; ")}.`,
+            `Additional payload items in triage: ${extraTriage
+              .map((item) =>
+                item.policyDomain
+                  ? `${item.kind} for ${item.policyDomain} (${item.errorCode})`
+                  : `${item.kind} (${item.errorCode})`,
+              )
+              .join("; ")}.`,
           ),
       h(
         "dl",

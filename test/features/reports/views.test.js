@@ -243,6 +243,147 @@ describe("reports feature views", () => {
     expect(unmonitoredMismatch).toContain("unmonitored triage");
   });
 
+  it("includes duplicate children in mixed stored-payload mismatch detection and summary", () => {
+    const mixedDuplicateMismatch = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: "selected.example.invalid",
+        busy: false,
+        outcomes: [
+          {
+            id: "mixed-stored-duplicate",
+            fileName: "bundle.zip",
+            state: "complete",
+            outcome: {
+              source: "operator-upload",
+              objectKey: "raw/unknown/2026-08-19/01K00000000000000000000006.zip",
+              detectedFormat: "unknown",
+              rawSize: 1024,
+              sha256: "2".repeat(64),
+              queued: true,
+              rejectedReason: null,
+            },
+            parseResult: {
+              status: "resolved",
+              importStatus: {
+                objectKey: "raw/unknown/2026-08-19/01K00000000000000000000006.zip",
+                state: "stored",
+                reports: [
+                  {
+                    id: 92,
+                    reportType: "dmarc-aggregate",
+                    policyDomain: "selected.example.invalid",
+                    reporterName: "Example Reporter",
+                    receivedAt: "2026-08-19T12:00:05.000Z",
+                    recordCount: 4,
+                  },
+                ],
+                triageItems: [
+                  {
+                    id: 15,
+                    kind: "duplicate",
+                    policyDomain: "other.example.invalid",
+                    reportTypeHint: "unknown",
+                    detectedReportType: "tlsrpt",
+                    errorCode: "duplicate-report",
+                    errorDetail:
+                      "The report content was already stored; this raw receipt remains referenced for expiry.",
+                    reprocessStatus: "resolved",
+                  },
+                ],
+                receipt: {
+                  receivedAt: "2026-08-19T12:00:00.000Z",
+                  parsedAt: "2026-08-19T12:00:05.000Z",
+                  completedAt: "2026-08-19T12:00:05.000Z",
+                  externalDependencyFailedAt: null,
+                  deadLetteredAt: null,
+                },
+              },
+            },
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(mixedDuplicateMismatch).toContain('data-import-domain-mismatch="true"');
+    expect(mixedDuplicateMismatch).toContain("Domain mismatch.");
+    expect(mixedDuplicateMismatch).toContain("selected.example.invalid");
+    expect(mixedDuplicateMismatch).toContain("other.example.invalid");
+    expect(mixedDuplicateMismatch).toContain("dmarc-aggregate, tlsrpt");
+    expect(mixedDuplicateMismatch).toContain(
+      "Additional duplicate payload items already stored: tlsrpt for other.example.invalid.",
+    );
+    expect(mixedDuplicateMismatch).toContain('href="/reports?policyDomain=other.example.invalid"');
+    expect(mixedDuplicateMismatch).not.toContain("Parsed and stored.");
+
+    const mixedSameDomainDuplicate = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: "selected.example.invalid",
+        busy: false,
+        outcomes: [
+          {
+            id: "mixed-same-domain-duplicate",
+            fileName: "same-domain-bundle.zip",
+            state: "complete",
+            outcome: {
+              source: "operator-upload",
+              objectKey: "raw/unknown/2026-08-19/01K00000000000000000000007.zip",
+              detectedFormat: "unknown",
+              rawSize: 1024,
+              sha256: "3".repeat(64),
+              queued: true,
+              rejectedReason: null,
+            },
+            parseResult: {
+              status: "resolved",
+              importStatus: {
+                objectKey: "raw/unknown/2026-08-19/01K00000000000000000000007.zip",
+                state: "stored",
+                reports: [
+                  {
+                    id: 93,
+                    reportType: "dmarc-aggregate",
+                    policyDomain: "selected.example.invalid",
+                    reporterName: "Example Reporter",
+                    receivedAt: "2026-08-19T12:00:05.000Z",
+                    recordCount: 4,
+                  },
+                ],
+                triageItems: [
+                  {
+                    id: 16,
+                    kind: "duplicate",
+                    policyDomain: "selected.example.invalid",
+                    reportTypeHint: "unknown",
+                    detectedReportType: "dmarc-aggregate",
+                    errorCode: "duplicate-report",
+                    errorDetail:
+                      "The report content was already stored; this raw receipt remains referenced for expiry.",
+                    reprocessStatus: "resolved",
+                  },
+                ],
+                receipt: {
+                  receivedAt: "2026-08-19T12:00:00.000Z",
+                  parsedAt: "2026-08-19T12:00:05.000Z",
+                  completedAt: "2026-08-19T12:00:05.000Z",
+                  externalDependencyFailedAt: null,
+                  deadLetteredAt: null,
+                },
+              },
+            },
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(mixedSameDomainDuplicate).not.toContain('data-import-domain-mismatch="true"');
+    expect(mixedSameDomainDuplicate).toContain("Parsed and stored.");
+    expect(mixedSameDomainDuplicate).toContain(
+      "Additional duplicate payload items already stored: dmarc-aggregate for selected.example.invalid.",
+    );
+  });
+
   it("renders a bounded source ranking with pass/fail segmentation and drilldown links", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceVolumeView, {
