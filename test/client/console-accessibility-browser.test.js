@@ -54,10 +54,16 @@ it("contains keyboard focus and restores the opener of each Reports and Schedule
     await exerciseDialog(page, "Delete failure report", "Keep report");
     await exerciseDialog(page, "Purge failure reports for this domain", "Keep domain reports");
   });
-  await withConsole("/scheduled-exports", (page) =>
-    exerciseDialog(page, "Remove schedule", "Cancel"),
-  );
-});
+  await withConsole("/scheduled-exports", async (page) => {
+    await exerciseDialog(page, "Remove schedule", "Cancel");
+    await page.getByRole("button", { name: "Remove schedule", exact: true }).press("Enter");
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Remove schedule" })
+      .press("Enter");
+    await expect(page.getByText("Scheduled export removed.", { exact: true })).toBeFocused();
+  });
+}, 30_000);
 
 async function exerciseDialog(page, triggerName, cancelName) {
   const trigger = page.getByRole("button", { name: triggerName, exact: true });
@@ -80,6 +86,24 @@ async function exerciseDialog(page, triggerName, cancelName) {
   await expect(dialog).toHaveCount(0);
   await expect(trigger).toBeFocused();
 }
+
+it("keeps the purge prompt open while busy and announces a rejected purge inside it", async () => {
+  await withConsole("/reports?tab=triage", async (page) => {
+    const opener = page.getByRole("button", { name: "Purge failure reports for this domain" });
+    await opener.press("Enter");
+    const dialog = page.getByRole("alertdialog");
+    await dialog.getByRole("textbox").fill("example.invalid");
+    await dialog.getByRole("button", { name: "Purge up to 16 failure reports" }).press("Enter");
+    await expect(dialog.getByRole("button", { name: "Purging…" })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Keep domain reports" })).toBeDisabled();
+    await page.evaluate(() => window.dispatchEvent(new Event("reject-fixture-purge")));
+    await expect(dialog.getByRole("alert")).toHaveText("The purge was rejected.");
+    await dialog.getByRole("button", { name: "Keep domain reports" }).press("Enter");
+    await expect(opener).toBeFocused();
+  });
+});
 
 it.each(["reports", "alignment"])(
   "focuses the report import heading from the %s tab",
@@ -116,7 +140,7 @@ it("keeps focus after the last lookalike is dismissed, a role is removed and cap
     await expect(page.getByText(/Active until/u)).toBeVisible();
     await expect(page.getByRole("heading", { name: "Temporary structure capture" })).toBeFocused();
   });
-});
+}, 30_000);
 
 it.each(["light", "dark"])(
   "underlines prose and data links without hover in %s mode",
@@ -128,6 +152,7 @@ it.each(["light", "dark"])(
       for (const link of [
         page.getByRole("link", { name: "Open run 42" }),
         page.getByRole("region", { name: "Assessment history" }).getByRole("link"),
+        page.getByRole("link", { name: "Read this check" }),
         page.getByRole("link", { name: "192.0.2.10" }),
         page.getByRole("link", { name: "Download original archived bytes" }),
       ]) {
@@ -181,9 +206,9 @@ import DomainLookalikes from "./src/client/domain-lookalikes.jsx";
 import InboundCaptureWindow from "./src/client/inbound-capture.jsx";
 import ReportsPage from "./src/client/reports.jsx";
 import RolesPage from "./src/client/roles.jsx";
-import { SelectedScheduleActions } from "./src/client/scheduled-exports.jsx";
+import ScheduledExportsPage from "./src/client/scheduled-exports.jsx";
 import { StatusAnnouncerProvider } from "./src/client/status-announcer.jsx";
-import { AssessmentHistory } from "./src/features/assessments/assessment-surface.jsx";
+import { AssessmentHistory, AssessmentPostureTiles } from "./src/features/assessments/assessment-surface.jsx";
 import { ReportBrowserView, SourceVolumeView } from "./src/features/reports/views.js";
 import { SourceContextEditor } from "./src/features/sources/source-drilldown.jsx";
 
@@ -203,7 +228,11 @@ const failure = {
   originalMailFrom: { state: "not-present" }, originalRecipient: { state: "not-present" },
 };
 const ok = (data) => Response.json({ status: "ok", data });
-const reports = async (path) => {
+const reports = async (path, { method } = {}) => {
+  if (method === "DELETE" && path.startsWith("/api/v1/failure-reports?")) {
+    await new Promise((resolve) => addEventListener("reject-fixture-purge", resolve, { once: true }));
+    return Response.json({ status: "error", error: { message: "The purge was rejected." } }, { status: 409 });
+  }
   if (path === "/api/v1/failure-reports/17") return ok({ failureReport: failure });
   if (path === "/api/v1/reports/42") return ok({ report: archived });
   if (path === "/api/v1/reports/42/evidence") return ok({ evidence: {
@@ -220,6 +249,20 @@ const roles = async (_path, { method } = {}) => {
     return ok({ removed: true });
   }
   return ok({ assignments, authorizationBootstrapOpen: false, configuredAdmins: [], currentIdentity: { identityKey: "example-admin", role: "admin" } });
+};
+const schedule = {
+  scheduleId: "schedule", tenantId: "example-tenant", scope: { kind: "all-domains" },
+  cadence: { unit: "day", interval: 1, atUtc: "07:30" }, anchorAt: date, enabled: true, emailChannelId: null,
+};
+let scheduleRemoved = false;
+const schedules = async (path, { method } = {}) => {
+  if (method === "DELETE") {
+    scheduleRemoved = true;
+    return ok({ removed: true });
+  }
+  return path.endsWith("/schedule")
+    ? ok({ schedule, runs: [], artifacts: [] })
+    : ok({ schedules: scheduleRemoved ? [] : [schedule] });
 };
 const capture = async (_path, { method } = {}) => method === "POST" ? ok({
   state: "active", openedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 300000).toISOString(),
@@ -241,7 +284,7 @@ function Reports() {
 }
 const screens = {
   "/reports": <Reports />,
-  "/scheduled-exports": <SelectedScheduleActions schedule={{ scheduleId: "schedule", scope: { kind: "all" }, cadence: { unit: "day", interval: 1, atUtc: "07:30" }, enabled: true }} />,
+  "/scheduled-exports": <ScheduledExportsPage request={schedules} />,
   "/roles": <RolesPage request={roles} />,
   "/lookalikes": <DomainLookalikes domain={domain} request={lookalikes} />,
   "/capture": <InboundCaptureWindow request={capture} />,
@@ -249,6 +292,10 @@ const screens = {
   "/links": <>
     <AssessmentRunControls policyDomain={domain} state={{ status: "ready", trigger: { kind: "success", message: "Run complete.", runId: 42 } }} />
     <AssessmentHistory history={[{ runId: 42, policyDomain: domain, startedAt: date, outcome: "complete", score: 90, grade: "A", scoreChange: 1, repeatCount: 1 }]} />
+    <AssessmentPostureTiles detail={{ groups: [{ findings: [{
+      checkId: "example-check", catalogueAnchor: "example-entry", title: "Example check", category: "DNS", severity: "low",
+      status: "pass", detail: null, observed: null, expected: null, remediation: "No change needed.",
+    }] }] }} />
     <SourceVolumeView projection={{ rows: [{ sourceIp: "192.0.2.10", sourceHref: "/sources/192.0.2.10", providerName: null, totalMessages: 1, passMessages: 1, failMessages: 0, unknownMessages: 0, alignedPassRate: 100 }], longTail: null }} />
     <ReportBrowserView section="reports" filters={{ policyDomain: domain }} reports={[archived]} />
   </>,
