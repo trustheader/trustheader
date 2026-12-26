@@ -198,6 +198,7 @@ export const navigation = [
   },
 ];
 
+const drawerId = "application-navigation";
 const drawerFocusableSelector =
   'a[href], button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const domainScopeRoutes = new Set(["/reports", "/assessments", "/tls"]);
@@ -397,25 +398,13 @@ export default function AppShell({
   const shell = (
     <div className="app" data-theme={resolvedTheme}>
       <title>{pageTitle}</title>
-      <Toaster
-        closeButton
-        duration={4000}
-        visibleToasts={2}
-        toastOptions={{
-          classNames: {
-            toast: "cn-toast font-sans",
-            closeButton: "focus-visible:outline-3 focus-visible:outline-ring",
-          },
-          closeButtonAriaLabel: "Dismiss notification",
-        }}
-      />
-      <a className="skip-link" href="#main-content">
-        Skip to main content
-      </a>
-      <aside
+      <div
+        id={drawerId}
         ref={sidebarRef}
         tabIndex={-1}
         className={`app-sidebar ${sidebarOpen ? "app-sidebar-open" : ""}`}
+        role={sidebarOpen ? "dialog" : "complementary"}
+        aria-modal={sidebarOpen ? true : undefined}
         aria-label="Application navigation"
       >
         <div className="sidebar-brand">
@@ -503,18 +492,32 @@ export default function AppShell({
             )}
           </div>
         </div>
-      </aside>
+      </div>
 
       {sidebarOpen ? (
-        <button
+        <div
           className="sidebar-backdrop"
-          type="button"
-          aria-label="Close navigation"
+          aria-hidden="true"
           onClick={() => setSidebarOpen(false)}
         />
       ) : null}
 
       <div className="app-column" inert={sidebarOpen ? true : undefined}>
+        <Toaster
+          closeButton
+          duration={4000}
+          visibleToasts={2}
+          toastOptions={{
+            classNames: {
+              toast: "cn-toast font-sans",
+              closeButton: "min-h-9 min-w-9 focus-visible:outline-3 focus-visible:outline-ring",
+            },
+            closeButtonAriaLabel: "Dismiss notification",
+          }}
+        />
+        <a className="skip-link" href="#main-content">
+          Skip to main content
+        </a>
         <DemoModeBanner demoMode={demoMode} />
         <header className="app-topbar">
           <div className="topbar-inner">
@@ -523,6 +526,7 @@ export default function AppShell({
               className="navigation-trigger"
               type="button"
               aria-label="Open navigation"
+              aria-controls={drawerId}
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
             >
