@@ -250,6 +250,57 @@ describe("optional _smtp._tls verification", () => {
     expect(result.status).toBe("published");
   });
 
+  it("matches exact configured HTTPS rua destinations and rejects query, fragment, or userinfo suffixes", () => {
+    const publicOrigin = "https://public.example.invalid";
+
+    const exact = tlsReportingStatusFromSnapshot(
+      "policy.example.invalid",
+      tlsSnapshot([
+        {
+          recordKind: "tls-rpt",
+          lookupName: "_smtp._tls.policy.example.invalid",
+          recordType: "TXT",
+          selectorKey: "",
+          answerIndex: 0,
+          state: "present",
+          value: "v=TLSRPTv1; rua=https://public.example.invalid/v1/tls",
+          preference: null,
+          errorCode: null,
+        },
+      ]),
+      { reportAddress, publicOrigin },
+    );
+    expect(exact.status).toBe("published");
+
+    for (const invalidRua of [
+      "https://public.example.invalid/v1/tls?token=obsolete",
+      "https://public.example.invalid/v1/tls?",
+      "https://public.example.invalid/v1/tls?release-proof=1",
+      "https://public.example.invalid/v1/tls#fragment",
+      "https://public.example.invalid/v1/tls#",
+      "https://user@public.example.invalid/v1/tls",
+    ]) {
+      const result = tlsReportingStatusFromSnapshot(
+        "policy.example.invalid",
+        tlsSnapshot([
+          {
+            recordKind: "tls-rpt",
+            lookupName: "_smtp._tls.policy.example.invalid",
+            recordType: "TXT",
+            selectorKey: "",
+            answerIndex: 0,
+            state: "present",
+            value: `v=TLSRPTv1; rua=${invalidRua}`,
+            preference: null,
+            errorCode: null,
+          },
+        ]),
+        { reportAddress, publicOrigin },
+      );
+      expect(result.status, invalidRua).toBe("mismatch");
+    }
+  });
+
   it("flags multiple v=TLSRPTv1 records and non-TLSRPT TXT values as malformed", () => {
     const multiple = tlsReportingStatusFromSnapshot(
       "policy.example.invalid",

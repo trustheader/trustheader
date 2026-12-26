@@ -230,9 +230,18 @@ function normalizeMailtoDestination(raw: string): string | null {
 }
 
 function normalizeHttpsDestination(raw: string): string | null {
+  if (raw.includes("?") || raw.includes("#")) return null;
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:") return null;
+    if (
+      url.protocol !== "https:" ||
+      url.username !== "" ||
+      url.password !== "" ||
+      url.search !== "" ||
+      url.hash !== ""
+    ) {
+      return null;
+    }
     return `${url.origin}${url.pathname}`;
   } catch {
     return null;
