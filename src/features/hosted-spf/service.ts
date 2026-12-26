@@ -48,6 +48,30 @@ export interface HostedSpfExactValueRpc {
   >;
 }
 
+export interface HostedSpfStagedExit {
+  readonly portableRecord: string;
+  readonly stagedAt: string;
+  readonly cleanupAfter: string;
+}
+
+export interface HostedSpfPreview {
+  readonly policyDomain: string;
+  readonly targetName: string;
+  readonly txtValue: string;
+  readonly parentSpfBefore: string;
+  readonly parentSpfAfter: string;
+  readonly sourceCidrs: readonly string[];
+  readonly sourceCount: number;
+  readonly packedLength: number;
+  readonly ttl: 300;
+  readonly lookupCountBefore: number | null;
+  readonly lookupCountAfter: number | null;
+  readonly voidLookupCount: number | null;
+  readonly currentTxtValue: string | null;
+  readonly txtChanged: boolean;
+  readonly proposalDigest: string;
+}
+
 export interface HostedSpfView {
   readonly policyDomain: string;
   readonly targetName: string;
@@ -63,15 +87,22 @@ export interface HostedSpfView {
   readonly lookupCountBefore: number | null;
   readonly lookupCountAfter: number | null;
   readonly voidLookupCount: number | null;
+  readonly stagedExit: HostedSpfStagedExit | null;
 }
 
 export interface HostedSpfService {
   load(tenantId: string, policyDomain: string): Promise<HostedSpfView | null>;
+  preview(input: {
+    readonly tenantId: string;
+    readonly policyDomain: string;
+    readonly automatic: true;
+  }): Promise<HostedSpfPreview>;
   publish(input: {
     readonly tenantId: string;
     readonly policyDomain: string;
     readonly operationId: string;
     readonly automatic?: boolean;
+    readonly expectedProposalDigest?: string;
     readonly sourceCidrs?: readonly string[];
     readonly parentSpfRecords?: readonly string[];
     readonly graphNodes?: readonly HostedSpfGraphNode[];
@@ -107,50 +138,102 @@ export function createD1HostedSpfService(options: {
       );
       return row === null ? null : viewFromRow(row, policyDomain);
     },
-    async publish(input) {
-      const tenantId = requiredTenant(input.tenantId);
-      const policyDomain = requiredDomain(input.policyDomain);
-      const operationId = requiredOperationId(input.operationId);
-      const actor = requiredActor(input.actor);
-
-      const monitored = await options.database
-        .prepare(
-          "SELECT 1 AS present FROM monitored_domain WHERE tenant_id = ? AND domain = ? AND is_active = 1",
-        )
-        .bind(tenantId, policyDomain)
-        .first<{ present: number }>();
-      if (monitored?.present !== 1)
-        throw new HostedSpfValidationError("Hosted SPF domain is not active");
-      const persistedTarget = await options.database
-        .prepare(
-          "SELECT target_id FROM hosted_spf_target WHERE tenant_id = ? AND policy_domain = ?",
-        )
-        .bind(tenantId, policyDomain)
-        .first<{ target_id: string }>();
-      if (
-        persistedTarget !== null &&
-        !isHostedTargetName(persistedTarget.target_id, reportingDomain)
-      ) {
-        throw new HostedSpfPublicationError("target-boundary");
+    async preview(input) {
+      const { tenantId, policyDomain, persistedTarget, targetName, activeBeforeRequest } =
+        await prepareTargetContext(
+          options.database,
+          input.tenantId,
+          input.policyDomain,
+          reportingDomain,
+        );
+      if (!options.resolver) throw new HostedSpfPublicationError("unavailable");
+      if (activeBeforeRequest && activeBeforeRequest.automatic !== 1) {
+        throw new HostedSpfValidationError("Manual target cannot refresh automatically");
       }
-      if (persistedTarget !== null) {
-        const exiting = await options.database
-          .prepare(
-            `SELECT 1 AS exiting
-               FROM hosted_spf_portability_bundle
-              WHERE tenant_id = ? AND target_id = ? AND cleaned_at IS NULL
-              LIMIT 1`,
-          )
-          .bind(tenantId, persistedTarget.target_id)
-          .first<{ exiting: number }>();
-        if (exiting?.exiting === 1) {
-          throw new HostedSpfValidationError("Hosted SPF target is exiting and edits are disabled");
+      if (persistedTarget) {
+        const pending = await pendingAutomaticRevision(
+          options.database,
+          tenantId,
+          targetName,
+          null,
+        );
+        if (pending && pending.active_revision_id === null) {
+          const sourceCidrs = sourceCidrsFromJson(pending.source_cidrs_json);
+          const dynamic = pending.graph_lookup_count_before > 0;
+          const proposalDigest = await proposalDigestFor({
+            targetName,
+            txtValue: pending.txt_value,
+            before: pending.parent_spf_before,
+            after: pending.parent_spf_after,
+            graphProofSha256: pending.graph_proof_sha256,
+          });
+          return {
+            policyDomain,
+            targetName,
+            txtValue: pending.txt_value,
+            parentSpfBefore: pending.parent_spf_before,
+            parentSpfAfter: pending.parent_spf_after,
+            sourceCidrs,
+            sourceCount: sourceCidrs.length,
+            packedLength: new TextEncoder().encode(pending.txt_value).byteLength,
+            ttl: 300,
+            lookupCountBefore: dynamic
+              ? null
+              : nonNegativeIntegerOrNull(pending.graph_lookup_count_before),
+            lookupCountAfter: dynamic
+              ? null
+              : nonNegativeIntegerOrNull(pending.graph_lookup_count_after),
+            voidLookupCount: dynamic
+              ? null
+              : nonNegativeIntegerOrNull(pending.graph_void_lookup_count),
+            currentTxtValue: activeBeforeRequest?.txt_value ?? null,
+            txtChanged: activeBeforeRequest?.txt_value !== pending.txt_value,
+            proposalDigest,
+          };
         }
       }
-      const targetName =
-        persistedTarget?.target_id ??
-        (await reserveTargetName(options.database, tenantId, policyDomain, reportingDomain));
-      const activeBeforeRequest = await activeRevision(options.database, tenantId, policyDomain);
+      const { proposal, proof, packed } = await resolveHostedSpf(
+        options.resolver,
+        policyDomain,
+        targetName,
+        activeBeforeRequest,
+      );
+      const dynamic = proof.lookupCountBefore > 0;
+      const proposalDigest = await proposalDigestFor({
+        targetName,
+        txtValue: packed.txtValue,
+        before: proposal.before,
+        after: proposal.after,
+        graphProofSha256: proof.graphProofSha256,
+      });
+      return {
+        policyDomain,
+        targetName,
+        txtValue: packed.txtValue,
+        parentSpfBefore: proposal.before,
+        parentSpfAfter: proposal.after,
+        sourceCidrs: packed.sourceCidrs,
+        sourceCount: packed.sourceCidrs.length,
+        packedLength: new TextEncoder().encode(packed.txtValue).byteLength,
+        ttl: packed.ttl,
+        lookupCountBefore: dynamic ? null : proof.lookupCountBefore,
+        lookupCountAfter: dynamic ? null : proof.lookupCountAfter,
+        voidLookupCount: dynamic ? null : proof.voidLookupCount,
+        currentTxtValue: activeBeforeRequest?.txt_value ?? null,
+        txtChanged: activeBeforeRequest?.txt_value !== packed.txtValue,
+        proposalDigest,
+      };
+    },
+    async publish(input) {
+      const operationId = requiredOperationId(input.operationId);
+      const actor = requiredActor(input.actor);
+      const { tenantId, policyDomain, persistedTarget, targetName, activeBeforeRequest } =
+        await prepareTargetContext(
+          options.database,
+          input.tenantId,
+          input.policyDomain,
+          reportingDomain,
+        );
       let resolved;
       if (input.automatic) {
         if (!options.resolver) throw new HostedSpfPublicationError("unavailable");
@@ -160,18 +243,27 @@ export function createD1HostedSpfService(options: {
         // exact fingerprint even if provider records changed in the meantime.
         // The first publication has no active revision and a UI retry supplies a new ID.
         if (persistedTarget) {
-          const pending = await options.database
-            .prepare(
-              `SELECT r.revision_id, r.txt_value FROM hosted_spf_target t
-             JOIN hosted_spf_revision r ON r.tenant_id=t.tenant_id AND r.target_id=t.target_id
-               AND r.revision_id=t.desired_revision_id
-             WHERE t.tenant_id=? AND t.target_id=? AND t.status='pending'
-               AND r.automatic=1 AND r.previous_active_revision_id IS t.active_revision_id
-               AND (t.active_revision_id IS NULL OR r.revision_id=?)`,
-            )
-            .bind(tenantId, targetName, operationId)
-            .first<{ revision_id: string; txt_value: string }>();
-          if (pending) return applyRevision(pending.revision_id, pending.txt_value);
+          const pending = await pendingAutomaticRevision(
+            options.database,
+            tenantId,
+            targetName,
+            operationId,
+          );
+          if (pending) {
+            if (input.expectedProposalDigest !== undefined) {
+              const digest = await proposalDigestFor({
+                targetName,
+                txtValue: pending.txt_value,
+                before: pending.parent_spf_before,
+                after: pending.parent_spf_after,
+                graphProofSha256: pending.graph_proof_sha256,
+              });
+              if (input.expectedProposalDigest !== digest) {
+                throw new HostedSpfPublicationError("preview-stale");
+              }
+            }
+            return applyRevision(pending.revision_id, pending.txt_value);
+          }
         }
         resolved = await resolveHostedSpf(
           options.resolver,
@@ -198,6 +290,18 @@ export function createD1HostedSpfService(options: {
         resolved = { proposal, proof, packed: packHostedSpfCidrs(input.sourceCidrs ?? []) };
       }
       const { proposal, proof, packed } = resolved;
+      if (input.expectedProposalDigest !== undefined) {
+        const digest = await proposalDigestFor({
+          targetName,
+          txtValue: packed.txtValue,
+          before: proposal.before,
+          after: proposal.after,
+          graphProofSha256: proof.graphProofSha256,
+        });
+        if (input.expectedProposalDigest !== digest) {
+          throw new HostedSpfPublicationError("preview-stale");
+        }
+      }
       if (input.automatic && activeBeforeRequest?.txt_value === packed.txtValue) {
         const view = await loadView(options.database, tenantId, policyDomain);
         if (view?.status === "active") return viewFromRow(view, policyDomain);
@@ -499,6 +603,22 @@ interface HostedSpfViewRow {
   readonly graph_lookup_count_before: number | null;
   readonly graph_lookup_count_after: number | null;
   readonly graph_void_lookup_count: number | null;
+  readonly exit_portable_record: string | null;
+  readonly exit_staged_at: string | null;
+  readonly exit_cleanup_after: string | null;
+}
+
+interface PendingAutomaticRevisionRow {
+  readonly revision_id: string;
+  readonly active_revision_id: string | null;
+  readonly txt_value: string;
+  readonly parent_spf_before: string;
+  readonly parent_spf_after: string;
+  readonly source_cidrs_json: string;
+  readonly graph_proof_sha256: string;
+  readonly graph_lookup_count_before: number;
+  readonly graph_lookup_count_after: number;
+  readonly graph_void_lookup_count: number;
 }
 
 interface ExistingRevisionRow {
@@ -518,19 +638,112 @@ interface ActiveRevisionRow {
   readonly parent_spf_after: string;
 }
 
+async function prepareTargetContext(
+  database: D1Database,
+  tenantIdValue: string,
+  policyDomainValue: string,
+  reportingDomain: string,
+) {
+  const tenantId = requiredTenant(tenantIdValue);
+  const policyDomain = requiredDomain(policyDomainValue);
+  const monitored = await database
+    .prepare(
+      "SELECT 1 AS present FROM monitored_domain WHERE tenant_id = ? AND domain = ? AND is_active = 1",
+    )
+    .bind(tenantId, policyDomain)
+    .first<{ present: number }>();
+  if (monitored?.present !== 1) {
+    throw new HostedSpfValidationError("Hosted SPF domain is not active");
+  }
+  const persistedTarget = await database
+    .prepare("SELECT target_id FROM hosted_spf_target WHERE tenant_id = ? AND policy_domain = ?")
+    .bind(tenantId, policyDomain)
+    .first<{ target_id: string }>();
+  if (persistedTarget !== null && !isHostedTargetName(persistedTarget.target_id, reportingDomain)) {
+    throw new HostedSpfPublicationError("target-boundary");
+  }
+  if (persistedTarget !== null) {
+    const exiting = await database
+      .prepare(
+        `SELECT 1 AS exiting
+           FROM hosted_spf_portability_bundle
+          WHERE tenant_id = ? AND target_id = ? AND cleaned_at IS NULL
+          LIMIT 1`,
+      )
+      .bind(tenantId, persistedTarget.target_id)
+      .first<{ exiting: number }>();
+    if (exiting?.exiting === 1) {
+      throw new HostedSpfValidationError("Hosted SPF target is exiting and edits are disabled");
+    }
+  }
+  const targetName =
+    persistedTarget?.target_id ??
+    (await reserveTargetName(database, tenantId, policyDomain, reportingDomain));
+  const activeBeforeRequest = await activeRevision(database, tenantId, policyDomain);
+  return { tenantId, policyDomain, persistedTarget, targetName, activeBeforeRequest };
+}
+
+function pendingAutomaticRevision(
+  database: D1Database,
+  tenantId: string,
+  targetName: string,
+  operationId: string | null,
+) {
+  return database
+    .prepare(
+      `SELECT r.revision_id, t.active_revision_id, r.txt_value, r.parent_spf_before,
+              r.parent_spf_after, r.source_cidrs_json, r.graph_proof_sha256,
+              r.graph_lookup_count_before, r.graph_lookup_count_after, r.graph_void_lookup_count
+       FROM hosted_spf_target t
+       JOIN hosted_spf_revision r ON r.tenant_id = t.tenant_id AND r.target_id = t.target_id
+         AND r.revision_id = t.desired_revision_id
+       WHERE t.tenant_id = ? AND t.target_id = ? AND t.status = 'pending'
+         AND r.automatic = 1 AND r.previous_active_revision_id IS t.active_revision_id
+         AND (t.active_revision_id IS NULL OR r.revision_id = ?)`,
+    )
+    .bind(tenantId, targetName, operationId ?? "")
+    .first<PendingAutomaticRevisionRow>();
+}
+
+function proposalDigestFor(input: {
+  readonly targetName: string;
+  readonly txtValue: string;
+  readonly before: string;
+  readonly after: string;
+  readonly graphProofSha256: string;
+}): Promise<string> {
+  return sha256(
+    JSON.stringify({
+      targetName: input.targetName,
+      txtValue: input.txtValue,
+      before: input.before,
+      after: input.after,
+      graphProofSha256: input.graphProofSha256,
+    }),
+  );
+}
+
 function loadView(database: D1Database, tenantId: string, policyDomain: string) {
   return database
     .prepare(
       `SELECT target.policy_domain, target.target_id, target.status, target.failure_code,
               target.active_revision_id, revision.txt_value, revision.parent_spf_after,
               target.last_verified_at, target.updated_at, revision.source_cidrs_json,
-              revision.automatic,revision.graph_lookup_count_before, revision.graph_lookup_count_after,
-              revision.graph_void_lookup_count
+              revision.automatic, revision.graph_lookup_count_before, revision.graph_lookup_count_after,
+              revision.graph_void_lookup_count,
+              bundle.portable_record AS exit_portable_record,
+              bundle.staged_at AS exit_staged_at,
+              bundle.cleanup_after AS exit_cleanup_after
        FROM hosted_spf_target AS target
        LEFT JOIN hosted_spf_revision AS revision
          ON revision.tenant_id = target.tenant_id
         AND revision.revision_id = target.active_revision_id
-       WHERE target.tenant_id = ? AND target.policy_domain = ?`,
+       LEFT JOIN hosted_spf_portability_bundle AS bundle
+         ON bundle.tenant_id = target.tenant_id
+        AND bundle.target_id = target.target_id
+        AND bundle.cleaned_at IS NULL
+       WHERE target.tenant_id = ? AND target.policy_domain = ?
+         AND (target.desired_revision_id IS NOT NULL OR target.active_revision_id IS NOT NULL)`,
     )
     .bind(tenantId, policyDomain)
     .first<HostedSpfViewRow>();
@@ -626,7 +839,26 @@ function viewFromRow(row: HostedSpfViewRow, expectedDomain: string): HostedSpfVi
     lookupCountBefore: activeProjection?.lookupCountBefore ?? null,
     lookupCountAfter: activeProjection?.lookupCountAfter ?? null,
     voidLookupCount: activeProjection?.voidLookupCount ?? null,
+    stagedExit:
+      row.exit_portable_record !== null &&
+      row.exit_staged_at !== null &&
+      row.exit_cleanup_after !== null
+        ? {
+            portableRecord: row.exit_portable_record,
+            stagedAt: row.exit_staged_at,
+            cleanupAfter: row.exit_cleanup_after,
+          }
+        : null,
   };
+}
+
+function sourceCidrsFromJson(value: string): readonly string[] {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) && parsed.every((item) => typeof item === "string") ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function sourceCountFromJson(value: string): number | null {

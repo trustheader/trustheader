@@ -1,10 +1,11 @@
-import { ulid } from "ulid";
-import { CopyButton } from "./copy-button.jsx";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 import { useCallback, useState } from "react";
+import { ulid } from "ulid";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { formatOperatorTimestamp } from "./presentation.jsx";
+import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
+import { CopyButton } from "./copy-button.jsx";
+import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import { useLoad } from "./surface-shared.jsx";
 
@@ -57,22 +58,152 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
       [normalizedDomain, request],
     ),
   );
-  // A publication in progress, or one that failed, takes the place of the loaded state.
-  const [publication, setPublication] = useState(
-    /** @type {{domain:string, status:string, message?:string}|null} */ (null),
+  const [previewState, setPreviewState] = useState(
+    /** @type {{domain:string, status:"loading"|"ready"|"error", preview?:any, message?:string}|null} */ (
+      null
+    ),
   );
+  const [publication, setPublication] = useState(
+    /** @type {{domain:string, status:"loading"|"error", message?:string}|null} */ (null),
+  );
+  const [exitState, setExitState] = useState(
+    /** @type {{domain:string, status:"loading"|"ready"|"error", stagedExit?:{portableRecord:string, cleanupAfter:string}, message?:string}|null} */ (
+      null
+    ),
+  );
+
   const state =
-    publication?.domain === normalizedDomain
-      ? publication
-      : loaded.status === "ready"
-        ? loaded.data
-        : { status: loaded.status, message: loaded.detail };
+    loaded.status === "ready" ? loaded.data : { status: loaded.status, message: loaded.detail };
 
   const retry = () => {
+    setPreviewState(null);
     setPublication(null);
+    setExitState(null);
     loaded.retry();
   };
+
+  const domainPreview = previewState?.domain === normalizedDomain ? previewState : null;
+  const domainPublication = publication?.domain === normalizedDomain ? publication : null;
+  const domainExit = exitState?.domain === normalizedDomain ? exitState : null;
   const pageData = state.status === "ready" ? state.data : null;
+  const effectiveStagedExit = validHostedSpfStagedExit(domainExit?.stagedExit)
+    ? domainExit.stagedExit
+    : validHostedSpfStagedExit(pageData?.stagedExit)
+      ? pageData.stagedExit
+      : null;
+  const canRequestPublication =
+    pageData !== null &&
+    (pageData.state === "absent" || pageData.activeRevisionId === null) &&
+    effectiveStagedExit === null;
+  const previewBusy = domainPreview?.status === "loading";
+  const publishBusy = domainPublication?.status === "loading";
+  const exitBusy = domainExit?.status === "loading";
+
+  async function requestPreview() {
+    setPublication(null);
+    setPreviewState({ domain: normalizedDomain, status: "loading" });
+    try {
+      const response = await request(hostedSpfHref(normalizedDomain), {
+        method: "PUT",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ automatic: true, preview: true }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || body?.status !== "ok") {
+        throw new Error(
+          body?.error?.message ??
+            "Could not preview the hosted record. Check that the current SPF policy has a single valid record, eligible ranges, and a terminal all.",
+        );
+      }
+      if (!validHostedSpfPreview(body.data?.preview, normalizedDomain)) {
+        throw new Error("Hosted SPF preview response was invalid.");
+      }
+      setPreviewState({
+        domain: normalizedDomain,
+        status: "ready",
+        preview: body.data.preview,
+      });
+    } catch (error) {
+      setPreviewState({
+        domain: normalizedDomain,
+        status: "error",
+        message:
+          error instanceof Error && error.message !== ""
+            ? error.message
+            : "Could not preview the hosted record. Check that the current SPF policy has a single valid record, eligible ranges, and a terminal all.",
+      });
+    }
+  }
+
+  async function confirmPublication(preview) {
+    setPublication({ domain: normalizedDomain, status: "loading" });
+    try {
+      const response = await request(hostedSpfHref(normalizedDomain), {
+        method: "PUT",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({
+          automatic: true,
+          operationId: ulid(),
+          ...(typeof preview?.proposalDigest === "string"
+            ? { expectedProposalDigest: preview.proposalDigest }
+            : {}),
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || body?.status !== "ok") {
+        const message =
+          response.status === 409
+            ? "The domain SPF record or provider ranges changed after this preview. Prepare a fresh preview before publishing."
+            : (body?.error?.message ??
+              "Could not publish the hosted record. Check that the current SPF policy has eligible ranges and a terminal all.");
+        throw new Error(message);
+      }
+      retry();
+    } catch (error) {
+      setPublication({
+        domain: normalizedDomain,
+        status: "error",
+        message:
+          error instanceof Error && error.message !== ""
+            ? error.message
+            : "Could not publish the hosted record. Check that the current SPF policy has eligible ranges and a terminal all.",
+      });
+    }
+  }
+
+  async function confirmStageExit() {
+    setExitState({ domain: normalizedDomain, status: "loading" });
+    try {
+      const response = await request(hostedSpfHref(normalizedDomain), {
+        method: "DELETE",
+        headers: { accept: "application/json" },
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || body?.status !== "ok" || !validHostedSpfStagedExit(body?.data)) {
+        throw new Error(body?.error?.message ?? "Hosted SPF exit could not be staged right now.");
+      }
+      const stagedExit = {
+        portableRecord: body.data.portableRecord,
+        cleanupAfter: body.data.cleanupAfter,
+      };
+      setExitState({ domain: normalizedDomain, status: "ready", stagedExit });
+      loaded.setData((current) =>
+        current && current.state !== "absent" ? { ...current, stagedExit } : current,
+      );
+      return true;
+    } catch (error) {
+      setExitState({
+        domain: normalizedDomain,
+        status: "error",
+        message:
+          error instanceof Error && error.message !== ""
+            ? error.message
+            : "Hosted SPF exit could not be staged right now.",
+      });
+      return false;
+    }
+  }
+
   return (
     <section
       aria-labelledby="hosted-spf-heading"
@@ -103,42 +234,173 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
           fails, the last known-good record remains active and no customer-zone record is changed.
         </p>
       </section>
-      {(pageData?.state === "absent" || pageData?.activeRevisionId === null) && (
-        <Button
-          onClick={async () => {
-            setPublication({ domain: normalizedDomain, status: "loading" });
-            try {
-              const response = await request(hostedSpfHref(normalizedDomain), {
-                method: "PUT",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ automatic: true, operationId: ulid() }),
-              });
-              if (!response.ok) throw new Error();
-              retry();
-            } catch {
-              setPublication({
-                domain: normalizedDomain,
-                status: "error",
-                message:
-                  "Could not publish the hosted record. Check that the current SPF policy has eligible ranges and a terminal all.",
-              });
-            }
+      {canRequestPublication && domainPreview?.status !== "ready" && (
+        <div className="grid gap-3">
+          {domainPreview?.status === "error" ? (
+            <p
+              className={calloutClass({ tone: "fail", className: "text-sm text-fail" })}
+              role="alert"
+            >
+              {domainPreview.message}
+            </p>
+          ) : null}
+          <Button
+            aria-busy={previewBusy}
+            className="w-fit"
+            disabled={previewBusy || publishBusy}
+            type="button"
+            onClick={() => void requestPreview()}
+          >
+            {previewBusy ? "Preparing preview…" : "Preview automatic hosted target"}
+          </Button>
+        </div>
+      )}
+      {canRequestPublication && domainPreview?.status === "ready" && (
+        <HostedSpfPreviewPanel
+          busy={publishBusy}
+          error={domainPublication?.status === "error" ? domainPublication.message : null}
+          onCancel={() => {
+            setPreviewState(null);
+            setPublication(null);
           }}
-        >
-          Publish automatic hosted target
-        </Button>
+          onConfirm={() => void confirmPublication(domainPreview.preview)}
+          onRefreshPreview={() => void requestPreview()}
+          preview={domainPreview.preview}
+        />
       )}
       <HostedSpfState
         domain={normalizedDomain}
         data={state.status === "ready" ? state.data : undefined}
+        exitError={domainExit?.status === "error" ? domainExit.message : null}
         onRetry={retry}
+        onStageExit={confirmStageExit}
+        stagedExit={effectiveStagedExit}
+        stagingExit={exitBusy}
         state={state}
       />
     </section>
   );
 }
 
-export function HostedSpfState({ domain, data, onRetry = undefined, state = undefined }) {
+function HostedSpfPreviewPanel({ preview, busy, error, onCancel, onConfirm, onRefreshPreview }) {
+  const lookupAfter = integerOrNull(preview.lookupCountAfter);
+  const lookupBefore = integerOrNull(preview.lookupCountBefore);
+  const voidLookups = integerOrNull(preview.voidLookupCount);
+  const sourceCountValue = integerOrNull(preview.sourceCount);
+  const packedBytes = integerOrNull(preview.packedLength);
+
+  return (
+    <section
+      aria-labelledby="hosted-spf-preview-heading"
+      className={calloutClass({ tone: "neutral", className: "grid min-w-0 gap-4" })}
+      data-hosted-spf-preview="ready"
+    >
+      <div className="grid gap-1">
+        <p className="font-mono text-2xs font-medium tracking-label text-ink-muted uppercase">
+          Preview only
+        </p>
+        <h2 className="text-base font-semibold text-ink" id="hosted-spf-preview-heading">
+          Review hosted SPF change before publishing
+        </h2>
+        <p className="text-sm text-ink-soft">
+          Nothing has been published yet. Confirming writes only the hosted TXT record (300s TTL)
+          and waits for authoritative and recursive read-back. Your domain&apos;s own DNS record is
+          never changed automatically.
+        </p>
+      </div>
+      <div className="grid gap-1">
+        <h3 className="text-xs font-medium tracking-label text-ink-muted uppercase">
+          Hosted target
+        </h3>
+        <p className="break-all font-mono text-sm text-ink" data-hosted-spf-preview-target>
+          {preview.targetName}
+        </p>
+      </div>
+      <div className="grid gap-1">
+        <h3 className="text-xs font-medium tracking-label text-ink-muted uppercase">
+          Hosted TXT value to publish
+        </h3>
+        <pre
+          className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-ink"
+          data-hosted-spf-preview-txt
+        >
+          {preview.txtValue}
+        </pre>
+      </div>
+      <div className="grid gap-3 lg:grid-cols-2">
+        <div className="grid gap-1">
+          <h3 className="text-xs font-medium tracking-label text-ink-muted uppercase">
+            Current customer SPF
+          </h3>
+          <pre
+            className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-ink"
+            data-hosted-spf-preview-before
+          >
+            {preview.parentSpfBefore}
+          </pre>
+        </div>
+        <div className="grid gap-1">
+          <h3 className="text-xs font-medium tracking-label text-ink-muted uppercase">
+            Proposed customer SPF after hosted include
+          </h3>
+          <pre
+            className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-ink"
+            data-hosted-spf-preview-after
+          >
+            {preview.parentSpfAfter}
+          </pre>
+        </div>
+      </div>
+      <dl className="grid min-w-0 gap-3 text-sm sm:grid-cols-3">
+        <ProjectionMetric
+          label="Lookup budget"
+          value={
+            lookupAfter !== null && lookupBefore !== null
+              ? `${lookupBefore} to ${lookupAfter} of ${LOOKUP_LIMIT}${voidLookups !== null ? ` (void ${voidLookups}/2)` : ""}`
+              : "Dynamic terms retained"
+          }
+        />
+        <ProjectionMetric
+          label="Source ranges"
+          value={sourceCountValue === null ? "Unavailable" : sourceCountValue}
+        />
+        <ProjectionMetric
+          label="Packed length"
+          value={packedBytes === null ? "Unavailable" : `${packedBytes} bytes`}
+        />
+      </dl>
+      {error ? (
+        <p className="text-sm text-fail" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} intent="outline" type="button" onClick={onCancel}>
+          Cancel
+        </Button>
+        {error ? (
+          <Button disabled={busy} intent="outline" type="button" onClick={onRefreshPreview}>
+            Refresh preview
+          </Button>
+        ) : null}
+        <Button aria-busy={busy} disabled={busy} type="button" onClick={onConfirm}>
+          {busy ? "Publishing hosted target…" : "Confirm and publish hosted target"}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+export function HostedSpfState({
+  domain,
+  data,
+  onRetry = undefined,
+  state = undefined,
+  stagedExit = undefined,
+  onStageExit = undefined,
+  stagingExit = false,
+  exitError = null,
+}) {
   if (state?.status === "loading") {
     return <RouteLoadingState label="Loading hosted SPF state" />;
   }
@@ -153,7 +415,16 @@ export function HostedSpfState({ domain, data, onRetry = undefined, state = unde
     return <HostedSpfErrorState message="Hosted SPF response was invalid." onRetry={onRetry} />;
   }
   if (data.state === "absent") return <UnconfiguredHostedSpf domain={domain} />;
-  return <ConfiguredHostedSpf data={data} domain={domain} />;
+  return (
+    <ConfiguredHostedSpf
+      data={data}
+      domain={domain}
+      exitError={exitError}
+      onStageExit={onStageExit}
+      stagedExit={stagedExit}
+      stagingExit={stagingExit}
+    />
+  );
 }
 
 function HostedSpfErrorState({ message, onRetry }) {
@@ -212,7 +483,15 @@ function UnconfiguredHostedSpf({ domain }) {
   );
 }
 
-function ConfiguredHostedSpf({ data, domain }) {
+function ConfiguredHostedSpf({
+  data,
+  domain,
+  stagedExit = undefined,
+  onStageExit = undefined,
+  stagingExit = false,
+  exitError = null,
+}) {
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const status = data.status;
   const lookupAfter = integerOrNull(data.lookupCountAfter);
   const lookupBand = lookupBandFor(lookupAfter);
@@ -221,6 +500,11 @@ function ConfiguredHostedSpf({ data, domain }) {
   const parentValue = textOrNull(data.parentSpfAfter);
   const budgetAttribute = lookupAfter === null ? "unavailable" : `${lookupAfter}/${LOOKUP_LIMIT}`;
   const statusHeading = hostedSpfStatusHeading(status);
+  const effectiveStagedExit = validHostedSpfStagedExit(stagedExit)
+    ? stagedExit
+    : validHostedSpfStagedExit(data.stagedExit)
+      ? data.stagedExit
+      : null;
 
   return (
     <section
@@ -275,6 +559,127 @@ function ConfiguredHostedSpf({ data, domain }) {
           </p>
         ) : null}
       </section>
+
+      {effectiveStagedExit !== null ? (
+        <section
+          aria-labelledby="hosted-spf-exit-heading"
+          className={calloutClass({ tone: "neutral", className: "grid min-w-0 gap-4" })}
+          data-hosted-spf-exit="staged"
+        >
+          <div className="grid gap-1">
+            <h2 className="text-base font-semibold text-ink" id="hosted-spf-exit-heading">
+              Staged exit
+            </h2>
+            <p className="text-sm text-ink-soft">
+              Hosted SPF edits and automatic refreshes are frozen. Publish the standalone portable
+              SPF record below in your DNS zone to replace the hosted include, and verify it before
+              removing the hosted target.
+            </p>
+          </div>
+          <RecordValue
+            label="Portable SPF record"
+            value={effectiveStagedExit.portableRecord}
+            unavailable="Not available"
+          />
+          <dl className="grid min-w-0 gap-3 text-sm">
+            <div>
+              <dt className="text-xs text-ink-muted">Earliest hosted target cleanup</dt>
+              <dd className="mt-1 font-mono text-sm text-ink" data-hosted-spf-cleanup-after>
+                <Timestamp value={effectiveStagedExit.cleanupAfter} />
+              </dd>
+            </div>
+          </dl>
+          <p className="text-xs text-ink-muted">
+            The hosted target remains unchanged through the 30-day grace period until this cleanup
+            date.
+          </p>
+        </section>
+      ) : data.activeRevisionId !== null ? (
+        <section
+          aria-labelledby="hosted-spf-exit-heading"
+          className="grid min-w-0 gap-3 border-y border-border bg-surface px-6 py-4"
+          data-hosted-spf-exit="available"
+        >
+          <div className="grid gap-1">
+            <h2 className="text-base font-semibold text-ink" id="hosted-spf-exit-heading">
+              Staged exit
+            </h2>
+            <p className="text-sm text-ink-soft">
+              Generate a standalone portable SPF record from the active snapshot and freeze Hosted
+              SPF edits for a 30-day grace period before cleanup.
+            </p>
+          </div>
+          {exitError && !exitConfirmOpen ? (
+            <p className="text-sm text-fail" role="alert">
+              {exitError}
+            </p>
+          ) : null}
+          <Button
+            className="w-fit"
+            disabled={stagingExit}
+            intent="outline"
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.focus();
+              setExitConfirmOpen(true);
+            }}
+          >
+            Stage hosted SPF exit
+          </Button>
+          {exitConfirmOpen ? (
+            <AlertDialog
+              busy={stagingExit}
+              critical
+              describedBy="hosted-spf-exit-confirm-description"
+              labelledBy="hosted-spf-exit-confirm-heading"
+              onClose={() => setExitConfirmOpen(false)}
+            >
+              <div className="grid gap-4 p-5">
+                <h3
+                  className="text-base font-semibold text-ink"
+                  id="hosted-spf-exit-confirm-heading"
+                >
+                  Stage hosted SPF exit?
+                </h3>
+                <p className="text-sm text-ink-soft" id="hosted-spf-exit-confirm-description">
+                  This creates a standalone portable SPF record for {domain} and freezes Hosted SPF
+                  edits for 30 days. The hosted target stays unchanged until the cleanup date so you
+                  can publish and verify the portable record first.
+                </p>
+                {exitError ? (
+                  <p className="text-sm text-fail" role="alert">
+                    {exitError}
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    data-dialog-initial-focus
+                    disabled={stagingExit}
+                    intent="outline"
+                    type="button"
+                    onClick={(event) => closeAlertDialog(event, () => setExitConfirmOpen(false))}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    aria-busy={stagingExit}
+                    disabled={stagingExit}
+                    intent="destructive"
+                    type="button"
+                    onClick={async () => {
+                      if (typeof onStageExit !== "function") return;
+                      const succeeded = await onStageExit();
+                      if (succeeded) setExitConfirmOpen(false);
+                    }}
+                  >
+                    {stagingExit ? "Staging exit…" : "Confirm staged exit"}
+                  </Button>
+                </div>
+              </div>
+            </AlertDialog>
+          ) : null}
+        </section>
+      ) : null}
     </section>
   );
 }
@@ -405,7 +810,42 @@ export function validHostedSpfData(value, expectedDomain = undefined) {
     return false;
   }
   if (value.state === "absent") return true;
+  if (
+    value.stagedExit !== undefined &&
+    value.stagedExit !== null &&
+    !validHostedSpfStagedExit(value.stagedExit)
+  ) {
+    return false;
+  }
   return SPF_VIEW_STATES.includes(value.status) && hostedTarget(value) !== null;
+}
+
+export function validHostedSpfPreview(value, expectedDomain = undefined) {
+  if (value === null || typeof value !== "object" || typeof value.policyDomain !== "string") {
+    return false;
+  }
+  if (
+    expectedDomain !== undefined &&
+    normalizeDomain(value.policyDomain) !== normalizeDomain(expectedDomain)
+  ) {
+    return false;
+  }
+  return (
+    textOrNull(value.targetName) !== null &&
+    textOrNull(value.txtValue) !== null &&
+    textOrNull(value.parentSpfBefore) !== null &&
+    textOrNull(value.parentSpfAfter) !== null
+  );
+}
+
+export function validHostedSpfStagedExit(value) {
+  return (
+    value !== null &&
+    value !== undefined &&
+    typeof value === "object" &&
+    textOrNull(value.portableRecord) !== null &&
+    textOrNull(value.cleanupAfter) !== null
+  );
 }
 
 function hostedTarget(data) {

@@ -712,7 +712,8 @@ async function loadHostedSpfReadOnly(
      LEFT JOIN hosted_spf_revision AS r
        ON r.tenant_id = t.tenant_id
       AND r.revision_id = COALESCE(t.active_revision_id, t.desired_revision_id)
-     WHERE t.tenant_id = ? AND t.policy_domain = ?`,
+     WHERE t.tenant_id = ? AND t.policy_domain = ?
+       AND (t.desired_revision_id IS NOT NULL OR t.active_revision_id IS NOT NULL)`,
     [policyDomain],
   ).first();
   if (row === null) return null;
