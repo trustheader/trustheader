@@ -178,6 +178,41 @@ describe("spoof incident repository", () => {
     }
   });
 
+  it("records a many-row report in bounded queries without duplicating evidence on retry", async () => {
+    const fixture = databaseFixture();
+    try {
+      let batches = 0;
+      const repository = createD1IncidentRepository({
+        ...fixture.database,
+        async batch(statements) {
+          batches++;
+          const results = [];
+          for (const statement of statements) results.push(await statement.run());
+          return results;
+        },
+      });
+      const report = Array.from({ length: 70 }, (_, i) => ({
+        ...observation("tenant-a", `1:${i}`, "2026-08-24T00:00:00.000Z"),
+        sourceIp: `192.0.2.${(i % 10) + 1}`,
+      }));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        for (const row of report) await repository.cluster(row);
+      }
+      expect(
+        fixture.sqlite
+          .prepare(`SELECT COUNT(*) AS incidents,
+        (SELECT COUNT(*) FROM spoof_incident_evidence) AS observations,
+        (SELECT COUNT(*) FROM spoof_incident_timeline) AS events FROM spoof_incident`)
+          .get(),
+      ).toEqual({ incidents: 10, observations: 70, events: 80 });
+      expect(fixture.queries.length).toBeLessThan(40);
+      expect(batches).toBeGreaterThan(0);
+      expect(batches).toBeLessThanOrEqual(6);
+    } finally {
+      fixture.sqlite.close();
+    }
+  });
+
   it("keeps reads and operator updates tenant isolated", async () => {
     const fixture = databaseFixture();
     try {
