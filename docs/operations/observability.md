@@ -180,7 +180,7 @@ codes and the corresponding HTTP status observed at its call sites across `src/a
 | `access-denied`           | 403                                                                                                 | A JWT was presented but verification or authorisation failed.                          |
 | `rate-limit-exceeded`     | 429                                                                                                 | The authenticated API rate limiter rejected the request.                               |
 | `configuration-error`     | 500                                                                                                 | A required secret or binding is missing, unreadable or malformed at request time.      |
-| `invalid-request`         | 400 (413 when a JSON body passes the size limit of its route; 409 in one conflict case: an overridden report disposition that changed underneath the caller) | The request body or parameters failed validation.                                      |
+| `invalid-request`         | 400 (413 when a JSON body passes the size limit of its route; 409 for conflicts such as a concurrent delivery channel change or report disposition override) | The request body or parameters failed validation.                                      |
 | `method-not-allowed`      | 405                                                                                                 | The route exists but not for this HTTP method; the response carries an `allow` header. |
 | `route-not-found`         | 404                                                                                                 | No handler matches the request path.                                                   |
 | `resource-not-found`      | 404                                                                                                 | The route matched but the referenced resource does not exist.                          |
@@ -197,6 +197,13 @@ re-apply them from the released checkout. The recipe manages the **TrustHeader**
 (UID `trustheader`), its **TrustHeader operations** alert group and the **Ingest diagnostics**
 dashboard. Grafana evaluates these operational rules independently of D1 product alerts. The old
 per-domain Grafana no-report template is retired and is not applied.
+
+The **SMTP admission budget exhausted** warning (UID `dmarc-ingest-smtp-admission`) fires when a
+`smtp-admission-exhausted` log event appears in the last `5m`. The ingest Worker emits this warning
+with `outcome` set to `rejected` when a sender or recipient budget rejects mail before archival or
+queueing. Check receipt and rejection rates against the configured
+[SMTP budget](limits.md#admission-and-api-rate-limits) before changing limits. When no data is
+available, the rule is OK; a query error is reported as an error.
 
 1. Run `just setup` in the checkout if the locked dependencies are not installed. Verify the
    intended Grafana stack and API origin privately. Use the API origin itself, not a browser URL
