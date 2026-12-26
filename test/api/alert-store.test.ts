@@ -124,6 +124,11 @@ describe("alert API store", () => {
         "expectedReportIntervalSeconds must be a whole number from 1 through 31536000",
       );
 
+      await store.createChannel("default", {
+        channelId: "primary",
+        kind: "email",
+        target: "operator@example.invalid",
+      });
       const updated = await store.updateRule("default", ruleId, {
         channelIds: ["primary"],
         enabled: true,
@@ -143,6 +148,45 @@ describe("alert API store", () => {
           },
         },
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("requires an enabled delivery channel when editing an enabled no-report rule", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      addTenant(sqlite, "tenant-b");
+      const store = apiStore(sqlite);
+      await store.createChannel("default", {
+        channelId: "paused",
+        kind: "email",
+        target: "operator@example.invalid",
+      });
+      await store.updateChannel("default", "paused", { enabled: false });
+      await store.createChannel("tenant-b", {
+        channelId: "foreign",
+        kind: "email",
+        target: "operator@example.invalid",
+      });
+      const ruleId = addNoReportRule(sqlite, "default", "example.invalid");
+      const channelIds = ["paused", "foreign", "missing"];
+
+      await expect(
+        store.updateRule("default", ruleId, { enabled: true, channelIds }),
+      ).rejects.toThrow("an enabled no-report rule requires at least one enabled delivery channel");
+      expect(ruleChannels(sqlite, "default", ruleId)).toEqual([]);
+
+      await store.updateChannel("default", "paused", { enabled: true });
+      await expect(
+        store.updateRule("default", ruleId, { enabled: true, channelIds }),
+      ).resolves.toMatchObject({
+        enabled: true,
+      });
+      await expect(
+        store.updateRule("default", ruleId, { channelIds: ["foreign", "missing"] }),
+      ).rejects.toThrow("an enabled no-report rule requires at least one enabled delivery channel");
+      expect(ruleChannels(sqlite, "default", ruleId)).toEqual(channelIds);
     } finally {
       sqlite.close();
     }
@@ -320,6 +364,46 @@ describe("alert API store", () => {
       sqlite.close();
     }
   });
+
+  it.each(["canonical", "legacy"])(
+    "protects the last enabled delivery channel when deleting from a %s no-report rule",
+    async (format) => {
+      const sqlite = migratedDatabase();
+      try {
+        const store = apiStore(sqlite);
+        for (const channelId of ["primary", "alternate"]) {
+          await store.createChannel("default", {
+            channelId,
+            kind: "email",
+            target: "operator@example.invalid",
+          });
+        }
+        await store.updateChannel("default", "alternate", { enabled: false });
+        const channelIds = ["primary", "alternate"];
+        const ruleId = addNoReportRule(sqlite, "default", "example.invalid", channelIds, true);
+        if (format === "legacy") setLegacyRuleChannels(sqlite, "default", ruleId, channelIds);
+        const config = ruleConfig(sqlite, "default", ruleId);
+
+        await expect(store.deleteChannel("default", "primary")).rejects.toThrow(
+          "an enabled no-report rule must retain at least one enabled delivery channel",
+        );
+        expect(ruleConfig(sqlite, "default", ruleId)).toEqual(config);
+        await expect(store.listChannels("default")).resolves.toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ channelId: "primary", enabled: true }),
+          ]),
+        );
+
+        await store.updateChannel("default", "alternate", { enabled: true });
+        await expect(store.deleteChannel("default", "primary")).resolves.toMatchObject({
+          detachedFromRules: [ruleId],
+        });
+        expect(ruleChannels(sqlite, "default", ruleId)).toEqual(["alternate"]);
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
 
   it("does not treat a stale no-report channel reference as a channel deletion", async () => {
     const sqlite = migratedDatabase();
