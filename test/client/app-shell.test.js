@@ -180,6 +180,13 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("Administration");
   });
 
+  it("renders the skip link before application navigation", () => {
+    const markup = renderToStaticMarkup(createElement(AppShell));
+    const skip = markup.indexOf('href="#main-content"');
+    expect(skip).toBeGreaterThanOrEqual(0);
+    expect(markup.indexOf('aria-label="Application navigation"')).toBeGreaterThan(skip);
+  });
+
   it("presents a functional keyboard-reachable global search link", () => {
     const markup = renderToStaticMarkup(createElement(AppShell, { pathname: "/" }));
 

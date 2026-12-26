@@ -489,6 +489,26 @@ async function routeAlertHistory(page, failures = new Set()) {
   return requestedDomains;
 }
 
+it("focuses the desktop skip link before navigation and lets it bypass the sidebar", async () => {
+  await withPage(1440, async (page) => {
+    await open(
+      page,
+      "/domains",
+      page.getByRole("heading", { name: "Monitored domains", exact: true }),
+    );
+    const skipLink = page.getByRole("link", { name: "Skip to main content" });
+    const sidebar = page.getByRole("complementary", { name: "Application navigation" });
+    await page.keyboard.press("Tab");
+    await browserExpect(skipLink).toBeFocused();
+    await page.keyboard.press("Tab");
+    await browserExpect(sidebar.getByRole("link", { name: "TrustHeader home" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await browserExpect(skipLink).toBeFocused();
+    await page.keyboard.press("Enter");
+    await browserExpect(page.getByRole("main")).toBeFocused();
+  });
+}, 30_000);
+
 it.each([390, 768, 1023])(
   "opens a modal navigation drawer at %ipx and releases it at desktop width",
   async (width) => {
