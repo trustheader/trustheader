@@ -302,13 +302,15 @@
     font-size: var(--font-size-md);
     text-decoration: none;
   }
+  .search-trigger {
+    border-color: var(--color-border-strong);
+  }
   .theme-picker select {
     border: 0;
     background: transparent;
     color: inherit;
     font-size: var(--font-size-xs);
   }
-  .search-trigger:hover,
   .theme-picker:focus-within {
     border-color: var(--color-border-strong);
   }

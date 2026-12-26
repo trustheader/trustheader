@@ -416,7 +416,7 @@ function RoleWord({ role }) {
 }
 
 const controlClass =
-  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none";
+  "h-7 min-h-0 min-w-0 rounded-sm border border-strong bg-raised px-2 py-0 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
 const tableHeadClass =
   "h-8 border-b border-border px-2 text-left text-xs font-medium text-ink-muted";
 const tableHeadFirstClass = tableHeadClass + " pl-6";

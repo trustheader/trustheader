@@ -16,7 +16,7 @@ export default function NotFoundPage() {
         The address may be mistyped, or the page may have moved.
       </p>
       <a
-        className="inline-flex w-fit items-center justify-center rounded-sm bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="inline-flex w-fit items-center justify-center rounded-sm bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
         href="/"
       >
         Return to overview

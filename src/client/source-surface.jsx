@@ -353,7 +353,7 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
     >
       {embedded ? null : (
         <a
-          className="w-fit text-sm font-medium text-ink underline decoration-strong underline-offset-2 focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="w-fit text-sm font-medium text-ink underline decoration-strong underline-offset-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           href="/sources"
         >
           Back to sending sources
@@ -489,7 +489,7 @@ export function PlatformRemediationPanel({
       <h3 className={findingSubheadingClass}>What alignment this can achieve</h3>
       <p className="mt-1 text-sm text-ink-soft">{resolution.alignment}</p>
       <details className="mt-4 text-sm text-ink-soft">
-        <summary className="cursor-pointer font-medium text-ink focus-visible:rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+        <summary className="cursor-pointer font-medium text-ink focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2">
           Official sources, verified 25 Aug 2026
         </summary>
         <ul className="mt-2 grid gap-1 pl-5">
