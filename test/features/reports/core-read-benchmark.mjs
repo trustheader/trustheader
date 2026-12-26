@@ -11,7 +11,7 @@ const tenant = "tenant-fixture-a";
 const domain = "example.invalid";
 
 // Measure the mounted repositories' actual SQL rather than a copy of their queries.
-export async function measureCoreReads(schema) {
+export async function measureCoreReads(schema, { repeatedFailures = false } = {}) {
   const runtime = new Miniflare({
     workers: [
       {
@@ -87,11 +87,18 @@ export async function measureCoreReads(schema) {
       emptyFailures: await probe(() => reports.listFailureReports(tenant, domain, 10)),
     };
     await seedFailures(db);
-    return {
-      ...result,
+    const failureReads = {
       failures: await probe(() => reports.listFailureReports(tenant, domain, 10)),
       failureWithoutSource: await probe(() => reports.listFailureReports(tenant, domain, 1)),
       failureDetail: await probe(() => reports.findFailureReport(tenant, 2001)),
+    };
+    if (!repeatedFailures) return { ...result, ...failureReads };
+    await seedRepeatedFailures(db);
+    return {
+      ...result,
+      ...failureReads,
+      failurePreview: await probe(() => reports.listFailureReports(tenant, domain, 4)),
+      repeatedFailures: await probe(() => reports.listFailureReports(tenant, domain, 100)),
     };
   } finally {
     await runtime.dispose();
@@ -171,5 +178,36 @@ async function seedFailures(db) {
     ) VALUES
       ('tenant-fixture-a', 2001, 'auth-failure', '["dmarc"]', 'EXAMPLE.INVALID', '192.0.2.8', 'rfc9991'),
       ('tenant-fixture-a', 2002, 'auth-failure', '["dmarc"]', NULL, NULL, 'rfc9991')`),
+  ]);
+}
+
+async function seedRepeatedFailures(db) {
+  await db.batch([
+    db.prepare(`INSERT INTO report (
+      id, tenant_id, report_type, reporter_email, external_report_id, policy_domain,
+      period_start, period_end, r2_key, schema_generation, received_at, record_count
+    ) VALUES
+      (2200, 'tenant-fixture-a', 'dmarc-aggregate', 'receiver.example.invalid', 'neighbour',
+       'neighbour.example.invalid', 1, 2, 'synthetic/neighbour', 'rfc9990', '2026-01-01T00:00:00.000Z', 1),
+      (2201, 'tenant-fixture-b', 'dmarc-aggregate', 'receiver.example.invalid', 'foreign',
+       'EXAMPLE.INVALID', 1, 2, 'synthetic/foreign', 'rfc9990', '2026-01-01T00:00:00.000Z', 1)`),
+    db.prepare(`INSERT INTO dmarc_row (
+      tenant_id, report_id, source_ip, count, disposition, dkim_evaluated, spf_evaluated, header_from
+    ) SELECT tenant_id, id, '192.0.2.9', 42, 'none', 'pass', 'fail', policy_domain
+      FROM report WHERE id IN (2200, 2201)`),
+    db.prepare(`WITH RECURSIVE failures(n) AS (
+      SELECT 1 UNION ALL SELECT n + 1 FROM failures WHERE n < 100
+    ) INSERT INTO report (
+      id, tenant_id, report_type, reporter_email, external_report_id, policy_domain,
+      period_start, period_end, r2_key, schema_generation, received_at, record_count
+    ) SELECT 3000 + n, 'tenant-fixture-a', 'dmarc-failure', 'receiver.example.invalid',
+      'repeat-' || n, 'example.invalid', 1, 1, 'synthetic/repeat-' || n, 'rfc9991',
+      '2026-01-02T00:00:00.000Z', 1 FROM failures`),
+    db.prepare(`INSERT INTO dmarc_failure_report (
+      tenant_id, report_id, feedback_type, auth_failure, reported_domain, source_ip, schema_generation
+    ) SELECT tenant_id, id, 'auth-failure', '["dmarc"]',
+      CASE WHEN id % 2 = 0 THEN 'EXAMPLE.INVALID' END,
+      CASE id % 4 WHEN 0 THEN '192.0.2.9' WHEN 3 THEN '192.0.2.10' WHEN 2 THEN '192.0.2.8' END,
+      'rfc9991' FROM report WHERE id BETWEEN 3001 AND 3100`),
   ]);
 }

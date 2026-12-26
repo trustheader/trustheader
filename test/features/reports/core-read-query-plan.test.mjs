@@ -66,3 +66,32 @@ it("bounds evidence and skips unused aggregate reads over retained DMARC history
   });
   expect(reads.failureDetail.value).toEqual(reads.failures.value[1]);
 }, 30_000);
+
+it("bounds repeated failure source correlations by the distinct page keys", async () => {
+  const { failurePreview, repeatedFailures } = await measureCoreReads(migratedStatements(), {
+    repeatedFailures: true,
+  });
+  const page = repeatedFailures.value;
+  const matched = { state: "matched", reportId: 1459, sourceIp: "192.0.2.8", messageCount: 36 };
+  const missing = {
+    state: "not-found",
+    detail: "No aggregate report matched this source and domain.",
+  };
+  expect(page.map(({ id, aggregateCorrelation }) => ({ id, aggregateCorrelation }))).toEqual(
+    Array.from({ length: 100 }, (_, index) => ({
+      id: 3100 - index,
+      // Neither the same-tenant neighbour domain nor the foreign tenant can supply the missing IP.
+      aggregateCorrelation: index % 4 === 2 ? matched : missing,
+    })),
+  );
+  expect(failurePreview.value).toEqual(page.slice(0, 4));
+  const previewCost = failurePreview.queries[0].rows_read;
+  const pageCost = repeatedFailures.queries[0].rows_read;
+  expect(previewCost).toBeGreaterThan(0);
+  // Both pages ask for the same non-null correlation keys. Only the page itself
+  // should account for extra reads, not another walk through aggregate history.
+  expect(
+    pageCost - previewCost,
+    "repeated failure keys should not repeat history reads",
+  ).toBeLessThanOrEqual(2_000);
+}, 30_000);
