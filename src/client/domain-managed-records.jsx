@@ -221,7 +221,7 @@ function RestoreConfirmation({ record, onCancel, onConfirm, busy }) {
   useEffect(() => {
     const owner = ownerRef.current;
     owner?.showModal();
-    owner?.focus();
+    owner?.querySelector("[data-dialog-initial-focus]")?.focus();
     return () => {
       if (owner?.open) owner.close();
     };
@@ -234,7 +234,7 @@ function RestoreConfirmation({ record, onCancel, onConfirm, busy }) {
       className="m-auto w-[calc(100%_-_2rem)] max-w-lg border border-strong bg-raised p-5 text-ink shadow-sm backdrop:bg-inverse/20"
       onCancel={(event) => {
         event.preventDefault();
-        onCancel();
+        if (!busy) onCancel();
       }}
       ref={ownerRef}
       role="alertdialog"
@@ -255,6 +255,7 @@ function RestoreConfirmation({ record, onCancel, onConfirm, busy }) {
             variant="outline"
             type="button"
             onClick={onCancel}
+            data-dialog-initial-focus
             disabled={busy}
           >
             Cancel

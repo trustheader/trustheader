@@ -340,7 +340,8 @@ export function SelectedScheduleActions({
   const removeDialogRef = useRef(null);
 
   useEffect(() => {
-    if (removeDialogOpen) removeDialogRef.current?.focus();
+    if (removeDialogOpen)
+      removeDialogRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
   }, [removeDialogOpen]);
 
   function closeRemoveDialog() {
@@ -429,7 +430,12 @@ export function SelectedScheduleActions({
             Completed download files will no longer be available from this schedule.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button intent="secondary" onClick={closeRemoveDialog} type="button">
+            <Button
+              data-dialog-initial-focus
+              intent="secondary"
+              onClick={closeRemoveDialog}
+              type="button"
+            >
               Cancel
             </Button>
             <Button

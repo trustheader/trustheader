@@ -475,8 +475,9 @@ describe("domain detail in Chromium", () => {
           ).toHaveCount(0);
           await danger.getByRole("button", { name: "Remove domain" }).click();
           const confirmation = page.getByRole("alertdialog", { name: "Remove monitored domain" });
-          await browserExpect(confirmation).toBeFocused();
-          await confirmation.getByRole("button", { name: "Cancel" }).click();
+          const cancel = confirmation.getByRole("button", { name: "Cancel", exact: true });
+          await browserExpect(cancel).toBeFocused();
+          await cancel.click();
           expect(requests.filter((item) => !item.startsWith("GET "))).toEqual([
             `POST ${detailApi}/verify`,
           ]);

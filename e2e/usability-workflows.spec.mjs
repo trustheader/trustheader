@@ -1156,7 +1156,7 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
     await expect(detail).toBeFocused();
     await detail.getByRole("button", { name: "Delete failure report", exact: true }).click();
     const dialog = detail.getByRole("alertdialog");
-    await expect(dialog).toBeFocused();
+    await expect(dialog.getByRole("button", { name: "Keep report", exact: true })).toBeFocused();
     await expect(dialog).toContainText("raw archived object");
     const expectedPath = `/api/v1/failure-reports/${String(expectedReportId)}`;
     /** @param {import("@playwright/test").Request} request */
@@ -1344,7 +1344,9 @@ test("a person opens, cancels and deletes only disposable failure reports", asyn
         .getByRole("button", { name: "Purge failure reports for this domain", exact: true })
         .click();
       const purgeDialog = screen.getByRole("alertdialog");
-      await expect(purgeDialog).toBeFocused();
+      await expect(
+        purgeDialog.getByRole("button", { name: "Keep domain reports", exact: true }),
+      ).toBeFocused();
       await expect(purgeDialog).toContainText("up to 16 failure reports");
       await purgeDialog.getByLabel(`Type ${policyDomain} to confirm`).fill(policyDomain);
       await purgeDialog
@@ -1966,7 +1968,7 @@ test("a person safely creates, pauses, resumes and removes one throwaway schedul
     });
     const removalDialog = screen.getByRole("alertdialog", { name: "Remove scheduled export?" });
     await screen.getByRole("button", { name: "Remove schedule" }).click();
-    await expect(removalDialog).toBeFocused();
+    await expect(removalDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await expect(removalDialog).toContainText(
       "Completed download files will no longer be available",
     );

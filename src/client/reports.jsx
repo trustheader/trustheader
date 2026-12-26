@@ -1291,11 +1291,12 @@ export function FailureReportControls({
   }, [detailReady]);
 
   useEffect(() => {
-    if (confirming) confirmationRef.current?.focus();
+    if (confirming) confirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
   }, [confirming]);
 
   useEffect(() => {
-    if (purgeConfirming) purgeConfirmationRef.current?.focus();
+    if (purgeConfirming)
+      purgeConfirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
   }, [purgeConfirming]);
 
   useEffect(() => {
@@ -1525,6 +1526,7 @@ export function FailureReportControls({
                 setPurgeConfirming(false);
                 setPurgeConfirmationText("");
               }}
+              data-dialog-initial-focus
             >
               Keep domain reports
             </Button>
@@ -1640,7 +1642,7 @@ export function FailureReportDetailView({
             {FAILURE_REPORT_DELETION_NOTICE}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button intent="ghost" onClick={onCancelDelete}>
+            <Button data-dialog-initial-focus intent="ghost" onClick={onCancelDelete}>
               Keep report
             </Button>
             <Button intent="destructive" disabled={deleting} onClick={onConfirmDelete}>

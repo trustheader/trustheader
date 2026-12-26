@@ -48,7 +48,7 @@ for (const theme of themes) {
       name: "Confirm address change",
     });
     await expect(changeDialog).toBeVisible();
-    await expect(changeDialog).toBeFocused();
+    await expect(changeDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await assertContrast(changeDialog);
     await changeDialog.getByRole("button", { name: "Confirm address change", exact: true }).click();
     await detailScreen.getByRole("button", { name: "Apply changes", exact: true }).click();
@@ -59,7 +59,7 @@ for (const theme of themes) {
       name: "Remove monitored domain",
     });
     await expect(removeDialog).toBeVisible();
-    await expect(removeDialog).toBeFocused();
+    await expect(removeDialog.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
     await assertContrast(removeDialog);
     await removeDialog.getByRole("button", { name: "Remove domain", exact: true }).click();
     await expect(page.locator('[data-v2-list="domains"]')).toBeVisible();

@@ -186,6 +186,9 @@ export function RolesView({
   const selectedAssignment =
     roles.assignments.find((assignment) => assignment.identityKey === selectedIdentityKey) ?? null;
   const isEditing = selectedAssignment !== null;
+  const focusCancel = useCallback((confirmation) => {
+    confirmation?.querySelector("[data-dialog-initial-focus]")?.focus();
+  }, []);
 
   return (
     <section
@@ -384,6 +387,7 @@ export function RolesView({
           <div
             aria-label="Confirm role assignment removal"
             className={calloutClass({ tone: "fail", density: "compact", className: "grid gap-3" })}
+            ref={focusCancel}
             role="alert"
           >
             <p className="text-sm text-ink">
@@ -391,11 +395,17 @@ export function RolesView({
               <code className="font-mono text-xs">{selectedAssignment.identityKey}</code>?
             </p>
             <div className="flex flex-wrap gap-2">
+              <Button
+                data-dialog-initial-focus
+                disabled={busy}
+                intent="outline"
+                onClick={onCancelRemove}
+                type="button"
+              >
+                Cancel
+              </Button>
               <Button disabled={busy} intent="destructive" onClick={onRemove} type="button">
                 {busy ? "Removing…" : "Confirm remove"}
-              </Button>
-              <Button disabled={busy} intent="outline" onClick={onCancelRemove} type="button">
-                Cancel
               </Button>
             </div>
           </div>
