@@ -274,6 +274,9 @@ describe("API v1 routing and authentication", () => {
       { method: "POST", path: "/api/v1/alerts/template-trigger" },
       { method: "GET", path: "/api/v1/rollout" },
       { method: "GET", path: "/api/v1/diagnostics" },
+      { method: "GET", path: "/api/v1/diagnostics/dead-letters" },
+      { method: "GET", path: "/api/v1/diagnostics/dead-letters/:id" },
+      { method: "POST", path: "/api/v1/diagnostics/dead-letters/:id/replay" },
       { method: "POST", path: "/api/v1/diagnostics/counters/rebuild" },
     ]);
   });

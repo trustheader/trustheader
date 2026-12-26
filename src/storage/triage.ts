@@ -1,3 +1,4 @@
+import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import type { IngestMessage, ReportType } from "../shared/types";
 
 export type TriageKind =
@@ -184,6 +185,83 @@ export function listTriage(
       WHERE tenant_id = ? AND reprocess_status != 'resolved'
       ORDER BY last_seen_at DESC, id DESC LIMIT ?`,
     params: [tenantId, safeLimit],
+  });
+}
+
+type DeadLetterRow = Pick<
+  TriageRow,
+  | "id"
+  | "r2_key"
+  | "report_type_hint"
+  | "received_at"
+  | "sha256"
+  | "error_code"
+  | "attempt_count"
+  | "first_seen_at"
+  | "reprocess_status"
+>;
+
+/** Only ordinary, tenant-attributed dead letters can be inspected or claimed. */
+export function createDeadLetterStore(database: TenantDatabase) {
+  const unresolved = `tenant_id = ?1 AND kind = 'dead-letter' AND attachment_index = -1
+    AND reprocess_status != 'resolved' AND NOT EXISTS (
+      SELECT 1 FROM pre_resolution_ingest_archive p WHERE p.r2_key = ingest_triage.r2_key)`;
+  return {
+    async read(tenantId: string, id: number | null, before: number | null) {
+      const result = await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT id, r2_key, report_type_hint, received_at, sha256,
+        error_code, attempt_count, first_seen_at, reprocess_status FROM ingest_triage
+        WHERE ${unresolved} AND (?2 IS NULL OR id = ?2) AND (?3 IS NULL OR id < ?3)
+        ORDER BY id DESC LIMIT 21`,
+        [id, before],
+      ).all();
+      return result.results as DeadLetterRow[];
+    },
+    async claim(tenantId: string, id: number, at: string) {
+      return (
+        (await prepareTenantScoped(
+          database,
+          tenantId,
+          `UPDATE ingest_triage
+        SET reprocess_status = 'requested', last_seen_at = ?3
+        WHERE ${unresolved} AND id = ?2 AND reprocess_status = 'pending' RETURNING id`,
+          [id, at],
+        ).first()) !== null
+      );
+    },
+    async release(tenantId: string, id: number, at: string) {
+      await prepareTenantScoped(
+        database,
+        tenantId,
+        `UPDATE ingest_triage SET reprocess_status = 'pending'
+        WHERE tenant_id = ?1 AND kind = 'dead-letter' AND id = ?2
+          AND reprocess_status = 'requested' AND last_seen_at = ?3`,
+        [id, at],
+      ).run();
+    },
+  };
+}
+
+/** Queue acceptance is not recovery. Only a stored child or a recognised duplicate proves processing. */
+export async function finishDeadLetterReplay(
+  db: TriageDatabase,
+  message: IngestMessage,
+  at: string,
+): Promise<void> {
+  await db.run({
+    sql: `WITH outcome AS (SELECT EXISTS (
+      SELECT 1 FROM report WHERE tenant_id = ?1 AND r2_key = ?2
+      UNION ALL SELECT 1 FROM ingest_triage WHERE tenant_id = ?1 AND r2_key = ?2
+        AND kind = 'duplicate' AND reprocess_status = 'resolved'
+    ) AS stored)
+    UPDATE ingest_triage SET
+      reprocess_status = CASE WHEN (SELECT stored FROM outcome) THEN 'resolved' ELSE 'pending' END,
+      resolved_at = CASE WHEN (SELECT stored FROM outcome) THEN ?3 ELSE NULL END, last_seen_at = ?3
+    WHERE tenant_id = ?1 AND r2_key = ?2 AND kind = 'dead-letter' AND attachment_index = -1
+      AND reprocess_status = 'requested'`,
+    params: [message.tenantId, message.r2Key, at],
   });
 }
 

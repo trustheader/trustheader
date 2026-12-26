@@ -42,7 +42,11 @@ import {
   createArchivedReplayEnqueuer,
   handleReportAuthenticityRequest,
 } from "./report-authenticity";
-import { handleReportArchiveRequest, handleReportImportRequest } from "./report-import";
+import {
+  handleDeadLetters,
+  handleReportArchiveRequest,
+  handleReportImportRequest,
+} from "./report-import";
 import type { AssessmentListQuery, ReportListQuery } from "./repository";
 import { readJsonBody } from "./request-body";
 import { handleRolloutRequest } from "./rollout";
@@ -405,6 +409,24 @@ export const API_V1_ROUTES = [
     path: "/api/v1/diagnostics",
     access: "authenticated",
     handler: handleDiagnosticsRequest,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/diagnostics/dead-letters",
+    access: "admin",
+    handler: handleDeadLetters,
+  },
+  {
+    method: "GET",
+    path: "/api/v1/diagnostics/dead-letters/:id",
+    access: "admin",
+    handler: handleDeadLetters,
+  },
+  {
+    method: "POST",
+    path: "/api/v1/diagnostics/dead-letters/:id/replay",
+    access: "admin",
+    handler: handleDeadLetters,
   },
   {
     method: "POST",

@@ -25,8 +25,13 @@ import {
   decodeArchiveMetadata,
   type FixedLengthStreamFactory,
 } from "../storage/archive";
-import { apiInternalError, apiInvalidRequest, apiMethodNotAllowed } from "./contract";
-import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import {
+  type ApiHandlerDependencies,
+  apiInternalError,
+  apiInvalidRequest,
+  apiMethodNotAllowed,
+} from "./contract";
+import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./http";
 import { readJsonBody, readRequestBytes } from "./request-body";
 
 export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
@@ -353,18 +358,10 @@ async function reprocessReport(
     (match[1] === reference.reportType ||
       (match[1] === "unknown" && PARSED_REPORT_TYPES.has(reference.reportType)));
   if (!keyMatchesReportType) return apiInternalError();
-  let metadata: Record<string, string> | undefined;
+  let metadata: Record<string, string> | undefined | null;
   try {
-    if (typeof dependencies.archive.head === "function") {
-      const headed = await dependencies.archive.head(reference.r2Key);
-      if (headed === null) return reportResourceNotFound();
-      metadata = headed.customMetadata;
-    } else {
-      const archived = await dependencies.archive.get(reference.r2Key);
-      if (archived === null) return reportResourceNotFound();
-      metadata = archived.customMetadata;
-      await archived.body?.cancel?.().catch(() => undefined);
-    }
+    metadata = await archiveMetadata(dependencies.archive, reference.r2Key);
+    if (metadata === null) return reportResourceNotFound();
   } catch {
     return apiInternalError();
   }
@@ -397,6 +394,118 @@ async function reprocessReport(
     },
     202,
   );
+}
+
+async function archiveMetadata(archive: ReportArchiveBucket, key: string) {
+  if (archive.head) {
+    const object = await archive.head(key);
+    return object === null ? null : object.customMetadata;
+  }
+  const object = await archive.get(key);
+  if (object === null) return null;
+  await object.body?.cancel?.().catch(() => undefined);
+  return object.customMetadata;
+}
+
+/** Bounds concurrent archive metadata lookups under the Workers 6-connection cap. */
+async function mapBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  operation: (value: T) => Promise<R>,
+): Promise<readonly R[]> {
+  const output: R[] = Array<R>(values.length);
+  let nextIndex = 0;
+  async function worker(): Promise<void> {
+    for (;;) {
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= values.length) return;
+      const value = values[index];
+      if (value === undefined) return;
+      output[index] = await operation(value);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, () => worker()));
+  return output;
+}
+
+/** Admin routes expose only the dead-letter summary, never the archive identity or envelope. */
+export async function handleDeadLetters(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const match = /^\/api\/v1\/diagnostics\/dead-letters(?:\/([1-9]\d*)(\/replay)?)?$/u.exec(
+    url.pathname,
+  );
+  if (!match) return apiInvalidRequest();
+  const method = match[2] ? "POST" : "GET";
+  if (request.method !== method) return apiMethodNotAllowed(method);
+  const id = match[1] ? Number(match[1]) : null;
+  const cursor = url.searchParams.get("before");
+  const before = cursor === null ? null : Number(cursor);
+  if (
+    hasRequestBody(request) ||
+    (id !== null && !Number.isSafeInteger(id)) ||
+    url.searchParams.size !== (id === null && cursor !== null ? 1 : 0) ||
+    (before !== null && (!Number.isSafeInteger(before) || before < 1))
+  )
+    return apiInvalidRequest();
+  const {
+    tenantId,
+    reports: { deadLetters },
+    reportImport,
+  } = dependencies;
+  if (!deadLetters || !reportImport) return apiInternalError();
+  try {
+    const rows = await deadLetters.read(tenantId, id, before);
+    if (id !== null && !rows.length) return reportResourceNotFound();
+    const pageRows = rows.slice(0, 20);
+    const inspected = await mapBounded(pageRows, 4, async (row) => {
+      const metadata = await archiveMetadata(reportImport.archive, row.r2_key);
+      const message =
+        metadata === null
+          ? null
+          : ingestMessageFromMetadata(tenantId, row.r2_key, row.report_type_hint, metadata);
+      const valid =
+        message !== null && message.sha256 === row.sha256 && message.receivedAt === row.received_at;
+      return {
+        message: valid ? message : null,
+        summary: {
+          id: row.id,
+          failedAt: row.first_seen_at,
+          errorCode: row.error_code,
+          attempts: row.attempt_count,
+          retained: metadata !== null,
+          status: row.reprocess_status,
+          canReplay: valid && row.reprocess_status === "pending",
+        },
+      };
+    });
+    if (id === null)
+      return apiSuccess({
+        deadLetters: inspected.map((item) => item.summary),
+        next: rows.length > 20 ? rows[19]?.id : null,
+      });
+    const item = inspected[0];
+    if (!item) return reportResourceNotFound();
+    if (method === "GET") return apiSuccess({ deadLetter: item.summary });
+    if (!item.summary.retained) return reportRetentionExpired();
+    if (!item.message)
+      return apiError(409, "invalid-request", "Archive metadata does not match the receipt.");
+    const at = (dependencies.now?.() ?? new Date()).toISOString();
+    if (!(await deadLetters.claim(tenantId, id, at)))
+      return apiError(409, "invalid-request", "This item is no longer ready for replay.");
+    try {
+      await reportImport.queue.send(item.message);
+    } catch {
+      await deadLetters.release(tenantId, id, at);
+      return apiInternalError();
+    }
+    return apiSuccess({ queued: true }, 202);
+  } catch {
+    return apiInternalError();
+  }
 }
 
 function ingestMessageFromMetadata(

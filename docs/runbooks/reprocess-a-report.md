@@ -10,6 +10,19 @@ never stored because of a bug that has since been fixed in the parser. Read the 
 calling the reprocess route — the endpoint has a behaviour that surprises people, described below,
 and it will not do what you expect for the most common reason someone reaches for it.
 
+## Replay a dead letter
+
+A dead letter may have no stored report ID. As an administrator, open **Diagnostics**, select
+**Review unresolved dead letters (admin)** and inspect the item. Fix the cause first. Select
+**Replay this item** once, or send `POST /api/v1/diagnostics/dead-letters/{id}/replay` without a
+body. Use the dead-letter ID, not a report ID. Replay needs the original archive and matching
+receipt metadata. An expired archive cannot be replayed.
+
+A `202` means queued, not recovered. Refresh the list. A requested item cannot be queued again
+while processing is pending. Once processing succeeds and stores a report or recognises a duplicate,
+the item leaves the unresolved list. If the message returns to the dead-letter queue, inspect the
+new failure before trying again. Pre-resolution rejects are not available through this route.
+
 ## What reprocessing actually does
 
 `POST /api/v1/reports/reprocess` takes a `reportId` the calling tenant already owns, looks up the raw
@@ -46,9 +59,8 @@ identity, so it is detected as a duplicate of itself. The reprocess call still r
 message is still accepted onto the queue — but no derived rows change, and no rollup, enrichment, or
 downstream write happens for a duplicate. This runbook could not find, and does not believe there is,
 a way to force an already-stored report's derived rows to be rebuilt from the same raw content.
-Reprocessing is genuinely useful for a report that is missing entirely — dead-lettered, triaged as
-malformed, or otherwise never successfully stored — where there is no existing identity to collide
-with. If derived rows for an *already-stored* report are wrong, this route will not fix them; the
+For a dead letter without a stored report, use the separate replay action above.
+If derived rows for an *already-stored* report are wrong, this route will not fix them; the
 correct path is a code and, if needed, data-repair change, not this runbook.
 
 ## Which reports can be reprocessed at all

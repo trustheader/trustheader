@@ -1,5 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { chromium } from "@playwright/test";
+import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 
 import { DiagnosticsView, loadDiagnostics } from "../../src/client/diagnostics.jsx";
@@ -89,6 +91,65 @@ const reviewCategories = [
 ];
 
 describe("diagnostics client surface", () => {
+  it("requires inspection before replay and disables replay when the archive is gone", async () => {
+    const result = await build({
+      stdin: {
+        contents: `
+      import {createRoot} from 'react-dom/client';
+      import Page from './src/client/diagnostics.jsx';
+      createRoot(document.getElementById('root')).render(<Page/>);
+    `,
+        resolveDir: process.cwd(),
+        loader: "jsx",
+      },
+      bundle: true,
+      write: false,
+      format: "iife",
+      jsx: "automatic",
+      loader: { ".css": "empty" },
+    });
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const posts = [];
+      const rows = [1, 2].map((id) => ({
+        id,
+        failedAt: "2026-08-24T00:00:00.000Z",
+        errorCode: "retry-exhausted",
+        attempts: 5,
+        retained: id === 2,
+        canReplay: id === 2,
+        status: "pending",
+      }));
+      await page.route("http://fixture.invalid/**", (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const ok = (data) => route.fulfill({ json: { status: "ok", data } });
+        if (path === "/")
+          return route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
+        if (route.request().method() === "POST") {
+          posts.push(path);
+          return ok({ queued: true });
+        }
+        if (path.endsWith("/diagnostics")) return ok({ diagnostics });
+        if (path.endsWith("/dead-letters")) return ok({ deadLetters: rows, next: null });
+        return ok({ deadLetter: rows.find((row) => path.endsWith(`/${row.id}`)) });
+      });
+      await page.goto("http://fixture.invalid/");
+      await page.addScriptTag({ content: result.outputFiles[0].text });
+      const button = (name) => page.getByRole("button", { name });
+      await button(/Review unresolved dead letters/).click();
+      await button("Inspect 1").click();
+      expect(await button("Replay this item").isDisabled()).toBe(true);
+      await button("Back to list").click();
+      await button("Inspect 2").click();
+      expect(posts).toEqual([]);
+      await button("Replay this item").click();
+      await page.getByText(/Replay queued/).waitFor();
+      expect(posts).toEqual(["/api/v1/diagnostics/dead-letters/2/replay"]);
+    } finally {
+      await browser.close();
+    }
+  }, 30000);
   it("distinguishes received items, individual reports and items that only looked like reports", () => {
     const markup = renderToStaticMarkup(createElement(DiagnosticsView, { diagnostics }));
     expect(markup).not.toMatch(/accepted report children|standards-shaped, no stored child/iu);

@@ -290,6 +290,7 @@ export function DiagnosticsView({ diagnostics }) {
         />
       </div>
 
+      <DeadLetters />
       <section
         aria-labelledby="pipeline-throughput-heading"
         data-point-of-use-explanation="pipeline-throughput-states"
@@ -340,6 +341,126 @@ export function DiagnosticsView({ diagnostics }) {
           </TabsContent>
         </V2Tabs>
       </section>
+    </section>
+  );
+}
+
+function DeadLetters() {
+  const [open, setOpen] = useState(false);
+  const [before, setBefore] = useState(0);
+  const [selected, setSelected] = useState(0);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const load = useCallback(
+    (signal) => {
+      if (selected)
+        return requestData(`/api/v1/diagnostics/dead-letters/${selected}`, {
+          signal,
+          validate: (data) => data?.deadLetter?.id === selected,
+        });
+      return requestData(
+        before
+          ? `/api/v1/diagnostics/dead-letters?before=${before}`
+          : "/api/v1/diagnostics/dead-letters",
+        {
+          signal,
+          validate: (data) => Array.isArray(data?.deadLetters),
+        },
+      );
+    },
+    [selected, before],
+  );
+  const state = useLoad(open ? load : null);
+  const item = state.data?.deadLetter;
+  async function replay() {
+    if (!item?.canReplay || sending) return;
+    setSending(true);
+    try {
+      await requestData(`/api/v1/diagnostics/dead-letters/${selected}/replay`, {
+        method: "POST",
+        validate: (data) => data?.queued === true,
+      });
+      setNotice("Replay queued. Refresh to check whether processing succeeded.");
+      setSelected(0);
+    } catch {
+      setNotice("Could not queue the replay. Refresh and check the archive status.");
+      state.retry();
+    } finally {
+      setSending(false);
+    }
+  }
+  if (!open)
+    return (
+      <div>
+        <Button onClick={() => setOpen(true)}>Review unresolved dead letters (admin)</Button>
+      </div>
+    );
+  return (
+    <section aria-label="Unresolved dead letters" className="grid min-w-0 gap-3">
+      <h2>Unresolved dead letters</h2>
+      <p>All unresolved items for this tenant, including those outside the diagnostics window.</p>
+      {notice && <p role="status">{notice}</p>}
+      {state.status === "loading" && <RouteLoadingState label="Loading dead letters" />}
+      {state.status === "error" && <p role="alert">{state.detail}</p>}
+      {item && (
+        <div className="grid gap-2">
+          <h3>Dead letter {item.id}</h3>
+          <p>
+            {formatOperatorTimestamp(item.failedAt)} · {item.errorCode} · Attempts: {item.attempts}
+          </p>
+          <p>
+            {!item.retained
+              ? "Archive no longer retained."
+              : item.status === "requested"
+                ? "Replay requested."
+                : item.canReplay
+                  ? "Replay sends this archived payload through processing again."
+                  : "Archive metadata unavailable or inconsistent."}
+          </p>
+          <div>
+            <Button disabled={sending || !item.canReplay} onClick={replay}>
+              Replay this item
+            </Button>
+          </div>
+        </div>
+      )}
+      {state.data?.deadLetters?.length === 0 && <p>No unresolved items on this page.</p>}
+      {state.data?.deadLetters?.map((row) => (
+        <div key={row.id} className="flex flex-wrap items-center gap-3 border-b border-border pb-2">
+          <Button
+            onClick={() => {
+              setSelected(row.id);
+              setNotice("");
+            }}
+          >
+            Inspect {row.id}
+          </Button>
+          <span>
+            {formatOperatorTimestamp(row.failedAt)} · {row.errorCode} · Attempts: {row.attempts} ·{" "}
+            {row.retained ? "Archive retained" : "Archive gone"} · {row.status}
+          </span>
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        {selected !== 0 && (
+          <Button disabled={sending} onClick={() => setSelected(0)}>
+            Back to list
+          </Button>
+        )}
+        {!selected && before !== 0 && <Button onClick={() => setBefore(0)}>Newest items</Button>}
+        {state.data?.next && (
+          <Button onClick={() => setBefore(state.data.next)}>Older items</Button>
+        )}
+        <Button
+          disabled={sending}
+          onClick={() => {
+            setNotice("");
+            state.retry();
+          }}
+        >
+          Refresh
+        </Button>
+      </div>
     </section>
   );
 }

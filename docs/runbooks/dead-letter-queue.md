@@ -55,11 +55,14 @@ the message took (`src/storage/receipt-events.ts`).
 
 ## Reading what was recorded
 
-There is no dedicated API route for listing dead-letter or pre-resolution rows directly. The
-Diagnostics page's "Dead-lettered payloads" count (`GET /api/v1/diagnostics`,
-`src/features/diagnostics/repository.ts`) is the operator-visible signal that something landed here,
-scoped to the last 30 days. It tells you the count moved; it does not, on its own, tell you which
-specific report or why.
+In **Diagnostics**, select **Review unresolved dead letters (admin)**. The count covers the last
+30 days and includes recovered items. The list instead shows unresolved items for this tenant,
+including older items. It excludes pre-resolution rejects. Select **Inspect** for the time of the
+first failure, error code, attempts and archive status. Neither view shows message content.
+
+Administrators can also use `GET /api/v1/diagnostics/dead-letters`. Pass the returned `next` value
+as `before` to read older items. Use `GET /api/v1/diagnostics/dead-letters/{id}` for one item.
+Correct the cause before [replaying a retained item](reprocess-a-report.md#replay-a-dead-letter).
 
 ## Diagnosing the common causes
 

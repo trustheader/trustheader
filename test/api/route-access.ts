@@ -69,6 +69,8 @@ export const READ_ACCESS = {
   "GET /api/v1/alerts/digests": "viewer",
   "GET /api/v1/rollout": "viewer",
   "GET /api/v1/diagnostics": "viewer",
+  "GET /api/v1/diagnostics/dead-letters": "admin",
+  "GET /api/v1/diagnostics/dead-letters/:id": "admin",
 } as const;
 
 export const CHANGE_ACCESS: Readonly<Record<string, "operator" | "admin">> = {
@@ -129,4 +131,5 @@ export const CHANGE_ACCESS: Readonly<Record<string, "operator" | "admin">> = {
   "POST /api/v1/alerts/channels/:channelId/test": "operator",
   "POST /api/v1/alerts/template-trigger": "operator",
   "POST /api/v1/diagnostics/counters/rebuild": "admin",
+  "POST /api/v1/diagnostics/dead-letters/:id/replay": "admin",
 };
