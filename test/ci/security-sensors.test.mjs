@@ -79,6 +79,14 @@ describe("CI sensor aggregate", () => {
     expect(result.output).toContain("actionlint: absent");
   });
 
+  it("runs operational alert queries in the required heavy job", () => {
+    const heavyJobSource = /^ {2}heavy:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0];
+    expect(heavyJobSource, "heavy job must run just test-operational-alert-queries").toMatch(
+      /^ {6}(?:- | {2})run: just test-operational-alert-queries(?: <\/dev\/null)?$/mu,
+    );
+    expect(aggregate({ heavy: "failure" }).exitCode).toBe(1);
+  });
+
   it("allows heavy to skip only on docs-only pull requests and fails closed otherwise", () => {
     expect(aggregate({ heavy: "skipped" }, "pull_request", "false").exitCode).toBe(0);
     expect(aggregate({ heavy: "success" }, "pull_request", "false").exitCode).toBe(1);
