@@ -1,4 +1,4 @@
-import { addMessages } from "../../data/message-counts";
+import { boundedMessageCount } from "../../data/message-counts";
 import type {
   OverviewActivityItem,
   OverviewAlertActivityInput,
@@ -72,7 +72,7 @@ export function projectRollups(rows: readonly OverviewRollupInput[]): OverviewTr
     if (
       !Number.isSafeInteger(row._sample_interval) ||
       row._sample_interval < 1 ||
-      !Number.isSafeInteger(row.messageCount) ||
+      !Number.isInteger(row.messageCount) ||
       row.messageCount < 0 ||
       row.sourceIp.trim() === "" ||
       (row.inclusionOrigin !== "authentically-included" &&
@@ -142,10 +142,10 @@ function populationAccumulator(): PopulationAccumulator {
 
 function addRollup(population: PopulationAccumulator, row: OverviewRollupInput): void {
   const weightedMessages = row._sample_interval * row.messageCount;
-  if (!Number.isSafeInteger(weightedMessages)) {
+  population.messageVolume += weightedMessages;
+  if (!Number.isFinite(population.messageVolume)) {
     throw new Error("overview weighted message count is unsafe");
   }
-  population.messageVolume = addMessages(population.messageVolume, weightedMessages);
   population.sources.add(row.sourceIp);
 
   const outcome = alignmentOutcome(
@@ -160,7 +160,7 @@ function addRollup(population: PopulationAccumulator, row: OverviewRollupInput):
 
 function projectPopulation(population: PopulationAccumulator): OverviewTrafficPopulation {
   return Object.freeze({
-    messageVolume: population.messageVolume,
+    messageVolume: boundedMessageCount(population.messageVolume),
     alignedPassRate:
       population.evaluatedMessages === 0
         ? null

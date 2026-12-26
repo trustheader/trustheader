@@ -8,7 +8,7 @@ import {
 } from "../api/repository";
 import { createD1DomainSnapshotStore } from "../data/domain-snapshots";
 import { createD1MonitoredDomainStore } from "../data/domains";
-import { messageCountSql, messageTotalSql } from "../data/message-counts";
+import { messageCountSql } from "../data/message-counts";
 import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import { requiredRecordsFor } from "../domains/records";
 import { domainHealthFromSnapshot, verificationFromSnapshot } from "../domains/verification";
@@ -763,8 +763,7 @@ async function loadOverviewWithoutReportingDomain(
     tenantId,
     `SELECT
        row.tenant_id,
-       1 AS sample_interval,
-       ${messageTotalSql("row.count")} AS message_count,
+       TOTAL(CASE WHEN row.count > 0 THEN row.count ELSE 0 END) AS message_weight,
        row.source_ip,
        row.dkim_evaluated,
        row.spf_evaluated,
@@ -817,7 +816,7 @@ async function loadOverviewWithoutReportingDomain(
       const row = record(value) ?? {};
       return {
         _sample_interval: 1,
-        messageCount: typeof row.message_count === "number" ? row.message_count : 0,
+        messageCount: typeof row.message_weight === "number" ? row.message_weight : 0,
         sourceIp: String(row.source_ip ?? ""),
         dkimEvaluated: String(row.dkim_evaluated ?? "unknown"),
         spfEvaluated: String(row.spf_evaluated ?? "unknown"),
