@@ -13,9 +13,6 @@ const pushOnly = ["codeql", "docker-security"];
 // The acceptance-evidence check reads the pull request body, so it runs in pr-metadata.yml.
 const metadataSource = readFileSync(".github/workflows/pr-metadata.yml", "utf8");
 
-// A free plan gives these to public repositories only.
-const publicOnly = ["dependency-review", "codeql", "docker-security"];
-
 function aggregate(
   overrides = {},
   event = "pull_request",
@@ -108,10 +105,7 @@ describe("CI sensor aggregate", () => {
   it("requires the push-only jobs to pass on a push and be skipped on a pull request", () => {
     for (const name of pushOnly) {
       expect(source).toMatch(
-        new RegExp(
-          ` {2}${name}:\\n {4}if: github\\.event_name == 'push' && !github\\.event\\.repository\\.private\\n`,
-          "u",
-        ),
+        new RegExp(` {2}${name}:\\n {4}if: github\\.event_name == 'push'\\n`, "u"),
       );
       for (const result of ["skipped", "failure", "cancelled", null]) {
         expect(aggregate({ [name]: result }, "push").exitCode).toBe(1);
@@ -120,21 +114,23 @@ describe("CI sensor aggregate", () => {
     }
   });
 
-  it("reports the public-only sensors as skipped, never passed, in a private repository", () => {
-    const skipped = Object.fromEntries(publicOnly.map((name) => [name, "skipped"]));
+  it("rejects skipped sensors even with the former private-repository flag", () => {
+    const skipped = Object.fromEntries(
+      ["dependency-review", ...pushOnly].map((name) => [name, "skipped"]),
+    );
     for (const event of ["pull_request", "push"]) {
       const result = aggregate(skipped, event, "true", "true");
-      expect(result.exitCode).toBe(0);
-      for (const name of publicOnly) {
-        expect(result.output).toContain(
-          `${name}: not available to a private repository; skipped, not passed`,
-        );
+      expect(result.exitCode, `${event} with skipped sensors`).toBe(1);
+      for (const name of event === "pull_request" ? ["dependency-review"] : pushOnly) {
+        expect(result.output).toContain(`${name}: skipped (wanted success)`);
       }
-      // The same results do not pass once the repository is public, or if the flag is missing.
-      expect(aggregate(skipped, event, "true", "false").exitCode).toBe(1);
-      expect(aggregate(skipped, event, "true", "").exitCode).toBe(1);
-      expect(aggregate({ ...skipped, zizmor: "failure" }, event, "true", "true").exitCode).toBe(1);
     }
+  });
+
+  it("runs dependency review on pull requests regardless of repository visibility", () => {
+    expect(source).toMatch(
+      / {2}dependency-review:\n {4}if: github\.event_name == 'pull_request'\n/u,
+    );
   });
 
   it("calls the pinned shared sensors, with scorecard on its own schedule", () => {
