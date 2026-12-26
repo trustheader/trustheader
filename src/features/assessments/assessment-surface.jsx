@@ -2,6 +2,7 @@ import { StatusWord, Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui"
 import { InfoIcon } from "@phosphor-icons/react";
 
 import ComplianceTrend from "../../client/compliance-trend.jsx";
+import { domainSectionHref } from "../../client/domain-sections.js";
 import {
   formatAssessmentScore,
   formatOperatorTimestamp,
@@ -198,7 +199,11 @@ export function AssessmentPostureTiles({ detail }) {
               ) : (
                 <div className="divide-y divide-border border-b border-border bg-surface">
                   {visibleFindings.map((finding) => (
-                    <AssessmentFinding key={finding.checkId} finding={finding} />
+                    <AssessmentFinding
+                      key={finding.checkId}
+                      finding={finding}
+                      policyDomain={detail.policyDomain}
+                    />
                   ))}
                 </div>
               )}
@@ -453,8 +458,33 @@ function FindingObservation({ finding }) {
   );
 }
 
-function AssessmentFinding({ finding }) {
+function findingControl(checkId) {
+  switch (checkId) {
+    case "spf-record":
+    case "spf-lookup-count":
+    case "spf-policy-strength":
+    case "spf-address-space":
+      return { section: "hosted-spf", label: "Review Hosted SPF" };
+    case "dkim-observed-selector-records":
+      return { section: "dkim-keys", label: "Review DKIM keys" };
+    case "dmarc-policy":
+    case "dmarc-external-destination":
+    case "tls-reporting":
+      return { section: "", label: "Review DNS records" };
+    case "tls-mta-sts":
+      return { section: "", label: "Review MTA-STS in Records" };
+    case "bimi-record-logo":
+    case "bimi-certificate":
+      return { section: "bimi", label: "Review Hosted BIMI" };
+    default:
+      return null;
+  }
+}
+
+function AssessmentFinding({ finding, policyDomain }) {
   const outcome = outcomePresentation(finding.status);
+  const control =
+    finding.status === "fail" || finding.status === "warn" ? findingControl(finding.checkId) : null;
   return (
     <article
       aria-label={`${outcome.word}, ${finding.title}`}
@@ -514,6 +544,14 @@ function AssessmentFinding({ finding }) {
           Recommended fix
         </p>
         <p className="text-sm text-ink-soft">{finding.remediation}</p>
+        {control === null ? null : (
+          <a
+            className="inline-link text-sm"
+            href={domainSectionHref(policyDomain, control.section)}
+          >
+            {control.label}
+          </a>
+        )}
         <a
           className="inline-link text-sm"
           href={`#${finding.catalogueAnchor}`}

@@ -5,6 +5,7 @@ import { closeAlertDialog } from "../alert-dialog.jsx";
 import { CopyButton } from "../copy-button.jsx";
 
 import { recommendationDisplayText, recordsCopy } from "../../shared/operator-copy.ts";
+import { MTASTS_PROMOTION_CONTROL_ID } from "../domain-sections.js";
 import { formatOperatorTimestamp } from "../presentation.jsx";
 import { Button } from "../shell-primitives.jsx";
 import {
@@ -34,6 +35,13 @@ function openFromTrigger(open) {
     event.currentTarget.focus();
     open();
   };
+}
+
+function focusLinkedMtastsPromotion(button) {
+  // The stored policy loads after navigation, so the fragment target may not exist on page load.
+  if (button && button.ownerDocument.defaultView?.location.hash === `#${button.id}`) {
+    button.focus();
+  }
 }
 
 function AlertDialog({ children, busy = false, onClose = () => {}, className = "", ...props }) {
@@ -604,6 +612,8 @@ export function MtastsInitialPreparation({
                 className={actionClass}
                 type="button"
                 disabled={busy}
+                id={MTASTS_PROMOTION_CONTROL_ID}
+                ref={focusLinkedMtastsPromotion}
                 onClick={openFromTrigger(() => setOperationOpen("promote"))}
               >
                 Promote to enforce
