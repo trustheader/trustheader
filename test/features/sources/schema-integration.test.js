@@ -101,6 +101,60 @@ describe("source projections against the applied schema", () => {
     }
   });
 
+  it("weights entity compliance before bounding counts on one or several addresses", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      seedSourceHistory(sqlite);
+      sqlite.exec(`
+        INSERT INTO source (tenant_id,ip,first_seen,last_seen)
+          SELECT tenant_id,'192.0.2.46',first_seen,last_seen FROM source;
+        INSERT INTO source_entity (tenant_id,entity_key,name,attribution,weak)
+          VALUES ('default','example','Example','catalogue',0);
+        INSERT INTO source_entity_address (tenant_id,entity_key,source_ip)
+          SELECT tenant_id,'example',ip FROM source;
+        UPDATE dmarc_row SET count=6000000000000000;
+        INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+          VALUES ('default',7,'192.0.2.45',6000000000000000,'none','pass','fail','example.invalid'),
+                 ('default',7,'192.0.2.45',6000000000000000,'none','fail','fail','example.invalid');
+      `);
+      const db = sqliteSourceDatabase(sqlite);
+      const max = Number.MAX_SAFE_INTEGER;
+      const reports = createD1ReportsFeatureRepository(reportDatabase(sqlite));
+      const volume = await reports.getSourceVolume("default", "example.invalid", 1);
+      expect.soft(volume.rows[0].alignedPassRate).toBeCloseTo(200 / 3);
+      expect(volume.rows[0]).toMatchObject({ totalMessages: max, passMessages: max });
+      for (const address of ["192.0.2.45", "192.0.2.46"]) {
+        sqlite.prepare("UPDATE dmarc_row SET source_ip=? WHERE dkim_evaluated='fail'").run(address);
+        const [entity] = await loadSourceEntities(db, "default");
+        expect
+          .soft(entity)
+          .toMatchObject({
+            messageCount: max,
+            compliancePercent: 66.67,
+            showAddressesByDefault: true,
+          });
+        expect(
+          entity.addresses.every(
+            (row) =>
+              Number.isSafeInteger(row.messageCount) && Number.isSafeInteger(row.passingMessages),
+          ),
+        ).toBe(true);
+        expect
+          .soft(await sourceSummaries(db, "default", { limit: 10, offset: 0 }))
+          .toMatchObject([{ messageCount: max, compliancePercent: 66.67 }]);
+      }
+      sqlite.exec("UPDATE dmarc_row SET count=0");
+      expect(await loadSourceEntities(db, "default")).toMatchObject([
+        { messageCount: 0, compliancePercent: null },
+      ]);
+      expect(await sourceSummaries(db, "default", { limit: 10, offset: 0 })).toMatchObject([
+        { messageCount: 0, compliancePercent: null },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("keeps message totals bounded across projections and counts the long tail separately", async () => {
     const sqlite = migratedDatabase();
     try {
@@ -133,17 +187,7 @@ describe("source projections against the applied schema", () => {
       `);
       const db = sqliteSourceDatabase(sqlite);
       const max = Number.MAX_SAFE_INTEGER;
-      const d1 = {
-        prepare(sql) {
-          const statement = sqlite.prepare(sql);
-          return {
-            bind: (...args) => ({
-              first: async () => statement.get(...args),
-              all: async () => ({ results: statement.all(...args) }),
-            }),
-          };
-        },
-      };
+      const d1 = reportDatabase(sqlite);
       const reports = createD1ReportsFeatureRepository(d1);
       const domains = createD1MonitoredDomainStore(d1);
       await expect(domains.reportEvidence("other", "example.invalid")).resolves.toMatchObject({
@@ -267,6 +311,20 @@ describe("source projections against the applied schema", () => {
     }
   });
 });
+
+function reportDatabase(sqlite) {
+  return {
+    prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      return {
+        bind: (...args) => ({
+          first: async () => statement.get(...args),
+          all: async () => ({ results: statement.all(...args) }),
+        }),
+      };
+    },
+  };
+}
 
 function sqliteSourceDatabase(sqlite) {
   return {

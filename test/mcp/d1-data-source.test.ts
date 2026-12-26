@@ -553,6 +553,28 @@ describe("MCP Worker end-to-end against applied D1 schema", () => {
     }
   });
 
+  it("keeps report-wide alignment weighted across large buckets", async () => {
+    const { sqlite, db } = createAppliedSqliteDatabase();
+    try {
+      seedDatabase(sqlite);
+      sqlite.exec(`UPDATE dmarc_row SET count=6000000000000000;
+        INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+        SELECT tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from FROM dmarc_row WHERE id=1`);
+      const { callTool } = createClient(db);
+      expect(await callTool("get_report_detail", { reportId: 1, limit: 1 })).toMatchObject({
+        report: {
+          alignmentBreakdown: {
+            totalMessages: Number.MAX_SAFE_INTEGER,
+            compliantMessages: Number.MAX_SAFE_INTEGER,
+            alignedPassRate: expect.closeTo(200 / 3),
+          },
+        },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it("bounds message counts in report details and overview rollups", async () => {
     const { sqlite, db } = createAppliedSqliteDatabase();
     try {
