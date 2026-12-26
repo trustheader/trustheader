@@ -189,16 +189,18 @@ export default function AlertsPage({ search = "" } = {}) {
   const model = useLoad(useCallback((signal) => loadAlerts(policyDomain, signal), [policyDomain]));
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [testAttempt, setTestAttempt] = useState(null);
 
   async function run(action, successMessage, inline = false) {
     setError("");
     setNotice("");
+    setTestAttempt(null);
     try {
-      await action();
+      const result = await action();
       setNotice(successMessage);
       // Keep the page up while the sections are read again.
       model.setData(await loadAlerts(policyDomain));
-      return true;
+      return result;
     } catch (cause) {
       if (inline) throw cause;
       setError(cause instanceof Error ? cause.message : "The action failed.");
@@ -256,16 +258,18 @@ export default function AlertsPage({ search = "" } = {}) {
             true,
           )
         }
-        onTestChannel={(channelId) =>
-          run(
+        testAttempt={testAttempt}
+        onTestChannel={async (channelId) => {
+          const { attempt } = await run(
             () =>
               alertApiRequest(`/api/v1/alerts/channels/${encodeURIComponent(channelId)}/test`, {
                 method: "POST",
               }),
-            "Test attempt recorded.",
+            "",
             true,
-          )
-        }
+          );
+          setTestAttempt(attempt);
+        }}
         onRemoveChannel={(channelId) =>
           run(
             () =>
@@ -300,6 +304,7 @@ export function AlertsDashboard({
   events,
   digests,
   channelDeliveries = { channels: [], retryScheduleSeconds: [0, 5, 10] },
+  testAttempt = null,
   onSaveRule,
   onAddChannel,
   onTestChannel,
@@ -432,6 +437,17 @@ export function AlertsDashboard({
                 >
                   Remove
                 </Button>
+              </div>
+              <div role="status">
+                {testAttempt?.channelId === channel.channelId ? (
+                  <p className="mt-3 text-sm text-ink-soft">
+                    {testAttempt.outcome === "delivered"
+                      ? "Test notification delivered"
+                      : "Test notification failed"}
+                    {testAttempt.statusCode === null ? "." : ` (HTTP ${testAttempt.statusCode}).`}
+                    {testAttempt.detail ? ` ${testAttempt.detail}` : ""}
+                  </p>
+                ) : null}
               </div>
             </Surface>
           ))}
