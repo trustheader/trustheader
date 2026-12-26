@@ -1,4 +1,4 @@
-import { messageTotalSql } from "../data/message-counts";
+import { boundedMessageCount, messageTotalSql } from "../data/message-counts";
 import { sourceEntityCompliance } from "../features/sources/entities";
 import type { SourceDatabase } from "../features/sources/repository";
 
@@ -43,9 +43,9 @@ const linkedEntities = `
   )`;
 
 const messageTotals = `
-  ${messageTotalSql("CASE WHEN r.id IS NOT NULL THEN d.count ELSE 0 END")} AS message_count,
-  ${messageTotalSql(`CASE WHEN r.id IS NOT NULL AND (d.dkim_evaluated = 'pass' OR d.spf_evaluated = 'pass')
-           THEN d.count ELSE 0 END`)} AS passing_messages`;
+  TOTAL(CASE WHEN r.id IS NOT NULL THEN d.count ELSE 0 END) AS message_count,
+  TOTAL(CASE WHEN r.id IS NOT NULL AND (d.dkim_evaluated = 'pass' OR d.spf_evaluated = 'pass')
+           THEN d.count ELSE 0 END) AS passing_messages`;
 
 const observations = `
   LEFT JOIN dmarc_row d ON d.tenant_id = a.tenant_id AND d.source_ip = a.source_ip
@@ -89,7 +89,7 @@ export async function sourceSummaries(
       decision: row.decision ?? "uncategorized",
       proposedDecision: row.proposed_decision ?? (row.forwarding_messages > 0 ? "forwarder" : null),
       decisionConflict: row.decision_conflict,
-      messageCount: row.message_count,
+      messageCount: boundedMessageCount(row.message_count),
       compliancePercent: sourceEntityCompliance(row.passing_messages, row.message_count),
       totalAddresses: row.address_count,
     };
@@ -139,8 +139,8 @@ export async function sourceEntityDetail(
         networkOperator: row.as_org,
         firstSeen: row.first_seen,
         lastSeen: row.message_count === 0 ? null : row.last_seen,
-        messageCount: row.message_count,
-        passingMessages: row.passing_messages,
+        messageCount: boundedMessageCount(row.message_count),
+        passingMessages: boundedMessageCount(row.passing_messages),
       };
     }),
   };

@@ -126,13 +126,11 @@ describe("source projections against the applied schema", () => {
       for (const address of ["192.0.2.45", "192.0.2.46"]) {
         sqlite.prepare("UPDATE dmarc_row SET source_ip=? WHERE dkim_evaluated='fail'").run(address);
         const [entity] = await loadSourceEntities(db, "default");
-        expect
-          .soft(entity)
-          .toMatchObject({
-            messageCount: max,
-            compliancePercent: 66.67,
-            showAddressesByDefault: true,
-          });
+        expect.soft(entity).toMatchObject({
+          messageCount: max,
+          compliancePercent: 66.67,
+          showAddressesByDefault: true,
+        });
         expect(
           entity.addresses.every(
             (row) =>

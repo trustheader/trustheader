@@ -1,4 +1,4 @@
-import { addMessages } from "../../data/message-counts";
+import { addMessages, boundedMessageCount } from "../../data/message-counts";
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import type {
   AlignmentBreakdown,
@@ -69,13 +69,10 @@ export function rankSourceVolumes(
     bySource.set(observation.sourceIp, {
       ...current,
       providerName: current.providerName ?? observation.providerName,
-      totalMessages: addMessages(current.totalMessages, observation.count),
-      passMessages: addMessages(current.passMessages, outcome === "pass" ? observation.count : 0),
-      failMessages: addMessages(current.failMessages, outcome === "fail" ? observation.count : 0),
-      unknownMessages: addMessages(
-        current.unknownMessages,
-        outcome === "unknown" ? observation.count : 0,
-      ),
+      totalMessages: current.totalMessages + observation.count,
+      passMessages: current.passMessages + (outcome === "pass" ? observation.count : 0),
+      failMessages: current.failMessages + (outcome === "fail" ? observation.count : 0),
+      unknownMessages: current.unknownMessages + (outcome === "unknown" ? observation.count : 0),
     });
   }
 
@@ -88,6 +85,10 @@ export function rankSourceVolumes(
       const authenticityOrigins = originsBySource.get(row.sourceIp);
       return {
         ...row,
+        totalMessages: boundedMessageCount(row.totalMessages),
+        passMessages: boundedMessageCount(row.passMessages),
+        failMessages: boundedMessageCount(row.failMessages),
+        unknownMessages: boundedMessageCount(row.unknownMessages),
         alignedPassRate: percentage(row.passMessages, row.passMessages + row.failMessages),
         sourceHref: options.sourceHref?.(row.sourceIp) ?? null,
         ...(hasOrigins && authenticityOrigins === undefined
@@ -146,7 +147,7 @@ export function buildAlignmentBreakdown(
     const dkimPass = isPass(observation.dkimEvaluated);
     const spfPass = isPass(observation.spfEvaluated);
     const bucket = outcome === "unknown" ? "unknown" : alignmentBucket(dkimPass, spfPass);
-    counts[bucket] = addMessages(counts[bucket], observation.count);
+    counts[bucket] += observation.count;
     details.push({
       ...observation,
       bucket,
@@ -165,26 +166,23 @@ export function buildAlignmentBreakdown(
 export function summariseAlignmentBuckets(
   counts: Readonly<Record<AlignmentBucketKey, number>>,
 ): Omit<AlignmentBreakdown, "details" | "authenticityOrigins"> {
-  const totalMessages = bucketOrder.reduce(
-    (total, key) => addMessages(total, counts[key]),
-    counts.unknown,
-  );
-  const compliantMessages = addMessages(counts.both + counts["dkim-only"], counts["spf-only"]);
+  const totalMessages = bucketOrder.reduce((total, key) => total + counts[key], counts.unknown);
+  const compliantMessages = counts.both + counts["dkim-only"] + counts["spf-only"];
   const failedMessages = counts.neither;
   const unknownMessages = counts.unknown;
   const projectedBucketOrder =
     unknownMessages === 0 ? bucketOrder : [...bucketOrder, "unknown" as const];
 
   return {
-    totalMessages,
-    compliantMessages,
-    failedMessages,
-    unknownMessages,
+    totalMessages: boundedMessageCount(totalMessages),
+    compliantMessages: boundedMessageCount(compliantMessages),
+    failedMessages: boundedMessageCount(failedMessages),
+    unknownMessages: boundedMessageCount(unknownMessages),
     alignedPassRate: percentage(compliantMessages, compliantMessages + failedMessages),
     buckets: projectedBucketOrder.map((key) => ({
       key,
       label: bucketLabels[key],
-      messageCount: counts[key],
+      messageCount: boundedMessageCount(counts[key]),
       percentage: percentage(counts[key], totalMessages),
       compliant: key === "unknown" ? null : key !== "neither",
     })),

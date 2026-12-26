@@ -1,6 +1,11 @@
 import { chunkArray } from "../../api/d1-chunks";
 import type { ReportAuthenticityOverrideStore } from "../../api/report-authenticity";
-import { addMessages, messageCountSql, messageTotalSql } from "../../data/message-counts";
+import {
+  addMessages,
+  boundedMessageCount,
+  messageCountSql,
+  messageTotalSql,
+} from "../../data/message-counts";
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import type {
   ReportAuthenticationProvenance,
@@ -69,15 +74,15 @@ const sourceVolumeSql = `
       tenant_id,
       source_ip,
       MAX(provider_name) AS provider_name,
-      ${messageTotalSql("count")} AS total_messages,
-      ${messageTotalSql(`CASE
+      TOTAL(count) AS total_messages,
+      TOTAL(CASE
         WHEN lower(dkim_evaluated) = 'pass'
           OR lower(spf_evaluated) = 'pass'
-        THEN count ELSE 0 END`)} AS pass_messages,
-      ${messageTotalSql(`CASE
+        THEN count ELSE 0 END) AS pass_messages,
+      TOTAL(CASE
         WHEN lower(dkim_evaluated) = 'fail'
           AND lower(spf_evaluated) = 'fail'
-        THEN count ELSE 0 END`)} AS fail_messages,
+        THEN count ELSE 0 END) AS fail_messages,
       ${messageTotalSql(`CASE
         WHEN lower(dkim_evaluated) != 'pass'
           AND lower(spf_evaluated) != 'pass'
@@ -654,13 +659,22 @@ function sourceVolumeFromRows(
   };
 }
 
+function messageWeight(row: Record<string, unknown>, field: string): number {
+  const value = row[field];
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0)
+    throw new Error(`Invalid ${field}`);
+  return value;
+}
+
 function sourceVolumeRow(value: unknown, tenantId: string) {
   const row = tenantRow(value, tenantId, "Source volume");
   const sourceIp = stringField(row, "source_ip");
   const providerName = nullableStringField(row, "provider_name");
-  const totalMessages = nonNegativeInteger(row, "total_messages");
-  const passMessages = nonNegativeInteger(row, "pass_messages");
-  const failMessages = nonNegativeInteger(row, "fail_messages");
+  const totalMessages = boundedMessageCount(messageWeight(row, "total_messages"));
+  const passWeight = messageWeight(row, "pass_messages");
+  const failWeight = messageWeight(row, "fail_messages");
+  const passMessages = boundedMessageCount(passWeight);
+  const failMessages = boundedMessageCount(failWeight);
   const unknownMessages = nonNegativeInteger(row, "unknown_messages");
   const sourceCount = nonNegativeInteger(row, "source_count");
   const tailMessages = nonNegativeInteger(row, "tail_messages");
@@ -682,9 +696,7 @@ function sourceVolumeRow(value: unknown, tenantId: string) {
       failMessages,
       unknownMessages,
       alignedPassRate:
-        passMessages + failMessages === 0
-          ? null
-          : (passMessages / (passMessages + failMessages)) * 100,
+        passWeight + failWeight === 0 ? null : (passWeight / (passWeight + failWeight)) * 100,
       sourceHref: null,
       ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
     },

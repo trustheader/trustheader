@@ -1,5 +1,5 @@
 import type { PublicSuffixIndex } from "../../assessment/checks/dmarc/public-suffix";
-import { addMessages, messageTotalSql } from "../../data/message-counts";
+import { addMessages, boundedMessageCount, messageTotalSql } from "../../data/message-counts";
 import { PLATFORM_SEEDS } from "../../enrichment/platform-seeds";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type { SourceDecision } from "./model";
@@ -89,11 +89,11 @@ export async function loadSourceEntitiesPage(
              entity.decision_conflict, decision.decision,
              source.ip AS source_ip, source.ptr, source.asn, source.as_org,
              source.first_seen, source.last_seen,
-             ${messageTotalSql("CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END")} AS message_count,
-             ${messageTotalSql(`CASE
+             TOTAL(CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END) AS message_count,
+             TOTAL(CASE
                WHEN report.id IS NOT NULL
                  AND (row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass')
-               THEN row.count ELSE 0 END`)} AS passing_messages
+               THEN row.count ELSE 0 END) AS passing_messages
              , ${messageTotalSql(`CASE
                WHEN report.id IS NOT NULL
                  AND row.dkim_evaluated = 'pass' AND row.spf_evaluated = 'fail'
@@ -169,19 +169,13 @@ export async function loadSourceEntitiesPage(
       const first = entityRows[0];
       if (first === undefined) throw new Error("Source entity projection is empty.");
       const addresses = Object.freeze(entityRows.map(addressFromRow));
-      const messageCount = addresses.reduce(
-        (sum, address) => addMessages(sum, address.messageCount),
-        0,
-      );
-      const passingMessages = addresses.reduce(
-        (sum, address) => addMessages(sum, address.passingMessages),
-        0,
-      );
+      const totalWeight = entityRows.reduce((sum, row) => sum + row.message_count, 0);
+      const passingWeight = entityRows.reduce((sum, row) => sum + row.passing_messages, 0);
       const forwardingMessages = entityRows.reduce(
         (sum, row) => addMessages(sum, row.forwarding_messages),
         0,
       );
-      const compliancePercent = sourceEntityCompliance(passingMessages, messageCount);
+      const compliancePercent = sourceEntityCompliance(passingWeight, totalWeight);
       const authenticityOrigins = sumAuthenticityOrigins(entityRows);
       return Object.freeze({
         key: first.entity_key,
@@ -191,7 +185,7 @@ export async function loadSourceEntitiesPage(
         decision: first.decision ?? "uncategorized",
         proposedDecision: first.proposed_decision ?? (forwardingMessages > 0 ? "forwarder" : null),
         decisionConflict: first.decision_conflict,
-        messageCount,
+        messageCount: boundedMessageCount(totalWeight),
         compliancePercent,
         ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
         addresses,
@@ -290,7 +284,7 @@ export function resolveSourceEntityIdentity(input: {
 }
 
 export function sourceEntityCompliance(passing: number, total: number): number | null {
-  if (!Number.isSafeInteger(total) || total <= 0) return null;
+  if (!Number.isInteger(total) || total <= 0) return null;
   return Math.round((Math.max(0, passing) / total) * 10_000) / 100;
 }
 
@@ -319,8 +313,8 @@ function addressFromRow(row: SourceEntityRow): SourceEntityAddress {
     networkOperator: row.as_org,
     firstSeen: row.first_seen,
     lastSeen: row.message_count === 0 ? null : row.last_seen,
-    messageCount: row.message_count,
-    passingMessages: row.passing_messages,
+    messageCount: boundedMessageCount(row.message_count),
+    passingMessages: boundedMessageCount(row.passing_messages),
     ...(authenticityOrigins === undefined ? {} : { authenticityOrigins }),
   });
 }

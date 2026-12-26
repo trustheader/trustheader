@@ -465,7 +465,7 @@ export function createD1McpDataSource(
       const totals = await prepareTenantScoped(
         database,
         tenantId,
-        `SELECT tenant_id, COUNT(*) AS total, ${messageTotalSql("count")} AS messages,
+        `SELECT tenant_id, COUNT(*) AS total, TOTAL(count) AS messages,
                 CASE
                   WHEN lower(dkim_evaluated) = 'pass' AND lower(spf_evaluated) = 'pass' THEN 'both'
                   WHEN lower(dkim_evaluated) = 'pass' THEN 'dkim-only'
