@@ -1,4 +1,26 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import type { AssessmentContext, Check, CheckCategory, Finding } from "../shared/types";
+
+const assessmentRunScope = new AsyncLocalStorage<Map<object, unknown>>();
+
+/**
+ * Returns a per-run store associated with `key` when executing inside
+ * `CheckRegistry.run`, or `undefined` outside an assessment run.
+ */
+export function getAssessmentRunStore<T>(key: object, create: () => T): T | undefined {
+  const scope = assessmentRunScope.getStore();
+  if (scope === undefined) {
+    return undefined;
+  }
+  const existing = scope.get(key);
+  if (existing !== undefined) {
+    return existing as T;
+  }
+  const created = create();
+  scope.set(key, created);
+  return created;
+}
 
 export const CHECK_CATEGORIES: readonly CheckCategory[] = [
   "spf",
@@ -59,58 +81,60 @@ export function createCheckRegistry(moduleMap: Readonly<Record<string, unknown>>
       context: AssessmentContext,
       options: CheckRegistryRunOptions = {},
     ): Promise<Finding[]> {
-      const findings = new Map<string, Finding>();
+      return assessmentRunScope.run(new Map<object, unknown>(), async () => {
+        const findings = new Map<string, Finding>();
 
-      for (const plugin of orderedPlugins) {
-        if (isAborted(options.signal)) {
-          break;
-        }
-        const blocked = plugin.prerequisites.some((prerequisiteId) => {
-          const status = findings.get(prerequisiteId)?.status;
-          return status === "skipped" || status === "error";
-        });
-
-        if (blocked) {
-          findings.set(plugin.check.id, {
-            checkId: plugin.check.id,
-            status: "skipped",
-            observed: null,
-            expected: null,
-            detail: PREREQUISITE_SKIP_DETAIL,
-          });
-          continue;
-        }
-
-        options.onCheckStart?.(plugin.check.id);
-        try {
-          const result: unknown = await settleBeforeAbort(
-            plugin.check.run(context),
-            options.signal,
-          );
-          findings.set(
-            plugin.check.id,
-            normalizeFinding(plugin.check.id, result) ?? executionErrorFinding(plugin.check.id),
-          );
-        } catch {
+        for (const plugin of orderedPlugins) {
           if (isAborted(options.signal)) {
             break;
           }
-          findings.set(plugin.check.id, executionErrorFinding(plugin.check.id));
-        }
-      }
+          const blocked = plugin.prerequisites.some((prerequisiteId) => {
+            const status = findings.get(prerequisiteId)?.status;
+            return status === "skipped" || status === "error";
+          });
 
-      if (isAborted(options.signal)) {
-        return orderedPlugins.flatMap(({ check }) => {
-          const finding = findings.get(check.id);
-          return finding === undefined ? [] : [finding];
-        });
-      }
-      return orderedPlugins.map(({ check }) => {
-        const finding = findings.get(check.id);
-        if (finding === undefined) {
-          throw new Error(`Missing finding for check "${check.id}".`);
+          if (blocked) {
+            findings.set(plugin.check.id, {
+              checkId: plugin.check.id,
+              status: "skipped",
+              observed: null,
+              expected: null,
+              detail: PREREQUISITE_SKIP_DETAIL,
+            });
+            continue;
+          }
+
+          options.onCheckStart?.(plugin.check.id);
+          try {
+            const result: unknown = await settleBeforeAbort(
+              plugin.check.run(context),
+              options.signal,
+            );
+            findings.set(
+              plugin.check.id,
+              normalizeFinding(plugin.check.id, result) ?? executionErrorFinding(plugin.check.id),
+            );
+          } catch {
+            if (isAborted(options.signal)) {
+              break;
+            }
+            findings.set(plugin.check.id, executionErrorFinding(plugin.check.id));
+          }
         }
-        return finding;
+
+        if (isAborted(options.signal)) {
+          return orderedPlugins.flatMap(({ check }) => {
+            const finding = findings.get(check.id);
+            return finding === undefined ? [] : [finding];
+          });
+        }
+        return orderedPlugins.map(({ check }) => {
+          const finding = findings.get(check.id);
+          if (finding === undefined) {
+            throw new Error(`Missing finding for check "${check.id}".`);
+          }
+          return finding;
+        });
       });
     },
   });
