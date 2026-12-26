@@ -15,6 +15,7 @@ export interface AlertDeliveryResult {
   readonly outcome: AlertAttemptOutcome | "deferred";
   readonly statusCode: number | null;
   readonly detail: string | null;
+  readonly destinationVersion?: number;
 }
 
 export interface RecordedDeliveryResult extends AlertDeliveryResult {

@@ -228,12 +228,15 @@ export function createAlertApiStore(
         }
       }
       const enabled = patch.enabled === undefined ? row.enabled : Number(patch.enabled);
+      const rotatedAt = rotated ? currentTime().toISOString() : null;
       // Check alternatives in the update itself so two pauses cannot both rely on each other.
       const updated = await database.first({
         sql: `
           UPDATE alert_channel
           SET enabled = ?3, target = ?4,
               custom_headers_json = COALESCE(?5, custom_headers_json),
+              destination_version = destination_version + CASE WHEN ?6 = 1 THEN 1 ELSE 0 END,
+              target_updated_at = CASE WHEN ?6 = 1 THEN ?10 ELSE target_updated_at END,
               last_attempt_at = CASE WHEN ?6 = 1 THEN NULL ELSE last_attempt_at END,
               last_outcome = CASE WHEN ?6 = 1 THEN NULL ELSE last_outcome END
           WHERE tenant_id = ?1 AND channel_id = ?2
@@ -252,6 +255,7 @@ export function createAlertApiStore(
           row.enabled,
           current.target,
           current.kind,
+          rotatedAt,
         ],
       });
       if (updated !== null) return publicChannelFromRow(updated, tenant);

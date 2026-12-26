@@ -1,3 +1,7 @@
+import {
+  alertChannelSummaryUpdateQuery,
+  isOptionalDestinationVersion,
+} from "../../alerting/repository";
 import type { ExportArtifactRow, ExportRunState } from "../../shared/types";
 import { canonicalExportPeriod, validateExportSchedule } from "./cadence";
 import type {
@@ -573,23 +577,13 @@ export function createD1ScheduledExportRepository(
             period.key,
           ],
         },
-        {
-          sql: `
-            UPDATE alert_channel
-            SET
-              last_attempt_at = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3 THEN ?3
-                ELSE last_attempt_at
-              END,
-              last_outcome = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3 THEN ?4
-                ELSE last_outcome
-              END
-            WHERE tenant_id = ?1 AND channel_id = ?2
-            RETURNING tenant_id
-          `,
-          params: [tenant, attempt.channelId, at, attempt.outcome],
-        },
+        alertChannelSummaryUpdateQuery(
+          tenant,
+          attempt.channelId,
+          at,
+          attempt.outcome,
+          attempt.destinationVersion,
+        ),
       ]);
       const inserted = results[0]?.[0];
       if (inserted === undefined) {
@@ -1323,7 +1317,8 @@ function validScheduledExportDeliveryAttempt(
     (attempt.statusCode !== null &&
       (!Number.isSafeInteger(attempt.statusCode) ||
         attempt.statusCode < 100 ||
-        attempt.statusCode > 599))
+        attempt.statusCode > 599)) ||
+    !isOptionalDestinationVersion(attempt.destinationVersion)
   ) {
     throw new Error("scheduled export delivery attempt is invalid");
   }
