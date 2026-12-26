@@ -1,6 +1,6 @@
-import { chromium, expect as browserExpect } from "@playwright/test";
+import { expect as browserExpect, chromium } from "@playwright/test";
 import { build } from "esbuild";
-import { afterAll, beforeAll, it, expect } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 
 const fixtureOrigin = "http://fixture.invalid";
 const domainCount = 64;
@@ -140,6 +140,11 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const apiRequests = [];
   try {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (value) => window.sessionStorage.setItem("clipboard", value) },
+      });
+    });
     await page.route(`${fixtureOrigin}/**`, (route) => {
       const request = route.request();
       const { pathname, search } = new URL(request.url());
@@ -189,6 +194,37 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
     const recordBox = await record.boundingBox();
     expect(recordBox.y).toBeGreaterThanOrEqual(0);
     expect(recordBox.y + recordBox.height).toBeLessThan(844);
+    const copyName = record.getByRole("button", {
+      name: `Copy value for _dmarc.${firstDomain} DNS name`,
+      exact: true,
+    });
+    await browserExpect(copyName).toHaveText("Copy value");
+    await copyName.click();
+    expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(
+      `_dmarc.${firstDomain}`,
+    );
+    await browserExpect(
+      record.getByRole("button", {
+        name: `Copied value for _dmarc.${firstDomain} DNS name`,
+        exact: true,
+      }),
+    ).toHaveText("Copied");
+    await browserExpect(page.getByRole("status")).toContainText(
+      `Copied value for _dmarc.${firstDomain} DNS name.`,
+    );
+    const copyValue = record.getByRole("button", {
+      name: `Copy value for _dmarc.${firstDomain} DNS value`,
+      exact: true,
+    });
+    await browserExpect(copyValue).toHaveText("Copy value");
+    await copyValue.click();
+    expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(value);
+    await browserExpect(
+      record.getByRole("button", {
+        name: `Copied value for _dmarc.${firstDomain} DNS value`,
+        exact: true,
+      }),
+    ).toHaveText("Copied");
     const observation = screen.getByRole("heading", { name: "Observation window" });
     const blockers = screen.getByRole("heading", { name: "Blockers and prerequisites" });
     expect(recordBox.y).toBeLessThan((await observation.boundingBox()).y);
@@ -237,6 +273,148 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
     await screen.getByRole("link", { name: "All rollout domains" }).click();
     await summary.getByRole("link", { name: firstDomain, exact: true }).waitFor();
     expect(apiRequests).toEqual(Array.from({ length: 3 }, () => "GET /api/v1/rollout"));
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+it("copies sender remediation exact DNS records in Chromium while preserving source links", async () => {
+  const senderAssessment = assessment(firstDomain, false);
+  const dkimValue = "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA";
+  const spfValue = "include:_spf.example.invalid";
+  const withExactSender = {
+    ...senderAssessment,
+    recommendation: "hold",
+    recommendationDetail: "Complete sender authentication before enforcing.",
+    readiness: {
+      ...senderAssessment.readiness,
+      state: "not-ready",
+      suitableForEnforcement: false,
+      blockingSourceCount: 1,
+    },
+    blockers: [
+      {
+        id: "unauthenticated-sender:192.0.2.11",
+        kind: "unauthenticated-sender",
+        severity: "warn",
+        sourceEntityKey: "catalogue:example-dispatch",
+        sourceEntityName: provider,
+        sourceIp: "192.0.2.11",
+        sender: provider,
+        messageCount: 700,
+        detail: "This sender is not yet authenticated.",
+        remediation: "Publish the exact SPF and DKIM records.",
+        remediationHref: "/sources/192.0.2.11#platform-remediation",
+      },
+    ],
+    senderRemediations: [
+      {
+        rank: 1,
+        blocking: true,
+        sourceIp: "192.0.2.11",
+        sender: provider,
+        messageCount: 700,
+        blockerKinds: ["unauthenticated-sender"],
+        decision: "authorized",
+        progress: "in-progress",
+        availability: "exact",
+        platform: { platformKey: "example-dispatch", platformName: provider, guidanceUrl: null },
+        exactRecords: [
+          {
+            kind: "spf-include",
+            recordName: "@",
+            recordType: "TXT",
+            value: spfValue,
+            instruction: `Add ${spfValue} to the existing SPF record.`,
+            provenance: "versioned-platform-spf",
+            observedAt: date,
+          },
+          {
+            kind: "dkim-record",
+            recordName: `s1._domainkey.${firstDomain}`,
+            recordType: "TXT",
+            value: dkimValue,
+            instruction: "Publish the DKIM selector record.",
+            provenance: "stored-dkim-snapshot",
+            observedAt: date,
+          },
+        ],
+        detail: "Exact remediation is available from stored evidence.",
+      },
+    ],
+  };
+
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const apiRequests = [];
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (value) => window.sessionStorage.setItem("clipboard", value) },
+      });
+    });
+    await page.route(`${fixtureOrigin}/**`, (route) => {
+      const request = route.request();
+      const { pathname, search } = new URL(request.url());
+      if (pathname === "/rollout") {
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script defer src="/rollout-test.js"></script>',
+        });
+      }
+      if (pathname === "/rollout-test.js") {
+        return route.fulfill({ contentType: "text/javascript", body: script });
+      }
+      if (pathname === "/api/v1/overview" && request.method() === "GET") {
+        return route.fulfill({ json: { status: "ok", data: {} } });
+      }
+      apiRequests.push(`${request.method()} ${pathname}${search}`);
+      return pathname === "/api/v1/rollout" && search === "" && request.method() === "GET"
+        ? route.fulfill({ json: { status: "ok", data: { assessments: [withExactSender] } } })
+        : route.abort();
+    });
+
+    await page.goto(`${fixtureOrigin}/rollout?domain=${firstDomain}`);
+    const screen = page.locator('[data-screen="rollout"]');
+    const source = screen.getByRole("region", { name: provider, exact: true });
+    await source.waitFor();
+    await source.getByText("Review 1 address", { exact: true }).click();
+    await browserExpect(
+      source.getByRole("link", { name: "Review source decision" }),
+    ).toHaveAttribute("href", "/sources/192.0.2.11#platform-remediation");
+
+    const copySpfValue = source.getByRole("button", {
+      name: "Copy value for @ DNS value (192.0.2.11)",
+      exact: true,
+    });
+    await browserExpect(copySpfValue).toHaveText("Copy value");
+    await copySpfValue.click();
+    expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(spfValue);
+    await browserExpect(page.getByRole("status")).toContainText(
+      "Copied value for @ DNS value (192.0.2.11).",
+    );
+
+    const copyDkimName = source.getByRole("button", {
+      name: `Copy value for s1._domainkey.${firstDomain} DNS name (192.0.2.11)`,
+      exact: true,
+    });
+    await copyDkimName.click();
+    expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(
+      `s1._domainkey.${firstDomain}`,
+    );
+
+    const copyDkimValue = source.getByRole("button", {
+      name: `Copy value for s1._domainkey.${firstDomain} DNS value (192.0.2.11)`,
+      exact: true,
+    });
+    await copyDkimValue.click();
+    expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(dkimValue);
+    await browserExpect(
+      source.getByRole("button", {
+        name: `Copied value for s1._domainkey.${firstDomain} DNS value (192.0.2.11)`,
+        exact: true,
+      }),
+    ).toHaveText("Copied");
+    expect(apiRequests).toEqual(["GET /api/v1/rollout"]);
   } finally {
     await page.close();
   }
