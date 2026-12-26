@@ -583,7 +583,8 @@ async function loadD1ReportEvidenceAvailabilityForDomains(
        SELECT ?1 AS tenant_id, requested.policy_domain, CASE
          WHEN EXISTS (
            SELECT 1 FROM included_reports AS r
-           CROSS JOIN dmarc_row AS d ON d.tenant_id = r.tenant_id AND d.report_id = r.id
+           CROSS JOIN dmarc_row AS d INDEXED BY dmarc_row_by_tenant_report
+             ON d.tenant_id = r.tenant_id AND d.report_id = r.id
            WHERE r.policy_domain = requested.policy_domain
          ) THEN 'available'
          WHEN EXISTS (
