@@ -36,6 +36,8 @@ schedule early.
 
 ## Remove
 
-Select **Remove schedule** and confirm the browser prompt. Removal permanently stops future reports.
+Select **Remove schedule**, then choose **Remove schedule** in the confirmation or **Cancel** to keep
+it. Focus starts on **Cancel** and returns to the removal control when you cancel. Removal permanently
+stops future reports.
 Already-generated download files are no longer available through that schedule after it is removed.
 Removing a schedule does not remove monitored domains or report data from the product.
