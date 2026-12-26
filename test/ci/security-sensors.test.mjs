@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
+const heavyJobSource = /^ {2}heavy:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
 const aggregateJobSource = source.match(/ {2}ci-success:[\s\S]*$/u)?.[0];
 if (!aggregateJobSource) throw new Error("CI aggregate job not found");
 const script = source.match(/<<'JS'\n([\s\S]*?)\n\s+JS\s*$/u)?.[1];
@@ -77,11 +79,46 @@ describe("CI sensor aggregate", () => {
   });
 
   it("runs operational alert queries in the required heavy job", () => {
-    const heavyJobSource = /^ {2}heavy:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0];
     expect(heavyJobSource, "heavy job must run just test-operational-alert-queries").toMatch(
       /^ {6}(?:- | {2})run: just test-operational-alert-queries(?: <\/dev\/null)?$/mu,
     );
     expect(aggregate({ heavy: "failure" }).exitCode).toBe(1);
+  });
+
+  it.each([
+    "Install component-browser test runtime",
+    "Install RFC schema validator and restore-boundary test tools",
+  ])("bounds and retries %s, then reports a persistent install failure", (name) => {
+    const step = heavyJobSource.split(`      - name: ${name}\n`)[1]?.split("\n      - ")[0] ?? "";
+    expect(step, "install step needs its own timeout").toMatch(/^ {8}timeout-minutes: [1-9]\d*$/mu);
+    const run = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n?)*)/mu)?.[1];
+    expect(run, "install step must have a shell body").toBeTruthy();
+    for (const persist of [0, 1]) {
+      // Fake the install boundary so neither runner state nor the network is touched.
+      const result = spawnSync(
+        "bash",
+        [
+          "-eo",
+          "pipefail",
+          "-c",
+          `attempt=0
+          npx() { return 43; }
+          apt-get() { return 43; }
+          sudo() { "$@"; }
+          timeout() {
+            [[ "$1" == --kill-after=* && "$2" =~ ^[1-9][0-9]*m$ ]] || return 42
+            attempt=$((attempt + 1))
+            echo "attempt $attempt"
+            if (( attempt == 1 || ${persist} )); then return 124; fi
+          }
+          ${run}`,
+        ],
+        { encoding: "utf8", timeout: 5_000 },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.stdout.trim()).toBe("attempt 1\nattempt 2");
+      expect(result.status).toBe(persist ? 124 : 0);
+    }
   });
 
   it("allows heavy to skip only on docs-only pull requests and fails closed otherwise", () => {
