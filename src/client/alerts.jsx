@@ -361,7 +361,10 @@ export function AlertsDashboard({
           <h2 ref={channelsHeading} tabIndex={-1}>
             Delivery channels
           </h2>
-          <p>Delivery channels are added, tested, or removed; they are never edited in place.</p>
+          <p>
+            Pausing a delivery channel or changing its destination through the API keeps its rule
+            assignments. Removing a delivery channel detaches it from its rules.
+          </p>
         </div>
         <div id="add-alert-channel">
           <AddChannelForm channels={channels} onAdd={onAddChannel} />

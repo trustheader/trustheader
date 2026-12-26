@@ -353,6 +353,12 @@ export const API_V1_ROUTES = [
     handler: handleAlertsRequest,
   },
   {
+    method: "PATCH",
+    path: "/api/v1/alerts/channels/:channelId",
+    access: "operator",
+    handler: handleAlertsRequest,
+  },
+  {
     method: "DELETE",
     path: "/api/v1/alerts/channels/:channelId",
     access: "operator",

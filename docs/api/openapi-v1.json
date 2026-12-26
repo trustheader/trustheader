@@ -5430,6 +5430,7 @@
     "/api/v1/alerts/rules/{ruleId}": {
       "patch": {
         "operationId": "updateAlertRule",
+        "description": "An enabled no-report rule must name at least one enabled delivery channel in the same tenant.",
         "parameters": [
           {
             "name": "ruleId",
@@ -5580,8 +5581,67 @@
       }
     },
     "/api/v1/alerts/channels/{channelId}": {
+      "patch": {
+        "operationId": "updateAlertChannel",
+        "description": "Requires an operator. Pause or resume delivery, rotate its approved destination, or replace its webhook headers without changing rules or delivery history. Rotation clears the latest outcome and clears old webhook headers unless the request supplies replacements. A pause must leave any affected enabled no-report rule with another enabled delivery channel.",
+        "parameters": [
+          {
+            "name": "channelId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AlertChannelId"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertChannelPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated delivery channel without header values or a full webhook or chat destination.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["channel"],
+                          "properties": {
+                            "channel": {
+                              "$ref": "#/components/schemas/AlertChannel"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
       "delete": {
         "operationId": "deleteAlertChannel",
+        "description": "Deletion must leave any affected enabled no-report rule with at least one enabled delivery channel.",
         "parameters": [
           {
             "name": "channelId",
@@ -9633,9 +9693,42 @@
         },
         "additionalProperties": false
       },
+      "AlertChannelPatch": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "A replacement destination of the existing delivery channel kind. External destinations require host approval."
+          },
+          "headers": {
+            "type": "array",
+            "writeOnly": true,
+            "description": "Replaces the full custom header set for a webhook delivery channel. An empty array clears it.",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "required": ["name", "value"],
+              "properties": {
+                "name": { "type": "string" },
+                "value": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "AlertChannel": {
         "type": "object",
-        "description": "Public delivery channel representation. The full target is never returned.",
+        "description": "Delivery channel returned to its owning tenant. Only email delivery channels return a full target.",
+        "if": { "required": ["target"] },
+        "then": { "properties": { "kind": { "const": "email" } } },
         "required": [
           "channelId",
           "kind",
@@ -9657,6 +9750,9 @@
             "type": "boolean"
           },
           "targetPreview": {
+            "type": "string"
+          },
+          "target": {
             "type": "string"
           },
           "createdAt": {

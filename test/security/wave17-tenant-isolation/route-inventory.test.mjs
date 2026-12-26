@@ -7,7 +7,7 @@ describe("Wave 17 two-tenant isolation inventory", () => {
     const canonical = API_V1_ROUTES.map(routeKey);
     const inventory = routeInventory.map(routeKey);
 
-    expect(inventory).toHaveLength(124);
+    expect(inventory).toHaveLength(125);
     expect(new Set(inventory).size).toBe(inventory.length);
     expect(inventory).toEqual(canonical);
   });

@@ -1,5 +1,6 @@
 import { isValidAlertChannelTarget } from "../alerting/channel-target";
 import { isApprovedAlertChannelTarget } from "../alerting/channels/approval";
+import { serializeCustomHeaders } from "../alerting/channels/webhook-delivery";
 import { parseAlertRuleConfig } from "../alerting/engine";
 import {
   type AlertDatabase,
@@ -10,9 +11,11 @@ import {
   attemptFromRow,
   isAttemptOutcome,
   isCanonicalTimestamp,
+  isRecord,
+  isSeverity,
+  ruleFromRow,
+  severityFromConfig,
 } from "../alerting/repository";
-import { isOneDomainRule } from "../alerting/rule-catalogue";
-import type { AlertSeverity } from "../shared/types";
 import { chunkArray } from "./d1-chunks";
 import type {
   AlertApiStore,
@@ -57,6 +60,25 @@ export interface AlertApiStoreOptions {
 
 type AlertReadRepository = Pick<AlertRepository, "listRules" | "listHistory">;
 
+const lastEnabledDeliveryRequired =
+  "an enabled no-report rule must retain at least one enabled delivery channel";
+
+// Channel mutations bind tenant and channel ID as ?1 and ?2.
+const noReportWouldLoseChannel = `EXISTS (
+  SELECT 1
+  FROM alert_rule AS rule
+  JOIN json_each(COALESCE(rule.config_json -> '$.channelIds',
+                          rule.config_json -> '$.channels', '[]')) AS assigned
+  LEFT JOIN alert_channel AS alternative
+    ON alternative.tenant_id = rule.tenant_id
+    AND alternative.channel_id = assigned.value
+    AND alternative.channel_id <> ?2 AND alternative.enabled = 1
+  WHERE rule.tenant_id = ?1 AND rule.rule_type = 'no-report' AND rule.is_enabled = 1
+    AND assigned.type = 'text'
+  GROUP BY rule.id
+  HAVING MAX(assigned.value = ?2) = 1 AND COUNT(alternative.channel_id) = 0
+)`;
+
 export function createAlertApiStore(
   database: AlertDatabase,
   repository: AlertReadRepository,
@@ -91,6 +113,11 @@ export function createAlertApiStore(
           UPDATE alert_rule
           SET config_json = ?2, is_enabled = ?3, updated_at = ?4
           WHERE tenant_id = ?1 AND id = ?5
+            AND (rule_type <> 'no-report' OR ?3 = 0 OR EXISTS (
+              SELECT 1 FROM json_each(?2, '$.channelIds') AS assigned
+              JOIN alert_channel AS channel ON channel.channel_id = assigned.value
+              WHERE channel.tenant_id = ?1 AND channel.enabled = 1
+            ))
           RETURNING tenant_id, id
         `,
         params: [
@@ -101,7 +128,14 @@ export function createAlertApiStore(
           ruleId,
         ],
       });
-      if (updated === null) throw new Error("alert rule not found");
+      if (updated === null) {
+        if (current.ruleType === "no-report" && mutation.enabled) {
+          throw new AlertValidationError(
+            "an enabled no-report rule requires at least one enabled delivery channel",
+          );
+        }
+        throw new Error("alert rule not found");
+      }
       assertTenantRow(updated, tenant, "alert rule update");
       return {
         ...current,
@@ -155,38 +189,91 @@ export function createAlertApiStore(
       return publicChannelFromRow(row, tenant);
     },
 
+    async updateChannel(tenantId, channelId, patch): Promise<AlertChannelRecord | null> {
+      const tenant = requiredTenant(tenantId);
+      if (!validChannelId(channelId)) throw new Error("alert channel ID is invalid");
+      const readChannel = () =>
+        database.first({
+          sql: `
+            SELECT tenant_id, channel_id, kind, enabled, target
+            FROM alert_channel
+            WHERE tenant_id = ? AND channel_id = ?
+          `,
+          params: [tenant, channelId],
+        });
+      const row = await readChannel();
+      if (row === null) return null;
+      const current = privateChannelFromRow(row, tenant);
+      if (row.enabled !== 0 && row.enabled !== 1) {
+        throw new Error("alert channel query returned an invalid row");
+      }
+      const target = patch.target ?? current.target;
+      if (
+        (patch.target !== undefined || patch.enabled === true) &&
+        !isApprovedAlertChannelTarget(current.kind, target, approvedExternalHosts)
+      ) {
+        throw new AlertValidationError("delivery channel is invalid");
+      }
+      const rotated = target !== current.target;
+      // Do not send the old destination's credentials to a replacement destination.
+      let headers = rotated && current.kind === "webhook" ? "[]" : null;
+      if (patch.headers !== undefined) {
+        if (current.kind !== "webhook") {
+          throw new AlertValidationError("only webhook delivery channels accept custom headers");
+        }
+        try {
+          headers = serializeCustomHeaders(patch.headers);
+        } catch {
+          throw new AlertValidationError("webhook custom headers are invalid");
+        }
+      }
+      const enabled = patch.enabled === undefined ? row.enabled : Number(patch.enabled);
+      // Check alternatives in the update itself so two pauses cannot both rely on each other.
+      const updated = await database.first({
+        sql: `
+          UPDATE alert_channel
+          SET enabled = ?3, target = ?4,
+              custom_headers_json = COALESCE(?5, custom_headers_json),
+              last_attempt_at = CASE WHEN ?6 = 1 THEN NULL ELSE last_attempt_at END,
+              last_outcome = CASE WHEN ?6 = 1 THEN NULL ELSE last_outcome END
+          WHERE tenant_id = ?1 AND channel_id = ?2
+            AND enabled = ?7 AND target = ?8 AND kind = ?9
+            AND (?3 = 1 OR enabled = 0 OR NOT ${noReportWouldLoseChannel})
+          RETURNING tenant_id, channel_id, kind, enabled, target, created_at,
+                    last_attempt_at, last_outcome
+        `,
+        params: [
+          tenant,
+          channelId,
+          enabled,
+          target,
+          headers,
+          rotated ? 1 : 0,
+          row.enabled,
+          current.target,
+          current.kind,
+        ],
+      });
+      if (updated !== null) return publicChannelFromRow(updated, tenant);
+      const latest = await readChannel();
+      if (latest === null) return null;
+      assertTenantRow(latest, tenant, "alert channel");
+      if (
+        latest.target !== current.target ||
+        latest.enabled !== row.enabled ||
+        latest.kind !== current.kind
+      ) {
+        throw new AlertChannelConflictError("Delivery channel changed; reload and try again");
+      }
+      throw new AlertValidationError(lastEnabledDeliveryRequired);
+    },
+
     async deleteChannel(tenantId, channelId): Promise<DeletedAlertChannel | null> {
       const tenant = requiredTenant(tenantId);
       if (!validChannelId(channelId)) throw new Error("alert channel ID is invalid");
-      const enabledNoReport = await database.first({
-        sql: `
-          SELECT tenant_id, id
-          FROM alert_rule
-          WHERE tenant_id = ?1
-            AND rule_type = 'no-report'
-            AND is_enabled = 1
-            AND EXISTS (
-              SELECT 1 FROM alert_channel
-              WHERE alert_channel.tenant_id = alert_rule.tenant_id
-                AND alert_channel.channel_id = ?2
-            )
-            AND json_array_length(json_extract(config_json, '$.channelIds')) = 1
-            AND EXISTS (
-              SELECT 1 FROM json_each(json_extract(config_json, '$.channelIds'))
-              WHERE value = ?2
-            )
-          LIMIT 1
-        `,
-        params: [tenant, channelId],
-      });
-      if (enabledNoReport !== null) {
-        assertTenantRow(enabledNoReport, tenant, "enabled no-report rule");
-        throw new AlertValidationError(
-          "an enabled no-report rule must retain at least one delivery channel",
-        );
-      }
       const updatedAt = currentTime().toISOString();
-      const [detachedRows = [], deletedRows = []] = await database.batch([
+      // The guard and both writes share the batch transaction. A refused delete detaches nothing.
+      const [detachedRows = [], deletedRows = [], remainingRows = []] = await database.batch([
         {
           sql: `
             UPDATE alert_rule
@@ -213,6 +300,7 @@ export function createAlertApiStore(
               ),
               updated_at = ?3
             WHERE tenant_id = ?1
+              AND NOT ${noReportWouldLoseChannel}
               AND EXISTS (
                 SELECT 1 FROM alert_channel
                 WHERE tenant_id = ?1 AND channel_id = ?2
@@ -237,16 +325,26 @@ export function createAlertApiStore(
         {
           sql: `
             DELETE FROM alert_channel
-            WHERE tenant_id = ? AND channel_id = ?
+            WHERE tenant_id = ?1 AND channel_id = ?2
+              AND NOT ${noReportWouldLoseChannel}
             RETURNING
               tenant_id, channel_id, kind, enabled, target, created_at,
               last_attempt_at, last_outcome
           `,
           params: [tenant, channelId],
         },
+        {
+          sql: `SELECT tenant_id FROM alert_channel WHERE tenant_id = ? AND channel_id = ?`,
+          params: [tenant, channelId],
+        },
       ]);
       const deletedRow = deletedRows[0];
-      if (deletedRow === undefined) return null;
+      if (deletedRow === undefined) {
+        const remaining = remainingRows[0];
+        if (remaining === undefined) return null;
+        assertTenantRow(remaining, tenant, "alert channel");
+        throw new AlertValidationError(lastEnabledDeliveryRequired);
+      }
       if (deletedRows.length !== 1) {
         throw new Error("alert channel delete returned multiple rows");
       }
@@ -385,7 +483,6 @@ function mergedRule(
   if (patch.parameters !== undefined && !validParameters(patch.parameters)) {
     throw new AlertValidationError("alert rule parameters are invalid");
   }
-  const severity = patch.severity ?? current.severity;
   const candidate = {
     ...current.config,
     ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
@@ -395,9 +492,10 @@ function mergedRule(
     parameters: {
       ...current.config.parameters,
       ...patch.parameters,
-      severity,
+      severity: patch.severity ?? current.severity,
     },
   };
+  const severity = severityFromConfig(candidate);
   let config;
   try {
     config = parseAlertRuleConfig(JSON.stringify(candidate), severity);
@@ -410,32 +508,6 @@ function mergedRule(
     enabled: patch.enabled ?? current.enabled,
     severity,
     config,
-  };
-}
-
-function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleRecord {
-  assertTenantRow(row, tenantId, "alert rule");
-  if (
-    !positiveInteger(row.id) ||
-    typeof row.rule_type !== "string" ||
-    row.rule_type.trim() === "" ||
-    !nullableString(row.subject_domain) ||
-    (isOneDomainRule(row.rule_type) &&
-      (row.subject_domain === null || row.subject_domain.trim() === "")) ||
-    (!isOneDomainRule(row.rule_type) && row.subject_domain !== null) ||
-    typeof row.config_json !== "string" ||
-    (row.is_enabled !== 0 && row.is_enabled !== 1)
-  ) {
-    throw new Error("alert rule query returned an invalid row");
-  }
-  const severity = severityFromConfig(row.config_json);
-  return {
-    ruleId: row.id,
-    ruleType: row.rule_type,
-    subjectDomain: row.subject_domain,
-    enabled: row.is_enabled === 1,
-    severity,
-    config: parseAlertRuleConfig(row.config_json, severity),
   };
 }
 
@@ -566,17 +638,6 @@ function targetPreview(kind: AlertChannelKind, target: string): string {
   return `${new URL(target).origin}/••••••••`;
 }
 
-function severityFromConfig(source: string): AlertSeverity {
-  const parsed: unknown = JSON.parse(source);
-  if (!isRecord(parsed)) throw new Error("alert rule config is invalid");
-  const parameters = parsed.parameters;
-  const severity =
-    isRecord(parameters) && parameters.severity !== undefined
-      ? parameters.severity
-      : parsed.severity;
-  return isSeverity(severity) ? severity : "info";
-}
-
 function requiredTenant(value: string): string {
   const tenant = value.trim();
   if (tenant === "") throw new Error("tenantId must not be empty");
@@ -604,10 +665,6 @@ function isChannelKind(value: unknown): value is AlertChannelKind {
   return value === "webhook" || value === "email" || value === "slack" || value === "teams";
 }
 
-function isSeverity(value: unknown): value is AlertSeverity {
-  return value === "critical" || value === "warn" || value === "info";
-}
-
 function validParameters(value: Readonly<Record<string, string | number | boolean>>): boolean {
   return (
     isRecord(value) &&
@@ -620,16 +677,8 @@ function validParameters(value: Readonly<Record<string, string | number | boolea
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function positiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-function nullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
 }
 
 function nullableCanonicalTimestamp(value: unknown): value is string | null {

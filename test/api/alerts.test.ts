@@ -39,6 +39,7 @@ function store(overrides: Partial<AlertApiStore> = {}): AlertApiStore {
         lastOutcome: null,
       }),
     ),
+    updateChannel: vi.fn(() => Promise.resolve(null)),
     deleteChannel: vi.fn(() => Promise.resolve(null)),
     testChannel: vi.fn(() => Promise.resolve(null)),
     listHistory: vi.fn(() => Promise.resolve([])),

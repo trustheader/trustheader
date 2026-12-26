@@ -265,6 +265,7 @@ describe("API v1 routing and authentication", () => {
       { method: "PATCH", path: "/api/v1/alerts/rules/:ruleId" },
       { method: "GET", path: "/api/v1/alerts/channels" },
       { method: "POST", path: "/api/v1/alerts/channels" },
+      { method: "PATCH", path: "/api/v1/alerts/channels/:channelId" },
       { method: "DELETE", path: "/api/v1/alerts/channels/:channelId" },
       { method: "POST", path: "/api/v1/alerts/channels/:channelId/test" },
       { method: "GET", path: "/api/v1/alerts/history" },

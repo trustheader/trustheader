@@ -1,4 +1,5 @@
 import { isValidAlertChannelTarget } from "../alerting/channel-target";
+import type { WebhookCustomHeader } from "../alerting/channels/webhook-delivery";
 import type { AlertRuleConfigV1 } from "../alerting/engine";
 import type {
   AlertDeliveryAttempt,
@@ -31,6 +32,8 @@ const DEFAULT_LIMIT = 50;
 const RULE_BODY_LIMIT_BYTES = 512 * 1024;
 /** One target of up to 2,048 characters, which take 12 KB when each is sent as a JSON escape. */
 const CHANNEL_BODY_LIMIT_BYTES = 16 * 1024;
+/** A destination and the full webhook header set, including room for JSON escapes. */
+const CHANNEL_PATCH_BODY_LIMIT_BYTES = 48 * 1024;
 
 export type AlertChannelKind = "webhook" | "email" | "slack" | "teams";
 export type AlertAttemptOutcome = "delivered" | "retryable-failure" | "permanent-failure";
@@ -73,6 +76,13 @@ export interface NewAlertChannel {
   readonly target: string;
 }
 
+export interface AlertChannelPatch {
+  readonly enabled?: boolean;
+  readonly target?: string;
+  /** A write-only replacement of the full webhook header set. */
+  readonly headers?: readonly WebhookCustomHeader[];
+}
+
 export interface DeletedAlertChannel {
   readonly channel: AlertChannelRecord;
   readonly detachedFromRules: readonly number[];
@@ -87,6 +97,11 @@ export interface AlertApiStore {
   ): Promise<AlertRuleRecord | null>;
   listChannels(tenantId: string): Promise<readonly AlertChannelRecord[]>;
   createChannel(tenantId: string, channel: NewAlertChannel): Promise<AlertChannelRecord>;
+  updateChannel(
+    tenantId: string,
+    channelId: string,
+    patch: AlertChannelPatch,
+  ): Promise<AlertChannelRecord | null>;
   deleteChannel(tenantId: string, channelId: string): Promise<DeletedAlertChannel | null>;
   testChannel(tenantId: string, channelId: string): Promise<AlertDeliveryAttempt | null>;
   listHistory(tenantId: string, query: AlertHistoryQuery): Promise<readonly AlertHistoryEntry[]>;
@@ -171,7 +186,16 @@ export async function handleAlertsRequest(
           ? resourceNotFound("Delivery channel not found")
           : apiSuccess({ attempt });
       }
-      if (request.method !== "DELETE") return apiMethodNotAllowed("DELETE");
+      if (request.method === "PATCH") {
+        const patch = await parseChannelPatch(request);
+        if (patch instanceof Response) return patch;
+        if (patch === null) return apiInvalidRequest();
+        const updated = await alerts.updateChannel(tenantId, channelId, patch);
+        return updated === null
+          ? resourceNotFound("Delivery channel not found")
+          : apiSuccess({ channel: publicChannel(updated) });
+      }
+      if (request.method !== "DELETE") return apiMethodNotAllowed("PATCH, DELETE");
       if (hasRequestBody(request)) return apiInvalidRequest();
       const deleted = await alerts.deleteChannel(tenantId, channelId);
       return deleted === null
@@ -197,9 +221,12 @@ export async function handleAlertsRequest(
     }
     return apiError(404, "route-not-found", "API route not found");
   } catch (error) {
+    if (error instanceof AlertChannelConflictError) {
+      return apiError(409, "invalid-request", error.message);
+    }
     if (
-      error instanceof AlertChannelConflictError ||
-      (error instanceof Error && /unique constraint|primary key constraint/iu.test(error.message))
+      error instanceof Error &&
+      /unique constraint|primary key constraint/iu.test(error.message)
     ) {
       return apiError(409, "invalid-request", "Delivery channel already exists");
     }
@@ -269,6 +296,35 @@ async function parseNewChannel(request: Request): Promise<NewAlertChannel | Resp
     kind: body.kind,
     target: body.target,
   };
+}
+
+async function parseChannelPatch(request: Request): Promise<AlertChannelPatch | Response | null> {
+  const body = await parseJsonRecord(request, CHANNEL_PATCH_BODY_LIMIT_BYTES);
+  if (body === null || body instanceof Response) return body;
+  const keys = Object.keys(body);
+  if (keys.length === 0 || keys.some((key) => !["enabled", "target", "headers"].includes(key))) {
+    return null;
+  }
+  const { enabled, target, headers } = body;
+  if (enabled !== undefined && typeof enabled !== "boolean") return null;
+  if (target !== undefined && typeof target !== "string") return null;
+  if (headers !== undefined && (!Array.isArray(headers) || !headers.every(isWebhookCustomHeader))) {
+    return null;
+  }
+  return {
+    ...(enabled === undefined ? {} : { enabled }),
+    ...(target === undefined ? {} : { target }),
+    ...(headers === undefined ? {} : { headers }),
+  };
+}
+
+function isWebhookCustomHeader(value: unknown): value is WebhookCustomHeader {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, ["name", "value"]) &&
+    typeof value.name === "string" &&
+    typeof value.value === "string"
+  );
 }
 
 async function parseJsonRecord(
