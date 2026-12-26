@@ -1015,8 +1015,8 @@ async function handleGetReportRecords(
     return apiInvalidRequest();
   }
 
-  const { listDmarcRows } = dependencies.reports;
-  if (listDmarcRows === undefined) {
+  const { listDmarcRows, hasDmarcRows } = dependencies.reports;
+  if (listDmarcRows === undefined || hasDmarcRows === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
   try {
@@ -1030,7 +1030,7 @@ async function handleGetReportRecords(
     const expired =
       rows.length === 0 &&
       report.recordCount > 0 &&
-      (offset === 0 || (await listDmarcRows(tenantId, reportId, 1, 0)).length === 0);
+      (offset === 0 || !(await hasDmarcRows(tenantId, reportId)));
     return apiSuccess({
       availability: expired ? "retention-expired" : "available",
       rows: rows.slice(0, limit),
