@@ -18,6 +18,7 @@ const ALERT_UIDS = [
   "dmarc-ingest-dlq-spike",
   "dmarc-ingest-dlq-terminal-record-fail",
   "dmarc-ingest-inbox-capacity-shed",
+  "dmarc-ingest-smtp-admission",
   "dmarc-retention-report-detail-backlog",
   "dmarc-retention-pre-resolution-backlog",
   "dmarc-ops-five-minute-cron-missed",
