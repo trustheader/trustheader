@@ -578,6 +578,59 @@ describe("application API integration", () => {
     }
   });
 
+  it.each([
+    { route: "domains", expectedReads: [] },
+    { route: "alerts/rules", expectedReads: ["approval", "signing"] },
+  ])(
+    "scopes alert Store reads and starts them together for $route",
+    async ({ route, expectedReads }) => {
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const reads: string[] = [];
+      const store = (name: string, value: string) => ({
+        async get() {
+          reads.push(name);
+          started.resolve();
+          await release.promise;
+          return value;
+        },
+      });
+      const statement = {
+        bind() {
+          return statement;
+        },
+        all: () => Promise.resolve({ results: [] }),
+        first: () => Promise.resolve(null),
+        run: () => Promise.resolve({}),
+      };
+      const response = handleAppRequest(
+        new Request(`https://dashboard.example.invalid/api/v1/${route}`, {
+          headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+        }),
+        {
+          ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+          ACCESS_POLICY_AUD: "a".repeat(32),
+          DEFAULT_TENANT_ID: "tenant-a",
+          AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
+          DB: { prepare: () => statement },
+          REPORTING_DOMAIN: "reports.example.invalid",
+          APPLICATION_BASE_URL: "https://dashboard.example.invalid",
+          WEBHOOK_SIGNING_SECRET_STORE: store("signing", "store-webhook-secret"),
+          ALERT_CHANNEL_APPROVED_HOSTS_STORE: store("approval", "[]"),
+        },
+        { verifyToken: () => Promise.resolve({ sub: "operator" }) },
+      );
+
+      // Inspect which reads started while neither binding could yet return a value.
+      await Promise.race([started.promise, response]);
+      const startedReads = [...reads].sort();
+      release.resolve();
+      expect((await response).status).toBe(200);
+      expect(startedReads).toEqual(expectedReads);
+      expect(reads.sort()).toEqual(expectedReads);
+    },
+  );
+
   it("mounts the tenant-scoped alert API store in the app Worker", async () => {
     const captured: { sql?: string; bindings?: unknown[] } = {};
     const statement = {
