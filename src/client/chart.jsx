@@ -9,7 +9,7 @@ import {
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { SVGRenderer } from "echarts/renderers";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { chartPaletteForTheme } from "./chart-palette.js";
 
 echarts.use([
@@ -78,26 +78,87 @@ export function echartsTheme(element, palette = "identity") {
   };
 }
 
-export function Chart({ option, label, className = "", palette = "identity" }) {
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function readReducedMotion() {
+  if (typeof globalThis.matchMedia !== "function") return false;
+  return Boolean(globalThis.matchMedia(REDUCED_MOTION_QUERY)?.matches);
+}
+
+function buildChartOption(option, reducedMotion) {
+  const aria = option.aria ? { ...option.aria, enabled: true } : { enabled: true };
+  if (reducedMotion) {
+    return {
+      ...option,
+      aria,
+      animation: false,
+      animationDuration: 0,
+      animationDurationUpdate: 0,
+    };
+  }
+  return {
+    ...option,
+    aria,
+    animation: option.animation ?? true,
+  };
+}
+
+export function Chart({ option, label, className = "", palette = "identity", controls = null }) {
   const container = useRef(null);
+  const chartRef = useRef(null);
+  const [reducedMotion, setReducedMotion] = useState(readReducedMotion);
+  const latestOptionRef = useRef(option);
+  latestOptionRef.current = option;
+  const latestReducedMotionRef = useRef(reducedMotion);
+  latestReducedMotionRef.current = reducedMotion;
+  const appliedRef = useRef({ chart: null, option: null, reducedMotion: null });
+
+  useEffect(() => {
+    if (typeof globalThis.matchMedia !== "function") return undefined;
+    const mediaQueryList = globalThis.matchMedia(REDUCED_MOTION_QUERY);
+    if (!mediaQueryList) return undefined;
+    const onChange = (event) => {
+      setReducedMotion(Boolean(event?.matches ?? mediaQueryList.matches));
+    };
+    setReducedMotion(Boolean(mediaQueryList.matches));
+    if (typeof mediaQueryList.addEventListener === "function") {
+      mediaQueryList.addEventListener("change", onChange);
+      return () => mediaQueryList.removeEventListener("change", onChange);
+    }
+    if (typeof mediaQueryList.addListener === "function") {
+      mediaQueryList.addListener(onChange);
+      return () => mediaQueryList.removeListener(onChange);
+    }
+    return undefined;
+  }, []);
 
   useEffect(() => {
     const element = container.current;
     if (element === null) return undefined;
     let chart = null;
-    const renderChart = () => {
+    const initChart = () => {
       if (chart !== null) chart.dispose();
       chart = echarts.init(element, echartsTheme(element, palette), {
         renderer: "svg",
       });
-      chart.setOption({ ...option, aria: { ...option.aria, enabled: true, description: label } });
+      chartRef.current = chart;
+      const nextOption = latestOptionRef.current;
+      const nextReducedMotion = latestReducedMotionRef.current;
+      chart.setOption(buildChartOption(nextOption, nextReducedMotion), {
+        notMerge: true,
+      });
+      appliedRef.current = {
+        chart,
+        option: nextOption,
+        reducedMotion: nextReducedMotion,
+      };
     };
-    renderChart();
+    initChart();
     const resizeObserver = new globalThis.ResizeObserver(() => chart?.resize());
     resizeObserver.observe(element);
     let themeObserver = null;
     if (typeof globalThis.MutationObserver === "function") {
-      themeObserver = new globalThis.MutationObserver(() => renderChart());
+      themeObserver = new globalThis.MutationObserver(() => initChart());
       const targets = new Set(
         [globalThis.document?.documentElement, element.closest("[data-theme]")].filter(Boolean),
       );
@@ -109,10 +170,30 @@ export function Chart({ option, label, className = "", palette = "identity" }) {
       resizeObserver.disconnect();
       themeObserver?.disconnect();
       chart?.dispose();
+      if (chartRef.current === chart) {
+        chartRef.current = null;
+      }
     };
-  }, [label, option, palette]);
+  }, [palette]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (chart === null) return;
+    if (
+      appliedRef.current.chart === chart &&
+      appliedRef.current.option === option &&
+      appliedRef.current.reducedMotion === reducedMotion
+    ) {
+      return;
+    }
+    chart.setOption(buildChartOption(option, reducedMotion), { notMerge: true });
+    appliedRef.current = { chart, option, reducedMotion };
+  }, [option, reducedMotion]);
 
   return (
-    <div className={`chart ${className}`.trim()} ref={container} role="img" aria-label={label} />
+    <div className={`chart ${className}`.trim()} role="group" aria-label={label}>
+      {controls}
+      <div className="chart-canvas min-h-[15rem] w-full min-w-0" ref={container} />
+    </div>
   );
 }

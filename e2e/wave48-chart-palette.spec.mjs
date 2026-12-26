@@ -37,7 +37,7 @@ for (const theme of themes) {
     ).toBe(true);
 
     const panel = page.locator('[aria-labelledby="compliance-trend-heading"]');
-    const chart = panel.locator('.compliance-trend-chart[role="img"]');
+    const chart = panel.locator(".compliance-trend-chart");
     await expect(chart).toBeVisible();
     await expect(chart).not.toHaveAttribute("aria-busy", "true");
     await expect(chart.locator("svg").first()).toBeVisible();

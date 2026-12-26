@@ -27,11 +27,11 @@ for (const theme of themes) {
     const charts = screen.locator('[data-v2-report-charts="alignment-and-source"]');
     await expect(charts).toBeVisible();
 
-    const outcomeChart = charts.getByRole("img", {
+    const outcomeChart = charts.getByRole("group", {
       name: "Authentication outcome chart",
       exact: true,
     });
-    const sourceChart = charts.getByRole("img", {
+    const sourceChart = charts.getByRole("group", {
       name: "Top sending sources chart",
       exact: true,
     });
@@ -88,11 +88,15 @@ for (const theme of themes) {
     const charts = screen.locator('[data-v2-report-charts="alignment-and-source"]');
     await expect(charts).toBeVisible();
     await expect(
-      charts.getByRole("img", { name: "Authentication outcome chart", exact: true }).locator("svg"),
+      charts
+        .getByRole("group", { name: "Authentication outcome chart", exact: true })
+        .locator("svg"),
     ).toBeVisible();
     if (populated.sourceCount >= 2) {
       await expect(
-        charts.getByRole("img", { name: "Top sending sources chart", exact: true }).locator("svg"),
+        charts
+          .getByRole("group", { name: "Top sending sources chart", exact: true })
+          .locator("svg"),
       ).toBeVisible();
     } else {
       test.info().annotations.push({

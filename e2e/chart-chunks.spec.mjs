@@ -34,13 +34,14 @@ test("the assessment route loads its split chart chunks and renders a nonblank c
   expect(assessmentResponse.ok()).toBe(true);
   expect(await responseCarriesComplianceTrend(assessmentResponse)).toBe(true);
 
-  const chart = page.locator(
-    '.compliance-trend-chart[role="img"][aria-label="Compliance trend chart"]',
-  );
+  const chart = page.locator('.compliance-trend-chart[aria-label="Compliance trend chart"]');
   await expect(chart).toBeVisible();
   await expect(chart).not.toHaveAttribute("aria-busy", "true");
 
-  const renderedSvg = chart.locator("svg").first();
+  const chartMount = chart.locator('[role="img"]').first();
+  await expect(chartMount).toHaveAttribute("aria-label", /This is a chart/u);
+
+  const renderedSvg = chartMount.locator("svg").first();
   await expect(renderedSvg).toBeVisible();
   expect(await renderedSvg.evaluate((svg) => svg.getElementsByTagName("*").length)).toBeGreaterThan(
     0,

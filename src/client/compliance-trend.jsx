@@ -1,11 +1,12 @@
 import { utcDate } from "./utc-date.ts";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 
 const Chart = lazy(() => import("./chart.jsx").then((module) => ({ default: module.Chart })));
 
 const RANGE_OPTIONS = [7, 30, 90];
 
 export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
+  const trendOption = useMemo(() => buildComplianceTrendOption(points), [points]);
   return (
     <section
       className="w-full max-w-full min-w-0 border-b border-border bg-surface"
@@ -51,7 +52,7 @@ export default function ComplianceTrend({ points, rangeDays, onRangeChange }) {
           className="compliance-trend-chart mx-3 mt-1 mb-3 min-h-[15rem] w-auto min-w-0"
           label="Compliance trend chart"
           palette="accent"
-          option={buildComplianceTrendOption(points)}
+          option={trendOption}
         />
       </Suspense>
 

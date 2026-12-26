@@ -39,7 +39,7 @@ for (const [theme, width] of appearances) {
     await expect(panel.locator('tbody tr[data-state="gap"]')).toHaveCount(
       trend.points.filter(/** @param {{gap:boolean}} point */ (point) => point.gap).length,
     );
-    const chart = panel.locator('.compliance-trend-chart[role="img"]');
+    const chart = panel.locator(".compliance-trend-chart");
     await expect(chart).not.toHaveAttribute("aria-busy", "true");
     await expect(chart.locator("svg").first()).toBeVisible();
     expect(
