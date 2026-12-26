@@ -35,9 +35,14 @@ describe("source drilldown component", () => {
         "",
         "",
       ),
-    ).toEqual({ error: "Use no more than 16 tags." });
+    ).toEqual({ field: "tags", error: "Use no more than 16 tags." });
     expect(normalizeSourceContext("", "x".repeat(1001), "")).toEqual({
+      field: "note",
       error: "Keep the note to 1,000 characters or fewer.",
+    });
+    expect(normalizeSourceContext("", "", "invalid")).toEqual({
+      field: "mutedUntil",
+      error: "Choose a valid mute end time or clear the field.",
     });
   });
 
@@ -168,6 +173,8 @@ describe("source drilldown component", () => {
     expect(markup).toContain("Never reviewed");
     expect(markup).toContain("No operator decision has been recorded");
     expect(markup).toContain('aria-label="Scrollable source authentication history"');
+    expect(markup).toMatch(/<th[^>]*scope="row"[^>]*>[^<]+ - [^<]+<\/th>/u);
+    expect(markup).toMatch(/<th[^>]*scope="row"[^>]*>example\.invalid<\/th>/u);
     expect(markup).toContain('tabindex="0"');
     expect(markup).toContain("focus-visible:outline-ring");
   });

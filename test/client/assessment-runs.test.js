@@ -95,6 +95,19 @@ describe("assessment run controls", () => {
     expect(markup).toContain("Assessment queued.");
   });
 
+  it("opts the assessment feedback link into persistent underlining (console accessibility)", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AssessmentRunControls, {
+        policyDomain,
+        state: {
+          status: "ready",
+          trigger: { kind: "success", message: "Run complete.", runId: 42 },
+        },
+      }),
+    );
+    expect(markup).toMatch(/<a[^>]*class="inline-link"[^>]*>Open run 42<\/a>/u);
+  });
+
   it("offers separate retry actions for history and selected-run detail failures", () => {
     const retryHistory = vi.fn();
     const retryDetail = vi.fn();
