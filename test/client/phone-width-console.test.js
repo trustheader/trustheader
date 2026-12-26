@@ -504,6 +504,19 @@ it.each([390, 768, 1023])(
       );
       const trigger = page.getByRole("button", { name: "Open navigation" });
       await browserExpect(trigger).toBeVisible();
+      const accessibility = await page.context().newCDPSession(page);
+      const skipLink = page.locator('a[href="#main-content"]');
+      // Playwright's role locator can include inert elements; check Chromium's accessibility tree.
+      async function skipLinkExposed() {
+        const { nodes } = await accessibility.send("Accessibility.getFullAXTree");
+        return nodes.some(
+          (node) =>
+            !node.ignored &&
+            node.role?.value === "link" &&
+            node.name?.value === "Skip to main content",
+        );
+      }
+      await browserExpect.poll(skipLinkExposed).toBe(true);
       const sidebar = page.getByRole("dialog", { name: "Application navigation" });
       const controlledId = await trigger.getAttribute("aria-controls");
       expect(controlledId).toBeTruthy();
@@ -515,8 +528,7 @@ it.each([390, 768, 1023])(
       await browserExpect(sidebar).toHaveAttribute("aria-modal", "true");
       await browserExpect(sidebar).toBeFocused();
       await browserExpect(column).toHaveJSProperty("inert", true);
-      await browserExpect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(0);
-      const skipLink = page.locator('a[href="#main-content"]');
+      await browserExpect.poll(skipLinkExposed).toBe(false);
       await skipLink.evaluate((element) => element.focus());
       await browserExpect(sidebar).toBeFocused();
       await browserExpect(page.getByRole("button", { name: "Close navigation" })).toHaveCount(1);
@@ -542,18 +554,24 @@ it.each([390, 768, 1023])(
       await page.keyboard.press("Escape");
       await browserExpect(sidebar).toHaveCount(0);
       await browserExpect(trigger).toBeFocused();
+      await browserExpect.poll(skipLinkExposed).toBe(true);
       await page.keyboard.press("Enter");
-      await page.locator(".sidebar-backdrop").click({ position: { x: width - 8, y: 8 } });
+      const backdrop = page.locator(".sidebar-backdrop");
+      await backdrop.click({ position: { x: width - 8, y: 8 } });
       await browserExpect(trigger).toBeFocused();
+      await browserExpect.poll(skipLinkExposed).toBe(true);
       await page.keyboard.press("Enter");
       await browserExpect(column).toHaveJSProperty("inert", true);
       await page.setViewportSize({ width: 1024, height: 844 });
       await browserExpect(page.locator("[inert]")).toHaveCount(0);
+      await browserExpect(backdrop).toHaveCount(0);
       await browserExpect(sidebar).toHaveCount(0);
       await browserExpect(
         page.getByRole("navigation", { name: "Primary navigation" }),
       ).toBeVisible();
-      await browserExpect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(1);
+      await browserExpect.poll(skipLinkExposed).toBe(true);
+      await skipLink.evaluate((element) => element.focus());
+      await browserExpect(skipLink).toBeFocused();
       await browserExpect(trigger).toBeHidden();
     });
   },
