@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 
 const Chart = lazy(() => import("./chart.jsx").then((module) => ({ default: module.Chart })));
 
@@ -61,8 +61,14 @@ export function buildSourceVolumeOption(rows) {
 }
 
 export default function ReportCharts({ alignment, sourceVolume }) {
-  const outcomeOption = buildAlignmentOutcomeOption(alignment.buckets);
-  const sourceOption = buildSourceVolumeOption(sourceVolume.rows);
+  const outcomeOption = useMemo(
+    () => buildAlignmentOutcomeOption(alignment.buckets),
+    [alignment.buckets],
+  );
+  const sourceOption = useMemo(
+    () => buildSourceVolumeOption(sourceVolume.rows),
+    [sourceVolume.rows],
+  );
   return (
     <section
       className="grid gap-6"
