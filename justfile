@@ -113,6 +113,7 @@ test-doc-contracts:
         test/alerting/rule-catalogue.test.ts \
         test/api/report-import.test.ts \
         test/docs/inbound-coverage.test.mjs \
+        test/docs/self-hosting-synthetic-checks.test.mjs \
         test/features/export/openapi.test.mjs \
         test/policy/capability-status.test.mjs \
         test/policy/docs-nav.test.mjs
