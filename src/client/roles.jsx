@@ -407,6 +407,7 @@ export function RolesView({
           describedBy="role-removal-consequence"
           labelledBy="role-removal-heading"
           onClose={onCancelRemove}
+          wrapFocus
         >
           <div className="grid gap-3 p-4">
             <h2 className="text-sm font-semibold text-ink" id="role-removal-heading">

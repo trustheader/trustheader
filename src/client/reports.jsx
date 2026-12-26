@@ -1504,6 +1504,7 @@ export function FailureReportControls({
           describedBy="failure-report-domain-purge-consequence"
           labelledBy="failure-report-domain-purge-heading"
           onClose={closePurge}
+          wrapFocus
         >
           <div className="grid gap-4 p-4">
             <h3 className="text-sm font-semibold text-ink" id="failure-report-domain-purge-heading">
@@ -1648,6 +1649,7 @@ export function FailureReportDetailView({
           describedBy="failure-report-delete-consequence"
           labelledBy="failure-report-delete-heading"
           onClose={onCancelDelete}
+          wrapFocus
         >
           <div className="grid gap-4 p-4">
             <h4 className="text-sm font-semibold text-ink" id="failure-report-delete-heading">

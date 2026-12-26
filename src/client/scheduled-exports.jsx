@@ -430,6 +430,7 @@ export function SelectedScheduleActions({
           describedBy="remove-schedule-dialog-consequence"
           labelledBy="remove-schedule-dialog-title"
           onClose={closeRemoveDialog}
+          wrapFocus
         >
           <div className="p-4">
             <h3 className="text-md font-semibold text-ink" id="remove-schedule-dialog-title">
