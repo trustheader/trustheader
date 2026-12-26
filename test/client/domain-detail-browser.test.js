@@ -266,6 +266,143 @@ describe("domain detail in Chromium", () => {
     });
   }, 60_000);
 
+  it("starts native domain confirmations on Cancel and preserves focus and the busy guard", async () => {
+    const finished = Promise.withResolvers();
+    await openFixture(
+      async (page, requests) => {
+        try {
+          await page.goto(`${origin}${recordsPath}`);
+          for (const [triggerName, dialogName] of [
+            ["Prepare testing policy", "Confirm testing policy preparation"],
+            ["Enforce without a readable incumbent", "Confirm enforce without incumbent"],
+            ["Remove domain", "Remove monitored domain"],
+          ]) {
+            const trigger = page.getByRole("button", { name: triggerName, exact: true });
+            const dialog = page.getByRole("alertdialog", { name: dialogName, exact: true });
+            await trigger.press("Enter");
+            const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+            await browserExpect(cancel).toBeFocused();
+            await page.keyboard.press("Escape");
+            await browserExpect(dialog).toHaveCount(0);
+            await browserExpect(trigger).toBeFocused();
+            await trigger.click();
+            await cancel.click();
+            await browserExpect(dialog).toHaveCount(0);
+            await browserExpect(trigger).toBeFocused();
+          }
+          expect(requests.filter((entry) => entry.startsWith("DELETE "))).toEqual([]);
+
+          await page.getByRole("button", { name: "Remove domain", exact: true }).press("Enter");
+          const dialog = page.getByRole("alertdialog", { name: "Remove monitored domain" });
+          await dialog.getByRole("button", { name: "Remove domain", exact: true }).click();
+          const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+          await browserExpect(cancel).toBeDisabled();
+          await page.keyboard.press("Escape");
+          await browserExpect(dialog).toBeVisible();
+          await browserExpect
+            .poll(() => requests.filter((entry) => entry.startsWith("DELETE ")))
+            .toEqual([`DELETE ${detailApi}`]);
+          finished.resolve();
+          await browserExpect(cancel).toBeEnabled();
+          await cancel.click();
+          await browserExpect(dialog).toHaveCount(0);
+          await browserExpect(
+            page.getByRole("button", { name: "Remove domain", exact: true }),
+          ).toBeFocused();
+        } finally {
+          finished.resolve();
+        }
+      },
+      async (route) => {
+        await finished.promise;
+        return route.fulfill({ status: 503, json: { status: "error" } });
+      },
+    );
+  }, 30_000);
+
+  it("starts a managed-record restore confirmation on Cancel and returns to its trigger", async () => {
+    await openFixture(async (page, requests) => {
+      const observedAt = "2026-11-30T12:00:00.000Z";
+      await page.route(`${origin}/api/v1/managed-records?policyDomain=${domain}`, (route) =>
+        route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              policyDomain: domain,
+              records: [
+                {
+                  recordKey: "example-spf",
+                  recordKind: "spf",
+                  recordName: domain,
+                  recordType: "TXT",
+                  management: "managed",
+                  previous: { state: "present", observedAt, values: ["v=spf1 -all"] },
+                  current: { state: "present", observedAt, values: ["v=spf1 ~all"] },
+                  restore: { available: true, value: "v=spf1 -all" },
+                },
+              ],
+            },
+          },
+        }),
+      );
+      await page.goto(`${origin}${recordsPath}/managed-records`);
+      const trigger = page.getByRole("button", { name: "Restore known-good value" });
+      const dialog = page.getByRole("alertdialog", {
+        name: "Restore the previous verified value?",
+      });
+      for (const dismiss of ["Escape", "Cancel"]) {
+        await trigger.press("Enter");
+        const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+        await browserExpect(cancel).toBeFocused();
+        if (dismiss === "Escape") await page.keyboard.press("Escape");
+        else await cancel.click();
+        await browserExpect(dialog).toHaveCount(0);
+        await browserExpect(trigger).toBeFocused();
+      }
+      expect(requests.filter((entry) => entry.startsWith("POST "))).toEqual([]);
+    });
+  }, 30_000);
+
+  it("puts Cancel first and focuses it when removing a role assignment", async () => {
+    await openFixture(async (page) => {
+      const identityKey = "automation-client";
+      await page.route(`${origin}/api/v1/roles`, (route) =>
+        route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              authorizationBootstrapOpen: true,
+              configuredAdmins: [],
+              currentIdentity: {
+                identityKey: "admin@example.invalid",
+                role: "admin",
+                source: "bootstrap-open",
+                bootstrapOpen: true,
+              },
+              assignments: [
+                {
+                  identityKey,
+                  role: "viewer",
+                  updatedAt: "2026-11-30T12:00:00.000Z",
+                  updatedBy: "admin@example.invalid",
+                },
+              ],
+            },
+          },
+        }),
+      );
+      await page.goto(`${origin}/roles`);
+      await page.getByRole("button", { name: `Edit role for ${identityKey}`, exact: true }).click();
+      await page
+        .getByRole("button", { name: "Remove role assignment", exact: true })
+        .press("Enter");
+      const actions = page.getByRole("button", { name: /^(Cancel|Confirm remove)$/u });
+      await browserExpect(actions).toHaveCount(2);
+      await browserExpect(actions.first()).toHaveAccessibleName("Cancel");
+      await browserExpect(actions.first()).toBeFocused();
+    });
+  }, 30_000);
+
   it("copies distinct DNS evidence and shows pending and terminal Verify feedback", async () => {
     const answer = Promise.withResolvers();
     await openFixture(
