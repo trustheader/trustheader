@@ -8,7 +8,7 @@ import {
   TabsTrigger,
   Textarea,
 } from "@m7kni/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { formatOperatorTimestamp, Timestamp } from "../../client/presentation.jsx";
 import { sourceDecisionLabel, sourceInclusionCopy } from "../../shared/operator-copy.ts";
@@ -356,10 +356,18 @@ function AuthenticationHistory({
           <tbody>
             {history.map((point) => (
               <tr className="border-b border-border hover:bg-hover" key={point.rowId}>
-                <td className={`${tableCellClass} font-mono text-xs`}>
+                <th
+                  className={`${tableCellClass} text-left font-mono text-xs font-normal`}
+                  scope="row"
+                >
                   {formatEpoch(point.periodStart)} - {formatEpoch(point.periodEnd)}
-                </td>
-                <td className={`${tableCellClass} font-mono text-xs`}>{point.policyDomain}</td>
+                </th>
+                <th
+                  className={`${tableCellClass} text-left font-mono text-xs font-normal`}
+                  scope="row"
+                >
+                  {point.policyDomain}
+                </th>
                 <td className={`${tableCellClass} font-mono tabular-nums`}>{point.messageCount}</td>
                 <td
                   className={tableCellClass}
@@ -432,15 +440,15 @@ export function normalizeSourceContext(tagsText, noteText, mutedUntilText) {
     ),
   ];
   if (tags.length > 16) {
-    return { error: "Use no more than 16 tags." };
+    return { field: "tags", error: "Use no more than 16 tags." };
   }
   if (noteText.length > 1000) {
-    return { error: "Keep the note to 1,000 characters or fewer." };
+    return { field: "note", error: "Keep the note to 1,000 characters or fewer." };
   }
   const note = noteText.trim();
   const mutedUntil = normalizedMuteTimestamp(mutedUntilText);
   if (mutedUntil === undefined) {
-    return { error: "Choose a valid mute end time or clear the field." };
+    return { field: "mutedUntil", error: "Choose a valid mute end time or clear the field." };
   }
   return {
     patch: { tags, note: note === "" ? null : note, mutedUntil },
@@ -452,7 +460,10 @@ export function SourceContextEditor({ decision, focusMute, hidden = false, onSav
   const [noteText, setNoteText] = useState(decision.note ?? "");
   const [mutedUntilText, setMutedUntilText] = useState(localDateTime(decision.mutedUntil));
   const [error, setError] = useState(null);
+  const errorId = useId();
   const muteInput = useRef(null);
+  const errorAttributes = (field) =>
+    error?.field === field ? { "aria-invalid": true, "aria-describedby": errorId } : {};
 
   useEffect(() => {
     if (focusMute) muteInput.current?.focus();
@@ -462,7 +473,7 @@ export function SourceContextEditor({ decision, focusMute, hidden = false, onSav
     event.preventDefault();
     const normalized = normalizeSourceContext(tagsText, noteText, mutedUntilText);
     if (normalized.error !== undefined) {
-      setError(normalized.error);
+      setError(normalized);
       return;
     }
     setError(null);
@@ -490,6 +501,7 @@ export function SourceContextEditor({ decision, focusMute, hidden = false, onSav
           className="h-7 min-h-0"
           id="source-tags"
           name="source-tags"
+          {...errorAttributes("tags")}
           onChange={(event) => setTagsText(event.currentTarget.value)}
           value={tagsText}
         />
@@ -503,6 +515,7 @@ export function SourceContextEditor({ decision, focusMute, hidden = false, onSav
           className="h-7 min-h-0"
           id="source-muted-until"
           name="source-muted-until"
+          {...errorAttributes("mutedUntil")}
           onChange={(event) => setMutedUntilText(event.currentTarget.value)}
           ref={muteInput}
           type="datetime-local"
@@ -529,13 +542,14 @@ export function SourceContextEditor({ decision, focusMute, hidden = false, onSav
           id="source-note"
           maxLength={1000}
           name="source-note"
+          {...errorAttributes("note")}
           onChange={(event) => setNoteText(event.currentTarget.value)}
           value={noteText}
         />
       </Field>
       {error === null ? null : (
-        <p className="text-sm text-fail" role="alert">
-          {error}
+        <p className="text-sm text-fail" id={errorId} role="alert">
+          {error.error}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

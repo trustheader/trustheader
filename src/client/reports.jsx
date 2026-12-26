@@ -741,6 +741,7 @@ function ReportListEvidence({
 
 function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) {
   const [reasonError, setReasonError] = useState("");
+  const reasonErrorId = useId();
   const authenticity = report.authenticity;
   const pending = result?.state === "pending";
   if (
@@ -774,6 +775,8 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
       <label className="grid gap-1 text-xs text-ink-muted">
         Operator reason
         <textarea
+          aria-describedby={reasonError ? reasonErrorId : undefined}
+          aria-invalid={reasonError ? true : undefined}
           className="min-h-16 rounded-sm border border-strong bg-raised px-3 py-2 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
           disabled={pending}
           name="reason"
@@ -785,7 +788,7 @@ function AuthenticityOverrideDetail({ report, onAuthenticityOverride, result }) 
         />
       </label>
       {reasonError === "" ? null : (
-        <p className="text-sm text-fail" role="alert">
+        <p className="text-sm text-fail" id={reasonErrorId} role="alert">
           {reasonError}
         </p>
       )}
