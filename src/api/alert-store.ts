@@ -11,9 +11,11 @@ import {
   attemptFromRow,
   isAttemptOutcome,
   isCanonicalTimestamp,
+  isRecord,
+  isSeverity,
+  ruleFromRow,
+  severityFromConfig,
 } from "../alerting/repository";
-import { isOneDomainRule } from "../alerting/rule-catalogue";
-import type { AlertSeverity } from "../shared/types";
 import { chunkArray } from "./d1-chunks";
 import type {
   AlertApiStore,
@@ -480,7 +482,6 @@ function mergedRule(
   if (patch.parameters !== undefined && !validParameters(patch.parameters)) {
     throw new AlertValidationError("alert rule parameters are invalid");
   }
-  const severity = patch.severity ?? current.severity;
   const candidate = {
     ...current.config,
     ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
@@ -490,9 +491,10 @@ function mergedRule(
     parameters: {
       ...current.config.parameters,
       ...patch.parameters,
-      severity,
+      severity: patch.severity ?? current.severity,
     },
   };
+  const severity = severityFromConfig(candidate);
   let config;
   try {
     config = parseAlertRuleConfig(JSON.stringify(candidate), severity);
@@ -505,32 +507,6 @@ function mergedRule(
     enabled: patch.enabled ?? current.enabled,
     severity,
     config,
-  };
-}
-
-function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleRecord {
-  assertTenantRow(row, tenantId, "alert rule");
-  if (
-    !positiveInteger(row.id) ||
-    typeof row.rule_type !== "string" ||
-    row.rule_type.trim() === "" ||
-    !nullableString(row.subject_domain) ||
-    (isOneDomainRule(row.rule_type) &&
-      (row.subject_domain === null || row.subject_domain.trim() === "")) ||
-    (!isOneDomainRule(row.rule_type) && row.subject_domain !== null) ||
-    typeof row.config_json !== "string" ||
-    (row.is_enabled !== 0 && row.is_enabled !== 1)
-  ) {
-    throw new Error("alert rule query returned an invalid row");
-  }
-  const severity = severityFromConfig(row.config_json);
-  return {
-    ruleId: row.id,
-    ruleType: row.rule_type,
-    subjectDomain: row.subject_domain,
-    enabled: row.is_enabled === 1,
-    severity,
-    config: parseAlertRuleConfig(row.config_json, severity),
   };
 }
 
@@ -661,17 +637,6 @@ function targetPreview(kind: AlertChannelKind, target: string): string {
   return `${new URL(target).origin}/••••••••`;
 }
 
-function severityFromConfig(source: string): AlertSeverity {
-  const parsed: unknown = JSON.parse(source);
-  if (!isRecord(parsed)) throw new Error("alert rule config is invalid");
-  const parameters = parsed.parameters;
-  const severity =
-    isRecord(parameters) && parameters.severity !== undefined
-      ? parameters.severity
-      : parsed.severity;
-  return isSeverity(severity) ? severity : "info";
-}
-
 function requiredTenant(value: string): string {
   const tenant = value.trim();
   if (tenant === "") throw new Error("tenantId must not be empty");
@@ -699,10 +664,6 @@ function isChannelKind(value: unknown): value is AlertChannelKind {
   return value === "webhook" || value === "email" || value === "slack" || value === "teams";
 }
 
-function isSeverity(value: unknown): value is AlertSeverity {
-  return value === "critical" || value === "warn" || value === "info";
-}
-
 function validParameters(value: Readonly<Record<string, string | number | boolean>>): boolean {
   return (
     isRecord(value) &&
@@ -715,16 +676,8 @@ function validParameters(value: Readonly<Record<string, string | number | boolea
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function positiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-function nullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
 }
 
 function nullableCanonicalTimestamp(value: unknown): value is string | null {

@@ -910,7 +910,8 @@ function deliveryStateFromValue(value: unknown): AlertEventDeliveryState {
   return value;
 }
 
-function isSeverity(value: unknown): value is AlertSeverity {
+/** Tests a severity at the alert persistence boundary. */
+export function isSeverity(value: unknown): value is AlertSeverity {
   return value === "critical" || value === "warn" || value === "info";
 }
 
@@ -933,7 +934,8 @@ function isNullableStatusCode(value: unknown): value is number | null {
   );
 }
 
-function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleRecord {
+/** Validates a stored alert rule and returns its configuration for the owning tenant. */
+export function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleRecord {
   if (row.tenant_id !== tenantId) {
     throw new Error("alert rule query crossed its tenant boundary");
   }
@@ -963,18 +965,18 @@ function ruleFromRow(row: Record<string, unknown>, tenantId: string): AlertRuleR
   };
 }
 
-function severityFromConfig(source: string): AlertSeverity {
-  const value: unknown = JSON.parse(source);
+/** Reads severity from a stored or merged rule, including the legacy top-level field. */
+export function severityFromConfig(
+  source: string | Readonly<Record<string, unknown>>,
+): AlertSeverity {
+  const value: unknown = typeof source === "string" ? JSON.parse(source) : source;
   if (!isRecord(value)) throw new Error("rule config must be an object");
   const parameters = value.parameters;
   const candidate =
     isRecord(parameters) && parameters.severity !== undefined
       ? parameters.severity
       : value.severity;
-  if (candidate === "critical" || candidate === "warn" || candidate === "info") {
-    return candidate;
-  }
-  return "info";
+  return isSeverity(candidate) ? candidate : "info";
 }
 
 function requiredTenant(value: string): string {
@@ -983,6 +985,7 @@ function requiredTenant(value: string): string {
   return tenant;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Distinguishes a rule configuration object from other JSON values. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
