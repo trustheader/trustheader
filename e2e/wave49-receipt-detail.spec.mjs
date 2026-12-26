@@ -23,13 +23,18 @@ for (const theme of themes) {
     await trigger.click();
 
     const detail = screen.locator("#report-evidence-detail");
-    await expect(detail.getByRole("status")).toHaveText("Loading receipt evidence…");
+    await expect(
+      detail.getByRole("status").filter({ hasText: "Loading receipt evidence…" }),
+    ).toBeVisible();
+    await expect(detail).toBeFocused();
+    const close = detail.getByRole("button", { name: "Close receipt evidence" });
+    await close.focus();
     releaseEvidence();
     await expect(
       detail.getByRole("heading", { name: "Receipt evidence for report 12" }),
     ).toBeVisible();
-    await expect(detail).toBeFocused();
     await expect(detail.getByLabel("Canonical report summary")).toBeVisible();
+    await expect(close).toBeFocused();
     await expect(detail.getByText("Recorded at receipt", { exact: true })).toBeVisible();
     await expect(detail.getByText("SHA-256", { exact: true })).toBeVisible();
     await expect(detail.getByText("Stored byte size", { exact: true })).toBeVisible();
@@ -88,7 +93,9 @@ async function installFixtures(page) {
     else if (url.pathname === "/api/v1/reports" && url.searchParams.has("limit")) {
       data = { reports: [reportFixture()], nextCursor: null };
     } else if (url.pathname === "/api/v1/reports/12") data = { report: summaryFixture() };
-    else if (url.pathname === "/api/v1/reports/12/evidence") {
+    else if (url.pathname === "/api/v1/reports/12/records") {
+      data = { availability: "retention-expired", rows: [], nextOffset: null };
+    } else if (url.pathname === "/api/v1/reports/12/evidence") {
       await evidenceGate;
       data = { evidence: evidenceFixture() };
     } else {

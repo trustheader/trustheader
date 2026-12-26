@@ -4996,6 +4996,81 @@
         }
       }
     },
+    "/api/v1/reports/{reportId}/records": {
+      "get": {
+        "operationId": "listDmarcReportRecords",
+        "description": "Reads parsed DMARC aggregate records for one report in the authorised caller's tenant. Order is descending message count, then ascending record ID. Parsed detail can expire independently of the raw archive.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ReportId" },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Use nextOffset from the previous page, or omit for the first page.",
+            "schema": { "type": "integer", "minimum": 0, "default": 0 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of parsed records or an explicit retention-expired state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/SuccessEnvelope" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["availability", "rows", "nextOffset"],
+                          "properties": {
+                            "availability": { "enum": ["available", "retention-expired"] },
+                            "rows": {
+                              "type": "array",
+                              "maxItems": 100,
+                              "items": {
+                                "type": "object",
+                                "required": [
+                                  "rowId",
+                                  "sourceIp",
+                                  "count",
+                                  "disposition",
+                                  "dkimEvaluated",
+                                  "spfEvaluated",
+                                  "headerFrom"
+                                ],
+                                "properties": {
+                                  "rowId": { "type": "integer", "minimum": 1 },
+                                  "sourceIp": { "type": "string" },
+                                  "count": { "type": "integer", "minimum": 0 },
+                                  "disposition": { "type": ["string", "null"] },
+                                  "dkimEvaluated": { "type": ["string", "null"] },
+                                  "spfEvaluated": { "type": ["string", "null"] },
+                                  "headerFrom": { "type": ["string", "null"] }
+                                },
+                                "additionalProperties": false
+                              }
+                            },
+                            "nextOffset": { "type": ["integer", "null"], "minimum": 1 }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      }
+    },
     "/api/v1/reports/{reportId}/raw": {
       "get": {
         "operationId": "downloadRawReport",

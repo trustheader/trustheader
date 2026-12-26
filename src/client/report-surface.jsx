@@ -62,8 +62,9 @@ export function reportSurfacePath(filters) {
   return `/api/v1/report-surface?${parameters.toString()}`;
 }
 
-export function reportCollectionPath(policyDomain) {
+function reportCollectionPath(policyDomain, cursor) {
   const parameters = new globalThis.URLSearchParams({ policyDomain, limit: "100" });
+  if (cursor !== null) parameters.set("cursor", cursor);
   return `/api/v1/reports?${parameters.toString()}`;
 }
 
@@ -92,8 +93,11 @@ export function ReportSurfacePage({
   const filters = reportFilters(search, scopedPolicyDomain);
   const path = scopedPolicyDomain === null ? null : reportSurfacePath(filters);
   const state = useSurface(path);
+  const [archive, setArchive] = useState({ policyDomain: null, cursors: [] });
+  const archiveCursors = archive.policyDomain === scopedPolicyDomain ? archive.cursors : [];
+  const archiveCursor = archiveCursors.at(-1) ?? null;
   const reportIndex = useSurface(
-    scopedPolicyDomain === null ? null : reportCollectionPath(scopedPolicyDomain),
+    scopedPolicyDomain === null ? null : reportCollectionPath(scopedPolicyDomain, archiveCursor),
   );
   const sourceEntities = useSurface(scopedPolicyDomain === null ? null : "/api/v1/source-entities");
   const [importOutcomes, setImportOutcomes] = useState([]);
@@ -289,6 +293,19 @@ export function ReportSurfacePage({
         reprocessingReportId={reprocessingReportId}
         reprocessResults={reprocessResults}
         reportIndex={reportIndex}
+        archivePage={archiveCursors.length + 1}
+        onNextArchivePage={(cursor) =>
+          setArchive({
+            policyDomain: scopedPolicyDomain,
+            cursors: [...archiveCursors, cursor],
+          })
+        }
+        onPreviousArchivePage={() =>
+          setArchive({
+            policyDomain: scopedPolicyDomain,
+            cursors: archiveCursors.slice(0, -1),
+          })
+        }
         evidenceAvailability={
           state.data.alignment?.evidenceAvailability ??
           state.data.sourceVolume?.evidenceAvailability ??

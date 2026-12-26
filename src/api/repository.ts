@@ -1,4 +1,5 @@
-import { assertTenantScopedSql, type TenantDatabase } from "../data/tenant";
+import { messageCountSql } from "../data/message-counts";
+import { assertTenantScopedSql, prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import {
   createD1ReporterCoverageRepository,
   type ReporterCoverageRepository,
@@ -25,13 +26,32 @@ export interface ApiReportSummary {
   readonly recordCount: number;
 }
 
-export interface TenantReportStore {
+interface DmarcReportRow {
+  readonly rowId: number;
+  readonly sourceIp: string;
+  readonly count: number;
+  readonly disposition: string | null;
+  readonly dkimEvaluated: string | null;
+  readonly spfEvaluated: string | null;
+  readonly headerFrom: string | null;
+}
+
+interface DmarcReportRowReader {
+  listDmarcRows?(
+    tenantId: string,
+    reportId: number,
+    limit: number,
+    offset: number,
+  ): Promise<readonly DmarcReportRow[]>;
+}
+
+export interface TenantReportStore extends DmarcReportRowReader {
   listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
   findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
   listReporterCoverage?: ReporterCoverageRepository["listReporterCoverage"];
 }
 
-export interface ApiReportRepository {
+export interface ApiReportRepository extends DmarcReportRowReader {
   listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
   findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
   listReporterCoverage?(
@@ -147,6 +167,60 @@ const assessmentFindingsSql = `
   ORDER BY check_id
 `;
 
+/** Read a bounded page of parsed DMARC records; the caller authorises the parent report. */
+export async function readDmarcReportRows(
+  database: TenantDatabase,
+  tenantId: string,
+  reportId: number,
+  limit: number,
+  offset: number,
+): Promise<readonly DmarcReportRow[]> {
+  if (
+    !isPositiveInteger(reportId) ||
+    !isPositiveInteger(limit) ||
+    limit > 101 ||
+    !isNonNegativeInteger(offset)
+  ) {
+    throw new Error("Report records query is invalid");
+  }
+  const { results } = await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT tenant_id, id, source_ip, ${messageCountSql("count")} AS count,
+            disposition, dkim_evaluated, spf_evaluated, header_from
+     FROM dmarc_row
+     WHERE tenant_id = ? AND report_id = ?
+     ORDER BY count DESC, id ASC
+     LIMIT ? OFFSET ?`,
+    [reportId, limit, offset],
+  ).all();
+  return results.map((row) => {
+    if (!isRecord(row) || row.tenant_id !== tenantId) {
+      throw new Error("Report records query crossed its tenant boundary");
+    }
+    if (
+      !isPositiveInteger(row.id) ||
+      typeof row.source_ip !== "string" ||
+      !isNonNegativeInteger(row.count) ||
+      !isNullableString(row.disposition) ||
+      !isNullableString(row.dkim_evaluated) ||
+      !isNullableString(row.spf_evaluated) ||
+      !isNullableString(row.header_from)
+    ) {
+      throw new Error("Report records query returned an invalid row");
+    }
+    return {
+      rowId: row.id,
+      sourceIp: row.source_ip,
+      count: row.count,
+      disposition: row.disposition,
+      dkimEvaluated: row.dkim_evaluated,
+      spfEvaluated: row.spf_evaluated,
+      headerFrom: row.header_from,
+    };
+  });
+}
+
 export function createD1TenantReportStore(database: TenantDatabase): TenantReportStore {
   const reporterCoverage = createD1ReporterCoverageRepository(database);
   return {
@@ -174,6 +248,8 @@ export function createD1TenantReportStore(database: TenantDatabase): TenantRepor
       ).first();
       return row === null ? null : reportSummaryFromRow(row, scopedTenantId);
     },
+    listDmarcRows: (tenantId, reportId, limit, offset) =>
+      readDmarcReportRows(database, requiredTenantId(tenantId), reportId, limit, offset),
     listReporterCoverage: reporterCoverage.listReporterCoverage,
   };
 }
@@ -201,6 +277,7 @@ export function createApiReportRepository(store: TenantReportStore): ApiReportRe
       }
       return store.findReport(scopedTenantId, reportId);
     },
+    ...(store.listDmarcRows === undefined ? {} : { listDmarcRows: store.listDmarcRows }),
     ...(listReporterCoverage === undefined
       ? {}
       : {

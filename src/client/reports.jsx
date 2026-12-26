@@ -7,7 +7,7 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { parameter, useLoad } from "./surface-shared.jsx";
+import { parameter, requestData, useLoad } from "./surface-shared.jsx";
 import {
   AlignmentBreakdownView,
   ReportBrowserView,
@@ -98,6 +98,9 @@ export default function ReportsPage({
   reprocessResults = {},
   reportIndex = { status: "idle", retry: undefined },
   onRetryReportIndex = undefined,
+  archivePage = 1,
+  onNextArchivePage = undefined,
+  onPreviousArchivePage = undefined,
   evidenceAvailability = "available",
   request = defaultFetch,
 }) {
@@ -109,7 +112,9 @@ export default function ReportsPage({
   const [authenticityOverrideResults, setAuthenticityOverrideResults] = useState({});
   const [authenticityViews, setAuthenticityViews] = useState({});
   // A new object each time evidence is opened, so opening the same report reads it again.
-  const [reviewed, setReviewed] = useState(/** @type {{reportId:number}|null} */ (null));
+  const [reviewed, setReviewed] = useState(
+    /** @type {{reportId:number,reportType:string}|null} */ (null),
+  );
   const reviewedEvidence = useLoad(
     useMemo(
       () =>
@@ -138,8 +143,8 @@ export default function ReportsPage({
   const [visibleFailureReports, setVisibleFailureReports] = useState(failureReports);
   useEffect(() => setVisibleFailureReports(failureReports), [failureReports]);
   useEffect(() => {
-    if (reportEvidenceState.state !== "idle") reportEvidenceRef.current?.focus();
-  }, [reportEvidenceState.state]);
+    if (reviewed !== null) reportEvidenceRef.current?.focus();
+  }, [reviewed]);
   useEffect(() => {
     if (!pendingImportFocus.current || activeTab !== "reports") return;
     pendingImportFocus.current = false;
@@ -189,7 +194,7 @@ export default function ReportsPage({
   };
   const reviewReportEvidence = (report, trigger) => {
     reportEvidenceTriggerRef.current = trigger;
-    setReviewed({ reportId: report.id });
+    setReviewed({ reportId: report.id, reportType: report.reportType });
   };
   const closeReportEvidence = () => {
     setReviewed(null);
@@ -275,10 +280,6 @@ export default function ReportsPage({
           separately; operator-included means an operator admitted the report after review, not that
           its receipt became authentic.
         </p>
-        <ReportIndexCoverage
-          state={reportIndex}
-          onRetry={onRetryReportIndex ?? reportIndex.retry}
-        />
       </section>
 
       <Tabs className="min-w-0 flex-col" value={activeTab} onValueChange={setActiveTab}>
@@ -324,23 +325,43 @@ export default function ReportsPage({
               }
             />
             <EvidenceAvailabilityNotice availability={evidenceAvailability} />
+            <ReportArchivePages
+              state={reportIndex}
+              page={archivePage}
+              onNext={onNextArchivePage}
+              onPrevious={onPreviousArchivePage}
+              onRetry={onRetryReportIndex ?? reportIndex.retry}
+              onReview={reviewReportEvidence}
+              reviewedReportId={reviewed?.reportId}
+            />
             {reportEvidenceState.state === "idle" ? null : (
               <ReportEvidenceDetail
                 ref={reportEvidenceRef}
                 evidenceState={reportEvidenceState}
                 onClose={closeReportEvidence}
                 rowDetails={
-                  <ReportListEvidence
-                    report={displayedReports.find(({ id }) => id === reportEvidenceState.reportId)}
-                    onReprocess={onReprocess}
-                    reprocessingReportId={reprocessingReportId}
-                    reprocessResult={reprocessResults[reportEvidenceState.reportId]}
-                    onAuthenticityOverride={applyAuthenticityOverride}
-                    authenticityOverrideResult={
-                      authenticityOverrideResults[reportEvidenceState.reportId]
-                    }
-                    hasReceiptEvidence={reportEvidenceState.evidence?.evidenceRecorded === true}
-                  />
+                  <>
+                    {reviewed?.reportType === "dmarc-aggregate" ? (
+                      <DmarcReportRecords
+                        key={reviewed.reportId}
+                        reportId={reviewed.reportId}
+                        request={request}
+                      />
+                    ) : null}
+                    <ReportListEvidence
+                      report={displayedReports.find(
+                        ({ id }) => id === reportEvidenceState.reportId,
+                      )}
+                      onReprocess={onReprocess}
+                      reprocessingReportId={reprocessingReportId}
+                      reprocessResult={reprocessResults[reportEvidenceState.reportId]}
+                      onAuthenticityOverride={applyAuthenticityOverride}
+                      authenticityOverrideResult={
+                        authenticityOverrideResults[reportEvidenceState.reportId]
+                      }
+                      hasReceiptEvidence={reportEvidenceState.evidence?.evidenceRecorded === true}
+                    />
+                  </>
                 }
               />
             )}
@@ -905,7 +926,62 @@ export const FAILURE_REPORT_DELETION_NOTICE =
 export const FAILURE_REPORT_DOMAIN_PURGE_NOTICE =
   "Permanently deletes up to 16 failure reports for this policy domain per request. Each deletion removes the same raw and derived data as single-report deletion. Reports for other policy domains are not removed; repeat only when the result says more remain.";
 
-export function ReportIndexCoverage({ state, onRetry = undefined }) {
+function ReportArchivePages({
+  state,
+  page,
+  onNext,
+  onPrevious,
+  onRetry,
+  onReview,
+  reviewedReportId,
+}) {
+  if (state.status === "idle") return null;
+  const reports =
+    state.status === "ready" && Array.isArray(state.data?.reports) ? state.data.reports : [];
+  const cursor = state.status === "ready" ? state.data?.nextCursor : null;
+  return (
+    <div className="grid min-w-0 gap-3 px-6 py-4 text-sm text-ink-soft">
+      <ReportIndexCoverage state={state} page={page} onRetry={onRetry} />
+      <details className="min-w-0">
+        <summary className="cursor-pointer font-medium text-ink">
+          Browse reports by receipt time
+        </summary>
+        <p className="my-2">All reports for this domain, without the filters above.</p>
+        <div
+          className="flex flex-wrap items-center gap-3"
+          aria-label="Report archive pages"
+          role="group"
+        >
+          <Button disabled={page <= 1 || state.status === "loading"} onClick={onPrevious}>
+            Previous archive page
+          </Button>
+          <p role="status">Page {page}</p>
+          <Button disabled={!isText(cursor)} onClick={() => onNext(cursor)}>
+            Next archive page
+          </Button>
+        </div>
+        <ul className="mt-3 divide-y divide-border">
+          {reports.map((report) => (
+            <li key={report.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0 break-words">
+                {reportTypeLabel(report.reportType)} · <Timestamp value={report.receivedAt} />
+              </span>
+              <Button
+                aria-controls="report-evidence-detail"
+                aria-expanded={reviewedReportId === report.id}
+                onClick={(event) => onReview(report, event.currentTarget)}
+              >
+                View report {report.id}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+export function ReportIndexCoverage({ state, page = 1, onRetry = undefined }) {
   if (state.status === "idle") return null;
   if (state.status === "loading") {
     return (
@@ -950,7 +1026,8 @@ export function ReportIndexCoverage({ state, onRetry = undefined }) {
   }
   return (
     <p className="font-mono text-xs text-ink-muted" aria-label="Report archive index coverage">
-      Report archive index: {String(reports.length)} newest summaries loaded for this domain.{" "}
+      Report archive index: {String(reports.length)} {page === 1 ? "newest " : ""}summaries loaded
+      for this domain.{" "}
       {nextCursor === null
         ? "This is the final page."
         : "More summaries are available through the next archive-index page."}
@@ -999,6 +1076,111 @@ export function ReportEvidenceDetail({ ref, evidenceState, onClose, rowDetails =
       <Button intent="ghost" onClick={onClose}>
         Close receipt evidence
       </Button>
+    </section>
+  );
+}
+
+const reportRecordsPageSize = 25;
+const reportRecordColumns = [
+  ["sourceIp", "Source IP"],
+  ["count", "Messages"],
+  ["disposition", "Disposition"],
+  ["dkimEvaluated", "DKIM alignment"],
+  ["spfEvaluated", "SPF alignment"],
+  ["headerFrom", "Header From"],
+];
+
+function DmarcReportRecords({ reportId, request }) {
+  const [offset, setOffset] = useState(0);
+  const state = useLoad(
+    useMemo(
+      () => (signal) =>
+        requestData(
+          `/api/v1/reports/${String(reportId)}/records?limit=${reportRecordsPageSize}&offset=${offset}`,
+          {
+            request,
+            signal,
+            invalidResponseError: "The parsed records response was invalid.",
+            validate: (data) =>
+              Array.isArray(data?.rows) &&
+              data.rows.length <= reportRecordsPageSize &&
+              (data.availability === "retention-expired"
+                ? data.rows.length === 0 && data.nextOffset === null
+                : data.availability === "available" &&
+                  (data.nextOffset === null ||
+                    (Number.isSafeInteger(data.nextOffset) && data.nextOffset > offset))),
+          },
+        ),
+      [offset, reportId, request],
+    ),
+  );
+  const data = state.data;
+  return (
+    <section className="grid min-w-0 gap-3 text-sm" aria-labelledby="report-records-heading">
+      <h4 className="font-semibold text-ink" id="report-records-heading">
+        Parsed DMARC records
+      </h4>
+      {state.status === "loading" ? <p role="status">Loading parsed records…</p> : null}
+      {state.status === "error" ? (
+        <ErrorState
+          title="Parsed records are unavailable"
+          action={<Button onClick={state.retry}>Try again</Button>}
+        >
+          {state.detail}
+        </ErrorState>
+      ) : null}
+      {data?.availability === "retention-expired" ? (
+        <p role="status">Retention expired for this report's parsed records.</p>
+      ) : data?.rows.length === 0 ? (
+        <p role="status">
+          {offset === 0 ? "This report has no parsed records." : "No more parsed records."}
+        </p>
+      ) : data === undefined ? null : (
+        <div className="phone-list w-full min-w-0">
+          <PhoneTable.Table
+            className="w-full border-collapse text-left text-sm"
+            aria-labelledby="report-records-heading"
+          >
+            <PhoneTable.Head>
+              <PhoneTable.Row>
+                {reportRecordColumns.map(([key, label]) => (
+                  <PhoneTable.Heading className={tableHeadClass} key={key} scope="col">
+                    {label}
+                  </PhoneTable.Heading>
+                ))}
+              </PhoneTable.Row>
+            </PhoneTable.Head>
+            <PhoneTable.Body>
+              {data.rows.map((row) => (
+                <PhoneTable.Row className="border-b border-border" key={row.rowId}>
+                  <PhoneTable.Heading className={tableCellClass} scope="row">
+                    {row.sourceIp}
+                  </PhoneTable.Heading>
+                  {reportRecordColumns.slice(1).map(([key, label]) => (
+                    <PhoneTable.Cell className={`${tableCellClass} wrap-anywhere`} key={key}>
+                      <PhoneTable.Label>{label}</PhoneTable.Label>
+                      {row[key] ?? "Unknown"}
+                    </PhoneTable.Cell>
+                  ))}
+                </PhoneTable.Row>
+              ))}
+            </PhoneTable.Body>
+          </PhoneTable.Table>
+        </div>
+      )}
+      {data?.availability !== "retention-expired" && (offset > 0 || data?.nextOffset != null) ? (
+        <div className="flex flex-wrap gap-2" aria-label="Report record pages" role="group">
+          <Button
+            disabled={offset === 0 || state.status === "loading"}
+            onClick={() => setOffset(offset - reportRecordsPageSize)}
+          >
+            Previous records page
+          </Button>
+          <Button disabled={data?.nextOffset == null} onClick={() => setOffset(data.nextOffset)}>
+            Next records page
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }
