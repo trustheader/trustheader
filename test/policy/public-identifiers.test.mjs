@@ -42,8 +42,9 @@ function createRepository() {
 
 function emptyBaseline() {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     history: [],
+    historyRejects: [],
     commits: [],
     current: [],
     packageLockHistory: [],
@@ -1081,5 +1082,131 @@ describe("public identifier policy", () => {
 
     expect(output).toContain("account-id");
     expect(output).not.toContain("a".repeat(32));
+  });
+
+  it("rejects schema version 1 and malformed baselines via CLI and scanRepository", async () => {
+    const root = createRepository();
+    const invalidBaselines = [
+      {
+        name: "schemaVersion 1",
+        raw: JSON.stringify({
+          schemaVersion: 1,
+          history: [],
+          commits: [],
+          current: [],
+          packageLockHistory: [],
+        }),
+        expectedError: "identifier baseline schemaVersion must be 2",
+      },
+      {
+        name: "unsupported schemaVersion",
+        raw: JSON.stringify({ ...emptyBaseline(), schemaVersion: 3 }),
+        expectedError: "identifier baseline schemaVersion must be 2",
+      },
+      {
+        name: "null root",
+        raw: "null",
+        expectedError: "identifier baseline schemaVersion must be 2",
+      },
+      {
+        name: "missing historyRejects",
+        raw: JSON.stringify({
+          schemaVersion: 2,
+          history: [],
+          commits: [],
+          current: [],
+          packageLockHistory: [],
+        }),
+        expectedError: "identifier baseline historyRejects must be an array",
+      },
+      {
+        name: "non-array packageLockHistory",
+        raw: JSON.stringify({ ...emptyBaseline(), packageLockHistory: {} }),
+        expectedError: "identifier baseline packageLockHistory must be an array",
+      },
+      {
+        name: "malformed history entry",
+        raw: JSON.stringify({
+          ...emptyBaseline(),
+          history: [{ path: "tracked.json", identifierClass: "report-address" }],
+        }),
+        expectedError: "identifier baseline history entries must be valid records",
+      },
+      {
+        name: "corrupt JSON",
+        raw: "{not-json",
+        expectedError: "JSON",
+      },
+    ];
+
+    for (const { raw, expectedError } of invalidBaselines) {
+      writeFileSync(path.join(root, "invalid-baseline.json"), raw);
+      const cli = spawnSync(
+        process.execPath,
+        [identifierCheck, "--root", root, "--baseline", "invalid-baseline.json"],
+        { encoding: "utf8" },
+      );
+      expect(cli.status).not.toBe(0);
+      expect(cli.stderr).toContain(expectedError);
+    }
+
+    await expect(
+      scanRepository(root, {
+        baseline: {
+          schemaVersion: 1,
+          history: [],
+          commits: [],
+          current: [],
+        },
+        includeFictional: true,
+      }),
+    ).rejects.toThrow("identifier baseline schemaVersion must be 2");
+  });
+
+  it("honours schema v2 historyRejects for a rejected object at an approved path", async () => {
+    const root = createRepository();
+    const rejectedObject = git(root, ["rev-parse", "HEAD:tracked.json"]).trim();
+    writeFileSync(
+      path.join(root, "tracked.json"),
+      JSON.stringify({
+        report: "mailto:history@sweep-synthetic-customer.invalid",
+        reviewed: true,
+      }),
+    );
+    commitAll(root, "approve identifier at its existing path");
+    const firstPass = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    const baseline = {
+      ...createBaseline(firstPass.proposed),
+      historyRejects: [
+        {
+          object: rejectedObject,
+          identifierClass: "report-address",
+          fingerprint: identifierFingerprint(
+            "report-address",
+            "history@sweep-synthetic-customer.invalid",
+          ),
+        },
+      ],
+    };
+
+    const result = await scanRepository(root, {
+      baseline,
+      includeFictional: true,
+    });
+
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        scope: "history",
+        path: "tracked.json",
+        identifierClass: "report-address",
+        fingerprint: identifierFingerprint(
+          "report-address",
+          "history@sweep-synthetic-customer.invalid",
+        ),
+      }),
+    ]);
   });
 });
