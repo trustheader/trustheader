@@ -573,6 +573,9 @@ describe("MCP Worker end-to-end against applied D1 schema", () => {
           rows: { items: [{ count: max }] },
         },
       });
+      expect(
+        await callTool("get_rollout_readiness", { policyDomain: "alpha.example.invalid" }),
+      ).toMatchObject({ found: true, policyDomain: "alpha.example.invalid" });
       expect(await callTool("get_overview")).toMatchObject({
         messageVolume: max,
         alignedPassRate: 50,
