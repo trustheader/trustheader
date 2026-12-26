@@ -301,6 +301,81 @@ it.each([768, 1450])(
   30_000,
 );
 
+it("returns from a report's source to the same working set", async () => {
+  await withPage(1440, async (page) => {
+    const ip = "192.0.2.10";
+    await page.route(/\/api\/v1\/report-surface\?/u, (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          data: {
+            policyDomain: phoneDomain,
+            reports: [],
+            triageItems: [],
+            failureReports: [],
+            failureReportPrivacy: { retained: "", discarded: "", rawArchive: "" },
+            sourceVolume: { rows: [], longTail: null },
+            alignment: {
+              totalMessages: 8,
+              compliantMessages: 0,
+              failedMessages: 8,
+              unknownMessages: 0,
+              alignedPassRate: 0,
+              buckets: [],
+              details: [{ sourceIp: ip, count: 8, bucket: "dkim-only" }],
+            },
+          },
+        },
+      }),
+    );
+    await page.route(/\/api\/v1\/sources\/192\.0\.2\.10(?:\/observations\?|$)/u, (route) =>
+      route.fulfill({
+        status: 503,
+        json: { status: "error", error: { message: "Evidence unavailable" } },
+      }),
+    );
+    const tab = page.getByRole("tab", { name: "Needs triage" });
+    await open(page, `/reports?policyDomain=${phoneDomain}&reportType=dmarc-aggregate`, tab);
+    await tab.click();
+    const workingSet = `/reports?policyDomain=${phoneDomain}&reportType=dmarc-aggregate&tab=triage`;
+    await browserExpect(page).toHaveURL(`${origin}${workingSet}`);
+    await page.getByRole("link", { name: ip, exact: true }).click();
+    const back = page.getByRole("link", { name: "Back to reports" });
+    await browserExpect(back).toHaveAttribute("href", workingSet);
+    await back.click();
+    await browserExpect(tab).toHaveAttribute("aria-selected", "true");
+    await browserExpect(page).toHaveURL(`${origin}${workingSet}`);
+
+    const invalid = new URLSearchParams({ returnTo: "https://other.example.invalid/reports" });
+    await open(
+      page,
+      `/sources/${ip}?${invalid}`,
+      page.getByRole("link", { name: "Back to sending sources" }),
+    );
+    await browserExpect(
+      page.getByRole("link", { name: "Back to sending sources" }),
+    ).toHaveAttribute("href", "/sources");
+  });
+}, 30_000);
+
+it("keeps the TLS reporting range in the address across reload", async () => {
+  await withPage(1440, async (page) => {
+    const requestedRanges = [];
+    await page.route(/\/api\/v1\/tls\?/u, (route) => {
+      requestedRanges.push(new URL(route.request().url()).searchParams.get("rangeDays"));
+      return route.fulfill({ json: { status: "ok", data: { analytics: { timeSeries: [] } } } });
+    });
+    const range = page.getByRole("combobox", { name: "Reporting range" });
+    await open(page, `/tls?policyDomain=${phoneDomain}`, range);
+    await range.selectOption("90");
+    await browserExpect(range).toHaveValue("90");
+    await browserExpect(page).toHaveURL(`${origin}/tls?policyDomain=${phoneDomain}&rangeDays=90`);
+    await page.reload();
+    await browserExpect(range).toHaveValue("90");
+    expect(requestedRanges).toEqual(["30", "90", "90"]);
+  });
+}, 30_000);
+
 it("keeps the current section readable in both themes and opens search from the keyboard", async () => {
   await withPage(1440, async (page) => {
     await open(page, "/", page.getByRole("heading", { name: "Overview", exact: true }));

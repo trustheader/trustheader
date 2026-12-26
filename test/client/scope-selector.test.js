@@ -33,6 +33,27 @@ describe("persistent domain scope", () => {
     });
   });
 
+  it("uses an owned domain or rollout visit for the monitoring links", () => {
+    const storage = memoryStorage([[POLICY_DOMAIN_SCOPE_STORAGE_KEY, "mail.example.invalid"]]);
+    for (const [path, search] of [
+      ["/domains/other.example.invalid", ""],
+      ["/domains/other%2Eexample.invalid/probe", ""],
+      ["/rollout", "?domain=other.example.invalid"],
+    ]) {
+      expect(resolvePolicyDomainScope(path, search, storage, readyDomains()).policyDomain).toBe(
+        "other.example.invalid",
+      );
+    }
+    expect(
+      resolvePolicyDomainScope(
+        "/rollout",
+        "?domain=unowned.example.invalid",
+        storage,
+        readyDomains(),
+      ).policyDomain,
+    ).toBe("mail.example.invalid");
+  });
+
   it("persists a confirmed domain and tolerates unavailable browser storage", () => {
     const storage = memoryStorage();
 
