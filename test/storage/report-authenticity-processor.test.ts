@@ -329,7 +329,7 @@ describe("report authenticity processor integration", () => {
       observedAt: "2026-08-20T00:00:00.000Z",
     });
     expect(observeSpoof).toHaveBeenCalledOnce();
-    expect(observeSpoof).toHaveBeenCalledWith(
+    expect(observeSpoof).toHaveBeenCalledWith([
       expect.objectContaining({
         tenantId: "default",
         observationKey: "41:0",
@@ -342,7 +342,7 @@ describe("report authenticity processor integration", () => {
         recipientDomain: "dest.example.invalid",
         reporterOrg: "Synthetic Reporter",
       }),
-    );
+    ]);
   });
 
   it("derives replay enrichment and spoof observations from stored report rows rather than the arriving duplicate", async () => {
@@ -407,20 +407,22 @@ describe("report authenticity processor integration", () => {
       observedAt: "2026-08-19T12:00:00.000Z",
     });
     expect(observeSpoof).toHaveBeenCalledOnce();
-    expect(observeSpoof).toHaveBeenCalledWith({
-      tenantId: "default",
-      observationKey: "41:0",
-      reportId: 41,
-      sourceIp: "192.0.2.10",
-      observedAt: "2026-08-19T12:00:00.000Z",
-      volume: 15,
-      verdict: "dkim-fail-spf-fail",
-      policyDomain: "example.invalid",
-      recipientDomain: "stored.example.invalid",
-      reporterOrg: "Canonical Stored Reporter",
-      reportPeriodStart: "2026-04-19T00:00:00.000Z",
-      reportPeriodEnd: "2026-04-20T00:00:00.000Z",
-    });
+    expect(observeSpoof).toHaveBeenCalledWith([
+      {
+        tenantId: "default",
+        observationKey: "41:0",
+        reportId: 41,
+        sourceIp: "192.0.2.10",
+        observedAt: "2026-08-19T12:00:00.000Z",
+        volume: 15,
+        verdict: "dkim-fail-spf-fail",
+        policyDomain: "example.invalid",
+        recipientDomain: "stored.example.invalid",
+        reporterOrg: "Canonical Stored Reporter",
+        reportPeriodStart: "2026-04-19T00:00:00.000Z",
+        reportPeriodEnd: "2026-04-20T00:00:00.000Z",
+      },
+    ]);
   });
 
   it("does not emit spoof observations on replay when stored rows pass even if the duplicate attachment fails", async () => {

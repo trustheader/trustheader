@@ -177,7 +177,7 @@ it("hands only observed double-fail aggregate rows to spoof clustering after sou
 
   expect(order).toEqual(["enrichSource", "observeSpoof"]);
   expect(observeSpoof).toHaveBeenCalledOnce();
-  expect(observeSpoof).toHaveBeenCalledWith(
+  expect(observeSpoof).toHaveBeenCalledWith([
     expect.objectContaining({
       tenantId: "default",
       observationKey: expect.stringMatching(/^\d+:0$/u),
@@ -189,7 +189,7 @@ it("hands only observed double-fail aggregate rows to spoof clustering after sou
       reportPeriodStart: "2026-08-17T00:00:00.000Z",
       reportPeriodEnd: "2026-08-18T00:00:00.000Z",
     }),
-  );
+  ]);
 });
 
 it("does not emit spoof observations or source enrichment for an excluded unauthenticated aggregate report", async () => {
@@ -295,8 +295,8 @@ it("flushes source enrichment and spoof observations per attachment before a lat
     enrichSource: vi.fn(async ({ ip }) => {
       events.push(`enrich:${ip}`);
     }),
-    observeSpoof: vi.fn(async ({ sourceIp }) => {
-      events.push(`observe:${sourceIp}`);
+    observeSpoof: vi.fn(async (rows) => {
+      for (const { sourceIp } of rows) events.push(`observe:${sourceIp}`);
     }),
   });
 

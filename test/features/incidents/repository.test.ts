@@ -196,7 +196,7 @@ describe("spoof incident repository", () => {
         sourceIp: `192.0.2.${(i % 10) + 1}`,
       }));
       for (let attempt = 0; attempt < 2; attempt++) {
-        for (const row of report) await repository.cluster(row);
+        await repository.recordReport(report);
       }
       expect(
         fixture.sqlite

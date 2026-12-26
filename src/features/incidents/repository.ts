@@ -37,6 +37,8 @@ function saturatedValueSql(column: string): string {
 }
 
 export interface D1IncidentRepository extends IncidentRepository {
+  /** Record one report's observations without loading incident detail. */
+  recordReport(observations: readonly SpoofObservationInput[]): Promise<void>;
   acknowledge(
     tenantId: string,
     incidentId: string,
@@ -120,9 +122,86 @@ export function createD1IncidentRepository(
         return detail;
       return { ...detail, aggregates: await incidentAggregates(database, tenantId, incidentId) };
     },
+    async recordReport(observations) {
+      const firstRow = observations[0];
+      if (!firstRow) return;
+      const { tenantId, observedAt, reportId } = firstRow;
+      const threshold = new Date(Date.parse(observedAt) - clusterWindowMilliseconds).toISOString();
+      for (const row of observations) {
+        validateObservation(row);
+        if (row.tenantId !== tenantId || row.observedAt !== observedAt || row.reportId !== reportId)
+          throw new Error("Expected observations from one report.");
+      }
+      // Each batch sees earlier inserts in order. Re-evaluate membership inside the
+      // transaction, including on retry after a partially processed report.
+      for (let start = 0; start < observations.length; start += 50) {
+        const rows = observations.slice(start, start + 50).map((row) => ({
+          ...row,
+          volume: Math.min(row.volume, MAX_INCIDENT_OBSERVATION_VOLUME),
+          incidentId: createId(),
+          eventId: createId(),
+        }));
+        const payload = JSON.stringify(rows);
+        const fresh = `SELECT value AS item, value ->> 'sourceIp' AS ip,
+          value ->> 'sourceNetwork' AS network FROM json_each(?2)
+          WHERE NOT EXISTS (SELECT 1 FROM spoof_incident_evidence e
+            WHERE e.tenant_id = ?1 AND e.observation_key = (value ->> 'observationKey'))`;
+        const candidate = `SELECT incident_id FROM spoof_incident i
+          WHERE i.tenant_id = ?1 AND i.source_ip = r.ip AND i.source_network = r.network
+            AND i.last_observed_at >= ?3 AND i.status != 'resolved'
+          ORDER BY i.last_observed_at DESC, i.incident_id LIMIT 1`;
+        const statement = (sql: string) =>
+          prepareTenantScoped(database, tenantId, sql, [payload, threshold]);
+        await executeBatch(database, [
+          prepareTenantScoped(
+            database,
+            tenantId,
+            `INSERT INTO source (tenant_id, ip, first_seen, last_seen)
+            SELECT ?1, ip, ?3, ?3 FROM (${fresh}) GROUP BY ip
+            ON CONFLICT (tenant_id, ip) DO UPDATE SET last_seen = MAX(source.last_seen, excluded.last_seen)`,
+            [payload, observedAt],
+          ),
+          statement(`INSERT INTO spoof_incident (tenant_id, incident_id, source_ip, source_network,
+            status, opened_at, last_observed_at, updated_at, updated_by)
+            SELECT ?1, MIN(item ->> 'incidentId'), ip, network, 'open', item ->> 'observedAt',
+              item ->> 'observedAt', item ->> 'observedAt', 'processor'
+            FROM (${fresh}) r WHERE NOT EXISTS (${candidate}) GROUP BY ip, network`),
+          prepareTenantScoped(
+            database,
+            tenantId,
+            `INSERT INTO spoof_incident_timeline
+            (tenant_id, incident_id, event_id, event_kind, occurred_at, actor, detail)
+            SELECT ?1, i.incident_id, value ->> 'eventId', 'opened', i.opened_at, 'processor',
+              'Incident opened from aggregate spoof evidence.'
+            FROM json_each(?2) JOIN spoof_incident i ON i.tenant_id = ?1 AND i.incident_id = (value ->> 'incidentId')`,
+            [payload],
+          ),
+          prepareTenantScoped(
+            database,
+            tenantId,
+            `UPDATE spoof_incident SET last_observed_at = MAX(last_observed_at, ?4), updated_at = ?4
+            WHERE tenant_id = ?1 AND incident_id IN (SELECT (${candidate}) FROM (${fresh}) r)`,
+            [payload, threshold, observedAt],
+          ),
+          statement(`INSERT INTO spoof_incident_timeline
+            (tenant_id, incident_id, event_id, event_kind, occurred_at, actor, detail)
+            SELECT ?1, (${candidate}), item ->> 'observationKey', 'observation', item ->> 'observedAt',
+              'processor', 'Aggregate observation added (' || (item ->> 'volume') || ' messages, ' ||
+              (item ->> 'verdict') || '/' || (item ->> 'verdictQuality') || ').'
+            FROM (${fresh}) r WHERE true ON CONFLICT (tenant_id, incident_id, event_id) DO NOTHING`),
+          statement(`INSERT INTO spoof_incident_evidence (tenant_id, incident_id, observation_key, report_id,
+            source_ip, source_network, observed_at, volume, verdict, verdict_quality, policy_domain,
+            recipient_domain, reporter_org, report_period_start, report_period_end)
+            SELECT ?1, (${candidate}), item ->> 'observationKey', item ->> 'reportId', ip, network,
+              item ->> 'observedAt', item ->> 'volume', item ->> 'verdict', item ->> 'verdictQuality',
+              item ->> 'policyDomain', item ->> 'recipientDomain', item ->> 'reporterOrg',
+              item ->> 'reportPeriodStart', item ->> 'reportPeriodEnd'
+            FROM (${fresh}) r WHERE true ON CONFLICT (tenant_id, observation_key) DO NOTHING`),
+        ]);
+      }
+    },
     async cluster(observation) {
-      validateObservation(observation);
-      const volume = Math.min(observation.volume, MAX_INCIDENT_OBSERVATION_VOLUME);
+      await this.recordReport([observation]);
       const existing = await first(
         database,
         observation.tenantId,
@@ -132,122 +211,8 @@ export function createD1IncidentRepository(
       `,
         observation.observationKey,
       );
-      if (existing !== null) {
-        const incident = await this.get(observation.tenantId, stringValue(existing.incident_id));
-        if (incident === null) throw new Error("Stored incident evidence has no incident.");
-        return incident;
-      }
-      const threshold = new Date(
-        Date.parse(observation.observedAt) - clusterWindowMilliseconds,
-      ).toISOString();
-      const candidate = await first(
-        database,
-        observation.tenantId,
-        `
-        SELECT tenant_id, incident_id FROM spoof_incident
-        WHERE tenant_id = ? AND source_ip = ? AND source_network = ?
-          AND last_observed_at >= ? AND status != 'resolved'
-        ORDER BY last_observed_at DESC, incident_id LIMIT 1
-      `,
-        observation.sourceIp,
-        observation.sourceNetwork,
-        threshold,
-      );
-      await run(
-        database,
-        observation.tenantId,
-        `
-        INSERT INTO source (
-          tenant_id, ip, ptr, fcrdns_ok, asn, as_org,
-          provider_key, classification, first_seen, last_seen
-        ) VALUES (?, ?, NULL, NULL, NULL, NULL, NULL, NULL, ?, ?)
-        ON CONFLICT (tenant_id, ip) DO UPDATE SET
-          last_seen = CASE
-            WHEN excluded.last_seen > source.last_seen THEN excluded.last_seen
-            ELSE source.last_seen
-          END
-      `,
-        observation.sourceIp,
-        observation.observedAt,
-        observation.observedAt,
-      );
-      const incidentId = candidate === null ? createId() : stringValue(candidate.incident_id);
-      if (candidate === null) {
-        await run(
-          database,
-          observation.tenantId,
-          `
-          INSERT INTO spoof_incident (
-            tenant_id, incident_id, source_ip, source_network, status, opened_at,
-            last_observed_at, resolution, updated_at, updated_by
-          ) VALUES (?, ?, ?, ?, 'open', ?, ?, NULL, ?, 'processor')
-        `,
-          incidentId,
-          observation.sourceIp,
-          observation.sourceNetwork,
-          observation.observedAt,
-          observation.observedAt,
-          observation.observedAt,
-        );
-        await timeline(
-          database,
-          observation.tenantId,
-          incidentId,
-          createId(),
-          "opened",
-          observation.observedAt,
-          "processor",
-          "Incident opened from aggregate spoof evidence.",
-        );
-      }
-      await run(
-        database,
-        observation.tenantId,
-        `
-        INSERT INTO spoof_incident_evidence (
-          tenant_id, incident_id, observation_key, report_id, source_ip, source_network,
-          observed_at, volume, verdict, verdict_quality, policy_domain, recipient_domain,
-          reporter_org, report_period_start, report_period_end
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (tenant_id, observation_key) DO NOTHING
-      `,
-        incidentId,
-        observation.observationKey,
-        observation.reportId,
-        observation.sourceIp,
-        observation.sourceNetwork,
-        observation.observedAt,
-        volume,
-        observation.verdict,
-        observation.verdictQuality,
-        observation.policyDomain,
-        observation.recipientDomain,
-        observation.reporterOrg,
-        observation.reportPeriodStart,
-        observation.reportPeriodEnd,
-      );
-      await run(
-        database,
-        observation.tenantId,
-        `
-        UPDATE spoof_incident SET last_observed_at = MAX(last_observed_at, ?2), updated_at = ?3
-        WHERE tenant_id = ?1 AND incident_id = ?4
-      `,
-        observation.observedAt,
-        observation.observedAt,
-        incidentId,
-      );
-      await timeline(
-        database,
-        observation.tenantId,
-        incidentId,
-        observation.observationKey,
-        "observation",
-        observation.observedAt,
-        "processor",
-        `Aggregate observation added (${volume} messages, ${observation.verdict}/${observation.verdictQuality}).`,
-      );
-      const incident = await this.get(observation.tenantId, incidentId);
+      if (existing === null) throw new Error("Stored incident evidence has no incident.");
+      const incident = await this.get(observation.tenantId, stringValue(existing.incident_id));
       if (incident === null) throw new Error("Incident could not be loaded after clustering.");
       return incident;
     },
@@ -519,19 +484,6 @@ async function executeBatch(
   }
 }
 
-async function timeline(
-  database: TenantDatabase,
-  tenantId: string,
-  incidentId: string,
-  eventId: string,
-  kind: IncidentTimelineEntry["kind"],
-  at: string,
-  actor: string,
-  detail: string,
-) {
-  await timelineStatement(database, tenantId, incidentId, eventId, kind, at, actor, detail).run();
-}
-
 async function query(
   database: TenantDatabase,
   tenantId: string,
@@ -553,10 +505,6 @@ async function first(
     throw new Error("Invalid incident row.");
   assertTenant(row as Record<string, unknown>, tenantId);
   return row as Record<string, unknown>;
-}
-
-async function run(database: TenantDatabase, tenantId: string, sql: string, ...values: unknown[]) {
-  return prepareTenantScoped(database, tenantId, sql, values).run();
 }
 
 function summary(row: unknown, tenantId: string): IncidentSummary {
