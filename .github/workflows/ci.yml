@@ -107,6 +107,8 @@ jobs:
           cache: npm
       - uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - run: just setup
+      - name: Evaluate operational alert queries
+        run: just test-operational-alert-queries </dev/null
       - name: Install component-browser test runtime
         run: npx playwright install --with-deps chromium
       - name: Install RFC schema validator and restore-boundary test tools
