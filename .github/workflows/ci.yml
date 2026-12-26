@@ -110,9 +110,17 @@ jobs:
       - name: Evaluate operational alert queries
         run: just test-operational-alert-queries </dev/null
       - name: Install component-browser test runtime
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 7
+        run: |
+          install_browser() { timeout --kill-after=10s 3m npx playwright install --with-deps chromium; }
+          install_browser || install_browser
       - name: Install RFC schema validator and restore-boundary test tools
-        run: sudo apt-get update && sudo apt-get install --yes libxml2-utils jq sqlite3
+        timeout-minutes: 5
+        run: |
+          install_tools() {
+            sudo timeout --kill-after=10s 2m bash -ec 'apt-get update && apt-get install --yes libxml2-utils jq sqlite3'
+          }
+          install_tools || install_tools
       - run: just test
       - run: just build
       - name: Check selector history headroom on ephemeral D1
