@@ -67,7 +67,7 @@ export function SourceVolumeView({ projection }) {
                         )
                       : h(
                           "a",
-                          { href: row.sourceHref },
+                          { className: "inline-link", href: row.sourceHref },
                           row.sourceIp,
                           row.providerName === null
                             ? null
@@ -120,7 +120,12 @@ export function AlignmentBreakdownView({ projection }) {
     inclusionOriginDisclosure(projection.authenticityOrigins, "alignment-inclusion-origin"),
     h(
       "div",
-      { style: { overflowX: "auto" }, tabIndex: 0 },
+      {
+        style: { overflowX: "auto" },
+        role: "region",
+        tabIndex: 0,
+        "aria-label": "Scrollable alignment table",
+      },
       h(
         "table",
         null,
@@ -238,7 +243,7 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
   return h(
     "section",
     { "aria-labelledby": "report-import-heading" },
-    h("h2", { id: "report-import-heading" }, "Import report files"),
+    h("h2", { id: "report-import-heading", tabIndex: -1 }, "Import report files"),
     h(
       "p",
       null,
@@ -455,6 +460,7 @@ function reportTable(
                 ? h(
                     "a",
                     {
+                      className: "inline-link",
                       href: report.archive.downloadHref,
                       download: true,
                     },

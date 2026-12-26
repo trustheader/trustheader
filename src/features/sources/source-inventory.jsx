@@ -101,7 +101,10 @@ export function NamedSourceInventory({
               const status = entityStatus(entity);
               return (
                 <PhoneTable.Row className="hover:bg-hover" key={entity.key}>
-                  <PhoneTable.Cell className={`${tableCellClass} pl-6`}>
+                  <PhoneTable.Heading
+                    className={`${tableCellClass} pl-6 text-left font-normal`}
+                    scope="row"
+                  >
                     <span className="flex items-start gap-2">
                       {selectable ? (
                         <Checkbox
@@ -134,7 +137,7 @@ export function NamedSourceInventory({
                         System proposal: forwarder. Review or override this proposal.
                       </span>
                     ) : null}
-                  </PhoneTable.Cell>
+                  </PhoneTable.Heading>
                   <PhoneTable.Cell className={tableCellClass}>
                     <AddressEvidence
                       busy={busyKey !== null}

@@ -203,6 +203,16 @@ describe("reports feature views", () => {
     expect(markup).toContain("signing.example.invalid");
   });
 
+  it("names the keyboard-scrollable alignment table region", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AlignmentBreakdownView, { projection: buildAlignmentBreakdown([]) }),
+    );
+
+    expect(markup).toMatch(
+      /<div(?=[^>]*role="region")(?=[^>]*aria-label="Scrollable alignment table")(?=[^>]*tabindex="0")[^>]*><table><caption>Count-weighted alignment combinations<\/caption>/u,
+    );
+  });
+
   it("renders unknown alignment as excluded rather than failed", () => {
     const projection = buildAlignmentBreakdown([
       {

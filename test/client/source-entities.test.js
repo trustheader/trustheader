@@ -29,6 +29,15 @@ describe("named source inventory", () => {
     expect(markup).not.toContain("Sources by network");
   });
 
+  it("uses the source name as the responsive row header (console accessibility)", () => {
+    const markup = renderToStaticMarkup(
+      createElement(NamedSourceInventory, { entities: [entity({})] }),
+    );
+    expect(markup).toMatch(
+      /<th(?=[^>]*scope="row")(?=[^>]*role="rowheader")[^>]*>(?:(?!<\/th>).)*Example sender/u,
+    );
+  });
+
   it("says that a source named only by its network does not authorise its addresses", () => {
     const note =
       "Authorizing this source does not authorize its addresses, so new-sender alerts continue until you authorize each address.";
