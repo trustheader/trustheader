@@ -234,7 +234,7 @@ const importStatusTriageSql = `
 
 const importStatusReceiptSql = `
   SELECT
-    tenant_id, received_at, parsed_at, external_dependency_failed_at, dead_lettered_at
+    tenant_id, received_at, parsed_at, completed_at, external_dependency_failed_at, dead_lettered_at
   FROM ingest_receipt_event
   WHERE tenant_id = ? AND r2_key = ?
   LIMIT 1
@@ -418,13 +418,24 @@ export function createD1ReportsFeatureRepository(
     async findImportStatus(tenantId, objectKey) {
       const tenant = requiredTenantId(tenantId);
       const key = requiredObjectKey(objectKey);
-      const reportResult = await query(database, tenant, importStatusReportsSql, key);
-      const triageResult = await query(database, tenant, importStatusTriageSql, key);
+      // Read the receipt event before child rows so a multi-child payload cannot
+      // observe partial writes alongside a completion marker set moments later.
       assertTenantScopedSql(importStatusReceiptSql);
       const receiptRow = await database.prepare(importStatusReceiptSql).bind(tenant, key).first();
+      const receipt = receiptRow === null ? null : importStatusReceiptFromRow(receiptRow, tenant);
+      if (!isImportReceiptTerminal(receipt)) {
+        return {
+          objectKey: key,
+          state: "pending",
+          reports: [],
+          triageItems: [],
+          receipt,
+        };
+      }
+      const reportResult = await query(database, tenant, importStatusReportsSql, key);
+      const triageResult = await query(database, tenant, importStatusTriageSql, key);
       const reports = reportResult.results.map((row) => importStatusReportFromRow(row, tenant));
       const triageItems = triageResult.results.map((row) => importStatusTriageFromRow(row, tenant));
-      const receipt = receiptRow === null ? null : importStatusReceiptFromRow(receiptRow, tenant);
       const state = deriveImportStatusState(reports, triageItems, receipt);
       return {
         objectKey: key,
@@ -1302,9 +1313,17 @@ function importStatusReceiptFromRow(value: unknown, tenantId: string): ReportImp
   return {
     receivedAt: stringField(row, "received_at"),
     parsedAt: nullableStringField(row, "parsed_at"),
+    completedAt: optionalNullableStringField(row, "completed_at"),
     externalDependencyFailedAt: nullableStringField(row, "external_dependency_failed_at"),
     deadLetteredAt: nullableStringField(row, "dead_lettered_at"),
   };
+}
+
+function isImportReceiptTerminal(receipt: ReportImportStatusReceipt | null): boolean {
+  return (
+    receipt !== null &&
+    (receipt.completedAt !== null || receipt.parsedAt !== null || receipt.deadLetteredAt !== null)
+  );
 }
 
 function deriveImportStatusState(
@@ -1312,12 +1331,12 @@ function deriveImportStatusState(
   triageItems: readonly ReportImportStatusTriageItem[],
   receipt: ReportImportStatusReceipt | null,
 ): ReportImportStatus["state"] {
+  if (!isImportReceiptTerminal(receipt)) return "pending";
   if (reports.length > 0) return "stored";
   if (triageItems.length > 0) {
     return triageItems.every((item) => item.kind === "duplicate") ? "duplicate" : "triage";
   }
-  if (receipt !== null && receipt.deadLetteredAt !== null) return "failed";
-  return "pending";
+  return "failed";
 }
 
 function requiredObjectKey(value: string): string {

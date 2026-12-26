@@ -555,9 +555,18 @@ export async function reprocessArchivedReport(reportId, request = defaultFetch) 
   return outcome;
 }
 
+class ImportStatusRateLimitError extends Error {
+  constructor(message, retryAfterMs) {
+    super(message);
+    this.name = "ImportStatusRateLimitError";
+    this.status = 429;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 export async function fetchImportStatus(
   objectKey,
-  { request = defaultFetch, signal = undefined } = {},
+  { request = defaultFetch, signal = undefined, now = () => globalThis.Date.now() } = {},
 ) {
   const parameters = new globalThis.URLSearchParams({ objectKey });
   const response = await request(`/api/v1/reports/import-status?${parameters}`, {
@@ -565,6 +574,12 @@ export async function fetchImportStatus(
     ...(signal === undefined ? {} : { signal }),
   });
   const body = await response.json().catch(() => null);
+  if (response.status === 429) {
+    throw new ImportStatusRateLimitError(
+      body?.error?.message ?? "Rate limit exceeded.",
+      parseRetryAfterMs(response.headers?.get?.("retry-after") ?? null, now()),
+    );
+  }
   if (!response.ok || body?.status !== "ok") {
     throw new Error(body?.error?.message ?? `The request failed with ${response.status}.`);
   }
@@ -578,33 +593,142 @@ export async function fetchImportStatus(
 const IMPORT_STATUS_INITIAL_DELAY_MS = 1_500;
 const IMPORT_STATUS_POLL_INTERVAL_MS = 2_000;
 const IMPORT_STATUS_MAX_ATTEMPTS = 15;
+// Keep combined status polling across all concurrent uploads at <= 40 req/min so
+// it stays well within the shared 100 req/min authenticated API identity budget.
+const IMPORT_STATUS_MIN_REQUEST_SPACING_MS = 1_500;
+const IMPORT_STATUS_DEFAULT_RETRY_AFTER_MS = 5_000;
+const IMPORT_STATUS_MAX_RETRY_AFTER_MS = 60_000;
+const IMPORT_STATUS_MAX_RATE_LIMIT_RETRIES = 6;
+
+export function parseRetryAfterMs(value, nowMs = globalThis.Date.now()) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (/^\d+$/u.test(trimmed)) {
+    const seconds = globalThis.Number(trimmed);
+    if (!globalThis.Number.isSafeInteger(seconds)) return IMPORT_STATUS_MAX_RETRY_AFTER_MS;
+    return Math.min(seconds * 1_000, IMPORT_STATUS_MAX_RETRY_AFTER_MS);
+  }
+  const retryAt = globalThis.Date.parse(trimmed);
+  if (!globalThis.Number.isFinite(retryAt)) return null;
+  return Math.min(Math.max(retryAt - nowMs, 0), IMPORT_STATUS_MAX_RETRY_AFTER_MS);
+}
+
+export function createImportStatusPollScheduler({
+  minRequestSpacingMs = IMPORT_STATUS_MIN_REQUEST_SPACING_MS,
+  now = () => globalThis.Date.now(),
+} = {}) {
+  let nextAllowedAt = 0;
+  let queueTail = Promise.resolve();
+
+  function backoff(delayMs) {
+    if (!globalThis.Number.isFinite(delayMs) || delayMs <= 0) return;
+    const clamped = Math.min(delayMs, IMPORT_STATUS_MAX_RETRY_AFTER_MS);
+    nextAllowedAt = Math.max(nextAllowedAt, now() + clamped);
+  }
+
+  function schedule(
+    operation,
+    { wait = waitForImportPoll, isActive = /** @returns {boolean} */ () => true } = {},
+  ) {
+    const run = async () => {
+      if (!isActive()) throw importPollAbortError();
+      let targetAt = nextAllowedAt;
+      let delayMs = targetAt - now();
+      while (delayMs > 0) {
+        await wait(delayMs);
+        if (!isActive()) throw importPollAbortError();
+        if (nextAllowedAt <= targetAt) break;
+        delayMs = nextAllowedAt - Math.max(now(), targetAt);
+        targetAt = nextAllowedAt;
+      }
+      if (minRequestSpacingMs > 0) {
+        nextAllowedAt = now() + minRequestSpacingMs;
+      }
+      return operation();
+    };
+    const result = queueTail.then(run, run);
+    queueTail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  return { schedule, backoff };
+}
+
+const defaultImportStatusPollScheduler = createImportStatusPollScheduler();
 
 export async function pollForImportStatus(
   objectKey,
   {
     request = defaultFetch,
     wait = waitForImportPoll,
+    now = () => globalThis.Date.now(),
+    scheduler = defaultImportStatusPollScheduler,
     initialDelayMs = IMPORT_STATUS_INITIAL_DELAY_MS,
     intervalMs = IMPORT_STATUS_POLL_INTERVAL_MS,
     maxAttempts = IMPORT_STATUS_MAX_ATTEMPTS,
+    maxRateLimitRetries = IMPORT_STATUS_MAX_RATE_LIMIT_RETRIES,
     isActive = /** @returns {boolean} */ () => true,
     onUpdate = (_status) => {},
   } = {},
 ) {
   if (initialDelayMs > 0) await wait(initialDelayMs);
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+  let attempts = 0;
+  let rateLimitRetries = 0;
+  while (attempts < maxAttempts) {
     if (!isActive()) throw importPollAbortError();
-    const status = await fetchImportStatus(objectKey, { request });
+    let status;
+    try {
+      status = await scheduler.schedule(
+        async () => {
+          try {
+            return await fetchImportStatus(objectKey, { request, now });
+          } catch (error) {
+            if (error?.name === "ImportStatusRateLimitError") {
+              const fallbackMs = Math.min(
+                IMPORT_STATUS_DEFAULT_RETRY_AFTER_MS * 2 ** rateLimitRetries,
+                IMPORT_STATUS_MAX_RETRY_AFTER_MS,
+              );
+              const delayMs =
+                typeof error.retryAfterMs === "number" &&
+                globalThis.Number.isFinite(error.retryAfterMs)
+                  ? Math.max(error.retryAfterMs, 0)
+                  : fallbackMs;
+              scheduler.backoff(delayMs);
+            }
+            throw error;
+          }
+        },
+        { wait, isActive },
+      );
+    } catch (error) {
+      if (error?.name === "ImportStatusRateLimitError") {
+        rateLimitRetries += 1;
+        if (rateLimitRetries <= maxRateLimitRetries) {
+          continue;
+        }
+        throw importStatusTimeoutError();
+      }
+      throw error;
+    }
     if (!isActive()) throw importPollAbortError();
+    attempts += 1;
     onUpdate(status);
     if (status.state !== "pending") return status;
-    if (attempt + 1 < maxAttempts && intervalMs > 0) await wait(intervalMs);
+    if (attempts < maxAttempts && intervalMs > 0) await wait(intervalMs);
   }
+  throw importStatusTimeoutError();
+}
+
+function importStatusTimeoutError() {
   const error = new Error(
     "The imported report is still queued for parsing; its report type and policy domain are not yet known.",
   );
   error.name = "ImportStatusTimeoutError";
-  throw error;
+  return error;
 }
 
 function waitForImportPoll(milliseconds) {

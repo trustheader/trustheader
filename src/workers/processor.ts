@@ -1639,6 +1639,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
             );
             const processedAt = new Date().toISOString();
             await receiptEvents.recordParsedIfStored(message, processedAt);
+            await receiptEvents.recordCompleted(message, processedAt);
             await finishDeadLetterReplay(triage, message, processedAt);
           } catch (error: unknown) {
             if (error instanceof ExternalDependencyFailure) {

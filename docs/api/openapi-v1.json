@@ -10408,12 +10408,21 @@
       },
       "ImportStatusReceipt": {
         "type": "object",
-        "required": ["receivedAt", "parsedAt", "externalDependencyFailedAt", "deadLetteredAt"],
+        "required": [
+          "receivedAt",
+          "parsedAt",
+          "completedAt",
+          "externalDependencyFailedAt",
+          "deadLetteredAt"
+        ],
         "properties": {
           "receivedAt": {
             "type": "string"
           },
           "parsedAt": {
+            "type": ["string", "null"]
+          },
+          "completedAt": {
             "type": ["string", "null"]
           },
           "externalDependencyFailedAt": {

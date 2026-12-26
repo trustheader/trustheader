@@ -725,4 +725,101 @@ describe("reports feature repository", () => {
       repository.listTriageBrowserItems("tenant-a", "example.invalid", 10),
     ).rejects.toThrow("tenant boundary");
   });
+
+  it("keeps import status pending until the receipt records completion, parsing, or dead-lettering", async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: "tenant-a",
+              received_at: "2026-08-18T00:00:00.000Z",
+              parsed_at: null,
+              completed_at: null,
+              external_dependency_failed_at: null,
+              dead_lettered_at: null,
+            },
+          ],
+        ],
+        captures,
+      ),
+    );
+
+    const status = await repository.findImportStatus?.(
+      "tenant-a",
+      "raw/unknown/2026-08-18/01ARZ3NDEKTSV4RRFFQ69G5FAV.zip",
+    );
+    expect(status).toEqual({
+      objectKey: "raw/unknown/2026-08-18/01ARZ3NDEKTSV4RRFFQ69G5FAV.zip",
+      state: "pending",
+      reports: [],
+      triageItems: [],
+      receipt: {
+        receivedAt: "2026-08-18T00:00:00.000Z",
+        parsedAt: null,
+        completedAt: null,
+        externalDependencyFailedAt: null,
+        deadLetteredAt: null,
+      },
+    });
+    expect(captures).toHaveLength(1);
+    expect(captures[0]?.sql).toContain("FROM ingest_receipt_event");
+  });
+
+  it("returns terminal triage outcome once completed_at is recorded even when parsed_at is null", async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createD1ReportsFeatureRepository(
+      database(
+        [
+          [
+            {
+              tenant_id: "tenant-a",
+              received_at: "2026-08-18T00:00:00.000Z",
+              parsed_at: null,
+              completed_at: "2026-08-18T00:00:04.000Z",
+              external_dependency_failed_at: null,
+              dead_lettered_at: null,
+            },
+          ],
+          [],
+          [
+            {
+              tenant_id: "tenant-a",
+              id: 9,
+              kind: "unmonitored",
+              policy_domain: "other.example.invalid",
+              report_type_hint: "unknown",
+              detected_report_type: "dmarc-aggregate",
+              error_code: "unmonitored-domain",
+              error_detail: "policy domain other.example.invalid is not monitored",
+              reprocess_status: "pending",
+            },
+          ],
+        ],
+        captures,
+      ),
+    );
+
+    const status = await repository.findImportStatus?.(
+      "tenant-a",
+      "raw/unknown/2026-08-18/01ARZ3NDEKTSV4RRFFQ69G5FAV.zip",
+    );
+    expect(status).toMatchObject({
+      state: "triage",
+      reports: [],
+      triageItems: [
+        expect.objectContaining({
+          kind: "unmonitored",
+          policyDomain: "other.example.invalid",
+        }),
+      ],
+      receipt: {
+        parsedAt: null,
+        completedAt: "2026-08-18T00:00:04.000Z",
+      },
+    });
+    expect(captures).toHaveLength(3);
+    expect(captures[0]?.sql).toContain("FROM ingest_receipt_event");
+  });
 });

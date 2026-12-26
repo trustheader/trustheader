@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL } from "node:url";
 import { gzipSync } from "node:zlib";
+import { zipSync } from "fflate";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -866,7 +867,12 @@ function sqliteAsD1(sqlite: DatabaseSync): D1Database {
   } as unknown as D1Database;
 }
 
-function createImportHarness() {
+function createImportHarness(
+  options: {
+    readonly onAfterReportWrite?: (writeCount: number) => Promise<void>;
+    readonly onAfterTriageWrite?: (writeCount: number) => Promise<void>;
+  } = {},
+) {
   const sqlite = migratedDatabase();
   const db = sqliteAsD1(sqlite);
   sqlite
@@ -927,10 +933,42 @@ function createImportHarness() {
   };
 
   const reportSurfaces = createD1ReportsFeatureRepository(db);
+  const baseReports = createD1ReportDatabase(db);
+  let reportWrites = 0;
+  const reportsDb =
+    options.onAfterReportWrite === undefined
+      ? baseReports
+      : {
+          ...baseReports,
+          async batch(statements: Parameters<typeof baseReports.batch>[0]) {
+            const results = await baseReports.batch(statements);
+            if (statements.some((statement) => statement.sql.includes("INSERT INTO report"))) {
+              reportWrites += 1;
+              await options.onAfterReportWrite?.(reportWrites);
+            }
+            return results;
+          },
+        };
+  const baseTriage = createD1TriageDatabase(db);
+  let triageWrites = 0;
+  const triageDb =
+    options.onAfterTriageWrite === undefined
+      ? baseTriage
+      : {
+          ...baseTriage,
+          async run(command: Parameters<typeof baseTriage.run>[0]) {
+            const result = await baseTriage.run(command);
+            if (command.sql.includes("INSERT INTO ingest_triage")) {
+              triageWrites += 1;
+              await options.onAfterTriageWrite?.(triageWrites);
+            }
+            return result;
+          },
+        };
   const processor = createArchivedReportProcessor({
     archive,
-    reports: createD1ReportDatabase(db),
-    triage: createD1TriageDatabase(db),
+    reports: reportsDb,
+    triage: triageDb,
     analytics: { writeDataPoint: vi.fn() } as never,
     rollupBudgetFactory: createRollupBudget,
     maxDecompressedBytes: 1024 * 1024,
@@ -974,16 +1012,15 @@ function createImportHarness() {
       await receiptEvents.recordReceived(message);
       await processor.process(message, 1);
       await receiptEvents.recordParsedIfStored(message, "2026-08-19T12:00:05.000Z");
+      await receiptEvents.recordCompleted(message, "2026-08-19T12:00:05.000Z");
     }
   };
 
   return { sqlite, apiDeps, processQueued };
 }
 
-function aggregateReportXml(policyDomain: string, externalId: string): Uint8Array {
-  return gzipSync(
-    Buffer.from(
-      `<feedback>
+function aggregateReportXmlText(policyDomain: string, externalId: string): string {
+  return `<feedback>
         <report_metadata>
           <org_name>Example Reporter</org_name>
           <email>reports@reporter.example.invalid</email>
@@ -1003,10 +1040,11 @@ function aggregateReportXml(policyDomain: string, externalId: string): Uint8Arra
             <spf><domain>${policyDomain}</domain><result>pass</result></spf>
           </auth_results>
         </record>
-      </feedback>`,
-      "utf8",
-    ),
-  );
+      </feedback>`;
+}
+
+function aggregateReportXml(policyDomain: string, externalId: string): Uint8Array {
+  return gzipSync(Buffer.from(aggregateReportXmlText(policyDomain, externalId), "utf8"));
 }
 
 describe("manual import outcome status API", () => {
@@ -1176,6 +1214,210 @@ describe("manual import outcome status API", () => {
         apiDeps,
       );
       expect(badKey.status).toBe(400);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("stays pending while a multi-child ZIP is still writing children and exposes all children once completed", async () => {
+    let uploadedKey = "";
+    const midProcessingStatuses: Record<string, unknown>[] = [];
+    let midStoredRowCount = 0;
+    const { sqlite, apiDeps, processQueued } = createImportHarness({
+      async onAfterReportWrite(writeCount) {
+        if (writeCount !== 1) return;
+        const row = sqlite
+          .prepare("SELECT COUNT(*) AS count FROM report WHERE r2_key = ?")
+          .get(uploadedKey) as { count: number };
+        midStoredRowCount = row.count;
+        const response = await routeApiV1Request(
+          new Request(
+            `https://dashboard.example.invalid/api/v1/reports/import-status?objectKey=${encodeURIComponent(uploadedKey)}`,
+            {
+              method: "GET",
+              headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+            },
+          ),
+          apiDeps,
+        );
+        midProcessingStatuses.push(await dataOf(response));
+      },
+    });
+    try {
+      const encoder = new TextEncoder();
+      const archive = zipSync({
+        "01-selected.xml": encoder.encode(
+          aggregateReportXmlText("selected.example.invalid", "multi-child-1"),
+        ),
+        "02-mismatch.xml": encoder.encode(
+          aggregateReportXmlText("other.example.invalid", "multi-child-2"),
+        ),
+      });
+      const uploadResponse = await routeApiV1Request(
+        new Request(
+          "https://dashboard.example.invalid/api/v1/reports/import?policyDomain=selected.example.invalid",
+          {
+            method: "POST",
+            headers: {
+              "cf-access-jwt-assertion": "synthetic-access-token",
+              "content-type": "application/zip",
+            },
+            body: archive,
+          },
+        ),
+        apiDeps,
+      );
+      expect(uploadResponse.status).toBe(202);
+      const uploaded = (await dataOf(uploadResponse)) as { import: { objectKey: string } };
+      uploadedKey = uploaded.import.objectKey;
+
+      await processQueued();
+
+      expect(midStoredRowCount).toBe(1);
+      expect(midProcessingStatuses).toHaveLength(1);
+      expect(midProcessingStatuses[0]).toMatchObject({
+        importStatus: {
+          objectKey: uploadedKey,
+          state: "pending",
+          reports: [],
+          triageItems: [],
+          receipt: expect.objectContaining({
+            parsedAt: null,
+            completedAt: null,
+            deadLetteredAt: null,
+          }),
+        },
+      });
+
+      const finalResponse = await routeApiV1Request(
+        new Request(
+          `https://dashboard.example.invalid/api/v1/reports/import-status?objectKey=${encodeURIComponent(uploadedKey)}`,
+          {
+            method: "GET",
+            headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+          },
+        ),
+        apiDeps,
+      );
+      expect(finalResponse.status).toBe(200);
+      await expect(dataOf(finalResponse)).resolves.toMatchObject({
+        importStatus: {
+          objectKey: uploadedKey,
+          state: "stored",
+          reports: [
+            expect.objectContaining({ policyDomain: "selected.example.invalid" }),
+            expect.objectContaining({ policyDomain: "other.example.invalid" }),
+          ],
+          triageItems: [],
+          receipt: expect.objectContaining({
+            parsedAt: "2026-08-19T12:00:05.000Z",
+            completedAt: "2026-08-19T12:00:05.000Z",
+          }),
+        },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("stays pending after an early triage write in a multi-child ZIP until payload completion", async () => {
+    let uploadedKey = "";
+    const midProcessingStatuses: Record<string, unknown>[] = [];
+    let midTriageRowCount = 0;
+    const { sqlite, apiDeps, processQueued } = createImportHarness({
+      async onAfterTriageWrite(writeCount) {
+        if (writeCount !== 1) return;
+        const row = sqlite
+          .prepare("SELECT COUNT(*) AS count FROM ingest_triage WHERE r2_key = ?")
+          .get(uploadedKey) as { count: number };
+        midTriageRowCount = row.count;
+        const response = await routeApiV1Request(
+          new Request(
+            `https://dashboard.example.invalid/api/v1/reports/import-status?objectKey=${encodeURIComponent(uploadedKey)}`,
+            {
+              method: "GET",
+              headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+            },
+          ),
+          apiDeps,
+        );
+        midProcessingStatuses.push(await dataOf(response));
+      },
+    });
+    try {
+      const encoder = new TextEncoder();
+      const archive = zipSync({
+        "01-unmonitored.xml": encoder.encode(
+          aggregateReportXmlText("unmonitored-a.example.invalid", "triage-child-1"),
+        ),
+        "02-unmonitored.xml": encoder.encode(
+          aggregateReportXmlText("unmonitored-b.example.invalid", "triage-child-2"),
+        ),
+      });
+      const uploadResponse = await routeApiV1Request(
+        new Request(
+          "https://dashboard.example.invalid/api/v1/reports/import?policyDomain=selected.example.invalid",
+          {
+            method: "POST",
+            headers: {
+              "cf-access-jwt-assertion": "synthetic-access-token",
+              "content-type": "application/zip",
+            },
+            body: archive,
+          },
+        ),
+        apiDeps,
+      );
+      expect(uploadResponse.status).toBe(202);
+      const uploaded = (await dataOf(uploadResponse)) as { import: { objectKey: string } };
+      uploadedKey = uploaded.import.objectKey;
+
+      await processQueued();
+
+      expect(midTriageRowCount).toBe(1);
+      expect(midProcessingStatuses).toHaveLength(1);
+      expect(midProcessingStatuses[0]).toMatchObject({
+        importStatus: {
+          objectKey: uploadedKey,
+          state: "pending",
+          reports: [],
+          triageItems: [],
+        },
+      });
+
+      const finalResponse = await routeApiV1Request(
+        new Request(
+          `https://dashboard.example.invalid/api/v1/reports/import-status?objectKey=${encodeURIComponent(uploadedKey)}`,
+          {
+            method: "GET",
+            headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+          },
+        ),
+        apiDeps,
+      );
+      expect(finalResponse.status).toBe(200);
+      await expect(dataOf(finalResponse)).resolves.toMatchObject({
+        importStatus: {
+          objectKey: uploadedKey,
+          state: "triage",
+          reports: [],
+          triageItems: [
+            expect.objectContaining({
+              kind: "unmonitored",
+              policyDomain: "unmonitored-a.example.invalid",
+            }),
+            expect.objectContaining({
+              kind: "unmonitored",
+              policyDomain: "unmonitored-b.example.invalid",
+            }),
+          ],
+          receipt: expect.objectContaining({
+            parsedAt: null,
+            completedAt: "2026-08-19T12:00:05.000Z",
+            deadLetteredAt: null,
+          }),
+        },
+      });
     } finally {
       sqlite.close();
     }

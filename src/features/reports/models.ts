@@ -214,6 +214,7 @@ export interface ReportImportStatusTriageItem {
 export interface ReportImportStatusReceipt {
   readonly receivedAt: string;
   readonly parsedAt: string | null;
+  readonly completedAt: string | null;
   readonly externalDependencyFailedAt: string | null;
   readonly deadLetteredAt: string | null;
 }
