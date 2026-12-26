@@ -70,7 +70,51 @@ describe("TLS-RPT analytics view", () => {
     expect(markup).toContain(
       "Public TLS-RPT submissions are not sender-verified and may be forged.",
     );
+    expect(markup).toContain("_smtp._tls.example.invalid");
+    expect(markup).toContain("v=TLSRPTv1");
+    expect(markup).toContain('/domains/example.invalid"');
     expect(markup).not.toContain("All delivery sessions succeeded");
+  });
+
+  it("shows optional _smtp._tls DNS status and expected reporting addresses in the empty state", () => {
+    const analytics: TlsRptAnalytics = {
+      policyDomain: "example.invalid",
+      receivedSince: "2026-08-01T00:00:00.000Z",
+      totals: { successfulSessions: 0, failedSessions: 0 },
+      timeSeries: [],
+      failureTypes: [],
+      failingMxHosts: [],
+      reporters: [],
+    };
+    const token = "a".repeat(48);
+    const props = {
+      analytics,
+      tlsReporting: {
+        kind: "tls-reporting" as const,
+        required: false as const,
+        name: "_smtp._tls.example.invalid",
+        expected: `v=TLSRPTv1; rua=mailto:${token}@reports.example.invalid`,
+        expectedDestinations: [
+          `mailto:${token}@reports.example.invalid`,
+          "https://mta-sts.example.invalid/v1/tls",
+        ],
+        observed: [],
+        status: "missing" as const,
+        checkedAt: "2026-08-18T11:00:00.000Z",
+        detail:
+          "No TXT record exists at _smtp._tls.example.invalid. TLS reporting is optional; publish this record if you want mail senders to submit TLS delivery reports.",
+      },
+    };
+
+    const markup = renderToStaticMarkup(createElement(TlsRptAnalyticsView, props));
+
+    expect(markup).toContain("Not published");
+    expect(markup).toContain("Optional");
+    expect(markup).toContain("_smtp._tls.example.invalid");
+    expect(markup).toContain(`v=TLSRPTv1; rua=mailto:${token}@reports.example.invalid`);
+    expect(markup).toContain(`mailto:${token}@reports.example.invalid`);
+    expect(markup).toContain("https://mta-sts.example.invalid/v1/tls");
+    expect(markup).toContain('/domains/example.invalid"');
   });
 
   it("surfaces truncation and saturation notices when present", () => {

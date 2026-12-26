@@ -187,6 +187,17 @@ interface VerificationShape {
   checkedAt: string;
   records: RecordShape[];
   missingRecords: RecordShape[];
+  tlsReporting?: {
+    kind: string;
+    required: boolean;
+    name: string;
+    expected: string;
+    expectedDestinations: string[];
+    observed: string[];
+    status: string;
+    checkedAt: string | null;
+    detail: string;
+  };
 }
 
 interface DetailShape {
@@ -1049,6 +1060,111 @@ describe("domain management API", () => {
       verification: VerificationShape;
     };
     expect(data.verification.status).toBe("unverifiable");
+  });
+
+  it("reports optional _smtp._tls status without turning a DMARC-only domain incomplete", async () => {
+    const response = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/verify", "POST"),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () =>
+          txtResolver({
+            "_dmarc.other.invalid": [`v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ["v=DMARC1;"],
+          }),
+      }),
+    );
+    const data = (await dataOf(response)) as {
+      verification: VerificationShape;
+    };
+
+    expect(data.verification.status).toBe("verified");
+    expect(data.verification.missingRecords).toEqual([]);
+    expect(data.verification.tlsReporting).toMatchObject({
+      kind: "tls-reporting",
+      required: false,
+      name: "_smtp._tls.other.invalid",
+      status: "missing",
+      expected: `v=TLSRPTv1; rua=mailto:${TOKEN}@${REPORTING}`,
+      expectedDestinations: [`mailto:${TOKEN}@${REPORTING}`],
+      observed: [],
+    });
+  });
+
+  it("accepts either the domain mailto address or configured HTTPS endpoint for _smtp._tls", async () => {
+    const mailtoResponse = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/verify", "POST"),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () =>
+          txtResolver({
+            "_dmarc.other.invalid": [`v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ["v=DMARC1;"],
+            "_smtp._tls.other.invalid": [`v=TLSRPTv1; rua=mailto:${TOKEN}@${REPORTING}`],
+          }),
+      }),
+    );
+    const mailtoData = (await dataOf(mailtoResponse)) as { verification: VerificationShape };
+    expect(mailtoData.verification.tlsReporting).toMatchObject({
+      status: "published",
+      observed: [`v=TLSRPTv1; rua=mailto:${TOKEN}@${REPORTING}`],
+    });
+
+    const httpsResponse = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/verify", "POST"),
+      dependencies({
+        domains: store([row()]),
+        hostedBimiPublicBaseUrl: "https://mta-sts.example.invalid",
+        createVerificationResolver: () =>
+          txtResolver({
+            "_dmarc.other.invalid": [`v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ["v=DMARC1;"],
+            "_smtp._tls.other.invalid": ["v=TLSRPTv1; rua=https://mta-sts.example.invalid/v1/tls"],
+          }),
+      }),
+    );
+    const httpsData = (await dataOf(httpsResponse)) as { verification: VerificationShape };
+    expect(httpsData.verification.tlsReporting).toMatchObject({
+      status: "published",
+      expectedDestinations: [
+        `mailto:${TOKEN}@${REPORTING}`,
+        "https://mta-sts.example.invalid/v1/tls",
+      ],
+    });
+  });
+
+  it("classifies mismatched and malformed _smtp._tls records as optional findings", async () => {
+    const mismatchResponse = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/verify", "POST"),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () =>
+          txtResolver({
+            "_dmarc.other.invalid": [`v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ["v=DMARC1;"],
+            "_smtp._tls.other.invalid": ["v=TLSRPTv1; rua=mailto:elsewhere@other.invalid"],
+          }),
+      }),
+    );
+    const mismatchData = (await dataOf(mismatchResponse)) as { verification: VerificationShape };
+    expect(mismatchData.verification.status).toBe("verified");
+    expect(mismatchData.verification.tlsReporting?.status).toBe("mismatch");
+
+    const malformedResponse = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/verify", "POST"),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () =>
+          txtResolver({
+            "_dmarc.other.invalid": [`v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ["v=DMARC1;"],
+            "_smtp._tls.other.invalid": ["v=TLSRPTv1; rua=ftp://bad.invalid"],
+          }),
+      }),
+    );
+    const malformedData = (await dataOf(malformedResponse)) as { verification: VerificationShape };
+    expect(malformedData.verification.status).toBe("verified");
+    expect(malformedData.verification.tlsReporting?.status).toBe("malformed");
   });
 
   it("states the retention outcome when removing a domain", async () => {

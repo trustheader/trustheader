@@ -115,6 +115,7 @@ test-doc-contracts:
         test/docs/failure-reporting.test.ts \
         test/docs/inbound-coverage.test.mjs \
         test/docs/self-hosting-synthetic-checks.test.mjs \
+        test/docs/tls-reporting-setup.test.mjs \
         test/features/export/openapi.test.mjs \
         test/policy/capability-status.test.mjs \
         test/policy/docs-nav.test.mjs
