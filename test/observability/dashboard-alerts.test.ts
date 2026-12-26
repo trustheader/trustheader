@@ -68,6 +68,17 @@ describe("m7kni ingest alerts", () => {
       DLQ_SPIKE_ALERT,
       TERMINAL_DLQ_FAILURE_ALERT,
       DURABLE_INBOX_CAPACITY_SHED_ALERT,
+      expect.objectContaining({
+        uid: "dmarc-ingest-smtp-admission",
+        queries: [
+          expect.objectContaining({
+            query: expect.stringContaining(
+              '{service_name="prd-trustheader-ingest"} | json event | event="smtp-admission-exhausted"',
+            ),
+          }),
+        ],
+        condition: { refId: "exhausted", operator: "gt", threshold: 0, unit: "count" },
+      }),
       REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
       PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
       expect.objectContaining({ uid: "dmarc-ops-five-minute-cron-missed" }),

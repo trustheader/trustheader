@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-
+import { createD1MonitoredDomainStore } from "../../../src/data/domains";
+import { createD1ReportsFeatureRepository } from "../../../src/features/reports/repository";
+import { loadSourceEntities } from "../../../src/features/sources/entities";
 import {
   applySourceDecision,
   loadSourceDecision,
@@ -7,6 +9,7 @@ import {
   loadSourceInventory,
   saveSourceLabel,
 } from "../../../src/features/sources/repository";
+import { sourceSummaries } from "../../../src/mcp/source-entities";
 import { migratedDatabase } from "../../support/migrated-database";
 
 describe("source projections against the applied schema", () => {
@@ -93,6 +96,62 @@ describe("source projections against the applied schema", () => {
           },
         ],
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("keeps message totals bounded across projections and counts the long tail separately", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      seedSourceHistory(sqlite);
+      sqlite.exec(`
+        INSERT INTO source (tenant_id,ip,first_seen,last_seen)
+          SELECT tenant_id,'192.0.2.46',first_seen,last_seen FROM source;
+        INSERT INTO source_entity (tenant_id,entity_key,name,attribution,weak)
+          VALUES ('default','example','Example','catalogue',0);
+        INSERT INTO source_entity_address (tenant_id,entity_key,source_ip)
+          SELECT tenant_id,'example',ip FROM source;
+        UPDATE dmarc_row SET count = 9223372036854775807;
+        INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+          VALUES ('default',7,'192.0.2.45',10,'none','fail','fail','example.invalid'),
+                 ('default',7,'192.0.2.46',15,'none','pass','fail','example.invalid');
+      `);
+      const db = sqliteSourceDatabase(sqlite);
+      const max = Number.MAX_SAFE_INTEGER;
+      const d1 = {
+        prepare(sql) {
+          const statement = sqlite.prepare(sql);
+          return {
+            bind: (...args) => ({
+              first: async () => statement.get(...args),
+              all: async () => ({ results: statement.all(...args) }),
+            }),
+          };
+        },
+      };
+      const reports = createD1ReportsFeatureRepository(d1);
+      await expect(reports.getSourceVolume("default", "example.invalid", 1)).resolves.toMatchObject(
+        {
+          rows: [{ totalMessages: max, passMessages: max, failMessages: 10 }],
+          longTail: { totalMessages: 15, passMessages: 15 },
+        },
+      );
+      await expect(
+        createD1MonitoredDomainStore(d1).reportEvidence("default", "example.invalid"),
+      ).resolves.toMatchObject({
+        observedMessageCount: max,
+        inclusionMessageCounts: { unassessed: max },
+      });
+      await expect(loadSourceInventory(db, "default")).resolves.toMatchObject({
+        sources: [{ messageCount: max }, { messageCount: 15 }],
+      });
+      await expect(loadSourceEntities(db, "default")).resolves.toMatchObject([
+        { messageCount: max, authenticityOrigins: { unassessed: max } },
+      ]);
+      await expect(sourceSummaries(db, "default", { limit: 10, offset: 0 })).resolves.toMatchObject(
+        [{ messageCount: max }],
+      );
     } finally {
       sqlite.close();
     }

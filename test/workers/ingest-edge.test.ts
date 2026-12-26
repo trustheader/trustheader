@@ -537,6 +537,9 @@ describe("ingest email edge", () => {
 
     expect(rejected).toEqual(["recipient admission budget exceeded"]);
     expect(limiter.limit).toHaveBeenCalledOnce();
+    expect(logs.map(parseLog)).toContainEqual(
+      expect.objectContaining({ event: "smtp-admission-exhausted", outcome: "rejected" }),
+    );
     expect(archive.objects).toHaveLength(0);
     expect(queued).toHaveLength(0);
     expect(logs.map(parseLog)).toContainEqual(

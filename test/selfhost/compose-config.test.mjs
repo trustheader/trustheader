@@ -101,6 +101,21 @@ describe("self-hosted workerd configuration", () => {
     expect(config).toContain('fromEnvironment = "ACCESS_ADMIN_IDENTITIES"');
   });
 
+  it("scopes the extra Access CA to the app with a single optional issuer address", () => {
+    for (const [issuerAddress, allow] of [
+      [undefined, '["public"]'],
+      ["192.0.2.5", '["public", "192.0.2.5/32"]'],
+    ]) {
+      const config = renderServeConfig(manifest, environment, {
+        dataDirectory: "/data",
+        accessCa: "fixture",
+        issuerAddress,
+      });
+      expect(config.match(/globalOutbound = "app-outbound"/g)).toHaveLength(1);
+      expect(config).toContain(`name = "app-outbound", network = (allow = ${allow}, tlsOptions`);
+    }
+  });
+
   it("gives each surface its own port and service", () => {
     const config = renderServeConfig(manifest, environment, { dataDirectory: "/data" });
 
