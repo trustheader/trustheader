@@ -2,6 +2,7 @@ import { normalizeMonitoredDomain, requiredRecordsFor } from "../../domains/reco
 import { verificationFromSnapshot } from "../../domains/verification";
 import type { IngestMode } from "../../ingest/addressing";
 import { authenticateAccessRequest } from "../../security/access";
+import type { ReportType } from "../../shared/types";
 import {
   type ApiHandlerDependencies,
   apiInvalidRequest,
@@ -108,6 +109,8 @@ export async function handle(
     const reports = await context.reports.listReports(tenantId, {
       policyDomain,
       limit: 1,
+      reportType: "dmarc-aggregate",
+      liveInboundOnly: true,
     });
     const sourceStats = await sourceDatabase.first<SourceClassificationStats>({
       sql: sourceClassificationSql,
@@ -118,7 +121,11 @@ export async function handle(
       (assessment) => assessment.policyDomain === policyDomain,
     );
 
-    const firstReport = reports[0] ?? null;
+    const candidateReport = reports[0] ?? null;
+    const firstReport =
+      candidateReport !== null && candidateReport.reportType === "dmarc-aggregate"
+        ? candidateReport
+        : null;
     const reportEvidence = await domains.reportEvidence?.(tenantId, policyDomain);
     const mx =
       snapshot?.tenantId === tenantId && snapshot.domain === policyDomain
@@ -152,7 +159,7 @@ export async function handle(
           verification,
           firstReport !== null,
         ),
-        firstReportStep(policyDomain, ingestMode, firstReport),
+        firstReportStep(policyDomain, ingestMode, firstReport, verification),
         sourceClassificationStep(sourceStats),
         enforcementReadinessStep(rolloutAssessment),
       ] satisfies readonly SetupJourneyStep[]),
@@ -245,7 +252,7 @@ function reportRoutingStep(
       title: "Publish and verify report routing",
       state: "waiting",
       detail:
-        "The DMARC report record is verified, but direct inbound mail remains unproven until a real report arrives.",
+        "The DMARC report record is verified, but direct inbound mail remains unproven until a live DMARC aggregate report arrives.",
       action: { label: "Review direct inbound routing", href: recordsHref },
     });
   }
@@ -256,7 +263,7 @@ function reportRoutingStep(
     detail:
       ingestMode === "central"
         ? `All ${String(requiredRecordCount)} required records for the central reporting address are verified.`
-        : "The DMARC report record is verified and a real receipt proves the direct inbound mail path.",
+        : "The DMARC report record is verified and a live DMARC aggregate report proves the direct inbound mail path.",
     action: null,
   });
 }
@@ -265,14 +272,30 @@ function firstReportStep(
   policyDomain: string,
   ingestMode: IngestMode,
   firstReport: Awaited<ReturnType<ApiHandlerDependencies["reports"]["listReports"]>>[number] | null,
+  verification: ReturnType<typeof verificationFromSnapshot>,
 ): SetupJourneyStep {
   if (firstReport !== null) {
     return step({
       id: "first-report",
       title: "Receive the first report",
       state: "complete",
-      detail: `A stored ${firstReport.reportType} receipt was observed at ${firstReport.receivedAt}.`,
+      detail: `A ${reportTypeLabel(firstReport.reportType)} was observed at ${firstReport.receivedAt}.`,
       action: null,
+    });
+  }
+  if (verification?.status === "incomplete") {
+    return step({
+      id: "first-report",
+      title: "Receive the first report",
+      state: "action-needed",
+      detail:
+        ingestMode === "central"
+          ? "Required central reporting DNS records are incomplete, so live DMARC aggregate reports cannot arrive until DNS setup is verified."
+          : "Required direct reporting DNS records are incomplete, so live DMARC aggregate reports cannot arrive until DNS setup is verified.",
+      action: {
+        label: "Review and verify records",
+        href: domainRecordsHref(policyDomain),
+      },
     });
   }
   return step({
@@ -281,8 +304,8 @@ function firstReportStep(
     state: "waiting",
     detail:
       ingestMode === "central"
-        ? "No report receipt has reached the central reporting address yet."
-        : "No report receipt has proved the operator-managed direct inbound mail path yet.",
+        ? "No live DMARC aggregate report has reached the central reporting address yet."
+        : "No live DMARC aggregate report has proved the operator-managed direct inbound mail path yet.",
     action: {
       label:
         ingestMode === "central"
@@ -402,6 +425,19 @@ function normalizedIngestMode(value: string): IngestMode {
 
 function modeRoutingLabel(mode: IngestMode): string {
   return mode === "central" ? "central reporting" : "direct reporting";
+}
+
+function reportTypeLabel(reportType: ReportType): string {
+  switch (reportType) {
+    case "dmarc-aggregate":
+      return "DMARC aggregate report";
+    case "dmarc-failure":
+      return "DMARC failure report";
+    case "tlsrpt":
+      return "SMTP TLS report";
+    case "unknown":
+      return "unclassified report";
+  }
 }
 
 function domainRecordsHref(policyDomain: string): string {
