@@ -86,7 +86,7 @@ const sections = [
 ];
 
 describe("domain detail in Chromium", () => {
-  it("retries automatic publication on a reserved target without an active revision", async () => {
+  it("announces copy without moving focus after publishing an automatic hosted target", async () => {
     await openFixture(async (page) => {
       const url = origin + detailApi + "/hosted-spf";
       let published = false;
@@ -123,10 +123,57 @@ describe("domain detail in Chromium", () => {
         "active",
       );
       await browserExpect(button).toHaveCount(0);
-      await page.getByRole("button", { name: "Copy Customer SPF after hosted include" }).click();
+      const copy = page.getByRole("button").filter({ hasText: /^Copy value$/u });
+      await browserExpect(copy).toHaveAccessibleName(/^Copy value\b/u);
+      const status = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+      await browserExpect(status).toBeEmpty();
+      await copy.press("Enter");
+      const copied = page.getByRole("button").filter({ hasText: /^Copied$/u });
+      await browserExpect(copied).toHaveAccessibleName(/^Copied\b/u);
+      await browserExpect(copied).toBeFocused();
+      await browserExpect(status).toHaveText(/Copied.*Customer SPF after hosted include/u);
       expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(parent);
     });
   }, 30000);
+  it("announces search counts in the same status region that was present before navigation", async () => {
+    await openFixture(async (page) => {
+      await page.route(`${origin}/api/v1/search?q=example`, (route) =>
+        route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              query: "example",
+              totalResults: 1,
+              truncated: true,
+              groups: [
+                {
+                  kind: "domains",
+                  label: "Monitored domains",
+                  results: [{ label: domain, href: recordsPath, detail: "Monitored domain" }],
+                },
+                { kind: "sources", label: "Source addresses", results: [] },
+                { kind: "selectors", label: "DKIM selectors", results: [] },
+                { kind: "reporters", label: "Reporters", results: [] },
+                { kind: "reports", label: "Report IDs", results: [] },
+              ],
+            },
+          },
+        }),
+      );
+      await page.goto(`${origin}/search`);
+      const query = page.getByRole("searchbox");
+      await browserExpect(query).toBeVisible();
+      const status = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+      await browserExpect(status).toBeEmpty();
+      await status.evaluate((element) => element.setAttribute("data-before-search", "true"));
+      await query.fill("example");
+      await query.press("Enter");
+      await browserExpect(page.getByRole("link", { name: domain, exact: true })).toBeVisible();
+      await browserExpect(status).toHaveText(/1 search result\b.*limited/u);
+      await browserExpect(status).toHaveAttribute("data-before-search", "true");
+    });
+  }, 30_000);
+
   it("reviews CT liveness and dismisses the selected issuance", async () => {
     const path = "/api/v1/domains/" + domain + "/lookalikes",
       id = "a".repeat(32);
