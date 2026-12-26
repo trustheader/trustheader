@@ -74,6 +74,8 @@ export interface ScheduledExportDownload {
 
 export interface ScheduledExportEmail extends IncidentEmailBase {
   readonly kind: "scheduled-export";
+  /** Dashboard link for omitted attention items, separate from the export action. */
+  readonly attentionHref?: string;
   readonly periodStart: string | null;
   readonly periodEnd: string | null;
   /** Null means the notification did not contain a trustworthy artifact list. */
@@ -172,6 +174,17 @@ export function renderAlertEmail(input: AlertEmailInput): RenderedAlertEmail {
     subject: body.subject,
     html: htmlDocument(body),
     text: textDocument(body),
+  };
+}
+
+/** Select the destinations for delivery through the configured application URL. */
+export function alertEmailLinks(
+  base: string,
+  surfaceTab: "channels" | "history" = "history",
+): EmailLinks {
+  return {
+    surfaceHref: withLinkParameter(base, "tab", surfaceTab),
+    settingsHref: withLinkParameter(base, "tab", "rules"),
   };
 }
 
@@ -364,11 +377,17 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
     };
   }
   if (event.eventType === "scheduled-export") {
+    const dashboardHref = safeHref(links.surfaceHref);
     return {
       kind: "scheduled-export",
       policyDomain: event.policyDomain ?? "All monitored domains",
       ...scheduledExportDetail(event.detail),
       ...links,
+      attentionHref: links.surfaceHref,
+      surfaceHref:
+        dashboardHref === null || dashboardHref.startsWith("#")
+          ? ""
+          : resolveRelativeHref(dashboardHref, "/scheduled-exports"),
     };
   }
   const copy = incidentCopy(event.eventType, event.detail);
@@ -376,7 +395,7 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
     return {
       kind: "incident",
       ...copy,
-      ...links,
+      ...domainLinks(event, links),
       severity: event.severity,
       policyDomain: event.policyDomain,
       eventType: event.eventType,
@@ -386,7 +405,7 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
     severity: event.severity,
     policyDomain: event.policyDomain,
     eventType: event.eventType,
-    ...links,
+    ...(event.eventType === "channel-test" ? links : domainLinks(event, links)),
   };
 }
 
@@ -637,6 +656,7 @@ function scheduledExportBody(input: ScheduledExportEmail): EmailBody {
   const period = `[${periodStart}, ${periodEnd})`;
   const downloads = input.downloads;
   const summary = input.summary;
+  const attentionHref = input.attentionHref ?? input.surfaceHref;
   const downloadText =
     downloads === null
       ? ["Downloads:", "- Unavailable"]
@@ -660,11 +680,11 @@ function scheduledExportBody(input: ScheduledExportEmail): EmailBody {
     evidenceHtml: `${detailList([
       ["Scope", input.policyDomain],
       ["Period", period],
-    ])}${scheduledSummaryHtml(summary, input.surfaceHref)}${scheduledDownloadList(downloads)}`,
+    ])}${scheduledSummaryHtml(summary, attentionHref)}${scheduledDownloadList(downloads)}`,
     evidenceText: [
       `Scope: ${input.policyDomain}`,
       `Period: ${period}`,
-      ...scheduledSummaryText(summary, input.surfaceHref),
+      ...scheduledSummaryText(summary, attentionHref),
       ...downloadText,
     ],
     reassurance:
@@ -825,7 +845,7 @@ function digestBody(input: DailyDigestEmail): EmailBody {
     ],
     reassurance:
       "Only domains with included findings are listed; other monitored domains had no included digest findings. Included findings come from the stated collection window or are carried forward from earlier failed deliveries. Critical alerts continue to deliver immediately.",
-    actionLabel: "Open your overview",
+    actionLabel: "Review alert history",
     actionHref: input.surfaceHref,
     subscriptionReason: `You're receiving this because delivery channel ${input.channelId} is subscribed to the daily digest.`,
     settingsHref: input.settingsHref,
@@ -1248,9 +1268,15 @@ function severitySummary(counts: {
 }
 
 function alertHref(base: string, policyDomain: string | null): string {
-  if (policyDomain === null) return base;
-  const separator = base.includes("?") ? "&" : "?";
-  return `${base}${separator}policyDomain=${encodeURIComponent(policyDomain)}`;
+  return policyDomain === null ? base : withLinkParameter(base, "policyDomain", policyDomain);
+}
+
+function withLinkParameter(base: string, key: string, value: string): string {
+  const href = safeHref(base);
+  if (href === null || href.startsWith("#")) return base;
+  const url = new URL(href, "https://trustheader.invalid");
+  url.searchParams.set(key, value);
+  return href.startsWith("/") ? `${url.pathname}${url.search}${url.hash}` : url.href;
 }
 
 function domainLinks(event: AlertDispatchRequest, links: EmailLinks): EmailLinks {

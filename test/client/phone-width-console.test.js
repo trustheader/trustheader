@@ -378,8 +378,119 @@ it("keeps the TLS reporting range in the address across reload", async () => {
   });
 }, 30_000);
 
-it.each([768, 1023])(
-  "opens a labelled drawer with keyboard controls at %ipx and releases it at desktop width",
+it("opens a domain-scoped alert link and clears the history filter", async () => {
+  await withPage(1440, async (page) => {
+    const requestedDomains = await routeAlertHistory(page);
+    const history = page.getByRole("tab", { name: "Alert history" });
+    const path = `/alerts?tab=history&policyDomain=${phoneDomain}`;
+    await open(page, path, history);
+    await browserExpect(history).toHaveAttribute("aria-selected", "true");
+    expect(requestedDomains).toEqual([phoneDomain]);
+    const clear = page.getByRole("button", { name: "Clear domain filter" });
+    await browserExpect(page.getByRole("tabpanel", { name: "Alert history" })).toContainText(
+      phoneDomain,
+    );
+    await clear.click();
+    await browserExpect(page).toHaveURL(`${origin}/alerts?tab=history`);
+    await browserExpect(history).toHaveAttribute("aria-selected", "true");
+    await browserExpect(clear).toHaveCount(0);
+    expect(requestedDomains).toEqual([phoneDomain, null]);
+  });
+}, 30_000);
+
+it("opens alert settings tabs and ignores invalid alert bookmark parameters", async () => {
+  await withPage(1440, async (page) => {
+    const requestedDomains = await routeAlertHistory(page);
+    for (const [query, tab] of [
+      ["?tab=rules", "Rules"],
+      ["?tab=channels", "Delivery channels"],
+      ["", "Rules"],
+      ["?tab=unknown&policyDomain=not%20a%20domain", "Rules"],
+    ]) {
+      const marker = page.getByRole("tab", { name: tab });
+      await open(page, `/alerts${query}`, marker);
+      await browserExpect(marker).toHaveAttribute("aria-selected", "true");
+    }
+    expect(requestedDomains).toEqual([null, null, null, null]);
+  });
+}, 30_000);
+
+it("can retry and recover each failed alerts section", async () => {
+  const sections = [
+    ["/api/v1/alerts/rules", "Rules", "Rule configuration"],
+    ["/api/v1/alerts/channels", "Delivery channels", "Delivery channels"],
+    ["/api/v1/channel-deliveries", "Delivery channels", "Webhook delivery log"],
+    ["/api/v1/alerts/history", "Alert history", "Alert history"],
+    ["/api/v1/alerts/digests", "Alert history", "Digest history"],
+  ];
+  const failures = new Set(sections.map(([path]) => path));
+  await withPage(1440, async (page) => {
+    await routeAlertHistory(page, failures);
+    const tabs = page.getByRole("tablist", { name: "Alert settings and history" });
+    await open(page, "/alerts", tabs);
+    for (const [path, tab, title] of sections) {
+      const selected = tabs.getByRole("tab", { name: tab, exact: true });
+      await selected.click();
+      const panel = page.getByRole("alert").filter({
+        has: page.getByRole("heading", { name: `${title} could not load`, exact: true }),
+      });
+      await browserExpect(panel).toBeVisible();
+      failures.delete(path);
+      await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === path && response.ok(),
+          { timeout: 2000 },
+        ),
+        panel.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 2000 }),
+      ]);
+      await browserExpect(selected).toHaveAttribute("aria-selected", "true");
+      await browserExpect(panel).toHaveCount(0);
+    }
+  });
+}, 30_000);
+
+it("recovers from a shell crash at the console entry point", async () => {
+  await withPage(1440, async (page) => {
+    await page.addInitScript(() => {
+      const matchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query) => {
+        if (query === "(prefers-color-scheme: dark)") throw new Error("Synthetic shell failure");
+        return matchMedia(query);
+      };
+    });
+    const fallback = page.getByRole("alert").filter({
+      has: page.getByRole("heading", { name: "Unable to open TrustHeader" }),
+    });
+    await open(page, "/", fallback);
+    await browserExpect(fallback.getByRole("button", { name: "Reload application" })).toBeVisible();
+    await browserExpect(fallback).not.toContainText("Synthetic shell failure");
+  });
+}, 30_000);
+
+async function routeAlertHistory(page, failures = new Set()) {
+  const requestedDomains = [];
+  const responses = new Map([
+    ["/api/v1/alerts/rules", { rules: [] }],
+    ["/api/v1/alerts/channels", { channels: [] }],
+    ["/api/v1/alerts/history", { events: [] }],
+    ["/api/v1/alerts/digests", { digests: [] }],
+    ["/api/v1/channel-deliveries", { channels: [], retryScheduleSeconds: [] }],
+  ]);
+  await page.route(/\/api\/v1\/(?:alerts\/|channel-deliveries)/u, (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/alerts/history") {
+      requestedDomains.push(url.searchParams.get("policyDomain"));
+    }
+    if (failures.has(url.pathname)) {
+      return route.fulfill({ status: 503, body: "Synthetic alert read failure" });
+    }
+    return route.fulfill({ json: { status: "ok", data: responses.get(url.pathname) } });
+  });
+  return requestedDomains;
+}
+
+it.each([390, 768, 1023])(
+  "opens a modal navigation drawer at %ipx and releases it at desktop width",
   async (width) => {
     await withPage(width, async (page) => {
       const identity = "operator@example.invalid";
@@ -393,13 +504,22 @@ it.each([768, 1023])(
       );
       const trigger = page.getByRole("button", { name: "Open navigation" });
       await browserExpect(trigger).toBeVisible();
+      const sidebar = page.getByRole("dialog", { name: "Application navigation" });
+      const controlledId = await trigger.getAttribute("aria-controls");
+      expect(controlledId).toBeTruthy();
       await trigger.focus();
       await page.keyboard.press("Enter");
-      const sidebar = page.locator(".app-sidebar");
       const nav = sidebar.getByRole("navigation", { name: "Primary navigation" });
       const column = page.locator(".app-column");
+      await browserExpect(sidebar).toHaveAttribute("id", controlledId);
+      await browserExpect(sidebar).toHaveAttribute("aria-modal", "true");
       await browserExpect(sidebar).toBeFocused();
       await browserExpect(column).toHaveJSProperty("inert", true);
+      await browserExpect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(0);
+      const skipLink = page.locator('a[href="#main-content"]');
+      await skipLink.evaluate((element) => element.focus());
+      await browserExpect(sidebar).toBeFocused();
+      await browserExpect(page.getByRole("button", { name: "Close navigation" })).toHaveCount(1);
       await browserExpect(nav.getByRole("button", { name: "Monitoring" })).not.toHaveCSS(
         "font-size",
         "0px",
@@ -420,18 +540,50 @@ it.each([768, 1023])(
       await page.keyboard.press("Tab");
       await browserExpect(sidebar.getByRole("link", { name: "TrustHeader home" })).toBeFocused();
       await page.keyboard.press("Escape");
-      await browserExpect(sidebar).toBeHidden();
+      await browserExpect(sidebar).toHaveCount(0);
+      await browserExpect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await page.locator(".sidebar-backdrop").click({ position: { x: width - 8, y: 8 } });
       await browserExpect(trigger).toBeFocused();
       await page.keyboard.press("Enter");
       await browserExpect(column).toHaveJSProperty("inert", true);
       await page.setViewportSize({ width: 1024, height: 844 });
-      await browserExpect(column).toHaveJSProperty("inert", false);
-      await browserExpect(sidebar).toBeVisible();
+      await browserExpect(page.locator("[inert]")).toHaveCount(0);
+      await browserExpect(sidebar).toHaveCount(0);
+      await browserExpect(
+        page.getByRole("navigation", { name: "Primary navigation" }),
+      ).toBeVisible();
+      await browserExpect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(1);
       await browserExpect(trigger).toBeHidden();
     });
   },
   30_000,
 );
+
+it("fits a 24 CSS pixel square inside the toast dismiss target on a tablet", async () => {
+  await withPage(768, async (page) => {
+    await page.setViewportSize({ width: 768, height: 600 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/v1/export?*", (route) =>
+      route.fulfill({ contentType: "application/json", body: "[]" }),
+    );
+    const download = page.getByRole("button", { name: "Download export", exact: true });
+    await open(page, "/data-export", download);
+    await page.getByLabel("Format").selectOption("json");
+    await Promise.all([page.waitForEvent("download"), download.click()]);
+    const dismiss = page.getByRole("button", { name: "Dismiss notification" });
+    await browserExpect(dismiss).toBeVisible();
+    const fits = await dismiss.evaluate((button) => {
+      const { left, top, width, height } = button.getBoundingClientRect();
+      return [-12, 12].every((x) =>
+        [-12, 12].every((y) =>
+          button.contains(document.elementFromPoint(left + width / 2 + x, top + height / 2 + y)),
+        ),
+      );
+    });
+    expect(fits, "a 24 CSS pixel square must be clickable even at its corners").toBe(true);
+  });
+}, 30_000);
 
 it("keeps the current section readable in both themes and opens search from the keyboard", async () => {
   await withPage(1440, async (page) => {

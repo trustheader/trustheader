@@ -188,6 +188,16 @@ describe("authenticated application shell", () => {
     expect(markup).not.toContain('aria-disabled="true"');
   });
 
+  it("points the navigation trigger at the sidebar", () => {
+    const markup = renderToStaticMarkup(createElement(AppShell));
+    const trigger = markup.match(/<button\b[^>]*aria-label="Open navigation"[^>]*>/u)?.[0];
+    const controlledId = trigger?.match(/aria-controls="([^"]+)"/u)?.[1];
+    expect(controlledId, "navigation trigger must name the drawer with aria-controls").toBeTruthy();
+    expect(markup.match(/<\w+\b[^>]*aria-label="Application navigation"[^>]*>/u)?.[0]).toContain(
+      `id="${controlledId}"`,
+    );
+  });
+
   it("wraps keyboard focus within the narrow navigation drawer", () => {
     const first = { focus: () => undefined };
     const middle = { focus: () => undefined };
@@ -230,15 +240,25 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("<span>Exit and portability</span>");
   });
 
-  it("shows a recoverable route error when a lazy chunk rejects", () => {
-    const boundary = new RouteErrorBoundary({ children: null });
-    boundary.state = RouteErrorBoundary.getDerivedStateFromError(new Error("chunk unavailable"));
+  it("distinguishes route render errors from lazy chunk failures without exposing details", () => {
+    const renderFailure = (error) => {
+      const boundary = new RouteErrorBoundary({ children: null });
+      boundary.state = RouteErrorBoundary.getDerivedStateFromError(error);
+      return renderToStaticMarkup(boundary.render());
+    };
+    const runtime = renderFailure(new TypeError("Synthetic runtime failure"));
+    const chunk = renderFailure(
+      new TypeError("Failed to fetch dynamically imported module: /asset.js"),
+    );
 
-    const markup = renderToStaticMarkup(boundary.render());
-
-    expect(markup).toContain("Unable to load this view");
-    expect(markup).toContain("Reload view");
-    expect(markup).not.toContain("chunk unavailable");
+    expect(runtime).toContain("The view stopped unexpectedly.");
+    expect(chunk).toContain("The view bundle could not be loaded.");
+    for (const markup of [runtime, chunk]) {
+      expect(markup).toContain("Unable to load this view");
+      expect(markup).toContain("Reload view");
+      expect(markup).not.toContain("Synthetic runtime failure");
+      expect(markup).not.toContain("/asset.js");
+    }
   });
 });
 

@@ -198,6 +198,7 @@ export const navigation = [
   },
 ];
 
+const drawerId = "application-navigation";
 const drawerFocusableSelector =
   'a[href], button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const domainScopeRoutes = new Set(["/reports", "/assessments", "/tls"]);
@@ -254,12 +255,12 @@ export default function AppShell({
   const currentLabel = breadcrumbLabel(pathname, route);
   const pageTitle = resolvePageTitle(pathname, route, search);
   // Keep the mounted view for changes to its tab or range, but still reset it on a domain or
-  // filter change. Rollout and Sources already follow their own query string.
+  // filter change. Rollout, Sources and Alerts follow their own query string.
   const viewSearch = domainScopeRoutes.has(route)
     ? monitoringViewSearch(route, domainScope.search)
     : domainScope.search;
   const routeKey =
-    route === "/rollout" || route === "/sources"
+    route === "/rollout" || route === "/sources" || route === "/alerts"
       ? route
       : `${route === "/domains/:domain/:section" ? route : pathname}:${viewSearch}`;
 
@@ -353,7 +354,7 @@ export default function AppShell({
     }
     sidebarWasOpen.current = sidebarOpen;
   }, [sidebarOpen]);
-  const focusSearch = domainScopeRoutes.has(route) ? viewSearch : search;
+  const focusSearch = route === "/alerts" ? "" : domainScopeRoutes.has(route) ? viewSearch : search;
   const previousPage = useRef({ pathname, focusSearch });
   useEffect(() => {
     if (
@@ -397,25 +398,13 @@ export default function AppShell({
   const shell = (
     <div className="app" data-theme={resolvedTheme}>
       <title>{pageTitle}</title>
-      <Toaster
-        closeButton
-        duration={4000}
-        visibleToasts={2}
-        toastOptions={{
-          classNames: {
-            toast: "cn-toast font-sans",
-            closeButton: "focus-visible:outline-3 focus-visible:outline-ring",
-          },
-          closeButtonAriaLabel: "Dismiss notification",
-        }}
-      />
-      <a className="skip-link" href="#main-content">
-        Skip to main content
-      </a>
-      <aside
+      <div
+        id={drawerId}
         ref={sidebarRef}
         tabIndex={-1}
         className={`app-sidebar ${sidebarOpen ? "app-sidebar-open" : ""}`}
+        role={sidebarOpen ? "dialog" : "complementary"}
+        aria-modal={sidebarOpen ? true : undefined}
         aria-label="Application navigation"
       >
         <div className="sidebar-brand">
@@ -503,18 +492,32 @@ export default function AppShell({
             )}
           </div>
         </div>
-      </aside>
+      </div>
 
       {sidebarOpen ? (
-        <button
+        <div
           className="sidebar-backdrop"
-          type="button"
-          aria-label="Close navigation"
+          aria-hidden="true"
           onClick={() => setSidebarOpen(false)}
         />
       ) : null}
 
       <div className="app-column" inert={sidebarOpen ? true : undefined}>
+        <Toaster
+          closeButton
+          duration={4000}
+          visibleToasts={2}
+          toastOptions={{
+            classNames: {
+              toast: "cn-toast font-sans",
+              closeButton: "min-h-9 min-w-9 focus-visible:outline-3 focus-visible:outline-ring",
+            },
+            closeButtonAriaLabel: "Dismiss notification",
+          }}
+        />
+        <a className="skip-link" href="#main-content">
+          Skip to main content
+        </a>
         <DemoModeBanner demoMode={demoMode} />
         <header className="app-topbar">
           <div className="topbar-inner">
@@ -523,6 +526,7 @@ export default function AppShell({
               className="navigation-trigger"
               type="button"
               aria-label="Open navigation"
+              aria-controls={drawerId}
               aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
             >
@@ -617,7 +621,7 @@ export default function AppShell({
                   search={domainScope.search}
                 />
               ) : null}
-              {route === "/alerts" ? <AlertsPage /> : null}
+              {route === "/alerts" ? <AlertsPage search={search} /> : null}
               {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
               {route === "/data-export" ? <BulkExportPage /> : null}
               {route === "/rollout" ? (
@@ -820,23 +824,39 @@ function domainFromExitPath(pathname) {
 export class RouteErrorBoundary extends Component {
   constructor(props) {
     super(props);
-    this.state = { failed: false };
+    this.state = { failure: null };
   }
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error) {
+    const chunk =
+      error?.name === "ChunkLoadError" ||
+      /^(?:failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|unable to preload css)/iu.test(
+        error?.message ?? "",
+      );
+    return { failure: chunk ? "chunk" : "runtime" };
   }
 
   render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <ErrorState title="Unable to load this view">
-        <p>The view bundle could not be loaded. Reload to try again.</p>
-        <Button intent="primary" onClick={() => globalThis.location?.reload()}>
-          Reload view
-        </Button>
+    if (this.state.failure === null) return this.props.children;
+    const root = this.props.root === true;
+    const detail = root
+      ? "The application stopped unexpectedly."
+      : this.state.failure === "chunk"
+        ? "The view bundle could not be loaded."
+        : "The view stopped unexpectedly.";
+    const fallback = (
+      <ErrorState
+        title={root ? "Unable to open TrustHeader" : "Unable to load this view"}
+        action={
+          <Button intent="primary" onClick={() => globalThis.location?.reload()}>
+            {root ? "Reload application" : "Reload view"}
+          </Button>
+        }
+      >
+        <p>{detail} Reload to try again.</p>
       </ErrorState>
     );
+    return root ? <main className="main-content">{fallback}</main> : fallback;
   }
 }
 
