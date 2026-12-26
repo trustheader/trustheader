@@ -10,6 +10,7 @@ import {
   FieldError,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { readJsonResponse, requestData, useLoad } from "./surface-shared.jsx";
 
 export function loadRoles(request = defaultFetch, signal = undefined) {
@@ -51,6 +52,7 @@ export async function removeIdentityRole(identityKey, request = defaultFetch) {
 }
 
 export default function RolesPage({ request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const roles = useLoad(useCallback((signal) => loadRoles(request, signal), [request]));
   const [actionError, setActionError] = useState("");
   const [identityKey, setIdentityKey] = useState("");
@@ -78,6 +80,7 @@ export default function RolesPage({ request = defaultFetch }) {
       setRole(assignment.role);
       setSelectedIdentityKey(assignment.identityKey);
       setActionError("");
+      announce("Role assignment saved.");
       roles.retry();
     } catch (error) {
       setActionError(
@@ -92,7 +95,8 @@ export default function RolesPage({ request = defaultFetch }) {
     if (busy || selectedIdentityKey === null) return;
     setBusy(true);
     try {
-      await removeIdentityRole(selectedIdentityKey, request);
+      const removed = await removeIdentityRole(selectedIdentityKey, request);
+      announce(removed ? "Role assignment removed." : "The role assignment no longer exists.");
       setIdentityKey("");
       setRole("viewer");
       setSelectedIdentityKey(null);

@@ -95,7 +95,7 @@ it("says which changes failed and keeps only those selected", async () => {
     await browserExpect(alert).toContainText("Not confirmed");
     await browserExpect(alert).toContainText("192.0.2.2 (Internal server error)");
     await browserExpect(alert).toContainText("What did not change is still selected.");
-    await browserExpect(page.getByRole("status")).toHaveCount(0);
+    await browserExpect(page.getByRole("main").getByRole("status")).toHaveCount(0);
     await browserExpect(
       page.getByRole("checkbox", { name: "Select source Fictional Mail" }),
     ).not.toBeChecked();

@@ -2,9 +2,11 @@ import { Button } from "@m7kni/ui";
 import { useCallback, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { FieldError, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 export default function DomainLookalikes({ domain, request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const [dismissFailed, setDismissFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const state = useLoad(
@@ -30,6 +32,7 @@ export default function DomainLookalikes({ domain, request = defaultFetch }) {
       );
       if (!response.ok || (await response.json())?.data?.dismissed !== true) throw new Error();
       state.setData({ ...state.data, findings: rows.filter((item) => item.id !== id) });
+      announce("Lookalike certificate dismissed.");
     } catch {
       setDismissFailed(true);
     } finally {

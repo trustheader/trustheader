@@ -362,7 +362,7 @@ function RecordValue({ label, value, unavailable }) {
           <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-ink">
             {value}
           </pre>
-          <CopyButton key={value} label={`Copy ${label}`} value={value} />
+          <CopyButton key={value} name={label} value={value} />
         </>
       ) : (
         <p className="text-sm text-ink-soft">{unavailable}</p>

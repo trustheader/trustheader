@@ -114,14 +114,13 @@ describe("global search client", () => {
     expect(markup).not.toContain("data-search-group");
   });
 
-  it("announces that a capped result needs a narrower query", () => {
+  it("shows that a capped result needs a narrower query", () => {
     const markup = renderToStaticMarkup(
       createElement(SearchView, {
         query: "example",
         result: { query: "example", groups, totalResults: 5, truncated: true },
       }),
     );
-    expect(markup).toContain('aria-live="polite"');
     expect(markup).toContain("Results are limited. Refine the search");
   });
 

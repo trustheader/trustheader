@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { calloutClass } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 
 export async function submitSpamCheck(file, request = defaultFetch) {
   if (!(file instanceof Blob) || file.size === 0) {
@@ -87,6 +88,7 @@ export function isSpamCheckResult(value) {
 }
 
 export default function SpamCheckPage({ request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const [file, setFile] = useState(null);
   const [state, setState] = useState({ status: "idle", result: null, message: "" });
 
@@ -94,15 +96,18 @@ export default function SpamCheckPage({ request = defaultFetch }) {
     const nextFile = event.currentTarget.files?.[0] ?? null;
     setFile(nextFile);
     setState({ status: "idle", result: null, message: "" });
+    if (nextFile !== null) announce(`Selected: ${nextFile.name || "raw message"}.`);
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     if (file === null || state.status === "loading") return;
     setState({ status: "loading", result: null, message: "" });
+    announce("Checking message…");
     try {
       const result = await submitSpamCheck(file, request);
       setState({ status: "ready", result, message: "" });
+      announce(`Spam check complete. Recorded score: ${result.score}.`);
     } catch (error) {
       setState({
         status: "error",
@@ -165,7 +170,7 @@ export default function SpamCheckPage({ request = defaultFetch }) {
           </small>
         </label>
         {file !== null ? (
-          <p aria-live="polite" className="font-mono text-xs text-ink-soft">
+          <p className="font-mono text-xs text-ink-soft">
             Selected: <strong className="font-medium text-ink">{file.name || "raw message"}</strong>
           </p>
         ) : null}

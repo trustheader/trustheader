@@ -1,9 +1,10 @@
 import { Timestamp } from "./presentation.jsx";
 import { CopyButton } from "./copy-button.jsx";
 import { StatusWord } from "@m7kni/ui";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { EmptySurface, Region, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { pageDomain, requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 export function domainHostedBimiHref(domain) {
@@ -17,6 +18,10 @@ export function domainBimiReportingHref(domain) {
 export default function DomainBimiPage({ domain, request = defaultFetch }) {
   // Held here because the assets panel closes while the page reads the state an upload changed.
   const [message, setMessage] = useState(null);
+  const announce = useStatusAnnouncement();
+  useEffect(() => {
+    if (message !== null) announce(message);
+  }, [announce, message]);
   const hosted = useLoad(
     useCallback(
       async (signal) =>
@@ -139,7 +144,7 @@ function HostedBimiAssets({ data, message, refresh, request, setMessage }) {
             ? "Validated certificate stored."
             : "No validated certificate stored."}
         </p>
-        {message === null ? null : <p aria-live="polite">{message}</p>}
+        {message === null ? null : <p>{message}</p>}
       </Region>
       <Region aria-label="Generated BIMI DNS record">
         <h2>Generated BIMI DNS record</h2>
@@ -150,7 +155,7 @@ function HostedBimiAssets({ data, message, refresh, request, setMessage }) {
         ) : (
           <>
             <code>{data.record}</code>
-            <CopyButton key={data.record} label="Copy BIMI record" value={data.record} />
+            <CopyButton key={data.record} name="BIMI record" value={data.record} />
             <p>{data.publishing}</p>
           </>
         )}

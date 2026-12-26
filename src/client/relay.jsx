@@ -253,11 +253,7 @@ export default function RelayPage({ request = defaultFetch }) {
           >
             <h3 className="text-sm font-semibold text-ink">New credential</h3>
             <p className="mt-1 font-mono text-xs text-ink break-all">{issuedCredential}</p>
-            <CopyButton
-              key={issuedCredential}
-              label="Copy relay credential"
-              value={issuedCredential}
-            />
+            <CopyButton key={issuedCredential} name="relay credential" value={issuedCredential} />
           </section>
         )}
       </section>

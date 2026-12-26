@@ -1,5 +1,6 @@
 import { Timestamp } from "./presentation.jsx";
 import { CopyButton } from "./copy-button.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Button, EmptySurface, Region, RouteLoadingState } from "./shell-primitives.jsx";
@@ -23,6 +24,10 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
     ),
   );
   const [message, setMessage] = useState(null);
+  const announce = useStatusAnnouncement();
+  useEffect(() => {
+    if (message !== null) announce(message);
+  }, [announce, message]);
   const [busy, setBusy] = useState(false);
   const [issuedAddress, setIssuedAddress] = useState(null);
   const activeDomain = useRef(domain);
@@ -119,7 +124,7 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
               <h2>New probe address</h2>
               <p>This address is shown once. Copy it before leaving this page.</p>
               <code>{issuedAddress}</code>
-              <CopyButton key={issuedAddress} label="Copy probe address" value={issuedAddress} />
+              <CopyButton key={issuedAddress} name="probe address" value={issuedAddress} />
             </Region>
           )}
           {state.data.results.length === 0 ? (
@@ -153,7 +158,7 @@ export default function DomainProbePage({ domain, request = defaultFetch }) {
           )}
         </>
       ) : null}
-      {message === null ? null : <p aria-live="polite">{message}</p>}
+      {message === null ? null : <p>{message}</p>}
     </section>
   );
 }
