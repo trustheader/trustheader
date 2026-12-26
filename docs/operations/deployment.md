@@ -29,15 +29,32 @@ at a time: a second waits rather than interrupting the first.
 ### The CI gate
 
 `just check` composes, in order: `fmt-check`, `lint`, `gen-check` (generated
-`worker-configuration.d.ts` is current), `typecheck`, `policy-check`, the full test suite, and
+`worker-configuration.d.ts` is current), `typecheck`, `policy-check`, `spec-check`, the full test suite, and
 `build` (client assets). The tests apply every D1 migration from zero to a local
 database. The heavy CI job then runs `scripts/ci/selector-history-headroom.mjs` and `scripts/ci/measure-d1-rows-read.mjs` /
 `scripts/ci/d1-rows-read-budget.mjs` (against a scaled ephemeral local Miniflare D1), and
 `just deploy-dry-run` (a `wrangler deploy --dry-run` preflight of all nine Worker environments) using
 synthetic placeholder identifiers and no cloud credentials. It then generates and checks
 dependency-and-licence evidence through `just release-evidence` / `just release-evidence-check`
-(backed by `scripts/release/dependency-evidence.mjs`) and uploads it as a 30-day build artifact. A
-gate failure anywhere in this chain blocks `ci-success` and prevents `release.yml` from running.
+(backed by `scripts/release/dependency-evidence.mjs`) and uploads it as a 30-day build artefact. A
+gate failure anywhere in this chain blocks `ci-success` and prevents release creation.
+
+### Verify release evidence
+
+The release job copies the original evidence from the CI run for the tagged commit to the
+GitHub release. Download `release-dependency-evidence.json` and `release-dependency-evidence.json.sha256`
+from that release. In a clean checkout of the tag, put both files beside `package-lock.json` and run:
+
+```sh
+sha256sum -c release-dependency-evidence.json.sha256
+jq -r '.lockfile.sha256' release-dependency-evidence.json
+sha256sum package-lock.json
+```
+
+The first command must report `OK`. The next two must show the same hash. If either check fails,
+do not rely on the record. Check that both downloads and the checkout belong to the same release.
+The checksum detects corruption, not who published the files. The audit describes dependencies at
+`generatedAt`, not their current security status.
 
 ### Configuration resolution
 

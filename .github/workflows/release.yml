@@ -25,6 +25,7 @@ jobs:
       group: immutable-release-${{ github.event.workflow_run.head_sha }}
       queue: max
     permissions:
+      actions: read
       id-token: write
     outputs:
       release_authorized: ${{ steps.release.outputs.release_authorized }}
@@ -61,6 +62,50 @@ jobs:
           GH_TOKEN: ${{ steps.bao.outputs.token }}
           CI_SHA: ${{ github.event.workflow_run.head_sha }}
         run: node scripts/ci/create-immutable-release.mjs
+
+      - name: Preserve the tested dependency evidence on the release
+        if: ${{ steps.release.outputs.release_authorized == 'true' }}
+        env:
+          CI_TOKEN: ${{ github.token }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ steps.bao.outputs.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          scratch_dir="$(mktemp -d)"
+          trap 'rm -rf "$scratch_dir"' EXIT
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          file='release-dependency-evidence.json'
+          lock_hash="$(sha256sum package-lock.json | cut -d ' ' -f1)"
+          cd "$scratch_dir"
+
+          artifact_id="$(curl -fsS -H "Authorization: Bearer $CI_TOKEN" \
+            "$api/actions/runs/$CI_RUN/artifacts?name=release-dependency-evidence-$CI_SHA" \
+            | jq -er 'select(.total_count == 1) | .artifacts[0] | select(.expired == false) | .id')"
+          curl -fsSL -H "Authorization: Bearer $CI_TOKEN" \
+            "$api/actions/artifacts/$artifact_id/zip" -o evidence.zip
+          unzip -p evidence.zip "$file" > ./"$file"
+          jq -se --arg hash "$lock_hash" 'length == 1 and .[0].lockfile.sha256 == $hash' "$file" > /dev/null
+          sha256sum "$file" > "$file.sha256"
+
+          release="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "$api/releases/tags/$RELEASE_TAG")"
+          id="$(jq -er '.id' <<<"$release")"
+          for asset in "$file" "$file.sha256"; do
+            # A retry can find one or both files already uploaded. Never replace the original.
+            digest="$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .digest' <<<"$release")"
+            if [[ -z "$digest" ]]; then
+              digest="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+                -H 'Content-Type: application/octet-stream' --data-binary "@$asset" \
+                "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=$asset" \
+                | jq -er '.digest')"
+            fi
+            if [[ "$digest" != "sha256:$(sha256sum "$asset" | cut -d ' ' -f1)" ]]; then
+              echo "Release asset $asset does not match CI evidence" >&2
+              exit 1
+            fi
+          done
 
       # Release-please generates the changelog and release body from commits.
       # Add the changed immutable migration files to the GitHub Release so an
