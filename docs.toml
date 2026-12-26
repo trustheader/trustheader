@@ -78,6 +78,7 @@ Alerting = [
 
 [[site.nav]]
 "Operator workflows" = [
+    { "Console search and feedback" = "operators/console-feedback.md" },
     { "Bulk data export" = "operators/bulk-data-export.md" },
     { "Assessment runs" = "operators/assessment-runs.md" },
     { "Failure report review" = "operators/failure-report-review.md" },

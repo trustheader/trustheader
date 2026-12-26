@@ -29,7 +29,7 @@ a hidden value the interface can reveal.
 ## Delete exactly one report
 
 1. In the open detail, choose **Delete failure report**.
-2. Read the consequence shown in the confirmation dialog.
+2. Read the consequence shown in the confirmation dialog. Focus starts on **Keep report**.
 3. Choose **Permanently delete report**, or **Keep report** to cancel.
 
 Single-report deletion removes that report row, minimized failure detail, warnings, authenticity
