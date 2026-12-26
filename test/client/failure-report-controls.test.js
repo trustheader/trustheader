@@ -94,6 +94,13 @@ describe("failure-report detail and deletion controls", () => {
     });
   });
 
+  it("uses a native modal for the failure report confirmation (console accessibility)", () => {
+    const markup = renderToStaticMarkup(
+      createElement(FailureReportDetailView, { detail: safeDetail(), confirming: true }),
+    );
+    expect(markup).toMatch(/<dialog(?=[^>]*aria-modal="true")(?=[^>]*role="alertdialog")/u);
+  });
+
   it("renders only retained fields and states the complete destructive blast radius", () => {
     const markup = renderToStaticMarkup(
       createElement(FailureReportDetailView, {
