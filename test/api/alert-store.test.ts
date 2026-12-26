@@ -3,11 +3,16 @@ import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  createAlertChannelDelivery,
+  createAlertChannelTargetStore,
+  createAlertChannelTestDelivery,
+} from "../../src/alerting/channels";
+import { AlertEventDispatcher } from "../../src/alerting/engine";
+import {
   type AlertDatabase,
   type AlertQuery,
   createAlertRepository,
 } from "../../src/alerting/repository";
-import { createAlertChannelTargetStore } from "../../src/alerting/channels";
 import { type AlertChannelTestDelivery, createAlertApiStore } from "../../src/api/alert-store";
 import type { AlertApiStore } from "../../src/api/alerts";
 import { routeApiV1Request } from "../../src/api/routes";
@@ -333,6 +338,217 @@ describe("alert API store", () => {
       expect(
         sqlite.prepare("SELECT attempt_id, channel_id FROM alert_delivery_attempt").all(),
       ).toEqual([{ attempt_id: "before-rotation", channel_id: "primary" }]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("keeps late pre-rotation attempts in history without refreshing the replacement summary", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      let clockMs = Date.parse("2026-08-19T14:00:00.000Z");
+      const previousTarget = "https://hooks.example.com/previous";
+      const replacementTarget = "https://hooks.example.com/replacement";
+      const approvedExternalHosts = new Set(["hooks.example.com"]);
+      const repository = createAlertRepository(sqliteAlertDatabase(sqlite));
+      const targets = createAlertChannelTargetStore(sqliteStoreDatabase(sqlite));
+
+      let resolveDelayedSend!: (response: Response) => void;
+      let notifyDelayedStarted!: () => void;
+      const delayedStarted = new Promise<void>((resolve) => {
+        notifyDelayedStarted = resolve;
+      });
+
+      const sentTargets: string[] = [];
+      const delivery = createAlertChannelDelivery({
+        channels: targets,
+        email: { send: () => Promise.reject(new Error("email must not run")) },
+        emailFrom: "alerts@example.invalid",
+        webhookSigningSecret: "test-signing-secret",
+        approvedExternalHosts,
+        request: (input) => {
+          const url = String(input);
+          sentTargets.push(url);
+          if (url === previousTarget) {
+            notifyDelayedStarted();
+            return new Promise<Response>((resolve) => {
+              resolveDelayedSend = resolve;
+            });
+          }
+          return Promise.resolve(new Response(null, { status: 204 }));
+        },
+      });
+      const testDelivery = createAlertChannelTestDelivery({
+        delivery,
+        attempts: repository,
+        now: () => new Date(clockMs),
+        id: () => `attempt-${String(sentTargets.length)}`,
+      });
+      const store = createAlertApiStore(sqliteStoreDatabase(sqlite), repository, testDelivery, {
+        now: () => new Date(clockMs),
+        approvedExternalHosts,
+      });
+
+      await store.createChannel("default", {
+        channelId: "primary",
+        kind: "webhook",
+        target: previousTarget,
+      });
+      const ruleId = addRule(sqlite, "default", "new-sender", {
+        severity: "critical",
+        channelIds: ["primary"],
+      });
+
+      const dispatcher = new AlertEventDispatcher({
+        coordinator: {
+          claimEvent: () =>
+            Promise.resolve({ claimed: true, claimToken: "claim-1", suppressedUntil: null }),
+          deferEvent: () => Promise.resolve(),
+          confirmEvent: () => Promise.resolve(true),
+          releaseClaim: () => Promise.resolve(true),
+          scheduleNextRun: () => Promise.resolve(),
+        },
+        store: repository,
+        delivery,
+        now: () => new Date(clockMs),
+        id: () => "late-event-attempt",
+      });
+
+      const inFlightDispatch = dispatcher.dispatch({
+        tenantId: "default",
+        ruleId,
+        ruleType: "new-sender",
+        eventKey: "new-sender:example.invalid:1",
+        policyDomain: "example.invalid",
+        eventType: "new-sender",
+        severity: "critical",
+        detail: "Observed synthetic sender.",
+        delivery: "immediate",
+        channelIds: ["primary"],
+        dedupeWindowSeconds: 300,
+      });
+      await delayedStarted;
+
+      // Rotate the destination while the earlier attempt is still in flight.
+      clockMs += 1_000;
+      const rotatedAt = new Date(clockMs).toISOString();
+      await store.updateChannel("default", "primary", { target: replacementTarget });
+
+      // Finish the pre-rotation attempt after rotation; the replacement summary stays clear.
+      clockMs += 1_000;
+      const lateCompletedAt = new Date(clockMs).toISOString();
+      resolveDelayedSend(new Response(null, { status: 204 }));
+      await expect(inFlightDispatch).resolves.toEqual({ state: "delivered", delivered: 1 });
+
+      const historyAfterLate = await store.listHistory("default", { limit: 10 });
+      expect(historyAfterLate).toHaveLength(1);
+      expect(historyAfterLate[0]?.attempts).toEqual([
+        expect.objectContaining({
+          attemptId: "late-event-attempt",
+          channelId: "primary",
+          at: lateCompletedAt,
+          outcome: "delivered",
+        }),
+      ]);
+      await expect(store.listChannels("default")).resolves.toEqual([
+        expect.objectContaining({
+          channelId: "primary",
+          lastAttemptAt: null,
+          lastOutcome: null,
+        }),
+      ]);
+
+      // An ordinary send to the replacement destination updates the summary.
+      clockMs += 1_000;
+      const replacementSentAt = new Date(clockMs).toISOString();
+      await expect(store.testChannel("default", "primary")).resolves.toMatchObject({
+        channelId: "primary",
+        at: replacementSentAt,
+        outcome: "delivered",
+      });
+      await expect(store.listChannels("default")).resolves.toEqual([
+        expect.objectContaining({
+          channelId: "primary",
+          lastAttemptAt: replacementSentAt,
+          lastOutcome: "delivered",
+        }),
+      ]);
+
+      // Rotate again while a test attempt is in flight; even after a newer destination completes,
+      // the stale attempt must be stored in history without clobbering the replacement summary.
+      let resolveSecondDelayed!: (response: Response) => void;
+      const secondStarted = new Promise<void>((resolve) => {
+        notifyDelayedStarted = resolve;
+      });
+      const thirdTarget = "https://hooks.example.com/third";
+      const secondDelivery = createAlertChannelDelivery({
+        channels: targets,
+        email: { send: () => Promise.reject(new Error("email must not run")) },
+        emailFrom: "alerts@example.invalid",
+        webhookSigningSecret: "test-signing-secret",
+        approvedExternalHosts,
+        request: (input) => {
+          const url = String(input);
+          if (url === replacementTarget) {
+            notifyDelayedStarted();
+            return new Promise<Response>((resolve) => {
+              resolveSecondDelayed = resolve;
+            });
+          }
+          return Promise.resolve(new Response(null, { status: 204 }));
+        },
+      });
+      const secondStore = createAlertApiStore(
+        sqliteStoreDatabase(sqlite),
+        repository,
+        createAlertChannelTestDelivery({
+          delivery: secondDelivery,
+          attempts: repository,
+          now: () => new Date(clockMs),
+          id: () => "late-test-attempt",
+        }),
+        { now: () => new Date(clockMs), approvedExternalHosts },
+      );
+
+      clockMs += 1_000;
+      const inFlightTest = secondStore.testChannel("default", "primary");
+      await secondStarted;
+
+      clockMs += 1_000;
+      await secondStore.updateChannel("default", "primary", { target: thirdTarget });
+
+      clockMs += 1_000;
+      const thirdSentAt = new Date(clockMs).toISOString();
+      await expect(store.testChannel("default", "primary")).resolves.toMatchObject({
+        channelId: "primary",
+        at: thirdSentAt,
+        outcome: "delivered",
+      });
+
+      clockMs += 1_000;
+      resolveSecondDelayed(new Response(null, { status: 400 }));
+      await expect(inFlightTest).resolves.toMatchObject({
+        attemptId: "late-test-attempt",
+        outcome: "permanent-failure",
+      });
+
+      expect(
+        sqlite
+          .prepare(
+            `SELECT attempt_id, outcome FROM alert_delivery_attempt
+             WHERE tenant_id = 'default' AND attempt_id = 'late-test-attempt'`,
+          )
+          .get(),
+      ).toEqual({ attempt_id: "late-test-attempt", outcome: "permanent-failure" });
+      await expect(store.listChannels("default")).resolves.toEqual([
+        expect.objectContaining({
+          channelId: "primary",
+          lastAttemptAt: thirdSentAt,
+          lastOutcome: "delivered",
+        }),
+      ]);
+      expect(rotatedAt < lateCompletedAt).toBe(true);
+      expect(sentTargets).toEqual([previousTarget, replacementTarget, thirdTarget]);
     } finally {
       sqlite.close();
     }
