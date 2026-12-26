@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 
 import { API_V1_ROUTES } from "../../../src/api/routes";
+import { createArchiveMetadata } from "../../../src/storage/archive";
+import { createProcessorHandler } from "../../../src/workers/processor";
 import { handleAppRequest, PendingChangeDetector } from "../../../src/workers/app";
 import { CHANGE_ACCESS, READ_ACCESS } from "../../api/route-access";
 import { loadMigrations } from "../../support/migrated-database";
@@ -111,7 +113,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
   it.each([
     ["viewer", 63],
     ["operator", 114],
-    ["admin", 126],
+    ["admin", 129],
   ])("checks every route as %s", async (role, count) => {
     const {
       sqlite,
@@ -128,7 +130,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const access = { ...READ_ACCESS, ...CHANGE_ACCESS };
       const probes = [...foreignAndCollectionProbes(identifiers), ...createOnlyProbes()];
-      expect(Object.keys(access)).toHaveLength(126);
+      expect(Object.keys(access)).toHaveLength(129);
       expect(probes.map((p) => p.key).sort()).toEqual(Object.keys(access).sort());
       expect(API_V1_ROUTES.map(routeKey).sort()).toEqual(Object.keys(access).sort());
       const caller =
@@ -173,6 +175,179 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
         expect(result.status, `${probe.key}: ${result.body}`).toBe(probe.expectedStatus);
         expect(result.foreignMarkerCount, probe.key).toBe(0);
       }
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("replays one retained dead letter and resolves it only after the processor stores the report", async () => {
+    const { sqlite, archive, env, verification, queue } = await fixture();
+    try {
+      const processor = createProcessorHandler();
+      const consume = async (name, body) => {
+        const ack = vi.fn();
+        const retry = vi.fn();
+        const dlq = vi.fn();
+        await processor.queue(
+          { queue: name, messages: [{ body, attempts: 6, ack, retry }] },
+          {
+            ...env,
+            MAX_DECOMPRESSED_BYTES: "1048576",
+            ANALYTICS: { writeDataPoint: vi.fn() },
+            INGEST_DLQ: { send: dlq },
+            TENANT_COORDINATOR: { getByName: () => ({ scheduleNextRun: vi.fn() }) },
+          },
+        );
+        expect(dlq).not.toHaveBeenCalled();
+        expect(retry).not.toHaveBeenCalled();
+        expect(ack).toHaveBeenCalledOnce();
+      };
+      const raw = JSON.stringify({
+        "organization-name": "Synthetic reporter",
+        "date-range": {
+          "start-datetime": "2026-08-17T00:00:00Z",
+          "end-datetime": "2026-08-17T23:59:59Z",
+        },
+        "contact-info": "reports@reporter.example.invalid",
+        "report-id": "recovered",
+        policies: [
+          {
+            policy: {
+              "policy-type": "sts",
+              "policy-domain": SHARED_DOMAIN,
+              "policy-string": ["version: STSv1", "mode: testing"],
+            },
+            summary: { "total-successful-session-count": 1, "total-failure-session-count": 0 },
+          },
+        ],
+      });
+      const message = {
+        tenantId: TENANT_A,
+        r2Key: "raw/tlsrpt/2026-08-23/01K3C000000000000000000007.json",
+        envelopeFrom: "reports@reporter.example.invalid",
+        envelopeTo: "reports@example.invalid",
+        messageId: null,
+        receivedAt: NOW,
+        rawSize: raw.length,
+        sha256: createHash("sha256").update(raw).digest("hex"),
+        ingestOrigin: "http-tlsrpt",
+        reportTypeHint: "tlsrpt",
+      };
+      await consume("test-dlq", message);
+      expect(queue.cardinality()).toBe(0);
+      const query = (suffix = "", method = "GET") =>
+        executeRequest(
+          request(method, `/api/v1/diagnostics/dead-letters${suffix}`),
+          env,
+          verification,
+        );
+      const list = async () => JSON.parse((await query()).body).data.deadLetters;
+      const missing = await list();
+      expect(missing).toHaveLength(1);
+      const { id } = missing[0];
+      expect(missing[0]).toEqual({
+        id,
+        failedAt: expect.any(String),
+        errorCode: "retry-exhausted",
+        attempts: 5,
+        retained: false,
+        status: "pending",
+        canReplay: false,
+      });
+      const replay = () => query(`/${id}/replay`, "POST");
+      expect((await replay()).status).toBe(410);
+      expect(queue.cardinality()).toBe(0);
+      await archive.put(message.r2Key, raw, { customMetadata: createArchiveMetadata(message) });
+      expect(JSON.parse((await query(`/${id}`)).body).data.deadLetter).toEqual({
+        ...missing[0],
+        retained: true,
+        canReplay: true,
+      });
+      expect((await replay()).status).toBe(202);
+      expect((await replay()).status).toBe(409);
+      expect(await list()).toMatchObject([{ id, status: "requested", canReplay: false }]);
+      const sent = queue.clear();
+      expect(sent).toEqual([message]);
+      await consume("test", sent[0]);
+      expect(await list()).toEqual([]);
+      expect(
+        sqlite
+          .prepare("SELECT reprocess_status, resolved_at FROM ingest_triage WHERE id = ?")
+          .get(id),
+      ).toEqual({ reprocess_status: "resolved", resolved_at: expect.any(String) });
+      expect(
+        sqlite
+          .prepare("SELECT policy_domain FROM report WHERE tenant_id = ? AND r2_key = ?")
+          .get(TENANT_A, message.r2Key),
+      ).toEqual({ policy_domain: SHARED_DOMAIN });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("keeps failure-report details private and releases the replay claim if enqueue fails", async () => {
+    const { sqlite, archive, env, verification } = await fixture();
+    try {
+      const message = {
+        tenantId: TENANT_A,
+        r2Key: "raw/dmarc-failure/2026-08-23/01K3C000000000000000000009.eml",
+        reportTypeHint: "dmarc-failure",
+        receivedAt: NOW,
+        rawSize: 1,
+        sha256: createHash("sha256").update("x").digest("hex"),
+        messageId: "private-message",
+        envelopeFrom: "private@example.invalid",
+        envelopeTo: "reports@example.invalid",
+      };
+      await archive.put(message.r2Key, "x", { customMetadata: createArchiveMetadata(message) });
+      const ack = vi.fn();
+      await createProcessorHandler().queue(
+        {
+          queue: "test-dlq",
+          messages: [
+            {
+              body: {
+                body: message,
+                attempts: 1,
+                failure: { code: "private-error", detail: "private-detail" },
+              },
+              attempts: 1,
+              ack,
+              retry: vi.fn(),
+            },
+          ],
+        },
+        { ...env, TENANT_COORDINATOR: { getByName: () => ({ scheduleNextRun: vi.fn() }) } },
+      );
+      expect(ack).toHaveBeenCalledOnce();
+      const root = "/api/v1/diagnostics/dead-letters";
+      const list = await executeRequest(request("GET", root), env, verification);
+      const [item] = JSON.parse(list.body).data.deadLetters;
+      expect(item).toEqual({
+        id: expect.any(Number),
+        errorCode: "failure-processing-error",
+        failedAt: expect.any(String),
+        attempts: 1,
+        status: "pending",
+        retained: true,
+        canReplay: true,
+      });
+      const failed = await executeRequest(
+        request("POST", `${root}/${item.id}/replay`),
+        {
+          ...env,
+          INGEST_QUEUE: {
+            send: async () => {
+              throw new Error("private queue failure");
+            },
+          },
+        },
+        verification,
+      );
+      expect(failed.status).toBe(500);
+      expect(failed.body).not.toContain("private");
+      const detail = await executeRequest(request("GET", `${root}/${item.id}`), env, verification);
+      expect(JSON.parse(detail.body).data).toEqual({ deadLetter: item });
     } finally {
       sqlite.close();
     }
@@ -299,7 +474,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(115);
+      expect(foreignProbes).toHaveLength(118);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -1131,6 +1306,16 @@ function foreignAndCollectionProbes(ids) {
     get("/api/v1/alerts/digests", 200),
     get("/api/v1/rollout", 200),
     get("/api/v1/diagnostics", 200),
+    get("/api/v1/diagnostics/dead-letters", 200),
+    foreignGet(
+      `/api/v1/diagnostics/dead-letters/${ids.foreignDeadLetterId}`,
+      `/api/v1/diagnostics/dead-letters/${ABSENT_ID}`,
+    ),
+    foreignRequest(
+      "POST",
+      `/api/v1/diagnostics/dead-letters/${ids.foreignDeadLetterId}/replay`,
+      `/api/v1/diagnostics/dead-letters/${ABSENT_ID}/replay`,
+    ),
   ];
   return alignToInventory(probes, false);
 }
@@ -1304,6 +1489,10 @@ function routePath(path) {
   const pathname = new URL(path, "https://dashboard.example.invalid").pathname;
   if (API_V1_ROUTES.some((route) => route.path === pathname)) return pathname;
   return pathname
+    .replace(
+      /^\/api\/v1\/diagnostics\/dead-letters\/\d+(?=\/|$)/u,
+      "/api/v1/diagnostics/dead-letters/:id",
+    )
     .replace(/^\/api\/v1\/receipts\/\d+(?=\/|$)/u, "/api/v1/receipts/:receiptId")
     .replace(/^\/api\/v1\/reports\/\d+(?=\/|$)/u, "/api/v1/reports/:reportId")
     .replace(/^\/api\/v1\/failure-reports\/\d+$/u, "/api/v1/failure-reports/:reportId")
@@ -1756,6 +1945,11 @@ function seedTwoTenants(sqlite) {
     ),
     ownReportId,
     foreignReportId,
+    foreignDeadLetterId: sqlite
+      .prepare(
+        "SELECT id FROM ingest_triage WHERE tenant_id = ? AND kind = 'dead-letter' AND r2_key = ?",
+      )
+      .get(TENANT_B, FOREIGN_SYNTHETIC_OBJECT_KEY).id,
     foreignFailureReportId,
     ownAssessmentId,
     foreignAssessmentId,

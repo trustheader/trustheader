@@ -318,6 +318,15 @@ export const routeInventory = [
   ),
   route("GET", "/api/v1/rollout", "rollout", "tenant-collection"),
   route("GET", "/api/v1/diagnostics", "diagnostics", "tenant-collection"),
+  route("GET", "/api/v1/diagnostics/dead-letters", "diagnostics", "tenant-collection"),
+  route("GET", "/api/v1/diagnostics/dead-letters/:id", "diagnostics", "foreign-detail", [404]),
+  route(
+    "POST",
+    "/api/v1/diagnostics/dead-letters/:id/replay",
+    "diagnostics",
+    "foreign-mutation",
+    [404],
+  ),
   blocked(
     "POST",
     "/api/v1/diagnostics/counters/rebuild",

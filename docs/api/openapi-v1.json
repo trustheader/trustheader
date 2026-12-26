@@ -1958,6 +1958,93 @@
         }
       }
     },
+    "/api/v1/diagnostics/dead-letters": {
+      "get": {
+        "operationId": "listDeadLetters",
+        "description": "Inspect unresolved tenant dead letters without exposing message content.",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 20 dead letters and a nullable next cursor."
+          },
+          "403": {
+            "description": "Administrator access required."
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/dead-letters/{id}": {
+      "get": {
+        "operationId": "getDeadLetter",
+        "description": "Inspect unresolved tenant dead letters without exposing message content.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dead letter with time, error code, attempts, status and archive availability."
+          },
+          "403": {
+            "description": "Administrator access required."
+          },
+          "404": {
+            "description": "No unresolved item for this tenant."
+          }
+        }
+      }
+    },
+    "/api/v1/diagnostics/dead-letters/{id}/replay": {
+      "post": {
+        "operationId": "replayDeadLetter",
+        "description": "Queue one retained dead letter. Only successful processing resolves it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Replay queued."
+          },
+          "403": {
+            "description": "Administrator access required."
+          },
+          "404": {
+            "description": "No unresolved item for this tenant."
+          },
+          "409": {
+            "description": "Replay unavailable or already requested."
+          },
+          "410": {
+            "description": "Archive no longer retained."
+          }
+        }
+      }
+    },
     "/api/v1/diagnostics/counters/rebuild": {
       "post": {
         "operationId": "rebuildDiagnosticsCounters",

@@ -6,6 +6,7 @@ import {
   type ReporterCoverageRow,
 } from "../features/reporter-coverage/repository";
 import type { FindingStatus, ReportType, RunOutcome } from "../shared/types";
+import { createDeadLetterStore } from "../storage/triage";
 
 export interface ReportListQuery {
   readonly policyDomain: string;
@@ -46,12 +47,14 @@ interface DmarcReportRowReader {
 }
 
 export interface TenantReportStore extends DmarcReportRowReader {
+  readonly deadLetters?: ReturnType<typeof createDeadLetterStore>;
   listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
   findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
   listReporterCoverage?: ReporterCoverageRepository["listReporterCoverage"];
 }
 
 export interface ApiReportRepository extends DmarcReportRowReader {
+  readonly deadLetters?: ReturnType<typeof createDeadLetterStore>;
   listReports(tenantId: string, query: ReportListQuery): Promise<readonly ApiReportSummary[]>;
   findReport(tenantId: string, reportId: number): Promise<ApiReportSummary | null>;
   listReporterCoverage?(
@@ -224,6 +227,7 @@ export async function readDmarcReportRows(
 export function createD1TenantReportStore(database: TenantDatabase): TenantReportStore {
   const reporterCoverage = createD1ReporterCoverageRepository(database);
   return {
+    deadLetters: createDeadLetterStore(database),
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
       const cursor = query.cursor;
@@ -257,6 +261,7 @@ export function createD1TenantReportStore(database: TenantDatabase): TenantRepor
 export function createApiReportRepository(store: TenantReportStore): ApiReportRepository {
   const listReporterCoverage = store.listReporterCoverage;
   return {
+    ...(store.deadLetters === undefined ? {} : { deadLetters: store.deadLetters }),
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
       if (

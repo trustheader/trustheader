@@ -191,7 +191,7 @@ import {
   createD1ResolvedArchiveRetentionDatabase,
   maintainResolvedNonReportArchives,
 } from "../storage/resolved-archive-retention";
-import { createD1TriageDatabase, recordTriage } from "../storage/triage";
+import { createD1TriageDatabase, finishDeadLetterReplay, recordTriage } from "../storage/triage";
 
 export type { IngestMessage, ReportType } from "../shared/types";
 export class TenantCoordinator extends TenantCoordinatorBase {}
@@ -1637,7 +1637,9 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
                   correlationId: correlationIdFor(message),
                 }),
             );
-            await receiptEvents.recordParsedIfStored(message, new Date().toISOString());
+            const processedAt = new Date().toISOString();
+            await receiptEvents.recordParsedIfStored(message, processedAt);
+            await finishDeadLetterReplay(triage, message, processedAt);
           } catch (error: unknown) {
             if (error instanceof ExternalDependencyFailure) {
               await receiptEvents.recordExternalDependencyFailure(
