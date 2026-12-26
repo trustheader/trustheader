@@ -175,6 +175,17 @@ export function renderAlertEmail(input: AlertEmailInput): RenderedAlertEmail {
   };
 }
 
+/** Select the destinations for delivery through the configured application URL. */
+export function alertEmailLinks(
+  base: string,
+  surfaceTab: "channels" | "history" = "history",
+): EmailLinks {
+  return {
+    surfaceHref: withLinkParameter(base, "tab", surfaceTab),
+    settingsHref: withLinkParameter(base, "tab", "rules"),
+  };
+}
+
 export function renderAlertDispatchEmail(
   event: AlertDispatchRequest,
   links: EmailLinks,
@@ -376,7 +387,7 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
     return {
       kind: "incident",
       ...copy,
-      ...links,
+      ...domainLinks(event, links),
       severity: event.severity,
       policyDomain: event.policyDomain,
       eventType: event.eventType,
@@ -386,7 +397,7 @@ function mappedAlertInput(event: AlertDispatchRequest, links: EmailLinks): Alert
     severity: event.severity,
     policyDomain: event.policyDomain,
     eventType: event.eventType,
-    ...links,
+    ...(event.eventType === "channel-test" ? links : domainLinks(event, links)),
   };
 }
 
@@ -1248,9 +1259,15 @@ function severitySummary(counts: {
 }
 
 function alertHref(base: string, policyDomain: string | null): string {
-  if (policyDomain === null) return base;
-  const separator = base.includes("?") ? "&" : "?";
-  return `${base}${separator}policyDomain=${encodeURIComponent(policyDomain)}`;
+  return policyDomain === null ? base : withLinkParameter(base, "policyDomain", policyDomain);
+}
+
+function withLinkParameter(base: string, key: string, value: string): string {
+  const href = safeHref(base);
+  if (href === null || href.startsWith("#")) return base;
+  const url = new URL(href, "https://trustheader.invalid");
+  url.searchParams.set(key, value);
+  return href.startsWith("/") ? `${url.pathname}${url.search}${url.hash}` : url.href;
 }
 
 function domainLinks(event: AlertDispatchRequest, links: EmailLinks): EmailLinks {

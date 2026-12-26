@@ -18,7 +18,11 @@ import {
 } from "./channels/webhook-delivery";
 import { type AlertDeliveryResult, recordedResult } from "./delivery-attempt";
 import type { EmailLinks } from "./email-templates";
-import { renderAlertDispatchEmail, renderDailyDigestEmail } from "./email-templates";
+import {
+  alertEmailLinks,
+  renderAlertDispatchEmail,
+  renderDailyDigestEmail,
+} from "./email-templates";
 import type { AlertDispatchRequest } from "./engine";
 import type { FrozenAlertDigest } from "./maintenance";
 import type { AlertDeliveryAttempt } from "./repository";
@@ -242,12 +246,6 @@ export function createAlertChannelRelayMailer(options: {
   };
 }
 
-// Mail clients cannot resolve a relative href, so email links use the
-// configured absolute application URL whenever one is supplied.
-function alertEmailLinks(alertHref: string): EmailLinks {
-  return { surfaceHref: alertHref, settingsHref: alertHref };
-}
-
 export function createAlertChannelDelivery(options: {
   readonly channels: AlertChannelTargetStore;
   readonly email: EmailBinding;
@@ -300,7 +298,8 @@ export function createAlertChannelDelivery(options: {
         }
         const rendered = renderAlertDispatchEmail(
           event,
-          options.emailLinks ?? alertEmailLinks(alertHref),
+          options.emailLinks ??
+            alertEmailLinks(alertHref, event.eventType === "channel-test" ? "channels" : "history"),
         );
         try {
           await options.email.send({

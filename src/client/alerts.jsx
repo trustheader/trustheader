@@ -7,13 +7,15 @@ import {
   ShieldWarningIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
 import { alertRule, alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
+import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 import { Timestamp } from "./presentation.jsx";
+import { navigate, replaceViewParameter } from "./routes.js";
 import {
   Button,
   Surface,
@@ -152,11 +154,13 @@ async function loadAlertDomains(signal) {
 }
 
 /** Every section settles on its own, so one that fails leaves the others on the page. */
-async function loadAlerts(signal = undefined) {
+async function loadAlerts(policyDomain, signal = undefined) {
+  const historyParams = new URLSearchParams({ limit: "50" });
+  if (policyDomain !== null) historyParams.set("policyDomain", policyDomain);
   const [rules, channels, history, digests, channelDeliveries] = await Promise.allSettled([
     alertApiRequest("/api/v1/alerts/rules", { signal }),
     alertApiRequest("/api/v1/alerts/channels", { signal }),
-    alertApiRequest("/api/v1/alerts/history?limit=50", { signal }),
+    alertApiRequest(`/api/v1/alerts/history?${historyParams}`, { signal }),
     alertApiRequest("/api/v1/alerts/digests?limit=50", { signal }),
     alertApiRequest("/api/v1/channel-deliveries?limit=50", { signal }),
   ]);
@@ -176,8 +180,13 @@ async function loadAlerts(signal = undefined) {
   };
 }
 
-export default function AlertsPage() {
-  const model = useLoad(loadAlerts);
+export default function AlertsPage({ search = "" } = {}) {
+  const params = new URLSearchParams(search);
+  const tab = params.get("tab");
+  const activeTab = tab === "channels" || tab === "history" ? tab : "rules";
+  const domains = params.getAll("policyDomain");
+  const policyDomain = domains.length === 1 ? parseDomain(domains[0]) : null;
+  const model = useLoad(useCallback((signal) => loadAlerts(policyDomain, signal), [policyDomain]));
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -188,7 +197,7 @@ export default function AlertsPage() {
       await action();
       setNotice(successMessage);
       // Keep the page up while the sections are read again.
-      model.setData(await loadAlerts());
+      model.setData(await loadAlerts(policyDomain));
       return true;
     } catch (cause) {
       if (inline) throw cause;
@@ -213,6 +222,16 @@ export default function AlertsPage() {
       {notice ? <p role="status">{notice}</p> : null}
       <AlertsDashboard
         {...model.data}
+        activeTab={activeTab}
+        policyDomain={policyDomain}
+        onTabChange={(nextTab) => {
+          if (nextTab !== activeTab) replaceViewParameter("/alerts", search, "tab", nextTab);
+        }}
+        onClearDomain={() => {
+          params.delete("policyDomain");
+          params.set("tab", "history");
+          navigate(`/alerts?${params}${globalThis.location.hash}`, { replace: true });
+        }}
         loadDomains={loadAlertDomains}
         onSaveRule={(ruleId, patch) =>
           run(
@@ -287,8 +306,13 @@ export function AlertsDashboard({
   onReplaceHeaders = () => {},
   sectionErrors = /** @type {Record<string,string>} */ ({}),
   loadDomains = loadAlertDomains,
+  activeTab = undefined,
+  onTabChange = undefined,
+  policyDomain = null,
+  onClearDomain = undefined,
 }) {
-  const [activeTab, setActiveTab] = useState("rules");
+  const [localTab, setLocalTab] = useState("rules");
+  const setActiveTab = onTabChange ?? setLocalTab;
   const [selectedRuleId, setSelectedRuleId] = useState(null);
   const [channelAction, setChannelAction] = useState(null);
   const channelsHeading = useRef(null);
@@ -303,7 +327,7 @@ export function AlertsDashboard({
       aria-label="Alert rules"
       className="min-w-0 flex-col gap-6 text-ink"
       data-v2-list="alerts"
-      value={activeTab}
+      value={activeTab ?? localTab}
       onValueChange={setActiveTab}
     >
       {rules.some((rule) => rule.enabled && rule.config.channelIds.length === 0) ? (
@@ -426,6 +450,14 @@ export function AlertsDashboard({
 
       <V2TabPanel id="history">
         <h2 id="alert-history-heading">Alert history</h2>
+        {policyDomain === null ? null : (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 wrap-anywhere">Showing alerts for {policyDomain}</p>
+            <Button intent="outline" onClick={onClearDomain}>
+              Clear domain filter
+            </Button>
+          </div>
+        )}
         {sectionErrors.events === undefined && events.length === 0 ? (
           <EmptySurface title="Nothing has fired yet">
             <p>Alert events and their delivery attempts will appear here.</p>

@@ -254,12 +254,12 @@ export default function AppShell({
   const currentLabel = breadcrumbLabel(pathname, route);
   const pageTitle = resolvePageTitle(pathname, route, search);
   // Keep the mounted view for changes to its tab or range, but still reset it on a domain or
-  // filter change. Rollout and Sources already follow their own query string.
+  // filter change. Rollout, Sources and Alerts follow their own query string.
   const viewSearch = domainScopeRoutes.has(route)
     ? monitoringViewSearch(route, domainScope.search)
     : domainScope.search;
   const routeKey =
-    route === "/rollout" || route === "/sources"
+    route === "/rollout" || route === "/sources" || route === "/alerts"
       ? route
       : `${route === "/domains/:domain/:section" ? route : pathname}:${viewSearch}`;
 
@@ -353,7 +353,7 @@ export default function AppShell({
     }
     sidebarWasOpen.current = sidebarOpen;
   }, [sidebarOpen]);
-  const focusSearch = domainScopeRoutes.has(route) ? viewSearch : search;
+  const focusSearch = route === "/alerts" ? "" : domainScopeRoutes.has(route) ? viewSearch : search;
   const previousPage = useRef({ pathname, focusSearch });
   useEffect(() => {
     if (
@@ -617,7 +617,7 @@ export default function AppShell({
                   search={domainScope.search}
                 />
               ) : null}
-              {route === "/alerts" ? <AlertsPage /> : null}
+              {route === "/alerts" ? <AlertsPage search={search} /> : null}
               {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
               {route === "/data-export" ? <BulkExportPage /> : null}
               {route === "/rollout" ? (
