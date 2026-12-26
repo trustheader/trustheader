@@ -85,6 +85,19 @@ it("exercises the rollout factory against the applied schema with history and co
   expect(rendered).not.toContain("If p=reject had been enforced");
   expect(rendered).not.toContain("Decision recorded");
 
+  sqlite.exec(`SAVEPOINT mixed_auth;
+    UPDATE dmarc_row SET count=9223372036854775807 WHERE source_ip='192.0.2.2';
+    UPDATE dmarc_row SET count=1,dkim_evaluated='unknown',spf_evaluated='fail' WHERE source_ip='192.0.2.3'`);
+  const [mixed] = await repository.load("tenant-a");
+  expect(mixed.blockers).toContainEqual(
+    expect.objectContaining({
+      kind: "source-entity-decision",
+      severity: "critical",
+      messageCount: Number.MAX_SAFE_INTEGER,
+    }),
+  );
+  sqlite.exec("ROLLBACK TO mixed_auth; RELEASE mixed_auth");
+
   snapshot("missing", "2026-08-20T00:00:00.000Z", "absent", null);
   const [unpublished] = await repository.load("tenant-a");
   expect(unpublished.nextAction).toMatchObject({

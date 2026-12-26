@@ -148,6 +148,69 @@ describe("durable sender onboarding queue", () => {
 });
 
 describe("complete sender inventory for rollout", () => {
+  it.each([7, 6_000_000_000_000_000])(
+    "uses positive-volume authentication evidence at weight %i",
+    async (weight) => {
+      const sqlite = createDatabase();
+      try {
+        seedTenantSource(sqlite, {
+          tenantId: "default",
+          sourceIp: "192.0.2.45",
+          domain: "example.invalid",
+          firstSeen: "2026-06-01T00:00:00.000Z",
+          periodStart: 1769904000,
+          periodEnd: 1772582400,
+          messageCount: weight,
+          dkim: "pass",
+          spf: "pass",
+        });
+        const db = sqliteSourceDatabase(sqlite);
+        sqlite.exec(`INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+        SELECT tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from FROM dmarc_row WHERE id=1;
+        INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+        SELECT tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from FROM dmarc_row WHERE id=1;`);
+        for (const [dkim, spf, count, expectedDkim, expectedSpf, combined] of [
+          ["pass", "pass", weight, "pass", "pass", "pass"],
+          ["fail", "fail", 0, "pass", "pass", "pass"],
+          ["unknown", "fail", weight, "unknown", "fail", "unknown"],
+          ["fail", "none", 1, "fail", "unknown", "unknown"],
+          ["pass", "none", 1, "pass", "unknown", "pass"],
+          ["fail", "fail", 1, "fail", "fail", "fail"],
+        ]) {
+          sqlite
+            .prepare("UPDATE dmarc_row SET dkim_evaluated=?,spf_evaluated=?,count=? WHERE id=3")
+            .run(dkim, spf, count);
+          const [entry] = await loadSenderOnboardingQueue(db, "default");
+          const inventory = await loadSenderInventoryForRollout(db, "default", "example.invalid");
+          const messageCount = Math.min(2 * weight + count, Number.MAX_SAFE_INTEGER);
+          expect.soft(entry).toMatchObject({
+            messageCount,
+            authentication: { dkim: expectedDkim, spf: expectedSpf },
+            policyDomains: [{ authentication: combined, messageCount }],
+          });
+          expect
+            .soft(inventory.sources)
+            .toMatchObject([{ authentication: combined, messageCount }]);
+        }
+        sqlite.exec(`INSERT INTO report (id,tenant_id,report_type,reporter_email,external_report_id,policy_domain,period_start,period_end,r2_key,schema_generation,received_at,record_count)
+        SELECT 2,tenant_id,report_type,reporter_email,'report-2','second.invalid',period_start,period_end,'raw/second.xml',schema_generation,received_at,1 FROM report WHERE id=1;
+        UPDATE dmarc_row SET report_id=2, dkim_evaluated='none',spf_evaluated='unknown' WHERE id=3`);
+        expect(await loadSenderOnboardingQueue(db, "default")).toMatchObject([
+          {
+            authentication: { dkim: "unknown", spf: "unknown" },
+            policyDomains: [{ authentication: "pass" }, { authentication: "unknown" }],
+          },
+        ]);
+        sqlite.exec("UPDATE dmarc_row SET count=0");
+        expect(await loadSenderInventoryForRollout(db, "default", "example.invalid")).toMatchObject(
+          { sources: [{ authentication: "unknown", messageCount: 0 }] },
+        );
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
   it("exports every source with conservative auth status and observation evidence", async () => {
     const sqlite = createDatabase();
     try {

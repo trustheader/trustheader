@@ -141,6 +141,18 @@ describe("source projections against the applied schema", () => {
           .soft(await sourceSummaries(db, "default", { limit: 10, offset: 0 }))
           .toMatchObject([{ messageCount: max, compliancePercent: 66.67 }]);
       }
+      sqlite.exec(
+        `UPDATE dmarc_row SET count=1, dkim_evaluated='unknown' WHERE dkim_evaluated='fail'`,
+      );
+      const [mixed] = await loadSourceEntities(db, "default");
+      expect.soft(mixed.showAddressesByDefault).toBe(true);
+      expect.soft(mixed.compliancePercent).toBeLessThan(100);
+      const [summary] = await sourceSummaries(db, "default", { limit: 10, offset: 0 });
+      expect.soft(summary.compliancePercent).toBeLessThan(100);
+      sqlite.exec("UPDATE dmarc_row SET count=0 WHERE count=1");
+      expect(await loadSourceEntities(db, "default")).toMatchObject([
+        { compliancePercent: 100, showAddressesByDefault: false },
+      ]);
       sqlite.exec("UPDATE dmarc_row SET count=0");
       expect(await loadSourceEntities(db, "default")).toMatchObject([
         { messageCount: 0, compliancePercent: null },
