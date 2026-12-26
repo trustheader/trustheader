@@ -26,9 +26,28 @@ describe("diagnostics repository against the applied schema", () => {
       .prepare(
         `INSERT INTO monitored_domain
           (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?)`,
       )
-      .bind(tenantId, "example.invalid", "2026-07-01T00:00:00.000Z", "central", "token", 1)
+      .bind(
+        tenantId,
+        "example.invalid",
+        "2026-07-01T00:00:00.000Z",
+        "central",
+        "token",
+        1,
+        tenantId,
+        "active-zero.invalid",
+        "2026-07-01T00:00:00.000Z",
+        "central",
+        "token-zero",
+        1,
+        tenantId,
+        "inactive.invalid",
+        "2026-07-01T00:00:00.000Z",
+        "central",
+        "token-inactive",
+        0,
+      )
       .run();
     await database.batch(
       ["malformed", "unknown", "duplicate", "rollup-failed"].map((kind, index) =>
@@ -165,17 +184,41 @@ describe("diagnostics repository against the applied schema", () => {
       attachmentFreeOrNonReport: 0,
       opaqueRetryOrUnavailable: 0,
     });
-    expect(diagnostics.throughput).toEqual({
-      byReporter: [expect.objectContaining({ label: "receiver.invalid", received: 2, parsed: 1 })],
-      byDomain: [
-        expect.objectContaining({
-          label: "example.invalid",
-          state: "observed",
-          received: null,
-          parsed: 1,
-        }),
-      ],
-    });
+    expect(diagnostics.throughput.byReporter).toEqual([
+      expect.objectContaining({ label: "receiver.invalid", received: 2, parsed: 1 }),
+    ]);
+    expect(diagnostics.throughput.byDomain).toEqual([
+      expect.objectContaining({
+        label: "example.invalid",
+        state: "observed",
+        received: null,
+        parsed: 1,
+        deduped: null,
+        failed: null,
+        unknown: null,
+      }),
+      expect.objectContaining({
+        label: "active-zero.invalid",
+        state: "unknown",
+        received: null,
+        parsed: 0,
+        deduped: null,
+        failed: null,
+        unknown: null,
+      }),
+      expect.objectContaining({
+        label: "inactive.invalid",
+        state: "expected-empty",
+        received: null,
+        parsed: 0,
+        deduped: null,
+        failed: null,
+        unknown: null,
+      }),
+    ]);
+    for (const row of diagnostics.throughput.byDomain) {
+      expect(row.detail).not.toMatch(/per reporter/iu);
+    }
   });
 });
 
