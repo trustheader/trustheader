@@ -120,7 +120,12 @@ export function AlignmentBreakdownView({ projection }) {
     inclusionOriginDisclosure(projection.authenticityOrigins, "alignment-inclusion-origin"),
     h(
       "div",
-      { style: { overflowX: "auto" }, tabIndex: 0 },
+      {
+        style: { overflowX: "auto" },
+        role: "region",
+        tabIndex: 0,
+        "aria-label": "Scrollable alignment table",
+      },
       h(
         "table",
         null,
