@@ -11,6 +11,7 @@ import { createAlertChannelTargetStore } from "../../src/alerting/channels";
 import { type AlertChannelTestDelivery, createAlertApiStore } from "../../src/api/alert-store";
 import type { AlertApiStore } from "../../src/api/alerts";
 import { routeApiV1Request } from "../../src/api/routes";
+import { attachAccessAuthorization } from "../../src/security/roles";
 import { migratedDatabase } from "../support/migrated-database";
 
 const now = "2026-08-19T14:00:00.000Z";
@@ -349,7 +350,7 @@ describe("alert API store", () => {
       });
 
       await expect(store.deleteChannel("default", "primary")).rejects.toThrow(
-        "an enabled no-report rule must retain at least one delivery channel",
+        "an enabled no-report rule must retain at least one enabled delivery channel",
       );
       expect(ruleChannels(sqlite, "default", ruleId)).toEqual(["primary"]);
       expect(
@@ -919,11 +920,20 @@ function alertRoute(alerts: AlertApiStore) {
         accessEnvironment: {
           ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
           ACCESS_POLICY_AUD: "a".repeat(32),
-          ACCESS_ADMIN_IDENTITIES: "operator@example.invalid",
         },
         accessVerification: {
           verifyToken: () =>
-            Promise.resolve({ sub: "operator", email: "operator@example.invalid" }),
+            Promise.resolve(
+              attachAccessAuthorization(
+                { sub: "operator", email: "operator@example.invalid" },
+                {
+                  identityKey: "operator@example.invalid",
+                  role: "operator",
+                  source: "identity-role",
+                  bootstrapOpen: false,
+                },
+              ),
+            ),
         },
         tenantId: "default",
         reports: {

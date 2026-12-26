@@ -110,8 +110,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
   it.each([
     ["viewer", 62],
-    ["operator", 112],
-    ["admin", 124],
+    ["operator", 113],
+    ["admin", 125],
   ])("checks every route as %s", async (role, count) => {
     const {
       sqlite,
@@ -128,7 +128,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const access = { ...READ_ACCESS, ...CHANGE_ACCESS };
       const probes = [...foreignAndCollectionProbes(identifiers), ...createOnlyProbes()];
-      expect(Object.keys(access)).toHaveLength(124);
+      expect(Object.keys(access)).toHaveLength(125);
       expect(probes.map((p) => p.key).sort()).toEqual(Object.keys(access).sort());
       expect(API_V1_ROUTES.map(routeKey).sort()).toEqual(Object.keys(access).sort());
       const caller =
@@ -239,7 +239,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(113);
+      expect(foreignProbes).toHaveLength(114);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),

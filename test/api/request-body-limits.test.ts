@@ -184,6 +184,21 @@ const jsonRoutes: readonly {
     handle: alerts,
   },
   {
+    name: "alert delivery channel update",
+    method: "PATCH",
+    path: "/api/v1/alerts/channels/primary",
+    limitBytes: 48 * KIB,
+    largest: escapedJson({
+      enabled: true,
+      target: "https://hooks.example.com/".padEnd(2_048, "a"),
+      headers: Array.from({ length: 4 }, (_, index) => ({
+        name: `x-test-${index}`,
+        value: "a".repeat(1_015),
+      })),
+    }),
+    handle: alerts,
+  },
+  {
     name: "alert template trigger",
     method: "POST",
     path: "/api/v1/alerts/template-trigger",

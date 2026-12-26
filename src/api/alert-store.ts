@@ -60,6 +60,25 @@ export interface AlertApiStoreOptions {
 
 type AlertReadRepository = Pick<AlertRepository, "listRules" | "listHistory">;
 
+const lastEnabledDeliveryRequired =
+  "an enabled no-report rule must retain at least one enabled delivery channel";
+
+// Channel mutations bind tenant and channel ID as ?1 and ?2.
+const noReportWouldLoseChannel = `EXISTS (
+  SELECT 1
+  FROM alert_rule AS rule
+  JOIN json_each(COALESCE(rule.config_json -> '$.channelIds',
+                          rule.config_json -> '$.channels', '[]')) AS assigned
+  LEFT JOIN alert_channel AS alternative
+    ON alternative.tenant_id = rule.tenant_id
+    AND alternative.channel_id = assigned.value
+    AND alternative.channel_id <> ?2 AND alternative.enabled = 1
+  WHERE rule.tenant_id = ?1 AND rule.rule_type = 'no-report' AND rule.is_enabled = 1
+    AND assigned.type = 'text'
+  GROUP BY rule.id
+  HAVING MAX(assigned.value = ?2) = 1 AND COUNT(alternative.channel_id) = 0
+)`;
+
 export function createAlertApiStore(
   database: AlertDatabase,
   repository: AlertReadRepository,
@@ -94,6 +113,11 @@ export function createAlertApiStore(
           UPDATE alert_rule
           SET config_json = ?2, is_enabled = ?3, updated_at = ?4
           WHERE tenant_id = ?1 AND id = ?5
+            AND (rule_type <> 'no-report' OR ?3 = 0 OR EXISTS (
+              SELECT 1 FROM json_each(?2, '$.channelIds') AS assigned
+              JOIN alert_channel AS channel ON channel.channel_id = assigned.value
+              WHERE channel.tenant_id = ?1 AND channel.enabled = 1
+            ))
           RETURNING tenant_id, id
         `,
         params: [
@@ -104,7 +128,14 @@ export function createAlertApiStore(
           ruleId,
         ],
       });
-      if (updated === null) throw new Error("alert rule not found");
+      if (updated === null) {
+        if (current.ruleType === "no-report" && mutation.enabled) {
+          throw new AlertValidationError(
+            "an enabled no-report rule requires at least one enabled delivery channel",
+          );
+        }
+        throw new Error("alert rule not found");
+      }
       assertTenantRow(updated, tenant, "alert rule update");
       return {
         ...current,
@@ -207,20 +238,7 @@ export function createAlertApiStore(
               last_outcome = CASE WHEN ?6 = 1 THEN NULL ELSE last_outcome END
           WHERE tenant_id = ?1 AND channel_id = ?2
             AND enabled = ?7 AND target = ?8 AND kind = ?9
-            AND (?3 = 1 OR enabled = 0 OR NOT EXISTS (
-              SELECT 1
-              FROM alert_rule AS rule
-              JOIN json_each(COALESCE(rule.config_json -> '$.channelIds',
-                                      rule.config_json -> '$.channels', '[]')) AS assigned
-              LEFT JOIN alert_channel AS alternative
-                ON alternative.tenant_id = rule.tenant_id
-                AND alternative.channel_id = assigned.value
-                AND alternative.channel_id <> ?2 AND alternative.enabled = 1
-              WHERE rule.tenant_id = ?1 AND rule.rule_type = 'no-report' AND rule.is_enabled = 1
-                AND assigned.type = 'text'
-              GROUP BY rule.id
-              HAVING MAX(assigned.value = ?2) = 1 AND COUNT(alternative.channel_id) = 0
-            ))
+            AND (?3 = 1 OR enabled = 0 OR NOT ${noReportWouldLoseChannel})
           RETURNING tenant_id, channel_id, kind, enabled, target, created_at,
                     last_attempt_at, last_outcome
         `,
@@ -247,43 +265,15 @@ export function createAlertApiStore(
       ) {
         throw new AlertChannelConflictError("Delivery channel changed; reload and try again");
       }
-      throw new AlertValidationError(
-        "an enabled no-report rule must retain at least one enabled delivery channel",
-      );
+      throw new AlertValidationError(lastEnabledDeliveryRequired);
     },
 
     async deleteChannel(tenantId, channelId): Promise<DeletedAlertChannel | null> {
       const tenant = requiredTenant(tenantId);
       if (!validChannelId(channelId)) throw new Error("alert channel ID is invalid");
-      const enabledNoReport = await database.first({
-        sql: `
-          SELECT tenant_id, id
-          FROM alert_rule
-          WHERE tenant_id = ?1
-            AND rule_type = 'no-report'
-            AND is_enabled = 1
-            AND EXISTS (
-              SELECT 1 FROM alert_channel
-              WHERE alert_channel.tenant_id = alert_rule.tenant_id
-                AND alert_channel.channel_id = ?2
-            )
-            AND json_array_length(json_extract(config_json, '$.channelIds')) = 1
-            AND EXISTS (
-              SELECT 1 FROM json_each(json_extract(config_json, '$.channelIds'))
-              WHERE value = ?2
-            )
-          LIMIT 1
-        `,
-        params: [tenant, channelId],
-      });
-      if (enabledNoReport !== null) {
-        assertTenantRow(enabledNoReport, tenant, "enabled no-report rule");
-        throw new AlertValidationError(
-          "an enabled no-report rule must retain at least one delivery channel",
-        );
-      }
       const updatedAt = currentTime().toISOString();
-      const [detachedRows = [], deletedRows = []] = await database.batch([
+      // The guard and both writes share the batch transaction. A refused delete detaches nothing.
+      const [detachedRows = [], deletedRows = [], remainingRows = []] = await database.batch([
         {
           sql: `
             UPDATE alert_rule
@@ -310,6 +300,7 @@ export function createAlertApiStore(
               ),
               updated_at = ?3
             WHERE tenant_id = ?1
+              AND NOT ${noReportWouldLoseChannel}
               AND EXISTS (
                 SELECT 1 FROM alert_channel
                 WHERE tenant_id = ?1 AND channel_id = ?2
@@ -334,16 +325,26 @@ export function createAlertApiStore(
         {
           sql: `
             DELETE FROM alert_channel
-            WHERE tenant_id = ? AND channel_id = ?
+            WHERE tenant_id = ?1 AND channel_id = ?2
+              AND NOT ${noReportWouldLoseChannel}
             RETURNING
               tenant_id, channel_id, kind, enabled, target, created_at,
               last_attempt_at, last_outcome
           `,
           params: [tenant, channelId],
         },
+        {
+          sql: `SELECT tenant_id FROM alert_channel WHERE tenant_id = ? AND channel_id = ?`,
+          params: [tenant, channelId],
+        },
       ]);
       const deletedRow = deletedRows[0];
-      if (deletedRow === undefined) return null;
+      if (deletedRow === undefined) {
+        const remaining = remainingRows[0];
+        if (remaining === undefined) return null;
+        assertTenantRow(remaining, tenant, "alert channel");
+        throw new AlertValidationError(lastEnabledDeliveryRequired);
+      }
       if (deletedRows.length !== 1) {
         throw new Error("alert channel delete returned multiple rows");
       }
