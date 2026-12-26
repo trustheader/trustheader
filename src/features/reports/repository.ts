@@ -210,14 +210,12 @@ const reportEvidenceSql = `
   WHERE tenant_id = ? AND id = ?
 `;
 
-// Choose the failure page first. Empty pages and rows without a source never
-// reach the detail history. Match legacy mixed-case domains before selecting
-// the newest aggregate report, then sum only that report's matching rows.
-// Pin the detail lookups to the report index so a busy IP does not pull in its
-// entire history just to check one candidate report.
+// Choose the page first, then resolve each tenant/domain/source key once,
+// including misses. Keep the legacy case-insensitive domain match and pin the
+// detail seeks to the report index so each probe stays within one report.
 function failureReportSelect(filterSql: string): string {
   return `
-  WITH target_failure AS (
+  WITH target_failure AS MATERIALIZED (
     SELECT
       f.tenant_id, f.report_id, r.received_at, f.feedback_type,
       f.auth_failure, f.identity_alignment, f.delivery_result,
@@ -231,27 +229,37 @@ function failureReportSelect(filterSql: string): string {
     WHERE f.tenant_id = ? ${filterSql}
     ORDER BY r.received_at DESC, f.report_id DESC
     LIMIT ?
+  ), correlation_keys AS (
+    SELECT DISTINCT tenant_id, policy_domain, source_ip
+    FROM target_failure WHERE source_ip IS NOT NULL
+  ), matched_reports AS MATERIALIZED (
+    SELECT k.*, (
+      SELECT r.id FROM report r
+      WHERE r.tenant_id = k.tenant_id
+        AND lower(r.policy_domain) = k.policy_domain
+        AND r.report_type = 'dmarc-aggregate'
+        AND (r.authenticity_effective_disposition IS NULL
+          OR r.authenticity_effective_disposition = 'include')
+        AND EXISTS (
+          SELECT 1 FROM dmarc_row d INDEXED BY dmarc_row_by_tenant_report
+          WHERE d.tenant_id = r.tenant_id AND d.report_id = r.id AND d.source_ip = k.source_ip
+        )
+      ORDER BY r.received_at DESC, r.id DESC
+      LIMIT 1
+    ) AS aggregate_report_id
+    FROM correlation_keys k
+  ), correlations AS MATERIALIZED (
+    SELECT m.*, CASE WHEN m.aggregate_report_id IS NOT NULL THEN (
+      SELECT ${messageTotalSql("d.count")}
+      FROM dmarc_row d INDEXED BY dmarc_row_by_tenant_report
+      WHERE d.tenant_id = m.tenant_id AND d.report_id = m.aggregate_report_id AND d.source_ip = m.source_ip
+    ) END AS aggregate_message_count
+    FROM matched_reports m
   )
-  SELECT f.*, a."id" AS aggregate_report_id, CASE WHEN a."id" IS NOT NULL THEN (
-    SELECT ${messageTotalSql("d.count")}
-    FROM dmarc_row d INDEXED BY dmarc_row_by_tenant_report
-    WHERE d.tenant_id = a.tenant_id AND d.report_id = a."id" AND d.source_ip = f.source_ip
-  ) END AS aggregate_message_count
+  SELECT f.*, c.aggregate_report_id, c.aggregate_message_count
   FROM target_failure f
-  LEFT JOIN report a ON a.tenant_id = f.tenant_id AND a."id" = CASE WHEN f.source_ip IS NOT NULL THEN (
-    SELECT r.id FROM report r
-    WHERE r.tenant_id = f.tenant_id
-      AND lower(r.policy_domain) = f.policy_domain
-      AND r.report_type = 'dmarc-aggregate'
-      AND (r.authenticity_effective_disposition IS NULL
-        OR r.authenticity_effective_disposition = 'include')
-      AND EXISTS (
-        SELECT 1 FROM dmarc_row d INDEXED BY dmarc_row_by_tenant_report
-        WHERE d.tenant_id = r.tenant_id AND d.report_id = r.id AND d.source_ip = f.source_ip
-      )
-    ORDER BY r.received_at DESC, r.id DESC
-    LIMIT 1
-  ) END
+  LEFT JOIN correlations c
+    ON c.tenant_id = f.tenant_id AND c.policy_domain = f.policy_domain AND c.source_ip = f.source_ip
   ORDER BY f.received_at DESC, f.report_id DESC
 `;
 }
