@@ -300,10 +300,10 @@ export function DiagnosticsView({ diagnostics }) {
         </div>
         <Explanation id="throughput-state-explanation" summary="What each throughput state means">
           <p>
-            Observed means report activity was measured for the domain in this window. Expected
-            absence means no reports were measured and the domain is not yet expected to send them.
-            Unknown means the pipeline lacks enough evidence to decide; it is never treated as a
-            healthy result.
+            Observed means stored parsed reports were measured for the domain in this window.
+            Expected absence means the domain is inactive and no reports are expected. Unknown means
+            zero parsed reports were stored for an active domain or the pipeline lacks enough
+            evidence to decide; it is never treated as a healthy result.
           </p>
         </Explanation>
         <V2Tabs className="min-w-0 flex-col" value={tab} onValueChange={setTab}>
@@ -332,6 +332,17 @@ export function DiagnosticsView({ diagnostics }) {
             />
           </TabsContent>
           <TabsContent aria-labelledby="domain-tab" id="domain-panel" keepMounted value="domain">
+            <p className="mt-3 text-sm text-ink-soft">
+              By domain counts stored parsed reports only, not raw arrivals at ingest. Per-domain
+              receipt and triage counts are unavailable here; open{" "}
+              <a
+                className="font-medium text-ink underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+                href="/reports"
+              >
+                Reports → Needs triage
+              </a>{" "}
+              for domain-attributed triage rows.
+            </p>
             <ThroughputTable
               caption={`Pipeline throughput by domain, last ${String(diagnostics.window.days)} days`}
               heading="Domain"

@@ -312,4 +312,38 @@ describe("diagnostics client surface", () => {
     expect(markup).toContain("Critical");
     expect(markup).toContain("Pipeline Quiet");
   });
+
+  it("renders active zero-report domains as unknown and points operators to Reports Needs triage", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DiagnosticsView, {
+        diagnostics: {
+          ...diagnostics,
+          throughput: {
+            byReporter: [],
+            byDomain: [
+              {
+                key: "domain:active-zero.invalid",
+                label: "active-zero.invalid",
+                state: "unknown",
+                received: null,
+                parsed: 0,
+                deduped: null,
+                failed: null,
+                unknown: null,
+                detail:
+                  "No parsed reports were stored for this active domain in this window. Receipt and triage totals are unavailable per domain; check Reports → Needs triage for domain-attributed triage rows.",
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    const domainPanelMatch = markup.match(/id="domain-panel"[\s\S]*$/u)?.[0] ?? "";
+    expect(domainPanelMatch).toContain("active-zero.invalid");
+    expect(domainPanelMatch).toContain("Unknown");
+    expect(domainPanelMatch).not.toContain("Observed");
+    expect(domainPanelMatch).toContain("parsed reports only");
+    expect(domainPanelMatch).toContain('href="/reports"');
+  });
 });

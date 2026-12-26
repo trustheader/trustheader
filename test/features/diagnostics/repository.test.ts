@@ -73,7 +73,48 @@ describe("D1 diagnostics repository", () => {
       ).load("tenant-a", window),
     ).rejects.toThrow("diagnostics daily counter projection row is invalid");
   });
+
+  it("classifies active zero-report domains as unknown with domain-specific detail copy", async () => {
+    const diagnostics = await createD1DiagnosticsRepository(
+      databaseWithDomains([
+        { tenant_id: "tenant-a", label: "observed.invalid", is_active: 1, parsed: 3 },
+        { tenant_id: "tenant-a", label: "active-zero.invalid", is_active: 1, parsed: 0 },
+        { tenant_id: "tenant-a", label: "paused.invalid", is_active: 0, parsed: 0 },
+      ]),
+    ).load("tenant-a", window);
+
+    expect(diagnostics.throughput.byDomain).toEqual([
+      expect.objectContaining({ label: "observed.invalid", state: "observed", parsed: 3 }),
+      expect.objectContaining({ label: "active-zero.invalid", state: "unknown", parsed: 0 }),
+      expect.objectContaining({ label: "paused.invalid", state: "expected-empty", parsed: 0 }),
+    ]);
+    for (const row of diagnostics.throughput.byDomain) {
+      expect(row.detail).not.toMatch(/per reporter/iu);
+    }
+    expect(diagnostics.throughput.byDomain[1]?.detail).toContain("Needs triage");
+  });
 });
+
+function databaseWithDomains(
+  domainRows: readonly { tenant_id: string; label: string; is_active: number; parsed: number }[],
+): TenantDatabase {
+  const base = database([]);
+  return {
+    prepare(sql) {
+      const statement = base.prepare(sql);
+      if (!sql.includes("FROM monitored_domain")) return statement;
+      return {
+        bind(...values) {
+          statement.bind(...values);
+          return this;
+        },
+        first: () => statement.first(),
+        run: () => statement.run(),
+        all: () => Promise.resolve({ results: [...domainRows] }),
+      };
+    },
+  };
+}
 
 function database(
   queries: { sql: string; values: unknown[] }[],
