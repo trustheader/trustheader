@@ -275,6 +275,7 @@ export function AssessmentHistory({ history }) {
                 >
                   <th className="px-6 text-left font-mono text-xs font-medium" scope="row">
                     <a
+                      className="inline-link"
                       href={`/assessments?policyDomain=${encodeURIComponent(run.policyDomain)}&runId=${run.runId}`}
                     >
                       <Timestamp value={run.startedAt} />
@@ -513,7 +514,11 @@ function AssessmentFinding({ finding }) {
           Recommended fix
         </p>
         <p className="text-sm text-ink-soft">{finding.remediation}</p>
-        <a className="text-sm" href={`#${finding.catalogueAnchor}`} onClick={revealCatalogueEntry}>
+        <a
+          className="inline-link text-sm"
+          href={`#${finding.catalogueAnchor}`}
+          onClick={revealCatalogueEntry}
+        >
           Read this check
         </a>
       </div>

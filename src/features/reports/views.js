@@ -67,7 +67,7 @@ export function SourceVolumeView({ projection }) {
                         )
                       : h(
                           "a",
-                          { href: row.sourceHref },
+                          { className: "inline-link", href: row.sourceHref },
                           row.sourceIp,
                           row.providerName === null
                             ? null
@@ -455,6 +455,7 @@ function reportTable(
                 ? h(
                     "a",
                     {
+                      className: "inline-link",
                       href: report.archive.downloadHref,
                       download: true,
                     },
