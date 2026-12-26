@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
+const staticJobSource = /^ {2}static:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
 const heavyJobSource = /^ {2}heavy:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
 const aggregateJobSource = source.match(/ {2}ci-success:[\s\S]*$/u)?.[0];
 if (!aggregateJobSource) throw new Error("CI aggregate job not found");
@@ -126,6 +127,19 @@ describe("CI sensor aggregate", () => {
     expect(aggregate({ heavy: "success" }, "pull_request", "false").exitCode).toBe(1);
     expect(aggregate({ heavy: "skipped" }, "pull_request", "true").exitCode).toBe(1);
     expect(aggregate({ heavy: "skipped" }, "push", "false").exitCode).toBe(1);
+  });
+
+  it("runs docs contracts even when a docs-only pull request skips the heavy job", () => {
+    expect(staticJobSource, "static job must run the docs contract recipe").toMatch(
+      /^ {6}(?:- | {2})run: just test-doc-contracts(?: <\/dev\/null)?$/mu,
+    );
+    expect(aggregate({ heavy: "skipped", static: "failure" }, "pull_request", "false")).toEqual({
+      exitCode: 1,
+      output: [
+        "scorecard: scheduled only; not counted for this commit",
+        "static: failure (wanted success)",
+      ],
+    });
   });
 
   it("requires the pull-request-only jobs to pass on a pull request and be skipped elsewhere", () => {
