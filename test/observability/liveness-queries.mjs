@@ -241,13 +241,20 @@ const cases = [
     { "": 0 },
     [],
   ],
+  [
+    queue,
+    "one missed poll does not empty the window",
+    [events([[10 * minute + 1, queueAge, queuePoll(0, 0)]])],
+    { "": 0 },
+    [],
+  ],
   [queue, "no queue stream is not an empty queue", [], {}, []],
   [
     queue,
     "expired, failed and malformed polls are not zero backlog",
     [
       events([
-        [10 * minute + 1, queueAge, queuePoll(0, 0)],
+        [20 * minute + 1, queueAge, queuePoll(0, 0)],
         [30, queueAge, queuePoll(1, "invalid")],
         [25, queueAge, queuePoll(1, "Inf")],
         [20, queueAge, queuePoll(1, 0.5)],
