@@ -50,16 +50,16 @@ describe("reports feature repository", () => {
           [
             {
               tenant_id: "tenant-a",
-              report_count: 3,
-              positive_record_report_count: 3,
-              detail_row_count: 0,
+              availability: "retention-expired",
             },
           ],
         ],
         [],
       ),
     );
-    const neverReceived = createD1ReportsFeatureRepository(database([[]], []));
+    const neverReceived = createD1ReportsFeatureRepository(
+      database([[{ tenant_id: "tenant-a", availability: "never-received" }]], []),
+    );
 
     await expect(expired.getEvidenceAvailability("tenant-a", "example.invalid")).resolves.toBe(
       "retention-expired",
@@ -119,20 +119,12 @@ describe("reports feature repository", () => {
         messageCount: 12,
       },
     });
-    expect(captures[0]?.bindings).toEqual([
-      "tenant-a",
-      "tenant-a",
-      "example.invalid",
-      "tenant-a",
-      "example.invalid",
-      10,
-    ]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 10]);
     const capturedSql = captures[0]?.sql ?? "";
     expect(capturedSql).toContain("dmarc_failure_report");
     expect(capturedSql).toContain("dmarc_row");
-    expect(capturedSql.slice(0, capturedSql.lastIndexOf("FROM dmarc_failure_report f"))).toContain(
-      "AND lower(r.policy_domain) = ?",
-    );
+    expect(capturedSql).toContain("WHERE f.tenant_id = ?");
+    expect(capturedSql).toContain("AND lower(COALESCE(f.reported_domain, r.policy_domain)) = ?");
     expect(JSON.stringify(reports)).not.toContain("@");
   });
 
@@ -216,9 +208,8 @@ describe("reports feature repository", () => {
       },
       subject: { state: "redacted" },
     });
-    expect(captures[0]?.bindings).toEqual(["tenant-a", 79, "tenant-a", "tenant-a", "tenant-a", 79]);
-    expect(captures[0]?.sql).toContain("target_failure AS");
-    expect(captures[0]?.sql).toContain("INNER JOIN target_failure target");
+    expect(captures[0]?.bindings).toEqual(["tenant-a", 79, 1]);
+    expect(captures[0]?.sql).toContain("WHERE f.tenant_id = ? AND f.report_id = ?");
   });
 
   it("returns a bounded, count-weighted source ranking with a long tail", async () => {
@@ -294,7 +285,7 @@ describe("reports feature repository", () => {
         unknownMessages: 0,
       },
     });
-    expect(captures[0]?.bindings).toEqual(["tenant-a", "tenant-a", "example.invalid", 2]);
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", 2]);
     expect(captures[0]?.sql).toMatch(/TOTAL\(count\).* AS total_messages/u);
   });
 

@@ -1,5 +1,6 @@
 import { chunkArray } from "../../api/d1-chunks";
 import type { ReportAuthenticityOverrideStore } from "../../api/report-authenticity";
+import { latestReportOverrideCte } from "../../data/latest-report-override";
 import {
   addMessages,
   boundedMessageCount,
@@ -36,16 +37,7 @@ import type {
 import { projectFailureReport } from "./projections";
 
 const sourceVolumeSql = `
-  WITH latest_override AS (
-    SELECT override.tenant_id, override.report_id, override.decision
-    FROM report_authenticity_override AS override
-    WHERE override.commit_order = (
-      SELECT MAX(candidate.commit_order)
-      FROM report_authenticity_override AS candidate
-      WHERE candidate.tenant_id = override.tenant_id
-        AND candidate.report_id = override.report_id
-    )
-  ), included_rows AS (
+  WITH ${latestReportOverrideCte}, included_rows AS (
     SELECT
       d.tenant_id,
       d.source_ip,
@@ -58,15 +50,15 @@ const sourceVolumeSql = `
         WHEN latest_override.decision = 'include' THEN 'operator-included'
         ELSE 'authentically-included'
       END AS inclusion_origin
-    FROM dmarc_row d
-    INNER JOIN report r
-      ON r.tenant_id = d.tenant_id AND r.id = d.report_id
+    FROM report r
+    CROSS JOIN dmarc_row d
+      ON d.tenant_id = r.tenant_id AND d.report_id = r.id
     LEFT JOIN latest_override
       ON latest_override.tenant_id = r.tenant_id
      AND latest_override.report_id = r.id
     LEFT JOIN source s
       ON s.tenant_id = d.tenant_id AND s.ip = d.source_ip
-    WHERE d.tenant_id = ? AND r.tenant_id = ? AND r.policy_domain = ?
+    WHERE r.tenant_id = ?1 AND r.policy_domain = ?
       AND (r.authenticity_effective_disposition IS NULL
         OR r.authenticity_effective_disposition = 'include')
   ), source_totals AS (
@@ -124,19 +116,23 @@ const sourceVolumeSql = `
 `;
 
 const evidenceAvailabilitySql = `
-  SELECT
-    r.tenant_id,
-    COUNT(r.id) AS report_count,
-    COUNT(CASE WHEN r.record_count > 0 THEN 1 END) AS positive_record_report_count,
-    COUNT(d.id) AS detail_row_count
-  FROM report AS r
-  LEFT JOIN dmarc_row AS d
-    ON d.tenant_id = r.tenant_id AND d.report_id = r.id
-  WHERE r.tenant_id = ? AND r.policy_domain = ?
-    AND r.report_type = 'dmarc-aggregate'
-    AND (r.authenticity_effective_disposition IS NULL
-      OR r.authenticity_effective_disposition = 'include')
-  GROUP BY r.tenant_id
+  WITH included_reports AS NOT MATERIALIZED (
+    SELECT tenant_id, id, record_count
+    FROM report
+    WHERE tenant_id = ?1 AND policy_domain = ?
+      AND report_type = 'dmarc-aggregate'
+      AND (authenticity_effective_disposition IS NULL
+        OR authenticity_effective_disposition = 'include')
+  )
+  SELECT ?1 AS tenant_id, CASE
+    WHEN EXISTS (
+      SELECT 1 FROM included_reports AS r
+      CROSS JOIN dmarc_row AS d ON d.tenant_id = r.tenant_id AND d.report_id = r.id
+    ) THEN 'available'
+    WHEN EXISTS (SELECT 1 FROM included_reports WHERE record_count > 0) THEN 'retention-expired'
+    WHEN EXISTS (SELECT 1 FROM included_reports) THEN 'available'
+    ELSE 'never-received'
+  END AS availability
 `;
 
 const alignmentRowsSql = `
@@ -214,61 +210,49 @@ const reportEvidenceSql = `
   WHERE tenant_id = ? AND id = ?
 `;
 
-function failureReportSelect(options: {
-  readonly targetCteSql?: string;
-  readonly aggregateJoinSql?: string;
-  readonly aggregateScopeSql?: string;
-}): string {
+// Choose the failure page first. Empty pages and rows without a source never
+// reach the detail history. Match legacy mixed-case domains before selecting
+// the newest aggregate report, then sum only that report's matching rows.
+// Pin the detail lookups to the report index so a busy IP does not pull in its
+// entire history just to check one candidate report.
+function failureReportSelect(filterSql: string): string {
   return `
-  WITH ${options.targetCteSql ?? ""}aggregate_report_sources AS (
+  WITH target_failure AS (
     SELECT
-      d.tenant_id,
-      lower(r.policy_domain) AS policy_domain,
-      d.source_ip,
-      r.id AS aggregate_report_id,
-      r.received_at,
-      ${messageTotalSql("d.count")} AS aggregate_message_count
-    FROM dmarc_row d
-    INNER JOIN report r
-      ON r.tenant_id = d.tenant_id AND r.id = d.report_id
-    ${options.aggregateJoinSql ?? ""}
-    WHERE d.tenant_id = ? AND r.tenant_id = ?
+      f.tenant_id, f.report_id, r.received_at, f.feedback_type,
+      f.auth_failure, f.identity_alignment, f.delivery_result,
+      f.reported_domain, f.source_ip, f.arrival_date,
+      f.original_envelope_id, f.original_mail_from_domain,
+      f.original_rcpt_to_domain, f.dkim_domain, f.dkim_selector,
+      f.dkim_identity_domain, f.spf_dns, f.schema_generation,
+      lower(COALESCE(f.reported_domain, r.policy_domain)) AS policy_domain
+    FROM dmarc_failure_report f
+    CROSS JOIN report r ON r.tenant_id = f.tenant_id AND r.id = f.report_id
+    WHERE f.tenant_id = ? ${filterSql}
+    ORDER BY r.received_at DESC, f.report_id DESC
+    LIMIT ?
+  )
+  SELECT f.*, a.id AS aggregate_report_id, CASE WHEN a.id IS NOT NULL THEN (
+    SELECT ${messageTotalSql("d.count")}
+    FROM dmarc_row d INDEXED BY dmarc_row_by_tenant_report
+    WHERE d.tenant_id = a.tenant_id AND d.report_id = a.id AND d.source_ip = f.source_ip
+  ) END AS aggregate_message_count
+  FROM target_failure f
+  LEFT JOIN report a ON a.tenant_id = f.tenant_id AND a.id = CASE WHEN f.source_ip IS NOT NULL THEN (
+    SELECT r.id FROM report r
+    WHERE r.tenant_id = f.tenant_id
+      AND lower(r.policy_domain) = f.policy_domain
       AND r.report_type = 'dmarc-aggregate'
       AND (r.authenticity_effective_disposition IS NULL
         OR r.authenticity_effective_disposition = 'include')
-      ${options.aggregateScopeSql ?? ""}
-    GROUP BY
-      d.tenant_id, lower(r.policy_domain), d.source_ip, r.id, r.received_at
-  ), aggregate_sources AS (
-    SELECT
-      tenant_id, policy_domain, source_ip,
-      aggregate_report_id, aggregate_message_count
-    FROM (
-      SELECT
-        aggregate_report_sources.*,
-        ROW_NUMBER() OVER (
-          PARTITION BY tenant_id, policy_domain, source_ip
-          ORDER BY received_at DESC, aggregate_report_id DESC
-        ) AS report_rank
-      FROM aggregate_report_sources
-    ) ranked_aggregate_sources
-    WHERE report_rank = 1
-  )
-  SELECT
-    f.tenant_id, f.report_id, r.received_at, f.feedback_type,
-    f.auth_failure, f.identity_alignment, f.delivery_result,
-    f.reported_domain, f.source_ip, f.arrival_date,
-    f.original_envelope_id, f.original_mail_from_domain,
-    f.original_rcpt_to_domain, f.dkim_domain, f.dkim_selector,
-    f.dkim_identity_domain, f.spf_dns, f.schema_generation,
-    a.aggregate_report_id, a.aggregate_message_count
-  FROM dmarc_failure_report f
-  INNER JOIN report r
-    ON r.tenant_id = f.tenant_id AND r.id = f.report_id
-  LEFT JOIN aggregate_sources a
-    ON a.tenant_id = f.tenant_id
-    AND a.policy_domain = lower(COALESCE(f.reported_domain, r.policy_domain))
-    AND a.source_ip = f.source_ip
+      AND EXISTS (
+        SELECT 1 FROM dmarc_row d INDEXED BY dmarc_row_by_tenant_report
+        WHERE d.tenant_id = r.tenant_id AND d.report_id = r.id AND d.source_ip = f.source_ip
+      )
+    ORDER BY r.received_at DESC, r.id DESC
+    LIMIT 1
+  ) END
+  ORDER BY f.received_at DESC, f.report_id DESC
 `;
 }
 
@@ -293,7 +277,7 @@ export function createD1ReportsFeatureRepository(
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
       const limit = requiredLimit(maxRows);
-      const result = await query(database, tenant, sourceVolumeSql, tenant, domain, limit);
+      const result = await query(database, tenant, sourceVolumeSql, domain, limit);
       return sourceVolumeFromRows(result.results, tenant);
     },
 
@@ -403,50 +387,18 @@ export function createD1ReportsFeatureRepository(
     async listFailureReports(tenantId, policyDomain, limit) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
-      const sql = `${failureReportSelect({
-        aggregateScopeSql: "AND lower(r.policy_domain) = ?",
-      })}
-         WHERE f.tenant_id = ?
-           AND lower(COALESCE(f.reported_domain, r.policy_domain)) = ?
-         ORDER BY r.received_at DESC, f.report_id DESC
-         LIMIT ?`;
-      assertFailureReportOuterTenantScoped(sql);
-      const result = await query(
-        database,
-        tenant,
-        sql,
-        tenant,
-        domain,
-        tenant,
-        domain,
-        requiredLimit(limit),
+      const sql = failureReportSelect(
+        "AND lower(COALESCE(f.reported_domain, r.policy_domain)) = ?",
       );
+      const result = await query(database, tenant, sql, domain, requiredLimit(limit));
       return result.results.map((row) => failureReportFromRow(row, tenant));
     },
 
     async findFailureReport(tenantId, reportId) {
       const tenant = requiredTenantId(tenantId);
       const id = requiredReportId(reportId);
-      const sql = `${failureReportSelect({
-        targetCteSql: `target_failure AS (
-          SELECT
-            f.tenant_id,
-            lower(COALESCE(f.reported_domain, r.policy_domain)) AS policy_domain,
-            f.source_ip
-          FROM dmarc_failure_report f
-          INNER JOIN report r
-            ON r.tenant_id = f.tenant_id AND r.id = f.report_id
-          WHERE f.tenant_id = ? AND f.report_id = ?
-        ), `,
-        aggregateJoinSql: `INNER JOIN target_failure target
-          ON target.tenant_id = d.tenant_id
-          AND target.policy_domain = lower(r.policy_domain)
-          AND target.source_ip = d.source_ip`,
-      })}
-         WHERE f.tenant_id = ? AND f.report_id = ?
-         LIMIT 1`;
-      assertFailureReportOuterTenantScoped(sql);
-      const result = await query(database, tenant, sql, id, tenant, tenant, tenant, id);
+      const sql = failureReportSelect("AND f.report_id = ?");
+      const result = await query(database, tenant, sql, id, 1);
       const row = result.results[0];
       return row === undefined ? null : failureReportFromRow(row, tenant);
     },
@@ -457,23 +409,16 @@ function evidenceAvailabilityFromRows(
   values: readonly unknown[],
   tenantId: string,
 ): "available" | "retention-expired" | "never-received" {
-  if (values.length === 0) return "never-received";
-  if (values.length !== 1) throw new Error("Report evidence query returned multiple tenant rows");
-  const row = tenantRow(values[0], tenantId, "Report evidence");
-  const reportCount = nonNegativeInteger(row, "report_count");
-  const positiveRecordReportCount = nonNegativeInteger(row, "positive_record_report_count");
-  const detailRowCount = nonNegativeInteger(row, "detail_row_count");
-  if (detailRowCount > 0) return "available";
-  if (positiveRecordReportCount > 0) return "retention-expired";
-  return reportCount > 0 ? "available" : "never-received";
-}
-
-function assertFailureReportOuterTenantScoped(sql: string): void {
-  const outerFrom = sql.toLowerCase().lastIndexOf("from dmarc_failure_report f");
-  if (outerFrom < 0) {
-    throw new Error("Failure report query is missing its outer report source");
+  if (values.length !== 1) throw new Error("Report evidence query did not return one tenant row");
+  const { availability } = tenantRow(values[0], tenantId, "Report evidence");
+  if (
+    availability === "available" ||
+    availability === "retention-expired" ||
+    availability === "never-received"
+  ) {
+    return availability;
   }
-  assertTenantScopedSql(sql.slice(outerFrom));
+  throw new Error("Report evidence availability is invalid");
 }
 
 function buildReportBrowserQuery(filters: ReportBrowserQuery): {
