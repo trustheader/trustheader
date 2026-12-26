@@ -5554,7 +5554,7 @@
         },
         "responses": {
           "202": {
-            "description": "Payload archived and its queue outcome reported.",
+            "description": "Payload archived and queued for asynchronous parsing; report type and parsed policy domain are not yet known until parsing completes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5571,6 +5571,56 @@
                           "properties": {
                             "import": {
                               "$ref": "#/components/schemas/ImportOutcome"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/v1/reports/import-status": {
+      "get": {
+        "operationId": "getReportImportStatus",
+        "parameters": [
+          {
+            "name": "objectKey",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^raw/(dmarc-aggregate|dmarc-failure|tlsrpt|unknown)/\\d{4}-\\d{2}-\\d{2}/[0-9A-HJKMNP-TV-Z]{26}\\.(gz|zip|xml|json|eml)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tenant-scoped parse and triage status for an archived import object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "required": ["importStatus"],
+                          "properties": {
+                            "importStatus": {
+                              "$ref": "#/components/schemas/ImportStatus"
                             }
                           },
                           "additionalProperties": false
@@ -10233,6 +10283,7 @@
           },
           "detectedFormat": {
             "type": "string",
+            "description": "Cheap pre-parse format hint only; may be 'unknown' for compressed or MIME payloads and is not verified until asynchronous parsing completes.",
             "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]
           },
           "rawSize": {
@@ -10248,6 +10299,165 @@
           },
           "rejectedReason": {
             "type": ["string", "null"]
+          },
+          "selectedPolicyDomain": {
+            "type": ["string", "null"],
+            "description": "Policy domain selected in the operator UI when uploading; the parser establishes the payload's actual policy domain asynchronously."
+          },
+          "parseStatus": {
+            "type": "string",
+            "enum": ["pending", "not-queued"]
+          },
+          "statusDetail": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportStatusReport": {
+        "type": "object",
+        "required": [
+          "id",
+          "reportType",
+          "policyDomain",
+          "reporterName",
+          "receivedAt",
+          "recordCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reportType": {
+            "type": "string",
+            "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]
+          },
+          "policyDomain": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reporterName": {
+            "type": ["string", "null"]
+          },
+          "receivedAt": {
+            "type": "string"
+          },
+          "recordCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportStatusTriageItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "policyDomain",
+          "reportTypeHint",
+          "detectedReportType",
+          "errorCode",
+          "errorDetail",
+          "reprocessStatus"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "malformed",
+              "processing-failure",
+              "unmonitored",
+              "unsupported",
+              "duplicate",
+              "archive-missing",
+              "rollup-overflow",
+              "rollup-failed",
+              "dead-letter"
+            ]
+          },
+          "policyDomain": {
+            "type": ["string", "null"]
+          },
+          "reportTypeHint": {
+            "type": "string",
+            "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]
+          },
+          "detectedReportType": {
+            "type": ["string", "null"],
+            "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown", null]
+          },
+          "errorCode": {
+            "type": "string"
+          },
+          "errorDetail": {
+            "type": "string"
+          },
+          "reprocessStatus": {
+            "type": "string",
+            "enum": ["pending", "requested", "processing", "resolved"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportStatusReceipt": {
+        "type": "object",
+        "required": ["receivedAt", "parsedAt", "externalDependencyFailedAt", "deadLetteredAt"],
+        "properties": {
+          "receivedAt": {
+            "type": "string"
+          },
+          "parsedAt": {
+            "type": ["string", "null"]
+          },
+          "externalDependencyFailedAt": {
+            "type": ["string", "null"]
+          },
+          "deadLetteredAt": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImportStatus": {
+        "type": "object",
+        "required": ["objectKey", "state", "reports", "triageItems", "receipt"],
+        "properties": {
+          "objectKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": ["pending", "stored", "duplicate", "triage", "failed"]
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportStatusReport"
+            }
+          },
+          "triageItems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportStatusTriageItem"
+            }
+          },
+          "receipt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportStatusReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false

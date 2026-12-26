@@ -30,6 +30,10 @@ import type {
   ReportBrowserQuery,
   ReportEvidence,
   ReportEvidenceRepository,
+  ReportImportStatus,
+  ReportImportStatusReceipt,
+  ReportImportStatusReport,
+  ReportImportStatusTriageItem,
   ReportsFeatureRepository,
   SourceVolumeProjection,
   TriageBrowserItem,
@@ -211,6 +215,31 @@ const reportEvidenceSql = `
   WHERE tenant_id = ? AND id = ?
 `;
 
+const importStatusReportsSql = `
+  SELECT
+    tenant_id, id, report_type, policy_domain, reporter_org, received_at, record_count
+  FROM report
+  WHERE tenant_id = ? AND r2_key = ?
+  ORDER BY id ASC
+`;
+
+const importStatusTriageSql = `
+  SELECT
+    tenant_id, id, kind, policy_domain, report_type_hint, detected_report_type,
+    error_code, error_detail, reprocess_status
+  FROM ingest_triage
+  WHERE tenant_id = ? AND r2_key = ?
+  ORDER BY id ASC
+`;
+
+const importStatusReceiptSql = `
+  SELECT
+    tenant_id, received_at, parsed_at, external_dependency_failed_at, dead_lettered_at
+  FROM ingest_receipt_event
+  WHERE tenant_id = ? AND r2_key = ?
+  LIMIT 1
+`;
+
 // Choose the page first, then resolve each tenant/domain/source key once,
 // including misses. Keep the legacy case-insensitive domain match and pin the
 // detail seeks to the report index so each probe stays within one report.
@@ -384,6 +413,26 @@ export function createD1ReportsFeatureRepository(
       assertTenantScopedSql(reportArchiveSql);
       const row = await database.prepare(reportArchiveSql).bind(tenant, reportId).first();
       return row === null ? null : archiveReferenceFromRow(row, tenant);
+    },
+
+    async findImportStatus(tenantId, objectKey) {
+      const tenant = requiredTenantId(tenantId);
+      const key = requiredObjectKey(objectKey);
+      const reportResult = await query(database, tenant, importStatusReportsSql, key);
+      const triageResult = await query(database, tenant, importStatusTriageSql, key);
+      assertTenantScopedSql(importStatusReceiptSql);
+      const receiptRow = await database.prepare(importStatusReceiptSql).bind(tenant, key).first();
+      const reports = reportResult.results.map((row) => importStatusReportFromRow(row, tenant));
+      const triageItems = triageResult.results.map((row) => importStatusTriageFromRow(row, tenant));
+      const receipt = receiptRow === null ? null : importStatusReceiptFromRow(receiptRow, tenant);
+      const state = deriveImportStatusState(reports, triageItems, receipt);
+      return {
+        objectKey: key,
+        state,
+        reports,
+        triageItems,
+        receipt,
+      };
     },
 
     async findReportEvidence(tenantId, reportId) {
@@ -1215,6 +1264,66 @@ function archiveReferenceFromRow(value: unknown, tenantId: string): ReportArchiv
     rawDeletedAt:
       row.raw_deleted_at === undefined ? null : nullableStringField(row, "raw_deleted_at"),
   };
+}
+
+function importStatusReportFromRow(value: unknown, tenantId: string): ReportImportStatusReport {
+  const row = tenantRow(value, tenantId, "Import status report");
+  return {
+    id: positiveInteger(row, "id"),
+    reportType: reportTypeField(row, "report_type"),
+    policyDomain: stringField(row, "policy_domain"),
+    reporterName: nullableStringField(row, "reporter_org"),
+    receivedAt: stringField(row, "received_at"),
+    recordCount: nonNegativeInteger(row, "record_count"),
+  };
+}
+
+function importStatusTriageFromRow(value: unknown, tenantId: string): ReportImportStatusTriageItem {
+  const row = tenantRow(value, tenantId, "Import status triage");
+  const kind = stringField(row, "kind");
+  const reprocessStatus = stringField(row, "reprocess_status");
+  if ((!isTriageKind(kind) && kind !== "duplicate") || !isReprocessStatus(reprocessStatus)) {
+    throw new Error("Import status triage query returned an invalid row");
+  }
+  return {
+    id: positiveInteger(row, "id"),
+    kind,
+    policyDomain: nullableStringField(row, "policy_domain"),
+    reportTypeHint: reportTypeField(row, "report_type_hint"),
+    detectedReportType: nullableReportTypeField(row, "detected_report_type"),
+    errorCode: stringField(row, "error_code"),
+    errorDetail: stringField(row, "error_detail"),
+    reprocessStatus,
+  };
+}
+
+function importStatusReceiptFromRow(value: unknown, tenantId: string): ReportImportStatusReceipt {
+  const row = tenantRow(value, tenantId, "Import status receipt");
+  return {
+    receivedAt: stringField(row, "received_at"),
+    parsedAt: nullableStringField(row, "parsed_at"),
+    externalDependencyFailedAt: nullableStringField(row, "external_dependency_failed_at"),
+    deadLetteredAt: nullableStringField(row, "dead_lettered_at"),
+  };
+}
+
+function deriveImportStatusState(
+  reports: readonly ReportImportStatusReport[],
+  triageItems: readonly ReportImportStatusTriageItem[],
+  receipt: ReportImportStatusReceipt | null,
+): ReportImportStatus["state"] {
+  if (reports.length > 0) return "stored";
+  if (triageItems.length > 0) {
+    return triageItems.every((item) => item.kind === "duplicate") ? "duplicate" : "triage";
+  }
+  if (receipt !== null && receipt.deadLetteredAt !== null) return "failed";
+  return "pending";
+}
+
+function requiredObjectKey(value: string): string {
+  const key = value.trim();
+  if (key.length === 0) throw new Error("objectKey is required");
+  return key;
 }
 
 async function query(

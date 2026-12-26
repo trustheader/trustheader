@@ -191,6 +191,41 @@ export interface ReportArchiveReference {
   readonly rawDeletedAt?: string | null;
 }
 
+export interface ReportImportStatusReport {
+  readonly id: number;
+  readonly reportType: ReportType;
+  readonly policyDomain: string;
+  readonly reporterName: string | null;
+  readonly receivedAt: string;
+  readonly recordCount: number;
+}
+
+export interface ReportImportStatusTriageItem {
+  readonly id: number;
+  readonly kind: TriageBrowserItem["kind"] | "duplicate";
+  readonly policyDomain: string | null;
+  readonly reportTypeHint: ReportType;
+  readonly detectedReportType: ReportType | null;
+  readonly errorCode: string;
+  readonly errorDetail: string;
+  readonly reprocessStatus: TriageBrowserItem["reprocessStatus"];
+}
+
+export interface ReportImportStatusReceipt {
+  readonly receivedAt: string;
+  readonly parsedAt: string | null;
+  readonly externalDependencyFailedAt: string | null;
+  readonly deadLetteredAt: string | null;
+}
+
+export interface ReportImportStatus {
+  readonly objectKey: string;
+  readonly state: "pending" | "stored" | "duplicate" | "triage" | "failed";
+  readonly reports: readonly ReportImportStatusReport[];
+  readonly triageItems: readonly ReportImportStatusTriageItem[];
+  readonly receipt: ReportImportStatusReceipt | null;
+}
+
 export type ReportEvidence = StoredReportEvidence;
 
 export type MinimizedField =
@@ -269,6 +304,7 @@ export interface ReportsFeatureRepository {
     tenantId: string,
     reportId: number,
   ): Promise<ReportArchiveReference | null>;
+  findImportStatus?(tenantId: string, objectKey: string): Promise<ReportImportStatus>;
 }
 
 export interface FailureReportsRepository {

@@ -245,6 +245,19 @@ async function installReportFixtures(page, { triageItems = [], failureReports = 
       await fulfill(route, { reports: [], nextCursor: null });
       return;
     }
+    if (url.pathname === "/api/v1/reports/import-status") {
+      await fulfill(route, {
+        importStatus: {
+          objectKey:
+            url.searchParams.get("objectKey") ?? "raw/unknown/synthetic.invalid/report.xml",
+          state: "pending",
+          reports: [],
+          triageItems: [],
+          receipt: null,
+        },
+      });
+      return;
+    }
     if (path === "/api/v1/source-entities") {
       await fulfill(route, { entities: [] });
       return;

@@ -881,11 +881,11 @@ function createImportHarness() {
       "tenant-a",
       "selected.example.invalid",
       RECEIVED_AT,
-      "s".repeat(48),
+      "a".repeat(48),
       "tenant-a",
       "other.example.invalid",
       RECEIVED_AT,
-      "o".repeat(48),
+      "b".repeat(48),
     );
   const objects = new Map<string, { body: Uint8Array; customMetadata: Record<string, string> }>();
   const queuedMessages: IngestMessage[] = [];
@@ -942,6 +942,7 @@ function createImportHarness() {
     accessEnvironment: {
       ...accessEnvironment,
       ACCESS_ADMIN_IDENTITIES: "operator@example.invalid",
+      DB: db,
     },
     accessVerification: {
       verifyToken: vi.fn(
@@ -963,6 +964,7 @@ function createImportHarness() {
       },
       maxRawBytes: 1024 * 1024,
       now: () => new Date(RECEIVED_AT),
+      fixedLengthStreamFactory: () => new TransformStream<Uint8Array, Uint8Array>(),
     },
     audit: { append: vi.fn(() => Promise.resolve()), list: vi.fn() },
   } as unknown as ApiHandlerDependencies;

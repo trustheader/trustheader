@@ -503,6 +503,14 @@ export function createArchivedReportProcessor(options: ArchivedReportProcessorOp
           }
           if (result.status === "duplicate") {
             await safeTelemetry(() => options.telemetry?.deduped(message, "tlsrpt"));
+            await recordResolvedDuplicateTriage(options.triage, {
+              message: privacyScopedMessage,
+              policyDomain: tlsPolicyDomain,
+              detectedReportType: "tlsrpt",
+              attachmentIndex,
+              attempts,
+              observedAt: now().toISOString(),
+            });
           }
           logger.info("storage-write-complete", correlation, {
             reportType: "tlsrpt",
