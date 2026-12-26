@@ -153,6 +153,41 @@ describe("MCP Worker end-to-end against applied D1 schema", () => {
     }
   });
 
+  it.each([false, true])(
+    "weights visible overview groups with REPORTING_DOMAIN configured: %s",
+    async (configured) => {
+      const { sqlite, db } = createAppliedSqliteDatabase();
+      try {
+        seedDatabase(sqlite);
+        const { callTool } = createClient(db, configured);
+        sqlite.exec(`UPDATE dmarc_row SET source_ip='198.51.100.10' WHERE report_id=1;
+        INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+        SELECT tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from FROM dmarc_row WHERE id=1`);
+        for (const [weight, messageVolume, alignedPassRate] of [
+          [0, 0, null],
+          [7, 21, 66.67],
+          [6_000_000_000_000_000, Number.MAX_SAFE_INTEGER, 66.67],
+        ] as const) {
+          sqlite.prepare("UPDATE dmarc_row SET count=? WHERE report_id=1").run(weight);
+          const population = { messageVolume, alignedPassRate, sendingSources: 1 };
+          expect(await callTool("get_overview")).toMatchObject({
+            ...population,
+            authenticityOrigins: { unassessed: population },
+          });
+        }
+        sqlite.exec(`UPDATE report SET authenticity_confidence_score=0,authenticity_flagged=1,
+        authenticity_excluded_by_default=1,authenticity_effective_disposition='exclude' WHERE id=1`);
+        expect(await callTool("get_overview")).toMatchObject({
+          messageVolume: 0,
+          alignedPassRate: null,
+          sendingSources: 0,
+        });
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
   it("handles get_overview and get_domain_posture gracefully when REPORTING_DOMAIN is absent", async () => {
     const { sqlite, db } = createAppliedSqliteDatabase();
     try {
