@@ -267,11 +267,13 @@ export function ReportSurfacePage({
       />
       <ReportSurfaceGuidance />
       <ForwardedMailReportTriage
+        search={search}
         alignment={state.data.alignment}
         entities={sourceEntities.status === "ready" ? sourceEntities.data.entities : []}
         entityEvidenceAvailable={sourceEntities.status === "ready"}
       />
       <ReportsPage
+        search={search}
         policyDomain={scopedPolicyDomain}
         filters={filters}
         reports={state.data.reports}
@@ -297,9 +299,15 @@ export function ReportSurfacePage({
   );
 }
 
-export function ForwardedMailReportTriage({ alignment, entities, entityEvidenceAvailable = true }) {
+export function ForwardedMailReportTriage({
+  search = "",
+  alignment,
+  entities,
+  entityEvidenceAvailable = true,
+}) {
   const items = forwardedMailTriageItems(alignment?.details ?? [], entities);
   if (items.length === 0) return null;
+  const returnQuery = new URLSearchParams({ returnTo: `/reports${search}` });
   return (
     <section
       aria-labelledby="forwarded-mail-triage-heading"
@@ -325,7 +333,7 @@ export function ForwardedMailReportTriage({ alignment, entities, entityEvidenceA
               Source:{" "}
               <a
                 className="break-all font-mono font-medium text-ink underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-                href={`/sources/${encodeURIComponent(item.sourceIp)}`}
+                href={`/sources/${encodeURIComponent(item.sourceIp)}?${returnQuery}`}
               >
                 {item.sourceIp}
               </a>

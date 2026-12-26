@@ -352,6 +352,11 @@ export function parameter(search, name) {
   return value ? value : null;
 }
 
+export function reportingRangeDays(search) {
+  const value = parameter(search, "rangeDays");
+  return value === "7" ? 7 : value === "90" ? 90 : 30;
+}
+
 export function safeDecode(value) {
   try {
     return decodeURIComponent(value);

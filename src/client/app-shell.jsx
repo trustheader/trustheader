@@ -39,8 +39,9 @@ import {
   useState,
 } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { requestData, useLoad, useSurface } from "./surface-shared.jsx";
+import { parameter, requestData, useLoad, useSurface } from "./surface-shared.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
+import { ownedPolicyDomain } from "./domain-scope.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
 import { decodeRouteSegment, isViewer, navigate, resolveAppRoute } from "./routes";
@@ -234,17 +235,24 @@ export default function AppShell({
   const navigationTriggerRef = useRef(null);
   const sidebarWasOpen = useRef(false);
   const route = resolveAppRoute(pathname);
-  const domains = useSurface(domainScopeRoutes.has(route) ? "/api/v1/domains" : null);
-  const domainScope = resolvePolicyDomainScope(pathname, search);
+  const visitedDomain = domainFromVisit(pathname, search, route);
+  const domains = useSurface(
+    domainScopeRoutes.has(route) || visitedDomain !== null ? "/api/v1/domains" : null,
+  );
+  const rememberedVisit = ownedPolicyDomain(visitedDomain, domains);
+  const domainScope = resolvePolicyDomainScope(pathname, search, undefined, domains);
   const policyDomain = domainScope.policyDomain;
   const currentLabel = breadcrumbLabel(pathname, route);
   const pageTitle = resolvePageTitle(pathname, route, search);
-  // These pages follow their own search. Rollout selects a domain from the loaded assessments and
-  // Sources changes tab, both without loading the evidence again.
+  // Keep the mounted view for changes to its tab or range, but still reset it on a domain or
+  // filter change. Rollout and Sources already follow their own query string.
+  const viewSearch = domainScopeRoutes.has(route)
+    ? monitoringViewSearch(route, domainScope.search)
+    : domainScope.search;
   const routeKey =
     route === "/rollout" || route === "/sources"
       ? route
-      : `${route === "/domains/:domain/:section" ? route : pathname}:${domainScope.search}`;
+      : `${route === "/domains/:domain/:section" ? route : pathname}:${viewSearch}`;
 
   useEffect(() => {
     function followLocation() {
@@ -310,6 +318,9 @@ export default function AppShell({
     return () => media.removeEventListener("change", apply);
   }, [theme]);
   useEffect(() => {
+    if (rememberedVisit !== null) writeRememberedPolicyDomain(rememberedVisit);
+  }, [rememberedVisit]);
+  useEffect(() => {
     if (!domainScope.restored || globalThis.history?.replaceState === undefined) return;
     const hash = globalThis.location?.hash ?? "";
     globalThis.history.replaceState(
@@ -326,15 +337,19 @@ export default function AppShell({
     }
     sidebarWasOpen.current = sidebarOpen;
   }, [sidebarOpen]);
-  const previousPage = useRef({ pathname, search });
+  const focusSearch = domainScopeRoutes.has(route) ? viewSearch : search;
+  const previousPage = useRef({ pathname, focusSearch });
   useEffect(() => {
-    if (previousPage.current.pathname === pathname && previousPage.current.search === search)
+    if (
+      previousPage.current.pathname === pathname &&
+      previousPage.current.focusSearch === focusSearch
+    )
       return;
-    previousPage.current = { pathname, search };
+    previousPage.current = { pathname, focusSearch };
     if (!main.current?.contains(document.activeElement))
       main.current?.focus({ preventScroll: true });
     main.current?.scrollTo(0, 0);
-  }, [pathname, search]);
+  }, [pathname, focusSearch]);
   useEffect(() => {
     const sidebar = sidebarRef.current;
     if (!sidebarOpen || sidebar === null) return undefined;
@@ -565,7 +580,9 @@ export default function AppShell({
                 />
               ) : null}
               {route === "/sources" ? <SourceInventoryPage search={search} /> : null}
-              {route === "/sources/:source" ? <SourceDrilldownPage pathname={pathname} /> : null}
+              {route === "/sources/:source" ? (
+                <SourceDrilldownPage pathname={pathname} search={search} />
+              ) : null}
               {route === "/tls" ? (
                 <TlsSurfacePage
                   domains={domains}
@@ -855,12 +872,26 @@ export function clearRememberedPolicyDomain(domain = undefined, storage = undefi
   }
 }
 
-export function resolvePolicyDomainScope(pathname, search, storage = undefined) {
-  const normalizedPathname = pathname.replace(/\/+$/u, "") || "/";
-  const selected = selectedPolicyDomain(search);
+function monitoringViewSearch(route, search) {
+  const params = new URLSearchParams(search);
+  params.delete(route === "/reports" ? "tab" : "rangeDays");
+  return params.toString();
+}
+
+function domainFromVisit(pathname, search, route = resolveAppRoute(pathname)) {
+  if (route === "/rollout") return parameter(search, "domain");
+  if (!route.startsWith("/domains/:domain")) return null;
+  return decodeRouteSegment(pathname.split("/")[2])?.trim().toLowerCase() ?? null;
+}
+
+export function resolvePolicyDomainScope(pathname, search, storage = undefined, domains = null) {
+  const route = resolveAppRoute(pathname);
+  const visited =
+    domains === null ? null : ownedPolicyDomain(domainFromVisit(pathname, search, route), domains);
+  const selected = domainScopeRoutes.has(route) ? selectedPolicyDomain(search) : null;
   const remembered = readRememberedPolicyDomain(storage);
-  const policyDomain = selected ?? remembered;
-  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(normalizedPathname)) {
+  const policyDomain = visited ?? selected ?? remembered;
+  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(route)) {
     return Object.freeze({ policyDomain, search, restored: false });
   }
   const parameters = new globalThis.URLSearchParams(search);

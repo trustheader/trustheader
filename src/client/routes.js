@@ -67,6 +67,13 @@ export function navigate(href, { replace = false } = {}) {
   globalThis.dispatchEvent(new Event("console-navigation"));
 }
 
+/** Change one setting on the current view without adding a Back stop. */
+export function replaceViewParameter(pathname, search, name, value) {
+  const params = new URLSearchParams(search);
+  params.set(name, String(value));
+  navigate(`${pathname}?${params}${globalThis.location?.hash ?? ""}`, { replace: true });
+}
+
 export function isViewer(value) {
   return (
     value !== null &&
