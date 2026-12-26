@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { chartPaletteForTheme } from "../../src/client/chart-palette.js";
 
 let browser;
 let script;
@@ -221,6 +222,124 @@ describe("chart decals, ARIA attributes, and keyboard legends (#37)", () => {
       await browserExpect(secondButton).toHaveAttribute("aria-pressed", "true");
     });
   }, 30_000);
+
+  it.each(["light", "dark"])(
+    "renders source legend swatches matching series colors for 3 sources and color+decal for 6 sources in %s mode",
+    async (theme) => {
+      const expectedPalette = Object.values(chartPaletteForTheme(theme));
+
+      await withChartPage("/reports-three", { theme }, async (page) => {
+        const three = await page.evaluate((palette) => {
+          const probe = document.createElement("span");
+          document.body.append(probe);
+          const normalize = (value) => {
+            probe.style.color = value;
+            return getComputedStyle(probe).color;
+          };
+          const expectedColors = palette.slice(0, 3).map(normalize);
+          probe.remove();
+
+          const legend = document.querySelector('[aria-label="Top sending sources legend"]');
+          const swatches = [...(legend?.querySelectorAll("[data-source-swatch]") ?? [])];
+          const buttons = [...(legend?.querySelectorAll("button") ?? [])];
+          const sourceSvg = document
+            .querySelector('[aria-label="Top sending sources chart"]')
+            ?.querySelector("svg");
+          const barFills = [...(sourceSvg?.querySelectorAll("path") ?? [])]
+            .map((path) => path.getAttribute("fill"))
+            .filter((fill) => typeof fill === "string" && !fill.startsWith("url("))
+            .map((fill) => {
+              const p = document.createElement("span");
+              p.style.color = fill;
+              document.body.append(p);
+              const color = getComputedStyle(p).color;
+              p.remove();
+              return color;
+            });
+
+          return {
+            expectedColors,
+            buttonTexts: buttons.map((button) => button.textContent?.trim()),
+            swatchColors: swatches.map((swatch) => getComputedStyle(swatch).backgroundColor),
+            swatchImages: swatches.map((swatch) => getComputedStyle(swatch).backgroundImage),
+            barFills,
+          };
+        }, expectedPalette);
+
+        expect(three.buttonTexts).toEqual(["192.0.2.10", "192.0.2.11", "192.0.2.12"]);
+        expect(three.swatchColors).toEqual(three.expectedColors);
+        expect(three.swatchImages.every((img) => img === "none")).toBe(true);
+        expect(three.barFills).toEqual(expect.arrayContaining(three.expectedColors));
+      });
+
+      await withChartPage("/reports-six", { theme }, async (page) => {
+        const six = await page.evaluate((palette) => {
+          const probe = document.createElement("span");
+          document.body.append(probe);
+          const normalize = (value) => {
+            probe.style.color = value;
+            return getComputedStyle(probe).color;
+          };
+          const expectedColors = palette.map(normalize);
+          probe.remove();
+
+          const legend = document.querySelector('[aria-label="Top sending sources legend"]');
+          const swatches = [...(legend?.querySelectorAll("[data-source-swatch]") ?? [])];
+          const buttons = [...(legend?.querySelectorAll("button") ?? [])];
+          const sourceSvg = document
+            .querySelector('[aria-label="Top sending sources chart"]')
+            ?.querySelector("svg");
+          const patterns = [...(sourceSvg?.querySelectorAll("defs pattern") ?? [])].map((pattern) =>
+            JSON.stringify({
+              width: pattern.getAttribute("width"),
+              height: pattern.getAttribute("height"),
+              transform: pattern.getAttribute("patternTransform"),
+              inner: pattern.innerHTML.trim(),
+            }),
+          );
+
+          return {
+            expectedColors,
+            buttonTexts: buttons.map((button) => button.textContent?.trim()),
+            swatchColors: swatches.map((swatch) => getComputedStyle(swatch).backgroundColor),
+            swatchImages: swatches.map((swatch) => getComputedStyle(swatch).backgroundImage),
+            distinctPatternCount: new Set(patterns).size,
+          };
+        }, expectedPalette);
+
+        expect(six.buttonTexts).toEqual([
+          "192.0.2.10",
+          "192.0.2.11",
+          "192.0.2.12",
+          "192.0.2.13",
+          "192.0.2.14",
+          "192.0.2.15",
+        ]);
+        expect(six.swatchColors).toEqual(six.expectedColors);
+        expect(six.swatchImages.every((img) => img !== "none")).toBe(true);
+        expect(new Set(six.swatchImages).size).toBe(6);
+        expect(six.distinctPatternCount).toBe(6);
+
+        const fourthButton = page
+          .getByRole("group", { name: "Top sending sources legend" })
+          .getByRole("button", { name: "192.0.2.13" });
+        await fourthButton.focus();
+        await page.keyboard.press("Enter");
+        await browserExpect(fourthButton).toHaveAttribute("aria-pressed", "false");
+        const ariaAfterToggle = await page.evaluate(() => {
+          const imgs = [
+            ...document.querySelectorAll(
+              '[data-v2-report-charts="alignment-and-source"] [role="img"]',
+            ),
+          ];
+          return imgs[1]?.getAttribute("aria-label") ?? "";
+        });
+        expect(ariaAfterToggle).not.toContain("192.0.2.13");
+        expect(ariaAfterToggle).toContain("192.0.2.14");
+      });
+    },
+    30_000,
+  );
 });
 
 const fixture = `
@@ -245,6 +364,25 @@ const sourceVolume = {
   ],
 };
 
+const threeSources = {
+  rows: [
+    { sourceIp: "192.0.2.10", totalMessages: 30 },
+    { sourceIp: "192.0.2.11", totalMessages: 18 },
+    { sourceIp: "192.0.2.12", totalMessages: 12 },
+  ],
+};
+
+const sixSources = {
+  rows: [
+    { sourceIp: "192.0.2.10", totalMessages: 30 },
+    { sourceIp: "192.0.2.11", totalMessages: 25 },
+    { sourceIp: "192.0.2.12", totalMessages: 20 },
+    { sourceIp: "192.0.2.13", totalMessages: 15 },
+    { sourceIp: "192.0.2.14", totalMessages: 10 },
+    { sourceIp: "192.0.2.15", totalMessages: 5 },
+  ],
+};
+
 function App() {
   if (location.pathname === "/chart-aria") {
     return (
@@ -255,6 +393,12 @@ function App() {
         controls={<button type="button">Custom toggle</button>}
       />
     );
+  }
+  if (location.pathname === "/reports-three") {
+    return <ReportCharts alignment={alignment} sourceVolume={threeSources} />;
+  }
+  if (location.pathname === "/reports-six") {
+    return <ReportCharts alignment={alignment} sourceVolume={sixSources} />;
   }
   return <ReportCharts alignment={alignment} sourceVolume={sourceVolume} />;
 }

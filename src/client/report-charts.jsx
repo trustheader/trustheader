@@ -67,6 +67,101 @@ const outcomeDecals = {
   },
 };
 
+const sourceSwatches = [
+  "var(--color-chart-series-1)",
+  "var(--color-chart-series-2)",
+  "var(--color-chart-series-3)",
+  "var(--color-chart-series-4)",
+  "var(--color-chart-series-5)",
+  "var(--color-chart-series-6)",
+];
+
+const sourceDecals = [
+  {
+    symbol: "rect",
+    dashArrayX: [1, 0],
+    dashArrayY: [2, 5],
+    rotation: -Math.PI / 4,
+    symbolSize: 1,
+    color: "var(--color-bg-surface)",
+  },
+  {
+    symbol: "circle",
+    dashArrayX: [
+      [6, 6],
+      [0, 6, 6, 0],
+    ],
+    dashArrayY: [6, 0],
+    rotation: 0,
+    symbolSize: 0.75,
+    color: "var(--color-bg-surface)",
+  },
+  {
+    symbol: "rect",
+    dashArrayX: [1, 0],
+    dashArrayY: [2, 5],
+    rotation: Math.PI / 4,
+    symbolSize: 1,
+    color: "var(--color-bg-surface)",
+  },
+  {
+    symbol: "rect",
+    dashArrayX: [
+      [5, 5],
+      [0, 5, 5, 0],
+    ],
+    dashArrayY: [5, 0],
+    rotation: 0,
+    symbolSize: 1,
+    color: "var(--color-bg-surface)",
+  },
+  {
+    symbol: "rect",
+    dashArrayX: [1, 0],
+    dashArrayY: [2, 5],
+    rotation: Math.PI / 2,
+    symbolSize: 1,
+    color: "var(--color-bg-surface)",
+  },
+  {
+    symbol: "rect",
+    dashArrayX: [1, 0],
+    dashArrayY: [2, 5],
+    rotation: 0,
+    symbolSize: 1,
+    color: "var(--color-bg-surface)",
+  },
+];
+
+const sourceSwatchPatterns = [
+  {
+    backgroundImage:
+      "repeating-linear-gradient(-45deg, var(--color-bg-surface) 0 1.5px, transparent 1.5px 5px)",
+  },
+  {
+    backgroundImage:
+      "radial-gradient(circle, var(--color-bg-surface) 1.5px, transparent 1.75px), radial-gradient(circle, var(--color-bg-surface) 1.5px, transparent 1.75px)",
+    backgroundSize: "6px 6px",
+    backgroundPosition: "0 0, 3px 3px",
+  },
+  {
+    backgroundImage:
+      "repeating-linear-gradient(45deg, var(--color-bg-surface) 0 1.5px, transparent 1.5px 5px)",
+  },
+  {
+    backgroundImage: "repeating-conic-gradient(var(--color-bg-surface) 0 25%, transparent 0 50%)",
+    backgroundSize: "6px 6px",
+  },
+  {
+    backgroundImage:
+      "repeating-linear-gradient(90deg, var(--color-bg-surface) 0 1.5px, transparent 1.5px 5px)",
+  },
+  {
+    backgroundImage:
+      "repeating-linear-gradient(0deg, var(--color-bg-surface) 0 1.5px, transparent 1.5px 5px)",
+  },
+];
+
 export function buildAlignmentOutcomeOption(buckets, selected) {
   const bucketByKey = new Map(
     (Array.isArray(buckets) ? buckets : [])
@@ -97,9 +192,10 @@ export function buildAlignmentOutcomeOption(buckets, selected) {
 
 export function buildSourceVolumeOption(rows, selected) {
   const visibleRows = (Array.isArray(rows) ? rows : []).slice(0, SOURCE_CHART_LIMIT);
+  const showDecal = visibleRows.length > 3;
   return {
     animationDuration: 200,
-    aria: { enabled: true, decal: { show: visibleRows.length > 3 } },
+    aria: { enabled: true, decal: { show: showDecal } },
     grid: { top: 28, right: 12, bottom: 44, left: 48 },
     tooltip: { trigger: "axis" },
     legend: selected ? { show: false, selected } : { show: false },
@@ -109,6 +205,7 @@ export function buildSourceVolumeOption(rows, selected) {
       name: row.sourceIp,
       type: "bar",
       barWidth: 18,
+      ...(showDecal ? { itemStyle: { decal: sourceDecals[index] } } : {}),
       label: {
         show: index < 2,
         position: "top",
@@ -150,6 +247,8 @@ export default function ReportCharts({ alignment, sourceVolume }) {
     () => buildSourceVolumeOption(visibleSourceRows, sourceSelected),
     [sourceSelected, visibleSourceRows],
   );
+
+  const showSourceDecals = visibleSourceRows.length > 3;
 
   return (
     <section
@@ -204,7 +303,7 @@ export default function ReportCharts({ alignment, sourceVolume }) {
             role="group"
             aria-label="Top sending sources legend"
           >
-            {visibleSourceRows.map((row) => {
+            {visibleSourceRows.map((row, index) => {
               const pressed = !hiddenSources.has(row.sourceIp);
               return (
                 <button
@@ -214,6 +313,15 @@ export default function ReportCharts({ alignment, sourceVolume }) {
                   onClick={() => toggleSelection(setHiddenSources, row.sourceIp)}
                   className={legendButtonClass(pressed)}
                 >
+                  <span
+                    aria-hidden="true"
+                    data-source-swatch={index}
+                    className="inline-block size-3 shrink-0 rounded-xs border border-border"
+                    style={{
+                      backgroundColor: sourceSwatches[index],
+                      ...(showSourceDecals ? sourceSwatchPatterns[index] : {}),
+                    }}
+                  />
                   <span className="font-mono">{row.sourceIp}</span>
                 </button>
               );
