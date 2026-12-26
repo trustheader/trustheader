@@ -820,23 +820,39 @@ function domainFromExitPath(pathname) {
 export class RouteErrorBoundary extends Component {
   constructor(props) {
     super(props);
-    this.state = { failed: false };
+    this.state = { failure: null };
   }
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error) {
+    const chunk =
+      error?.name === "ChunkLoadError" ||
+      /^(?:failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|unable to preload css)/iu.test(
+        error?.message ?? "",
+      );
+    return { failure: chunk ? "chunk" : "runtime" };
   }
 
   render() {
-    if (!this.state.failed) return this.props.children;
-    return (
-      <ErrorState title="Unable to load this view">
-        <p>The view bundle could not be loaded. Reload to try again.</p>
-        <Button intent="primary" onClick={() => globalThis.location?.reload()}>
-          Reload view
-        </Button>
+    if (this.state.failure === null) return this.props.children;
+    const root = this.props.root === true;
+    const detail = root
+      ? "The application stopped unexpectedly."
+      : this.state.failure === "chunk"
+        ? "The view bundle could not be loaded."
+        : "The view stopped unexpectedly.";
+    const fallback = (
+      <ErrorState
+        title={root ? "Unable to open TrustHeader" : "Unable to load this view"}
+        action={
+          <Button intent="primary" onClick={() => globalThis.location?.reload()}>
+            {root ? "Reload application" : "Reload view"}
+          </Button>
+        }
+      >
+        <p>{detail} Reload to try again.</p>
       </ErrorState>
     );
+    return root ? <main className="main-content">{fallback}</main> : fallback;
   }
 }
 

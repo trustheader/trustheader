@@ -233,6 +233,7 @@ export default function AlertsPage({ search = "" } = {}) {
           navigate(`/alerts?${params}${globalThis.location.hash}`, { replace: true });
         }}
         loadDomains={loadAlertDomains}
+        onRetry={model.retry}
         onSaveRule={(ruleId, patch) =>
           run(
             () =>
@@ -304,6 +305,7 @@ export function AlertsDashboard({
   onTestChannel,
   onRemoveChannel,
   onReplaceHeaders = () => {},
+  onRetry = undefined,
   sectionErrors = /** @type {Record<string,string>} */ ({}),
   loadDomains = loadAlertDomains,
   activeTab = undefined,
@@ -313,6 +315,7 @@ export function AlertsDashboard({
 }) {
   const [localTab, setLocalTab] = useState("rules");
   const setActiveTab = onTabChange ?? setLocalTab;
+  const retryAction = onRetry === undefined ? null : <Button onClick={onRetry}>Retry</Button>;
   const [selectedRuleId, setSelectedRuleId] = useState(null);
   const [channelAction, setChannelAction] = useState(null);
   const channelsHeading = useRef(null);
@@ -362,7 +365,7 @@ export function AlertsDashboard({
           </EmptySurface>
         ) : null}
         {sectionErrors.rules === undefined ? null : (
-          <ErrorState title="Rule configuration could not load">
+          <ErrorState title="Rule configuration could not load" action={retryAction}>
             <p>{sectionErrors.rules}</p>
           </ErrorState>
         )}
@@ -394,7 +397,7 @@ export function AlertsDashboard({
           <AddChannelForm channels={channels} onAdd={onAddChannel} />
         </div>
         {sectionErrors.channels === undefined ? null : (
-          <ErrorState title="Delivery channels could not load">
+          <ErrorState title="Delivery channels could not load" action={retryAction}>
             <p>{sectionErrors.channels}</p>
           </ErrorState>
         )}
@@ -436,6 +439,7 @@ export function AlertsDashboard({
         <WebhookDeliveryLog
           snapshot={channelDeliveries}
           error={sectionErrors.channelDeliveries}
+          retryAction={retryAction}
           onReplaceHeaders={onReplaceHeaders}
         />
         {channelAction === null ? null : (
@@ -464,7 +468,7 @@ export function AlertsDashboard({
           </EmptySurface>
         ) : null}
         {sectionErrors.events === undefined ? null : (
-          <ErrorState title="Alert history could not load">
+          <ErrorState title="Alert history could not load" action={retryAction}>
             <p>{sectionErrors.events}</p>
           </ErrorState>
         )}
@@ -540,7 +544,7 @@ export function AlertsDashboard({
           <p>No digests recorded.</p>
         ) : null}
         {sectionErrors.digests === undefined ? null : (
-          <ErrorState title="Digest history could not load">
+          <ErrorState title="Digest history could not load" action={retryAction}>
             <p>{sectionErrors.digests}</p>
           </ErrorState>
         )}
@@ -650,7 +654,7 @@ function alertObjectSectionError(result, errorKey, arrayKey) {
   };
 }
 
-export function WebhookDeliveryLog({ snapshot, error, onReplaceHeaders }) {
+export function WebhookDeliveryLog({ snapshot, error, onReplaceHeaders, retryAction = null }) {
   const channels = Array.isArray(snapshot?.channels) ? snapshot.channels : [];
   const schedule = Array.isArray(snapshot?.retryScheduleSeconds)
     ? snapshot.retryScheduleSeconds
@@ -665,7 +669,7 @@ export function WebhookDeliveryLog({ snapshot, error, onReplaceHeaders }) {
         </p>
       </div>
       {error === undefined ? null : (
-        <ErrorState title="Webhook delivery log could not load">
+        <ErrorState title="Webhook delivery log could not load" action={retryAction}>
           <p>{error}</p>
         </ErrorState>
       )}
