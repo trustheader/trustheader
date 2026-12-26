@@ -97,43 +97,117 @@ const sections = [
 ];
 
 describe("domain detail in Chromium", () => {
-  it("announces copy without moving focus after publishing an automatic hosted target", async () => {
+  it("previews automatic hosted SPF before confirmation, announces copy, and stages exit", async () => {
+    // Updated for trustheader/trustheader#53: publication requires preview + explicit confirmation,
+    // and the configured view offers staged exit with portable record and cleanup date.
     await openFixture(async (page) => {
       const url = origin + detailApi + "/hosted-spf";
       let published = false;
-      const parent = "v=spf1 include:target.example.invalid -all";
+      let exitStaged = false;
+      const targetName = "h-0123456789abcdef01234567._spf.reports.example.invalid";
+      const txtValue = "v=spf1 ip4:192.0.2.0/24 -all";
+      const parentBefore = "v=spf1 include:provider.example.invalid -all";
+      const parentAfter = `v=spf1 include:${targetName} -all`;
+      const cleanupAfter = "2026-10-14T12:00:00.000Z";
+      const proposalDigest = "a".repeat(64);
+      const putPayloads = [];
+      let deleteCount = 0;
+
       await page.addInitScript(() => {
         Object.defineProperty(navigator, "clipboard", {
           value: { writeText: async (value) => window.sessionStorage.setItem("clipboard", value) },
         });
       });
       await page.route(url, async (route) => {
-        if (route.request().method() === "PUT") {
-          published = route.request().postDataJSON().automatic === true;
+        const method = route.request().method();
+        if (method === "PUT") {
+          const payload = route.request().postDataJSON();
+          putPayloads.push(payload);
+          if (payload.preview === true) {
+            return route.fulfill({
+              json: {
+                status: "ok",
+                data: {
+                  preview: {
+                    policyDomain: domain,
+                    targetName,
+                    txtValue,
+                    parentSpfBefore: parentBefore,
+                    parentSpfAfter: parentAfter,
+                    sourceCidrs: ["192.0.2.0/24"],
+                    sourceCount: 1,
+                    packedLength: txtValue.length,
+                    ttl: 300,
+                    lookupCountBefore: 0,
+                    lookupCountAfter: 1,
+                    voidLookupCount: 0,
+                    currentTxtValue: null,
+                    txtChanged: true,
+                    proposalDigest,
+                  },
+                },
+              },
+            });
+          }
+          published = payload.automatic === true;
           return route.fulfill({ json: { status: "ok" } });
+        }
+        if (method === "DELETE") {
+          deleteCount += 1;
+          exitStaged = true;
+          return route.fulfill({
+            json: {
+              status: "ok",
+              data: { portableRecord: parentBefore, cleanupAfter },
+            },
+          });
         }
         return route.fulfill({
           json: {
             status: "ok",
             data: {
               policyDomain: domain,
-              targetName: "target.example.invalid",
+              targetName,
               status: published ? "active" : "pending",
               activeRevisionId: published ? "revision" : null,
-              parentSpfAfter: published ? parent : null,
+              parentSpfAfter: published ? parentAfter : null,
+              ...(exitStaged ? { stagedExit: { portableRecord: parentBefore, cleanupAfter } } : {}),
             },
           },
         });
       });
       await page.goto(origin + recordsPath + "/hosted-spf");
-      const button = page.getByRole("button", { name: "Publish automatic hosted target" });
-      await browserExpect(button).toBeVisible();
-      await button.click();
+      const previewButton = page.getByRole("button", { name: "Preview automatic hosted target" });
+      await browserExpect(previewButton).toBeVisible();
+      await previewButton.click();
+
+      const preview = page.locator('[data-hosted-spf-preview="ready"]');
+      await browserExpect(preview).toBeVisible();
+      await browserExpect(preview).toContainText(targetName);
+      await browserExpect(preview).toContainText(txtValue);
+      await browserExpect(preview).toContainText(parentBefore);
+      await browserExpect(preview).toContainText(parentAfter);
+      expect(putPayloads).toEqual([{ automatic: true, preview: true }]);
+
+      await preview.getByRole("button", { name: "Cancel", exact: true }).click();
+      await browserExpect(preview).toHaveCount(0);
+      expect(putPayloads).toHaveLength(1);
+
+      await previewButton.click();
+      await browserExpect(preview).toBeVisible();
+      await preview.getByRole("button", { name: "Confirm and publish hosted target" }).click();
+
       await browserExpect(page.locator('[data-screen="domain-hosted-spf"]')).toHaveAttribute(
         "data-hosted-spf-status",
         "active",
       );
-      await browserExpect(button).toHaveCount(0);
+      await browserExpect(previewButton).toHaveCount(0);
+      expect(putPayloads).toHaveLength(3);
+      expect(putPayloads[2]).toMatchObject({
+        automatic: true,
+        expectedProposalDigest: proposalDigest,
+      });
+
       const copy = page.getByRole("button").filter({ hasText: /^Copy value$/u });
       await browserExpect(copy).toHaveAccessibleName(/^Copy value\b/u);
       const status = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
@@ -143,7 +217,128 @@ describe("domain detail in Chromium", () => {
       await browserExpect(copied).toHaveAccessibleName(/^Copied\b/u);
       await browserExpect(copied).toBeFocused();
       await browserExpect(status).toHaveText(/Copied.*Customer SPF after hosted include/u);
-      expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(parent);
+      expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(parentAfter);
+
+      const stageExitButton = page.getByRole("button", { name: "Stage hosted SPF exit" });
+      await browserExpect(stageExitButton).toBeVisible();
+      await stageExitButton.press("Enter");
+      const exitDialog = page.getByRole("alertdialog", { name: "Stage hosted SPF exit?" });
+      const cancelExit = exitDialog.getByRole("button", { name: "Cancel", exact: true });
+      await browserExpect(cancelExit).toBeFocused();
+      await page.keyboard.press("Escape");
+      await browserExpect(exitDialog).toHaveCount(0);
+      await browserExpect(stageExitButton).toBeFocused();
+      expect(deleteCount).toBe(0);
+
+      await stageExitButton.click();
+      await exitDialog.getByRole("button", { name: "Confirm staged exit" }).click();
+      expect(deleteCount).toBe(1);
+      const stagedSection = page.locator('[data-hosted-spf-exit="staged"]');
+      await browserExpect(stagedSection).toBeVisible();
+      await browserExpect(stagedSection).toContainText(parentBefore);
+      await browserExpect(
+        stagedSection.locator("[data-hosted-spf-cleanup-after] time"),
+      ).toHaveAttribute("datetime", cleanupAfter);
+    });
+  }, 30000);
+
+  it("refuses stale hosted SPF confirmation on 409 and keeps staged exit dialog recoverable on 503", async () => {
+    await openFixture(async (page) => {
+      const url = origin + detailApi + "/hosted-spf";
+      const targetName = "h-0123456789abcdef01234567._spf.reports.example.invalid";
+      const txtValue = "v=spf1 ip4:8.8.8.0/24 -all";
+      const parentBefore = "v=spf1 include:provider.example.invalid -all";
+      const parentAfter = `v=spf1 include:${targetName} -all`;
+      let state = "absent";
+
+      await page.route(url, async (route) => {
+        const method = route.request().method();
+        if (method === "PUT") {
+          const payload = route.request().postDataJSON();
+          if (payload.preview === true) {
+            return route.fulfill({
+              json: {
+                status: "ok",
+                data: {
+                  preview: {
+                    policyDomain: domain,
+                    targetName,
+                    txtValue,
+                    parentSpfBefore: parentBefore,
+                    parentSpfAfter: parentAfter,
+                    sourceCidrs: ["8.8.8.0/24"],
+                    sourceCount: 1,
+                    packedLength: txtValue.length,
+                    ttl: 300,
+                    lookupCountBefore: 0,
+                    lookupCountAfter: 1,
+                    voidLookupCount: 0,
+                    currentTxtValue: null,
+                    txtChanged: true,
+                    proposalDigest: "b".repeat(64),
+                  },
+                },
+              },
+            });
+          }
+          return route.fulfill({
+            status: 409,
+            json: {
+              status: "error",
+              error: { code: "invalid-request", message: "Hosted SPF preview is out of date" },
+            },
+          });
+        }
+        if (method === "DELETE") {
+          return route.fulfill({
+            status: 503,
+            json: {
+              status: "error",
+              error: { code: "internal-error", message: "Hosted SPF exit unavailable" },
+            },
+          });
+        }
+        if (state === "absent") {
+          return route.fulfill({
+            json: { status: "ok", data: { state: "absent", policyDomain: domain } },
+          });
+        }
+        return route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              policyDomain: domain,
+              targetName,
+              status: "active",
+              activeRevisionId: "01J00000000000000000000000",
+              txtValue,
+              parentSpfAfter: parentAfter,
+            },
+          },
+        });
+      });
+
+      await page.goto(origin + recordsPath + "/hosted-spf");
+      await page.getByRole("button", { name: "Preview automatic hosted target" }).click();
+      const preview = page.locator('[data-hosted-spf-preview="ready"]');
+      await preview.getByRole("button", { name: "Confirm and publish hosted target" }).click();
+      await browserExpect(preview.getByRole("alert")).toContainText("changed after this preview");
+      await browserExpect(preview.getByRole("button", { name: "Refresh preview" })).toBeVisible();
+
+      state = "active";
+      await preview.getByRole("button", { name: "Cancel", exact: true }).click();
+      await page.reload();
+
+      const stageExitButton = page.getByRole("button", { name: "Stage hosted SPF exit" });
+      await stageExitButton.click();
+      const exitDialog = page.getByRole("alertdialog", { name: "Stage hosted SPF exit?" });
+      await exitDialog.getByRole("button", { name: "Confirm staged exit" }).click();
+      await browserExpect(exitDialog.getByRole("alert")).toContainText(
+        "Hosted SPF exit unavailable",
+      );
+      await exitDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      await browserExpect(exitDialog).toHaveCount(0);
+      await browserExpect(stageExitButton).toBeFocused();
     });
   }, 30000);
   it("announces search counts in the same status region that was present before navigation", async () => {

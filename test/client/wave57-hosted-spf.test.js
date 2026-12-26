@@ -165,6 +165,38 @@ describe("wave 57 hosted SPF console", () => {
     expect(markup).toContain('data-screen="domain-hosted-spf"');
     expect(markup).toContain('data-v2-editor="hosted-spf"');
   });
+
+  it("offers staged exit on configured views and renders the portable record and cleanup date when staged", () => {
+    const available = renderToStaticMarkup(
+      createElement(HostedSpfState, { domain: DOMAIN, data: activeProjection() }),
+    );
+    expect(available).toContain('data-hosted-spf-exit="available"');
+    expect(available).toContain("Stage hosted SPF exit");
+
+    const staged = renderToStaticMarkup(
+      createElement(HostedSpfState, {
+        domain: DOMAIN,
+        data: activeProjection({
+          stagedExit: {
+            portableRecord: ACTIVE_VALUE,
+            cleanupAfter: "2026-10-14T12:00:00.000Z",
+          },
+        }),
+      }),
+    );
+    expect(staged).toContain('data-hosted-spf-exit="staged"');
+    expect(staged).toContain("data-hosted-spf-cleanup-after");
+    expect(staged).toContain("2026-10-14T12:00:00.000Z");
+    expect(staged).toContain(ACTIVE_VALUE);
+
+    const noActiveRevision = renderToStaticMarkup(
+      createElement(HostedSpfState, {
+        domain: DOMAIN,
+        data: activeProjection({ status: "failed", activeRevisionId: null }),
+      }),
+    );
+    expect(noActiveRevision).not.toContain("Stage hosted SPF exit");
+  });
 });
 
 function activeProjection(overrides = {}) {

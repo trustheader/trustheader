@@ -33,11 +33,52 @@ describe("hosted SPF API", () => {
 
   it("requests automatic resolution without accepting caller-supplied ranges", async () => {
     const publish = vi.fn(async () => view());
-    const context = dependencies({ publish } as unknown as HostedSpfService);
+    const preview = vi.fn(async () => ({
+      policyDomain: "example.invalid",
+      targetName: "h-0123456789abcdef01234567._spf.reports.example.invalid",
+      txtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+      parentSpfBefore: "v=spf1 -all",
+      parentSpfAfter: "v=spf1 include:h-0123456789abcdef01234567._spf.reports.example.invalid -all",
+      sourceCidrs: ["8.8.8.0/24"],
+      sourceCount: 1,
+      packedLength: 27,
+      ttl: 300 as const,
+      lookupCountBefore: 0,
+      lookupCountAfter: 1,
+      voidLookupCount: 0,
+      currentTxtValue: null,
+      txtChanged: true,
+      proposalDigest: "a".repeat(64),
+    }));
+    const context = dependencies({ publish, preview } as unknown as HostedSpfService);
+    const previewResponse = await handle(
+      request("PUT", { automatic: true, preview: true }),
+      context,
+    );
+    expect(previewResponse?.status).toBe(200);
+    await expect(previewResponse?.json()).resolves.toMatchObject({
+      status: "ok",
+      data: {
+        preview: {
+          policyDomain: "example.invalid",
+          txtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+        },
+      },
+    });
+    expect(preview).toHaveBeenCalledWith({
+      tenantId: "tenant-a",
+      policyDomain: "example.invalid",
+      automatic: true,
+    });
+    expect(publish).not.toHaveBeenCalled();
     expect(
       (
         await handle(
-          request("PUT", { operationId: validBody().operationId, automatic: true }),
+          request("PUT", {
+            operationId: validBody().operationId,
+            automatic: true,
+            expectedProposalDigest: "a".repeat(64),
+          }),
           context,
         )
       )?.status,
@@ -45,7 +86,16 @@ describe("hosted SPF API", () => {
     expect(
       (await handle(request("PUT", { ...validBody(), automatic: true }), context))?.status,
     ).toBe(400);
+    expect((await handle(request("PUT", { ...validBody(), preview: true }), context))?.status).toBe(
+      400,
+    );
     expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        automatic: true,
+        expectedProposalDigest: "a".repeat(64),
+      }),
+    );
   });
   it("rejects malformed and oversized bodies before publication", async () => {
     const publish = vi.fn();
