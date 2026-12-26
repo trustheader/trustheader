@@ -230,15 +230,25 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("<span>Exit and portability</span>");
   });
 
-  it("shows a recoverable route error when a lazy chunk rejects", () => {
-    const boundary = new RouteErrorBoundary({ children: null });
-    boundary.state = RouteErrorBoundary.getDerivedStateFromError(new Error("chunk unavailable"));
+  it("distinguishes route render errors from lazy chunk failures without exposing details", () => {
+    const renderFailure = (error) => {
+      const boundary = new RouteErrorBoundary({ children: null });
+      boundary.state = RouteErrorBoundary.getDerivedStateFromError(error);
+      return renderToStaticMarkup(boundary.render());
+    };
+    const runtime = renderFailure(new TypeError("Synthetic runtime failure"));
+    const chunk = renderFailure(
+      new TypeError("Failed to fetch dynamically imported module: /asset.js"),
+    );
 
-    const markup = renderToStaticMarkup(boundary.render());
-
-    expect(markup).toContain("Unable to load this view");
-    expect(markup).toContain("Reload view");
-    expect(markup).not.toContain("chunk unavailable");
+    expect(runtime).toContain("The view stopped unexpectedly.");
+    expect(chunk).toContain("The view bundle could not be loaded.");
+    for (const markup of [runtime, chunk]) {
+      expect(markup).toContain("Unable to load this view");
+      expect(markup).toContain("Reload view");
+      expect(markup).not.toContain("Synthetic runtime failure");
+      expect(markup).not.toContain("/asset.js");
+    }
   });
 });
 

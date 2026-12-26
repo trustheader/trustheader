@@ -415,7 +415,59 @@ it("opens alert settings tabs and ignores invalid alert bookmark parameters", as
   });
 }, 30_000);
 
-async function routeAlertHistory(page) {
+it("can retry and recover each failed alerts section", async () => {
+  const sections = [
+    ["/api/v1/alerts/rules", "Rules", "Rule configuration"],
+    ["/api/v1/alerts/channels", "Delivery channels", "Delivery channels"],
+    ["/api/v1/channel-deliveries", "Delivery channels", "Webhook delivery log"],
+    ["/api/v1/alerts/history", "Alert history", "Alert history"],
+    ["/api/v1/alerts/digests", "Alert history", "Digest history"],
+  ];
+  const failures = new Set(sections.map(([path]) => path));
+  await withPage(1440, async (page) => {
+    await routeAlertHistory(page, failures);
+    const tabs = page.getByRole("tablist", { name: "Alert settings and history" });
+    await open(page, "/alerts", tabs);
+    for (const [path, tab, title] of sections) {
+      const selected = tabs.getByRole("tab", { name: tab, exact: true });
+      await selected.click();
+      const panel = page.getByRole("alert").filter({
+        has: page.getByRole("heading", { name: `${title} could not load`, exact: true }),
+      });
+      await browserExpect(panel).toBeVisible();
+      failures.delete(path);
+      await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === path && response.ok(),
+          { timeout: 2000 },
+        ),
+        panel.getByRole("button", { name: "Retry", exact: true }).click({ timeout: 2000 }),
+      ]);
+      await browserExpect(selected).toHaveAttribute("aria-selected", "true");
+      await browserExpect(panel).toHaveCount(0);
+    }
+  });
+}, 30_000);
+
+it("recovers from a shell crash at the console entry point", async () => {
+  await withPage(1440, async (page) => {
+    await page.addInitScript(() => {
+      const matchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query) => {
+        if (query === "(prefers-color-scheme: dark)") throw new Error("Synthetic shell failure");
+        return matchMedia(query);
+      };
+    });
+    const fallback = page.getByRole("alert").filter({
+      has: page.getByRole("heading", { name: "Unable to open TrustHeader" }),
+    });
+    await open(page, "/", fallback);
+    await browserExpect(fallback.getByRole("button", { name: "Reload application" })).toBeVisible();
+    await browserExpect(fallback).not.toContainText("Synthetic shell failure");
+  });
+}, 30_000);
+
+async function routeAlertHistory(page, failures = new Set()) {
   const requestedDomains = [];
   const responses = new Map([
     ["/api/v1/alerts/rules", { rules: [] }],
@@ -428,6 +480,9 @@ async function routeAlertHistory(page) {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/v1/alerts/history") {
       requestedDomains.push(url.searchParams.get("policyDomain"));
+    }
+    if (failures.has(url.pathname)) {
+      return route.fulfill({ status: 503, body: "Synthetic alert read failure" });
     }
     return route.fulfill({ json: { status: "ok", data: responses.get(url.pathname) } });
   });
