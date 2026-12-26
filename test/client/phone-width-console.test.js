@@ -322,7 +322,9 @@ it("returns from a report's source to the same working set", async () => {
               unknownMessages: 0,
               alignedPassRate: 0,
               buckets: [],
-              details: [{ sourceIp: ip, count: 8, bucket: "dkim-only" }],
+              details: [
+                { id: 1, sourceIp: ip, count: 8, bucket: "dkim-only", rawDkim: [], rawSpf: [] },
+              ],
             },
           },
         },
