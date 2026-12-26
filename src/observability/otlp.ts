@@ -17,6 +17,7 @@ import { SEMCONV_ATTRIBUTE_VALUES, SEMCONV_ATTRIBUTES, SEMCONV_METRICS } from ".
 export const OTLP_MAX_EVENTS_PER_BATCH = 32;
 export const OTLP_MAX_PAYLOAD_BYTES = 64 * 1024;
 export const OTLP_LOG_TRACE_SAMPLE_RATE = 0.1;
+export const OTLP_EXPORT_TIMEOUT_MS = 5_000;
 
 const OTLP_SCOPE_NAME = "dmarc-reporties.direct-otlp";
 const OTLP_SCOPE_VERSION = "1.0.0";
@@ -513,18 +514,33 @@ async function post(
   authorization: string,
   body: string,
 ): Promise<void> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await fetcher(url, {
+    const request = fetcher(url, {
       method: "POST",
       headers: {
         authorization,
         "content-type": "application/json",
       },
       body,
+      signal: controller.signal,
     });
+    // Keep a rejection handler attached if the timeout wins the race first.
+    void request.catch(() => undefined);
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const reason = new DOMException("OTLP export timed out", "TimeoutError");
+        controller.abort(reason);
+        reject(reason);
+      }, OTLP_EXPORT_TIMEOUT_MS);
+    });
+    await Promise.race([request, timeout]);
   } catch {
-    // Direct export is optional telemetry. A collector outage is never a
-    // request-path error, and logging the error here would recursively emit.
+    // Direct export is optional telemetry. A collector outage or timeout is
+    // never a request-path error, and logging here would recursively emit.
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
