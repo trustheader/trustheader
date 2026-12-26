@@ -31,6 +31,25 @@ export function AlertDialog({
           onClose();
         }
       }}
+      onKeyDown={(event) => {
+        // Let the native cancel event handle Escape, not an enclosing detail panel.
+        if (event.key === "Escape") event.stopPropagation();
+        if (event.key !== "Tab") return;
+        const dialog = event.currentTarget;
+        const stops = Array.from(
+          dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]"),
+        ).filter(
+          (control) =>
+            control.tabIndex >= 0 &&
+            !control.matches(":disabled") &&
+            control.getClientRects().length > 0,
+        );
+        const edge = event.shiftKey ? stops[0] : stops.at(-1);
+        if (edge === undefined || dialog.ownerDocument.activeElement === edge) {
+          event.preventDefault();
+          ((event.shiftKey ? stops.at(-1) : stops[0]) ?? dialog).focus();
+        }
+      }}
       ref={dialogRef}
       role={critical ? "alertdialog" : undefined}
       tabIndex={-1}

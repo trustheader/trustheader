@@ -7,6 +7,7 @@ import {
   TrashIcon,
 } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
@@ -71,6 +72,13 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
     error: "",
     notice: "",
   });
+  const focusAfterRemoval = useRef(false);
+  const removalResultRef = useRef(null);
+  useEffect(() => {
+    if (!focusAfterRemoval.current || actionState.busy || list.status === "loading") return;
+    focusAfterRemoval.current = false;
+    removalResultRef.current?.focus();
+  }, [actionState.busy, list.status]);
   const schedules = list.data ?? [];
   const selected =
     schedules.find((schedule) => schedule.scheduleId === chosenScheduleId) ?? schedules[0];
@@ -123,7 +131,11 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
       <div data-screen="scheduled-exports">
         <ErrorState
           title="Scheduled exports could not load"
-          action={<Button onClick={list.retry}>Try again</Button>}
+          action={
+            <Button onClick={list.retry} ref={removalResultRef}>
+              Try again
+            </Button>
+          }
         >
           {list.detail}
         </ErrorState>
@@ -153,8 +165,16 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
       <ScheduledExportsGuidance />
 
-      {actionState.error ? <p role="alert">{actionState.error}</p> : null}
-      {actionState.notice ? <p role="status">{actionState.notice}</p> : null}
+      {actionState.error ? (
+        <p ref={removalResultRef} role="alert" tabIndex={-1}>
+          {actionState.error}
+        </p>
+      ) : null}
+      {actionState.notice ? (
+        <p ref={removalResultRef} role="status" tabIndex={-1}>
+          {actionState.notice}
+        </p>
+      ) : null}
 
       <ScheduleCreationForm
         disabled={actionState.busy}
@@ -267,8 +287,9 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                     selected.enabled ? "Schedule paused." : "Schedule resumed.",
                   )
                 }
-                onRemove={() =>
-                  runAction(
+                onRemove={() => {
+                  focusAfterRemoval.current = true;
+                  return runAction(
                     () =>
                       scheduledExportApiRequest(
                         `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
@@ -276,8 +297,8 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                         request,
                       ),
                     "Scheduled export removed.",
-                  )
-                }
+                  );
+                }}
               />
             )}
 
@@ -337,19 +358,7 @@ export function SelectedScheduleActions({
 }) {
   const removalConsequenceId = "remove-schedule-consequence";
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
-  const removeDialogRef = useRef(null);
-
-  useEffect(() => {
-    if (removeDialogOpen)
-      removeDialogRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
-  }, [removeDialogOpen]);
-
-  function closeRemoveDialog() {
-    setRemoveDialogOpen(false);
-    globalThis.requestAnimationFrame(() =>
-      globalThis.document.getElementById("remove-schedule-trigger")?.focus(),
-    );
-  }
+  const closeRemoveDialog = () => setRemoveDialogOpen(false);
 
   return (
     <Surface
@@ -415,41 +424,47 @@ export function SelectedScheduleActions({
         </Button>
       </div>
       {removeDialogOpen ? (
-        <section
-          aria-describedby={removalConsequenceId}
-          aria-labelledby="remove-schedule-dialog-title"
-          className="border border-strong bg-surface p-4 shadow-sm"
-          ref={removeDialogRef}
-          role="alertdialog"
-          tabIndex={-1}
+        <AlertDialog
+          busy={busy}
+          critical
+          describedBy="remove-schedule-dialog-consequence"
+          labelledBy="remove-schedule-dialog-title"
+          onClose={closeRemoveDialog}
         >
-          <h3 className="text-md font-semibold text-ink" id="remove-schedule-dialog-title">
-            Remove scheduled export?
-          </h3>
-          <p className="mt-2 text-sm text-ink-soft">
-            Completed download files will no longer be available from this schedule.
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button
-              data-dialog-initial-focus
-              intent="secondary"
-              onClick={closeRemoveDialog}
-              type="button"
-            >
-              Cancel
-            </Button>
-            <Button
-              intent="destructive"
-              onClick={() => {
-                closeRemoveDialog();
-                void onRemove();
-              }}
-              type="button"
-            >
-              Remove schedule
-            </Button>
+          <div className="p-4">
+            <h3 className="text-md font-semibold text-ink" id="remove-schedule-dialog-title">
+              Remove scheduled export?
+            </h3>
+            <p className="mt-2 text-sm text-ink-soft" id="remove-schedule-dialog-consequence">
+              Removing this schedule stops its future reports. Completed download files will no
+              longer be available from this schedule.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button
+                aria-disabled={busy}
+                data-dialog-initial-focus
+                intent="secondary"
+                onClick={(event) => {
+                  if (!busy) closeAlertDialog(event, closeRemoveDialog);
+                }}
+                type="button"
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={busy}
+                intent="destructive"
+                onClick={(event) => {
+                  closeAlertDialog(event, closeRemoveDialog);
+                  void onRemove();
+                }}
+                type="button"
+              >
+                Remove schedule
+              </Button>
+            </div>
           </div>
-        </section>
+        </AlertDialog>
       ) : null}
     </Surface>
   );

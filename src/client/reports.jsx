@@ -15,6 +15,7 @@ import {
   SourceVolumeView,
 } from "../features/reports/views.js";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 import * as PhoneTable from "./phone-table.jsx";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import ReportCharts from "./report-charts.jsx";
@@ -133,18 +134,16 @@ export default function ReportsPage({
   };
   const reportEvidenceRef = useRef(null);
   const reportEvidenceTriggerRef = useRef(null);
-  const pendingImportScroll = useRef(false);
+  const pendingImportFocus = useRef(false);
   const [visibleFailureReports, setVisibleFailureReports] = useState(failureReports);
   useEffect(() => setVisibleFailureReports(failureReports), [failureReports]);
   useEffect(() => {
     if (reportEvidenceState.state !== "idle") reportEvidenceRef.current?.focus();
   }, [reportEvidenceState.state]);
   useEffect(() => {
-    if (!pendingImportScroll.current || activeTab !== "reports") return;
-    pendingImportScroll.current = false;
-    globalThis.document
-      ?.getElementById("report-import-heading")
-      ?.scrollIntoView({ block: "start" });
+    if (!pendingImportFocus.current || activeTab !== "reports") return;
+    pendingImportFocus.current = false;
+    focusReportImport();
   }, [activeTab]);
   const displayedReports = reports.map((report) => ({
     ...report,
@@ -220,11 +219,9 @@ export default function ReportsPage({
           intent="primary"
           onClick={() => {
             if (activeTab === "reports") {
-              globalThis.document
-                ?.getElementById("report-import-heading")
-                ?.scrollIntoView({ block: "start" });
+              focusReportImport();
             } else {
-              pendingImportScroll.current = true;
+              pendingImportFocus.current = true;
               setActiveTab("reports");
             }
           }}
@@ -461,6 +458,12 @@ export default function ReportsPage({
       </Tabs>
     </div>
   );
+}
+
+function focusReportImport() {
+  const heading = globalThis.document.getElementById("report-import-heading");
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: "start" });
 }
 
 export function EvidenceAvailabilityNotice({ availability }) {
@@ -1286,23 +1289,17 @@ export function FailureReportControls({
   const [purgeStatus, setPurgeStatus] = useState(null);
   const [purgeHasMore, setPurgeHasMore] = useState(false);
   const detailRef = useRef(null);
-  const confirmationRef = useRef(null);
-  const purgeConfirmationRef = useRef(null);
+  const purgeStatusRef = useRef(null);
   const deletionStatusRef = useRef(null);
   const triggerRef = useRef(null);
 
   useEffect(() => {
-    if (detailReady) detailRef.current?.focus();
-  }, [detailReady]);
+    if (detailReady || detailError !== null) detailRef.current?.focus();
+  }, [detailReady, detailError]);
 
   useEffect(() => {
-    if (confirming) confirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
-  }, [confirming]);
-
-  useEffect(() => {
-    if (purgeConfirming)
-      purgeConfirmationRef.current?.querySelector("[data-dialog-initial-focus]")?.focus();
-  }, [purgeConfirming]);
+    if (purgeStatus !== null && !purgeConfirming) purgeStatusRef.current?.focus();
+  }, [purgeStatus, purgeConfirming]);
 
   useEffect(() => {
     if (deletionStatus !== null) deletionStatusRef.current?.focus();
@@ -1345,9 +1342,16 @@ export function FailureReportControls({
     }
   };
 
+  const closePurge = () => {
+    setPurgeConfirming(false);
+    setPurgeConfirmationText("");
+    setPurgeStatus(null);
+  };
+
   const confirmDomainPurge = async () => {
     if (purging) return;
     setPurging(true);
+    setPurgeStatus(null);
     try {
       const purge = await purgeFailureReportsForDomain(policyDomain, request);
       if (selectedId !== null && purge.purgedReportIds.includes(selectedId)) {
@@ -1383,14 +1387,16 @@ export function FailureReportControls({
         </h2>
         <p className="mt-1 text-sm text-ink-soft">{privacy.retained}</p>
       </div>
-      {purgeStatus === null ? null : (
+      {purgeStatus === null || purgeConfirming ? null : (
         <p
           className={calloutClass({
             surface: "none",
             density: "tight",
             className: "text-sm text-ink-soft",
           })}
+          ref={purgeStatusRef}
           role="status"
+          tabIndex={-1}
         >
           {purgeStatus}
         </p>
@@ -1478,12 +1484,8 @@ export function FailureReportControls({
               detail={detail.data}
               confirming={confirming}
               deleting={deleting}
-              confirmationRef={confirmationRef}
               onRequestDelete={() => setConfirming(true)}
-              onCancelDelete={() => {
-                setConfirming(false);
-                detailRef.current?.focus();
-              }}
+              onCancelDelete={() => setConfirming(false)}
               onConfirmDelete={() => void confirmDelete()}
             />
           ) : null}
@@ -1492,62 +1494,66 @@ export function FailureReportControls({
           </Button>
         </section>
       )}
-      {!shouldShowFailureReportPurge(
-        reports,
-        policyDomain,
-        purgeHasMore,
-      ) ? null : purgeConfirming ? (
-        <div
-          ref={purgeConfirmationRef}
-          tabIndex={-1}
-          className="grid gap-4 border border-fail bg-raised p-4"
-          role="alertdialog"
-          aria-labelledby="failure-report-domain-purge-heading"
-          aria-describedby="failure-report-domain-purge-consequence"
+      {purgeConfirming ? (
+        <AlertDialog
+          busy={purging}
+          critical
+          describedBy="failure-report-domain-purge-consequence"
+          labelledBy="failure-report-domain-purge-heading"
+          onClose={closePurge}
         >
-          <h3 className="text-sm font-semibold text-ink" id="failure-report-domain-purge-heading">
-            Purge failure reports for {policyDomain}?
-          </h3>
-          <p className="text-sm text-ink-soft" id="failure-report-domain-purge-consequence">
-            {FAILURE_REPORT_DOMAIN_PURGE_NOTICE}
-          </p>
-          <label
-            className="grid gap-1 text-xs text-ink-muted"
-            htmlFor="failure-report-purge-confirmation"
-          >
-            Type <span className="font-mono text-ink">{policyDomain}</span> to confirm
-            <input
-              autoComplete="off"
-              className={filterControlClass}
-              id="failure-report-purge-confirmation"
-              onChange={(event) => setPurgeConfirmationText(event.currentTarget.value)}
-              value={purgeConfirmationText}
-            />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              intent="ghost"
-              onClick={() => {
-                setPurgeConfirming(false);
-                setPurgeConfirmationText("");
-              }}
-              data-dialog-initial-focus
+          <div className="grid gap-4 p-4">
+            <h3 className="text-sm font-semibold text-ink" id="failure-report-domain-purge-heading">
+              Purge failure reports for {policyDomain}?
+            </h3>
+            <p className="text-sm text-ink-soft" id="failure-report-domain-purge-consequence">
+              {FAILURE_REPORT_DOMAIN_PURGE_NOTICE}
+            </p>
+            <label
+              className="grid gap-1 text-xs text-ink-muted"
+              htmlFor="failure-report-purge-confirmation"
             >
-              Keep domain reports
-            </Button>
-            <Button
-              intent="destructive"
-              disabled={
-                purging ||
-                !matchesFailureReportPurgeConfirmation(policyDomain, purgeConfirmationText)
-              }
-              onClick={() => void confirmDomainPurge()}
-            >
-              {purging ? "Purging…" : "Purge up to 16 failure reports"}
-            </Button>
+              Type <span className="font-mono text-ink">{policyDomain}</span> to confirm
+              <input
+                autoComplete="off"
+                className={filterControlClass}
+                disabled={purging}
+                id="failure-report-purge-confirmation"
+                onChange={(event) => setPurgeConfirmationText(event.currentTarget.value)}
+                value={purgeConfirmationText}
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                intent="ghost"
+                aria-disabled={purging}
+                onClick={(event) => {
+                  if (!purging) closeAlertDialog(event, closePurge);
+                }}
+                data-dialog-initial-focus
+              >
+                Keep domain reports
+              </Button>
+              <Button
+                intent="destructive"
+                disabled={
+                  purging ||
+                  !matchesFailureReportPurgeConfirmation(policyDomain, purgeConfirmationText)
+                }
+                onClick={() => void confirmDomainPurge()}
+              >
+                {purging ? "Purging…" : "Purge up to 16 failure reports"}
+              </Button>
+            </div>
+            {purgeStatus === null ? null : (
+              <p className="text-sm text-fail" role="alert">
+                {purgeStatus}
+              </p>
+            )}
           </div>
-        </div>
-      ) : (
+        </AlertDialog>
+      ) : null}
+      {shouldShowFailureReportPurge(reports, policyDomain, purgeHasMore) ? (
         <div
           className={calloutClass({
             tone: "fail",
@@ -1559,7 +1565,9 @@ export function FailureReportControls({
           <p className="text-sm text-ink-soft">{FAILURE_REPORT_DOMAIN_PURGE_NOTICE}</p>
           <Button
             intent="destructive"
+            aria-haspopup="dialog"
             onClick={() => {
+              setPurgeStatus(null);
               setPurgeConfirmationText("");
               setPurgeConfirming(true);
             }}
@@ -1567,7 +1575,7 @@ export function FailureReportControls({
             Purge failure reports for this domain
           </Button>
         </div>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -1595,7 +1603,6 @@ export function FailureReportDetailView({
   detail,
   confirming,
   deleting,
-  confirmationRef,
   onRequestDelete,
   onCancelDelete,
   onConfirmDelete,
@@ -1632,44 +1639,51 @@ export function FailureReportDetailView({
         <MinimizedDetailField label="Unnamed headers" field={detail.unnamedHeaders} />
       </dl>
       {confirming ? (
-        <div
-          ref={confirmationRef}
-          tabIndex={-1}
-          className="grid gap-4 border border-fail bg-surface p-4"
-          role="alertdialog"
-          aria-labelledby="failure-report-delete-heading"
-          aria-describedby="failure-report-delete-consequence"
+        <AlertDialog
+          busy={deleting}
+          critical
+          describedBy="failure-report-delete-consequence"
+          labelledBy="failure-report-delete-heading"
+          onClose={onCancelDelete}
         >
-          <h4 className="text-sm font-semibold text-ink" id="failure-report-delete-heading">
-            Permanently delete this failure report?
-          </h4>
-          <p className="text-sm text-ink-soft" id="failure-report-delete-consequence">
-            {FAILURE_REPORT_DELETION_NOTICE}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button data-dialog-initial-focus intent="ghost" onClick={onCancelDelete}>
-              Keep report
-            </Button>
-            <Button intent="destructive" disabled={deleting} onClick={onConfirmDelete}>
-              {deleting ? "Deleting…" : "Permanently delete report"}
-            </Button>
+          <div className="grid gap-4 p-4">
+            <h4 className="text-sm font-semibold text-ink" id="failure-report-delete-heading">
+              Permanently delete this failure report?
+            </h4>
+            <p className="text-sm text-ink-soft" id="failure-report-delete-consequence">
+              {FAILURE_REPORT_DELETION_NOTICE}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                aria-disabled={deleting}
+                data-dialog-initial-focus
+                intent="ghost"
+                onClick={(event) => {
+                  if (!deleting) closeAlertDialog(event, onCancelDelete);
+                }}
+              >
+                Keep report
+              </Button>
+              <Button intent="destructive" disabled={deleting} onClick={onConfirmDelete}>
+                {deleting ? "Deleting…" : "Permanently delete report"}
+              </Button>
+            </div>
           </div>
-        </div>
-      ) : (
-        <div
-          className={calloutClass({
-            tone: "fail",
-            surface: "none",
-            density: "compact",
-            className: "grid gap-3",
-          })}
-        >
-          <p className="text-sm text-ink-soft">{FAILURE_REPORT_DELETION_NOTICE}</p>
-          <Button intent="destructive" onClick={onRequestDelete}>
-            Delete failure report
-          </Button>
-        </div>
-      )}
+        </AlertDialog>
+      ) : null}
+      <div
+        className={calloutClass({
+          tone: "fail",
+          surface: "none",
+          density: "compact",
+          className: "grid gap-3",
+        })}
+      >
+        <p className="text-sm text-ink-soft">{FAILURE_REPORT_DELETION_NOTICE}</p>
+        <Button aria-haspopup="dialog" intent="destructive" onClick={onRequestDelete}>
+          Delete failure report
+        </Button>
+      </div>
     </article>
   );
 }

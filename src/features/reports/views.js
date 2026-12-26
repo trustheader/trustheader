@@ -238,7 +238,7 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
   return h(
     "section",
     { "aria-labelledby": "report-import-heading" },
-    h("h2", { id: "report-import-heading" }, "Import report files"),
+    h("h2", { id: "report-import-heading", tabIndex: -1 }, "Import report files"),
     h(
       "p",
       null,
