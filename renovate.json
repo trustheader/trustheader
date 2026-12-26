@@ -11,7 +11,6 @@
   "automergeType": "pr",
   "platformAutomerge": true,
   "prCreation": "immediate",
-  "prConcurrentLimit": 2,
   "prFooter": "Task: none, dependency update",
   "separateMajorMinor": true,
   "ignorePaths": [
@@ -73,6 +72,12 @@
       "matchUpdateTypes": ["patch", "minor", "pin", "digest"],
       "automerge": true,
       "labels": ["dep:low-risk"]
+    },
+    {
+      "description": "Keep major GitHub Actions updates on manual review",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false
     },
     {
       "description": "Never automerge release-please pull requests",

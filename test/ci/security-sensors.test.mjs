@@ -1,8 +1,11 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
+const staticJobSource = /^ {2}static:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
+const heavyJobSource = /^ {2}heavy:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
 const aggregateJobSource = source.match(/ {2}ci-success:[\s\S]*$/u)?.[0];
 if (!aggregateJobSource) throw new Error("CI aggregate job not found");
 const script = source.match(/<<'JS'\n([\s\S]*?)\n\s+JS\s*$/u)?.[1];
@@ -12,9 +15,6 @@ const pullRequestOnly = ["actionlint", "zizmor", "dependency-review"];
 const pushOnly = ["codeql", "docker-security"];
 // The acceptance-evidence check reads the pull request body, so it runs in pr-metadata.yml.
 const metadataSource = readFileSync(".github/workflows/pr-metadata.yml", "utf8");
-
-// A free plan gives these to public repositories only.
-const publicOnly = ["dependency-review", "codeql", "docker-security"];
 
 function aggregate(
   overrides = {},
@@ -80,11 +80,46 @@ describe("CI sensor aggregate", () => {
   });
 
   it("runs operational alert queries in the required heavy job", () => {
-    const heavyJobSource = /^ {2}heavy:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0];
     expect(heavyJobSource, "heavy job must run just test-operational-alert-queries").toMatch(
       /^ {6}(?:- | {2})run: just test-operational-alert-queries(?: <\/dev\/null)?$/mu,
     );
     expect(aggregate({ heavy: "failure" }).exitCode).toBe(1);
+  });
+
+  it.each([
+    "Install component-browser test runtime",
+    "Install RFC schema validator and restore-boundary test tools",
+  ])("bounds and retries %s, then reports a persistent install failure", (name) => {
+    const step = heavyJobSource.split(`      - name: ${name}\n`)[1]?.split("\n      - ")[0] ?? "";
+    expect(step, "install step needs its own timeout").toMatch(/^ {8}timeout-minutes: [1-9]\d*$/mu);
+    const run = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n?)*)/mu)?.[1];
+    expect(run, "install step must have a shell body").toBeTruthy();
+    for (const persist of [0, 1]) {
+      // Fake the install boundary so neither runner state nor the network is touched.
+      const result = spawnSync(
+        "bash",
+        [
+          "-eo",
+          "pipefail",
+          "-c",
+          `attempt=0
+          npx() { return 43; }
+          apt-get() { return 43; }
+          sudo() { "$@"; }
+          timeout() {
+            [[ "$1" == --kill-after=* && "$2" =~ ^[1-9][0-9]*m$ ]] || return 42
+            attempt=$((attempt + 1))
+            echo "attempt $attempt"
+            if (( attempt == 1 || ${persist} )); then return 124; fi
+          }
+          ${run}`,
+        ],
+        { encoding: "utf8", timeout: 5_000 },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.stdout.trim()).toBe("attempt 1\nattempt 2");
+      expect(result.status).toBe(persist ? 124 : 0);
+    }
   });
 
   it("allows heavy to skip only on docs-only pull requests and fails closed otherwise", () => {
@@ -92,6 +127,19 @@ describe("CI sensor aggregate", () => {
     expect(aggregate({ heavy: "success" }, "pull_request", "false").exitCode).toBe(1);
     expect(aggregate({ heavy: "skipped" }, "pull_request", "true").exitCode).toBe(1);
     expect(aggregate({ heavy: "skipped" }, "push", "false").exitCode).toBe(1);
+  });
+
+  it("runs docs contracts even when a docs-only pull request skips the heavy job", () => {
+    expect(staticJobSource, "static job must run the docs contract recipe").toMatch(
+      /^ {6}(?:- | {2})run: just test-doc-contracts(?: <\/dev\/null)?$/mu,
+    );
+    expect(aggregate({ heavy: "skipped", static: "failure" }, "pull_request", "false")).toEqual({
+      exitCode: 1,
+      output: [
+        "scorecard: scheduled only; not counted for this commit",
+        "static: failure (wanted success)",
+      ],
+    });
   });
 
   it("requires the pull-request-only jobs to pass on a pull request and be skipped elsewhere", () => {
@@ -108,10 +156,7 @@ describe("CI sensor aggregate", () => {
   it("requires the push-only jobs to pass on a push and be skipped on a pull request", () => {
     for (const name of pushOnly) {
       expect(source).toMatch(
-        new RegExp(
-          ` {2}${name}:\\n {4}if: github\\.event_name == 'push' && !github\\.event\\.repository\\.private\\n`,
-          "u",
-        ),
+        new RegExp(` {2}${name}:\\n {4}if: github\\.event_name == 'push'\\n`, "u"),
       );
       for (const result of ["skipped", "failure", "cancelled", null]) {
         expect(aggregate({ [name]: result }, "push").exitCode).toBe(1);
@@ -120,21 +165,23 @@ describe("CI sensor aggregate", () => {
     }
   });
 
-  it("reports the public-only sensors as skipped, never passed, in a private repository", () => {
-    const skipped = Object.fromEntries(publicOnly.map((name) => [name, "skipped"]));
+  it("rejects skipped sensors even with the former private-repository flag", () => {
+    const skipped = Object.fromEntries(
+      ["dependency-review", ...pushOnly].map((name) => [name, "skipped"]),
+    );
     for (const event of ["pull_request", "push"]) {
       const result = aggregate(skipped, event, "true", "true");
-      expect(result.exitCode).toBe(0);
-      for (const name of publicOnly) {
-        expect(result.output).toContain(
-          `${name}: not available to a private repository; skipped, not passed`,
-        );
+      expect(result.exitCode, `${event} with skipped sensors`).toBe(1);
+      for (const name of event === "pull_request" ? ["dependency-review"] : pushOnly) {
+        expect(result.output).toContain(`${name}: skipped (wanted success)`);
       }
-      // The same results do not pass once the repository is public, or if the flag is missing.
-      expect(aggregate(skipped, event, "true", "false").exitCode).toBe(1);
-      expect(aggregate(skipped, event, "true", "").exitCode).toBe(1);
-      expect(aggregate({ ...skipped, zizmor: "failure" }, event, "true", "true").exitCode).toBe(1);
     }
+  });
+
+  it("runs dependency review on pull requests regardless of repository visibility", () => {
+    expect(source).toMatch(
+      / {2}dependency-review:\n {4}if: github\.event_name == 'pull_request'\n/u,
+    );
   });
 
   it("calls the pinned shared sensors, with scorecard on its own schedule", () => {

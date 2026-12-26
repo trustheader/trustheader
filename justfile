@@ -105,6 +105,18 @@ test filter="":
 test-files +files:
     npx vitest run "$@"
 
+# run contract tests that read committed files under docs/
+[group('check')]
+[no-exit-message]
+test-doc-contracts:
+    just test-files \
+        test/alerting/rule-catalogue.test.ts \
+        test/api/report-import.test.ts \
+        test/docs/inbound-coverage.test.mjs \
+        test/features/export/openapi.test.mjs \
+        test/policy/capability-status.test.mjs \
+        test/policy/docs-nav.test.mjs
+
 # run incremental diff-scoped Stryker mutation testing on src/assessment/
 [group('check')]
 mutate-diff *args:
