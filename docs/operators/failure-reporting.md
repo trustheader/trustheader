@@ -73,19 +73,67 @@ Multiple values are colon-separated and may appear in any order, for example
 The `d` and `s` values request mechanism-specific reports, whose formats are
 defined separately from the DMARC failure-report format.
 
+## Accepted report addresses
+
+TrustHeader accepts only mode-specific report addresses at SMTP ingest. Copying
+bare mailbox names such as `aggregate@` or `failure@` causes mail receivers'
+reports to be rejected before archival.
+
+- **Central mode (`central`):** Use the domain's 48-character hexadecimal
+  report token at your reporting domain (for example `reports.example`):
+  `<48-hex-token>@reports.example`, or a `+`-prefixed subaddress ending with
+  that token such as `aggregate+<48-hex-token>@reports.example` or
+  `failure+<48-hex-token>@reports.example`. When `reports.example` is outside
+  the policy domain's organisational domain, the reporting zone also needs the
+  external-destination authorisation TXT record noted above.
+- **Per-zone mode (`per-zone`):** Use only `dmarc@<monitored-domain>` or
+  `reports@<monitored-domain>` (for example `dmarc@policy.example` or
+  `reports@policy.example`), with Cloudflare Email Routing delivering that exact
+  address to the ingest Worker. TrustHeader generates `dmarc@<monitored-domain>`
+  for per-zone records; reuse `dmarc@<monitored-domain>` (or
+  `reports@<monitored-domain>` if you also route it to the ingest Worker) when
+  you want TrustHeader to receive `ruf` reports in per-zone mode.
+
+!!! warning "Bare failure and aggregate addresses are rejected"
+    SMTP ingest rejects bare `failure@` and `aggregate@` addresses in both
+    modes, including `failure@reports.example`, `aggregate@reports.example`, and
+    `failure@policy.example`. Central mode rejects any reporting-domain address
+    missing the 48-hex token, and per-zone mode admits only the exact `dmarc`
+    and `reports` local parts with no `+` subaddressing (such as
+    `reports+failure@policy.example`).
+
 ## Recommended configurations
 
 For normal operation, omit both `ruf` and `fo`:
 
+Central mode:
+
 ```text
-v=DMARC1; p=reject; rua=mailto:aggregate@reports.example
+v=DMARC1; p=reject; rua=mailto:<48-hex-token>@reports.example
+```
+
+Per-zone mode:
+
+```text
+v=DMARC1; p=reject; rua=mailto:dmarc@policy.example
 ```
 
 For a temporary investigation where a per-message report is necessary, start
-with the narrower default trigger and an isolated destination:
+with the narrower default trigger and an accepted TrustHeader destination (or a
+separate external mailbox outside TrustHeader if you do not want those reports
+ingested here):
+
+Central mode (reusing the domain's 48-hex token):
 
 ```text
-v=DMARC1; p=reject; rua=mailto:aggregate@reports.example; ruf=mailto:failure@reports.example; fo=0
+v=DMARC1; p=reject; rua=mailto:<48-hex-token>@reports.example; ruf=mailto:failure+<48-hex-token>@reports.example; fo=0
+```
+
+Per-zone mode (using the routed `dmarc@` address, or `reports@policy.example` when
+routed to the ingest Worker):
+
+```text
+v=DMARC1; p=reject; rua=mailto:dmarc@policy.example; ruf=mailto:dmarc@policy.example; fo=0
 ```
 
 Use `fo=1`, `d`, or `s` only when the investigation specifically needs the
