@@ -44,32 +44,15 @@ describe("D1 diagnostics repository", () => {
     expect(queries[0]?.sql).toContain("LIMIT 2");
   });
 
-  it("serves projection totals when incumbent values differ", async () => {
-    const diagnostics = await createD1DiagnosticsRepository(
-      database([], incumbentCounters(), [
-        {
-          tenant_id: "tenant-a",
-          window: "previous",
-          ...previousCounters({ active_unresolved: 4 }),
-        },
-        { tenant_id: "tenant-a", window: "current", ...currentCounters({ active_unresolved: 4 }) },
-      ]),
-    ).load("tenant-a", window);
-
-    expect(diagnostics.dualRead).toEqual({ served: "projection" });
-  });
-
   it("rejects non-midnight windows and projection rows outside the authenticated tenant", async () => {
-    const repository = createD1DiagnosticsRepository(database([], incumbentCounters()));
+    const repository = createD1DiagnosticsRepository(database([]));
     await expect(
       repository.load("tenant-a", { ...window, from: "2026-07-21T12:00:00.000Z" }),
     ).rejects.toThrow("diagnostics from is invalid");
 
     await expect(
       createD1DiagnosticsRepository(
-        database([], incumbentCounters(), [
-          { tenant_id: "tenant-b", window: "current", ...currentCounters() },
-        ]),
+        database([], [{ tenant_id: "tenant-b", window: "current", ...currentCounters() }]),
       ).load("tenant-a", window),
     ).rejects.toThrow("diagnostics daily counter projection row is invalid");
   });
@@ -118,7 +101,6 @@ function databaseWithDomains(
 
 function database(
   queries: { sql: string; values: unknown[] }[],
-  totals = incumbentCounters(),
   projection = [
     { tenant_id: "tenant-a", window: "previous", ...previousCounters() },
     { tenant_id: "tenant-a", window: "current", ...currentCounters() },
@@ -134,21 +116,17 @@ function database(
           return this;
         },
         first: () =>
-          Promise.resolve(
-            sql.includes("current_tenant_attributed_received_payloads")
-              ? totals
-              : {
-                  campaign_operator: 1,
-                  structurally_invalid_non_report: 1,
-                  standards_shaped_parser_routing_gap: 0,
-                  unavailable: 1,
-                  standards_shaped_no_stored_child: 44,
-                  accepted_child_lifecycle_history: 37,
-                  explicit_hardening_rejections: 3,
-                  attachment_free_or_non_report: 6,
-                  opaque_retry_or_unavailable: 2,
-                },
-          ),
+          Promise.resolve({
+            campaign_operator: 1,
+            structurally_invalid_non_report: 1,
+            standards_shaped_parser_routing_gap: 0,
+            unavailable: 1,
+            standards_shaped_no_stored_child: 44,
+            accepted_child_lifecycle_history: 37,
+            explicit_hardening_rejections: 3,
+            attachment_free_or_non_report: 6,
+            opaque_retry_or_unavailable: 2,
+          }),
         run: () => Promise.resolve({}),
         all: () =>
           Promise.resolve({
@@ -206,14 +184,4 @@ function currentCounters(overrides = {}) {
 
 function previousCounters(overrides = {}) {
   return { ...emptyCounters(), active_unresolved: 2, ...overrides };
-}
-
-function incumbentCounters() {
-  const current = currentCounters();
-  const previous = previousCounters();
-  return Object.fromEntries(
-    Object.entries(current)
-      .map(([column, value]) => [`current_${column}`, value])
-      .concat(Object.entries(previous).map(([column, value]) => [`previous_${column}`, value])),
-  );
 }
