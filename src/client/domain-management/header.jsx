@@ -29,7 +29,13 @@ async function loadHealth(domain, signal) {
   return data.domain.health ?? null;
 }
 
-export function DomainHeader({ domain, health = undefined, healthFailed = false, section = "" }) {
+export function DomainHeader({
+  domain,
+  health = undefined,
+  healthFailed = false,
+  section = "",
+  onDomainScope = undefined,
+}) {
   const base = `/domains/${encodeURIComponent(domain)}`;
   const nav = useRef(null);
   const currentLink = useRef(null);
@@ -42,6 +48,9 @@ export function DomainHeader({ domain, health = undefined, healthFailed = false,
       [domain, needsHealth],
     ),
   );
+  useEffect(() => {
+    if (loadedHealth.status === "ready") onDomainScope?.(domain);
+  }, [domain, loadedHealth.status, onDomainScope]);
   useEffect(() => {
     const strip = nav.current;
     const active = currentLink.current;

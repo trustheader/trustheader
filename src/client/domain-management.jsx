@@ -349,7 +349,11 @@ async function readMtastsInitial(domain, journeyReadKey, signal) {
     journeyReadKey: journey?.policyDomain === domain ? journeyReadKey : null,
   };
 }
-export default function DomainManagement({ pathname = "/domains" }) {
+export default function DomainManagement({
+  pathname = "/domains",
+  onDomainScope = undefined,
+  onDomainRemoved = clearRememberedPolicyDomain,
+}) {
   // A domain added on this page. It is shown at its own address without reading it again.
   const [enrolled, setEnrolled] = useState(null);
   const view = domainManagementView(enrolled?.origin === pathname ? enrolled.path : pathname);
@@ -365,6 +369,9 @@ export default function DomainManagement({ pathname = "/domains" }) {
   );
   const detail = loadedDetail.data ?? null;
   const detailDomain = detail?.domain ?? null;
+  useEffect(() => {
+    if (detailDomain !== null) onDomainScope?.(detailDomain);
+  }, [detailDomain, onDomainScope]);
   const loadedPreview = useLoad(
     useMemo(
       () => (detailDomain === null ? null : (signal) => readMtastsPreview(detailDomain, signal)),
@@ -599,7 +606,7 @@ export default function DomainManagement({ pathname = "/domains" }) {
   const removeDomain = (domain) =>
     void run(async () => {
       const data = await deleteDomain(domain);
-      clearRememberedPolicyDomain(domain);
+      onDomainRemoved(domain);
       setChangeDraft(null);
       setRemoveConfirmationOpen(false);
       setNotice({ tone: "info", text: data.removal.summary });

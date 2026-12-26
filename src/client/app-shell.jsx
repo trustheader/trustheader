@@ -41,9 +41,8 @@ import {
   useState,
 } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
-import { parameter, requestData, useLoad, useSurface } from "./surface-shared.jsx";
+import { requestData, useLoad, useSurface } from "./surface-shared.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
-import { ownedPolicyDomain } from "./domain-scope.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
 import { decodeRouteSegment, isViewer, navigate, resolveAppRoute } from "./routes";
@@ -237,12 +236,20 @@ export default function AppShell({
   const navigationTriggerRef = useRef(null);
   const sidebarWasOpen = useRef(false);
   const route = resolveAppRoute(pathname);
-  const visitedDomain = domainFromVisit(pathname, search, route);
-  const domains = useSurface(
-    domainScopeRoutes.has(route) || visitedDomain !== null ? "/api/v1/domains" : null,
-  );
-  const rememberedVisit = ownedPolicyDomain(visitedDomain, domains);
-  const domainScope = resolvePolicyDomainScope(pathname, search, undefined, domains);
+  const domains = useSurface(domainScopeRoutes.has(route) ? "/api/v1/domains" : null);
+  // Detail views confirm their own domain using the data they already load.
+  const [rememberedDomain, setRememberedDomain] = useState(readRememberedPolicyDomain);
+  const rememberDomain = useCallback((domain) => {
+    writeRememberedPolicyDomain(domain);
+    setRememberedDomain(domain);
+  }, []);
+  const forgetDomain = useCallback((domain) => {
+    clearRememberedPolicyDomain(domain);
+    setRememberedDomain((current) =>
+      current?.toLowerCase() === domain.trim().toLowerCase() ? null : current,
+    );
+  }, []);
+  const domainScope = resolvePolicyDomainScope(pathname, search, undefined, rememberedDomain);
   const policyDomain = domainScope.policyDomain;
   const currentLabel = breadcrumbLabel(pathname, route);
   const pageTitle = resolvePageTitle(pathname, route, search);
@@ -320,9 +327,6 @@ export default function AppShell({
     return () => media.removeEventListener("change", apply);
   }, [theme]);
   useEffect(() => {
-    if (rememberedVisit !== null) writeRememberedPolicyDomain(rememberedVisit);
-  }, [rememberedVisit]);
-  useEffect(() => {
     if (!domainScope.restored || globalThis.history?.replaceState === undefined) return;
     const hash = globalThis.location?.hash ?? "";
     globalThis.history.replaceState(
@@ -330,6 +334,7 @@ export default function AppShell({
       "",
       `${pathname}${domainScope.search}${hash}`,
     );
+    setLocation({ pathname, search: domainScope.search });
   }, [domainScope.restored, domainScope.search, pathname]);
   useEffect(() => {
     // Keep this aligned with the drawer breakpoint in console.css.
@@ -569,24 +574,35 @@ export default function AppShell({
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<RouteLoadingState />}>
               {route === "/" ? <OverviewPage onViewer={setOverviewViewer} /> : null}
-              {route === "/domains/:domain/exit" ? <DomainExitRoute pathname={pathname} /> : null}
+              {route === "/domains/:domain/exit" ? (
+                <DomainExitRoute pathname={pathname} onDomainScope={rememberDomain} />
+              ) : null}
               {route === "/domains" || route === "/domains/new" || route === "/domains/:domain" ? (
-                <DomainManagement key={pathname} pathname={pathname} />
+                <DomainManagement
+                  key={pathname}
+                  pathname={pathname}
+                  onDomainScope={rememberDomain}
+                  onDomainRemoved={forgetDomain}
+                />
               ) : null}
               {route === "/domains/:domain/:section" ? (
-                <DomainSectionRoute pathname={pathname} search={domainScope.search} />
+                <DomainSectionRoute
+                  pathname={pathname}
+                  search={domainScope.search}
+                  onDomainScope={rememberDomain}
+                />
               ) : null}
               {route === "/reports" ? (
                 <ReportSurfacePage
                   domains={domains}
-                  onDomainScope={writeRememberedPolicyDomain}
+                  onDomainScope={rememberDomain}
                   search={domainScope.search}
                 />
               ) : null}
               {route === "/assessments" ? (
                 <AssessmentSurfacePage
                   domains={domains}
-                  onDomainScope={writeRememberedPolicyDomain}
+                  onDomainScope={rememberDomain}
                   search={domainScope.search}
                 />
               ) : null}
@@ -597,14 +613,16 @@ export default function AppShell({
               {route === "/tls" ? (
                 <TlsSurfacePage
                   domains={domains}
-                  onDomainScope={writeRememberedPolicyDomain}
+                  onDomainScope={rememberDomain}
                   search={domainScope.search}
                 />
               ) : null}
               {route === "/alerts" ? <AlertsPage /> : null}
               {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
               {route === "/data-export" ? <BulkExportPage /> : null}
-              {route === "/rollout" ? <RolloutPage search={search} /> : null}
+              {route === "/rollout" ? (
+                <RolloutPage search={search} onDomainScope={rememberDomain} />
+              ) : null}
               {route === "/diagnostics" ? <DiagnosticsPage /> : null}
               {route === "/roles" ? <RolesPage /> : null}
               {route === "/audit" ? <AuditPage /> : null}
@@ -638,7 +656,7 @@ function InboundCorrespondentRoute({ pathname }) {
   return domain === undefined ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
 }
 
-function DomainSectionRoute({ pathname, search = "" }) {
+function DomainSectionRoute({ pathname, search = "", onDomainScope }) {
   const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname.replace(/\/+$/, ""));
   if (match === null) return <NotFoundPage />;
   const domain = decodeRouteSegment(match[1])?.trim().toLowerCase();
@@ -646,25 +664,27 @@ function DomainSectionRoute({ pathname, search = "" }) {
   const Page = section === undefined ? undefined : domainSectionPages.get(section.path);
   if (domain === undefined || Page === undefined) return <NotFoundPage />;
   return (
-    <DomainSubpage domain={domain} section={section.path}>
+    <DomainSubpage domain={domain} section={section.path} onDomainScope={onDomainScope}>
       <Page domain={domain} pathname={pathname} search={search} />
     </DomainSubpage>
   );
 }
 
-function DomainExitRoute({ pathname }) {
+function DomainExitRoute({ pathname, onDomainScope }) {
   const domain = domainFromExitPath(pathname);
   return (
-    <DomainSubpage domain={domain} section="exit">
+    <DomainSubpage domain={domain} section="exit" onDomainScope={onDomainScope}>
       <DelegationExitRoute domain={domain} />
     </DomainSubpage>
   );
 }
 
-function DomainSubpage({ domain, section, children }) {
+function DomainSubpage({ domain, section, onDomainScope, children }) {
   return (
     <>
-      {domain === null ? null : <DomainHeader domain={domain} section={section} />}
+      {domain === null ? null : (
+        <DomainHeader domain={domain} section={section} onDomainScope={onDomainScope} />
+      )}
       <RouteErrorBoundary key={`${domain}:${section}`}>
         <Suspense fallback={<RouteLoadingState />}>{children}</Suspense>
       </RouteErrorBoundary>
@@ -889,19 +909,15 @@ function monitoringViewSearch(route, search) {
   return params.toString();
 }
 
-function domainFromVisit(pathname, search, route = resolveAppRoute(pathname)) {
-  if (route === "/rollout") return parameter(search, "domain");
-  if (!route.startsWith("/domains/:domain")) return null;
-  return decodeRouteSegment(pathname.split("/")[2])?.trim().toLowerCase() ?? null;
-}
-
-export function resolvePolicyDomainScope(pathname, search, storage = undefined, domains = null) {
+export function resolvePolicyDomainScope(
+  pathname,
+  search,
+  storage = undefined,
+  remembered = readRememberedPolicyDomain(storage),
+) {
   const route = resolveAppRoute(pathname);
-  const visited =
-    domains === null ? null : ownedPolicyDomain(domainFromVisit(pathname, search, route), domains);
   const selected = domainScopeRoutes.has(route) ? selectedPolicyDomain(search) : null;
-  const remembered = readRememberedPolicyDomain(storage);
-  const policyDomain = visited ?? selected ?? remembered;
+  const policyDomain = selected ?? remembered;
   if (selected !== null || policyDomain === null || !domainScopeRoutes.has(route)) {
     return Object.freeze({ policyDomain, search, restored: false });
   }
