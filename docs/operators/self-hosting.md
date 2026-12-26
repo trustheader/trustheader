@@ -434,11 +434,23 @@ Do not call the deployment complete after a bundle check. Prove the actual exter
    npx wrangler tail <processor-worker-name>
    ```
 
-2. From a mailbox outside Cloudflare Email Routing, send a message to the generated report address
-   with `test/fixtures/ingest/deviations/compressed-ipv6.xml` as an XML attachment. The fixture uses
-   reserved domains and is safe for this synthetic check. Do not use anything from `report-inbox/`.
+2. `test/fixtures/ingest/deviations/compressed-ipv6.xml` hardcodes `example.invalid` as its
+   policy domain (`<policy_published><domain>`) and record domains, which is unmonitored unless
+   replaced. Copy it to a temporary file outside the repository and substitute an active
+   `<monitored-domain>` from Section 9 before sending it from a mailbox outside Cloudflare Email
+   Routing to the generated report address as an XML attachment. Leave the checked-in fixture
+   unchanged, remove the temporary file afterwards, and do not use anything from `report-inbox/`:
+
+   ```sh
+   SYNTHETIC_DMARC="$(mktemp "${TMPDIR:-/tmp}/synthetic-dmarc-XXXXXX.xml")"
+   sed 's|>example\.invalid<|><monitored-domain><|g' \
+     test/fixtures/ingest/deviations/compressed-ipv6.xml > "$SYNTHETIC_DMARC"
+   ```
+
 3. Confirm the ingest tail records an archive write followed by a queue enqueue. Confirm the
-   processor tail records queue processing rather than a retry or dead letter.
+   processor tail records queue processing rather than a retry or dead letter. Email acceptance at
+   Email Routing and the `ingest` Worker confirms only admission, R2 archival, and `INGEST_QUEUE`
+   enqueue - it does not mean the report was stored under a monitored domain.
 4. Query D1 through the processor environment:
 
    ```sh
@@ -449,7 +461,29 @@ Do not call the deployment complete after a bundle check. Prove the actual exter
      --command "SELECT report_type, policy_domain, received_at FROM report ORDER BY id DESC LIMIT 5"
    ```
 
-5. Sign in to the app and confirm that the same synthetic report is visible in the Reports surface.
+   If `report` has no new row for `<monitored-domain>`, query `ingest_triage` through the same
+   environment to inspect unmonitored or failed arrivals:
+
+   ```sh
+   npx wrangler d1 execute DB \
+     --remote \
+     --config "$SELF_HOST_CONFIG" \
+     --env processor \
+     --command "SELECT id, kind, policy_domain, error_code, error_detail, reprocess_status, received_at FROM ingest_triage ORDER BY id DESC LIMIT 10"
+   ```
+
+   When the `processor` Worker parses a DMARC or TLS report whose `policy_domain` is not an active
+   row in `monitored_domain` (such as an unmodified `example.invalid` fixture), it writes no row to
+   `report` and instead records an `unmonitored` row (`error_code` `unmonitored-domain`) in
+   `ingest_triage`.
+
+5. Sign in to the app and confirm that the same synthetic report is visible in **Monitoring →
+   Reports** for `<monitored-domain>`. **Monitoring → Reports** and **Needs triage** (backed by
+   `GET /api/v1/report-surface`) show only stored reports and triage rows attributed to a selected
+   active monitored domain, so `unmonitored` rows are hidden from that console view. Check
+   **Monitoring → Reports → Needs triage** for triage rows attributed to `<monitored-domain>`, and
+   check **Diagnostics** (`GET /api/v1/diagnostics`) for tenant-wide **Active unresolved payloads**
+   counts and **Review unresolved dead letters (admin)** (`GET /api/v1/diagnostics/dead-letters`).
 6. Publish the real monitored domain's `rua` and external-authorization records, then confirm that a
    genuine reporter's next aggregate report takes the same archive, Queue, D1 and dashboard path.
 
@@ -457,22 +491,32 @@ The synthetic check proves Email Routing, the email Worker, R2, Queues, the proc
 read path. The later genuine report proves that public DNS authorization is correct. Neither proof
 may be replaced by “the deploy command succeeded.”
 
-Also test the anonymous public boundary:
+Also test the anonymous public boundary. `test/fixtures/ingest/tlsrpt/registered-result-types.json`
+also sets `"policy-domain": "example.invalid"`, so write a temporary copy outside the repository with
+`"policy-domain"` set to your active `<monitored-domain>` before posting to `/v1/tls`, then remove
+the temporary file afterwards:
 
 ```sh
 just mta-sts-reachability mta-sts.mail.example
 
+SYNTHETIC_TLS="$(mktemp "${TMPDIR:-/tmp}/synthetic-tls-XXXXXX.json")"
+sed 's/"policy-domain": "example\.invalid"/"policy-domain": "<monitored-domain>"/' \
+  test/fixtures/ingest/tlsrpt/registered-result-types.json > "$SYNTHETIC_TLS"
+
 curl -i https://mta-sts.mail.example/.well-known/mta-sts.txt
 curl -i -X POST \
   -H 'content-type: application/tlsrpt+json' \
-  --data-binary @<synthetic-tls-report.json> \
+  --data-binary @"$SYNTHETIC_TLS" \
   https://mta-sts.mail.example/v1/tls
 ```
 
 The policy request returns `200` with `content-type: text/plain` only after a policy has been
 published for that host. An unconfigured host can return `404`; an Access login page or redirect is
-always a configuration error. A valid TLS report returns an accepted response and follows the same
-R2 and Queue pipeline.
+always a configuration error. A valid TLS report returns HTTP `201` (accepted) and follows the same
+R2 and Queue pipeline. An HTTP `201` acceptance response does not mean the report was stored under
+a monitored domain; if `policy-domain` does not match an active monitored domain, the processor
+writes an `unmonitored` (`unmonitored-domain`) row to `ingest_triage` instead of `report`, which
+you inspect with the `ingest_triage` D1 query above.
 
 Before considering a hosted policy hostname ready, add a zone custom rule at the
 `http_request_firewall_custom` entrypoint. Use action `skip`, enable logging, select products `bic`,
