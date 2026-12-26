@@ -14,6 +14,11 @@ could not become trusted report evidence.
 2. Choose the monitored policy domain you are investigating.
 3. Open **Needs triage**.
 
+The selected report tab is kept in the URL. When you open a sending source from the forwarded-mail
+triage on Reports, **Back to reports** returns to the same report view and filters. A confirmed domain is remembered for Reports,
+Assessments and TLS when your browser allows local storage. The assessment and TLS reporting ranges
+are also kept in their URLs.
+
 The count and list are scoped to the selected domain. They are not a tenant-wide count and they do
 not include another monitored domain's rows.
 

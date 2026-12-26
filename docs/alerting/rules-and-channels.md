@@ -105,6 +105,17 @@ Four delivery channel kinds exist (`AlertChannelKind`, `src/api/alerts.ts:27`): 
 - **`teams`** posts an equivalent card payload for Microsoft Teams, built by `renderTeamsAlert()`
   (`src/alerting/channels/teams.ts`).
 
+The console can add, test and remove delivery channels. To pause or resume one, change its
+destination, or replace its webhook headers, use the operator-only update in the
+[API reference](../api/openapi-v1.json). These updates retain rule assignments and delivery history.
+Changing a destination clears its latest delivery outcome and, for a webhook, clears its old custom
+headers unless you provide replacements. Header values are write-only. Approve a replacement external
+host before updating or resuming its delivery channel.
+
+An enabled `no-report` rule needs at least one assigned, enabled delivery channel. Enable another
+assigned delivery channel before pausing or removing the last enabled one, or disable the rule first.
+Removing a delivery channel detaches it from its rules.
+
 ## Target approval
 
 This is the security-critical mechanism in alerting: **whether a delivery channel is allowed to be
@@ -130,6 +141,10 @@ The resolver fails closed in every direction:
 - **An empty allowlist is valid configuration**, and it means exactly what it looks like: every
   external (non-email) delivery channel is disabled, while existing delivery channel rows, delivery history, and event
   records are all preserved. Disabling delivery is never destructive.
+
+The app resolves alert host approval and webhook signing settings for alert API requests. If either
+resolution fails, those requests return a configuration error; unrelated API routes do not
+resolve these settings as part of alert setup.
 
 `isApprovedAlertChannelTarget()` (`src/alerting/channels/approval.ts:64`) is the actual gate applied
 at delivery time: `email` targets are approved unconditionally (email delivery is constrained

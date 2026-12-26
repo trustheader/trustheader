@@ -163,8 +163,8 @@ The canonical provisioned configuration is:
 daily digest is the frozen default for `warn`. The existing rule PATCH may make an explicit stored
 severity or delivery override; delivery is never inferred from a later delivery channel change. No delivery channel is
 auto-attached because delivery channel targets are operator-owned credentials and provisioning must not
-create surprise sends. Enabling a no-report rule with zero delivery channels, or removing its last delivery channel
-while it is enabled, is rejected. This follows the applied dispatcher contract: both immediate
+create surprise sends. Enabling a no-report rule without an enabled delivery channel, or removing or
+pausing its last enabled delivery channel while it is enabled, is rejected. This follows the applied dispatcher contract: both immediate
 obligations and digest membership require a non-empty frozen delivery channel set. It avoids fabricating an
 event the product never had any means to deliver.
 

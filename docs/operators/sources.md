@@ -57,6 +57,14 @@ there are. An address waits from the day it is first seen until you decide on it
 decide on the address itself. If its named source has a decision, that decision still applies meanwhile
 and the queue shows it. Choose **Show resolved addresses** to check what was decided.
 
+Authentication summaries use positive-volume report evidence. For each mechanism, a failure takes
+precedence over unknown evidence, which takes precedence over a pass. With no positive-volume evidence
+the result is unknown. A domain's combined result is a pass when either evaluated mechanism passes,
+a failure when both fail, and unknown otherwise; the same precedence applies across its observations.
+
+Named-source compliance displays `100%` only when all considered positive-volume observations pass at least one
+mechanism. If rounding would show `100%` despite non-passing evidence, it shows `99.99%` instead.
+
 ## How a decision reaches an address
 
 A forwarder proposal comes from authentication evidence and remains an operator-overridable proposal. Addresses expand automatically for unknown
