@@ -188,6 +188,16 @@ describe("authenticated application shell", () => {
     expect(markup).not.toContain('aria-disabled="true"');
   });
 
+  it("points the navigation trigger at the sidebar", () => {
+    const markup = renderToStaticMarkup(createElement(AppShell));
+    const trigger = markup.match(/<button\b[^>]*aria-label="Open navigation"[^>]*>/u)?.[0];
+    const controlledId = trigger?.match(/aria-controls="([^"]+)"/u)?.[1];
+    expect(controlledId, "navigation trigger must name the drawer with aria-controls").toBeTruthy();
+    expect(markup.match(/<\w+\b[^>]*aria-label="Application navigation"[^>]*>/u)?.[0]).toContain(
+      `id="${controlledId}"`,
+    );
+  });
+
   it("wraps keyboard focus within the narrow navigation drawer", () => {
     const first = { focus: () => undefined };
     const middle = { focus: () => undefined };

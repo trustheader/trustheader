@@ -489,8 +489,8 @@ async function routeAlertHistory(page, failures = new Set()) {
   return requestedDomains;
 }
 
-it.each([768, 1023])(
-  "opens a labelled drawer with keyboard controls at %ipx and releases it at desktop width",
+it.each([390, 768, 1023])(
+  "opens a modal navigation drawer at %ipx and releases it at desktop width",
   async (width) => {
     await withPage(width, async (page) => {
       const identity = "operator@example.invalid";
@@ -504,13 +504,22 @@ it.each([768, 1023])(
       );
       const trigger = page.getByRole("button", { name: "Open navigation" });
       await browserExpect(trigger).toBeVisible();
+      const sidebar = page.getByRole("dialog", { name: "Application navigation" });
+      const controlledId = await trigger.getAttribute("aria-controls");
+      expect(controlledId).toBeTruthy();
       await trigger.focus();
       await page.keyboard.press("Enter");
-      const sidebar = page.locator(".app-sidebar");
       const nav = sidebar.getByRole("navigation", { name: "Primary navigation" });
       const column = page.locator(".app-column");
+      await browserExpect(sidebar).toHaveAttribute("id", controlledId);
+      await browserExpect(sidebar).toHaveAttribute("aria-modal", "true");
       await browserExpect(sidebar).toBeFocused();
       await browserExpect(column).toHaveJSProperty("inert", true);
+      await browserExpect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(0);
+      const skipLink = page.locator('a[href="#main-content"]');
+      await skipLink.evaluate((element) => element.focus());
+      await browserExpect(sidebar).toBeFocused();
+      await browserExpect(page.getByRole("button", { name: "Close navigation" })).toHaveCount(1);
       await browserExpect(nav.getByRole("button", { name: "Monitoring" })).not.toHaveCSS(
         "font-size",
         "0px",
@@ -531,18 +540,50 @@ it.each([768, 1023])(
       await page.keyboard.press("Tab");
       await browserExpect(sidebar.getByRole("link", { name: "TrustHeader home" })).toBeFocused();
       await page.keyboard.press("Escape");
-      await browserExpect(sidebar).toBeHidden();
+      await browserExpect(sidebar).toHaveCount(0);
+      await browserExpect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await page.locator(".sidebar-backdrop").click({ position: { x: width - 8, y: 8 } });
       await browserExpect(trigger).toBeFocused();
       await page.keyboard.press("Enter");
       await browserExpect(column).toHaveJSProperty("inert", true);
       await page.setViewportSize({ width: 1024, height: 844 });
-      await browserExpect(column).toHaveJSProperty("inert", false);
-      await browserExpect(sidebar).toBeVisible();
+      await browserExpect(page.locator("[inert]")).toHaveCount(0);
+      await browserExpect(sidebar).toHaveCount(0);
+      await browserExpect(
+        page.getByRole("navigation", { name: "Primary navigation" }),
+      ).toBeVisible();
+      await browserExpect(page.getByRole("link", { name: "Skip to main content" })).toHaveCount(1);
       await browserExpect(trigger).toBeHidden();
     });
   },
   30_000,
 );
+
+it("fits a 24 CSS pixel square inside the toast dismiss target on a tablet", async () => {
+  await withPage(768, async (page) => {
+    await page.setViewportSize({ width: 768, height: 600 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/v1/export?*", (route) =>
+      route.fulfill({ contentType: "application/json", body: "[]" }),
+    );
+    const download = page.getByRole("button", { name: "Download export", exact: true });
+    await open(page, "/data-export", download);
+    await page.getByLabel("Format").selectOption("json");
+    await Promise.all([page.waitForEvent("download"), download.click()]);
+    const dismiss = page.getByRole("button", { name: "Dismiss notification" });
+    await browserExpect(dismiss).toBeVisible();
+    const fits = await dismiss.evaluate((button) => {
+      const { left, top, width, height } = button.getBoundingClientRect();
+      return [-12, 12].every((x) =>
+        [-12, 12].every((y) =>
+          button.contains(document.elementFromPoint(left + width / 2 + x, top + height / 2 + y)),
+        ),
+      );
+    });
+    expect(fits, "a 24 CSS pixel square must be clickable even at its corners").toBe(true);
+  });
+}, 30_000);
 
 it("keeps the current section readable in both themes and opens search from the keyboard", async () => {
   await withPage(1440, async (page) => {
