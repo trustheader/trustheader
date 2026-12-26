@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { loadInboundQuality } from "../../src/features/inbound/read-model-quality";
 import { pollGraphInbox } from "../../src/ingest/graph";
 import {
   createD1InboundEvidenceRetentionDatabase,
@@ -10,6 +11,7 @@ import { copyMigratedDatabase } from "../support/migrated-d1";
 const tenant = "synthetic-graph";
 const channel = "a".repeat(32);
 const mailbox = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const outsideMailbox = "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee";
 const directory = mailbox.replace("aaaa", "dddd");
 const application = mailbox.replace("aaaa", "cccc");
 const config = {
@@ -57,7 +59,8 @@ const item = {
     { name: "Subject", value: "private-subject" },
     {
       name: "Authentication-Results",
-      value: "receiver.invalid; dkim=pass header.d=sender.invalid",
+      value:
+        "receiver.invalid; dkim=pass header.d=sender.invalid; dmarc=pass header.from=sender.invalid",
     },
     { name: "ARC-Seal", value: "private-seal" },
   ],
@@ -83,7 +86,7 @@ beforeEach(async () => {
   ]);
 });
 
-it("never calls Graph without opt-in, a scoped grant and a verified negative fence", async () => {
+it("never calls Graph without opt-in, a scoped grant and a recorded fence check", async () => {
   const request = vi.fn<typeof fetch>();
   expect(await pollGraphInbox({ DB: db, DEFAULT_TENANT_ID: tenant }, now, request)).toBe(
     "disabled",
@@ -100,7 +103,7 @@ it("never calls Graph without opt-in, a scoped grant and a verified negative fen
   ).toBe("unavailable");
   for (const change of [
     { negativeFenceVerified: false },
-    { mailbox: application },
+    { mailbox: outsideMailbox },
     { tenant: "foreign" },
   ]) {
     expect(
@@ -125,6 +128,33 @@ it("never calls Graph without opt-in, a scoped grant and a verified negative fen
     ),
   ).toBe("unavailable");
   expect(request).not.toHaveBeenCalled();
+});
+
+it.each([
+  {
+    refusal: "a continuation into another mailbox",
+    value: [item],
+    link: next.replace(mailbox, outsideMailbox),
+  },
+  {
+    refusal: "a message body returned with valid evidence",
+    value: [item, { ...item, id: "body-item", body: { content: "private-message-body" } }],
+    link: next,
+  },
+])("refuses $refusal without saving the page", async ({ value, link }) => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ value, "@odata.nextLink": link }));
+
+  expect(await pollGraphInbox(enabled, now, request)).toBe("unavailable");
+  expect(request).toHaveBeenCalledOnce();
+  const requested = new URL(String(request.mock.calls[0]?.[0]));
+  expect(requested.origin + requested.pathname).toBe(endpoint);
+  expect(await db.prepare("SELECT * FROM inbound_evidence").first()).toBeNull();
+  expect(await db.prepare("SELECT * FROM correspondent").first()).toBeNull();
+  expect(await db.prepare("SELECT checkpoint FROM graph_inbound_cursor").first()).toEqual({
+    checkpoint: null,
+  });
 });
 
 it("persists only reduced evidence, replays safely, respects throttles and expires receipts", async () => {
@@ -161,9 +191,19 @@ it("persists only reduced evidence, replays safely, respects throttles and expir
       received_at: received,
       receiving_channel_id: channel,
       verdict_provenance: "unverified-channel",
-      verdicts_json: expect.stringContaining("dkim"),
+      quality_status: null,
     }),
   ]);
+  expect(JSON.parse(String(evidence.results[0]?.verdicts_json))).toEqual([
+    { method: "dkim", result: "pass", provenance: "unverified-channel" },
+    { method: "dmarc", result: "pass", provenance: "unverified-channel" },
+  ]);
+  expect(await loadInboundQuality(db, tenant)).toMatchObject({
+    eligiblePass: 0,
+    eligibleFail: 0,
+    excludedCount: 1,
+    tenantScore: null,
+  });
   expect(await db.prepare("SELECT observed_count FROM correspondent").first()).toEqual({
     observed_count: 1,
   });
