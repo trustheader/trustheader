@@ -73,7 +73,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             spec/package-lock.json
-      - uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+      - uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - run: just setup
       - name: Run formatting, lint, typecheck and policy checks
         run: just fmt-check lint gen-check typecheck policy-check
@@ -81,7 +81,7 @@ jobs:
         run: just semconv-check </dev/null
       # Page kinds, links and headings in docs/. This job runs on documentation-only pull requests.
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+        uses: rknightion/.github/.github/actions/docs-check@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - name: Run Quint formal specification check
         run: just spec-check
 
@@ -105,7 +105,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+      - uses: rknightion/.github/.github/actions/setup-just@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
       - run: just setup
       - name: Install component-browser test runtime
         run: npx playwright install --with-deps chromium
@@ -139,7 +139,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+    uses: rknightion/.github/.github/workflows/actionlint.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
 
   # zizmor fails a pull request on any finding (enforce). Pull request only: a push run uploads
   # SARIF for workflows a pull request has already checked.
@@ -149,7 +149,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+    uses: rknightion/.github/.github/workflows/zizmor.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
     with:
       enforce: true
 
@@ -161,7 +161,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # comments on failure; a fork's token stays read-only and does not comment
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
 
   # Pushes to main only: both upload results to code scanning, which a fork's read-only token cannot
   # do. A release follows a successful CI run on main, so it waits for them. security.yml repeats
@@ -173,7 +173,7 @@ jobs:
       packages: read
       actions: read
       contents: read
-    uses: rknightion/.github/.github/workflows/codeql.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+    uses: rknightion/.github/.github/workflows/codeql.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
     with:
       languages: '[{"language":"javascript-typescript","build-mode":"none"},{"language":"actions","build-mode":"none"}]'
 
@@ -182,7 +182,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: rknightion/.github/.github/workflows/docker-security.yml@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+    uses: rknightion/.github/.github/workflows/docker-security.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
 
   # The one required check. It counts every sensor except scorecard, which only runs on a schedule
   # against the default branch (scorecard.yml) and so has no result for a commit under test.
