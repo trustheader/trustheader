@@ -83,11 +83,33 @@ export async function handle(
       : null;
     const input = parsePublishBody(body);
     if (input === null) return apiInvalidRequest();
+    if (input.kind === "preview") {
+      return apiSuccess({
+        preview: await service.preview({
+          tenantId: context.tenantId,
+          policyDomain: domain,
+          automatic: true,
+        }),
+      });
+    }
     return apiSuccess(
       await service.publish({
         tenantId: context.tenantId,
         policyDomain: domain,
-        ...input,
+        ...(input.automatic
+          ? {
+              operationId: input.operationId,
+              automatic: true,
+              ...(input.expectedProposalDigest === undefined
+                ? {}
+                : { expectedProposalDigest: input.expectedProposalDigest }),
+            }
+          : {
+              operationId: input.operationId,
+              sourceCidrs: input.sourceCidrs,
+              parentSpfRecords: input.parentSpfRecords,
+              graphNodes: input.graphNodes,
+            }),
         actor,
       }),
     );
@@ -100,7 +122,9 @@ export async function handle(
         status === 503 ? "internal-error" : "invalid-request",
         status === 503
           ? "Hosted SPF publication is unavailable"
-          : "Hosted SPF publication conflicted",
+          : error.code === "preview-stale"
+            ? "Hosted SPF preview is out of date"
+            : "Hosted SPF publication conflicted",
       );
     }
     return apiError(500, "internal-error", "Internal server error");
@@ -117,24 +141,51 @@ function parsePath(pathname: string): string | null {
   }
 }
 
+const DIGEST_PATTERN = /^[0-9a-f]{64}$/u;
+
 function parsePublishBody(body: Record<string, unknown> | null):
   | {
+      readonly kind: "publish";
+      readonly automatic: false;
       readonly operationId: string;
       readonly sourceCidrs: readonly string[];
       readonly parentSpfRecords: readonly string[];
       readonly graphNodes: readonly HostedSpfGraphNode[];
     }
-  | { operationId: string; automatic: true }
+  | {
+      readonly kind: "publish";
+      readonly automatic: true;
+      readonly operationId: string;
+      readonly expectedProposalDigest?: string;
+    }
+  | { readonly kind: "preview"; readonly automatic: true }
   | null {
-  if (
-    body?.automatic === true &&
-    typeof body.operationId === "string" &&
-    Object.keys(body).length === 2
-  )
-    return { operationId: body.operationId, automatic: true };
+  if (body?.automatic === true && body.preview === true && Object.keys(body).length === 2) {
+    return { kind: "preview", automatic: true };
+  }
+  if (body?.automatic === true && typeof body.operationId === "string") {
+    const keys = Object.keys(body);
+    if (keys.length === 2) {
+      return { kind: "publish", operationId: body.operationId, automatic: true };
+    }
+    if (
+      keys.length === 3 &&
+      typeof body.expectedProposalDigest === "string" &&
+      DIGEST_PATTERN.test(body.expectedProposalDigest)
+    ) {
+      return {
+        kind: "publish",
+        operationId: body.operationId,
+        automatic: true,
+        expectedProposalDigest: body.expectedProposalDigest,
+      };
+    }
+    return null;
+  }
   if (
     body === null ||
     body.automatic !== undefined ||
+    body.preview !== undefined ||
     typeof body.operationId !== "string" ||
     !stringArray(body.sourceCidrs) ||
     !stringArray(body.parentSpfRecords) ||
@@ -172,6 +223,8 @@ function parsePublishBody(body: Record<string, unknown> | null):
     });
   }
   return {
+    kind: "publish",
+    automatic: false,
     operationId: body.operationId,
     sourceCidrs: body.sourceCidrs,
     parentSpfRecords: body.parentSpfRecords,

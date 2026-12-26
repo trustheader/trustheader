@@ -699,6 +699,90 @@ describe("D1 hosted SPF service", () => {
       /exiting/u,
     );
   });
+
+  it("previews automatic publication without mutating revisions or DNS, and rejects stale confirmation", async () => {
+    const records = {
+      "example.invalid": "v=spf1 include:provider.invalid -all",
+      "provider.invalid": "v=spf1 ip4:8.8.8.0/24 -all",
+    };
+    const applyExactValue = vi.fn().mockResolvedValue({ status: "verified" });
+    const service = automaticService(records, {
+      applyExactValue,
+      readBack: vi.fn().mockResolvedValue({
+        status: "verified",
+        values: ["v=spf1 ip4:1.1.1.0/24 -all"],
+      }),
+    });
+
+    const preview = await service.preview({
+      tenantId: "tenant-a",
+      policyDomain: "example.invalid",
+      automatic: true,
+    });
+
+    expect(preview).toMatchObject({
+      policyDomain: "example.invalid",
+      txtValue: "v=spf1 ip4:8.8.8.0/24 -all",
+      parentSpfBefore: "v=spf1 include:provider.invalid -all",
+      parentSpfAfter: `v=spf1 include:${preview.targetName} -all`,
+      sourceCount: 1,
+      ttl: 300,
+      lookupCountBefore: 0,
+      lookupCountAfter: 1,
+      voidLookupCount: 0,
+    });
+    expect(typeof preview.proposalDigest).toBe("string");
+    expect(applyExactValue).not.toHaveBeenCalled();
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM hosted_spf_revision").get().count).toBe(0);
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM hosted_spf_change").get().count).toBe(0);
+    expect(await service.load("tenant-a", "example.invalid")).toBeNull();
+
+    records["provider.invalid"] = "v=spf1 ip4:1.1.1.0/24 -all";
+    await expect(
+      service.publish({
+        ...automaticInput,
+        expectedProposalDigest: preview.proposalDigest,
+      }),
+    ).rejects.toMatchObject({ code: "preview-stale" });
+    expect(applyExactValue).not.toHaveBeenCalled();
+
+    const freshPreview = await service.preview({
+      tenantId: "tenant-a",
+      policyDomain: "example.invalid",
+      automatic: true,
+    });
+    expect(freshPreview.targetName).toBe(preview.targetName);
+    const published = await service.publish({
+      ...automaticInput,
+      expectedProposalDigest: freshPreview.proposalDigest,
+    });
+    expect(published).toMatchObject({
+      status: "active",
+      targetName: preview.targetName,
+      txtValue: "v=spf1 ip4:1.1.1.0/24 -all",
+    });
+  });
+
+  it("projects staged exit details when loading a configured target", async () => {
+    const service = createD1HostedSpfService({
+      database: d1(sqlite),
+      reportingDomain: "reports.example.invalid",
+      publisher: exactPublisher(vi.fn().mockResolvedValue({ status: "verified" })),
+    });
+    await service.publish(publishInput(FIRST_OPERATION));
+    await service.stageExit(
+      "tenant-a",
+      "example.invalid",
+      "operator@example.invalid",
+      new Date("2026-08-26T00:00:00.000Z"),
+    );
+
+    const view = await service.load("tenant-a", "example.invalid");
+    expect(view?.stagedExit).toMatchObject({
+      portableRecord: "v=spf1 ip4:8.8.8.0/24 -all",
+      cleanupAfter: "2026-09-25T00:00:00.000Z",
+    });
+  });
 });
 
 function publishInput(operationId, sourceCidrs = ["8.8.8.0/24"], overrides = {}) {
