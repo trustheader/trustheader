@@ -70,6 +70,9 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            spec/package-lock.json
       - uses: rknightion/.github/.github/actions/setup-just@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
       - run: just setup
       - name: Run formatting, lint, typecheck and policy checks

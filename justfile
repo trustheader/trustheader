@@ -65,11 +65,7 @@ policy-check:
 spec-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    expected="$(node -p 'JSON.parse(require("node:fs").readFileSync("spec/package.json","utf8")).devDependencies["@informalsystems/quint"]')"
-    actual="$(node -e 'try{console.log(JSON.parse(require("node:fs").readFileSync("spec/node_modules/@informalsystems/quint/package.json","utf8")).version)}catch{}')"
-    if [ "$actual" != "$expected" ] || [ ! -x spec/node_modules/.bin/quint ]; then
-      npm install --prefix spec --no-package-lock --no-audit --no-fund --ignore-scripts
-    fi
+    npm ci --prefix spec --no-audit --no-fund --ignore-scripts
     ./spec/node_modules/.bin/quint typecheck spec/durable_inbox.qnt
     ./spec/node_modules/.bin/quint test spec/durable_inbox.qnt \
       --backend=typescript \
