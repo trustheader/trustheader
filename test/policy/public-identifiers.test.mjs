@@ -886,7 +886,10 @@ describe("public identifier policy", () => {
       }),
     );
     commitAll(root, "add spec dependency metadata");
-    const result = await scanRepository(root, { baseline: emptyBaseline(), includeFictional: true });
+    const result = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
     for (const scope of ["current", "history"]) {
       expect(result.findings.filter((f) => f.path === lockPath && f.scope === scope)).toEqual([
         expect.objectContaining({
