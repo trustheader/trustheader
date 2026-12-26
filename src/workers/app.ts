@@ -942,13 +942,16 @@ async function alertApiStore(
     };
     return createAlertApiStore(database, repository, unavailable);
   }
-  const [webhookSigningSecret, approvedExternalHosts] = await Promise.all([
+  // Keep signing errors first if both settings are invalid, as in the serial setup.
+  const [webhookSigningSecret, approvedExternalHosts] = await Promise.allSettled([
     resolveStoreFirstSecret(env.WEBHOOK_SIGNING_SECRET_STORE, env.WEBHOOK_SIGNING_SECRET, {
       secretName: "WEBHOOK_SIGNING_SECRET",
       validate: nonBlankStoreValue,
     }),
     resolveApprovedAlertChannelHosts(env),
   ]);
+  if (webhookSigningSecret.status === "rejected") throw webhookSigningSecret.reason;
+  if (approvedExternalHosts.status === "rejected") throw approvedExternalHosts.reason;
   const delivery = createAlertChannelDelivery({
     channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB as D1Database)),
     email:
@@ -961,10 +964,10 @@ async function alertApiStore(
     ...(coordinator === undefined
       ? {}
       : { chatCeiling: createDurableChatChannelCeiling(coordinator) }),
-    ...(webhookSigningSecret === undefined || webhookSigningSecret === ""
+    ...(webhookSigningSecret.value === undefined || webhookSigningSecret.value === ""
       ? {}
-      : { webhookSigningSecret }),
-    approvedExternalHosts,
+      : { webhookSigningSecret: webhookSigningSecret.value }),
+    approvedExternalHosts: approvedExternalHosts.value,
   });
   return createAlertApiStore(
     database,
@@ -973,7 +976,7 @@ async function alertApiStore(
       delivery,
       attempts: repository,
     }),
-    { approvedExternalHosts },
+    { approvedExternalHosts: approvedExternalHosts.value },
   );
 }
 
