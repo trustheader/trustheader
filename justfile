@@ -112,6 +112,7 @@ test-doc-contracts:
     just test-files \
         test/alerting/rule-catalogue.test.ts \
         test/api/report-import.test.ts \
+        test/docs/failure-reporting.test.ts \
         test/docs/inbound-coverage.test.mjs \
         test/features/export/openapi.test.mjs \
         test/policy/capability-status.test.mjs \
