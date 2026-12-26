@@ -16,7 +16,7 @@ import type { VersionedR2Bucket } from "../../reference-data/versioned-r2";
 import type { ReportInclusionOrigin } from "../../shared/types";
 import type { EvidenceAvailability } from "../reports/models";
 import { EFFECTIVE_SOURCE_DECISION, sourceDecisionJoins } from "../sources/effective-decision";
-import { loadSourceEntities, type SourceEntity, sourceEntityCompliance } from "../sources/entities";
+import { loadSourceEntities, type SourceEntity } from "../sources/entities";
 import type { SourceDecision } from "../sources/model";
 import type { SenderInventoryInput } from "../sources/onboarding";
 import { loadSenderInventoryForRollout } from "../sources/onboarding-repository";
@@ -317,15 +317,13 @@ function sourceEntitiesForInventory(
         (sum, address) => addMessages(sum, address.messageCount),
         0,
       );
-      const passingMessages = addresses.reduce(
-        (sum, address) => addMessages(sum, address.passingMessages),
-        0,
-      );
+
       return [
         Object.freeze({
           ...entity,
           messageCount,
-          compliancePercent: sourceEntityCompliance(passingMessages, messageCount),
+          // Rollout checks authentication directly against the domain inventory.
+          compliancePercent: null,
           addresses: Object.freeze(addresses),
         }),
       ];

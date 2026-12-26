@@ -19,6 +19,7 @@ interface EntityRow {
   message_count: number;
   passing_messages: number;
   forwarding_messages: number;
+  has_nonpassing: number;
   address_count: number;
 }
 
@@ -66,6 +67,9 @@ export async function sourceSummaries(
       ORDER BY e.name, e.entity_key LIMIT ? OFFSET ?
     )
     SELECT e.*, decision.decision, ${messageTotals},
+      MAX(CASE WHEN r.id IS NOT NULL AND d.count > 0
+          AND d.dkim_evaluated IS NOT 'pass' AND d.spf_evaluated IS NOT 'pass'
+        THEN 1 ELSE 0 END) AS has_nonpassing,
       ${messageTotalSql(`CASE WHEN r.id IS NOT NULL AND d.dkim_evaluated = 'pass' AND d.spf_evaluated = 'fail'
                THEN d.count ELSE 0 END`)} AS forwarding_messages,
       COUNT(DISTINCT a.source_ip) AS address_count
@@ -90,7 +94,11 @@ export async function sourceSummaries(
       proposedDecision: row.proposed_decision ?? (row.forwarding_messages > 0 ? "forwarder" : null),
       decisionConflict: row.decision_conflict,
       messageCount: boundedMessageCount(row.message_count),
-      compliancePercent: sourceEntityCompliance(row.passing_messages, row.message_count),
+      compliancePercent: sourceEntityCompliance(
+        row.passing_messages,
+        row.message_count,
+        row.has_nonpassing === 1,
+      ),
       totalAddresses: row.address_count,
     };
   });

@@ -1224,8 +1224,15 @@ function addSourceEntityBlockers(
   const expectedDecisionBlockers = blockerCountBySource(entities);
   let decisionBlockers = 0;
   const lowFrequency = new Set(inventory.lowFrequencyRisk.map(({ sourceIp }) => sourceIp));
+  const nonpassing = new Set(
+    inventory.unauthenticated
+      .filter((source) => source.messageCount > 0)
+      .map((source) => source.sourceIp),
+  );
   const coveredAddresses = new Set<string>();
   for (const entity of entities) {
+    const fullyPassing =
+      entity.messageCount > 0 && !entity.addresses.some(({ ip }) => nonpassing.has(ip));
     for (const address of entity.addresses) coveredAddresses.add(address.ip);
     const options = {
       sourceEntityKey: entity.key,
@@ -1237,7 +1244,7 @@ function addSourceEntityBlockers(
       blockers.push(
         blocker(
           `source-entity-decision:${entity.key}`,
-          entity.compliancePercent === 100 ? "warn" : "critical",
+          fullyPassing ? "warn" : "critical",
           null,
           entity.name,
           entity.messageCount,
@@ -1248,7 +1255,7 @@ function addSourceEntityBlockers(
       );
       continue;
     }
-    if (entity.compliancePercent === null || entity.compliancePercent < 100) {
+    if (!fullyPassing) {
       blockers.push(
         blocker(
           `source-entity-authentication:${entity.key}`,

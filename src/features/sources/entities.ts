@@ -59,6 +59,7 @@ interface SourceEntityRow {
   readonly last_seen: string;
   readonly message_count: number;
   readonly passing_messages: number;
+  readonly has_nonpassing: number;
   readonly forwarding_messages: number;
   readonly authentically_included_messages?: number;
   readonly operator_included_messages?: number;
@@ -94,6 +95,9 @@ export async function loadSourceEntitiesPage(
                WHEN report.id IS NOT NULL
                  AND (row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass')
                THEN row.count ELSE 0 END) AS passing_messages
+             , MAX(CASE WHEN report.id IS NOT NULL AND row.count > 0
+                 AND row.dkim_evaluated IS NOT 'pass' AND row.spf_evaluated IS NOT 'pass'
+               THEN 1 ELSE 0 END) AS has_nonpassing
              , ${messageTotalSql(`CASE
                WHEN report.id IS NOT NULL
                  AND row.dkim_evaluated = 'pass' AND row.spf_evaluated = 'fail'
@@ -175,7 +179,8 @@ export async function loadSourceEntitiesPage(
         (sum, row) => addMessages(sum, row.forwarding_messages),
         0,
       );
-      const compliancePercent = sourceEntityCompliance(passingWeight, totalWeight);
+      const hasNonpassing = entityRows.some((row) => row.has_nonpassing === 1);
+      const compliancePercent = sourceEntityCompliance(passingWeight, totalWeight, hasNonpassing);
       const authenticityOrigins = sumAuthenticityOrigins(entityRows);
       return Object.freeze({
         key: first.entity_key,
@@ -283,9 +288,15 @@ export function resolveSourceEntityIdentity(input: {
   });
 }
 
-export function sourceEntityCompliance(passing: number, total: number): number | null {
+export function sourceEntityCompliance(
+  passing: number,
+  total: number,
+  hasNonpassing = false,
+): number | null {
   if (!Number.isInteger(total) || total <= 0) return null;
-  return Math.round((Math.max(0, passing) / total) * 10_000) / 100;
+  const rounded = Math.round((Math.max(0, passing) / total) * 10_000) / 100;
+  // Reserve 100% for complete coverage at the displayed two-decimal precision.
+  return hasNonpassing ? Math.min(rounded, 99.99) : rounded;
 }
 
 export function blockerCountBySource(entities: readonly SourceEntity[]): number {
