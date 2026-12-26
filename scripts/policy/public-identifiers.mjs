@@ -21,6 +21,7 @@ const EMPTY_BASELINE = Object.freeze({
   packageLockHistory: [],
 });
 const PACKAGE_LOCK_PATH = "package-lock.json";
+const LOCKFILE_METADATA_PATHS = new Set([PACKAGE_LOCK_PATH, "spec/package-lock.json"]);
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const HISTORY_BLOB_BATCH_SIZE = 16;
 const DOCUMENTATION_DOMAINS = ["example.com", "example.net", "example.org"];
@@ -68,7 +69,7 @@ const FILE_EXTENSIONS = new Set([
 const SOURCE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"]);
 // Package registries, open-source code forges and public funding platforms that appear in npm
 // lockfile metadata (`resolved` and `funding` URLs). Exact-match only and scoped strictly to
-// `package-lock.json` so private hostnames in the lockfile and public hostnames in any other file
+// the two npm lockfiles so private hostnames there and public hostnames in any other file
 // are still reported.
 const PUBLIC_LOCKFILE_HOSTNAMES = new Set([
   "api.github.com",
@@ -602,7 +603,7 @@ function optionsForPaths(options, paths) {
       SOURCE_EXTENSIONS.has(path.extname(candidate).toLowerCase()),
     ),
     packageLock:
-      pathList.length > 0 && pathList.every((candidate) => candidate === PACKAGE_LOCK_PATH),
+      pathList.length > 0 && pathList.every((candidate) => LOCKFILE_METADATA_PATHS.has(candidate)),
   };
 }
 

@@ -867,6 +867,39 @@ describe("public identifier policy", () => {
     ).toEqual([]);
   });
 
+  it("recognises public funding in the spec lockfile but still reports private hosts", async () => {
+    const root = createRepository();
+    const publicFunding = "opencollective.com";
+    const privateRegistry = "registry.private-corp.invalid";
+    const lockPath = "spec/package-lock.json";
+    mkdirSync(path.join(root, "spec"));
+    writeFileSync(
+      path.join(root, lockPath),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          "node_modules/example": {
+            funding: { url: `https://${publicFunding}/example` },
+            resolved: `https://${privateRegistry}/example.tgz`,
+          },
+        },
+      }),
+    );
+    commitAll(root, "add spec dependency metadata");
+    const result = await scanRepository(root, {
+      baseline: emptyBaseline(),
+      includeFictional: true,
+    });
+    for (const scope of ["current", "history"]) {
+      expect(result.findings.filter((f) => f.path === lockPath && f.scope === scope)).toEqual([
+        expect.objectContaining({
+          identifierClass: "domain-or-hostname",
+          fingerprint: identifierFingerprint("domain-or-hostname", privateRegistry),
+        }),
+      ]);
+    }
+  });
+
   it("still rejects private hostnames in package-lock.json and public hostnames in other files", async () => {
     const root = createRepository();
     const privateRegistry = "registry.private-corp.invalid";
