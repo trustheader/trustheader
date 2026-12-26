@@ -593,6 +593,159 @@ describe("direct OTLP export", () => {
     await expect(settle()).resolves.toEqual(expect.any(Array));
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
+
+  it("aborts and drops a never-settling collector request after a bounded timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: Array<AbortSignal | null | undefined> = [];
+      const fetcher = vi.fn((_url: string, init: RequestInit) => {
+        signals.push(init.signal);
+        return new Promise<Pick<Response, "ok">>(() => {});
+      });
+      const { context, settle } = waitUntilCollector();
+      const exporter = createDirectOtlpExporter(
+        {
+          OTLP_EXPORT_ENDPOINT: ENDPOINT,
+          OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+          OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+        },
+        { fetcher, sample: () => true },
+      );
+
+      exporter.schedule(context, [event()]);
+      let settled = false;
+      const done = settle().then(() => {
+        settled = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(signals).toHaveLength(3);
+      for (const signal of signals) {
+        expect(signal).toBeInstanceOf(AbortSignal);
+        expect(signal?.aborted).toBe(false);
+      }
+      expect(settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(settled).toBe(true);
+      await expect(done).resolves.toBeUndefined();
+      for (const signal of signals) {
+        expect(signal?.aborted).toBe(true);
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops an abort rejection from a signal-aware collector fetcher and cleans up timers", async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: Array<AbortSignal | null | undefined> = [];
+      const fetcher = vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise<Pick<Response, "ok">>((_resolve, reject) => {
+            const signal = init.signal;
+            signals.push(signal);
+            if (!(signal instanceof AbortSignal)) {
+              reject(new Error("Missing abort signal"));
+              return;
+            }
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          }),
+      );
+      const { context, settle } = waitUntilCollector();
+      const exporter = createDirectOtlpExporter(
+        {
+          OTLP_EXPORT_ENDPOINT: ENDPOINT,
+          OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+          OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+        },
+        { fetcher, sample: () => true },
+      );
+
+      exporter.schedule(context, [event()]);
+      const done = settle();
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(done).resolves.toEqual(expect.any(Array));
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      for (const signal of signals) {
+        expect(signal).toBeInstanceOf(AbortSignal);
+        expect(signal?.aborted).toBe(true);
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns the application response and finishes waitUntil when the collector never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn(() => new Promise<Pick<Response, "ok">>(() => {}));
+      const { context, settle } = waitUntilCollector();
+
+      await expect(
+        observeDirectOtlp(
+          {
+            environment: {
+              OTLP_EXPORT_ENDPOINT: ENDPOINT,
+              OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+              OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+            },
+            context,
+            exporterOptions: { fetcher, sample: () => true },
+            worker: "app",
+            operation: "fetch",
+            correlationId: "01K2ABCDEF0123456789ABCDEF",
+          },
+          () => new Response("accepted", { status: 202 }),
+        ),
+      ).resolves.toMatchObject({ status: 202 });
+
+      let settled = false;
+      const done = settle().then(() => {
+        settled = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(settled).toBe(true);
+      await expect(done).resolves.toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears request timeout timers when export requests settle promptly", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn(async () => new Response(null, { status: 200 }));
+      const { context, settle } = waitUntilCollector();
+      const exporter = createDirectOtlpExporter(
+        {
+          OTLP_EXPORT_ENDPOINT: ENDPOINT,
+          OTLP_EXPORT_AUTHORIZATION: AUTHORIZATION,
+          OTLP_DEPLOYMENT_RUN_ID: DEPLOYMENT_RUN_ID,
+        },
+        { fetcher, sample: () => true },
+      );
+
+      exporter.schedule(context, [event()]);
+      await settle();
+
+      expect(fetcher).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("direct OTLP resource identity", () => {
