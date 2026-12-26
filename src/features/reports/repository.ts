@@ -220,7 +220,7 @@ const importStatusReportsSql = `
     tenant_id, id, report_type, policy_domain, reporter_org, received_at, record_count
   FROM report
   WHERE tenant_id = ? AND r2_key = ?
-  ORDER BY id ASC
+  ORDER BY policy_domain ASC, report_type ASC, id ASC
 `;
 
 const importStatusTriageSql = `

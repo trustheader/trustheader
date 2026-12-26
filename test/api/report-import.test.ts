@@ -1305,8 +1305,8 @@ describe("manual import outcome status API", () => {
           objectKey: uploadedKey,
           state: "stored",
           reports: [
-            expect.objectContaining({ policyDomain: "selected.example.invalid" }),
             expect.objectContaining({ policyDomain: "other.example.invalid" }),
+            expect.objectContaining({ policyDomain: "selected.example.invalid" }),
           ],
           triageItems: [],
           receipt: expect.objectContaining({

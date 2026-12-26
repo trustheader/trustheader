@@ -821,5 +821,6 @@ describe("reports feature repository", () => {
     });
     expect(captures).toHaveLength(3);
     expect(captures[0]?.sql).toContain("FROM ingest_receipt_event");
+    expect(captures[1]?.sql).toContain("ORDER BY policy_domain ASC, report_type ASC, id ASC");
   });
 });
