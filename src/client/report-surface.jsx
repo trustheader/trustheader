@@ -282,6 +282,8 @@ export function ReportSurfacePage({
         filters={filters}
         reports={state.data.reports}
         failureReports={state.data.failureReports}
+        failureReportsRestricted={state.data.failureReportsRestricted === true}
+        failureReportCount={state.data.failureReportCount}
         failureReportPrivacy={state.data.failureReportPrivacy}
         triageItems={state.data.triageItems}
         sourceVolume={state.data.sourceVolume}

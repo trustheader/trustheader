@@ -277,6 +277,7 @@ export interface FailureReportsRepository {
     policyDomain: string,
     limit: number,
   ): Promise<readonly FailureReportProjection[]>;
+  countFailureReports(tenantId: string, policyDomain: string): Promise<number>;
   findFailureReport(tenantId: string, reportId: number): Promise<FailureReportProjection | null>;
 }
 

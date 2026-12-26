@@ -86,6 +86,8 @@ export default function ReportsPage({
   filters,
   reports,
   failureReports,
+  failureReportsRestricted = false,
+  failureReportCount = undefined,
   failureReportPrivacy,
   triageItems,
   sourceVolume,
@@ -142,6 +144,8 @@ export default function ReportsPage({
   const pendingImportFocus = useRef(false);
   const [visibleFailureReports, setVisibleFailureReports] = useState(failureReports);
   useEffect(() => setVisibleFailureReports(failureReports), [failureReports]);
+  const [knownFailureCount, setKnownFailureCount] = useState(failureReportCount);
+  useEffect(() => setKnownFailureCount(failureReportCount), [failureReportCount]);
   useEffect(() => {
     if (reviewed !== null) reportEvidenceRef.current?.focus();
   }, [reviewed]);
@@ -200,7 +204,13 @@ export default function ReportsPage({
     setReviewed(null);
     reportEvidenceTriggerRef.current?.focus();
   };
-  const stats = deriveReportStats(reports, triageItems, visibleFailureReports);
+  const stats = deriveReportStats(
+    reports,
+    triageItems,
+    visibleFailureReports,
+    failureReportsRestricted,
+    knownFailureCount,
+  );
   return (
     <div
       className={reportExplorerClass}
@@ -256,7 +266,12 @@ export default function ReportsPage({
           />
           <ReportStat id="records" label="Records processed" value={stats.records} />
           <ReportStat id="unresolved" label="Unresolved report items" value={stats.unresolved} />
-          <ReportStat id="failures" label="Failure reports shown" value={stats.failures} />
+          <ReportStat
+            id="failures"
+            label={failureReportsRestricted ? "Failure reports" : "Failure reports shown"}
+            value={stats.failures}
+            note={failureReportsRestricted ? "Admin access required" : undefined}
+          />
         </div>
         <Explanation id="report-counts-explanation" summary="What these report counts mean">
           <p>
@@ -267,7 +282,9 @@ export default function ReportsPage({
             recommendation evidence. Unresolved report items counts only triage rows attributed to
             this selected domain. Rows received before domain-scoped triage recording are excluded,
             so this is not total triage history. A failure report describes one delivery that failed
-            authentication and is kept separate from aggregate reporting totals.
+            authentication and is kept separate from aggregate reporting totals; failure report
+            counts remain visible to non-administrator roles while failure report details require
+            administrator access.
           </p>
         </Explanation>
         <p
@@ -454,6 +471,8 @@ export default function ReportsPage({
             <Panel className={reportViewRegionClass}>
               <FailureReportControls
                 reports={visibleFailureReports}
+                restricted={failureReportsRestricted}
+                failureCount={knownFailureCount}
                 privacy={failureReportPrivacy}
                 policyDomain={policyDomain}
                 request={request}
@@ -461,11 +480,17 @@ export default function ReportsPage({
                   setVisibleFailureReports((current) =>
                     current.filter((report) => report.id !== reportId),
                   );
+                  setKnownFailureCount((current) =>
+                    Number.isSafeInteger(current) && current > 0 ? current - 1 : current,
+                  );
                 }}
                 onPurged={(reportIds) => {
                   const purged = new Set(reportIds);
                   setVisibleFailureReports((current) =>
                     current.filter((report) => !purged.has(report.id)),
+                  );
+                  setKnownFailureCount((current) =>
+                    Number.isSafeInteger(current) ? Math.max(0, current - purged.size) : current,
                   );
                 }}
               />
@@ -1436,6 +1461,8 @@ function sanitizeEvidenceAuthenticity(value) {
 
 export function FailureReportControls({
   reports,
+  restricted = false,
+  failureCount = undefined,
   privacy,
   policyDomain,
   request = defaultFetch,
@@ -1601,7 +1628,20 @@ export function FailureReportControls({
           {deletionStatus}
         </p>
       )}
-      {reports.length === 0 ? (
+      {restricted ? (
+        <div
+          className={calloutClass({ surface: "none" })}
+          data-failure-reports-restricted="true"
+          role="status"
+        >
+          <h3 className="text-sm font-semibold text-ink">
+            Failure report details require administrator access
+          </h3>
+          <p className="mt-1 text-sm text-ink-soft">
+            {restrictedFailureReportMessage(failureCount)}
+          </p>
+        </div>
+      ) : reports.length === 0 ? (
         <div className={calloutClass({ surface: "none" })} role="status">
           <h3 className="text-sm font-semibold text-ink">No failure reports received</h3>
           <p className="mt-1 text-sm text-ink-soft">
@@ -1642,7 +1682,7 @@ export function FailureReportControls({
           ))}
         </ol>
       )}
-      {selectedId === null ? null : (
+      {!restricted && selectedId !== null ? (
         <section
           className="grid gap-4 border-y border-border bg-raised px-6 py-5"
           ref={detailRef}
@@ -1678,8 +1718,8 @@ export function FailureReportControls({
             Close detail
           </Button>
         </section>
-      )}
-      {purgeConfirming ? (
+      ) : null}
+      {!restricted && purgeConfirming ? (
         <AlertDialog
           busy={purging}
           critical
@@ -1739,7 +1779,7 @@ export function FailureReportControls({
           </div>
         </AlertDialog>
       ) : null}
-      {shouldShowFailureReportPurge(reports, policyDomain, purgeHasMore) ? (
+      {!restricted && shouldShowFailureReportPurge(reports, policyDomain, purgeHasMore) ? (
         <div
           className={calloutClass({
             tone: "fail",
@@ -2151,18 +2191,39 @@ const tableCellClass = "h-9 px-2 text-sm text-ink";
 const tableCellFirstClass = `${tableCellClass} pl-6 text-left`;
 const tableCellLastClass = `${tableCellClass} pr-6`;
 
-function ReportStat({ id, label, value }) {
+function ReportStat({ id, label, value, note = undefined }) {
   return (
     <div className="contents" data-stat={id}>
-      <StatStrip className="contents" stats={[{ label, value }]} />
+      <StatStrip
+        className="contents"
+        stats={[{ label, value, ...(note === undefined ? {} : { note }) }]}
+      />
     </div>
   );
 }
 
-function deriveReportStats(reports, triageItems, failureReports) {
+function restrictedFailureReportMessage(failureCount) {
+  if (!Number.isSafeInteger(failureCount) || failureCount < 0) {
+    return "Failure report details and deletion controls are restricted to administrator roles.";
+  }
+  const countSummary =
+    failureCount === 1
+      ? "1 failure report is recorded for this domain."
+      : `${formatCount(failureCount)} failure reports are recorded for this domain.`;
+  return `${countSummary} Failure report details and deletion controls are restricted to administrator roles.`;
+}
+
+function deriveReportStats(
+  reports,
+  triageItems,
+  failureReports,
+  failureReportsRestricted = false,
+  failureReportCount = undefined,
+) {
   const reportItems = Array.isArray(reports) ? reports : null;
   const triage = Array.isArray(triageItems) ? triageItems : null;
   const failureItems = Array.isArray(failureReports) ? failureReports : null;
+  const hasFailureCount = Number.isSafeInteger(failureReportCount) && failureReportCount >= 0;
   const records = reportItems?.reduce((total, report) => {
     if (!Number.isSafeInteger(report?.recordCount) || report.recordCount < 0) {
       return null;
@@ -2180,7 +2241,13 @@ function deriveReportStats(reports, triageItems, failureReports) {
           ),
     records: records === null ? "Unavailable" : formatCount(records),
     unresolved: triage === null ? "Unavailable" : formatCount(triage.length),
-    failures: failureItems === null ? "Unavailable" : formatCount(failureItems.length),
+    failures: failureReportsRestricted
+      ? hasFailureCount
+        ? formatCount(failureReportCount)
+        : "Restricted"
+      : failureItems === null
+        ? "Unavailable"
+        : formatCount(failureItems.length),
   };
 }
 

@@ -7007,7 +7007,7 @@
     "/api/v1/report-surface": {
       "get": {
         "operationId": "getReportSurface",
-        "description": "Returns the mounted report dashboard projection for one policy domain. Failure-report rows (failureReports) are admin-only and returned empty for non-admin roles.",
+        "description": "Returns the mounted report dashboard projection for one policy domain. Failure-report rows (failureReports) are admin-only and returned empty with failureReportsRestricted set to true for non-admin roles, alongside failureReportCount.",
         "parameters": [
           {
             "$ref": "#/components/parameters/PolicyDomain"
@@ -7084,6 +7084,8 @@
                             "triageItems",
                             "triageCoverage",
                             "failureReports",
+                            "failureReportsRestricted",
+                            "failureReportCount",
                             "failureReportPrivacy"
                           ],
                           "properties": {
@@ -7117,6 +7119,15 @@
                                 "type": "object"
                               },
                               "description": "Only administrators receive failure reports. Other roles receive an empty list."
+                            },
+                            "failureReportsRestricted": {
+                              "type": "boolean",
+                              "description": "True when failure-report payloads are withheld because the caller does not hold the admin role."
+                            },
+                            "failureReportCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Total number of failure reports stored for this tenant and policy domain, including when failureReports is restricted."
                             },
                             "failureReportPrivacy": {
                               "type": "object"
