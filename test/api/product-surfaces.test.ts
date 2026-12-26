@@ -128,6 +128,13 @@ describe("authenticated product surface routes", () => {
         });
         return Promise.resolve([]);
       },
+      countFailureReports(tenantId: string, policyDomain: string) {
+        expect({ tenantId, policyDomain }).toEqual({
+          tenantId: "tenant-a",
+          policyDomain: "example.invalid",
+        });
+        return Promise.resolve(0);
+      },
       findFailureReport() {
         return Promise.resolve(null);
       },
@@ -182,23 +189,89 @@ describe("authenticated product surface routes", () => {
             "Rows received before domain-scoped triage recording are excluded; this is not total triage history.",
         },
         failureReports: [],
+        failureReportsRestricted: false,
+        failureReportCount: 0,
         failureReportPrivacy: {},
       },
     });
     expect(JSON.stringify(body)).toContain("local-part");
   });
 
-  it("omits failure reports for viewer and operator roles on report-surface", async () => {
+  it("returns failure reports and unrestricted metadata for admin roles when reports exist", async () => {
+    const adminFailureReport = { id: 42, title: "192.0.2.9", authFailure: ["dmarc"] } as never;
+    const reportSurfaces: ReportsFeatureRepository = {
+      getEvidenceAvailability: () => Promise.resolve("available"),
+      getSourceVolume: () => Promise.resolve({ rows: [], longTail: null }),
+      listAlignmentObservations: () => Promise.resolve([]),
+      listReportBrowserItems: () => Promise.resolve([]),
+      listTriageBrowserItems: () => Promise.resolve([]),
+      findReportArchiveReference: () => Promise.resolve(null),
+    };
+    const failureReports = {
+      listFailureReports: vi.fn(() => Promise.resolve([adminFailureReport])),
+      countFailureReports: vi.fn(() => Promise.resolve(1)),
+      findFailureReport: () => Promise.resolve(null),
+    };
+    const response = await handleReportSurface(
+      request("/api/v1/report-surface?policyDomain=example.invalid"),
+      {
+        ...baseDependencies(),
+        accessVerification: {
+          verifyToken: vi.fn(() =>
+            Promise.resolve(
+              attachAccessAuthorization(
+                { email: "admin@example.invalid" },
+                {
+                  identityKey: "admin@example.invalid",
+                  role: "admin",
+                  source: "identity-role",
+                  bootstrapOpen: false,
+                },
+              ),
+            ),
+          ),
+        },
+        reportSurfaces,
+        failureReports,
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(failureReports.listFailureReports).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      100,
+    );
+    await expect(response.json()).resolves.toMatchObject({
+      status: "ok",
+      data: {
+        failureReports: [{ id: 42, title: "192.0.2.9" }],
+        failureReportsRestricted: false,
+        failureReportCount: 1,
+      },
+    });
+  });
+
+  it("omits failure reports and signals restricted state with count for viewer and operator roles", async () => {
     for (const role of ["viewer", "operator"] as const) {
-      const listFailureReports = vi.fn(() => Promise.resolve([{ id: 99 } as never]));
+      const listFailureReports = vi.fn(() =>
+        Promise.resolve([
+          { id: 99, title: "192.0.2.99", originalMailFromDomain: "secret.invalid" } as never,
+        ]),
+      );
+      const countFailureReports = vi.fn(() => Promise.resolve(2));
       const reportSurfaces: ReportsFeatureRepository = {
         getEvidenceAvailability: () => Promise.resolve("available"),
-        getSourceVolume: () =>
-          Promise.resolve({ rows: [], totalMessages: 0, limit: 25, longTail: null }),
+        getSourceVolume: () => Promise.resolve({ rows: [], longTail: null }),
         listAlignmentObservations: () => Promise.resolve([]),
         listReportBrowserItems: () => Promise.resolve([]),
         listTriageBrowserItems: () => Promise.resolve([]),
         findReportArchiveReference: () => Promise.resolve(null),
+      };
+      const failureReports = {
+        listFailureReports,
+        countFailureReports,
+        findFailureReport: () => Promise.resolve(null),
       };
       const response = await handleReportSurface(
         request("/api/v1/report-surface?policyDomain=example.invalid"),
@@ -220,21 +293,23 @@ describe("authenticated product surface routes", () => {
             ),
           },
           reportSurfaces,
-          failureReports: {
-            listFailureReports,
-            findFailureReport: () => Promise.resolve(null),
-          },
+          failureReports,
         },
       );
 
       expect(response.status).toBe(200);
       expect(listFailureReports).not.toHaveBeenCalled();
-      await expect(response.json()).resolves.toMatchObject({
+      expect(countFailureReports).toHaveBeenCalledWith("tenant-a", "example.invalid");
+      const body: unknown = await response.json();
+      expect(body).toMatchObject({
         status: "ok",
         data: {
           failureReports: [],
+          failureReportsRestricted: true,
+          failureReportCount: 2,
         },
       });
+      expect(JSON.stringify(body)).not.toContain("secret.invalid");
     }
   });
 
