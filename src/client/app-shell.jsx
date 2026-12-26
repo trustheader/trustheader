@@ -5,9 +5,11 @@ import {
   CalendarDotIcon,
   CaretDownIcon,
   CaretRightIcon,
+  ClockCounterClockwiseIcon,
   DatabaseIcon,
   DownloadSimpleIcon,
   FileTextIcon,
+  GitDiffIcon,
   HardDrivesIcon,
   IdentificationCardIcon,
   ListIcon,
@@ -187,11 +189,11 @@ export const navigation = [
       { href: "/roles", label: "Access and roles", icon: UsersThreeIcon },
       { href: "/audit", label: "Audit log", icon: ListMagnifyingGlassIcon },
       { href: "/usage", label: "Storage and usage", icon: DatabaseIcon },
-      { href: "/retention", label: "Retention", icon: CalendarDotIcon },
+      { href: "/retention", label: "Retention", icon: ClockCounterClockwiseIcon },
       {
         href: "/pending-changes",
         label: "Pending changes",
-        icon: FileTextIcon,
+        icon: GitDiffIcon,
       },
     ],
   },
@@ -329,6 +331,15 @@ export default function AppShell({
       `${pathname}${domainScope.search}${hash}`,
     );
   }, [domainScope.restored, domainScope.search, pathname]);
+  useEffect(() => {
+    // Keep this aligned with the drawer breakpoint in console.css.
+    const desktop = globalThis.window.matchMedia("(min-width: 1024px)");
+    function closeAtDesktop(event) {
+      if (event.matches) setSidebarOpen(false);
+    }
+    desktop.addEventListener("change", closeAtDesktop);
+    return () => desktop.removeEventListener("change", closeAtDesktop);
+  }, []);
   useEffect(() => {
     if (sidebarOpen) {
       sidebarRef.current?.focus();
