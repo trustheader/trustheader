@@ -323,7 +323,7 @@ const FIVE_MINUTE_CRON_ALERT = processorSilence({
   kind: "five-minute-cron-missed",
   title: "Processor five-minute cron missed",
   filter:
-    '|= "inbound-evidence-retention-" | json event | event=~"inbound-evidence-retention-(completed|failed)"',
+    '|= "inbound-evidence-retention-" | json event | event=~"inbound-evidence-retention-(completed-typo|failed)"',
   window: "10m",
   summary: "Neither a completion nor a failure marked the five-minute cron in 10 minutes.",
 });
