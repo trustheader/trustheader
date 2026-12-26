@@ -1,3 +1,4 @@
+import { addMessages } from "../../data/message-counts";
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import type {
   AlignmentBreakdown,
@@ -68,10 +69,13 @@ export function rankSourceVolumes(
     bySource.set(observation.sourceIp, {
       ...current,
       providerName: current.providerName ?? observation.providerName,
-      totalMessages: current.totalMessages + observation.count,
-      passMessages: current.passMessages + (outcome === "pass" ? observation.count : 0),
-      failMessages: current.failMessages + (outcome === "fail" ? observation.count : 0),
-      unknownMessages: current.unknownMessages + (outcome === "unknown" ? observation.count : 0),
+      totalMessages: addMessages(current.totalMessages, observation.count),
+      passMessages: addMessages(current.passMessages, outcome === "pass" ? observation.count : 0),
+      failMessages: addMessages(current.failMessages, outcome === "fail" ? observation.count : 0),
+      unknownMessages: addMessages(
+        current.unknownMessages,
+        outcome === "unknown" ? observation.count : 0,
+      ),
     });
   }
 
@@ -142,7 +146,7 @@ export function buildAlignmentBreakdown(
     const dkimPass = isPass(observation.dkimEvaluated);
     const spfPass = isPass(observation.spfEvaluated);
     const bucket = outcome === "unknown" ? "unknown" : alignmentBucket(dkimPass, spfPass);
-    counts[bucket] += observation.count;
+    counts[bucket] = addMessages(counts[bucket], observation.count);
     details.push({
       ...observation,
       bucket,
@@ -161,8 +165,11 @@ export function buildAlignmentBreakdown(
 export function summariseAlignmentBuckets(
   counts: Readonly<Record<AlignmentBucketKey, number>>,
 ): Omit<AlignmentBreakdown, "details" | "authenticityOrigins"> {
-  const totalMessages = bucketOrder.reduce((total, key) => total + counts[key], counts.unknown);
-  const compliantMessages = counts.both + counts["dkim-only"] + counts["spf-only"];
+  const totalMessages = bucketOrder.reduce(
+    (total, key) => addMessages(total, counts[key]),
+    counts.unknown,
+  );
+  const compliantMessages = addMessages(counts.both + counts["dkim-only"], counts["spf-only"]);
   const failedMessages = counts.neither;
   const unknownMessages = counts.unknown;
   const projectedBucketOrder =
@@ -204,9 +211,12 @@ function addOriginTotals(
   source: ReportInclusionMessageCounts | undefined,
 ): MutableOriginCounts {
   if (source === undefined) return target;
-  target.authenticallyIncluded += source.authenticallyIncluded;
-  target.operatorIncluded += source.operatorIncluded;
-  target.unassessed += source.unassessed;
+  target.authenticallyIncluded = addMessages(
+    target.authenticallyIncluded,
+    source.authenticallyIncluded,
+  );
+  target.operatorIncluded = addMessages(target.operatorIncluded, source.operatorIncluded);
+  target.unassessed = addMessages(target.unassessed, source.unassessed);
   return target;
 }
 
@@ -215,9 +225,13 @@ function incrementOriginTotals(
   origin: ReportInclusionOrigin,
   count: number,
 ): void {
-  if (origin === "authentically-included") totals.authenticallyIncluded += count;
-  else if (origin === "operator-included") totals.operatorIncluded += count;
-  else totals.unassessed += count;
+  const key =
+    origin === "authentically-included"
+      ? "authenticallyIncluded"
+      : origin === "operator-included"
+        ? "operatorIncluded"
+        : "unassessed";
+  totals[key] = addMessages(totals[key], count);
 }
 
 function assertInclusionOrigin(value: string): asserts value is ReportInclusionOrigin {
@@ -351,5 +365,5 @@ function sum(
   rows: readonly SourceVolumeRow[],
   field: "totalMessages" | "passMessages" | "failMessages" | "unknownMessages",
 ): number {
-  return rows.reduce((total, row) => total + row[field], 0);
+  return rows.reduce((total, row) => addMessages(total, row[field]), 0);
 }

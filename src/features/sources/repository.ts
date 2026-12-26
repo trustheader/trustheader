@@ -1,13 +1,14 @@
+import { messageCountSql, messageTotalSql } from "../../data/message-counts";
 import { replaceClassificationOverrideTag } from "../../enrichment/classification-tags";
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import {
   EFFECTIVE_SOURCE_DECIDED_AT,
   EFFECTIVE_SOURCE_DECIDED_BY,
   EFFECTIVE_SOURCE_DECISION,
+  type StoredSourceDecision,
   sourceDecisionFromStored,
   sourceDecisionJoins,
   storedSourceDecision,
-  type StoredSourceDecision,
 } from "./effective-decision";
 import {
   assessForwarding,
@@ -414,28 +415,25 @@ export async function loadSourceInventory(
         source.tenant_id, source.ip, source.ptr, source.fcrdns_ok,
         source.asn, source.as_org, source.provider_key,
         source.classification, source.first_seen, source.last_seen,
-        COALESCE(
-          SUM(CASE WHEN report.id IS NOT NULL AND (
+        ${messageTotalSql(`CASE WHEN report.id IS NOT NULL AND (
             latest_override.decision = 'include'
             OR ((latest_override.decision IS NULL OR latest_override.decision = 'clear') AND (
               report.authenticity_effective_disposition IS NULL
               OR report.authenticity_effective_disposition = 'include'
             ))
-          ) THEN row.count ELSE 0 END),
-          0
-        ) AS message_count,
-        COALESCE(SUM(CASE
+          ) THEN row.count ELSE 0 END`)} AS message_count,
+        ${messageTotalSql(`CASE
           WHEN report.authenticity_effective_disposition = 'include'
             AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
-          THEN row.count ELSE 0 END), 0) AS authentically_included_messages,
-        COALESCE(SUM(CASE
+          THEN row.count ELSE 0 END`)} AS authentically_included_messages,
+        ${messageTotalSql(`CASE
           WHEN latest_override.decision = 'include'
-          THEN row.count ELSE 0 END), 0) AS operator_included_messages,
-        COALESCE(SUM(CASE
+          THEN row.count ELSE 0 END`)} AS operator_included_messages,
+        ${messageTotalSql(`CASE
           WHEN report.id IS NOT NULL
             AND report.authenticity_effective_disposition IS NULL
             AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
-          THEN row.count ELSE 0 END), 0) AS unassessed_messages
+          THEN row.count ELSE 0 END`)} AS unassessed_messages
       FROM source
       LEFT JOIN dmarc_row AS row
         ON row.tenant_id = source.tenant_id
@@ -506,7 +504,7 @@ export async function loadSourceDrilldown(
       SELECT
         row.tenant_id, row.id AS row_id, row.report_id,
         report.policy_domain, report.period_start, report.period_end,
-        row.count AS message_count, row.disposition,
+        ${messageCountSql("row.count")} AS message_count, row.disposition,
         row.dkim_evaluated, row.spf_evaluated,
         CASE
           WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'
@@ -699,7 +697,7 @@ export async function loadSourceObservationPage(
       SELECT
         row.tenant_id, row.id AS row_id, row.report_id,
         report.policy_domain, report.period_start, report.period_end,
-        row.count AS message_count, row.disposition,
+        ${messageCountSql("row.count")} AS message_count, row.disposition,
         row.dkim_evaluated, row.spf_evaluated,
         CASE
           WHEN report.authenticity_effective_disposition IS NULL THEN 'unassessed'

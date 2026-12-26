@@ -206,6 +206,30 @@ export const DURABLE_INBOX_CAPACITY_SHED_ALERT: IngestAlertDefinition = {
   },
 };
 
+const smtpAdmissionAlert: IngestAlertDefinition = {
+  stack: OBSERVABILITY_STACK,
+  uid: "dmarc-ingest-smtp-admission",
+  title: "SMTP admission budget exhausted",
+  severity: "warning",
+  for: "0m",
+  noDataState: "OK",
+  errorState: "Error",
+  queries: [
+    {
+      refId: "exhausted",
+      datasource: "logs",
+      query: `sum(count_over_time({service_name="prd-trustheader-ingest"} | json event | event="smtp-admission-exhausted" [${SPIKE_EVALUATION_RANGE}]))`,
+    },
+  ],
+  condition: { refId: "exhausted", operator: "gt", threshold: 0, unit: "count" },
+  labels: { alert_family: "ingest", alert_kind: "smtp-admission-exhausted" },
+  annotations: {
+    summary: "SMTP admission rejected mail at a sender or recipient limit.",
+    runbook:
+      "Check receipt and rejection rates against the configured SMTP budget before changing limits.",
+  },
+};
+
 function retentionBacklogQuery(completionEvent: string): string {
   // Only the daily cron attaches scheduledTime. Keep each slot's observations within its
   // own day so a late replay cannot outlive a later observed drain in the lookback.
@@ -394,6 +418,7 @@ export const INGEST_ALERT_DEFINITIONS = Object.freeze([
   DLQ_SPIKE_ALERT,
   TERMINAL_DLQ_FAILURE_ALERT,
   DURABLE_INBOX_CAPACITY_SHED_ALERT,
+  smtpAdmissionAlert,
   REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
   PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
   FIVE_MINUTE_CRON_ALERT,

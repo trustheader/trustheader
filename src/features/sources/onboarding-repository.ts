@@ -1,3 +1,4 @@
+import { addMessages, messageTotalSql } from "../../data/message-counts";
 import {
   classificationOverrideFromTags,
   isSourceClassification,
@@ -114,29 +115,29 @@ export async function loadSenderOnboardingQueue(
           CAST(report.period_start AS TEXT) || ':' ||
           CAST(report.period_end AS TEXT)
         ) AS periods_observed,
-        COALESCE(SUM(row.count), 0) AS message_count,
-        COALESCE(SUM(CASE
+        ${messageTotalSql("row.count")} AS message_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.dkim_evaluated) = 'pass' THEN row.count ELSE 0
-        END), 0) AS dkim_pass_count,
-        COALESCE(SUM(CASE
+        END`)} AS dkim_pass_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.dkim_evaluated) = 'fail' THEN row.count ELSE 0
-        END), 0) AS dkim_fail_count,
-        COALESCE(SUM(CASE
+        END`)} AS dkim_fail_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.spf_evaluated) = 'pass' THEN row.count ELSE 0
-        END), 0) AS spf_pass_count,
-        COALESCE(SUM(CASE
+        END`)} AS spf_pass_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.spf_evaluated) = 'fail' THEN row.count ELSE 0
-        END), 0) AS spf_fail_count,
-        COALESCE(SUM(CASE
+        END`)} AS spf_fail_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.dkim_evaluated) = 'pass'
             OR LOWER(row.spf_evaluated) = 'pass'
           THEN row.count ELSE 0
-        END), 0) AS auth_pass_count,
-        COALESCE(SUM(CASE
+        END`)} AS auth_pass_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.dkim_evaluated) = 'fail'
             AND LOWER(row.spf_evaluated) = 'fail'
           THEN row.count ELSE 0
-        END), 0) AS auth_fail_count
+        END`)} AS auth_fail_count
       FROM source
       ${sourceDecisionJoins("source.tenant_id", "source.ip")}
       LEFT JOIN dmarc_row AS row
@@ -220,17 +221,17 @@ export async function loadSenderInventoryForRollout(
           CAST(report.period_start AS TEXT) || ':' ||
           CAST(report.period_end AS TEXT)
         ) AS periods_observed,
-        SUM(row.count) AS message_count,
-        SUM(CASE
+        ${messageTotalSql("row.count")} AS message_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.dkim_evaluated) = 'pass'
             OR LOWER(row.spf_evaluated) = 'pass'
           THEN row.count ELSE 0
-        END) AS auth_pass_count,
-        SUM(CASE
+        END`)} AS auth_pass_count,
+        ${messageTotalSql(`CASE
           WHEN LOWER(row.dkim_evaluated) = 'fail'
             AND LOWER(row.spf_evaluated) = 'fail'
           THEN row.count ELSE 0
-        END) AS auth_fail_count
+        END`)} AS auth_fail_count
       FROM dmarc_row AS row
       INNER JOIN report
         ON report.tenant_id = row.tenant_id
@@ -302,11 +303,11 @@ function projectQueue(
       spfPassCount: 0,
       spfFailCount: 0,
     };
-    current.messageCount += row.message_count;
-    current.dkimPassCount += row.dkim_pass_count;
-    current.dkimFailCount += row.dkim_fail_count;
-    current.spfPassCount += row.spf_pass_count;
-    current.spfFailCount += row.spf_fail_count;
+    current.messageCount = addMessages(current.messageCount, row.message_count);
+    current.dkimPassCount = addMessages(current.dkimPassCount, row.dkim_pass_count);
+    current.dkimFailCount = addMessages(current.dkimFailCount, row.dkim_fail_count);
+    current.spfPassCount = addMessages(current.spfPassCount, row.spf_pass_count);
+    current.spfFailCount = addMessages(current.spfFailCount, row.spf_fail_count);
     if (row.policy_domain !== null && row.period_start !== null && row.period_end !== null) {
       current.domains.push(
         Object.freeze({

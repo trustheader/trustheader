@@ -240,6 +240,7 @@ export function createIngestHandler({
         throw error;
       }
       if (admission.disposition === "reject") {
+        logger.warn("smtp-admission-exhausted", edgeContext, { outcome: "rejected" });
         logger.info("request-received", edgeContext, {
           reportType: "unknown",
           outcome: "rejected",

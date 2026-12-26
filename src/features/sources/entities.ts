@@ -1,4 +1,5 @@
 import type { PublicSuffixIndex } from "../../assessment/checks/dmarc/public-suffix";
+import { addMessages, messageTotalSql } from "../../data/message-counts";
 import { PLATFORM_SEEDS } from "../../enrichment/platform-seeds";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type { SourceDecision } from "./model";
@@ -88,26 +89,26 @@ export async function loadSourceEntitiesPage(
              entity.decision_conflict, decision.decision,
              source.ip AS source_ip, source.ptr, source.asn, source.as_org,
              source.first_seen, source.last_seen,
-             COALESCE(SUM(CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END), 0) AS message_count,
-             COALESCE(SUM(CASE
+             ${messageTotalSql("CASE WHEN report.id IS NOT NULL THEN row.count ELSE 0 END")} AS message_count,
+             ${messageTotalSql(`CASE
                WHEN report.id IS NOT NULL
                  AND (row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass')
-               THEN row.count ELSE 0 END), 0) AS passing_messages
-             , COALESCE(SUM(CASE
+               THEN row.count ELSE 0 END`)} AS passing_messages
+             , ${messageTotalSql(`CASE
                WHEN report.id IS NOT NULL
                  AND row.dkim_evaluated = 'pass' AND row.spf_evaluated = 'fail'
-               THEN row.count ELSE 0 END), 0) AS forwarding_messages
-             , COALESCE(SUM(CASE
+               THEN row.count ELSE 0 END`)} AS forwarding_messages
+             , ${messageTotalSql(`CASE
                WHEN report.authenticity_effective_disposition IS NOT NULL
                  AND (latest_override.decision IS NULL OR latest_override.decision = 'clear')
-               THEN row.count ELSE 0 END), 0) AS authentically_included_messages
-             , COALESCE(SUM(CASE
+               THEN row.count ELSE 0 END`)} AS authentically_included_messages
+             , ${messageTotalSql(`CASE
                WHEN latest_override.decision = 'include'
-               THEN row.count ELSE 0 END), 0) AS operator_included_messages
-             , COALESCE(SUM(CASE
+               THEN row.count ELSE 0 END`)} AS operator_included_messages
+             , ${messageTotalSql(`CASE
                WHEN report.id IS NOT NULL
                  AND report.authenticity_effective_disposition IS NULL
-               THEN row.count ELSE 0 END), 0) AS unassessed_messages
+               THEN row.count ELSE 0 END`)} AS unassessed_messages
         FROM source_entity AS entity
         INNER JOIN source_entity_address AS address
           ON address.tenant_id = entity.tenant_id
@@ -168,9 +169,18 @@ export async function loadSourceEntitiesPage(
       const first = entityRows[0];
       if (first === undefined) throw new Error("Source entity projection is empty.");
       const addresses = Object.freeze(entityRows.map(addressFromRow));
-      const messageCount = addresses.reduce((sum, address) => sum + address.messageCount, 0);
-      const passingMessages = addresses.reduce((sum, address) => sum + address.passingMessages, 0);
-      const forwardingMessages = entityRows.reduce((sum, row) => sum + row.forwarding_messages, 0);
+      const messageCount = addresses.reduce(
+        (sum, address) => addMessages(sum, address.messageCount),
+        0,
+      );
+      const passingMessages = addresses.reduce(
+        (sum, address) => addMessages(sum, address.passingMessages),
+        0,
+      );
+      const forwardingMessages = entityRows.reduce(
+        (sum, row) => addMessages(sum, row.forwarding_messages),
+        0,
+      );
       const compliancePercent = sourceEntityCompliance(passingMessages, messageCount);
       const authenticityOrigins = sumAuthenticityOrigins(entityRows);
       return Object.freeze({
@@ -324,9 +334,12 @@ function sumAuthenticityOrigins(
     const origins = originCountsFromRow(row);
     if (origins === undefined) continue;
     present = true;
-    totals.authenticallyIncluded += origins.authenticallyIncluded;
-    totals.operatorIncluded += origins.operatorIncluded;
-    totals.unassessed += origins.unassessed;
+    totals.authenticallyIncluded = addMessages(
+      totals.authenticallyIncluded,
+      origins.authenticallyIncluded,
+    );
+    totals.operatorIncluded = addMessages(totals.operatorIncluded, origins.operatorIncluded);
+    totals.unassessed = addMessages(totals.unassessed, origins.unassessed);
   }
   return present ? totals : undefined;
 }

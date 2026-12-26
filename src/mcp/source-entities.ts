@@ -1,3 +1,4 @@
+import { messageTotalSql } from "../data/message-counts";
 import { sourceEntityCompliance } from "../features/sources/entities";
 import type { SourceDatabase } from "../features/sources/repository";
 
@@ -42,9 +43,9 @@ const linkedEntities = `
   )`;
 
 const messageTotals = `
-  SUM(CASE WHEN r.id IS NOT NULL THEN d.count ELSE 0 END) AS message_count,
-  SUM(CASE WHEN r.id IS NOT NULL AND (d.dkim_evaluated = 'pass' OR d.spf_evaluated = 'pass')
-           THEN d.count ELSE 0 END) AS passing_messages`;
+  ${messageTotalSql("CASE WHEN r.id IS NOT NULL THEN d.count ELSE 0 END")} AS message_count,
+  ${messageTotalSql(`CASE WHEN r.id IS NOT NULL AND (d.dkim_evaluated = 'pass' OR d.spf_evaluated = 'pass')
+           THEN d.count ELSE 0 END`)} AS passing_messages`;
 
 const observations = `
   LEFT JOIN dmarc_row d ON d.tenant_id = a.tenant_id AND d.source_ip = a.source_ip
@@ -65,8 +66,8 @@ export async function sourceSummaries(
       ORDER BY e.name, e.entity_key LIMIT ? OFFSET ?
     )
     SELECT e.*, decision.decision, ${messageTotals},
-      SUM(CASE WHEN r.id IS NOT NULL AND d.dkim_evaluated = 'pass' AND d.spf_evaluated = 'fail'
-               THEN d.count ELSE 0 END) AS forwarding_messages,
+      ${messageTotalSql(`CASE WHEN r.id IS NOT NULL AND d.dkim_evaluated = 'pass' AND d.spf_evaluated = 'fail'
+               THEN d.count ELSE 0 END`)} AS forwarding_messages,
       COUNT(DISTINCT a.source_ip) AS address_count
     FROM selected e
     JOIN source_entity_address a ON a.tenant_id = e.tenant_id AND a.entity_key = e.entity_key

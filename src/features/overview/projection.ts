@@ -1,12 +1,13 @@
+import { addMessages } from "../../data/message-counts";
 import type {
   OverviewActivityItem,
   OverviewAlertActivityInput,
   OverviewAssessmentActivityInput,
   OverviewAssessmentDayInput,
   OverviewAttentionItem,
-  OverviewFeedItem,
   OverviewAuthenticityOrigins,
   OverviewDomainInput,
+  OverviewFeedItem,
   OverviewInput,
   OverviewModel,
   OverviewReportActivityInput,
@@ -144,10 +145,7 @@ function addRollup(population: PopulationAccumulator, row: OverviewRollupInput):
   if (!Number.isSafeInteger(weightedMessages)) {
     throw new Error("overview weighted message count is unsafe");
   }
-  population.messageVolume += weightedMessages;
-  if (!Number.isSafeInteger(population.messageVolume)) {
-    throw new Error("overview message volume is unsafe");
-  }
+  population.messageVolume = addMessages(population.messageVolume, weightedMessages);
   population.sources.add(row.sourceIp);
 
   const outcome = alignmentOutcome(
@@ -155,16 +153,9 @@ function addRollup(population: PopulationAccumulator, row: OverviewRollupInput):
     evaluatedResult(row.spfEvaluated),
   );
   if (outcome === "unknown") return;
+  // Keep the ratio inputs at the same scale. Only volume is exposed as a count.
   population.evaluatedMessages += weightedMessages;
-  if (!Number.isSafeInteger(population.evaluatedMessages)) {
-    throw new Error("overview evaluated message count is unsafe");
-  }
-  if (outcome === "pass") {
-    population.alignedMessages += weightedMessages;
-    if (!Number.isSafeInteger(population.alignedMessages)) {
-      throw new Error("overview aligned message count is unsafe");
-    }
-  }
+  if (outcome === "pass") population.alignedMessages += weightedMessages;
 }
 
 function projectPopulation(population: PopulationAccumulator): OverviewTrafficPopulation {

@@ -42,10 +42,8 @@ const authenticationIdentityHeaderNames = new Set([
   "arc-authentication-results",
   "arc-seal",
 ]);
-const authenticationPropertyMailboxLocalPart =
-  /(\b[a-z][a-z0-9-]*(?:\s*\.\s*[a-z][a-z0-9-]*)?\s*=\s*)(?:"(?:\\.|[^"\\])*"|[^\s<>",;()@]+)@/giu;
-const standaloneMailboxLocalPart =
-  /(^|[\s()<>{}\x5b\x5d,;:"'])(?:"(?:\\.|[^"\\])*"|[^\s<>",;()@]+)@/giu;
+const propertyPrefix = /\b[a-z][a-z0-9-]*((?:\s*\.\s*[a-z][a-z0-9-]*)?\s*=\s*)?/giu;
+const mailboxDelimiter = /[\s()<>{}\x5b\x5d,;:"']/gu;
 const extractedSenderIdentities = new WeakMap<
   ExtractedInboundCopy,
   { readonly outer: InboundSenderIdentity | null; readonly embedded: InboundSenderIdentity | null }
@@ -277,9 +275,43 @@ function append(headers: MutableHeaders, name: string, value: string, continuati
  * so verdict semantics survive without inventing a replacement mailbox.
  */
 function redactAuthenticationHeaderLocalParts(value: string): string {
-  return value
-    .replace(authenticationPropertyMailboxLocalPart, "$1")
-    .replace(standaloneMailboxLocalPart, "$1");
+  return stripLocalParts(stripLocalParts(value, propertyPrefix), mailboxDelimiter);
+}
+
+function stripLocalParts(value: string, prefix: RegExp): string {
+  const bare = /[^\s<>",;()@]+/uy;
+  const quoted = /"(?:\\.|[^"\\])*"@/uy;
+  let bareEnd = 0;
+  let retainedFrom = 0;
+  const parts: string[] = [];
+  function visit(start: number) {
+    let end: number;
+    if (value[start] === '"') {
+      quoted.lastIndex = start;
+      if (!quoted.test(value)) return;
+      end = quoted.lastIndex;
+    } else {
+      // Every suffix of a bare token has the same terminator.
+      if (start >= bareEnd) {
+        bare.lastIndex = start;
+        if (!bare.test(value)) return;
+        bareEnd = bare.lastIndex;
+      }
+      if (value[bareEnd] !== "@") return;
+      end = bareEnd + 1;
+    }
+    parts.push(value.slice(retainedFrom, start));
+    retainedFrom = end;
+    prefix.lastIndex = end;
+  }
+  prefix.lastIndex = 0;
+  if (prefix === mailboxDelimiter) visit(0);
+  for (let match = prefix.exec(value); match; match = prefix.exec(value)) {
+    if (prefix === propertyPrefix && match[1] === undefined) continue;
+    visit(prefix.lastIndex);
+  }
+  parts.push(value.slice(retainedFrom));
+  return parts.join("");
 }
 
 /**

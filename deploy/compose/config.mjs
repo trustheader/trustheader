@@ -238,7 +238,11 @@ function applicationWorker(manifest, service, env, outbound) {
 const header =
   'using Workerd = import "/workerd/workerd.capnp";\nconst config :Workerd.Config = (\n';
 
-export function renderServeConfig(manifest, env, { dataDirectory, accessCa, warn } = {}) {
+export function renderServeConfig(
+  manifest,
+  env,
+  { dataDirectory, accessCa, issuerAddress, warn } = {},
+) {
   requireEnvironment(env, { warn });
   const consumers = Object.fromEntries(
     manifest.consumers.map(({ queue, ...settings }) => [
@@ -290,10 +294,12 @@ export function renderServeConfig(manifest, env, { dataDirectory, accessCa, warn
     bundledWorker("ratelimit"),
   ];
   // Only the app fetches the Access signing keys, so only it is given the extra trust.
-  if (accessCa)
+  if (accessCa) {
+    const allow = issuerAddress ? `["public", ${capnpText(`${issuerAddress}/32`)}]` : '["public"]';
     services.push(
-      `(name = "app-outbound", network = (allow = ["public", "private"], tlsOptions = (trustBrowserCas = true, trustedCertificates = [${capnpText(accessCa)}])))`,
+      `(name = "app-outbound", network = (allow = ${allow}, tlsOptions = (trustBrowserCas = true, trustedCertificates = [${capnpText(accessCa)}])))`,
     );
+  }
   const socket = (name, service) =>
     `(name = "${name}", address = "*:${PORTS[name]}", http = (), service = "${service}")`;
   return `${header}  services = ${list(services)},

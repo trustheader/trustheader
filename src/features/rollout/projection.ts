@@ -3,6 +3,7 @@ import {
   type ParsedDmarcRecord,
   parseDmarcRecord,
 } from "../../assessment/checks/dmarc/record";
+import { addMessages } from "../../data/message-counts";
 import type { ReportInclusionMessageCounts, ReportInclusionOrigin } from "../../shared/types";
 import { blockerCountBySource, type SourceEntity } from "../sources/entities";
 import {
@@ -15,8 +16,8 @@ import {
   DEFAULT_STALLED_STAGE_DAYS,
   ENFORCEMENT_OBSERVATION_DAYS,
   type RolloutAssessment,
-  type RolloutBlocker,
   type RolloutBlockedSpoofing,
+  type RolloutBlocker,
   type RolloutDelegation,
   type RolloutImpactSender,
   type RolloutInventory,
@@ -220,13 +221,15 @@ function projectBlockedSpoofing(
       return [
         Object.freeze({
           sourceIp,
-          messageCount: sourceRows.reduce((sum, row) => sum + row.messageCount, 0),
+          messageCount: sourceRows.reduce((sum, row) => addMessages(sum, row.messageCount), 0),
           blockedMessages: sourceRows.reduce(
             (sum, row) =>
-              sum +
-              (row.disposition === "reject" || row.disposition === "quarantine"
-                ? row.messageCount
-                : 0),
+              addMessages(
+                sum,
+                row.disposition === "reject" || row.disposition === "quarantine"
+                  ? row.messageCount
+                  : 0,
+              ),
             0,
           ),
         }),
@@ -264,7 +267,7 @@ function projectSenderRemediations(
     if (bySource.has(sourceIp)) continue;
     const sourceRows = reportRows.filter((row) => row.sourceIp === sourceIp);
     bySource.set(sourceIp, {
-      messageCount: sourceRows.reduce((total, row) => total + row.messageCount, 0),
+      messageCount: sourceRows.reduce((total, row) => addMessages(total, row.messageCount), 0),
       sender: sourceRows[0]?.sender ?? null,
       blockerKinds: new Set<RolloutBlocker["kind"]>(),
     });
@@ -631,15 +634,15 @@ function projectPolicyImpact(
   >();
 
   for (const row of rows) {
-    observedMessages += row.messageCount;
+    observedMessages = addMessages(observedMessages, row.messageCount);
     const outcome = evaluatedOutcome(row.dkimEvaluated, row.spfEvaluated);
     if (outcome === "unknown") {
-      unknownMessages += row.messageCount;
+      unknownMessages = addMessages(unknownMessages, row.messageCount);
       continue;
     }
-    evaluatedMessages += row.messageCount;
+    evaluatedMessages = addMessages(evaluatedMessages, row.messageCount);
     if (outcome !== "fail") continue;
-    failedMessages += row.messageCount;
+    failedMessages = addMessages(failedMessages, row.messageCount);
     const key = `${row.sourceIp}\u0000${row.sender}`;
     const current = bySender.get(key) ?? {
       sourceIp: row.sourceIp,
@@ -647,7 +650,7 @@ function projectPolicyImpact(
       messageCount: 0,
       reasons: new Set<string>(),
     };
-    current.messageCount += row.messageCount;
+    current.messageCount = addMessages(current.messageCount, row.messageCount);
     current.reasons.add(failureReason(row.dkimEvaluated, row.spfEvaluated));
     bySender.set(key, current);
   }
@@ -699,11 +702,11 @@ function reportInclusionCounts(
   };
   for (const row of rows) {
     if (row.inclusionOrigin === "authentically-included") {
-      counts.authenticallyIncluded += row.messageCount;
+      counts.authenticallyIncluded = addMessages(counts.authenticallyIncluded, row.messageCount);
     } else if (row.inclusionOrigin === "operator-included") {
-      counts.operatorIncluded += row.messageCount;
+      counts.operatorIncluded = addMessages(counts.operatorIncluded, row.messageCount);
     } else {
-      counts.unassessed += row.messageCount;
+      counts.unassessed = addMessages(counts.unassessed, row.messageCount);
     }
   }
   return Object.freeze(counts);
