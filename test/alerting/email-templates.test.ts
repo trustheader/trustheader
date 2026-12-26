@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   type AlertEmailInput,
   type AlertEmailTemplateKind,
+  alertEmailLinks,
   alertEmailTemplateKind,
   renderAlertDispatchEmail,
   renderAlertEmail,
@@ -507,6 +508,40 @@ describe("TrustHeader email templates", () => {
     );
   });
 
+  it.each([
+    [
+      "https://app.example.invalid/alerts?tab=history&policyDomain=other.example.invalid#history",
+      "https://app.example.invalid/scheduled-exports",
+    ],
+    ["/alerts?tab=history", "/scheduled-exports"],
+    ["//other.example.invalid/alerts", null],
+    ["https://fixture:placeholder@app.example.invalid/alerts", null],
+  ])(
+    "aligns the scheduled export action with the application route from %s",
+    (surfaceHref, expected) => {
+      const rendered = renderAlertDispatchEmail(
+        scheduledSummaryEvent(null, [
+          {
+            label: "Formatted summary",
+            filename: "summary.html",
+            href: "/api/v1/scheduled-exports/synthetic/artifacts/summary",
+          },
+        ]),
+        { ...alertEmailLinks("https://app.example.invalid/alerts"), surfaceHref },
+      );
+      const action = /<a href="([^"]+)"[^>]*>Open scheduled exports &rarr;/u;
+      expect(action.exec(rendered.html)?.[1]).toBe(expected ?? "#");
+      expect(rendered.text.split("\n")).toContain(
+        `Open scheduled exports: ${expected ?? "Unavailable"}`,
+      );
+      expect(rendered.text).toContain("Scope: example.invalid");
+      expect(rendered.text).toContain("/api/v1/scheduled-exports/synthetic/artifacts/summary");
+      expect(rendered.text).toContain(
+        "Manage alert settings: https://app.example.invalid/alerts?tab=rules",
+      );
+    },
+  );
+
   it("renders the structured periodic summary as escaped HTML and plain text", () => {
     const event = {
       tenantId: "default",
@@ -654,7 +689,7 @@ describe("TrustHeader email templates", () => {
     expect(unavailable.text).toContain("Quiet since: Unavailable");
   });
 
-  it("renders a useful daily digest from snapshotted members without raw details", () => {
+  it("aligns the daily digest action with unfiltered alert history and keeps scoped findings", () => {
     const rendered = renderDailyDigestEmail(
       {
         digestId: "digest-1",
@@ -694,9 +729,25 @@ describe("TrustHeader email templates", () => {
           },
         ],
       },
-      links,
+      alertEmailLinks("https://app.example.invalid/alerts"),
     );
 
+    const history = "https://app.example.invalid/alerts?tab=history";
+    const action = /<a href="([^"]+)"[^>]*>Review alert history &rarr;/u;
+    expect(action.exec(rendered.html)?.[1]).toBe(history);
+    expect(rendered.text.split("\n")).toContain(`Review alert history: ${history}`);
+    const finding = (title: string) =>
+      rendered.text.split("\n").find((line) => line.includes(title));
+    expect(finding("Authentication failure spike")).toMatch(
+      /\(https:\/\/app\.example\.invalid\/alerts\?tab=history&policyDomain=example\.invalid\)$/u,
+    );
+    expect(rendered.html).toContain(`href="${history}&amp;policyDomain=example.invalid"`);
+    expect(finding("Ingest pipeline health")).toMatch(
+      /\(https:\/\/app\.example\.invalid\/alerts\?tab=history\)$/u,
+    );
+    expect(rendered.text).toContain(
+      "Manage alert settings: https://app.example.invalid/alerts?tab=rules",
+    );
     expect(rendered.subject).toContain("daily");
     expect(rendered.text).toContain("example.invalid");
     expect(rendered.text).toContain("Authentication failure spike");
