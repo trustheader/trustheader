@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.2.0](https://github.com/trustheader/trustheader/compare/v1.1.8...v1.2.0) (2026-12-26)
+
+
+### Features
+
+* **alerts:** update delivery channels and scope store reads to alert routes ([#190](https://github.com/trustheader/trustheader/issues/190)) ([0e3f15b](https://github.com/trustheader/trustheader/commit/0e3f15ba3042a030257ec11c41ec908975a91699))
+
+
+### Bug Fixes
+
+* **client:** announce status and restore visible keyboard focus ([#182](https://github.com/trustheader/trustheader/issues/182)) ([a86ac60](https://github.com/trustheader/trustheader/commit/a86ac60989aeefe815f7be4ca2951bb07a158d3e))
+* **client:** retain report context and label navigation destinations ([#189](https://github.com/trustheader/trustheader/issues/189)) ([931bdde](https://github.com/trustheader/trustheader/commit/931bdde729c1790922af226469f139c606fc7043))
+* **deps:** update dependency @m7kni/ui to v3.1.1 ([#173](https://github.com/trustheader/trustheader/issues/173)) ([c030a6c](https://github.com/trustheader/trustheader/commit/c030a6c7df5e25790c9ccaad66f9a9357550dad6))
+* **deps:** update dependency @m7kni/ui to v3.2.0 ([#176](https://github.com/trustheader/trustheader/issues/176)) ([206b09a](https://github.com/trustheader/trustheader/commit/206b09ae48b58de021547cc803d8a915e1f78e3c))
+
+
+### Documentation
+
+* refresh documentation for changes since v1.1.8 ([#193](https://github.com/trustheader/trustheader/issues/193)) ([69b81b5](https://github.com/trustheader/trustheader/commit/69b81b5694dcb9fe46cab59d2e5ad82fa2a62e84))
+
+
+### Build & CI
+
+* isolate main builds and attach tested dependency evidence to releases ([#180](https://github.com/trustheader/trustheader/issues/180)) ([5e13fba](https://github.com/trustheader/trustheader/commit/5e13fbac64d83ea77d7f4a332700c3e42afc77b3))
+* run operational alert queries in the required Docker job ([#186](https://github.com/trustheader/trustheader/issues/186)) ([ffc6867](https://github.com/trustheader/trustheader/commit/ffc6867f54906cfaa83cccf2f931caae63c2f995))
+
+
+### Miscellaneous
+
+* **deps:** update cloudflare toolchain ([#70](https://github.com/trustheader/trustheader/issues/70)) ([b33d518](https://github.com/trustheader/trustheader/commit/b33d5188f5f7cbeaff44fccf1f56bb5a987f72e4))
+* **deps:** update dependency minimatch to v11.0.24 ([#174](https://github.com/trustheader/trustheader/issues/174)) ([17bf811](https://github.com/trustheader/trustheader/commit/17bf811c2bc91ccf6eba9594160b8a4f7cbf15c5))
+* **deps:** update dependency minimatch to v11.0.26 ([#175](https://github.com/trustheader/trustheader/issues/175)) ([27f91be](https://github.com/trustheader/trustheader/commit/27f91be4d2238d45251be7ebf16bdc9f3e6f8d9a))
+* **deps:** update dependency minimatch to v11.0.27 ([#177](https://github.com/trustheader/trustheader/issues/177)) ([b9f3e7c](https://github.com/trustheader/trustheader/commit/b9f3e7c4bc33e44cac2aed349f204f644577fbd8))
+* **deps:** update dependency rknightion/.github to v1.65.1 ([#172](https://github.com/trustheader/trustheader/issues/172)) ([235b5aa](https://github.com/trustheader/trustheader/commit/235b5aa2f66df71d85de87d8b9e8470b08b55998))
+* **deps:** update dependency rknightion/.github to v1.65.3 ([#187](https://github.com/trustheader/trustheader/issues/187)) ([f50817c](https://github.com/trustheader/trustheader/commit/f50817cdf3063999ae825691fb54cede4b1ac4be))
+* **deps:** update non-major dependency updates ([#170](https://github.com/trustheader/trustheader/issues/170)) ([ddaec8c](https://github.com/trustheader/trustheader/commit/ddaec8cefdc0fabcca4adc7ae33957b613f0f388))
+
 ## [1.1.8](https://github.com/trustheader/trustheader/compare/v1.1.7...v1.1.8) (2026-12-25)
 
 
