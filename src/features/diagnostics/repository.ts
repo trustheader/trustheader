@@ -83,12 +83,12 @@ export type DiagnosticsDualRead =
 export interface DiagnosticsThroughputRow {
   readonly key: string;
   readonly label: string;
-  readonly state: "observed" | "expected-empty";
+  readonly state: "observed" | "expected-empty" | "unknown";
   readonly received: number | null;
   readonly parsed: number;
-  readonly deduped: null;
-  readonly failed: null;
-  readonly unknown: null;
+  readonly deduped: number | null;
+  readonly failed: number | null;
+  readonly unknown: number | null;
   readonly detail: string | null;
 }
 
@@ -712,24 +712,48 @@ function throughputRows(
     const parsed = nonnegativeInteger(row.parsed, `${kind} parsed count`);
     const received =
       kind === "reporter" ? nonnegativeInteger(row.received, "reporter received count") : null;
-    const inactiveDomain = kind === "domain" && row.is_active === 0;
     if (kind === "domain" && row.is_active !== 0 && row.is_active !== 1) {
       throw new Error("diagnostics domain active state is invalid");
     }
+    const state = throughputState(kind, row.is_active, parsed);
     return {
       key: `${kind}:${label}`,
       label,
-      state: inactiveDomain ? "expected-empty" : "observed",
+      state,
       received,
       parsed,
       deduped: null,
       failed: null,
       unknown: null,
-      detail: inactiveDomain
-        ? "This monitored domain is inactive, so zero parsed reports are expected. Receipt totals are unavailable."
-        : "Received and parsed payloads are measured at the retained receipt boundary; other outcomes remain unavailable per reporter.",
+      detail: throughputDetail(kind, state),
     };
   });
+}
+
+function throughputState(
+  kind: "reporter" | "domain",
+  isActive: unknown,
+  parsed: number,
+): DiagnosticsThroughputRow["state"] {
+  if (kind === "reporter") return "observed";
+  if (isActive === 0) return "expected-empty";
+  return parsed > 0 ? "observed" : "unknown";
+}
+
+function throughputDetail(
+  kind: "reporter" | "domain",
+  state: DiagnosticsThroughputRow["state"],
+): string {
+  if (kind === "reporter") {
+    return "Received and parsed payloads are measured at the retained receipt boundary; other outcomes remain unavailable per reporter.";
+  }
+  if (state === "expected-empty") {
+    return "This monitored domain is inactive, so zero parsed reports are expected. Receipt totals are unavailable.";
+  }
+  if (state === "observed") {
+    return "Parsed reports are counted from stored reports in this window. Receipt and triage totals are unavailable per domain.";
+  }
+  return "No parsed reports were stored for this active domain in this window. Receipt and triage totals are unavailable per domain; check Reports → Needs triage for domain-attributed triage rows.";
 }
 
 function requiredTenant(value: string): string {

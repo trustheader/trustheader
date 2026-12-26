@@ -80,47 +80,64 @@ The `ingest` Worker is the anonymous entry point third-party mail infrastructure
 [Hostile input handling](../ingest/hostile-input.md) for what it accepts and what it rejects on
 sight, and why.
 
-Open the **Diagnostics** page in the authenticated application. It shows a 30-day window of pipeline
-totals, split by category — including payloads that were structurally invalid, non-report, or from an
-unavailable dependency — and throughput broken down by reporter and by domain
-(`src/client/diagnostics.jsx`, backed by `GET /api/v1/diagnostics`). If the domain you are
-investigating shows zero throughput across the whole window, nothing reached this platform for it at
-all — return to Steps 1 and 2. If it shows throughput but also a non-zero rejection category, continue
-to [Step 5](#step-5-check-triage).
+Open the **Diagnostics** page in the authenticated application (`src/client/diagnostics.jsx`, backed by
+`GET /api/v1/diagnostics`). It shows a 30-day window of tenant-wide pipeline totals, unresolved
+provenance, retained payload classifications, and throughput grouped **By reporter** and
+**By domain**.
+
+In **By domain**, TrustHeader counts **stored parsed reports only** - per-domain receipt and
+triage counts remain `Unknown` (`null` in the API). An active monitored domain with zero parsed
+reports shows **Unknown**, not **Observed**, so zero in **By domain** does not prove nothing
+reached the platform.
+
+Check the tenant-wide totals ("Received items matched to monitored domains", "Active unresolved
+payloads", and "Retained payload classification") and **By reporter** received counts to see whether
+payloads are arriving at all. Then continue to
+[Step 4](#step-4-check-whether-anything-reached-the-archive) and
+[Step 5](#step-5-check-triage) to separate upstream silence from archived payloads that failed
+processing.
 
 ## Step 4: check whether anything reached the archive
 
-Every payload that clears admission is archived to R2 before anything else happens to it — archiving
-happens ahead of parsing, so a payload that reached the archive proves ingest is receiving mail, even
-if everything downstream of it is broken.
+Every payload that clears admission is archived to R2 before parsing, and `ingest_receipt_event`
+records the receipt at that boundary. A payload that reached the archive proves ingest received mail
+even if downstream parsing failed.
 
-There is no direct operator route to browse the archive by domain. Use the Diagnostics page's
-reporter and domain throughput tables (Step 3) as the proxy: non-zero throughput for a domain means
-payloads for it reached the archive.
+There is no direct operator route to browse raw R2 archive objects by domain, and Diagnostics
+**By domain** measures parsed reports only - it cannot confirm or rule out R2 archival for a
+domain whose payloads failed before a report was stored. Use the tenant-wide Diagnostics totals
+("Received items matched to monitored domains" and **By reporter** received counts in Step 3), and
+check **Review unresolved dead letters (admin)** (`GET /api/v1/diagnostics/dead-letters`), to see
+whether payloads are reaching the archive at all.
 
 ## Step 5: check triage
 
-Payloads the pipeline could not turn into a report land in an internal triage record rather than
-being silently dropped — malformed input, an unsupported or unmonitored recipient, a duplicate, a
-missing archive object, or a rollup failure are all recorded there with a specific `kind` and an
-error code (`src/storage/triage.ts`). There is no dedicated API route for browsing triage rows
-directly; the Diagnostics categories in Step 3 are the aggregate view of the same table.
+Payloads the pipeline could not turn into a report land in `ingest_triage` with a `kind` and an
+error code (`src/storage/triage.ts`).
 
-If Diagnostics shows a non-zero count in the "Structurally invalid or non-report" or "Standards-shaped
-parser or routing gap" categories for the affected domain's window, the reports arrived but failed to
-parse or classify — that points at a parser or format issue rather than a routing one, and is outside
-this runbook's scope; see [Parsers](../ingest/parsers.md).
+To inspect unresolved arrivals attributed to one monitored domain, open **Monitoring → Reports**,
+choose the domain, and open **Needs triage** (powered by `GET /api/v1/report-surface`, which
+returns `triageItems` and `triageCoverage` - see
+[Triage unresolved arrivals for one domain](../operators/domain-report-triage.md)).
+
+Historical rows received before domain-scoped triage recording, and payloads that failed decoding
+or parsing before a policy domain could be established without inference, have no recorded
+`policy_domain` and stay outside the domain-scoped **Needs triage** list. For tenant-wide
+failures including those unkeyed rows, check the Diagnostics categories in Step 3 ("Structurally
+invalid or non-report", "Standards-shaped parser or routing gap", and "Looked like a report, but
+none was stored") or **Review unresolved dead letters (admin)**. If those point to a parser or
+format issue rather than DNS or routing, see [Parsers](../ingest/parsers.md).
 
 ## Step 6: check whether the queue is draining
 
 The `processor` Worker consumes the ingest queue and has no HTTP surface of its own — it cannot be
 queried directly. Its effect is visible only through what it produces: rows in triage (Step 5),
-receipt events (Step 7), and stored reports. If Diagnostics shows payloads reaching the archive
-(Step 4) but nothing progressing to a stored report and no corresponding triage entry, that is
-consistent with a stuck or backlogged queue rather than a rejection — this is a platform-operator
-question outside what this runbook can resolve from the outside. Stop here and involve whoever
-operates the Cloudflare account; do not attempt to infer or fix Worker-level queue backpressure from
-the dashboard alone.
+receipt events (Step 7), and stored reports. If Diagnostics shows tenant-wide payloads reaching
+ingest and the archive (Step 4) without progressing to a stored report or corresponding triage
+entry, that is consistent with a stuck or backlogged queue rather than a rejection - this is a
+platform-operator question outside what this runbook can resolve from the outside. Stop here and
+involve whoever operates the Cloudflare account; do not attempt to infer or fix Worker-level queue
+backpressure from the dashboard alone.
 
 ## Step 7: check receipt events
 
@@ -132,10 +149,10 @@ directly; they currently only surface in aggregate through the Diagnostics categ
 
 ## If none of this explains the gap
 
-If Diagnostics shows genuinely nothing for the domain across the full 30-day window, and Steps 1 and
-2 both check out, the most likely explanation is the honest one from the top of this page: no
-reporter has sent anything to report on. That is not a defect. If you have independent evidence that
-mail was sent and reports should exist — for example a reporter's own delivery confirmation — and
-this page still shows nothing, stop and involve whoever operates the Cloudflare account; diagnosing a
-loss between the reporting domain's mail server and this platform's `ingest` Worker requires access
-this runbook does not have.
+If tenant-wide Diagnostics shows no arrivals or unresolved triage for the full 30-day window, the
+domain's **Needs triage** queue is empty, and Steps 1 and 2 both check out, the most likely
+explanation is the honest one from the top of this page: no reporter has sent anything to report on.
+That is not a defect. If you have independent evidence that mail was sent and reports should exist —
+for example a reporter's own delivery confirmation — and this page still shows nothing, stop and
+involve whoever operates the Cloudflare account; diagnosing a loss between the reporting domain's
+mail server and this platform's `ingest` Worker requires access this runbook does not have.
