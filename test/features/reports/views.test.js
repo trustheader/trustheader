@@ -85,6 +85,164 @@ describe("reports feature views", () => {
     expect(markup).toContain("Choose a supported report file type.");
   });
 
+  it("uses honest pending wording instead of misstating report type before parsing finishes", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: "example.invalid",
+        busy: false,
+        outcomes: [
+          {
+            id: "gz-queued",
+            fileName: "report.xml.gz",
+            state: "complete",
+            outcome: {
+              source: "operator-upload",
+              objectKey: "raw/unknown/2026-08-19/01K00000000000000000000002.gz",
+              detectedFormat: "unknown",
+              rawSize: 512,
+              sha256: "d".repeat(64),
+              queued: true,
+              rejectedReason: null,
+              selectedPolicyDomain: "example.invalid",
+              parseStatus: "pending",
+              statusDetail:
+                "Queued for parsing. Report type and policy domain are not yet known until parsing finishes.",
+            },
+            parseResult: { status: "pending" },
+          },
+          {
+            id: "xml-queued",
+            fileName: "report.xml",
+            state: "complete",
+            outcome: {
+              source: "operator-upload",
+              objectKey: "raw/dmarc-aggregate/2026-08-19/01K00000000000000000000003.xml",
+              detectedFormat: "dmarc-aggregate",
+              rawSize: 256,
+              sha256: "e".repeat(64),
+              queued: true,
+              rejectedReason: null,
+              selectedPolicyDomain: "example.invalid",
+              parseStatus: "pending",
+              statusDetail:
+                "Queued for parsing. Report type and policy domain are not yet known until parsing finishes.",
+            },
+            parseResult: { status: "pending" },
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(markup).not.toContain("Detected report type");
+    expect(markup).not.toContain("<dd>unknown</dd>");
+    expect(markup).toContain("Not yet known (pending parse)");
+    expect(markup).toContain("Pending parse (pre-parse hint: dmarc-aggregate)");
+    expect(markup).toContain("Report type and policy domain are not yet known");
+  });
+
+  it("surfaces a visible domain-mismatch outcome when the parsed domain differs from the selected domain", () => {
+    const storedMismatch = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: "selected.example.invalid",
+        busy: false,
+        outcomes: [
+          {
+            id: "stored-other",
+            fileName: "other-domain.xml.gz",
+            state: "complete",
+            outcome: {
+              source: "operator-upload",
+              objectKey: "raw/unknown/2026-08-19/01K00000000000000000000004.gz",
+              detectedFormat: "unknown",
+              rawSize: 512,
+              sha256: "f".repeat(64),
+              queued: true,
+              rejectedReason: null,
+            },
+            parseResult: {
+              status: "resolved",
+              importStatus: {
+                objectKey: "raw/unknown/2026-08-19/01K00000000000000000000004.gz",
+                state: "stored",
+                reports: [
+                  {
+                    id: 91,
+                    reportType: "dmarc-aggregate",
+                    policyDomain: "other.example.invalid",
+                    reporterName: "Example Reporter",
+                    receivedAt: "2026-08-19T12:00:05.000Z",
+                    recordCount: 4,
+                  },
+                ],
+                triageItems: [],
+                receipt: null,
+              },
+            },
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(storedMismatch).toContain('data-import-domain-mismatch="true"');
+    expect(storedMismatch).toContain("other.example.invalid");
+    expect(storedMismatch).toContain("selected.example.invalid");
+    expect(storedMismatch).toContain("dmarc-aggregate");
+    expect(storedMismatch).toContain('href="/reports?policyDomain=other.example.invalid"');
+
+    const unmonitoredMismatch = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: "selected.example.invalid",
+        busy: false,
+        outcomes: [
+          {
+            id: "triage-unmonitored",
+            fileName: "unmonitored.xml.gz",
+            state: "complete",
+            outcome: {
+              source: "operator-upload",
+              objectKey: "raw/unknown/2026-08-19/01K00000000000000000000005.gz",
+              detectedFormat: "unknown",
+              rawSize: 512,
+              sha256: "1".repeat(64),
+              queued: true,
+              rejectedReason: null,
+            },
+            parseResult: {
+              status: "resolved",
+              importStatus: {
+                objectKey: "raw/unknown/2026-08-19/01K00000000000000000000005.gz",
+                state: "triage",
+                reports: [],
+                triageItems: [
+                  {
+                    id: 14,
+                    kind: "unmonitored",
+                    policyDomain: "unmonitored.example.invalid",
+                    reportTypeHint: "unknown",
+                    detectedReportType: "tlsrpt",
+                    errorCode: "unmonitored-domain",
+                    errorDetail: "policy domain unmonitored.example.invalid is not monitored",
+                    reprocessStatus: "pending",
+                  },
+                ],
+                receipt: null,
+              },
+            },
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(unmonitoredMismatch).toContain('data-import-domain-mismatch="true"');
+    expect(unmonitoredMismatch).toContain("unmonitored.example.invalid");
+    expect(unmonitoredMismatch).toContain("selected.example.invalid");
+    expect(unmonitoredMismatch).toContain("tlsrpt");
+    expect(unmonitoredMismatch).toContain("unmonitored triage");
+  });
+
   it("renders a bounded source ranking with pass/fail segmentation and drilldown links", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceVolumeView, {
