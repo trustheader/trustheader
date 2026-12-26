@@ -378,6 +378,62 @@ it("keeps the TLS reporting range in the address across reload", async () => {
   });
 }, 30_000);
 
+it("opens a domain-scoped alert link and clears the history filter", async () => {
+  await withPage(1440, async (page) => {
+    const requestedDomains = await routeAlertHistory(page);
+    const history = page.getByRole("tab", { name: "Alert history" });
+    const path = `/alerts?tab=history&policyDomain=${phoneDomain}`;
+    await open(page, path, history);
+    await browserExpect(history).toHaveAttribute("aria-selected", "true");
+    expect(requestedDomains).toEqual([phoneDomain]);
+    const clear = page.getByRole("button", { name: "Clear domain filter" });
+    await browserExpect(page.getByRole("tabpanel", { name: "Alert history" })).toContainText(
+      phoneDomain,
+    );
+    await clear.click();
+    await browserExpect(page).toHaveURL(`${origin}/alerts?tab=history`);
+    await browserExpect(history).toHaveAttribute("aria-selected", "true");
+    await browserExpect(clear).toHaveCount(0);
+    expect(requestedDomains).toEqual([phoneDomain, null]);
+  });
+}, 30_000);
+
+it("opens alert settings tabs and ignores invalid alert bookmark parameters", async () => {
+  await withPage(1440, async (page) => {
+    const requestedDomains = await routeAlertHistory(page);
+    for (const [query, tab] of [
+      ["?tab=rules", "Rules"],
+      ["?tab=channels", "Delivery channels"],
+      ["", "Rules"],
+      ["?tab=unknown&policyDomain=not%20a%20domain", "Rules"],
+    ]) {
+      const marker = page.getByRole("tab", { name: tab });
+      await open(page, `/alerts${query}`, marker);
+      await browserExpect(marker).toHaveAttribute("aria-selected", "true");
+    }
+    expect(requestedDomains).toEqual([null, null, null, null]);
+  });
+}, 30_000);
+
+async function routeAlertHistory(page) {
+  const requestedDomains = [];
+  const responses = new Map([
+    ["/api/v1/alerts/rules", { rules: [] }],
+    ["/api/v1/alerts/channels", { channels: [] }],
+    ["/api/v1/alerts/history", { events: [] }],
+    ["/api/v1/alerts/digests", { digests: [] }],
+    ["/api/v1/channel-deliveries", { channels: [], retryScheduleSeconds: [] }],
+  ]);
+  await page.route(/\/api\/v1\/(?:alerts\/|channel-deliveries)/u, (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/v1/alerts/history") {
+      requestedDomains.push(url.searchParams.get("policyDomain"));
+    }
+    return route.fulfill({ json: { status: "ok", data: responses.get(url.pathname) } });
+  });
+  return requestedDomains;
+}
+
 it.each([768, 1023])(
   "opens a labelled drawer with keyboard controls at %ipx and releases it at desktop width",
   async (width) => {
