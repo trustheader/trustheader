@@ -6,8 +6,6 @@
 export const SEMCONV_ATTRIBUTES = {
   /** cloud.provider: Name of the cloud provider. */
   cloudProvider: "cloud.provider",
-  /** db.namespace: The name of the database, fully qualified within the server address and port. */
-  dbNamespace: "db.namespace",
   /** db.operation.name: The name of the operation or command being executed. */
   dbOperationName: "db.operation.name",
   /** db.system.name: The database management system (DBMS) product as identified by the client instrumentation. */

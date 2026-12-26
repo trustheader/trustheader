@@ -11,6 +11,14 @@ import { SEMCONV_ATTRIBUTES } from "./semconv.generated";
  * resource attributes, so the Workers export in code instead and this module
  * records the same edges as CLIENT spans with `service.peer.name`.
  *
+ * D1, KV and Durable Object spans keep the Worker binding name in the span
+ * name and deliberately omit `db.namespace`: trace service-graph generators
+ * (Tempo and the OpenTelemetry Collector `servicegraph` connector) read
+ * `db.namespace` ahead of `db.system.name` and do not consult
+ * `service.peer.name` on database spans, which renamed server nodes to the
+ * binding (`DB`, `CACHE`, `TENANT_COORDINATOR`) after migrating off deprecated
+ * `peer.service`.
+ *
  * Like the exporter, nothing here is shared across requests. A tracer lives for
  * one `observeDirectOtlp` call; the environment wrapper holds it by closure and
  * outbound `fetch` finds it through AsyncLocalStorage, never a module global.
@@ -214,7 +222,6 @@ function instrumentD1(database: Unknown, name: string, tracer: RequestTracer): u
       {
         [SEMCONV_ATTRIBUTES.servicePeerName]: PEER_D1,
         [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_D1,
-        [SEMCONV_ATTRIBUTES.dbNamespace]: name,
         [SEMCONV_ATTRIBUTES.dbOperationName]: operation,
       },
       work,
@@ -306,7 +313,6 @@ function instrumentKv(namespace: object, name: string, tracer: RequestTracer): u
             {
               [SEMCONV_ATTRIBUTES.servicePeerName]: PEER_KV,
               [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_KV,
-              [SEMCONV_ATTRIBUTES.dbNamespace]: name,
               [SEMCONV_ATTRIBUTES.dbOperationName]: property,
             },
             async () => Reflect.apply(method, target, args),
@@ -330,7 +336,6 @@ function instrumentStub(stub: object, name: string, tracer: RequestTracer): unkn
           {
             [SEMCONV_ATTRIBUTES.servicePeerName]: PEER_DURABLE_OBJECT,
             [SEMCONV_ATTRIBUTES.dbSystemName]: PEER_DURABLE_OBJECT,
-            [SEMCONV_ATTRIBUTES.dbNamespace]: name,
             [SEMCONV_ATTRIBUTES.rpcSystemName]: "cloudflare-durable-object",
             [SEMCONV_ATTRIBUTES.rpcMethod]: property,
           },

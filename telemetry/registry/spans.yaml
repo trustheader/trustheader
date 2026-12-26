@@ -65,12 +65,11 @@ groups:
     span_kind: client
     stability: development
     brief: "Cloudflare D1 database query or batch call; runtime span name is `<SQL_VERB> <binding>`."
+    note: "Omits `db.namespace` so trace service-graph generators name the node `cloudflare-d1` from `db.system.name` and `service.peer.name` rather than the Worker binding name."
     attributes:
       - ref: service.peer.name
         requirement_level: required
       - ref: db.system.name
-        requirement_level: required
-      - ref: db.namespace
         requirement_level: required
       - ref: db.operation.name
         requirement_level: required
@@ -80,12 +79,11 @@ groups:
     span_kind: client
     stability: development
     brief: "Cloudflare KV namespace operation; runtime span name is `<method> <binding>`."
+    note: "Omits `db.namespace` so trace service-graph generators name the node `cloudflare-kv` from `db.system.name` and `service.peer.name` rather than the Worker binding name."
     attributes:
       - ref: service.peer.name
         requirement_level: required
       - ref: db.system.name
-        requirement_level: required
-      - ref: db.namespace
         requirement_level: required
       - ref: db.operation.name
         requirement_level: required
@@ -95,12 +93,11 @@ groups:
     span_kind: client
     stability: development
     brief: "Cloudflare Durable Object stub RPC call; runtime span name is `<binding> <method>`."
+    note: "Omits `db.namespace` so trace service-graph generators name the node `cloudflare-durable-object-sql` from `db.system.name` and `service.peer.name` rather than the Worker binding name."
     attributes:
       - ref: service.peer.name
         requirement_level: required
       - ref: db.system.name
-        requirement_level: required
-      - ref: db.namespace
         requirement_level: required
       - ref: rpc.system.name
         requirement_level: required

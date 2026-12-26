@@ -115,6 +115,63 @@ A Worker that received no known operation, a query that could not be run, or an 
 is unproven. None is a pass, and native platform telemetry must not be substituted for direct-export
 arrival evidence.
 
+### Service-graph edges for storage bindings
+
+Direct OTLP `CLIENT` spans for Cloudflare D1, KV and Durable Object bindings emit
+`service.peer.name` and `db.system.name` set to the Cloudflare service name (`cloudflare-d1`,
+`cloudflare-kv` or `cloudflare-durable-object-sql`) and carry the Worker binding name (`DB`,
+`CACHE`, `TENANT_COORDINATOR`) in the span name. They deliberately omit `db.namespace`.
+
+This choice belongs in the emitted span attributes rather than in trace backend configuration:
+
+- Grafana Tempo's `metrics_generator.processor.service_graphs` checks `database_name_attributes`
+  in default order (`db.namespace`, `db.name`, `db.system`, `db.system.name`) and resolves the
+  database `server` node via `peer.service`, `server.address`, `network.peer.address`, and then
+  the matched database attribute without reading `service.peer.name`. On managed Grafana Cloud
+  Tempo you cannot edit `database_name_attributes`, and on a shared self-hosted Tempo changing it
+  affects unrelated services that expect per-database node names.
+- The OpenTelemetry Collector `servicegraph` connector defaults `database_name_attributes` to
+  `["db.name", "db.namespace"]` and assigns the matched attribute directly to `server`, ignoring
+  `peer.service` and `server.address`.
+- Re-introducing deprecated `peer.service` would violate OpenTelemetry semantic conventions
+  `v1.43.0` (forcing a span-wide deprecation exemption in Weaver live-check) and still leave the
+  OpenTelemetry Collector `servicegraph` connector naming nodes after `db.namespace`.
+- Under OpenTelemetry database semantic conventions, `db.namespace` is conditionally required only
+  when a database name is available; a Cloudflare Worker `env` binding name is a runtime binding
+  identifier rather than a database name.
+
+If you run a self-hosted Tempo or OpenTelemetry Collector release that predates `db.system.name`
+in default service-graph attribute lists, include `service.peer.name` and `db.system.name` in
+`peer_attributes` and `database_name_attributes`.
+
+Verify live service-graph naming per storage service separately from external HTTPS and R2 edges,
+and check operation arrival in the same window so an absence of traffic is not mistaken for a
+naming change:
+
+```promql
+sum by (client, server, connection_type) (
+  increase(traces_service_graph_request_total{client=~"prd-trustheader-.*",server=~"cloudflare-d1|DB"}[1h])
+)
+```
+
+```promql
+sum by (client, server, connection_type) (
+  increase(traces_service_graph_request_total{client=~"prd-trustheader-.*",server=~"cloudflare-kv|CACHE"}[1h])
+)
+```
+
+```promql
+sum by (client, server, connection_type) (
+  increase(traces_service_graph_request_total{client=~"prd-trustheader-.*",server=~"cloudflare-durable-object-sql|AUTHENTICATED_API_RATE_LIMITER|CHAT_THREAD_STATE|DURABLE_INBOX|INBOUND_ADMISSION_STATE|INBOUND_EXTRACTION_COUNTER|MTA_STS_PUBLICATION_COORDINATOR|RELEASE_PROOF_STATE|SMTP_PROBE_CONTAINER|TENANT_COORDINATOR"}[1h])
+)
+```
+
+Each query must return positive `increase(...)` on the Cloudflare service label (`cloudflare-d1`,
+`cloudflare-kv`, `cloudflare-durable-object-sql`) and zero new increase on the binding label. An
+empty result means no sampled traffic reached that storage service in the window (unproven), not
+that the naming is fixed. Check external HTTPS (`external-https` and allowlisted hosts) and R2
+edges in their own query so healthy outbound traffic never masks missing or misnamed storage edges.
+
 ## Structured telemetry vocabulary
 
 `src/observability/telemetry.ts` defines a closed schema, `dmarc-reporties.ingest.telemetry.v1`, so

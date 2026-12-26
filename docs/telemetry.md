@@ -43,22 +43,20 @@ Resource attributes attached to every direct OTLP log, trace and metric batch em
 
 ### `dmarc.client.d1` (client)
 
-Cloudflare D1 database query or batch call; runtime span name is `<SQL_VERB> <binding>`.
+Cloudflare D1 database query or batch call; runtime span name is `<SQL_VERB> <binding>`. Omits `db.namespace` so trace service-graph generators name the node `cloudflare-d1` from `db.system.name` and `service.peer.name` rather than the Worker binding name.
 
 | Attribute | Requirement |
 | --- | --- |
-| `db.namespace` | required |
 | `db.operation.name` | required |
 | `db.system.name` | required |
 | `service.peer.name` | required |
 
 ### `dmarc.client.durable_object` (client)
 
-Cloudflare Durable Object stub RPC call; runtime span name is `<binding> <method>`.
+Cloudflare Durable Object stub RPC call; runtime span name is `<binding> <method>`. Omits `db.namespace` so trace service-graph generators name the node `cloudflare-durable-object-sql` from `db.system.name` and `service.peer.name` rather than the Worker binding name.
 
 | Attribute | Requirement |
 | --- | --- |
-| `db.namespace` | required |
 | `db.system.name` | required |
 | `rpc.method` | required |
 | `rpc.system.name` | required |
@@ -79,11 +77,10 @@ Outbound HTTP fetch issued by a Worker through `defaultFetch`; runtime span name
 
 ### `dmarc.client.kv` (client)
 
-Cloudflare KV namespace operation; runtime span name is `<method> <binding>`.
+Cloudflare KV namespace operation; runtime span name is `<method> <binding>`. Omits `db.namespace` so trace service-graph generators name the node `cloudflare-kv` from `db.system.name` and `service.peer.name` rather than the Worker binding name.
 
 | Attribute | Requirement |
 | --- | --- |
-| `db.namespace` | required |
 | `db.operation.name` | required |
 | `db.system.name` | required |
 | `service.peer.name` | required |
