@@ -90,9 +90,7 @@ interface RolloutReportRow {
 interface RolloutReportEvidenceRow {
   readonly tenant_id: string;
   readonly policy_domain: string;
-  readonly report_count: number;
-  readonly positive_record_report_count: number;
-  readonly detail_row_count: number;
+  readonly availability: unknown;
 }
 
 const ROLLOUT_EVIDENCE_DOMAIN_CHUNK_SIZE = 80;
@@ -566,59 +564,60 @@ async function loadD1ReportEvidenceAvailabilityForDomains(
   tenantId: string,
   policyDomains: readonly string[],
 ): Promise<ReadonlyMap<string, EvidenceAvailability>> {
-  const requested = new Set(policyDomains);
-  const availability = new Map<string, EvidenceAvailability>(
-    [...requested].map((policyDomain) => [policyDomain, "never-received"]),
-  );
-  if (requested.size === 0) return availability;
-  const domainList = [...requested];
+  const domainList = [...new Set(policyDomains)];
+  const availability = new Map<string, EvidenceAvailability>();
   for (let offset = 0; offset < domainList.length; offset += ROLLOUT_EVIDENCE_DOMAIN_CHUNK_SIZE) {
     const chunk = domainList.slice(offset, offset + ROLLOUT_EVIDENCE_DOMAIN_CHUNK_SIZE);
-    const placeholders = chunk.map(() => "?").join(", ");
+    const domainValues = chunk.map((_, index) => `(?${String(index + 2)})`).join(", ");
     const result = await prepareTenantScoped(
       database,
       tenantId,
-      `SELECT
-         report.tenant_id, report.policy_domain,
-         COUNT(report.id) AS report_count,
-         SUM(CASE WHEN report.record_count > 0 THEN 1 ELSE 0 END) AS positive_record_report_count,
-         COUNT(row.id) AS detail_row_count
-       FROM report
-       LEFT JOIN dmarc_row AS row
-         ON row.tenant_id = report.tenant_id AND row.report_id = report.id
-       WHERE report.tenant_id = ?
-         AND report.policy_domain IN (${placeholders})
-         AND report.report_type = 'dmarc-aggregate'
-         AND (report.authenticity_effective_disposition IS NULL
-           OR report.authenticity_effective_disposition = 'include')
-       GROUP BY report.tenant_id, report.policy_domain`,
+      `WITH requested(policy_domain) AS (VALUES ${domainValues}),
+       included_reports AS NOT MATERIALIZED (
+         SELECT tenant_id, id, policy_domain, record_count
+         FROM report
+         WHERE tenant_id = ?1 AND report_type = 'dmarc-aggregate'
+           AND (authenticity_effective_disposition IS NULL
+             OR authenticity_effective_disposition = 'include')
+       )
+       SELECT ?1 AS tenant_id, requested.policy_domain, CASE
+         WHEN EXISTS (
+           SELECT 1 FROM included_reports AS r
+           CROSS JOIN dmarc_row AS d ON d.tenant_id = r.tenant_id AND d.report_id = r.id
+           WHERE r.policy_domain = requested.policy_domain
+         ) THEN 'available'
+         WHEN EXISTS (
+           SELECT 1 FROM included_reports AS r
+           WHERE r.policy_domain = requested.policy_domain AND r.record_count > 0
+         ) THEN 'retention-expired'
+         WHEN EXISTS (
+           SELECT 1 FROM included_reports AS r WHERE r.policy_domain = requested.policy_domain
+         ) THEN 'available'
+         ELSE 'never-received'
+       END AS availability
+       FROM requested`,
       chunk,
     ).all();
     for (const row of result.results as RolloutReportEvidenceRow[]) {
-      if (row.tenant_id !== tenantId || !requested.has(row.policy_domain)) {
+      if (
+        row.tenant_id !== tenantId ||
+        !chunk.includes(row.policy_domain) ||
+        availability.has(row.policy_domain)
+      ) {
         throw new Error("rollout report evidence read returned an unexpected row");
       }
       if (
-        !Number.isSafeInteger(row.report_count) ||
-        !Number.isSafeInteger(row.positive_record_report_count) ||
-        !Number.isSafeInteger(row.detail_row_count) ||
-        row.report_count < 0 ||
-        row.positive_record_report_count < 0 ||
-        row.detail_row_count < 0
+        row.availability !== "available" &&
+        row.availability !== "retention-expired" &&
+        row.availability !== "never-received"
       ) {
-        throw new Error("rollout report evidence read returned invalid counts");
+        throw new Error("rollout report evidence read returned invalid availability");
       }
-      availability.set(
-        row.policy_domain,
-        row.detail_row_count > 0
-          ? "available"
-          : row.positive_record_report_count > 0
-            ? "retention-expired"
-            : row.report_count > 0
-              ? "available"
-              : "never-received",
-      );
+      availability.set(row.policy_domain, row.availability);
     }
+  }
+  if (availability.size !== domainList.length) {
+    throw new Error("rollout report evidence read did not return all requested domains");
   }
   return availability;
 }
