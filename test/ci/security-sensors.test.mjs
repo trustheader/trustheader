@@ -62,6 +62,11 @@ describe("CI sensor aggregate", () => {
     expect(aggregate({ actionlint: result }).exitCode).toBe(1);
   });
 
+  it("reports an intentional failure for the throwaway required-check proof", () => {
+    const result = aggregate({ static: "failure" });
+    expect(result.exitCode, `Intentional required-check fixture: ${result.output.at(-1)}`).toBe(0);
+  });
+
   it("waits for every job it judges", () => {
     const needs = /needs: \[([^\]]+)\]/u.exec(aggregateJobSource)?.[1].split(", ");
     expect(needs?.toSorted()).toEqual(
