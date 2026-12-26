@@ -66,6 +66,17 @@ async function openFixture(run, mutation = (route) => route.abort()) {
 
 const navFor = (page) => page.getByRole("navigation", { name: "Domain sections", exact: true });
 
+async function expectReportsScope(page) {
+  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  await browserExpect(nav.getByRole("link", { name: "Reports", exact: true })).toHaveAttribute(
+    "href",
+    `/reports?policyDomain=${domain}`,
+  );
+  expect(await page.evaluate(() => localStorage.getItem("trustheader-policy-domain-scope"))).toBe(
+    domain,
+  );
+}
+
 // Expected route inventory is independent of the production registry.
 const sections = [
   ["", "Records"],
@@ -231,6 +242,24 @@ describe("domain detail in Chromium", () => {
           .map((path) => `GET ${path}`)
           .toSorted(),
       );
+      await expectReportsScope(page);
+      expect(requests.toSorted()).toEqual(
+        Object.values(domainApis)
+          .map((path) => `GET ${path}`)
+          .toSorted(),
+      );
+    });
+  }, 30_000);
+
+  it("remembers a confirmed domain section without requesting the monitored domain list", async () => {
+    await openFixture(async (page, requests) => {
+      await page.goto(`${origin}${recordsPath}/subdomains`);
+      await browserExpect(
+        page.getByRole("heading", { name: "No subdomains observed" }),
+      ).toBeVisible();
+      await expectReportsScope(page);
+      expect(requests).not.toContain("GET /api/v1/domains");
+      expect(requests.filter((request) => request === `GET ${detailApi}`)).toHaveLength(1);
     });
   }, 30_000);
 

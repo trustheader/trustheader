@@ -72,6 +72,38 @@ it("focuses on actual header navigation and retains immediate typing and drafts 
   }
 }, 30000);
 
+it("updates the browser title on console navigation and Back", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.route("http://fixture.invalid/**", (route) => {
+      if (new URL(route.request().url()).pathname.startsWith("/api/")) {
+        return route.fulfill({ status: 503, json: { status: "error" } });
+      }
+      return route.fulfill({
+        contentType: "text/html",
+        body: `<div id="root"></div><script>${script}</script>`,
+      });
+    });
+    await page.goto("http://fixture.invalid/domains/example.invalid/probe");
+    await page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByText("Authentication probe")
+      .waitFor();
+    expect(await page.title()).toBe("Authentication probe: example.invalid | TrustHeader");
+    await page.getByRole("link", { name: "Search", exact: true }).click();
+    await page.locator("#global-search-query").waitFor();
+    expect(await page.title()).toBe("Search | TrustHeader");
+    await page.goBack();
+    await page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByText("Authentication probe")
+      .waitFor();
+    expect(await page.title()).toBe("Authentication probe: example.invalid | TrustHeader");
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
 it("labels the search breadcrumb on the mounted route", async () => {
   const page = await browser.newPage();
   try {

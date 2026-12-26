@@ -1,10 +1,10 @@
-import { useState } from "react";
-
 import { TlsRptAnalyticsView } from "../features/tls/analytics-view";
 import { DomainScopeSelector, ownedPolicyDomain } from "./domain-scope.jsx";
+import { replaceViewParameter } from "./routes.js";
 import {
   isDomainList,
   parameter,
+  reportingRangeDays,
   SurfaceError,
   SurfaceState,
   useSurface,
@@ -16,7 +16,7 @@ export function TlsSurfacePage({
   domains = /** @type {ReturnType<typeof useSurface>} */ ({ status: "loading" }),
 }) {
   const policyDomain = parameter(search, "policyDomain");
-  const [rangeDays, setRangeDays] = useState(30);
+  const rangeDays = reportingRangeDays(search);
   const scopedPolicyDomain = ownedPolicyDomain(policyDomain, domains);
   const path =
     scopedPolicyDomain === null
@@ -123,7 +123,9 @@ export function TlsSurfacePage({
             <select
               className="h-7 min-h-0 min-w-32 rounded-md border border-border bg-canvas px-2 py-0 font-mono text-xs text-ink focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring"
               value={rangeDays}
-              onChange={(event) => setRangeDays(Number(event.target.value))}
+              onChange={(event) =>
+                replaceViewParameter("/tls", search, "rangeDays", event.target.value)
+              }
             >
               <option value="7">7 days</option>
               <option value="30">30 days</option>

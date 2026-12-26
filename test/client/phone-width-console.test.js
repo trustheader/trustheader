@@ -301,6 +301,138 @@ it.each([768, 1450])(
   30_000,
 );
 
+it("returns from a report's source to the same working set", async () => {
+  await withPage(1440, async (page) => {
+    const ip = "192.0.2.10";
+    await page.route(/\/api\/v1\/report-surface\?/u, (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          data: {
+            policyDomain: phoneDomain,
+            reports: [],
+            triageItems: [],
+            failureReports: [],
+            failureReportPrivacy: { retained: "", discarded: "", rawArchive: "" },
+            sourceVolume: { rows: [], longTail: null },
+            alignment: {
+              totalMessages: 8,
+              compliantMessages: 0,
+              failedMessages: 8,
+              unknownMessages: 0,
+              alignedPassRate: 0,
+              buckets: [],
+              details: [
+                { id: 1, sourceIp: ip, count: 8, bucket: "dkim-only", rawDkim: [], rawSpf: [] },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    await page.route(/\/api\/v1\/sources\/192\.0\.2\.10(?:\/observations\?|$)/u, (route) =>
+      route.fulfill({
+        status: 503,
+        json: { status: "error", error: { message: "Evidence unavailable" } },
+      }),
+    );
+    const tab = page.getByRole("tab", { name: "Needs triage" });
+    await open(page, `/reports?policyDomain=${phoneDomain}&reportType=dmarc-aggregate`, tab);
+    await tab.click();
+    const workingSet = `/reports?policyDomain=${phoneDomain}&reportType=dmarc-aggregate&tab=triage`;
+    await browserExpect(page).toHaveURL(`${origin}${workingSet}`);
+    await page.getByRole("link", { name: ip, exact: true }).click();
+    const back = page.getByRole("link", { name: "Back to reports" });
+    await browserExpect(back).toHaveAttribute("href", workingSet);
+    await back.click();
+    await browserExpect(tab).toHaveAttribute("aria-selected", "true");
+    await browserExpect(page).toHaveURL(`${origin}${workingSet}`);
+
+    const invalid = new URLSearchParams({ returnTo: "https://other.example.invalid/reports" });
+    await open(
+      page,
+      `/sources/${ip}?${invalid}`,
+      page.getByRole("link", { name: "Back to sending sources" }),
+    );
+    await browserExpect(
+      page.getByRole("link", { name: "Back to sending sources" }),
+    ).toHaveAttribute("href", "/sources");
+  });
+}, 30_000);
+
+it("keeps the TLS reporting range in the address across reload", async () => {
+  await withPage(1440, async (page) => {
+    const requestedRanges = [];
+    await page.route(/\/api\/v1\/tls\?/u, (route) => {
+      requestedRanges.push(new URL(route.request().url()).searchParams.get("rangeDays"));
+      return route.fulfill({ json: { status: "ok", data: { analytics: { timeSeries: [] } } } });
+    });
+    const range = page.getByRole("combobox", { name: "Reporting range" });
+    await open(page, `/tls?policyDomain=${phoneDomain}`, range);
+    await range.selectOption("90");
+    await browserExpect(range).toHaveValue("90");
+    await browserExpect(page).toHaveURL(`${origin}/tls?policyDomain=${phoneDomain}&rangeDays=90`);
+    await page.reload();
+    await browserExpect(range).toHaveValue("90");
+    expect(requestedRanges).toEqual(["30", "90", "90"]);
+  });
+}, 30_000);
+
+it.each([768, 1023])(
+  "opens a labelled drawer with keyboard controls at %ipx and releases it at desktop width",
+  async (width) => {
+    await withPage(width, async (page) => {
+      const identity = "operator@example.invalid";
+      await page.route("**/api/v1/overview", (route) =>
+        route.fulfill({ json: { status: "ok", data: { viewer: { identity, role: "operator" } } } }),
+      );
+      await open(
+        page,
+        "/domains",
+        page.getByRole("heading", { name: "Monitored domains", exact: true }),
+      );
+      const trigger = page.getByRole("button", { name: "Open navigation" });
+      await browserExpect(trigger).toBeVisible();
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const sidebar = page.locator(".app-sidebar");
+      const nav = sidebar.getByRole("navigation", { name: "Primary navigation" });
+      const column = page.locator(".app-column");
+      await browserExpect(sidebar).toBeFocused();
+      await browserExpect(column).toHaveJSProperty("inert", true);
+      await browserExpect(nav.getByRole("button", { name: "Monitoring" })).not.toHaveCSS(
+        "font-size",
+        "0px",
+      );
+      const labels = nav.getByRole("link").locator("span");
+      const widths = await labels.evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().width),
+      );
+      expect(widths.length).toBeGreaterThan(0);
+      expect(Math.min(...widths)).toBeGreaterThan(1);
+      for (const text of [identity, "operator"]) {
+        const value = sidebar.getByText(text, { exact: true });
+        await browserExpect(value).toBeVisible();
+        expect((await value.boundingBox())?.width).toBeGreaterThan(1);
+      }
+      await page.keyboard.press("Shift+Tab");
+      await browserExpect(nav.getByRole("link", { name: "Pending changes" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await browserExpect(sidebar.getByRole("link", { name: "TrustHeader home" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await browserExpect(sidebar).toBeHidden();
+      await browserExpect(trigger).toBeFocused();
+      await page.keyboard.press("Enter");
+      await browserExpect(column).toHaveJSProperty("inert", true);
+      await page.setViewportSize({ width: 1024, height: 844 });
+      await browserExpect(column).toHaveJSProperty("inert", false);
+      await browserExpect(sidebar).toBeVisible();
+      await browserExpect(trigger).toBeHidden();
+    });
+  },
+  30_000,
+);
+
 it("keeps the current section readable in both themes and opens search from the keyboard", async () => {
   await withPage(1440, async (page) => {
     await open(page, "/", page.getByRole("heading", { name: "Overview", exact: true }));

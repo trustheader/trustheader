@@ -1,4 +1,4 @@
-import { navigate } from "./routes.js";
+import { navigate, replaceViewParameter } from "./routes.js";
 import { StatStrip, StatusWord, Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
 import {
   DownloadSimpleIcon,
@@ -7,7 +7,7 @@ import {
   WarningIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useLoad } from "./surface-shared.jsx";
+import { parameter, useLoad } from "./surface-shared.jsx";
 import {
   AlignmentBreakdownView,
   ReportBrowserView,
@@ -80,6 +80,7 @@ function ErrorState({ title, action = null, children }) {
 }
 
 export default function ReportsPage({
+  search = "",
   policyDomain,
   filters,
   reports,
@@ -99,7 +100,11 @@ export default function ReportsPage({
   evidenceAvailability = "available",
   request = defaultFetch,
 }) {
-  const [activeTab, setActiveTab] = useState("reports");
+  const requestedTab = parameter(search, "tab");
+  const activeTab = reportTabs.find(({ id }) => id === requestedTab)?.id ?? "reports";
+  const setActiveTab = (tab) => {
+    if (tab !== activeTab) replaceViewParameter("/reports", search, "tab", tab);
+  };
   const [authenticityOverrideResults, setAuthenticityOverrideResults] = useState({});
   const [authenticityViews, setAuthenticityViews] = useState({});
   // A new object each time evidence is opened, so opening the same report reads it again.

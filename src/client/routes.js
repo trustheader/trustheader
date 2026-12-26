@@ -49,11 +49,29 @@ export function resolveAppRoute(pathname) {
   return "/not-found";
 }
 
+/** Decode a path segment without letting a malformed bookmark break the shell. */
+export function decodeRouteSegment(segment) {
+  if (!segment) return null;
+  try {
+    const decoded = decodeURIComponent(segment);
+    return decoded.trim() === "" ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
 /** With `replace`, Back skips the present address. Use it for a change of view on the same page. */
 export function navigate(href, { replace = false } = {}) {
   if (replace) globalThis.history.replaceState(null, "", href);
   else globalThis.history.pushState(null, "", href);
   globalThis.dispatchEvent(new Event("console-navigation"));
+}
+
+/** Change one setting on the current view without adding a Back stop. */
+export function replaceViewParameter(pathname, search, name, value) {
+  const params = new URLSearchParams(search);
+  params.set(name, String(value));
+  navigate(`${pathname}?${params}${globalThis.location?.hash ?? ""}`, { replace: true });
 }
 
 export function isViewer(value) {

@@ -5,9 +5,11 @@ import {
   CalendarDotIcon,
   CaretDownIcon,
   CaretRightIcon,
+  ClockCounterClockwiseIcon,
   DatabaseIcon,
   DownloadSimpleIcon,
   FileTextIcon,
+  GitDiffIcon,
   HardDrivesIcon,
   IdentificationCardIcon,
   ListIcon,
@@ -43,7 +45,7 @@ import { requestData, useLoad, useSurface } from "./surface-shared.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
-import { isViewer, navigate, resolveAppRoute } from "./routes";
+import { decodeRouteSegment, isViewer, navigate, resolveAppRoute } from "./routes";
 import { Avatar, Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import { StatusAnnouncerProvider } from "./status-announcer.jsx";
 import {
@@ -186,11 +188,11 @@ export const navigation = [
       { href: "/roles", label: "Access and roles", icon: UsersThreeIcon },
       { href: "/audit", label: "Audit log", icon: ListMagnifyingGlassIcon },
       { href: "/usage", label: "Storage and usage", icon: DatabaseIcon },
-      { href: "/retention", label: "Retention", icon: CalendarDotIcon },
+      { href: "/retention", label: "Retention", icon: ClockCounterClockwiseIcon },
       {
         href: "/pending-changes",
         label: "Pending changes",
-        icon: FileTextIcon,
+        icon: GitDiffIcon,
       },
     ],
   },
@@ -235,15 +237,31 @@ export default function AppShell({
   const sidebarWasOpen = useRef(false);
   const route = resolveAppRoute(pathname);
   const domains = useSurface(domainScopeRoutes.has(route) ? "/api/v1/domains" : null);
-  const domainScope = resolvePolicyDomainScope(pathname, search);
+  // Detail views confirm their own domain using the data they already load.
+  const [rememberedDomain, setRememberedDomain] = useState(readRememberedPolicyDomain);
+  const rememberDomain = useCallback((domain) => {
+    writeRememberedPolicyDomain(domain);
+    setRememberedDomain(domain);
+  }, []);
+  const forgetDomain = useCallback((domain) => {
+    clearRememberedPolicyDomain(domain);
+    setRememberedDomain((current) =>
+      current?.toLowerCase() === domain.trim().toLowerCase() ? null : current,
+    );
+  }, []);
+  const domainScope = resolvePolicyDomainScope(pathname, search, undefined, rememberedDomain);
   const policyDomain = domainScope.policyDomain;
   const currentLabel = breadcrumbLabel(pathname, route);
-  // These pages follow their own search. Rollout selects a domain from the loaded assessments and
-  // Sources changes tab, both without loading the evidence again.
+  const pageTitle = resolvePageTitle(pathname, route, search);
+  // Keep the mounted view for changes to its tab or range, but still reset it on a domain or
+  // filter change. Rollout and Sources already follow their own query string.
+  const viewSearch = domainScopeRoutes.has(route)
+    ? monitoringViewSearch(route, domainScope.search)
+    : domainScope.search;
   const routeKey =
     route === "/rollout" || route === "/sources"
       ? route
-      : `${route === "/domains/:domain/:section" ? route : pathname}:${domainScope.search}`;
+      : `${route === "/domains/:domain/:section" ? route : pathname}:${viewSearch}`;
 
   useEffect(() => {
     function followLocation() {
@@ -316,7 +334,17 @@ export default function AppShell({
       "",
       `${pathname}${domainScope.search}${hash}`,
     );
+    setLocation({ pathname, search: domainScope.search });
   }, [domainScope.restored, domainScope.search, pathname]);
+  useEffect(() => {
+    // Keep this aligned with the drawer breakpoint in console.css.
+    const desktop = globalThis.window.matchMedia("(min-width: 1024px)");
+    function closeAtDesktop(event) {
+      if (event.matches) setSidebarOpen(false);
+    }
+    desktop.addEventListener("change", closeAtDesktop);
+    return () => desktop.removeEventListener("change", closeAtDesktop);
+  }, []);
   useEffect(() => {
     if (sidebarOpen) {
       sidebarRef.current?.focus();
@@ -325,15 +353,19 @@ export default function AppShell({
     }
     sidebarWasOpen.current = sidebarOpen;
   }, [sidebarOpen]);
-  const previousPage = useRef({ pathname, search });
+  const focusSearch = domainScopeRoutes.has(route) ? viewSearch : search;
+  const previousPage = useRef({ pathname, focusSearch });
   useEffect(() => {
-    if (previousPage.current.pathname === pathname && previousPage.current.search === search)
+    if (
+      previousPage.current.pathname === pathname &&
+      previousPage.current.focusSearch === focusSearch
+    )
       return;
-    previousPage.current = { pathname, search };
+    previousPage.current = { pathname, focusSearch };
     if (!main.current?.contains(document.activeElement))
       main.current?.focus({ preventScroll: true });
     main.current?.scrollTo(0, 0);
-  }, [pathname, search]);
+  }, [pathname, focusSearch]);
   useEffect(() => {
     const sidebar = sidebarRef.current;
     if (!sidebarOpen || sidebar === null) return undefined;
@@ -364,6 +396,7 @@ export default function AppShell({
 
   const shell = (
     <div className="app" data-theme={resolvedTheme}>
+      <title>{pageTitle}</title>
       <Toaster
         closeButton
         duration={4000}
@@ -541,40 +574,55 @@ export default function AppShell({
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<RouteLoadingState />}>
               {route === "/" ? <OverviewPage onViewer={setOverviewViewer} /> : null}
-              {route === "/domains/:domain/exit" ? <DomainExitRoute pathname={pathname} /> : null}
+              {route === "/domains/:domain/exit" ? (
+                <DomainExitRoute pathname={pathname} onDomainScope={rememberDomain} />
+              ) : null}
               {route === "/domains" || route === "/domains/new" || route === "/domains/:domain" ? (
-                <DomainManagement key={pathname} pathname={pathname} />
+                <DomainManagement
+                  key={pathname}
+                  pathname={pathname}
+                  onDomainScope={rememberDomain}
+                  onDomainRemoved={forgetDomain}
+                />
               ) : null}
               {route === "/domains/:domain/:section" ? (
-                <DomainSectionRoute pathname={pathname} search={domainScope.search} />
+                <DomainSectionRoute
+                  pathname={pathname}
+                  search={domainScope.search}
+                  onDomainScope={rememberDomain}
+                />
               ) : null}
               {route === "/reports" ? (
                 <ReportSurfacePage
                   domains={domains}
-                  onDomainScope={writeRememberedPolicyDomain}
+                  onDomainScope={rememberDomain}
                   search={domainScope.search}
                 />
               ) : null}
               {route === "/assessments" ? (
                 <AssessmentSurfacePage
                   domains={domains}
-                  onDomainScope={writeRememberedPolicyDomain}
+                  onDomainScope={rememberDomain}
                   search={domainScope.search}
                 />
               ) : null}
               {route === "/sources" ? <SourceInventoryPage search={search} /> : null}
-              {route === "/sources/:source" ? <SourceDrilldownPage pathname={pathname} /> : null}
+              {route === "/sources/:source" ? (
+                <SourceDrilldownPage pathname={pathname} search={search} />
+              ) : null}
               {route === "/tls" ? (
                 <TlsSurfacePage
                   domains={domains}
-                  onDomainScope={writeRememberedPolicyDomain}
+                  onDomainScope={rememberDomain}
                   search={domainScope.search}
                 />
               ) : null}
               {route === "/alerts" ? <AlertsPage /> : null}
               {route === "/scheduled-exports" ? <ScheduledExportsPage /> : null}
               {route === "/data-export" ? <BulkExportPage /> : null}
-              {route === "/rollout" ? <RolloutPage search={search} /> : null}
+              {route === "/rollout" ? (
+                <RolloutPage search={search} onDomainScope={rememberDomain} />
+              ) : null}
               {route === "/diagnostics" ? <DiagnosticsPage /> : null}
               {route === "/roles" ? <RolesPage /> : null}
               {route === "/audit" ? <AuditPage /> : null}
@@ -604,48 +652,39 @@ export default function AppShell({
 }
 
 function InboundCorrespondentRoute({ pathname }) {
-  const match = /^\/inbound\/correspondents\/([^/]+)$/u.exec(pathname);
-  if (match?.[1] === undefined) return <NotFoundPage />;
-  try {
-    const domain = decodeURIComponent(match[1]).trim().toLowerCase();
-    return domain === "" ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
-  } catch {
-    return <NotFoundPage />;
-  }
+  const domain = decodeRouteSegment(pathname.split("/")[3])?.trim().toLowerCase();
+  return domain === undefined ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
 }
 
-function DomainSectionRoute({ pathname, search = "" }) {
+function DomainSectionRoute({ pathname, search = "", onDomainScope }) {
   const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname.replace(/\/+$/, ""));
   if (match === null) return <NotFoundPage />;
-  let domain;
-  try {
-    domain = decodeURIComponent(match[1]).trim().toLowerCase();
-  } catch {
-    return <NotFoundPage />;
-  }
+  const domain = decodeRouteSegment(match[1])?.trim().toLowerCase();
   const section = DOMAIN_SECTIONS.find(({ path }) => path === match[2]);
   const Page = section === undefined ? undefined : domainSectionPages.get(section.path);
-  if (domain === "" || Page === undefined) return <NotFoundPage />;
+  if (domain === undefined || Page === undefined) return <NotFoundPage />;
   return (
-    <DomainSubpage domain={domain} section={section.path}>
+    <DomainSubpage domain={domain} section={section.path} onDomainScope={onDomainScope}>
       <Page domain={domain} pathname={pathname} search={search} />
     </DomainSubpage>
   );
 }
 
-function DomainExitRoute({ pathname }) {
+function DomainExitRoute({ pathname, onDomainScope }) {
   const domain = domainFromExitPath(pathname);
   return (
-    <DomainSubpage domain={domain} section="exit">
+    <DomainSubpage domain={domain} section="exit" onDomainScope={onDomainScope}>
       <DelegationExitRoute domain={domain} />
     </DomainSubpage>
   );
 }
 
-function DomainSubpage({ domain, section, children }) {
+function DomainSubpage({ domain, section, onDomainScope, children }) {
   return (
     <>
-      {domain === null ? null : <DomainHeader domain={domain} section={section} />}
+      {domain === null ? null : (
+        <DomainHeader domain={domain} section={section} onDomainScope={onDomainScope} />
+      )}
       <RouteErrorBoundary key={`${domain}:${section}`}>
         <Suspense fallback={<RouteLoadingState />}>{children}</Suspense>
       </RouteErrorBoundary>
@@ -775,13 +814,7 @@ function DelegationExitRoute({ domain }) {
 function domainFromExitPath(pathname) {
   const path = pathname.replace(/\/+$/, "") || "/";
   const match = path.match(/^\/domains\/([^/]+)\/exit$/u);
-  if (match?.[1] === undefined) return null;
-  try {
-    const domain = decodeURIComponent(match[1]);
-    return domain.trim() === "" ? null : domain;
-  } catch {
-    return null;
-  }
+  return decodeRouteSegment(match?.[1]);
 }
 
 export class RouteErrorBoundary extends Component {
@@ -870,12 +903,22 @@ export function clearRememberedPolicyDomain(domain = undefined, storage = undefi
   }
 }
 
-export function resolvePolicyDomainScope(pathname, search, storage = undefined) {
-  const normalizedPathname = pathname.replace(/\/+$/u, "") || "/";
-  const selected = selectedPolicyDomain(search);
-  const remembered = readRememberedPolicyDomain(storage);
+function monitoringViewSearch(route, search) {
+  const params = new URLSearchParams(search);
+  params.delete(route === "/reports" ? "tab" : "rangeDays");
+  return params.toString();
+}
+
+export function resolvePolicyDomainScope(
+  pathname,
+  search,
+  storage = undefined,
+  remembered = readRememberedPolicyDomain(storage),
+) {
+  const route = resolveAppRoute(pathname);
+  const selected = domainScopeRoutes.has(route) ? selectedPolicyDomain(search) : null;
   const policyDomain = selected ?? remembered;
-  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(normalizedPathname)) {
+  if (selected !== null || policyDomain === null || !domainScopeRoutes.has(route)) {
     return Object.freeze({ policyDomain, search, restored: false });
   }
   const parameters = new globalThis.URLSearchParams(search);
@@ -931,10 +974,18 @@ export function DemoModeBanner({ demoMode }) {
   );
 }
 
+const standaloneRouteLabels = new Map([
+  ["/domains/new", "Add domain"],
+  ["/inbound/setup", "Inbound setup"],
+  ["/inbound/signals", "Inbound signals"],
+  ["/inbound/correspondents/:domain", "Inbound correspondent"],
+  ["/search", "Search"],
+  ["/not-found", "Page not found"],
+]);
+
 function findCurrentLabel(route) {
-  if (route === "/search") return "Search";
-  if (route === "/domains/:domain/exit") return "Exit and portability";
-  if (route === "/not-found") return "Page not found";
+  const label = standaloneRouteLabels.get(route);
+  if (label !== undefined) return label;
   for (const group of navigation) {
     const item = group.items.find(
       (candidate) => candidate.match?.(route) ?? route === candidate.href,
@@ -944,23 +995,36 @@ function findCurrentLabel(route) {
   return "Overview";
 }
 
+function domainDetailLabel(section) {
+  return (
+    DOMAIN_SECTIONS.find((item) => item.path === section)?.label ??
+    (section === "exit" ? "Exit and portability" : "Records")
+  );
+}
+
+function resolvePageTitle(pathname, route, search) {
+  const [, , primary, secondary] = pathname.split("/");
+  const isDomainDetail = route.startsWith("/domains/:domain");
+  const label = isDomainDetail ? domainDetailLabel(secondary) : findCurrentLabel(route);
+  let identifier = null;
+  if (isDomainDetail || route === "/sources/:source") identifier = decodeRouteSegment(primary);
+  if (route === "/inbound/correspondents/:domain") identifier = decodeRouteSegment(secondary);
+  if (route === "/rollout") identifier = new URLSearchParams(search).get("domain")?.trim() || null;
+  return `${identifier === null ? label : `${label}: ${identifier}`} | TrustHeader`;
+}
+
 function breadcrumbLabel(pathname, route) {
   if (!route.startsWith("/domains/:domain")) return <span>{findCurrentLabel(route)}</span>;
   const [, , encoded, section] = pathname.split("/");
-  const label =
-    DOMAIN_SECTIONS.find((item) => item.path === section)?.label ??
-    (section === "exit" ? "Exit and portability" : "Records");
-  try {
-    return (
-      <>
-        <span>{decodeURIComponent(encoded)}</span>
-        <CaretRightIcon weight="bold" aria-hidden="true" size={14} />
-        <span>{label}</span>
-      </>
-    );
-  } catch {
-    return "Domains";
-  }
+  const domain = decodeRouteSegment(encoded);
+  if (domain === null) return "Domains";
+  return (
+    <>
+      <span>{domain}</span>
+      <CaretRightIcon weight="bold" aria-hidden="true" size={14} />
+      <span>{domainDetailLabel(section)}</span>
+    </>
+  );
 }
 function followLink(event) {
   if (

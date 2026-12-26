@@ -5,9 +5,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import AssessmentSurface from "../features/assessments/assessment-surface.jsx";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { DomainScopeSelector, ownedPolicyDomain } from "./domain-scope.jsx";
+import { replaceViewParameter } from "./routes.js";
 import {
   isDomainList,
   parameter,
+  reportingRangeDays,
   SurfaceError,
   SurfaceState,
   useLoad,
@@ -21,7 +23,7 @@ export function AssessmentSurfacePage({
 }) {
   const policyDomain = parameter(search, "policyDomain");
   const selectedRun = parameter(search, "runId");
-  const [rangeDays, setRangeDays] = useState(30);
+  const rangeDays = reportingRangeDays(search);
   const scopedPolicyDomain = ownedPolicyDomain(policyDomain, domains);
   const selectedDomainIsOwned = scopedPolicyDomain !== null;
   const path =
@@ -109,7 +111,7 @@ export function AssessmentSurfacePage({
           detail={state.data.detail}
           selectorHealth={state.data.selectorHealth}
           complianceTrend={state.data.complianceTrend}
-          onRangeChange={setRangeDays}
+          onRangeChange={(next) => replaceViewParameter("/assessments", search, "rangeDays", next)}
           runControls={
             <AssessmentRunControls policyDomain={scopedPolicyDomain} state={runControls} />
           }

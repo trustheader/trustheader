@@ -28,6 +28,30 @@ describe("authenticated application shell", () => {
     expect(crumb).toContain("Authentication probe");
   });
 
+  it("titles console routes with the current view and detail identifier", () => {
+    for (const [pathname, title] of [
+      ["/", "Overview"],
+      ["/reports", "Reports"],
+      ["/domains/new", "Add domain"],
+      ["/search", "Search"],
+      ["/inbound/setup", "Inbound setup"],
+      ["/inbound/signals", "Inbound signals"],
+      ["/domains/example%2Einvalid/", "Records: example.invalid"],
+      ["/domains/example.invalid/probe/", "Authentication probe: example.invalid"],
+      ["/domains/example.invalid/exit", "Exit and portability: example.invalid"],
+      ["/sources/2001%3Adb8%3A%3A1", "Sources: 2001:db8::1"],
+      ["/inbound/correspondents/example.invalid", "Inbound correspondent: example.invalid"],
+      ["/sources/%", "Sources"],
+      ["/domains/%/probe", "Authentication probe"],
+      ["/unknown", "Page not found"],
+    ]) {
+      const markup = renderToStaticMarkup(createElement(AppShell, { pathname }));
+      expect(markup.match(/<title>([^<]*)<\/title>/u)?.[1], pathname).toBe(
+        `${title} | TrustHeader`,
+      );
+    }
+  });
+
   it("keeps every destination while regrouping navigation into the v2 sections", () => {
     expect(navigation.map((group) => group.label)).toEqual([
       "Monitoring",
@@ -60,6 +84,11 @@ describe("authenticated application shell", () => {
       "/retention",
       "/pending-changes",
     ]);
+  });
+
+  it("gives each navigation destination a distinct icon", () => {
+    const destinations = navigation.flatMap((group) => group.items);
+    expect(new Set(destinations.map(({ icon }) => icon)).size).toBe(destinations.length);
   });
 
   it("mounts the first-run and domain-management SPA paths", () => {

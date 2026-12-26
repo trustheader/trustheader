@@ -2,7 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssessmentSurfaceGuidance } from "../../src/client/assessment-surface.jsx";
-import { ReportSurfaceGuidance } from "../../src/client/report-surface.jsx";
+import {
+  ForwardedMailReportTriage,
+  reportFilters,
+  ReportSurfaceGuidance,
+} from "../../src/client/report-surface.jsx";
+import { SourceDrilldownPage } from "../../src/client/source-surface.jsx";
 import { DomainPicker, DomainSelection } from "../../src/client/surface-shared.jsx";
 import { TlsSurfacePage } from "../../src/client/tls-surface.jsx";
 import ReportsPage, {
@@ -38,6 +43,60 @@ const failureReportPrivacy = {
 afterEach(() => vi.useRealTimers());
 
 describe("TrustHeader reports screen", () => {
+  it("restores the report tab and filters from a source return link", () => {
+    const policyDomain = "example.invalid";
+    const search = "?policyDomain=example.invalid&reportType=dmarc-aggregate&tab=triage";
+    const triage = renderToStaticMarkup(
+      createElement(ForwardedMailReportTriage, {
+        search,
+        alignment: { details: [{ sourceIp: "192.0.2.10", count: 8, bucket: "dkim-only" }] },
+        entities: [],
+      }),
+    );
+    const href = triage.match(/href="([^"]+)"/u)?.[1];
+    const source = new URL(href, "https://example.invalid");
+    expect(source.searchParams.get("returnTo")).toBe(`/reports${search}`);
+    const detail = renderToStaticMarkup(
+      createElement(SourceDrilldownPage, { pathname: source.pathname, search: source.search }),
+    );
+    expect(detail).toContain(
+      'href="/reports?policyDomain=example.invalid&amp;reportType=dmarc-aggregate&amp;tab=triage"',
+    );
+    const markup = renderToStaticMarkup(
+      createElement(ReportsPage, {
+        search,
+        policyDomain,
+        filters: reportFilters(search, policyDomain),
+        reports: [],
+        failureReports: [],
+        failureReportPrivacy,
+        triageItems: [],
+        sourceVolume: { rows: [], longTail: null },
+        alignment: emptyAlignment,
+        importOutcomes: [],
+        importBusy: false,
+      }),
+    );
+    expect(markup).toMatch(/<button(?=[^>]*id="triage-tab")(?=[^>]*aria-selected="true")/u);
+    expect(markup).toContain('<option value="dmarc-aggregate" selected="">');
+  });
+
+  it.each([
+    "https://example.invalid/reports",
+    "//example.invalid/reports",
+    "/\\example.invalid/reports",
+    "/search",
+  ])("uses the source list for an invalid return address %s", (returnTo) => {
+    const detail = renderToStaticMarkup(
+      createElement(SourceDrilldownPage, {
+        pathname: "/sources/192.0.2.10",
+        search: `?${new URLSearchParams({ returnTo })}`,
+      }),
+    );
+    expect(detail).toContain('href="/sources"');
+    expect(detail).not.toContain(returnTo);
+  });
+
   it("renders reports as compact rows with shared caveats and collapsed warning detail", () => {
     const report = {
       ...reportForStats("dmarc-aggregate", 12, 1),

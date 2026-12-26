@@ -33,6 +33,25 @@ describe("persistent domain scope", () => {
     });
   });
 
+  it("uses a confirmed visit for monitoring links even when storage is unavailable", () => {
+    const confirmed = "other.example.invalid";
+    for (const [path, search] of [
+      ["/domains/other.example.invalid", ""],
+      ["/domains/other%2Eexample.invalid/probe", ""],
+      ["/rollout", "?domain=other.example.invalid"],
+    ]) {
+      expect(resolvePolicyDomainScope(path, search, null, confirmed)).toEqual({
+        policyDomain: confirmed,
+        search,
+        restored: false,
+      });
+    }
+    expect(
+      resolvePolicyDomainScope("/rollout", "?domain=unowned.example.invalid", null, confirmed)
+        .policyDomain,
+    ).toBe(confirmed);
+  });
+
   it("persists a confirmed domain and tolerates unavailable browser storage", () => {
     const storage = memoryStorage();
 

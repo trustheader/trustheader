@@ -14,7 +14,7 @@ import { BulkDecisionDialog, bulkDecisionFeedback } from "../features/sources/bu
 import { NamedSourceInventory } from "../features/sources/source-inventory.jsx";
 import { platformRemediationForEntity } from "../reference-data/platform-remediation.ts";
 import { sourceDecisionLabel } from "../shared/operator-copy.ts";
-import { navigate } from "./routes.js";
+import { decodeRouteSegment, navigate, resolveAppRoute } from "./routes.js";
 import { SenderOnboardingQueue } from "./sender-onboarding.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
 import {
@@ -31,7 +31,6 @@ import {
   requestData,
   SurfaceError,
   SurfaceState,
-  safeDecode,
   usePagedLoad,
   useSurface,
 } from "./surface-shared.jsx";
@@ -283,16 +282,46 @@ export function SourceMutationFeedback({ outcome, message, focusRef = undefined 
   );
 }
 
-export function SourceDrilldownPage({ pathname }) {
-  const encoded = pathname.slice("/sources/".length);
-  const sourceIp = encoded === "" ? null : safeDecode(encoded);
-  if (sourceIp === null || sourceIp === "") {
-    return <SurfaceError detail="The source address is missing." />;
+function sourceReturnHref(search) {
+  const value = parameter(search, "returnTo");
+  if (value === null || !/^\/(?:reports|sources)(?:[/?#]|$)/u.test(value)) return "/sources";
+  const base = "https://console.invalid";
+  try {
+    const url = new URL(value, base);
+    const route = resolveAppRoute(url.pathname);
+    if (url.origin === base && (route === "/reports" || route === "/sources")) {
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
+  } catch {
+    // An invalid bookmark falls back to the sending sources list.
   }
-  return <SourceDrilldownSurface sourceIp={sourceIp} />;
+  return "/sources";
 }
 
-function SourceDrilldownSurface({ sourceIp, embedded = false }) {
+export function SourceDrilldownPage({ pathname, search = "" }) {
+  const sourceIp = decodeRouteSegment(pathname.split("/")[2]);
+  const returnHref = sourceReturnHref(search);
+  const returnLabel = returnHref.startsWith("/reports")
+    ? "Back to reports"
+    : "Back to sending sources";
+  return (
+    <div className="grid min-w-0 gap-6 text-ink" data-screen="sources">
+      <a
+        className="w-fit text-sm font-medium text-ink underline decoration-strong underline-offset-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+        href={returnHref}
+      >
+        {returnLabel}
+      </a>
+      {sourceIp === null ? (
+        <SurfaceError detail="The source address is missing." />
+      ) : (
+        <SourceDrilldownSurface sourceIp={sourceIp} />
+      )}
+    </div>
+  );
+}
+
+function SourceDrilldownSurface({ sourceIp }) {
   const path = sourceIp === "" ? null : `/api/v1/sources/${encodeURIComponent(sourceIp)}`;
   const state = useSurface(path);
   const sourceEntities = useSurface(path === null ? null : "/api/v1/source-entities");
@@ -346,19 +375,7 @@ function SourceDrilldownSurface({ sourceIp, embedded = false }) {
       ? sourceEntityForIp(sourceEntities.data.entities, sourceIp)
       : null;
   return (
-    <div
-      className="grid min-w-0 gap-6 text-ink"
-      data-screen={embedded ? undefined : "sources"}
-      data-embedded-source={String(embedded)}
-    >
-      {embedded ? null : (
-        <a
-          className="w-fit text-sm font-medium text-ink underline decoration-strong underline-offset-2 focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-          href="/sources"
-        >
-          Back to sending sources
-        </a>
-      )}
+    <div className="grid min-w-0 gap-6 text-ink" data-embedded-source="false">
       {decisionState.error === null ? null : (
         <p
           className={calloutClass({ tone: "fail", className: "text-sm text-ink-soft" })}

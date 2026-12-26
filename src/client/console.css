@@ -402,51 +402,7 @@
     display: none;
   }
 
-  @media (min-width: 768px) and (max-width: 1023px) {
-    .app-sidebar {
-      width: 64px;
-    }
-    .app-column {
-      margin-left: 64px;
-    }
-    .sidebar-brand {
-      position: relative;
-      justify-content: center;
-      padding-inline: 0;
-    }
-    .sidebar-brand > a {
-      position: absolute;
-      inset: 0;
-      font-size: 0;
-    }
-    .nav-group > button {
-      justify-content: center;
-      font-size: 0;
-    }
-    .nav-group a {
-      justify-content: center;
-      padding-inline: 0;
-      border-left: 0;
-    }
-    .nav-group > button {
-      padding-inline: 0;
-    }
-    .nav-group a span,
-    .sidebar-footer > div:not(.v2-avatar) {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .sidebar-footer {
-      justify-content: center;
-      padding-inline: 0;
-    }
-  }
-
-  @media (max-width: 767px) {
+  @media (width < 1024px) {
     .app-sidebar {
       position: fixed;
       inset: 0 auto 0 0;
@@ -465,16 +421,9 @@
     .app-column {
       margin-left: 0;
     }
-    .sidebar-brand > a,
-    .nav-group > button,
-    .nav-group a span,
-    .sidebar-footer {
-      display: flex;
-    }
     .sidebar-close,
     .navigation-trigger {
       display: inline-flex;
-      margin-left: auto;
       border: 0;
       background: transparent;
       color: inherit;
@@ -492,6 +441,9 @@
       background: color-mix(in oklab, var(--color-bg-inverse) 20%, transparent);
       backdrop-filter: blur(2px);
     }
+  }
+
+  @media (max-width: 767px) {
     .topbar-inner {
       padding-inline: var(--space-4);
     }

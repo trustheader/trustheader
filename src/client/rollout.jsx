@@ -91,7 +91,7 @@ export async function loadRollout(request = defaultFetch, signal = undefined) {
   return assessments;
 }
 
-export default function RolloutPage({ search }) {
+export default function RolloutPage({ search, onDomainScope = undefined }) {
   const state = useLoad(useCallback((signal) => loadRollout(defaultFetch, signal), []));
   const selectedDomain = new globalThis.URLSearchParams(search).get("domain");
   const heading = useRef(null);
@@ -124,14 +124,30 @@ export default function RolloutPage({ search }) {
       </div>
     );
   }
-  return <RolloutView assessments={state.data} selectedDomain={selectedDomain} heading={heading} />;
+  return (
+    <RolloutView
+      assessments={state.data}
+      selectedDomain={selectedDomain}
+      heading={heading}
+      onDomainScope={onDomainScope}
+    />
+  );
 }
 
-export function RolloutView({ assessments, selectedDomain = null, heading }) {
+export function RolloutView({
+  assessments,
+  selectedDomain = null,
+  heading,
+  onDomainScope = undefined,
+}) {
   const assessment =
     selectedDomain === null
       ? undefined
       : assessments.find(({ policyDomain }) => policyDomain === selectedDomain);
+  const confirmedDomain = assessment?.policyDomain;
+  useEffect(() => {
+    if (confirmedDomain !== undefined) onDomainScope?.(confirmedDomain);
+  }, [confirmedDomain, onDomainScope]);
   return (
     <div className="grid min-w-0 gap-4 text-ink" data-screen="rollout" data-v2-findings="rollout">
       {selectedDomain !== null ? (
