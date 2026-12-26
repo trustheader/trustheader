@@ -28,6 +28,26 @@ describe("report charts", () => {
     expect(option.series.map((series) => series.data)).toEqual([[8], [null], [3], [4], [2]]);
   });
 
+  it("configures a 2px surface separator border and distinct decals on stacked outcome series", () => {
+    const option = buildAlignmentOutcomeOption([
+      { key: "both", messageCount: 10 },
+      { key: "dkim-only", messageCount: 5 },
+      { key: "spf-only", messageCount: 4 },
+      { key: "neither", messageCount: 3 },
+      { key: "unknown", messageCount: 2 },
+    ]);
+
+    expect(option.series).toHaveLength(5);
+    const serializedDecals = new Set();
+    for (const series of option.series) {
+      expect(series.itemStyle?.borderWidth).toBe(2);
+      expect(series.itemStyle?.borderColor).toBe("var(--color-bg-surface)");
+      expect(series.itemStyle?.decal).toBeTruthy();
+      serializedDecals.add(JSON.stringify(series.itemStyle?.decal));
+    }
+    expect(serializedDecals.size).toBe(5);
+  });
+
   it("caps chart identities while giving every visible source its own categorical series", () => {
     const rows = Array.from({ length: 7 }, (_, index) => ({
       sourceIp: `192.0.2.${String(index + 1)}`,
