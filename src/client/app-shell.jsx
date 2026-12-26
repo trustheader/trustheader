@@ -43,7 +43,7 @@ import { requestData, useLoad, useSurface } from "./surface-shared.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
 import NotFoundPage from "./not-found.jsx";
-import { isViewer, navigate, resolveAppRoute } from "./routes";
+import { decodeRouteSegment, isViewer, navigate, resolveAppRoute } from "./routes";
 import { Avatar, Button, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import { StatusAnnouncerProvider } from "./status-announcer.jsx";
 import {
@@ -238,6 +238,7 @@ export default function AppShell({
   const domainScope = resolvePolicyDomainScope(pathname, search);
   const policyDomain = domainScope.policyDomain;
   const currentLabel = breadcrumbLabel(pathname, route);
+  const pageTitle = resolvePageTitle(pathname, route, search);
   // These pages follow their own search. Rollout selects a domain from the loaded assessments and
   // Sources changes tab, both without loading the evidence again.
   const routeKey =
@@ -364,6 +365,7 @@ export default function AppShell({
 
   const shell = (
     <div className="app" data-theme={resolvedTheme}>
+      <title>{pageTitle}</title>
       <Toaster
         closeButton
         duration={4000}
@@ -604,28 +606,17 @@ export default function AppShell({
 }
 
 function InboundCorrespondentRoute({ pathname }) {
-  const match = /^\/inbound\/correspondents\/([^/]+)$/u.exec(pathname);
-  if (match?.[1] === undefined) return <NotFoundPage />;
-  try {
-    const domain = decodeURIComponent(match[1]).trim().toLowerCase();
-    return domain === "" ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
-  } catch {
-    return <NotFoundPage />;
-  }
+  const domain = decodeRouteSegment(pathname.split("/")[3])?.trim().toLowerCase();
+  return domain === undefined ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
 }
 
 function DomainSectionRoute({ pathname, search = "" }) {
   const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname.replace(/\/+$/, ""));
   if (match === null) return <NotFoundPage />;
-  let domain;
-  try {
-    domain = decodeURIComponent(match[1]).trim().toLowerCase();
-  } catch {
-    return <NotFoundPage />;
-  }
+  const domain = decodeRouteSegment(match[1])?.trim().toLowerCase();
   const section = DOMAIN_SECTIONS.find(({ path }) => path === match[2]);
   const Page = section === undefined ? undefined : domainSectionPages.get(section.path);
-  if (domain === "" || Page === undefined) return <NotFoundPage />;
+  if (domain === undefined || Page === undefined) return <NotFoundPage />;
   return (
     <DomainSubpage domain={domain} section={section.path}>
       <Page domain={domain} pathname={pathname} search={search} />
@@ -775,13 +766,7 @@ function DelegationExitRoute({ domain }) {
 function domainFromExitPath(pathname) {
   const path = pathname.replace(/\/+$/, "") || "/";
   const match = path.match(/^\/domains\/([^/]+)\/exit$/u);
-  if (match?.[1] === undefined) return null;
-  try {
-    const domain = decodeURIComponent(match[1]);
-    return domain.trim() === "" ? null : domain;
-  } catch {
-    return null;
-  }
+  return decodeRouteSegment(match?.[1]);
 }
 
 export class RouteErrorBoundary extends Component {
@@ -931,10 +916,18 @@ export function DemoModeBanner({ demoMode }) {
   );
 }
 
+const standaloneRouteLabels = new Map([
+  ["/domains/new", "Add domain"],
+  ["/inbound/setup", "Inbound setup"],
+  ["/inbound/signals", "Inbound signals"],
+  ["/inbound/correspondents/:domain", "Inbound correspondent"],
+  ["/search", "Search"],
+  ["/not-found", "Page not found"],
+]);
+
 function findCurrentLabel(route) {
-  if (route === "/search") return "Search";
-  if (route === "/domains/:domain/exit") return "Exit and portability";
-  if (route === "/not-found") return "Page not found";
+  const label = standaloneRouteLabels.get(route);
+  if (label !== undefined) return label;
   for (const group of navigation) {
     const item = group.items.find(
       (candidate) => candidate.match?.(route) ?? route === candidate.href,
@@ -944,23 +937,36 @@ function findCurrentLabel(route) {
   return "Overview";
 }
 
+function domainDetailLabel(section) {
+  return (
+    DOMAIN_SECTIONS.find((item) => item.path === section)?.label ??
+    (section === "exit" ? "Exit and portability" : "Records")
+  );
+}
+
+function resolvePageTitle(pathname, route, search) {
+  const [, , primary, secondary] = pathname.split("/");
+  const isDomainDetail = route.startsWith("/domains/:domain");
+  const label = isDomainDetail ? domainDetailLabel(secondary) : findCurrentLabel(route);
+  let identifier = null;
+  if (isDomainDetail || route === "/sources/:source") identifier = decodeRouteSegment(primary);
+  if (route === "/inbound/correspondents/:domain") identifier = decodeRouteSegment(secondary);
+  if (route === "/rollout") identifier = new URLSearchParams(search).get("domain")?.trim() || null;
+  return `${identifier === null ? label : `${label}: ${identifier}`} | TrustHeader`;
+}
+
 function breadcrumbLabel(pathname, route) {
   if (!route.startsWith("/domains/:domain")) return <span>{findCurrentLabel(route)}</span>;
   const [, , encoded, section] = pathname.split("/");
-  const label =
-    DOMAIN_SECTIONS.find((item) => item.path === section)?.label ??
-    (section === "exit" ? "Exit and portability" : "Records");
-  try {
-    return (
-      <>
-        <span>{decodeURIComponent(encoded)}</span>
-        <CaretRightIcon weight="bold" aria-hidden="true" size={14} />
-        <span>{label}</span>
-      </>
-    );
-  } catch {
-    return "Domains";
-  }
+  const domain = decodeRouteSegment(encoded);
+  if (domain === null) return "Domains";
+  return (
+    <>
+      <span>{domain}</span>
+      <CaretRightIcon weight="bold" aria-hidden="true" size={14} />
+      <span>{domainDetailLabel(section)}</span>
+    </>
+  );
 }
 function followLink(event) {
   if (

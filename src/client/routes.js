@@ -49,6 +49,17 @@ export function resolveAppRoute(pathname) {
   return "/not-found";
 }
 
+/** Decode a path segment without letting a malformed bookmark break the shell. */
+export function decodeRouteSegment(segment) {
+  if (!segment) return null;
+  try {
+    const decoded = decodeURIComponent(segment);
+    return decoded.trim() === "" ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
 /** With `replace`, Back skips the present address. Use it for a change of view on the same page. */
 export function navigate(href, { replace = false } = {}) {
   if (replace) globalThis.history.replaceState(null, "", href);
