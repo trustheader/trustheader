@@ -24,6 +24,7 @@ import { createD1AlertMaintenanceStore } from "../alerting/maintenance";
 import { createAlertRepository, createD1AlertDatabase } from "../alerting/repository";
 import { createPersistedTemplateTriggerResolver } from "../alerting/template-trigger-live";
 import { type AlertChannelTestDelivery, createAlertApiStore } from "../api/alert-store";
+import { isAlertsPath } from "../api/alerts";
 import type { DelegationExitRecordInput } from "../api/domains";
 import type { ApiHandlerDependencies } from "../api/contract";
 import { apiAccessErrorResponse, apiError } from "../api/http";
@@ -514,14 +515,16 @@ export async function handleAppRequest(
     const snapshots = createD1DomainSnapshotStore(env.DB as D1Database);
     const primaryEndpoint = env.DNS_RESOLVER_PRIMARY;
     const secondaryEndpoint = env.DNS_RESOLVER_SECONDARY;
-    let alerts: ReturnType<typeof createAlertApiStore>;
-    try {
-      alerts = await alertApiStore(env, alertRepository, coordinator);
-    } catch (error) {
-      if (error instanceof AccessConfigurationError) {
-        logAccessConfigurationError(error, context);
+    let alerts: ReturnType<typeof createAlertApiStore> | undefined;
+    if (isAlertsPath(url.pathname)) {
+      try {
+        alerts = await alertApiStore(env, alertRepository, coordinator);
+      } catch (error) {
+        if (error instanceof AccessConfigurationError) {
+          logAccessConfigurationError(error, context);
+        }
+        return apiError(500, "configuration-error", "Internal configuration error");
       }
-      return apiError(500, "configuration-error", "Internal configuration error");
     }
     const authorizationDns = lazyReportAuthorizationDnsFor(env);
     const reportImport = reportImportFor(env);
@@ -720,7 +723,7 @@ export async function handleAppRequest(
         undefined,
         reportingDomain,
       ),
-      alerts,
+      ...(alerts === undefined ? {} : { alerts }),
       ...(reportingDomain === undefined || reportingDomain === ""
         ? {}
         : {
@@ -939,15 +942,13 @@ async function alertApiStore(
     };
     return createAlertApiStore(database, repository, unavailable);
   }
-  const webhookSigningSecret = await resolveStoreFirstSecret(
-    env.WEBHOOK_SIGNING_SECRET_STORE,
-    env.WEBHOOK_SIGNING_SECRET,
-    {
+  const [webhookSigningSecret, approvedExternalHosts] = await Promise.all([
+    resolveStoreFirstSecret(env.WEBHOOK_SIGNING_SECRET_STORE, env.WEBHOOK_SIGNING_SECRET, {
       secretName: "WEBHOOK_SIGNING_SECRET",
       validate: nonBlankStoreValue,
-    },
-  );
-  const approvedExternalHosts = await resolveApprovedAlertChannelHosts(env);
+    }),
+    resolveApprovedAlertChannelHosts(env),
+  ]);
   const delivery = createAlertChannelDelivery({
     channels: createAlertChannelTargetStore(createD1AlertChannelDatabase(env.DB as D1Database)),
     email:
