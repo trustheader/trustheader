@@ -1,4 +1,4 @@
-import { chromium } from "@playwright/test";
+import { chromium, expect as browserExpect } from "@playwright/test";
 import { build } from "esbuild";
 import { afterAll, beforeAll, it, expect } from "vitest";
 
@@ -165,6 +165,10 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
     const summary = screen.getByRole("group", { name: "Domain rollout summaries" });
     await summary.getByRole("heading", { name: lastDomain, exact: true }).waitFor();
     expect(apiRequests).toEqual(["GET /api/v1/rollout"]);
+    const sidebar = page.getByRole("navigation", { name: "Primary navigation" });
+    const reports = sidebar.getByRole("link", { name: "Reports", exact: true });
+    const remembered = () =>
+      page.evaluate(() => localStorage.getItem("trustheader-policy-domain-scope"));
     expect(await screen.locator("*").count(), "only summary rows belong in the DOM").toBeLessThan(
       1600,
     );
@@ -191,7 +195,8 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
     expect(recordBox.y).toBeLessThan((await blockers.boundingBox()).y);
     expect(apiRequests).toEqual(["GET /api/v1/rollout"]);
 
-    const sidebar = page.getByRole("navigation", { name: "Primary navigation" });
+    await browserExpect(reports).toHaveAttribute("href", `/reports?policyDomain=${firstDomain}`);
+    expect(await remembered()).toBe(firstDomain);
     await sidebar.getByRole("link", { name: "Rollout & enforcement" }).click();
     expect(new URL(page.url()).search).toBe("");
     await summary.waitFor({ timeout: 3000 });
@@ -217,6 +222,8 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
 
     await page.reload();
     await screen.getByRole("heading", { level: 1, name: lastDomain }).waitFor();
+    await browserExpect(reports).toHaveAttribute("href", `/reports?policyDomain=${lastDomain}`);
+    expect(await remembered()).toBe(lastDomain);
     expect(apiRequests).toEqual(["GET /api/v1/rollout", "GET /api/v1/rollout"]);
     await screen.getByRole("link", { name: "All rollout domains" }).click();
     await summary.getByRole("link", { name: firstDomain, exact: true }).waitFor();
@@ -224,6 +231,8 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
 
     await page.goto(`${fixtureOrigin}/rollout?domain=removed.example.invalid`);
     await screen.getByRole("heading", { name: "Rollout assessment unavailable" }).waitFor();
+    expect(await reports.getAttribute("href")).toBe(`/reports?policyDomain=${lastDomain}`);
+    expect(await remembered()).toBe(lastDomain);
     expect(await record.count()).toBe(0);
     await screen.getByRole("link", { name: "All rollout domains" }).click();
     await summary.getByRole("link", { name: firstDomain, exact: true }).waitFor();
