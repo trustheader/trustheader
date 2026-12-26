@@ -34,12 +34,7 @@ function createFixture(options = {}) {
   writeFileSync(path.join(root, "src/example.ts"), options.source ?? "export {};\n");
   writeFileSync(
     path.join(root, "src/observability/alerts.ts"),
-    `export const NO_REPORT_ALERT_TEMPLATE = { uid: "dmarc-ingest-no-report" };
-     export const STATIC_ALERT = { uid: "dmarc-ingest-fixture" };\n`,
-  );
-  writeFileSync(
-    path.join(root, "src/observability/telemetry.ts"),
-    "const SUBJECT_KEY_PATTERN = /^[0-9a-f]{16}$/u;\n",
+    `export const STATIC_ALERT = { uid: "dmarc-ingest-fixture" };\n`,
   );
   const routeSource =
     options.routeSource ??
@@ -82,7 +77,6 @@ import "./shared/resolver";
 import "./api/routes";
 import "./client/example.jsx";
 import "./observability/alerts";
-import "./observability/telemetry";
 ${additionalImports.join("\n")}
 `,
   );
