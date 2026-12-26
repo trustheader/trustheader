@@ -116,6 +116,20 @@ describe("source projections against the applied schema", () => {
         INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
           VALUES ('default',7,'192.0.2.45',10,'none','fail','fail','example.invalid'),
                  ('default',7,'192.0.2.46',15,'none','pass','fail','example.invalid');
+        INSERT INTO tenant VALUES ('other', 'Other', CURRENT_TIMESTAMP);
+        INSERT INTO report (id,tenant_id,report_type,reporter_org,reporter_email,external_report_id,
+                            policy_domain,period_start,period_end,r2_key,schema_generation,received_at,record_count)
+          SELECT 8,'other',report_type,reporter_org,reporter_email,'report-8',policy_domain,period_start,
+                 period_end,'raw/dmarc-aggregate/2026-08-18/other.xml',schema_generation,received_at,1
+          FROM report WHERE tenant_id='default' AND id=7;
+        INSERT INTO source (tenant_id,ip,first_seen,last_seen)
+          SELECT 'other',ip,first_seen,last_seen FROM source WHERE tenant_id='default' AND ip='192.0.2.45';
+        INSERT INTO source_entity (tenant_id,entity_key,name,attribution,weak)
+          VALUES ('other','example','Example','catalogue',0);
+        INSERT INTO source_entity_address (tenant_id,entity_key,source_ip)
+          VALUES ('other','example','192.0.2.45');
+        INSERT INTO dmarc_row (tenant_id,report_id,source_ip,count,disposition,dkim_evaluated,spf_evaluated,header_from)
+          VALUES ('other',8,'192.0.2.45',23,'none','fail','fail','example.invalid');
       `);
       const db = sqliteSourceDatabase(sqlite);
       const max = Number.MAX_SAFE_INTEGER;
@@ -131,15 +145,30 @@ describe("source projections against the applied schema", () => {
         },
       };
       const reports = createD1ReportsFeatureRepository(d1);
+      const domains = createD1MonitoredDomainStore(d1);
+      await expect(domains.reportEvidence("other", "example.invalid")).resolves.toMatchObject({
+        observedMessageCount: 23,
+        inclusionMessageCounts: { unassessed: 23, operatorIncluded: 0, authenticallyIncluded: 0 },
+      });
+      await expect(domains.observedMessageCount("other", "example.invalid")).resolves.toBe(23);
+      await expect(reports.getSourceVolume("other", "example.invalid", 1)).resolves.toMatchObject({
+        rows: [{ totalMessages: 23, failMessages: 23 }],
+        longTail: null,
+      });
+      await expect(loadSourceInventory(db, "other")).resolves.toMatchObject({
+        sources: [{ messageCount: 23 }],
+      });
+      await expect(loadSourceEntities(db, "other")).resolves.toMatchObject([{ messageCount: 23 }]);
+      await expect(sourceSummaries(db, "other", { limit: 10, offset: 0 })).resolves.toMatchObject([
+        { messageCount: 23 },
+      ]);
       await expect(reports.getSourceVolume("default", "example.invalid", 1)).resolves.toMatchObject(
         {
           rows: [{ totalMessages: max, passMessages: max, failMessages: 10 }],
           longTail: { totalMessages: 15, passMessages: 15 },
         },
       );
-      await expect(
-        createD1MonitoredDomainStore(d1).reportEvidence("default", "example.invalid"),
-      ).resolves.toMatchObject({
+      await expect(domains.reportEvidence("default", "example.invalid")).resolves.toMatchObject({
         observedMessageCount: max,
         inclusionMessageCounts: { unassessed: max },
       });
