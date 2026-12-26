@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/inbound-correspondents";
-import { handle as handleSignals } from "../../src/api/modules/inbound-signals";
-import type { InboundAssessabilityState } from "../../src/features/inbound/verdict-quality";
 import type { ApiHandlerDependencies } from "../../src/api/contract";
+import type { InboundQuality } from "../../src/features/inbound/read-model-quality";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -105,8 +104,7 @@ describe("inbound correspondents API module", () => {
       dependencies({
         sourceSurfaces: { all: async () => rows() } as never,
         inboundSignals: {
-          listSignals: async () => [],
-          loadAssessability: async () => null,
+          loadQuality: async () => unavailableQuality,
         },
       }),
     );
@@ -124,8 +122,7 @@ describe("inbound correspondents API module", () => {
       dependencies({
         sourceSurfaces: { all: async () => rows() } as never,
         inboundSignals: {
-          listSignals: async () => [],
-          loadAssessability: async () => Promise.reject(new Error("quality store unavailable")),
+          loadQuality: async () => Promise.reject(new Error("quality store unavailable")),
         },
       }),
     );
@@ -140,18 +137,12 @@ describe("inbound correspondents API module", () => {
   });
 
   it.each(["/api/v1/inbound/correspondents", "/api/v1/inbound/correspondents/second.invalid"])(
-    "fails closed on singleton and quality read fallbacks for %s",
+    "fails closed when the quality read is missing or rejects for %s",
     async (path) => {
       const unavailable = async () => {
         throw new Error("quality store unavailable");
       };
-      const repositories = [
-        undefined,
-        { loadAssessability: async () => assessableSingleton },
-        { loadAssessability: async () => null },
-        { loadAssessability: unavailable },
-        { loadQuality: unavailable },
-      ];
+      const repositories = [undefined, {}, { loadQuality: unavailable }];
       for (const inboundSignals of repositories) {
         const response = await handle(
           request(path),
@@ -169,22 +160,6 @@ describe("inbound correspondents API module", () => {
       }
     },
   );
-
-  it("keeps signal delivery available when the shared legacy quality loader rejects", async () => {
-    const response = await handleSignals(
-      request("/api/v1/inbound/signals"),
-      dependencies({
-        inboundSignals: {
-          listSignals: async () => [],
-          loadAssessability: async () => Promise.reject(new Error("quality store unavailable")),
-        },
-      } as never),
-    );
-    expect(response?.status).toBe(200);
-    const body = (await response?.json()) as { data: { quality: unknown; signals: unknown } };
-    expect(body.data).toMatchObject({ signals: [] });
-    expect(body.data.quality).toEqual(unavailableQuality);
-  });
 
   it("rejects malformed request input before reading the source surfaces", async () => {
     const all = vi.fn(async () => rows());
@@ -251,14 +226,13 @@ function dependencies(overrides: Partial<ApiHandlerDependencies> = {}): ApiHandl
       findReport: () => Promise.resolve(null),
     },
     inboundSignals: {
-      listSignals: async () => [],
-      loadAssessability: async () => assessability,
+      loadQuality: async () => unavailableQuality,
     },
     ...overrides,
   } as ApiHandlerDependencies;
 }
 
-const unavailableQuality = {
+const unavailableQuality: InboundQuality = {
   status: "unavailable",
   channels: [],
   eligiblePass: 0,
@@ -266,22 +240,6 @@ const unavailableQuality = {
   excludedCount: 0,
   eligibleObservationRate: null,
   tenantScore: null,
-};
-
-const assessableSingleton: InboundAssessabilityState = {
-  tenantId: "tenant-a",
-  status: "assessable",
-  assessedAt: "2026-08-26T12:00:00.000Z",
-  reason: null,
-  remediation: "Legacy singleton is not channel-attributed.",
-};
-
-const assessability: InboundAssessabilityState = {
-  tenantId: "tenant-a",
-  status: "not-assessable",
-  assessedAt: "2026-08-26T12:00:00.000Z",
-  reason: "forwarded-re-evaluation",
-  remediation: "Assess the original receiving hop separately.",
 };
 
 function rows() {

@@ -5,10 +5,6 @@ import {
 } from "../../features/inbound/extraction-loss";
 import { INBOUND_EVIDENCE_COVERAGE, type InboundSignal } from "../../features/inbound/read-model";
 import { loadInboundQuality, type InboundQuality } from "../../features/inbound/read-model-quality";
-import {
-  createD1InboundAssessabilityStore,
-  type InboundAssessabilityState,
-} from "../../features/inbound/verdict-quality";
 import { authenticateAccessRequest } from "../../security/access";
 import { parseDomain } from "../../shared/domain";
 import {
@@ -27,10 +23,6 @@ const MAX_SIGNAL_ROWS = 100;
 
 export interface InboundSignalsRepository {
   readonly listSignals?: (tenantId: string, limit: number) => Promise<readonly InboundSignal[]>;
-  /** Alias for a root composition that uses the shorter repository verb. */
-  readonly list?: (tenantId: string, limit: number) => Promise<readonly InboundSignal[]>;
-  readonly loadAssessability?: (tenantId: string) => Promise<InboundAssessabilityState | null>;
-  readonly getAssessability?: (tenantId: string) => Promise<InboundAssessabilityState | null>;
   readonly loadQuality?: (tenantId: string) => Promise<InboundQuality>;
   /** Optional writer used by the processor wiring; this route never writes. */
   readonly saveSignal?: (
@@ -65,22 +57,17 @@ export async function handle(
   if (hasRequestBody(request) || [...url.searchParams].length > 0) return apiInvalidRequest();
 
   const repository = context.inboundSignals;
-  const listSignals = repository?.listSignals ?? repository?.list;
-  const loadAssessability = repository?.loadAssessability ?? repository?.getAssessability;
   if (
     repository === undefined ||
-    listSignals === undefined ||
-    (repository.loadQuality === undefined && loadAssessability === undefined)
+    repository.listSignals === undefined ||
+    repository.loadQuality === undefined
   ) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
 
   try {
-    const signals = await listSignals(context.tenantId, MAX_SIGNAL_ROWS);
-    const quality =
-      repository.loadQuality !== undefined
-        ? await repository.loadQuality(context.tenantId)
-        : await unavailableLegacySignalQuality(loadAssessability?.(context.tenantId));
+    const signals = await repository.listSignals(context.tenantId, MAX_SIGNAL_ROWS);
+    const quality = await repository.loadQuality(context.tenantId);
     return apiSuccess({
       quality,
       signals: signals.slice(0, MAX_SIGNAL_ROWS).map(signalResponse),
@@ -95,7 +82,6 @@ export async function handle(
 export function createD1InboundSignalsRepository(
   database: TenantDatabase,
 ): InboundSignalsRepository {
-  const assessability = createD1InboundAssessabilityStore(database);
   return {
     async listSignals(tenantId, limit) {
       const boundedLimit = boundedLimitValue(limit);
@@ -111,9 +97,6 @@ export function createD1InboundSignalsRepository(
         [boundedLimit],
       ).all();
       return Object.freeze(result.results.map((row) => signalFromRow(row, tenantId)));
-    },
-    async loadAssessability(tenantId) {
-      return assessability.load(tenantId);
     },
     async loadQuality(tenantId) {
       return loadInboundQuality(database, tenantId);
@@ -154,19 +137,6 @@ export function createD1InboundSignalsRepository(
       ).run();
     },
   };
-}
-
-async function unavailableLegacySignalQuality(
-  legacy: Promise<InboundAssessabilityState | null> | undefined,
-): Promise<InboundQuality> {
-  try {
-    await legacy;
-  } catch {
-    // A failed compatibility read cannot invalidate independently loaded signals.
-  }
-  // The compatibility singleton cannot establish channel ownership or observation counts.
-  // Zero here means none can be verified from this repository, not that none were received.
-  return unavailableInboundQuality();
 }
 
 export function unavailableInboundQuality(): InboundQuality {
