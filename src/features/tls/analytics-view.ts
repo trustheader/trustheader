@@ -1,18 +1,46 @@
-import { StatusWord } from "@m7kni/ui";
+import { StatusWord, type StatusWordStatus } from "@m7kni/ui";
 import { createElement as h, type ReactElement, type ReactNode } from "react";
 import { formatPeriod } from "../../client/utc-date";
+import type {
+  TlsReportingRecordStatus,
+  TlsReportingVerification,
+} from "../../domains/tls-reporting-types";
 
 import type { TlsRptAnalytics, TlsRptTimePoint } from "./analytics-model";
 
 export interface TlsRptAnalyticsViewProps {
   readonly analytics: TlsRptAnalytics;
+  readonly tlsReporting?: TlsReportingVerification | undefined;
 }
 
-export function TlsRptAnalyticsView({ analytics }: TlsRptAnalyticsViewProps): ReactElement {
-  if (analytics.timeSeries.length === 0) {
-    return h(
-      "section",
-      { className: "border-l-2 border-strong bg-surface px-6 py-4", role: "status" },
+const TLS_STATUS_BADGE: Record<
+  TlsReportingRecordStatus,
+  { readonly status: StatusWordStatus; readonly label: string }
+> = {
+  published: { status: "ok", label: "Published" },
+  missing: { status: "info", label: "Not published" },
+  mismatch: { status: "warn", label: "Different destination" },
+  malformed: { status: "warn", label: "Malformed record" },
+  unverifiable: { status: "info", label: "Could not be checked" },
+  unchecked: { status: "info", label: "Not yet checked" },
+};
+
+function renderEmptyState(
+  analytics: TlsRptAnalytics,
+  tlsReporting?: TlsReportingVerification,
+): ReactElement {
+  const domain = analytics.policyDomain;
+  const recordName = tlsReporting?.name ?? `_smtp._tls.${domain}`;
+  const expectedRecord = tlsReporting?.expected ?? "v=TLSRPTv1; rua=mailto:<report-address>";
+  const destinations = tlsReporting?.expectedDestinations ?? [];
+  const badge = tlsReporting === undefined ? null : TLS_STATUS_BADGE[tlsReporting.status];
+
+  return h(
+    "section",
+    { className: "grid gap-4 border-l-2 border-strong bg-surface px-6 py-4", role: "status" },
+    h(
+      "div",
+      { className: "grid gap-1" },
       h(
         "h1",
         { className: "text-lg font-semibold text-ink" },
@@ -20,15 +48,139 @@ export function TlsRptAnalyticsView({ analytics }: TlsRptAnalyticsViewProps): Re
       ),
       h(
         "p",
-        { className: "mt-1 text-sm text-ink-soft" },
+        { className: "text-sm text-ink-soft" },
         "Coverage is voluntary. Missing coverage is not evidence that delivery succeeded.",
       ),
       h(
         "p",
-        { className: "mt-1 text-sm text-ink-soft" },
+        { className: "text-sm text-ink-soft" },
         "Public TLS-RPT submissions are not sender-verified and may be forged.",
       ),
-    );
+    ),
+    h(
+      "div",
+      { className: "grid gap-3 border-t border-border pt-4" },
+      h(
+        "div",
+        { className: "flex flex-wrap items-center gap-2" },
+        h(
+          "h2",
+          { className: "text-sm font-semibold text-ink" },
+          "Optional TLS reporting DNS setup",
+        ),
+        h("span", { className: "text-xs text-ink-muted" }, "Optional"),
+      ),
+      badge === null
+        ? null
+        : h(
+            "div",
+            { className: "flex flex-wrap items-center gap-2 text-sm" },
+            h("span", { className: "font-medium text-ink" }, "DNS status:"),
+            h(StatusWord, { status: badge.status, label: badge.label }),
+            tlsReporting?.checkedAt == null
+              ? null
+              : h(
+                  "span",
+                  { className: "text-xs text-ink-muted" },
+                  `Last checked ${tlsReporting.checkedAt}`,
+                ),
+          ),
+      h(
+        "p",
+        { className: "text-sm text-ink-soft" },
+        tlsReporting?.detail ??
+          `TLS reporting is optional and never marks DMARC-only domains incomplete. Publish a TXT record at ${recordName} to ask sending mail servers for TLS delivery reports.`,
+      ),
+      h(
+        "dl",
+        { className: "grid gap-2 text-sm" },
+        h(
+          "div",
+          { className: "grid gap-0.5" },
+          h("dt", { className: "text-xs font-medium text-ink-muted" }, "TXT record name"),
+          h(
+            "dd",
+            null,
+            h("code", { className: "break-all font-mono text-xs text-ink" }, recordName),
+          ),
+        ),
+        h(
+          "div",
+          { className: "grid gap-0.5" },
+          h("dt", { className: "text-xs font-medium text-ink-muted" }, "Expected TXT value"),
+          h(
+            "dd",
+            null,
+            h("code", { className: "break-all font-mono text-xs text-ink" }, expectedRecord),
+          ),
+        ),
+        destinations.length === 0
+          ? null
+          : h(
+              "div",
+              { className: "grid gap-1" },
+              h(
+                "dt",
+                { className: "text-xs font-medium text-ink-muted" },
+                "Accepted reporting destinations",
+              ),
+              h(
+                "dd",
+                null,
+                h(
+                  "ul",
+                  { className: "grid gap-1 list-none p-0" },
+                  destinations.map((destination) =>
+                    h(
+                      "li",
+                      { key: destination },
+                      h("code", { className: "break-all font-mono text-xs text-ink" }, destination),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        tlsReporting === undefined || tlsReporting.observed.length === 0
+          ? null
+          : h(
+              "div",
+              { className: "grid gap-1" },
+              h("dt", { className: "text-xs font-medium text-ink-muted" }, "Observed TXT values"),
+              h(
+                "dd",
+                null,
+                h(
+                  "ul",
+                  { className: "grid gap-1 list-none p-0" },
+                  tlsReporting.observed.map((value) =>
+                    h(
+                      "li",
+                      { key: value },
+                      h("code", { className: "break-all font-mono text-xs text-ink" }, value),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      ),
+      h(
+        "a",
+        {
+          className: "inline-link w-fit text-sm font-medium",
+          href: `/domains/${encodeURIComponent(domain)}`,
+        },
+        "Review DNS records and verify",
+      ),
+    ),
+  );
+}
+
+export function TlsRptAnalyticsView({
+  analytics,
+  tlsReporting,
+}: TlsRptAnalyticsViewProps): ReactElement {
+  if (analytics.timeSeries.length === 0) {
+    return renderEmptyState(analytics, tlsReporting);
   }
 
   return h(

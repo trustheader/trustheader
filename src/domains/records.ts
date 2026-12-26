@@ -5,6 +5,7 @@ import {
 } from "../ingest/addressing";
 import { parseDmarcRecord } from "../assessment/checks/dmarc/record";
 import { parseDomain } from "../shared/domain";
+import type { TlsReportingVerification } from "./tls-reporting-types";
 
 export type RecordKind = "dmarc-policy" | "external-authorization";
 export type RecordStatus = "published" | "missing" | "mismatch" | "unverifiable";
@@ -41,6 +42,7 @@ export interface DomainVerification {
   readonly checkedAt: string;
   readonly records: readonly RecordVerification[];
   readonly missingRecords: readonly RequiredDnsRecord[];
+  readonly tlsReporting?: TlsReportingVerification;
 }
 
 /** Normalises a user-supplied domain, or returns null when it is not usable. */

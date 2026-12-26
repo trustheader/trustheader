@@ -508,6 +508,84 @@ describe("authenticated product surface routes", () => {
       receivedSince: "2026-08-11T12:00:00.000Z",
     });
   });
+
+  it("includes optional _smtp._tls DNS status and expected destinations on TLS surface reads", async () => {
+    const getDomainAnalytics = vi.fn<TlsRptAnalyticsRepository["getDomainAnalytics"]>(
+      (_tenantId, query) =>
+        Promise.resolve({
+          policyDomain: query.policyDomain,
+          receivedSince: query.receivedSince,
+          totals: { successfulSessions: 0, failedSessions: 0 },
+          timeSeries: [],
+          failureTypes: [],
+          failingMxHosts: [],
+          reporters: [],
+        }),
+    );
+    const token = "a".repeat(48);
+    const response = await handleTlsSurface(
+      request("/api/v1/tls?policyDomain=example.invalid&rangeDays=30"),
+      {
+        ...baseDependencies(),
+        tlsSurfaces: { getDomainAnalytics },
+        domains: {
+          find: vi.fn(() =>
+            Promise.resolve({
+              tenant_id: "tenant-a",
+              domain: "example.invalid",
+              added_at: "2026-08-01T00:00:00.000Z",
+              report_expectation_started_at: "2026-08-01T00:00:00.000Z",
+              ingest_mode: "central",
+              report_token: token,
+              is_active: 1,
+              intentionally_non_sending: null,
+            }),
+          ),
+        } as unknown as NonNullable<ProductSurfaceDependencies["domains"]>,
+        snapshots: {
+          latest: vi.fn(() =>
+            Promise.resolve({
+              id: "snap-1",
+              tenantId: "tenant-a",
+              domain: "example.invalid",
+              observedAt: "2026-08-18T11:00:00.000Z",
+              trigger: "on-demand" as const,
+              records: [
+                {
+                  recordKind: "tls-rpt" as const,
+                  lookupName: "_smtp._tls.example.invalid",
+                  recordType: "TXT" as const,
+                  selectorKey: "",
+                  answerIndex: 0,
+                  state: "absent" as const,
+                  value: null,
+                  preference: null,
+                  errorCode: null,
+                },
+              ],
+            }),
+          ),
+        } as unknown as NonNullable<ProductSurfaceDependencies["snapshots"]>,
+        reportingDomain: "reports.example.invalid",
+        hostedBimiPublicBaseUrl: "https://mta-sts.example.invalid",
+      } as ProductSurfaceDependencies,
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { data: { tlsReporting?: Record<string, unknown> } };
+    expect(body.data.tlsReporting).toMatchObject({
+      kind: "tls-reporting",
+      required: false,
+      name: "_smtp._tls.example.invalid",
+      status: "missing",
+      checkedAt: "2026-08-18T11:00:00.000Z",
+      expected: `v=TLSRPTv1; rua=mailto:${token}@reports.example.invalid`,
+      expectedDestinations: [
+        `mailto:${token}@reports.example.invalid`,
+        "https://mta-sts.example.invalid/v1/tls",
+      ],
+    });
+  });
 });
 
 function observationRow(rowId: number, periodEnd: number) {

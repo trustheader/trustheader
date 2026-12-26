@@ -415,8 +415,25 @@ the domain is onboarded. The monitored domain's operator cannot publish it in th
 that is why the reporting platform owns this write. This is the external-destination authorization
 defined by [RFC 9990 section 4](https://www.rfc-editor.org/rfc/rfc9990.html#section-4).
 
-Configure TLS reporting to use `https://mta-sts.mail.example/v1/tls`. If you publish MTA-STS for the
-monitored domain, its policy must be available without authentication at
+SMTP TLS reporting is optional. To receive TLS-RPT reports for a monitored domain, publish a
+`v=TLSRPTv1` TXT record at `_smtp._tls.<monitored-domain>` pointing `rua=` to either the public
+Worker's HTTPS `/v1/tls` endpoint or the monitored domain's generated `mailto:` report address
+(or both, comma-separated):
+
+```text
+_smtp._tls.<monitored-domain> TXT "v=TLSRPTv1; rua=https://mta-sts.mail.example/v1/tls"
+```
+
+```text
+_smtp._tls.<monitored-domain> TXT "v=TLSRPTv1; rua=mailto:<report-address>"
+```
+
+Mail-delivered TLS-RPT attachments sent to `<report-address>` enter through Email Routing and the
+`ingest` Worker, while HTTPS submissions to `/v1/tls` enter through the `public` Worker. RFC 8460
+defines no external-destination DNS authorization mechanism for TLS reporting, so neither `https:`
+nor `mailto:` requires a separate `_report` TXT record.
+
+If you publish MTA-STS for the monitored domain, its policy must be available without authentication at
 `https://mta-sts.<monitored-domain>/.well-known/mta-sts.txt` with a valid certificate for that exact
 hostname. The tracked configuration serves only the one exact custom domain in `wrangler.jsonc`;
 it does not provision `mta-sts.<monitored-domain>` hostnames. A multi-domain installation must

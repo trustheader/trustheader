@@ -41,20 +41,33 @@ step directs you to review and verify them. For direct reporting, the routing st
 qualifying live aggregate report; central reporting completes that step when the required DNS records
 are verified.
 
-Call the domain's live verification route, which re-reads the domain's DNS at request time and names
-every record it expected but did not find:
+Call the domain's live verification route, which re-reads the domain's DNS at request time and checks
+every required DMARC record:
 
-```
+```http
 POST /api/v1/domains/<customer-domain>/verify
 ```
 
-Read the `verification` object in the response. If it names a missing or mismatched DMARC record, or
-a missing SMTP TLS reporting record, the monitored domain's own DNS is the problem — fix it there.
-This platform cannot publish DNS records on the monitored domain's behalf; that is the domain owner's
-zone, not this platform's.
+Read the `verification` object in the response:
 
-If verification reports every required record present, the reporting address itself is correctly
-published and you can rule this step out. Continue to the next step.
+- `verification.status` and `verification.missingRecords` check only the required DMARC routing
+  records: `_dmarc.<customer-domain>` (confirming `rua` includes the domain's report address) and,
+  when central mode uses an external reporting domain, the platform-managed
+  `<customer-domain>._report._dmarc.<reporting-domain>` record. If it names a missing or mismatched
+  `_dmarc.<customer-domain>` record, the monitored domain's own DNS is the problem - fix it there.
+  This platform cannot publish DNS records on the monitored domain's behalf; that is the domain
+  owner's zone, not this platform's.
+- `verification.tlsReporting` checks `_smtp._tls.<customer-domain>` as an **optional** record
+  (`required: false`) against the domain's `mailto:` report address and, when configured, the
+  public `POST /v1/tls` endpoint. Because TLS reporting is optional, a missing or mismatched
+  record there never marks verification as `incomplete` for a DMARC-only domain. If you are
+  investigating missing SMTP TLS reports specifically, inspect `verification.tlsReporting` or the
+  **TLS delivery** page (`/tls`, backed by `GET /api/v1/tls`) to confirm whether
+  `_smtp._tls.<customer-domain>` is missing, mismatched, or malformed.
+
+If verification reports every required record present (and `tlsReporting` is published when you
+expect SMTP TLS reports), the reporting address itself is correctly published and you can rule this
+step out. Continue to the next step.
 
 !!! note
     `requiredRecords` on `GET /api/v1/domains/<customer-domain>` lists what the platform expects to

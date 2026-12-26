@@ -133,7 +133,10 @@ export function TlsSurfacePage({
             </select>
           </label>
         </div>
-        <TlsRptAnalyticsView analytics={state.data.analytics} />
+        <TlsRptAnalyticsView
+          analytics={state.data.analytics}
+          tlsReporting={state.data.tlsReporting}
+        />
       </div>
     </>
   );

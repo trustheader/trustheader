@@ -58,8 +58,12 @@ key, whether or not the message is ultimately archived.
 ## HTTPS
 
 The `public` Worker exposes `POST /v1/tls` (`TLSRPT_HTTPS_PATH`, `src/ingest/tlsrpt-http.ts:11`) for
-anonymous SMTP TLS report submission — third-party mail infrastructure posts a report body directly,
+anonymous SMTP TLS report submission - third-party mail infrastructure posts a report body directly,
 with no mail transport involved. <span class="status-implemented">Implemented</span>.
+
+Monitored domains can advertise `_smtp._tls.<domain>` (`v=TLSRPTv1; rua=...`) using either
+`https://<public-host>/v1/tls` to deliver over HTTPS here or `mailto:<report-address>` to deliver
+TLS-RPT attachments through the Mail entry point above.
 
 Admission, in order:
 

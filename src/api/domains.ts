@@ -80,6 +80,7 @@ export interface DomainHandlerDependencies {
   readonly createReportToken?: () => string;
   readonly hostedBimiRepository?: HostedBimiRepository;
   readonly hostedBimiAssets?: HostedBimiObjectBucket & { delete?(key: string): Promise<void> };
+  readonly hostedBimiPublicBaseUrl?: string;
 }
 
 export const DOMAINS_PATH = "/api/v1/domains";
@@ -665,6 +666,16 @@ async function verifyDomain(
       reportingDomain,
     ),
     snapshot,
+    {
+      domain: row.domain,
+      reportAddress: reportAddressFor(
+        row.domain,
+        row.ingest_mode as IngestMode,
+        row.report_token,
+        reportingDomain,
+      ),
+      publicOrigin: dependencies.hostedBimiPublicBaseUrl ?? null,
+    },
   );
   if (verification === null) {
     return apiError(500, "configuration-error", "Internal configuration error");
@@ -790,7 +801,16 @@ async function detailFor(
     reportingDomain,
   );
   const snapshot = await snapshots.latest(dependencies.tenantId, row.domain);
-  const verification = verificationFromSnapshot(required, snapshot);
+  const verification = verificationFromSnapshot(required, snapshot, {
+    domain: row.domain,
+    reportAddress: reportAddressFor(
+      row.domain,
+      row.ingest_mode as IngestMode,
+      row.report_token,
+      reportingDomain,
+    ),
+    publicOrigin: dependencies.hostedBimiPublicBaseUrl ?? null,
+  });
   const reportEvidence = store.reportEvidence
     ? await store.reportEvidence(dependencies.tenantId, row.domain)
     : fallbackReportEvidence(
