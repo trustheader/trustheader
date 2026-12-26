@@ -443,7 +443,7 @@
     }
   }
 
-  @media (width < 768px) {
+  @media (max-width: 767px) {
     .topbar-inner {
       padding-inline: var(--space-4);
     }
