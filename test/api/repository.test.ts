@@ -117,6 +117,24 @@ describe("tenant-scoped API repository", () => {
     ).rejects.toThrow("tenantId");
     expect(captures).toHaveLength(0);
   });
+
+  it("applies optional reportType and liveInboundOnly filters when requested", async () => {
+    const captures: CapturedQuery[] = [];
+    const repository = createApiReportRepository(createD1TenantReportStore(database([], captures)));
+
+    await repository.listReports("tenant-a", {
+      policyDomain: "example.invalid",
+      limit: 1,
+      reportType: "dmarc-aggregate",
+      liveInboundOnly: true,
+    });
+
+    expect(captures).toHaveLength(1);
+    expect(captures[0]?.sql).toContain("AND report_type = ?");
+    expect(captures[0]?.sql).toContain("authenticity_provenance_source <> 'operator-upload'");
+    expect(captures[0]?.sql).toContain("authenticity_effective_disposition = 'include'");
+    expect(captures[0]?.bindings).toEqual(["tenant-a", "example.invalid", "dmarc-aggregate", 1]);
+  });
 });
 
 describe("tenant-scoped assessment history repository", () => {

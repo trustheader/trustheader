@@ -11,6 +11,8 @@ import { createDeadLetterStore } from "../storage/triage";
 export interface ReportListQuery {
   readonly policyDomain: string;
   readonly limit: number;
+  readonly reportType?: ReportType;
+  readonly liveInboundOnly?: boolean;
   readonly cursor?: {
     readonly receivedAt: string;
     readonly id: number;
@@ -107,15 +109,26 @@ export interface TenantAssessmentStore {
 
 export type ApiAssessmentRepository = TenantAssessmentStore;
 
-function listReportsSql(hasCursor: boolean): string {
+function listReportsSql(options: {
+  readonly hasCursor: boolean;
+  readonly hasReportType: boolean;
+  readonly liveInboundOnly: boolean;
+}): string {
   return `
   SELECT
     id, tenant_id, report_type, policy_domain, period_start, period_end,
     received_at, record_count
   FROM report
   WHERE tenant_id = ? AND policy_domain = ?
+  ${options.hasReportType ? "AND report_type = ?" : ""}
   ${
-    hasCursor
+    options.liveInboundOnly
+      ? `AND (authenticity_provenance_source IS NULL OR authenticity_provenance_source <> 'operator-upload')
+  AND (authenticity_effective_disposition IS NULL OR authenticity_effective_disposition = 'include')`
+      : ""
+  }
+  ${
+    options.hasCursor
       ? `AND (
     received_at < ? OR (received_at = ? AND id < ?)
   )`
@@ -231,12 +244,19 @@ export function createD1TenantReportStore(database: TenantDatabase): TenantRepor
     async listReports(tenantId, query) {
       const scopedTenantId = requiredTenantId(tenantId);
       const cursor = query.cursor;
-      const sql = listReportsSql(cursor !== undefined);
+      const reportType = query.reportType;
+      const liveInboundOnly = query.liveInboundOnly === true;
+      const sql = listReportsSql({
+        hasCursor: cursor !== undefined,
+        hasReportType: reportType !== undefined,
+        liveInboundOnly,
+      });
       const result = await prepareTenantQuery(
         database,
         scopedTenantId,
         sql,
         query.policyDomain,
+        ...(reportType === undefined ? [] : [reportType]),
         ...(cursor === undefined ? [] : [cursor.receivedAt, cursor.receivedAt, cursor.id]),
         query.limit,
       ).all();
@@ -269,6 +289,8 @@ export function createApiReportRepository(store: TenantReportStore): ApiReportRe
         !Number.isSafeInteger(query.limit) ||
         query.limit < 1 ||
         query.limit > 101 ||
+        (query.reportType !== undefined && !isReportType(query.reportType)) ||
+        (query.liveInboundOnly !== undefined && typeof query.liveInboundOnly !== "boolean") ||
         !validCursor(query.cursor)
       ) {
         throw new Error("Report list query is invalid");

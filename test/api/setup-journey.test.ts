@@ -283,6 +283,8 @@ describe("setup journey API module", () => {
     expect(context.reports.listReports).toHaveBeenCalledWith("tenant-a", {
       policyDomain: "mail.example.invalid",
       limit: 1,
+      reportType: "dmarc-aggregate",
+      liveInboundOnly: true,
     });
   });
 
@@ -580,6 +582,47 @@ describe("setup journey API module", () => {
       label: "Review and verify records",
       href: "/domains/mail.example.invalid",
     });
+  });
+
+  it("completes per-zone routing and first-report once a qualifying DMARC aggregate report arrives", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      seedReportContext(sqlite, "per-zone");
+      insertReportRow(sqlite, {
+        id: 301,
+        reportType: "dmarc-aggregate",
+        receivedAt: "2026-08-24T12:30:00.000Z",
+        authenticity: {
+          provenanceSource: "arc-sealed-receipt",
+          observedAt: "2026-08-24T12:30:00.000Z",
+          sourceEventId: "arc-sha256:synthetic-per-zone",
+          effectiveDisposition: "include",
+        },
+      });
+
+      const response = await handle(
+        request("/api/v1/setup-journey?policyDomain=mail.example.invalid"),
+        sqliteBackedDependencies(sqlite, "per-zone"),
+      );
+
+      expect(response?.status).toBe(200);
+      const body = (await response?.json()) as SetupJourneyResponseBody;
+      expect(body.data.steps.find((step) => step.id === "report-routing")).toMatchObject({
+        id: "report-routing",
+        state: "complete",
+        action: null,
+      });
+      const firstReport = body.data.steps.find((step) => step.id === "first-report");
+      expect(firstReport).toMatchObject({
+        id: "first-report",
+        state: "complete",
+        action: null,
+      });
+      expect(firstReport?.detail).toContain("DMARC aggregate report");
+      expect(firstReport?.detail).not.toContain("dmarc-aggregate");
+    } finally {
+      sqlite.close();
+    }
   });
 });
 
