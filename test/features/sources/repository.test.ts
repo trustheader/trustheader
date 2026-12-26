@@ -380,7 +380,7 @@ describe("tenant-first source drilldown repository", () => {
     const database = fixtureDatabase("tenant-a", []);
     const originalAll = database.all.bind(database);
     database.all = <T>(query: SourceQuery): Promise<readonly T[]> => {
-      if (!query.sql.includes("row.count AS message_count")) {
+      if (!query.sql.includes("AS message_count, row.disposition")) {
         return originalAll<T>(query);
       }
       return rows<T>(
@@ -414,7 +414,7 @@ describe("tenant-first source drilldown repository", () => {
       },
       all<T>(query: SourceQuery): Promise<readonly T[]> {
         captures.push(query);
-        if (query.sql.includes("row.count AS message_count")) {
+        if (query.sql.includes("AS message_count, row.disposition")) {
           return rows<T>([
             {
               tenant_id: "tenant-a",
@@ -467,7 +467,7 @@ describe("tenant-first source drilldown repository", () => {
       },
       all<T>(query: SourceQuery): Promise<readonly T[]> {
         captures.push(query);
-        if (query.sql.includes("row.count AS message_count")) {
+        if (query.sql.includes("AS message_count, row.disposition")) {
           return rows<T>(
             Array.from({ length: 100 }, (_, index) => ({
               tenant_id: "tenant-a",
@@ -503,7 +503,7 @@ describe("tenant-first source drilldown repository", () => {
   it.each([
     [
       "history",
-      "row.count AS message_count",
+      "AS message_count, row.disposition",
       {
         row_id: 11,
         report_id: 7,
@@ -640,7 +640,7 @@ function fixtureDatabase(childTenantId: string, captures: CapturedQuery[]): Sour
     },
     all<T>(query: SourceQuery): Promise<readonly T[]> {
       captures.push(query);
-      if (query.sql.includes("row.count AS message_count")) {
+      if (query.sql.includes("AS message_count, row.disposition")) {
         return rows<T>([
           {
             tenant_id: childTenantId,
