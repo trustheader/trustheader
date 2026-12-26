@@ -372,14 +372,15 @@ const QUEUE_OBSERVATIONS = [
   '| queue_age_seconds=~"0|[1-9][0-9]{0,12}" | queue_age_seconds <= 8640000000000',
   '| (queue_count!="0" or queue_age_seconds="0")',
 ].join(" ");
+// 20 minutes is four polls: with 10, one late or lost log line left the window empty and alerted.
 const INGEST_QUEUE_AGE_ALERT = livenessAlert({
   kind: "ingest-queue-age",
   title: "Ingest queue age over limit or unavailable",
-  query: `last_over_time(${QUEUE_OBSERVATIONS} | unwrap queue_age_seconds | __error__="" [10m]) by ()`,
+  query: `last_over_time(${QUEUE_OBSERVATIONS} | unwrap queue_age_seconds | __error__="" [20m]) by ()`,
   condition: { operator: "gt", threshold: 900, unit: "seconds" },
   noDataState: "Alerting",
   summary:
-    "The last valid poll in 10 minutes reports an age over 15 minutes, or no valid poll is available.",
+    "The last valid poll in 20 minutes reports an age over 15 minutes, or no valid poll is available.",
 });
 
 const ASSESSMENT_COMPLETION_ALERT = processorSilence({
