@@ -17,6 +17,7 @@ import { sourceDecisionLabel } from "../shared/operator-copy.ts";
 import { decodeRouteSegment, navigate, resolveAppRoute } from "./routes.js";
 import { SenderOnboardingQueue } from "./sender-onboarding.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import {
   decideInBulk,
   fetchSenderOnboarding,
@@ -36,6 +37,7 @@ import {
 } from "./surface-shared.jsx";
 
 export function SourceInventoryPage({ search = "" }) {
+  const announce = useStatusAnnouncement();
   const inventory = useSurface("/api/v1/source-entities");
   const onboarding = useSurface("/api/v1/sources/onboarding");
   const view = parameter(search, "view") === "onboarding" ? "onboarding" : "inventory";
@@ -52,6 +54,11 @@ export function SourceInventoryPage({ search = "" }) {
     if (feedback.focus) feedbackRef.current?.focus();
   }, [feedback]);
   if (inventory.status === "loading") return <SurfaceState state={inventory} />;
+
+  function reportFeedback(next) {
+    setFeedback(next);
+    if (next.outcome === "success" && next.message) announce(next.message);
+  }
 
   const entities = latestEntities ?? inventory.data?.entities ?? [];
   const queue = latestQueue ?? (onboarding.status === "ready" ? onboarding.data.onboarding : null);
@@ -89,10 +96,10 @@ export function SourceInventoryPage({ search = "" }) {
       setLatestEntities(
         entities.map((entity) => (entity.key === entityKey ? { ...entity, decision } : entity)),
       );
-      setFeedback({ outcome: "success", message: "Source decision stored.", focus: false });
+      reportFeedback({ outcome: "success", message: "Source decision stored.", focus: false });
       void refreshQueue();
     } catch (error) {
-      setFeedback({
+      reportFeedback({
         outcome: "failure",
         message:
           error instanceof Error ? error.message : "The source decision could not be stored.",
@@ -155,7 +162,7 @@ export function SourceInventoryPage({ search = "" }) {
     }
     setPendingDecision(null);
     setBusyKey(null);
-    setFeedback({ outcome: result, message: `${message}${note}`, focus: true });
+    reportFeedback({ outcome: result, message: `${message}${note}`, focus: true });
   }
 
   async function resolveSender(entry, resolution) {
@@ -168,9 +175,9 @@ export function SourceInventoryPage({ search = "" }) {
         resolution.kind === "needs-investigation"
           ? "marked as needing investigation. It stays in the queue"
           : `marked as ${sourceDecisionLabel(resolution.kind)}`;
-      setFeedback({ outcome: "success", message: `${entry.sourceIp} ${result}.`, focus: true });
+      reportFeedback({ outcome: "success", message: `${entry.sourceIp} ${result}.`, focus: true });
     } catch (error) {
-      setFeedback({
+      reportFeedback({
         outcome: "failure",
         message: `${entry.sourceIp}: ${
           error instanceof Error ? error.message : "The decision could not be stored."
@@ -275,7 +282,7 @@ export function SourceMutationFeedback({ outcome, message, focusRef = undefined 
       }`}
       ref={focusRef}
       tabIndex={-1}
-      role={failed ? "alert" : "status"}
+      role={failed ? "alert" : undefined}
     >
       {message}
     </p>
