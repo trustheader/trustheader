@@ -10,4 +10,4 @@ services:
     environment:
       SMTP_ENABLED: "true"
     ports:
-      - "${SMTP_BIND:-127.0.0.1:2525}:2525"
+      - "${SMTP_BIND:-127.0.0.1:2525}:${SMTP_PORT:-2525}"

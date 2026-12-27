@@ -70,7 +70,8 @@ The listener checks message size, command length, recipient and connection limit
 for an oversized message and supports STARTTLS when both certificate and key files are available
 inside the intake container. Mount those files into the container with a Compose override before
 setting their paths. Set `SMTP_REQUIRE_TLS=true` to require STARTTLS; it cannot start without both
-files. The overlay maps the host binding to container port `2525`.
+files. The overlay maps `SMTP_BIND` on the host to `SMTP_PORT` (`2525` by default) inside the
+container.
 
 ### Intake settings
 
@@ -89,7 +90,7 @@ files. The overlay maps the host binding to container port `2525`.
 | `SMTP_ENABLED` | `false` | Enable the listener with `true` or `1`; the SMTP overlay sets it to `true`. |
 | `SMTP_BIND` | `127.0.0.1:2525` | Host binding used by the SMTP overlay. |
 | `SMTP_HOST` | `0.0.0.0` | Listener address inside the intake container. |
-| `SMTP_PORT` | `2525` | Listener port inside the intake container. The supplied overlay always maps to `2525`. |
+| `SMTP_PORT` | `2525` | Listener port inside the intake container and container target port used by the SMTP overlay. |
 | `SMTP_HOSTNAME` | `REPORTING_DOMAIN`, or `localhost` | SMTP greeting hostname. |
 | `SMTP_TLS_CERT_FILE` | Empty | Certificate path inside the intake container. |
 | `SMTP_TLS_KEY_FILE` | Empty | Private key path inside the intake container. |
