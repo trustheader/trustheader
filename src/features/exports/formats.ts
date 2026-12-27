@@ -1,5 +1,5 @@
 import { scopeLabel } from "./cadence";
-import type { ExportDomainPosture, ExportSnapshot } from "./types";
+import type { ExportDomainPosture, ExportSnapshot, ExportSourceSummary } from "./types";
 
 export function renderTechnicalReport(snapshot: ExportSnapshot): string {
   const scope = scopeLabel(snapshot.scope);
@@ -149,7 +149,7 @@ ${
     : `<ol>${snapshot.topSources
         .map(
           (source) =>
-            `<li><strong>${escapeHtml(source.name)}</strong> — ${formatInteger(source.messageCount)} messages; ${sourceAlignmentLabel(source.alignedMessageCount, source.messageCount)}</li>`,
+            `<li><strong>${escapeHtml(source.name)}</strong> — ${formatInteger(source.messageCount)} messages; ${sourceAlignmentLabel(source)}</li>`,
         )
         .join("")}</ol>`
 }
@@ -275,12 +275,24 @@ function complianceTrendLabel(snapshot: ExportSnapshot): string {
   }
 }
 
-function sourceAlignmentLabel(aligned: number, total: number): string {
-  if (total === 0) return "alignment not measured";
-  return `${String(Math.round((aligned / total) * 10_000) / 100)}% aligned`;
+function sourceAlignedPassRate(source: ExportSourceSummary): number | null {
+  if (source.alignedPassRate !== undefined) {
+    return source.alignedPassRate;
+  }
+  if (source.messageCount === 0) return null;
+  return source.alignedMessageCount / source.messageCount;
+}
+
+function sourceAlignmentLabel(source: ExportSourceSummary): string {
+  const percentage = percentageValue(sourceAlignedPassRate(source));
+  if (percentage === null) return "alignment not measured";
+  return `${String(percentage)}% aligned`;
 }
 
 function currentAlignedPassRate(snapshot: ExportSnapshot): number | null {
+  if (snapshot.totals.alignedPassRate !== undefined) {
+    return snapshot.totals.alignedPassRate;
+  }
   const messages = snapshot.totals.messageCount;
   const aligned = snapshot.totals.alignedMessageCount;
   if (messages === null || aligned === null || messages === 0) return null;

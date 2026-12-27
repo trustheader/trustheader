@@ -1,3 +1,4 @@
+import { messageTotalSql } from "../../data/message-counts";
 import type { SourceDatabase } from "../sources/repository";
 
 export interface SpfSourceObservation {
@@ -38,7 +39,7 @@ export async function loadSpfSourceObservations(
   const rows = await database.all<SpfSourceObservationRow>({
     sql: `
       SELECT report.tenant_id, row.source_ip, entity.entity_key,
-             entity.name AS entity_name, SUM(row.count) AS message_count
+             entity.name AS entity_name, ${messageTotalSql("row.count")} AS message_count
       FROM report
       INNER JOIN dmarc_row AS row
         ON row.tenant_id = report.tenant_id AND row.report_id = report.id
@@ -49,7 +50,7 @@ export async function loadSpfSourceObservations(
       WHERE report.tenant_id = ? AND report.policy_domain = ?
         AND report.period_end >= ? AND report.period_end <= ?
       GROUP BY report.tenant_id, row.source_ip, entity.entity_key, entity.name
-      ORDER BY message_count DESC, row.source_ip
+      ORDER BY TOTAL(row.count) DESC, row.source_ip
       LIMIT ?
     `,
     params: [

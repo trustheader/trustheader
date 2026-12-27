@@ -1,3 +1,4 @@
+import { boundedMessageCount, messageTotalSql } from "../../data/message-counts";
 import type { TenantDatabase } from "../../data/tenant";
 import { createD1ExportRepository } from "../export/d1-repository";
 import { canonicalExportPeriod, validateExportScope } from "./cadence";
@@ -31,6 +32,9 @@ interface MetricRow {
   readonly policyDomain: string;
   readonly messageCount: number;
   readonly alignedMessageCount: number;
+  readonly messageWeight: number;
+  readonly alignedMessageWeight: number;
+  readonly failedMessageWeight: number;
   readonly reportCount: number;
 }
 
@@ -109,20 +113,34 @@ export function createD1ScheduledExportDataSource(
         ),
       );
       const observationsAvailable = scopedMetrics.length > 0;
-      const messageCount = observationsAvailable
-        ? scopedMetrics.reduce((total, row) => total + row.messageCount, 0)
+      const messageWeight = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.messageWeight, 0)
         : null;
-      const alignedMessageCount = observationsAvailable
-        ? scopedMetrics.reduce((total, row) => total + row.alignedMessageCount, 0)
+      const alignedMessageWeight = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.alignedMessageWeight, 0)
         : null;
+      const failedMessageWeight = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.failedMessageWeight, 0)
+        : null;
+      const messageCount = messageWeight === null ? null : boundedMessageCount(messageWeight);
+      const alignedMessageCount =
+        alignedMessageWeight === null ? null : boundedMessageCount(alignedMessageWeight);
+      const failedMessageCount =
+        failedMessageWeight === null ? null : boundedMessageCount(failedMessageWeight);
+      const alignedPassRate =
+        messageWeight === null || alignedMessageWeight === null || messageWeight === 0
+          ? null
+          : alignedMessageWeight / messageWeight;
+      const previousMessageWeight =
+        scopedPreviousMetrics.length === 0
+          ? null
+          : scopedPreviousMetrics.reduce((total, row) => total + row.messageWeight, 0);
       const previousMessageCount =
+        previousMessageWeight === null ? null : boundedMessageCount(previousMessageWeight);
+      const previousAlignedMessageWeight =
         scopedPreviousMetrics.length === 0
           ? null
-          : scopedPreviousMetrics.reduce((total, row) => total + row.messageCount, 0);
-      const previousAlignedMessageCount =
-        scopedPreviousMetrics.length === 0
-          ? null
-          : scopedPreviousMetrics.reduce((total, row) => total + row.alignedMessageCount, 0);
+          : scopedPreviousMetrics.reduce((total, row) => total + row.alignedMessageWeight, 0);
       return {
         scope,
         period,
@@ -130,10 +148,8 @@ export function createD1ScheduledExportDataSource(
         totals: {
           messageCount,
           alignedMessageCount,
-          failedMessageCount:
-            messageCount === null || alignedMessageCount === null
-              ? null
-              : messageCount - alignedMessageCount,
+          failedMessageCount,
+          alignedPassRate,
           reportCount: observationsAvailable
             ? scopedMetrics.reduce((total, row) => total + row.reportCount, 0)
             : null,
@@ -146,11 +162,11 @@ export function createD1ScheduledExportDataSource(
           period: previousPeriod,
           messageCount: previousMessageCount,
           alignedPassRate:
-            previousMessageCount === null ||
-            previousAlignedMessageCount === null ||
-            previousMessageCount === 0
+            previousMessageWeight === null ||
+            previousAlignedMessageWeight === null ||
+            previousMessageWeight === 0
               ? null
-              : previousAlignedMessageCount / previousMessageCount,
+              : previousAlignedMessageWeight / previousMessageWeight,
           reportCount:
             scopedPreviousMetrics.length === 0
               ? null
@@ -248,10 +264,17 @@ async function loadMetrics(
       `SELECT
          report.tenant_id,
          report.policy_domain,
-         SUM(COALESCE(row.count, 0)) AS message_count,
-         SUM(CASE
+         ${messageTotalSql("COALESCE(row.count, 0)")} AS message_count,
+         ${messageTotalSql(`CASE
            WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN row.count ELSE 0 END) AS aligned_message_count,
+             THEN row.count ELSE 0 END`)} AS aligned_message_count,
+         TOTAL(COALESCE(row.count, 0)) AS message_weight,
+         TOTAL(CASE
+           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+             THEN row.count ELSE 0 END) AS aligned_message_weight,
+         TOTAL(CASE
+           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+             THEN 0 ELSE COALESCE(row.count, 0) END) AS failed_message_weight,
          COUNT(DISTINCT report.id) AS report_count
        FROM report AS report
        LEFT JOIN dmarc_row AS row
@@ -272,13 +295,30 @@ async function loadMetrics(
   }
   return result.results.map((value) => {
     const row = tenantRow(value, tenantId, "scheduled export metric");
+    const messageCount = nonnegativeInteger(row.message_count, "scheduled export message count");
+    const alignedMessageCount = nonnegativeInteger(
+      row.aligned_message_count,
+      "scheduled export aligned message count",
+    );
+    const messageWeight =
+      row.message_weight === undefined
+        ? messageCount
+        : nonnegativeWeight(row.message_weight, "scheduled export message weight");
+    const alignedMessageWeight =
+      row.aligned_message_weight === undefined
+        ? alignedMessageCount
+        : nonnegativeWeight(row.aligned_message_weight, "scheduled export aligned weight");
+    const failedMessageWeight =
+      row.failed_message_weight === undefined
+        ? Math.max(0, messageWeight - alignedMessageWeight)
+        : nonnegativeWeight(row.failed_message_weight, "scheduled export failed weight");
     return {
       policyDomain: nonemptyString(row.policy_domain, "scheduled export metric domain"),
-      messageCount: nonnegativeInteger(row.message_count, "scheduled export message count"),
-      alignedMessageCount: nonnegativeInteger(
-        row.aligned_message_count,
-        "scheduled export aligned message count",
-      ),
+      messageCount,
+      alignedMessageCount,
+      messageWeight,
+      alignedMessageWeight,
+      failedMessageWeight,
       reportCount: nonnegativeInteger(row.report_count, "scheduled export report count"),
     };
   });
@@ -300,10 +340,14 @@ async function loadTopSources(
            NULLIF(TRIM(source.as_org), ''),
            'Unidentified source'
          ) AS source_name,
-         SUM(row.count) AS message_count,
-         SUM(CASE
+         ${messageTotalSql("row.count")} AS message_count,
+         ${messageTotalSql(`CASE
            WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN row.count ELSE 0 END) AS aligned_message_count
+             THEN row.count ELSE 0 END`)} AS aligned_message_count,
+         TOTAL(row.count) AS message_weight,
+         TOTAL(CASE
+           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+             THEN row.count ELSE 0 END) AS aligned_message_weight
        FROM dmarc_row AS row
        INNER JOIN report
          ON report.tenant_id = row.tenant_id AND report.id = row.report_id
@@ -320,20 +364,34 @@ async function loadTopSources(
          AND (report.authenticity_effective_disposition IS NULL
            OR report.authenticity_effective_disposition = 'include')
        GROUP BY row.tenant_id, source_name
-       ORDER BY message_count DESC, source_name
+       ORDER BY TOTAL(row.count) DESC, source_name
        LIMIT ?`,
     )
     .bind(tenantId, tenantId, period.start, period.end, ...scoped.params, MAX_TOP_SOURCES)
     .all();
   return result.results.map((value) => {
     const row = tenantRow(value, tenantId, "scheduled export source summary");
+    const messageCount = nonnegativeInteger(
+      row.message_count,
+      "scheduled export source message count",
+    );
+    const alignedMessageCount = nonnegativeInteger(
+      row.aligned_message_count,
+      "scheduled export source aligned message count",
+    );
+    const messageWeight =
+      row.message_weight === undefined
+        ? messageCount
+        : nonnegativeWeight(row.message_weight, "scheduled export source message weight");
+    const alignedMessageWeight =
+      row.aligned_message_weight === undefined
+        ? alignedMessageCount
+        : nonnegativeWeight(row.aligned_message_weight, "scheduled export source aligned weight");
     return {
       name: nonemptyString(row.source_name, "scheduled export source name"),
-      messageCount: nonnegativeInteger(row.message_count, "scheduled export source message count"),
-      alignedMessageCount: nonnegativeInteger(
-        row.aligned_message_count,
-        "scheduled export source aligned message count",
-      ),
+      messageCount,
+      alignedMessageCount,
+      alignedPassRate: messageWeight === 0 ? null : alignedMessageWeight / messageWeight,
     };
   });
 }
@@ -613,9 +671,9 @@ function domainSnapshot(
     posture,
     messageCount,
     alignedPassRate:
-      metric === undefined || metric.messageCount === 0
+      metric === undefined || metric.messageWeight === 0
         ? null
-        : metric.alignedMessageCount / metric.messageCount,
+        : metric.alignedMessageWeight / metric.messageWeight,
     reportCount: metric?.reportCount ?? null,
     assessmentScore: assessment?.score ?? null,
     assessmentGrade: assessment?.grade ?? null,
@@ -760,6 +818,16 @@ function nonnegativeInteger(value: unknown, label: string): number {
     throw new Error(`${label} is invalid`);
   }
   return value as number;
+}
+
+function nonnegativeWeight(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${label} is invalid`);
+  }
+  if (value <= Number.MAX_SAFE_INTEGER && !Number.isSafeInteger(value)) {
+    throw new Error(`${label} is invalid`);
+  }
+  return value;
 }
 
 function positiveInteger(value: unknown, label: string): number {
