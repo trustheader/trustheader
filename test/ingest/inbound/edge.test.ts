@@ -1023,6 +1023,65 @@ describe("inbound edge integration", () => {
     });
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("logs extractionDurationMs and discardedBytes on inbound-admission-outcome", async () => {
+    const oversizedAttachment = `${"a".repeat(1024)}\r\n`.repeat(70);
+    const raw = [
+      "Content-Type: multipart/mixed; boundary=journal",
+      "From: wrapper@relay.invalid",
+      "",
+      "--journal",
+      "Content-Type: application/octet-stream",
+      "",
+      oversizedAttachment,
+      "--journal",
+      "Content-Type: message/rfc822",
+      "",
+      "From: Sender <sender@source.invalid>",
+      "To: User <user@tenant.invalid>",
+      "Authentication-Results: receiver.invalid; spf=pass smtp.mailfrom=source.invalid",
+      "",
+      "body",
+      "--journal--",
+      "",
+    ].join("\r\n");
+    const queued: InboundQueueMessage[] = [];
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    try {
+      await handleInboundCopyAtEdge({
+        message: {
+          to: `inbound-${token}@reports.invalid`,
+          raw: stream(raw).raw,
+          rawSize: new TextEncoder().encode(raw).byteLength,
+        },
+        env: {
+          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+          INGEST_QUEUE: { send: async (message: InboundQueueMessage) => void queued.push(message) },
+          ...admissionConfig,
+          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+          INBOUND_ANALYSIS_ENABLED: "true",
+          REPORTING_DOMAIN: "reports.invalid",
+        },
+        receivedAt,
+      });
+
+      expect(queued).toHaveLength(1);
+      const outcome = logs.mock.calls
+        .map(([message]) => JSON.parse(String(message)) as Record<string, unknown>)
+        .find((entry) => entry.event === "inbound-admission-outcome");
+      expect(outcome).toMatchObject({
+        event: "inbound-admission-outcome",
+        admitted: true,
+      });
+      expect(typeof outcome?.extractionDurationMs).toBe("number");
+      expect(outcome?.extractionDurationMs as number).toBeGreaterThanOrEqual(0);
+      expect(typeof outcome?.discardedBytes).toBe("number");
+      expect(outcome?.discardedBytes as number).toBeGreaterThan(0);
+    } finally {
+      logs.mockRestore();
+    }
+  });
 });
 
 function decisionPolicy(

@@ -123,12 +123,23 @@ export async function handleInboundCopyAtEdge(input: {
   );
 
   let extracted: Awaited<ReturnType<typeof extractInboundHeaders>>;
+  let extractionDurationMs: number;
   let tenantDomains: Set<string>;
   try {
-    [extracted, tenantDomains] = await Promise.all([
-      extractInboundHeaders(input.message.raw, undefined, {
-        captureStructure: captureMode !== null,
-      }),
+    [{ extracted, extractionDurationMs }, tenantDomains] = await Promise.all([
+      (async () => {
+        const startedAt = performance.now();
+        const result = await extractInboundHeaders(input.message.raw, undefined, {
+          captureStructure: captureMode !== null,
+        });
+        return {
+          extracted: result,
+          extractionDurationMs: Math.max(
+            0,
+            Math.round((performance.now() - startedAt) * 100) / 100,
+          ),
+        };
+      })(),
       loadTenantDomains(database, resolution.tenantId),
     ]);
   } catch (error) {
@@ -202,6 +213,8 @@ export async function handleInboundCopyAtEdge(input: {
       event: "inbound-admission-outcome",
       admitted: admission.admitted,
       dailyBudget: admission.dailyBudget,
+      extractionDurationMs,
+      discardedBytes,
       ...(admission.admitted
         ? {}
         : {
