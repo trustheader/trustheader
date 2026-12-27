@@ -12,6 +12,7 @@ import {
 } from "./client.mjs";
 
 const CRLF = Buffer.from("\r\n");
+const DATA_BLOCK_BYTES = 64 * 1024;
 const MAX_SMTP_COMMAND_LINE_BYTES = 2048;
 const OVERSIZED_DRAIN_CEILING = 64 * 1024;
 const DEFAULT_MAX_RECIPIENTS = 16;
@@ -19,7 +20,100 @@ const DEFAULT_MAX_CONNECTIONS = 32;
 const DEFAULT_MAX_COMMANDS_PER_CONNECTION = 100;
 const DEFAULT_MAX_ERRORS_PER_CONNECTION = 5;
 const DEFAULT_SOCKET_TIMEOUT_MS = 30_000;
+const DEFAULT_CLOSE_GRACE_MS = 1_000;
 const DEFAULT_INTAKE_TIMEOUT_MS = 30_000;
+
+/**
+ * Accumulates SMTP DATA bytes into fixed-size 64 KiB blocks so retained memory stays
+ * proportional to wire bytes even for dense empty-line streams.
+ */
+class ChunkedByteAccumulator {
+  #blockSize;
+  #blocks = [];
+  #currentBlock = null;
+  #currentOffset = 0;
+  #byteLength = 0;
+
+  constructor(blockSize = DATA_BLOCK_BYTES) {
+    this.#blockSize = blockSize;
+  }
+
+  get byteLength() {
+    return this.#byteLength;
+  }
+
+  appendSlice(source, start, end) {
+    let cursor = start;
+    while (cursor < end) {
+      if (this.#currentBlock === null || this.#currentOffset === this.#blockSize) {
+        if (this.#currentBlock !== null) {
+          this.#blocks.push(this.#currentBlock);
+        }
+        this.#currentBlock = Buffer.allocUnsafe(this.#blockSize);
+        this.#currentOffset = 0;
+      }
+      const writable = Math.min(end - cursor, this.#blockSize - this.#currentOffset);
+      source.copy(this.#currentBlock, this.#currentOffset, cursor, cursor + writable);
+      this.#currentOffset += writable;
+      this.#byteLength += writable;
+      cursor += writable;
+    }
+  }
+
+  appendCrlf() {
+    if (this.#currentBlock !== null && this.#currentOffset + 2 <= this.#blockSize) {
+      this.#currentBlock[this.#currentOffset] = 0x0d;
+      this.#currentBlock[this.#currentOffset + 1] = 0x0a;
+      this.#currentOffset += 2;
+      this.#byteLength += 2;
+      return;
+    }
+    this.appendSlice(CRLF, 0, 2);
+  }
+
+  toBuffer() {
+    if (this.#byteLength === 0) {
+      return Buffer.alloc(0);
+    }
+    if (this.#blocks.length === 0 && this.#currentBlock !== null) {
+      return Buffer.from(this.#currentBlock.subarray(0, this.#currentOffset));
+    }
+    const result = Buffer.allocUnsafe(this.#byteLength);
+    let offset = 0;
+    for (const block of this.#blocks) {
+      block.copy(result, offset);
+      offset += block.byteLength;
+    }
+    if (this.#currentBlock !== null && this.#currentOffset > 0) {
+      this.#currentBlock.copy(result, offset, 0, this.#currentOffset);
+    }
+    return result;
+  }
+
+  reset() {
+    this.#blocks = [];
+    this.#currentBlock = null;
+    this.#currentOffset = 0;
+    this.#byteLength = 0;
+  }
+}
+
+function forceDestroyTcpSocket(target, underlyingTcpSocket = target) {
+  if (target !== underlyingTcpSocket && !target.destroyed) {
+    target.destroy();
+  }
+  if (!underlyingTcpSocket.destroyed) {
+    if (typeof underlyingTcpSocket.resetAndDestroy === "function") {
+      try {
+        underlyingTcpSocket.resetAndDestroy();
+      } catch {
+        underlyingTcpSocket.destroy();
+      }
+    } else {
+      underlyingTcpSocket.destroy();
+    }
+  }
+}
 
 function sanitizeHostname(value) {
   const cleaned = String(value ?? "localhost")
@@ -81,6 +175,7 @@ export function createSmtpListener({
   maxCommandsPerConnection = DEFAULT_MAX_COMMANDS_PER_CONNECTION,
   maxErrorsPerConnection = DEFAULT_MAX_ERRORS_PER_CONNECTION,
   socketTimeoutMs = DEFAULT_SOCKET_TIMEOUT_MS,
+  closeGraceMs,
   intakeTimeoutMs = DEFAULT_INTAKE_TIMEOUT_MS,
   tls: tlsConfig = null,
   requireTls = false,
@@ -91,17 +186,41 @@ export function createSmtpListener({
     throw new Error("SMTP_REQUIRE_TLS requires TLS certificate and key.");
   }
   const safeHostname = sanitizeHostname(hostname);
+  const resolvedCloseGraceMs =
+    Number.isFinite(closeGraceMs) && closeGraceMs > 0
+      ? closeGraceMs
+      : Number.isFinite(socketTimeoutMs) && socketTimeoutMs > 0
+        ? Math.min(socketTimeoutMs, DEFAULT_CLOSE_GRACE_MS)
+        : DEFAULT_CLOSE_GRACE_MS;
   const activeSockets = new Set();
+  const closingSockets = new Set();
+
+  const endRejectedSocket = (rejectedSocket, reply) => {
+    closingSockets.add(rejectedSocket);
+    rejectedSocket.on("error", () => {});
+    const timer = setTimeout(() => {
+      closingSockets.delete(rejectedSocket);
+      forceDestroyTcpSocket(rejectedSocket);
+    }, resolvedCloseGraceMs);
+    timer.unref?.();
+    rejectedSocket.once("close", () => {
+      clearTimeout(timer);
+      closingSockets.delete(rejectedSocket);
+    });
+    rejectedSocket.end(`${reply}\r\n`);
+    rejectedSocket.resume();
+  };
 
   const server = net.createServer((initialSocket) => {
     if (activeSockets.size >= maxConnections) {
-      initialSocket.end("421 4.7.0 Too many connections\r\n");
+      endRejectedSocket(initialSocket, "421 4.7.0 Too many connections");
       return;
     }
 
     let socket = initialSocket;
     let isTls = false;
     let closed = false;
+    let closeTimer = null;
     let mode = "command";
     let buffer = Buffer.alloc(0);
     let processing = false;
@@ -109,12 +228,27 @@ export function createSmtpListener({
     let errorCount = 0;
     let mailFrom = null;
     let rcptTo = [];
-    let dataChunks = [];
-    let dataBytes = 0;
+    const dataAccumulator = new ChunkedByteAccumulator();
     let dataOversized = false;
     let oversizedDrained = 0;
 
     activeSockets.add(socket);
+
+    const clearCloseTimer = () => {
+      if (closeTimer !== null) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+    };
+
+    const destroySocket = (target) => {
+      clearCloseTimer();
+      activeSockets.delete(target);
+      if (target !== initialSocket) {
+        activeSockets.delete(initialSocket);
+      }
+      forceDestroyTcpSocket(target, initialSocket);
+    };
 
     const writeReply = (line) =>
       new Promise((resolve) => {
@@ -128,21 +262,28 @@ export function createSmtpListener({
     const closeSession = (finalReply) => {
       if (closed) return;
       closed = true;
-      dataChunks = [];
+      dataAccumulator.reset();
       buffer = Buffer.alloc(0);
-      if (finalReply && !socket.destroyed) {
-        socket.end(`${finalReply}\r\n`);
+      const target = socket;
+      target.setTimeout(0);
+      target.off("data", onSocketData);
+      target.off("timeout", onSocketTimeout);
+      if (finalReply && !target.destroyed) {
+        closeTimer = setTimeout(() => {
+          destroySocket(target);
+        }, resolvedCloseGraceMs);
+        closeTimer.unref?.();
+        target.end(`${finalReply}\r\n`);
+        target.resume();
       } else {
-        activeSockets.delete(socket);
-        socket.destroy();
+        destroySocket(target);
       }
     };
 
     const resetTransaction = () => {
       mailFrom = null;
       rcptTo = [];
-      dataChunks = [];
-      dataBytes = 0;
+      dataAccumulator.reset();
       dataOversized = false;
       oversizedDrained = 0;
     };
@@ -161,14 +302,18 @@ export function createSmtpListener({
 
     const onSocketError = () => {
       closed = true;
-      dataChunks = [];
+      clearCloseTimer();
+      dataAccumulator.reset();
+      buffer = Buffer.alloc(0);
     };
 
     const onSocketClose = (target) => {
       activeSockets.delete(target);
       if (target === socket) {
+        clearCloseTimer();
         closed = true;
-        dataChunks = [];
+        dataAccumulator.reset();
+        buffer = Buffer.alloc(0);
       }
     };
 
@@ -417,8 +562,7 @@ export function createSmtpListener({
           return;
         }
         mode = "data";
-        dataChunks = [];
-        dataBytes = 0;
+        dataAccumulator.reset();
         dataOversized = false;
         oversizedDrained = 0;
         await writeReply("354 End data with <CR><LF>.<CR><LF>");
@@ -461,12 +605,17 @@ export function createSmtpListener({
             await handleCommand(rawLine);
           } else {
             let needMoreData = false;
+            let offset = 0;
             while (!closed && mode === "data") {
-              const crlfIndex = buffer.indexOf(CRLF);
+              const crlfIndex = buffer.indexOf(CRLF, offset);
               if (crlfIndex < 0) {
-                if (!dataOversized && dataBytes + buffer.byteLength > maxBytes) {
+                if (offset > 0) {
+                  buffer = offset === buffer.byteLength ? Buffer.alloc(0) : buffer.subarray(offset);
+                  offset = 0;
+                }
+                if (!dataOversized && dataAccumulator.byteLength + buffer.byteLength > maxBytes) {
                   dataOversized = true;
-                  dataChunks = [];
+                  dataAccumulator.reset();
                   oversizedDrained = buffer.byteLength;
                   buffer = buffer.subarray(Math.max(0, buffer.byteLength - 4));
                   if (oversizedDrained > OVERSIZED_DRAIN_CEILING) {
@@ -485,42 +634,49 @@ export function createSmtpListener({
                 break;
               }
 
-              const line = buffer.subarray(0, crlfIndex);
-              buffer = buffer.subarray(crlfIndex + 2);
+              const lineStart = offset;
+              const lineLen = crlfIndex - lineStart;
+              offset = crlfIndex + 2;
 
-              if (line.byteLength === 1 && line[0] === 0x2e) {
+              if (lineLen === 1 && buffer[lineStart] === 0x2e) {
+                buffer = offset === buffer.byteLength ? Buffer.alloc(0) : buffer.subarray(offset);
+                offset = 0;
                 mode = "command";
                 if (dataOversized) {
                   log({ event: "smtp-stream-size-rejected", maxBytes });
                   await writeReply("552 5.3.4 Message size exceeds fixed maximum message size");
                 } else {
-                  const rawBytes = Buffer.concat(dataChunks);
-                  dataChunks = [];
+                  const rawBytes = dataAccumulator.toBuffer();
+                  dataAccumulator.reset();
                   await deliverMessage(rawBytes);
                 }
                 resetTransaction();
                 break;
               }
 
-              const unstuffed = line.byteLength > 0 && line[0] === 0x2e ? line.subarray(1) : line;
-              const lineBytes = unstuffed.byteLength + 2;
+              const unstuffedStart =
+                lineLen > 0 && buffer[lineStart] === 0x2e ? lineStart + 1 : lineStart;
+              const unstuffedLen = crlfIndex - unstuffedStart;
+              const lineBytes = unstuffedLen + 2;
               if (dataOversized) {
                 oversizedDrained += lineBytes;
                 if (oversizedDrained > OVERSIZED_DRAIN_CEILING) {
                   closeSession("552 5.3.4 Message size exceeds fixed maximum message size");
                   return;
                 }
-              } else if (dataBytes + lineBytes > maxBytes) {
+              } else if (dataAccumulator.byteLength + lineBytes > maxBytes) {
                 dataOversized = true;
-                dataChunks = [];
+                dataAccumulator.reset();
                 oversizedDrained = lineBytes;
                 if (oversizedDrained > OVERSIZED_DRAIN_CEILING) {
                   closeSession("552 5.3.4 Message size exceeds fixed maximum message size");
                   return;
                 }
               } else {
-                dataChunks.push(unstuffed, CRLF);
-                dataBytes += lineBytes;
+                if (unstuffedLen > 0) {
+                  dataAccumulator.appendSlice(buffer, unstuffedStart, crlfIndex);
+                }
+                dataAccumulator.appendCrlf();
               }
             }
             if (needMoreData) break;
@@ -558,6 +714,10 @@ export function createSmtpListener({
         active.destroy();
       }
       activeSockets.clear();
+      for (const closing of closingSockets) {
+        closing.destroy();
+      }
+      closingSockets.clear();
       await new Promise((resolve) => server.close(() => resolve()));
     },
   };
