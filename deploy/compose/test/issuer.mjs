@@ -29,17 +29,36 @@ function dnsJsonResponse(url) {
   return { Status: 3, Question: [{ name: `${rawName}.`, type: rawType === "MX" ? 15 : 16 }] };
 }
 
-createServer({ key: read("server.key"), cert: read("server.crt") }, (request, response) => {
-  const url = new URL(request.url ?? "/", "https://trustheader-acceptance.cloudflareaccess.com");
-  if (url.pathname === "/cdn-cgi/access/certs") {
-    response.writeHead(200, { "content-type": "application/json" }).end(read("jwks.json"));
-    return;
-  }
-  if (url.pathname === "/dns-query") {
-    response
-      .writeHead(200, { "content-type": "application/dns-json" })
-      .end(JSON.stringify(dnsJsonResponse(url)));
-    return;
-  }
-  response.writeHead(404).end();
-}).listen(443);
+const server = createServer(
+  { key: read("server.key"), cert: read("server.crt") },
+  (request, response) => {
+    const url = new URL(request.url ?? "/", "https://trustheader-acceptance.cloudflareaccess.com");
+    if (url.pathname === "/cdn-cgi/access/certs") {
+      response.writeHead(200, { "content-type": "application/json" }).end(read("jwks.json"));
+      return;
+    }
+    if (url.pathname === "/dns-query") {
+      response
+        .writeHead(200, { "content-type": "application/dns-json" })
+        .end(JSON.stringify(dnsJsonResponse(url)));
+      return;
+    }
+    response.writeHead(404).end();
+  },
+);
+
+server.on("error", (error) => {
+  console.error("issuer server error:", error);
+  process.exit(1);
+});
+
+server.listen(443, "0.0.0.0", () => {
+  console.log("issuer listening on https://0.0.0.0:443");
+});
+
+const shutdown = () => {
+  server.close(() => process.exit(0));
+  server.closeAllConnections();
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

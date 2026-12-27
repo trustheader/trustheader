@@ -90,8 +90,10 @@ const { privateKey, publicKey } = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(publicKey)), kid: "acceptance", alg: "RS256", use: "sig" };
 writeFileSync(path.join(issuer, "jwks.json"), JSON.stringify({ keys: [jwk] }));
 copyFileSync(path.join(here, "issuer.mjs"), path.join(issuer, "issuer.mjs"));
-// Throwaway key read by the unprivileged container user.
-chmodSync(path.join(issuer, "server.key"), 0o644);
+chmodSync(issuer, 0o755);
+for (const file of ["ca.crt", "server.crt", "server.key", "jwks.json", "issuer.mjs"]) {
+  chmodSync(path.join(issuer, file), 0o644);
+}
 
 const audience = randomBytes(32).toString("hex");
 const token = await new SignJWT({ email: "admin@example.com" })
@@ -160,6 +162,13 @@ const composeCapture = (...args) =>
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 300_000,
   });
+const composeBestEffort = (...args) => {
+  try {
+    compose(...args);
+  } catch (error) {
+    console.error(`diagnostic command failed (${args.join(" ")}): ${error.message}`);
+  }
+};
 const url = (surface, route) => `http://127.0.0.1:${ports[surface]}${route}`;
 const request = (surface, route, init = {}) =>
   fetch(url(surface, route), { ...init, signal: AbortSignal.timeout(30_000) });
@@ -384,7 +393,9 @@ try {
   assert.equal(await readPublicMtasts(), mtastsPolicy.body);
   check("public port serves the hosted MTA-STS policy for mta-sts.example.com");
 
-  writeFileSync(path.join(issuer, "mta-sts-txt.txt"), `v=STSv1; id=${mtastsPolicy.id}\n`);
+  const mtaStsFile = path.join(issuer, "mta-sts-txt.txt");
+  writeFileSync(mtaStsFile, `v=STSv1; id=${mtastsPolicy.id}\n`);
+  chmodSync(mtaStsFile, 0o644);
   const confirmedMtasts = await json(
     await request("app", "/api/v1/domains/example.com/mta-sts", {
       method: "PUT",
@@ -638,6 +649,21 @@ try {
   failed = false;
   console.log("PASS");
 } finally {
-  if (failed) compose("logs", "--no-color", "--tail", "200");
+  if (failed) {
+    composeBestEffort("ps", "-a");
+    composeBestEffort("logs", "--no-color", "--tail", "200");
+    composeBestEffort("logs", "--no-color", "--tail", "200", "issuer");
+    try {
+      const issuerContainer = composeCapture("ps", "-a", "-q", "issuer").trim();
+      if (issuerContainer) {
+        execFileSync("docker", ["inspect", "--format", "{{json .State}}", issuerContainer], {
+          stdio: "inherit",
+          timeout: 30_000,
+        });
+      }
+    } catch (error) {
+      console.error(`diagnostic issuer inspect failed: ${error.message}`);
+    }
+  }
   compose("down", "--volumes", "--remove-orphans");
 }
