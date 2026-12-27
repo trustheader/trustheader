@@ -1451,6 +1451,326 @@ describe("TenantCoordinator dispatch invariants", () => {
     }
   }, 20_000);
 
+  it("resumes an interrupted alert evaluation after its lease expires without a new wake", async () => {
+    const tenantId = `alert-resume-${crypto.randomUUID()}`;
+    await seedAlertEvaluationFixture(tenantId, [
+      { ruleType: "spf-budget-exhausted", channelIds: ["ch-1"] },
+    ]);
+    try {
+      await scheduleAlertEvaluationWithAlarmHeld(tenantId);
+      const started = await restartDuringAlertEvaluation(tenantId, () => {
+        return new Promise<Response>(() => undefined);
+      });
+      expect(started).toBe(true);
+
+      // The restart left a live lease behind, so the evaluation waits until that expires.
+      await runInDurableObject(coordinator(tenantId), async (instance, state) => {
+        const setAlarm = holdPlatformAlarm(state);
+        const worker = instance as TenantCoordinator;
+        const { leaseExpiresAt } = await worker.getRunState("alert-evaluation");
+        expect(leaseExpiresAt).toBeGreaterThan(Date.now());
+        await worker.alarm();
+        expect(setAlarm).toHaveBeenLastCalledWith(leaseExpiresAt);
+        setAlarm.mockRestore();
+      });
+      expect(await alertEvents(tenantId)).toEqual([
+        { event_type: "spf-budget-exhausted", delivery_state: "pending" },
+      ]);
+
+      await expireLease(coordinator(tenantId), "alert-evaluation");
+      const deliveredUrls = await runAlertEvaluationAlarm(tenantId);
+      expect(deliveredUrls).toEqual(["https://hooks.example.com/ch-1"]);
+      expect(await alertEvents(tenantId)).toEqual([
+        { event_type: "spf-budget-exhausted", delivery_state: "delivered" },
+      ]);
+      expect(await coordinatorFailures(tenantId, "alert-evaluation")).toEqual([
+        { error_code: "run-interrupted" },
+      ]);
+      await expect(coordinator(tenantId).getRunState("alert-evaluation")).resolves.toMatchObject({
+        status: "idle",
+        lastOutcome: "complete",
+        lastErrorCode: null,
+        nextRunAt: null,
+      });
+
+      // A further alarm after completion does nothing.
+      await expireLease(coordinator(tenantId), "alert-evaluation");
+      expect(await runAlertEvaluationAlarm(tenantId)).toEqual([]);
+    } finally {
+      await resetCoordinator(tenantId);
+    }
+  }, 20_000);
+
+  it("does not resend a rule notification already sent before a restart", async () => {
+    const tenantId = `alert-dedupe-rule-${crypto.randomUUID()}`;
+    await seedAlertEvaluationFixture(tenantId, [
+      {
+        ruleType: "spf-budget-exhausted",
+        channelIds: ["ch-1"],
+        dedupeWindowSeconds: 0,
+        evaluationIntervalSeconds: 0,
+      },
+      {
+        ruleType: "mx-tls-expiry",
+        channelIds: ["ch-2"],
+        dedupeWindowSeconds: 0,
+        evaluationIntervalSeconds: 0,
+      },
+    ]);
+    const deliveredBeforeRestart: string[] = [];
+    let secondUrl: string | undefined;
+    try {
+      await scheduleAlertEvaluationWithAlarmHeld(tenantId);
+      const started = await restartDuringAlertEvaluation(
+        tenantId,
+        (url) => {
+          if (deliveredBeforeRestart.length === 0) {
+            deliveredBeforeRestart.push(url);
+            return Promise.resolve(new Response(null, { status: 204 }));
+          }
+          secondUrl = url;
+          return new Promise<Response>(() => undefined);
+        },
+        () => secondUrl !== undefined,
+      );
+      expect(started).toBe(true);
+      expect(deliveredBeforeRestart).toHaveLength(1);
+      expect(secondUrl).toBeDefined();
+
+      await expireLease(coordinator(tenantId), "alert-evaluation");
+      const deliveredAfterRestart = await runAlertEvaluationAlarm(tenantId);
+      expect(deliveredAfterRestart).toEqual([secondUrl]);
+      const events = await alertEvents(tenantId);
+      expect(events).toHaveLength(2);
+      expect(events).toEqual(
+        expect.arrayContaining([
+          { event_type: "spf-budget-exhausted", delivery_state: "delivered" },
+          { event_type: "mx-tls-expiry", delivery_state: "delivered" },
+        ]),
+      );
+    } finally {
+      await resetCoordinator(tenantId);
+    }
+  }, 20_000);
+
+  it("does not resend a delivered channel when a restart interrupts a later channel", async () => {
+    const tenantId = `alert-dedupe-channel-${crypto.randomUUID()}`;
+    await seedAlertEvaluationFixture(tenantId, [
+      {
+        ruleType: "spf-budget-exhausted",
+        channelIds: ["ch-1", "ch-2"],
+        dedupeWindowSeconds: 0,
+        evaluationIntervalSeconds: 0,
+      },
+    ]);
+    const deliveredBeforeRestart: string[] = [];
+    let hung = false;
+    try {
+      await scheduleAlertEvaluationWithAlarmHeld(tenantId);
+      const started = await restartDuringAlertEvaluation(
+        tenantId,
+        (url) => {
+          if (url.endsWith("/ch-1")) {
+            deliveredBeforeRestart.push(url);
+            return Promise.resolve(new Response(null, { status: 204 }));
+          }
+          hung = true;
+          return new Promise<Response>(() => undefined);
+        },
+        () => hung,
+      );
+      expect(started).toBe(true);
+      expect(deliveredBeforeRestart).toEqual(["https://hooks.example.com/ch-1"]);
+
+      await expireLease(coordinator(tenantId), "alert-evaluation");
+      const deliveredAfterRestart = await runAlertEvaluationAlarm(tenantId);
+      expect(deliveredAfterRestart).toEqual(["https://hooks.example.com/ch-2"]);
+      expect(await alertEvents(tenantId)).toEqual([
+        { event_type: "spf-budget-exhausted", delivery_state: "delivered" },
+      ]);
+    } finally {
+      await resetCoordinator(tenantId);
+    }
+  }, 20_000);
+
+  it("does not resend a notification delivered before a restart interrupted attempt persistence", async () => {
+    const tenantId = `alert-dedupe-receipt-${crypto.randomUUID()}`;
+    await seedAlertEvaluationFixture(tenantId, [
+      {
+        ruleType: "spf-budget-exhausted",
+        channelIds: ["ch-1"],
+        dedupeWindowSeconds: 0,
+        evaluationIntervalSeconds: 0,
+      },
+    ]);
+    const database = required(env.DB);
+    const attemptStatements = new WeakSet<object>();
+    const wrappedDb = new Proxy(database, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            const stmt = target.prepare(sql);
+            if (!sql.includes("INSERT INTO alert_delivery_attempt")) return stmt;
+            return new Proxy(stmt, {
+              get(stmtTarget, stmtProp) {
+                if (stmtProp === "bind") {
+                  return (...params: unknown[]) => {
+                    const bound = stmtTarget.bind(...params);
+                    attemptStatements.add(bound);
+                    return bound;
+                  };
+                }
+                const val = Reflect.get(stmtTarget, stmtProp);
+                return typeof val === "function" ? val.bind(stmtTarget) : val;
+              },
+            });
+          };
+        }
+        if (prop === "batch") {
+          return (statements: D1PreparedStatement[]) => {
+            if (statements.some((stmt) => attemptStatements.has(stmt))) {
+              return Promise.reject(new Error("simulated interruption before attempt persisted"));
+            }
+            return target.batch(statements);
+          };
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const deliveredUrls: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      deliveredUrls.push(
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      );
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    try {
+      await runInDurableObject(coordinator(tenantId), async (_instance, state) => {
+        const handlerEnv = {
+          DB: wrappedDb,
+          CACHE: required(env.CACHE),
+          REFERENCE_DATA: required(env.REFERENCE_DATA),
+          DNS_RESOLVER_PRIMARY: required(env.DNS_RESOLVER_PRIMARY),
+          DNS_RESOLVER_SECONDARY: required(env.DNS_RESOLVER_SECONDARY),
+          REPORTING_DOMAIN: required(env.REPORTING_DOMAIN),
+          EMAIL: required(env.EMAIL),
+          TENANT_COORDINATOR: required(
+            env.TENANT_COORDINATOR,
+          ) as DurableObjectNamespace<TenantCoordinator>,
+          APPLICATION_BASE_URL: "https://app.example.invalid",
+          ALERT_CHANNEL_APPROVED_HOSTS_STORE: required(env.ALERT_CHANNEL_APPROVED_HOSTS_STORE),
+          WEBHOOK_SIGNING_SECRET_STORE: required(env.WEBHOOK_SIGNING_SECRET_STORE),
+        };
+        const firstRegistry = createLeaseKindHandlerRegistry(handlerEnv, state.storage);
+        await expect(
+          firstRegistry["alert-evaluation"].runChunk({
+            tenantId,
+            leaseId: "lease-1",
+            cursor: null,
+            deadlineAt: Date.now() + 15_000,
+          }),
+        ).rejects.toThrow("simulated interruption before attempt persisted");
+
+        expect(deliveredUrls).toEqual(["https://hooks.example.com/ch-1"]);
+
+        const retryRegistry = createLeaseKindHandlerRegistry(
+          { ...handlerEnv, DB: database },
+          state.storage,
+        );
+        const outcome = await retryRegistry["alert-evaluation"].runChunk({
+          tenantId,
+          leaseId: "lease-2",
+          cursor: null,
+          deadlineAt: Date.now() + 15_000,
+        });
+        expect(outcome.outcome).toBe("complete");
+        // Delivery must not repeat on retry.
+        expect(deliveredUrls).toEqual(["https://hooks.example.com/ch-1"]);
+      });
+      expect(await alertEvents(tenantId)).toEqual([
+        { event_type: "spf-budget-exhausted", delivery_state: "delivered" },
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+      await resetCoordinator(tenantId);
+    }
+  }, 20_000);
+
+  it("stops an alert evaluation whose every run is cut short by a restart", async () => {
+    const tenantId = `alert-limit-${crypto.randomUUID()}`;
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await seedAlertEvaluationFixture(tenantId, [
+      { ruleType: "spf-budget-exhausted", channelIds: ["ch-1"] },
+    ]);
+    try {
+      await scheduleAlertEvaluationWithAlarmHeld(tenantId);
+      let starts = 0;
+      for (let pass = 0; pass < 6; pass += 1) {
+        if (
+          await restartDuringAlertEvaluation(tenantId, () => new Promise<Response>(() => undefined))
+        ) {
+          starts += 1;
+        }
+        await expireLease(coordinator(tenantId), "alert-evaluation");
+      }
+      expect(starts).toBe(3);
+      expect(await coordinatorFailures(tenantId, "alert-evaluation")).toEqual(
+        Array.from({ length: 3 }, () => ({ error_code: "run-interrupted" })),
+      );
+      await runInDurableObject(coordinator(tenantId), async (instance, state) => {
+        await expect(
+          (instance as TenantCoordinator).getRunState("alert-evaluation"),
+        ).resolves.toMatchObject({
+          status: "idle",
+          nextRunAt: null,
+          lastOutcome: "failed",
+          lastErrorCode: "run-interrupted",
+          cursor: null,
+        });
+        await expect(state.storage.getAlarm()).resolves.toBeNull();
+      });
+
+      // A later wake starts a fresh budget and completes.
+      await scheduleAlertEvaluationWithAlarmHeld(tenantId);
+      expect(await runAlertEvaluationAlarm(tenantId)).toEqual(["https://hooks.example.com/ch-1"]);
+    } finally {
+      errorLog.mockRestore();
+      await resetCoordinator(tenantId);
+    }
+  }, 30_000);
+
+  it("clears an interrupted alert evaluation when the alarm is poisoned", async () => {
+    const tenantId = `alert-poison-${crypto.randomUUID()}`;
+    await seedAlertEvaluationFixture(tenantId, [
+      { ruleType: "spf-budget-exhausted", channelIds: ["ch-1"] },
+    ]);
+    try {
+      await scheduleAlertEvaluationWithAlarmHeld(tenantId);
+      expect(
+        await restartDuringAlertEvaluation(tenantId, () => new Promise<Response>(() => undefined)),
+      ).toBe(true);
+      await expireLease(coordinator(tenantId), "alert-evaluation");
+      await runInDurableObject(coordinator(tenantId), async (instance, state) => {
+        await (instance as TenantCoordinator).alarm({
+          retryCount: 5,
+          isRetry: true,
+          scheduledTime: Date.now(),
+        });
+        await expect(state.storage.getAlarm()).resolves.toBeNull();
+        await expect(
+          (instance as TenantCoordinator).getRunState("alert-evaluation"),
+        ).resolves.toMatchObject({
+          status: "idle",
+          lastOutcome: "failed",
+          lastErrorCode: "poison-alarm",
+        });
+      });
+    } finally {
+      await resetCoordinator(tenantId);
+    }
+  }, 20_000);
+
   it("bounds a logged handler error message and redacts mailbox addresses", () => {
     const message = boundedErrorMessage(
       new Error(`lookup failed for mailto:someone@example.invalid ${"x".repeat(400)}`),
@@ -1788,6 +2108,167 @@ async function assessmentRuns() {
     .bind("default")
     .all<{ domain: string; outcome: string; error_code: string | null }>();
   return runs.results;
+}
+
+async function seedAlertEvaluationFixture(
+  tenantId: string,
+  rules: readonly {
+    readonly ruleType: "spf-budget-exhausted" | "mx-tls-expiry";
+    readonly channelIds: readonly string[];
+    readonly dedupeWindowSeconds?: number;
+    readonly evaluationIntervalSeconds?: number;
+  }[],
+): Promise<void> {
+  const database = required(env.DB);
+  const nowIso = new Date().toISOString();
+  const soonIso = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  await resetCoordinator(tenantId);
+  await database
+    .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+    .bind(tenantId, "Alert restart test", nowIso)
+    .run();
+  const reportToken = `${crypto.randomUUID().replaceAll("-", "")}${"0".repeat(16)}`.slice(0, 48);
+  await createD1MonitoredDomainStore(database).insert(
+    tenantId,
+    "alert.invalid",
+    "central",
+    reportToken,
+    nowIso,
+  );
+  const uniqueChannels = [...new Set(rules.flatMap((rule) => rule.channelIds))];
+  const statements: D1PreparedStatement[] = uniqueChannels.map((channelId) =>
+    database
+      .prepare(
+        `INSERT INTO alert_channel (tenant_id, channel_id, kind, enabled, target, created_at)
+         VALUES (?, ?, 'webhook', 1, ?, ?)`,
+      )
+      .bind(tenantId, channelId, `https://hooks.example.com/${channelId}`, nowIso),
+  );
+  statements.push(
+    database
+      .prepare(
+        `INSERT INTO assessment_run
+           (tenant_id, domain, started_at, finished_at, score, grade, kind, outcome, mx_expiries)
+         VALUES (?, 'alert.invalid', ?, ?, 70, 'C', 'assessment', 'complete', ?)`,
+      )
+      .bind(tenantId, nowIso, nowIso, JSON.stringify({ "mx.alert.invalid": soonIso })),
+    database
+      .prepare(
+        `INSERT INTO assessment_finding
+           (tenant_id, assessment_run_id, check_id, status, severity, observed, expected, detail)
+         SELECT ?, id, 'spf-lookup-count', 'fail', 'high', '11 lookup terms', '<= 10', 'Too many SPF lookups'
+         FROM assessment_run WHERE tenant_id = ? ORDER BY id DESC LIMIT 1`,
+      )
+      .bind(tenantId, tenantId),
+  );
+  for (const rule of rules) {
+    statements.push(
+      database
+        .prepare(
+          `UPDATE alert_rule
+           SET is_enabled = 1,
+               config_json = json_set(
+                 json_set(
+                   json_set(config_json, '$.channelIds', json(?)),
+                   '$.dedupeWindowSeconds', ?
+                 ),
+                 '$.evaluationIntervalSeconds', ?
+               )
+           WHERE tenant_id = ? AND rule_type = ?`,
+        )
+        .bind(
+          JSON.stringify(rule.channelIds),
+          rule.dedupeWindowSeconds ?? 300,
+          rule.evaluationIntervalSeconds ?? 3_600,
+          tenantId,
+          rule.ruleType,
+        ),
+    );
+  }
+  await database.batch(statements);
+}
+
+async function scheduleAlertEvaluationWithAlarmHeld(tenantId: string): Promise<void> {
+  await runInDurableObject(coordinator(tenantId), async (instance, state) => {
+    const setAlarm = holdPlatformAlarm(state);
+    await (instance as TenantCoordinator).scheduleNextRun("alert-evaluation", Date.now());
+    setAlarm.mockRestore();
+  });
+}
+
+async function restartDuringAlertEvaluation(
+  tenantId: string,
+  onWebhookFetch: (url: string) => Promise<Response>,
+  ready: () => boolean = () => true,
+): Promise<boolean> {
+  let started = false;
+  let settled = false;
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const response = onWebhookFetch(url);
+    if (ready()) started = true;
+    return response;
+  });
+  try {
+    const run = runInDurableObject(coordinator(tenantId), async (instance, state) => {
+      holdPlatformAlarm(state);
+      await (instance as TenantCoordinator).alarm();
+    }).then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await vi.waitFor(() => expect(started || settled).toBe(true), { timeout: 10_000 });
+    await abortAllDurableObjects();
+    await run;
+    return started;
+  } finally {
+    fetchSpy.mockRestore();
+  }
+}
+
+async function runAlertEvaluationAlarm(tenantId: string): Promise<string[]> {
+  const deliveredUrls: string[] = [];
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    deliveredUrls.push(url);
+    return Promise.resolve(new Response(null, { status: 204 }));
+  });
+  try {
+    await runInDurableObject(coordinator(tenantId), async (instance, state) => {
+      const setAlarm = holdPlatformAlarm(state);
+      await (instance as TenantCoordinator).alarm();
+      setAlarm.mockRestore();
+    });
+  } finally {
+    fetchSpy.mockRestore();
+  }
+  return deliveredUrls;
+}
+
+async function alertEvents(tenantId: string) {
+  const rows = await required(env.DB)
+    .prepare(
+      `SELECT event_type, delivery_state FROM alert_event
+       WHERE tenant_id = ? ORDER BY id`,
+    )
+    .bind(tenantId)
+    .all<{ event_type: string; delivery_state: string | null }>();
+  return rows.results;
+}
+
+async function coordinatorFailures(tenantId: string, kind: string) {
+  const rows = await required(env.DB)
+    .prepare(
+      `SELECT error_code FROM coordinator_failure
+       WHERE tenant_id = ? AND kind = ? ORDER BY id`,
+    )
+    .bind(tenantId, kind)
+    .all<{ error_code: string }>();
+  return rows.results;
 }
 
 async function expireLease(stub: ReturnType<typeof coordinator>, kind: string): Promise<void> {
