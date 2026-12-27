@@ -18,7 +18,7 @@ A one-shot `migrate` service applies the database migrations before anything ser
 
 | Port | Surface | Exposure |
 | --- | --- | --- |
-| 8787 | Dashboard and API | Behind Cloudflare Access only |
+| 8787 | Dashboard and API | Behind Cloudflare Access or an OIDC reverse proxy only |
 | 8788 | Anonymous endpoints: MTA-STS, hosted BIMI, TLS report upload | Behind your TLS proxy |
 | 8789 | Internal intake | Never public |
 
@@ -26,11 +26,22 @@ All three bind to loopback by default (`APP_BIND`, `PUBLIC_BIND`, `INTAKE_BIND`)
 
 ## Sign-in
 
-Every dashboard and API request needs a valid Cloudflare Access token, exactly as on Cloudflare. Put
-the app port behind a Cloudflare Tunnel with an Access application, and set the team domain,
-application audience and at least one administrator identity in `ACCESS_ADMIN_IDENTITIES` in `.env`.
-Other identity providers are not supported.
+Every dashboard and API request is verified in code against a signed JWT. Configure either
+Cloudflare Access or a generic OIDC provider in `.env`, never both:
 
+- **Cloudflare Access**: put the app port behind a Cloudflare Tunnel with an Access application, and
+  set `ACCESS_TEAM_DOMAIN` and `ACCESS_POLICY_AUD`.
+- **Generic OIDC**: put the app port behind an authenticating reverse proxy (or send bearer tokens
+  to the API), and set `OIDC_ISSUER` (HTTPS issuer URL, matched verbatim against `iss`),
+  `OIDC_AUDIENCE` (expected `aud`), `OIDC_JWKS_URI` (HTTPS JWKS endpoint), and optionally
+  `OIDC_JWT_HEADER`. When `OIDC_JWT_HEADER` is unset, TrustHeader reads `Authorization: Bearer
+  <jwt>`. When set to another header name (for example `X-Forwarded-Access-Token`), TrustHeader
+  reads the raw JWT from that header. Signed tokens must use an asymmetric signing algorithm with a
+  `kid` header and carry `sub` (for rate limiting); any token carrying a non-empty `email` claim
+  (used for role resolution) must also carry boolean `email_verified: true` or it is rejected with
+  `403`.
+
+For both providers, set at least one administrator identity in `ACCESS_ADMIN_IDENTITIES` in `.env`.
 Startup refuses to proceed if `ACCESS_ADMIN_IDENTITIES` is unset, empty or contains no non-empty
 identities after splitting on commas. To start intentionally in the
 [bootstrap-open state](../../docs/security/roles.md#bootstrap-open-state) before storing role
@@ -58,11 +69,11 @@ The answer is `202` accepted, `400` empty or cut off, `413` too large, `422` rej
 
 ## Not supported
 
-`GET /capabilities` on the intake port, with the same token, lists these as `unavailable`: mailbox
-polling, SMTP listening, generic OIDC sign-in, alert email, the SMTP probe, DNS publication (and
-with it MTA-STS publishing and pending changes), chat callbacks and blocklist checks. The Cloudflare
-MCP and relay Workers are not run. Analytics Engine rollups are discarded. Logs go to the container
-output and no telemetry is exported.
+`GET /capabilities` on the intake port, with the same token, reports `generic_oidc` as `available`
+and lists these as `unavailable`: mailbox polling, SMTP listening, alert email, the SMTP probe, DNS
+publication (and with it MTA-STS publishing and pending changes), chat callbacks and blocklist
+checks. The Cloudflare MCP and relay Workers are not run. Analytics Engine rollups are discarded.
+Logs go to the container output and no telemetry is exported.
 
 The dashboard is the Cloudflare one: some screens still describe features this flavour lacks, and
 they answer with an error when used.

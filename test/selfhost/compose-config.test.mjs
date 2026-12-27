@@ -183,4 +183,100 @@ describe("self-hosted workerd configuration", () => {
   it("cannot be broken out of a text literal", () => {
     expect(capnpText('a"b\\c\nd')).toBe('"a\\"b\\\\c\\x0ad"');
   });
+
+  it("renders workerd bindings for generic OIDC without Cloudflare Access variables", () => {
+    const oidcEnvironment = {
+      REPORTING_DOMAIN: "reports.example.net",
+      OIDC_ISSUER: "https://idp.example.com/realms/main",
+      OIDC_AUDIENCE: "trustheader-app",
+      OIDC_JWKS_URI: "https://idp.example.com/realms/main/protocol/openid-connect/certs",
+      OIDC_JWT_HEADER: "X-Forwarded-Access-Token",
+      ACCESS_TEAM_DOMAIN: "",
+      ACCESS_POLICY_AUD: "",
+      ACCESS_ADMIN_IDENTITIES: "admin@example.com",
+      INTAKE_TOKEN: "synthetic-intake-token",
+      APPLICATION_BASE_URL: "https://app.example.com",
+    };
+
+    const config = renderServeConfig(manifest, oidcEnvironment, { dataDirectory: "/data" });
+
+    expect(config).toContain('fromEnvironment = "OIDC_ISSUER"');
+    expect(config).toContain('fromEnvironment = "OIDC_AUDIENCE"');
+    expect(config).toContain('fromEnvironment = "OIDC_JWKS_URI"');
+    expect(config).toContain('fromEnvironment = "OIDC_JWT_HEADER"');
+    expect(config).not.toContain('fromEnvironment = "ACCESS_TEAM_DOMAIN"');
+    expect(config).not.toContain('fromEnvironment = "ACCESS_POLICY_AUD"');
+    expect(config).not.toContain(oidcEnvironment.OIDC_ISSUER);
+    expect(config).not.toContain(oidcEnvironment.OIDC_AUDIENCE);
+    expect(config).not.toContain(oidcEnvironment.OIDC_JWKS_URI);
+  });
+
+  it("omits OIDC_JWT_HEADER binding when left unset in generic OIDC mode", () => {
+    const oidcEnvironment = {
+      REPORTING_DOMAIN: "reports.example.net",
+      OIDC_ISSUER: "https://idp.example.com",
+      OIDC_AUDIENCE: "trustheader-app",
+      OIDC_JWKS_URI: "https://idp.example.com/.well-known/jwks.json",
+      ACCESS_ADMIN_IDENTITIES: "admin@example.com",
+      INTAKE_TOKEN: "synthetic-intake-token",
+      APPLICATION_BASE_URL: "https://app.example.com",
+    };
+
+    const config = renderServeConfig(manifest, oidcEnvironment, { dataDirectory: "/data" });
+
+    expect(config).toContain('fromEnvironment = "OIDC_ISSUER"');
+    expect(config).toContain('fromEnvironment = "OIDC_AUDIENCE"');
+    expect(config).toContain('fromEnvironment = "OIDC_JWKS_URI"');
+    expect(config).not.toContain('fromEnvironment = "OIDC_JWT_HEADER"');
+  });
+
+  it.each([
+    [
+      {
+        REPORTING_DOMAIN: "reports.example.net",
+        OIDC_ISSUER: "https://idp.example.com",
+        OIDC_AUDIENCE: "trustheader-app",
+        ACCESS_ADMIN_IDENTITIES: "admin@example.com",
+        INTAKE_TOKEN: "synthetic-intake-token",
+        APPLICATION_BASE_URL: "https://app.example.com",
+      },
+      "OIDC_JWKS_URI",
+    ],
+    [
+      {
+        REPORTING_DOMAIN: "reports.example.net",
+        OIDC_ISSUER: "http://idp.example.com",
+        OIDC_AUDIENCE: "trustheader-app",
+        OIDC_JWKS_URI: "https://idp.example.com/.well-known/jwks.json",
+        ACCESS_ADMIN_IDENTITIES: "admin@example.com",
+        INTAKE_TOKEN: "synthetic-intake-token",
+        APPLICATION_BASE_URL: "https://app.example.com",
+      },
+      "OIDC_ISSUER",
+    ],
+    [
+      {
+        REPORTING_DOMAIN: "reports.example.net",
+        OIDC_ISSUER: "https://idp.example.com",
+        OIDC_AUDIENCE: "trustheader-app",
+        OIDC_JWKS_URI: "http://idp.example.com/.well-known/jwks.json",
+        ACCESS_ADMIN_IDENTITIES: "admin@example.com",
+        INTAKE_TOKEN: "synthetic-intake-token",
+        APPLICATION_BASE_URL: "https://app.example.com",
+      },
+      "OIDC_JWKS_URI",
+    ],
+    [
+      {
+        ...environment,
+        OIDC_ISSUER: "https://idp.example.com",
+        OIDC_AUDIENCE: "trustheader-app",
+        OIDC_JWKS_URI: "https://idp.example.com/.well-known/jwks.json",
+      },
+      "not both",
+    ],
+  ])("refuses invalid or ambiguous OIDC startup settings", (env, message) => {
+    expect(() => requireEnvironment(env)).toThrow(message);
+    expect(() => renderServeConfig(manifest, env, { dataDirectory: "/data" })).toThrow(message);
+  });
 });

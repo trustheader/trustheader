@@ -282,8 +282,13 @@ try {
     200,
     "capabilities listed",
   );
-  assert.ok(Object.values(capabilities).every((state) => state === "unavailable"));
-  check("every Cloudflare-only or absent feature reports unavailable");
+  assert.equal(capabilities.generic_oidc, "available");
+  assert.ok(
+    Object.entries(capabilities)
+      .filter(([name]) => name !== "generic_oidc")
+      .every(([, state]) => state === "unavailable"),
+  );
+  check("generic OIDC reports available and every absent feature reports unavailable");
 
   compose("down");
   compose("up", "--detach", "--wait");
