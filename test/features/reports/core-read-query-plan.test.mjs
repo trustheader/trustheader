@@ -33,6 +33,17 @@ it("bounds evidence and skips unused aggregate reads over retained DMARC history
     totalMessages: 19728,
     authenticityOrigins: origins,
   });
+  expect(reads.filteredAvailability.value).toBe("available");
+  expect(reads.filteredAvailability.queries[0].rows_read).toBeLessThanOrEqual(8);
+  expect(reads.filteredVolume.value.rows[0]).toMatchObject({
+    sourceIp: "192.0.2.8",
+    totalMessages: 288,
+  });
+  expect(reads.filteredVolume.queries[0].rows_read).toBeLessThan(reads.volume.queries[0].rows_read);
+  expect(reads.filteredVolume.queries[0].plan.join("\n")).not.toContain("SCAN report");
+  expect(reads.filteredAlignment.value).toHaveLength(25);
+  expect(reads.filteredAlignment.queries[0].plan.join("\n")).not.toContain("SCAN report");
+  expect(reads.filteredAlignment.queries[0].plan.join("\n")).not.toContain("SCAN dmarc_row");
   expect(reads.inventory.value.sources[0]).toMatchObject({
     ip: "192.0.2.8",
     messageCount: 19728,

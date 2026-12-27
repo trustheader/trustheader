@@ -197,6 +197,69 @@ describe("authenticated product surface routes", () => {
     expect(JSON.stringify(body)).toContain("local-part");
   });
 
+  it("forwards reporter and period filters to alignment, volume, and evidence availability while keeping reportType list-only", async () => {
+    const getEvidenceAvailability = vi.fn(() => Promise.resolve("available" as const));
+    const getSourceVolume = vi.fn(() => Promise.resolve({ rows: [], longTail: null }));
+    const listAlignmentObservations = vi.fn(() => Promise.resolve([]));
+    const listReportBrowserItems = vi.fn(() => Promise.resolve([]));
+    const reportSurfaces: ReportsFeatureRepository = {
+      getEvidenceAvailability,
+      getSourceVolume,
+      listAlignmentObservations,
+      listReportBrowserItems,
+      listTriageBrowserItems: () => Promise.resolve([]),
+      findReportArchiveReference: () => Promise.resolve(null),
+    };
+    const failureReports = {
+      listFailureReports: () => Promise.resolve([]),
+      countFailureReports: () => Promise.resolve(0),
+      findFailureReport: () => Promise.resolve(null),
+    };
+
+    const response = await handleReportSurface(
+      request(
+        "/api/v1/report-surface?policyDomain=example.invalid&limit=25&reporter=Alpha&reportType=tlsrpt&periodStart=1787011200&periodEnd=1787097600",
+      ),
+      {
+        ...baseDependencies(),
+        reportSurfaces,
+        failureReports,
+      },
+    );
+
+    expect(response.status).toBe(200);
+    const expectedEvidenceFilters = {
+      reporter: "Alpha",
+      periodStart: 1_787_011_200,
+      periodEnd: 1_787_097_600,
+    };
+    expect(getEvidenceAvailability).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      expectedEvidenceFilters,
+    );
+    expect(getSourceVolume).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      25,
+      expectedEvidenceFilters,
+    );
+    expect(listAlignmentObservations).toHaveBeenCalledWith(
+      "tenant-a",
+      "example.invalid",
+      25,
+      expectedEvidenceFilters,
+    );
+    expect(listReportBrowserItems).toHaveBeenCalledWith("tenant-a", {
+      policyDomain: "example.invalid",
+      limit: 25,
+      reporter: "Alpha",
+      reportType: "tlsrpt",
+      periodStart: 1_787_011_200,
+      periodEnd: 1_787_097_600,
+    });
+  });
+
   it("returns failure reports and unrestricted metadata for admin roles when reports exist", async () => {
     const adminFailureReport = { id: 42, title: "192.0.2.9", authFailure: ["dmarc"] } as never;
     const reportSurfaces: ReportsFeatureRepository = {

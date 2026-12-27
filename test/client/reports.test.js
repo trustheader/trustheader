@@ -885,6 +885,35 @@ describe("TrustHeader reports screen", () => {
     expect(markup).toContain("predates receipt-evidence capture");
     expect(markup).toContain("unknown, not empty");
   });
+
+  it("shows shared reporter and date filter scope on the browser and alignment views and marks reportType list-only", () => {
+    const policyDomain = "example.invalid";
+    const search =
+      "?policyDomain=example.invalid&reporter=Alpha&periodStart=2026-08-01&periodEnd=2026-08-07&reportType=tlsrpt&tab=alignment";
+    const markup = renderToStaticMarkup(
+      createElement(ReportsPage, {
+        search,
+        policyDomain,
+        filters: reportFilters(search, policyDomain),
+        reports: [],
+        failureReports: [],
+        failureReportPrivacy,
+        triageItems: [],
+        sourceVolume: { rows: [], longTail: null },
+        alignment: emptyAlignment,
+        importOutcomes: [],
+        importBusy: false,
+      }),
+    );
+
+    expect(markup).toContain('data-report-filter-scope=""');
+    expect(markup).toContain("Report type filters the report list only");
+    expect(markup).toContain('data-alignment-scope=""');
+    expect(markup).toContain("Alpha");
+    expect(markup).toContain("2026-08-01");
+    expect(markup).toContain("2026-08-07");
+    expect(markup).toContain("No DMARC aggregate report volume matches these filters");
+  });
 });
 
 function recordedEvidence(overrides = {}) {

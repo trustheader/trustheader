@@ -375,6 +375,94 @@ describe("failure report applied schema", () => {
   });
 });
 
+describe("report chart and alignment filtering", () => {
+  it("scopes source volume, alignment observations, and evidence availability by reporter and period", async () => {
+    sqlite = migratedDatabase();
+    sqlite.exec(`
+      INSERT INTO report (
+        id, tenant_id, report_type, reporter_org, reporter_email,
+        external_report_id, policy_domain, period_start, period_end, r2_key,
+        schema_generation, received_at, record_count
+      ) VALUES
+        (10, 'default', 'dmarc-aggregate', 'Reporter Alpha', 'alpha@example.invalid',
+          'agg-alpha', 'example.invalid', 100, 200,
+          'raw/dmarc-aggregate/2026-08-17/alpha.xml', 'rfc9990',
+          '2026-08-17T00:00:00.000Z', 1),
+        (11, 'default', 'dmarc-aggregate', 'Reporter Beta', 'beta@example.invalid',
+          'agg-beta', 'example.invalid', 300, 400,
+          'raw/dmarc-aggregate/2026-08-19/beta.xml', 'rfc9990',
+          '2026-08-19T00:00:00.000Z', 1),
+        (12, 'default', 'tlsrpt', 'Reporter Alpha', 'alpha@example.invalid',
+          'tls-alpha', 'example.invalid', 100, 200,
+          'raw/tlsrpt/2026-08-17/alpha.json', 'rfc8460',
+          '2026-08-17T01:00:00.000Z', 1);
+      INSERT INTO dmarc_row (
+        id, tenant_id, report_id, source_ip, count, disposition,
+        dkim_evaluated, spf_evaluated, header_from
+      ) VALUES
+        (101, 'default', 10, '192.0.2.10', 10, 'none', 'pass', 'pass', 'example.invalid'),
+        (102, 'default', 11, '192.0.2.20', 25, 'reject', 'fail', 'fail', 'example.invalid');
+      INSERT INTO dmarc_auth_dkim (tenant_id, dmarc_row_id, domain, selector, result, human_result)
+      VALUES
+        ('default', 101, 'example.invalid', 's1', 'pass', NULL),
+        ('default', 102, 'example.invalid', 's1', 'fail', NULL);
+      INSERT INTO dmarc_auth_spf (tenant_id, dmarc_row_id, domain, scope, result)
+      VALUES
+        ('default', 101, 'example.invalid', 'mfrom', 'pass'),
+        ('default', 102, 'example.invalid', 'mfrom', 'fail');
+    `);
+
+    const repository = createD1ReportsFeatureRepository(database(sqlite));
+
+    const alphaVolume = await repository.getSourceVolume("default", "example.invalid", 10, {
+      reporter: "alpha",
+    });
+    expect(alphaVolume.rows).toHaveLength(1);
+    expect(alphaVolume.rows[0]).toMatchObject({
+      sourceIp: "192.0.2.10",
+      totalMessages: 10,
+      passMessages: 10,
+      failMessages: 0,
+    });
+
+    const laterVolume = await repository.getSourceVolume("default", "example.invalid", 10, {
+      periodStart: 250,
+      periodEnd: 450,
+    });
+    expect(laterVolume.rows).toHaveLength(1);
+    expect(laterVolume.rows[0]).toMatchObject({
+      sourceIp: "192.0.2.20",
+      totalMessages: 25,
+      passMessages: 0,
+      failMessages: 25,
+    });
+
+    const alphaAlignment = await repository.listAlignmentObservations(
+      "default",
+      "example.invalid",
+      10,
+      { reporter: "alpha", periodStart: 150, periodEnd: 250 },
+    );
+    expect(alphaAlignment.map(({ sourceIp, count }) => ({ sourceIp, count }))).toEqual([
+      { sourceIp: "192.0.2.10", count: 10 },
+    ]);
+
+    await expect(
+      repository.getEvidenceAvailability("default", "example.invalid", {
+        periodStart: 500,
+        periodEnd: 600,
+      }),
+    ).resolves.toBe("never-received");
+    await expect(
+      repository.getEvidenceAvailability("default", "example.invalid", {
+        reporter: "alpha",
+        periodStart: 150,
+        periodEnd: 250,
+      }),
+    ).resolves.toBe("available");
+  });
+});
+
 function migration(name) {
   return readFileSync(new globalThis.URL(`../../../migrations/${name}`, import.meta.url), {
     encoding: "utf8",
