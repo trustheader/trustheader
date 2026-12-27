@@ -61,9 +61,11 @@ Read the `verification` object in the response:
   (`required: false`) against the domain's `mailto:` report address and, when configured, the
   public `POST /v1/tls` endpoint. Because TLS reporting is optional, a missing or mismatched
   record there never marks verification as `incomplete` for a DMARC-only domain. If you are
-  investigating missing SMTP TLS reports specifically, inspect `verification.tlsReporting` or the
-  **TLS delivery** page (`/tls`, backed by `GET /api/v1/tls`) to confirm whether
-  `_smtp._tls.<customer-domain>` is missing, mismatched, or malformed.
+  investigating missing SMTP TLS reports specifically, inspect `verification.tlsReporting` to check
+  whether `_smtp._tls.<customer-domain>` is missing, mismatched, or malformed. When there are no TLS
+  reports in the selected range, the **TLS delivery** page (`/tls`, backed by `GET /api/v1/tls`)
+  shows the expected record and a link to verify the domain. When available, it also shows the
+  accepted destinations, latest DNS status and observed values.
 
 If verification reports every required record present (and `tlsReporting` is published when you
 expect SMTP TLS reports), the reporting address itself is correctly published and you can rule this
@@ -71,9 +73,8 @@ step out. Continue to the next step.
 
 !!! note
     `requiredRecords` on `GET /api/v1/domains/<customer-domain>` lists what the platform expects to
-    find. `verification` on the same response (or from the `verify` route above) is the live check
-    against what is actually in DNS right now — always trust `verification`, not `requiredRecords`,
-    when they disagree.
+    find. `verification` on the same response uses the latest stored DNS snapshot. Use the `verify`
+    route above to capture a fresh snapshot and check its `checkedAt` time.
 
 ## Step 2: confirm the reporting domain's mail routing is intact
 
@@ -108,7 +109,8 @@ provenance, retained payload classifications, and throughput grouped **By report
 In **By domain**, TrustHeader counts **stored parsed reports only** - per-domain receipt and
 triage counts remain `Unknown` (`null` in the API). An active monitored domain with zero parsed
 reports shows **Unknown**, not **Observed**, so zero in **By domain** does not prove nothing
-reached the platform.
+reached the platform. An inactive domain shows **Expected absence**; an active domain with stored
+parsed reports shows **Observed**.
 
 Check the tenant-wide totals ("Received items matched to monitored domains", "Active unresolved
 payloads", and "Retained payload classification") and **By reporter** received counts to see whether

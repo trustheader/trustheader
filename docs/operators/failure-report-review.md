@@ -9,7 +9,9 @@ Use this workflow when a DMARC failure report is available and you need its priv
 or when one report and its stored payload must be removed.
 
 Only an authenticated administrator can open or delete failure-report data. Operator and viewer
-roles cannot access the detail or purge endpoints.
+roles see the stored failure-report count for the selected domain, but cannot access the details or
+deletion controls. The administrator's **Failure reports shown** count covers the displayed list,
+which can be smaller than the stored total.
 
 ## Open the detail
 
