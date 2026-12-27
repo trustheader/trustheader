@@ -309,33 +309,42 @@ it("announces monitored-domain loading and errors and keeps alert roles on actio
 
     await page.goto("http://fixture.invalid/alerts");
     await page.getByRole("heading", { name: "Alerts & notifications" }).waitFor();
-    const liveRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    const liveRegion = page.locator(
+      '[role="status"][aria-live="polite"][aria-atomic="true"]:not(dialog [role="status"])',
+    );
     await browserExpect(liveRegion).toBeEmpty();
+    await browserExpect(page.getByRole("status")).toBeEmpty();
 
     await page.getByRole("button", { name: /^Edit rule: Compliance regression for /u }).click();
     const editor = page.getByRole("dialog", { name: "Edit Compliance regression" });
-    await browserExpect(editor.getByText("Loading monitored domains…")).toBeVisible();
-    await browserExpect(liveRegion).toHaveText("Loading monitored domains…");
-    await browserExpect(editor.getByRole("status")).toHaveCount(0);
+    const scopeGroup = editor.getByRole("group", { name: "Domain scope" });
+    const modalLiveRegion = page
+      .locator("dialog:modal")
+      .locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    await browserExpect(scopeGroup.getByText("Loading monitored domains…")).toBeVisible();
+    await browserExpect(editor.getByRole("status")).toHaveText("Loading monitored domains…");
+    await browserExpect(modalLiveRegion).toHaveText("Loading monitored domains…");
+    await browserExpect(liveRegion).toBeEmpty();
 
     releaseDomains();
     await browserExpect(
-      editor.getByText(
+      scopeGroup.getByText(
         "Monitored domains could not load. Existing scope is kept unless you change it.",
       ),
     ).toBeVisible();
-    await browserExpect(liveRegion).toHaveText(
+    await browserExpect(editor.getByRole("status")).toHaveText(
       "Monitored domains could not load. Existing scope is kept unless you change it.",
     );
-    await browserExpect(editor.getByRole("status")).toHaveCount(0);
+    await browserExpect(modalLiveRegion).toHaveText(
+      "Monitored domains could not load. Existing scope is kept unless you change it.",
+    );
+    await browserExpect(liveRegion).toBeEmpty();
     await editor.getByRole("button", { name: "Cancel" }).click();
 
     await page.getByRole("tab", { name: "Delivery channels", exact: true }).click();
     await page.getByRole("button", { name: "Replace headers", exact: true }).click();
     await browserExpect(page.getByRole("alert")).toHaveText("Header update rejected.");
-    await browserExpect(liveRegion).toHaveText(
-      "Monitored domains could not load. Existing scope is kept unless you change it.",
-    );
+    await browserExpect(liveRegion).toBeEmpty();
 
     failHeaderPut = false;
     await page.getByRole("button", { name: "Replace headers", exact: true }).click();
