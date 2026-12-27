@@ -32,6 +32,11 @@ An address can have its own decision, with the same words except **suspicious**.
 readiness, an address that you mark **unauthorized** is dismissed as illegitimate. A decision changes
 neither the domain posture score nor the reports already received.
 
+Use **Filter sources** to search by source name, IP address, reverse DNS, network operator or ASN
+with an `AS` prefix. Filter by status or sort by source, volume, compliance or review priority.
+**Needs review** includes uncategorized sources and decision conflicts. The count shows how many
+sources match the filters. Clearing filters does not clear your selection for bulk decisions.
+
 ## Decide on several at once
 
 On **Sources**, tick the named sources and addresses you want to change. A bar shows how many of each

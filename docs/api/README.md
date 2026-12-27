@@ -31,6 +31,13 @@ Whether a deployment admits human single sign-on, service tokens, or both is an 
 policy decision. It is not implied by the OpenAPI security scheme, which only describes the assertion
 boundary itself.
 
+State-changing requests must use an HTTP or HTTPS request URL. If sent, `Origin` must be a single
+valid origin matching the request URL, and `Sec-Fetch-Site` must be `same-origin` if present. A human
+Access session cookie without either header is rejected. Service-token callers and callers without
+that cookie may omit both headers. A rejected request returns HTTP 403, `access-denied`, and
+`Request origin is not permitted`. Update callers that send a different origin or fetch-site value;
+their state-changing requests will otherwise fail. `GET`, `HEAD` and `OPTIONS` are exempt.
+
 ## Versioning
 
 `/api/v1` is the compatibility boundary. An incompatible request or response change requires a new
@@ -64,10 +71,11 @@ and the artifact.
 | Rollout | `/api/v1/rollout` - enforcement rollout state. |
 | Diagnostics | `/api/v1/diagnostics`. |
 
-DMARC aggregate message counts in many overview, report, source and rollout read surfaces are bounded
-at `9007199254740991`. A count at that ceiling may represent a larger total; it is not an exact
-measurement above the ceiling. Some pass rates use the underlying weights before bounding the
-displayed counts (`src/data/message-counts.ts`).
+DMARC aggregate message counts in many overview, report, source, rollout, assessment, scheduled
+export, SPF activity, authenticity and alerting reads are bounded at `9007199254740991`. A count at
+that ceiling may represent a larger total; it is not an exact measurement above the ceiling. Some
+pass rates use the underlying weights before bounding the displayed counts
+(`src/data/message-counts.ts`).
 
 TLS analytics limits each grouped section to 5000 rows. The response marks `truncated` when a section
 is incomplete and `saturated` when a session total was capped at `9007199254740991`; domain-wide
@@ -116,7 +124,7 @@ use:
 | Code | HTTP status | Meaning |
 |---|---|---|
 | `authentication-required` | 401 | No Access assertion, or it was blank. |
-| `access-denied` | 403 | Assertion present but failed verification, or a caller identity could not be derived for rate limiting. |
+| `access-denied` | 403 | Assertion failed verification, caller identity could not be derived for rate limiting, or the request origin was rejected. |
 | `rate-limit-exceeded` | 429 | The caller's identity has exceeded its admission; `retry-after` names the wait in seconds. |
 | `configuration-error` | 500 | Access configuration (team domain, audience, or the rate-limiter binding) is missing, unreadable, or fails validation. |
 | `invalid-request` | 400, or 413 when a JSON body passes the size limit of its route | Request input failed validation — unknown query keys, malformed cursor, out-of-range limit, and similar. |
