@@ -13,6 +13,11 @@ import {
 
 const CRLF = Buffer.from("\r\n");
 const DATA_BLOCK_BYTES = 64 * 1024;
+const DATA_STATE_LINE_START = 0;
+const DATA_STATE_LINE_START_DOT = 1;
+const DATA_STATE_LINE_START_DOT_CR = 2;
+const DATA_STATE_IN_LINE = 3;
+const DATA_STATE_IN_LINE_CR = 4;
 const MAX_SMTP_COMMAND_LINE_BYTES = 2048;
 const OVERSIZED_DRAIN_CEILING = 64 * 1024;
 const DEFAULT_MAX_RECIPIENTS = 16;
@@ -58,6 +63,19 @@ class ChunkedByteAccumulator {
       this.#byteLength += writable;
       cursor += writable;
     }
+  }
+
+  appendByte(byte) {
+    if (this.#currentBlock === null || this.#currentOffset === this.#blockSize) {
+      if (this.#currentBlock !== null) {
+        this.#blocks.push(this.#currentBlock);
+      }
+      this.#currentBlock = Buffer.allocUnsafe(this.#blockSize);
+      this.#currentOffset = 0;
+    }
+    this.#currentBlock[this.#currentOffset] = byte;
+    this.#currentOffset += 1;
+    this.#byteLength += 1;
   }
 
   appendCrlf() {
@@ -222,7 +240,9 @@ export function createSmtpListener({
     let closed = false;
     let closeTimer = null;
     let mode = "command";
-    let buffer = Buffer.alloc(0);
+    const pendingChunks = [];
+    let commandBuffer = Buffer.alloc(0);
+    let dataState = DATA_STATE_LINE_START;
     let processing = false;
     let commandCount = 0;
     let errorCount = 0;
@@ -263,7 +283,9 @@ export function createSmtpListener({
       if (closed) return;
       closed = true;
       dataAccumulator.reset();
-      buffer = Buffer.alloc(0);
+      pendingChunks.length = 0;
+      commandBuffer = Buffer.alloc(0);
+      dataState = DATA_STATE_LINE_START;
       const target = socket;
       target.setTimeout(0);
       target.off("data", onSocketData);
@@ -284,13 +306,14 @@ export function createSmtpListener({
       mailFrom = null;
       rcptTo = [];
       dataAccumulator.reset();
+      dataState = DATA_STATE_LINE_START;
       dataOversized = false;
       oversizedDrained = 0;
     };
 
     const onSocketData = (chunk) => {
       if (closed || chunk.byteLength === 0) return;
-      buffer = buffer.byteLength === 0 ? chunk : Buffer.concat([buffer, chunk]);
+      pendingChunks.push(chunk);
       if (!processing) {
         void drain();
       }
@@ -304,7 +327,9 @@ export function createSmtpListener({
       closed = true;
       clearCloseTimer();
       dataAccumulator.reset();
-      buffer = Buffer.alloc(0);
+      pendingChunks.length = 0;
+      commandBuffer = Buffer.alloc(0);
+      dataState = DATA_STATE_LINE_START;
     };
 
     const onSocketClose = (target) => {
@@ -313,7 +338,9 @@ export function createSmtpListener({
         clearCloseTimer();
         closed = true;
         dataAccumulator.reset();
-        buffer = Buffer.alloc(0);
+        pendingChunks.length = 0;
+        commandBuffer = Buffer.alloc(0);
+        dataState = DATA_STATE_LINE_START;
       }
     };
 
@@ -332,7 +359,7 @@ export function createSmtpListener({
     };
 
     const upgradeToTls = async () => {
-      if (buffer.byteLength > 0) {
+      if (commandBuffer.byteLength > 0 || pendingChunks.length > 0) {
         // Reject pipelined plaintext bytes after STARTTLS (RFC 3207 security rule).
         closeSession("500 5.5.1 Pipelining is not permitted after STARTTLS");
         return;
@@ -563,6 +590,7 @@ export function createSmtpListener({
         }
         mode = "data";
         dataAccumulator.reset();
+        dataState = DATA_STATE_LINE_START;
         dataOversized = false;
         oversizedDrained = 0;
         await writeReply("354 End data with <CR><LF>.<CR><LF>");
@@ -577,70 +605,241 @@ export function createSmtpListener({
       await writeReply("502 5.5.2 Command not recognized");
     };
 
+    const appendDataByte = (byte) => {
+      if (dataOversized) {
+        oversizedDrained += 1;
+        return oversizedDrained <= OVERSIZED_DRAIN_CEILING;
+      }
+      if (dataAccumulator.byteLength + 1 > maxBytes) {
+        dataOversized = true;
+        dataAccumulator.reset();
+        oversizedDrained = 1;
+        return oversizedDrained <= OVERSIZED_DRAIN_CEILING;
+      }
+      dataAccumulator.appendByte(byte);
+      return true;
+    };
+
+    const appendDataCrlf = () => {
+      if (dataOversized) {
+        oversizedDrained += 2;
+        return oversizedDrained <= OVERSIZED_DRAIN_CEILING;
+      }
+      if (dataAccumulator.byteLength + 2 > maxBytes) {
+        const excess = dataAccumulator.byteLength + 2 - maxBytes;
+        dataOversized = true;
+        dataAccumulator.reset();
+        oversizedDrained = excess;
+        return oversizedDrained <= OVERSIZED_DRAIN_CEILING;
+      }
+      dataAccumulator.appendCrlf();
+      return true;
+    };
+
+    const appendDataSlice = (source, start, end) => {
+      const len = end - start;
+      if (len <= 0) return true;
+      if (dataOversized) {
+        oversizedDrained += len;
+        return oversizedDrained <= OVERSIZED_DRAIN_CEILING;
+      }
+      if (dataAccumulator.byteLength + len > maxBytes) {
+        const excess = dataAccumulator.byteLength + len - maxBytes;
+        dataOversized = true;
+        dataAccumulator.reset();
+        oversizedDrained = excess;
+        return oversizedDrained <= OVERSIZED_DRAIN_CEILING;
+      }
+      dataAccumulator.appendSlice(source, start, end);
+      return true;
+    };
+
+    const readNextCommandLine = () => {
+      while (pendingChunks.length > 0) {
+        const chunk = pendingChunks.shift();
+        if (
+          commandBuffer.byteLength > 0 &&
+          commandBuffer[commandBuffer.byteLength - 1] === 0x0d &&
+          chunk[0] === 0x0a
+        ) {
+          const lineLength = commandBuffer.byteLength - 1;
+          if (lineLength > MAX_SMTP_COMMAND_LINE_BYTES) {
+            return { status: "too-long" };
+          }
+          const rawLine = commandBuffer.subarray(0, lineLength).toString("latin1");
+          commandBuffer = Buffer.alloc(0);
+          if (chunk.byteLength > 1) {
+            pendingChunks.unshift(chunk.subarray(1));
+          }
+          return { status: "line", line: rawLine };
+        }
+
+        const crlfIndex = chunk.indexOf(CRLF);
+        if (crlfIndex >= 0) {
+          const lineLength = commandBuffer.byteLength + crlfIndex;
+          if (lineLength > MAX_SMTP_COMMAND_LINE_BYTES) {
+            return { status: "too-long" };
+          }
+          const lineBuf =
+            commandBuffer.byteLength === 0
+              ? chunk.subarray(0, crlfIndex)
+              : Buffer.concat([commandBuffer, chunk.subarray(0, crlfIndex)]);
+          commandBuffer = Buffer.alloc(0);
+          if (crlfIndex + 2 < chunk.byteLength) {
+            pendingChunks.unshift(chunk.subarray(crlfIndex + 2));
+          }
+          return { status: "line", line: lineBuf.toString("latin1") };
+        }
+
+        const combinedLength = commandBuffer.byteLength + chunk.byteLength;
+        const trailingCr = chunk[chunk.byteLength - 1] === 0x0d;
+        if (combinedLength > MAX_SMTP_COMMAND_LINE_BYTES + (trailingCr ? 1 : 0)) {
+          return { status: "too-long" };
+        }
+        commandBuffer =
+          commandBuffer.byteLength === 0 ? chunk : Buffer.concat([commandBuffer, chunk]);
+      }
+      return { status: "need-more" };
+    };
+
+    const consumeDataChunk = (chunk) => {
+      let cursor = 0;
+      const length = chunk.byteLength;
+      while (cursor < length) {
+        if (dataState === DATA_STATE_LINE_START) {
+          const byte = chunk[cursor];
+          if (byte === 0x2e) {
+            dataState = DATA_STATE_LINE_START_DOT;
+            cursor += 1;
+            continue;
+          }
+          if (byte === 0x0d) {
+            dataState = DATA_STATE_IN_LINE_CR;
+            cursor += 1;
+            continue;
+          }
+          dataState = DATA_STATE_IN_LINE;
+        }
+
+        if (dataState === DATA_STATE_LINE_START_DOT) {
+          const byte = chunk[cursor];
+          if (byte === 0x0d) {
+            dataState = DATA_STATE_LINE_START_DOT_CR;
+            cursor += 1;
+            continue;
+          }
+          // RFC 5321 §4.5.2: delete the leading dot on a non-terminating line.
+          dataState = DATA_STATE_IN_LINE;
+        }
+
+        if (dataState === DATA_STATE_LINE_START_DOT_CR) {
+          const byte = chunk[cursor];
+          if (byte === 0x0a) {
+            dataState = DATA_STATE_LINE_START;
+            return { status: "end", remainingOffset: cursor + 1 };
+          }
+          if (!appendDataByte(0x0d)) {
+            return { status: "oversized-close", remainingOffset: length };
+          }
+          if (byte === 0x0d) {
+            dataState = DATA_STATE_IN_LINE_CR;
+            cursor += 1;
+            continue;
+          }
+          dataState = DATA_STATE_IN_LINE;
+        }
+
+        if (dataState === DATA_STATE_IN_LINE_CR) {
+          const byte = chunk[cursor];
+          if (byte === 0x0a) {
+            if (!appendDataCrlf()) {
+              return { status: "oversized-close", remainingOffset: length };
+            }
+            dataState = DATA_STATE_LINE_START;
+            cursor += 1;
+            continue;
+          }
+          if (!appendDataByte(0x0d)) {
+            return { status: "oversized-close", remainingOffset: length };
+          }
+          if (byte === 0x0d) {
+            cursor += 1;
+            continue;
+          }
+          dataState = DATA_STATE_IN_LINE;
+        }
+
+        const crIndex = chunk.indexOf(0x0d, cursor);
+        if (crIndex < 0) {
+          if (!appendDataSlice(chunk, cursor, length)) {
+            return { status: "oversized-close", remainingOffset: length };
+          }
+          return { status: "more", remainingOffset: length };
+        }
+        if (crIndex + 1 < length) {
+          if (chunk[crIndex + 1] === 0x0a) {
+            if (crIndex > cursor && !appendDataSlice(chunk, cursor, crIndex)) {
+              return { status: "oversized-close", remainingOffset: length };
+            }
+            if (!appendDataCrlf()) {
+              return { status: "oversized-close", remainingOffset: length };
+            }
+            dataState = DATA_STATE_LINE_START;
+            cursor = crIndex + 2;
+            continue;
+          }
+          if (!appendDataSlice(chunk, cursor, crIndex + 1)) {
+            return { status: "oversized-close", remainingOffset: length };
+          }
+          cursor = crIndex + 1;
+          continue;
+        }
+        if (crIndex > cursor && !appendDataSlice(chunk, cursor, crIndex)) {
+          return { status: "oversized-close", remainingOffset: length };
+        }
+        dataState = DATA_STATE_IN_LINE_CR;
+        return { status: "more", remainingOffset: length };
+      }
+      return { status: "more", remainingOffset: length };
+    };
+
     const drain = async () => {
       processing = true;
       socket.pause();
       try {
         while (!closed) {
           if (mode === "command") {
-            const crlfIndex = buffer.indexOf(CRLF);
-            if (crlfIndex < 0) {
-              if (buffer.byteLength > MAX_SMTP_COMMAND_LINE_BYTES) {
-                closeSession("500 5.5.2 Command line too long");
-                return;
-              }
+            const nextCommand = readNextCommandLine();
+            if (nextCommand.status === "need-more") {
               break;
             }
-            if (crlfIndex > MAX_SMTP_COMMAND_LINE_BYTES) {
+            if (nextCommand.status === "too-long") {
               closeSession("500 5.5.2 Command line too long");
               return;
             }
-            const rawLine = buffer.subarray(0, crlfIndex).toString("latin1");
-            buffer = buffer.subarray(crlfIndex + 2);
             commandCount += 1;
             if (commandCount > maxCommandsPerConnection) {
               closeSession("421 4.7.0 Too many commands");
               return;
             }
-            await handleCommand(rawLine);
+            await handleCommand(nextCommand.line);
           } else {
             let needMoreData = false;
-            let offset = 0;
             while (!closed && mode === "data") {
-              const crlfIndex = buffer.indexOf(CRLF, offset);
-              if (crlfIndex < 0) {
-                if (offset > 0) {
-                  buffer = offset === buffer.byteLength ? Buffer.alloc(0) : buffer.subarray(offset);
-                  offset = 0;
-                }
-                if (!dataOversized && dataAccumulator.byteLength + buffer.byteLength > maxBytes) {
-                  dataOversized = true;
-                  dataAccumulator.reset();
-                  oversizedDrained = buffer.byteLength;
-                  buffer = buffer.subarray(Math.max(0, buffer.byteLength - 4));
-                  if (oversizedDrained > OVERSIZED_DRAIN_CEILING) {
-                    closeSession("552 5.3.4 Message size exceeds fixed maximum message size");
-                    return;
-                  }
-                } else if (dataOversized && buffer.byteLength > 4) {
-                  oversizedDrained += buffer.byteLength - 4;
-                  buffer = buffer.subarray(buffer.byteLength - 4);
-                  if (oversizedDrained > OVERSIZED_DRAIN_CEILING) {
-                    closeSession("552 5.3.4 Message size exceeds fixed maximum message size");
-                    return;
-                  }
-                }
+              if (pendingChunks.length === 0) {
                 needMoreData = true;
                 break;
               }
-
-              const lineStart = offset;
-              const lineLen = crlfIndex - lineStart;
-              offset = crlfIndex + 2;
-
-              if (lineLen === 1 && buffer[lineStart] === 0x2e) {
-                buffer = offset === buffer.byteLength ? Buffer.alloc(0) : buffer.subarray(offset);
-                offset = 0;
+              const chunk = pendingChunks.shift();
+              const result = consumeDataChunk(chunk);
+              if (result.status === "oversized-close") {
+                closeSession("552 5.3.4 Message size exceeds fixed maximum message size");
+                return;
+              }
+              if (result.status === "end") {
+                if (result.remainingOffset < chunk.byteLength) {
+                  pendingChunks.unshift(chunk.subarray(result.remainingOffset));
+                }
                 mode = "command";
                 if (dataOversized) {
                   log({ event: "smtp-stream-size-rejected", maxBytes });
@@ -652,31 +851,6 @@ export function createSmtpListener({
                 }
                 resetTransaction();
                 break;
-              }
-
-              const unstuffedStart =
-                lineLen > 0 && buffer[lineStart] === 0x2e ? lineStart + 1 : lineStart;
-              const unstuffedLen = crlfIndex - unstuffedStart;
-              const lineBytes = unstuffedLen + 2;
-              if (dataOversized) {
-                oversizedDrained += lineBytes;
-                if (oversizedDrained > OVERSIZED_DRAIN_CEILING) {
-                  closeSession("552 5.3.4 Message size exceeds fixed maximum message size");
-                  return;
-                }
-              } else if (dataAccumulator.byteLength + lineBytes > maxBytes) {
-                dataOversized = true;
-                dataAccumulator.reset();
-                oversizedDrained = lineBytes;
-                if (oversizedDrained > OVERSIZED_DRAIN_CEILING) {
-                  closeSession("552 5.3.4 Message size exceeds fixed maximum message size");
-                  return;
-                }
-              } else {
-                if (unstuffedLen > 0) {
-                  dataAccumulator.appendSlice(buffer, unstuffedStart, crlfIndex);
-                }
-                dataAccumulator.appendCrlf();
               }
             }
             if (needMoreData) break;

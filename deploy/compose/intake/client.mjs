@@ -14,6 +14,22 @@ const MAX_REJECTION_REASON_CHARS = 180;
 const MAX_ADDRESS_LENGTH = 320;
 const DEFAULT_INTAKE_TIMEOUT_MS = 30_000;
 
+const DEFERRABLE_REJECTION_REASONS = new Set([
+  "recipient admission budget exceeded",
+  "report inbox capacity exceeded",
+  "report inbox authority capacity exceeded",
+  "inbound analysis capacity unavailable",
+]);
+
+/**
+ * Returns true when an `/intake` 422 rejection reason reflects temporary admission-budget
+ * or inbox-capacity exhaustion that mailbox polling should defer instead of checkpointing.
+ */
+export function isDeferrableIntakeRejection(reason) {
+  if (typeof reason !== "string") return false;
+  return DEFERRABLE_REJECTION_REASONS.has(reason.trim().toLowerCase());
+}
+
 /**
  * Resolves the effective raw message byte limit. Optional MAX_RAW_REPORT_BYTES
  * may only tighten the 25 MiB intake ceiling and fails closed on invalid input.
@@ -300,7 +316,7 @@ export async function deliverToIntake({
     } catch {
       // Closed default rejection reason.
     }
-    return { status: "rejected", reason };
+    return { status: "rejected", httpStatus: 422, reason };
   }
   await response.body?.cancel().catch(() => undefined);
   return {

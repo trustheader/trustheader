@@ -8,6 +8,7 @@ import tls from "node:tls";
 import {
   deliverToIntake,
   extractEnvelopeFromHeaders,
+  isDeferrableIntakeRejection,
   MAX_INTAKE_BYTES,
   sha256Hex,
 } from "./client.mjs";
@@ -844,12 +845,15 @@ export async function pollMailboxOnce({
         timeoutMs: intakeTimeoutMs,
       });
 
-      if (outcome.status === "retry") {
+      if (
+        outcome.status === "retry" ||
+        (outcome.status === "rejected" && isDeferrableIntakeRejection(outcome.reason))
+      ) {
         summary.retried += 1;
         log({
           event: "imap-delivery-retry",
           uid,
-          httpStatus: outcome.httpStatus,
+          httpStatus: outcome.httpStatus ?? 422,
           reason: outcome.reason,
         });
         break;
