@@ -4,6 +4,13 @@ import type { IngestMessage } from "../shared/types";
 
 export const RECEIPT_EVENT_RETENTION_DAYS = 90;
 export const MAX_RECEIPT_EVENT_RETENTION_DELETES_PER_RUN = 500;
+export const MAX_RECEIPT_EVENT_RETENTION_BATCHES_PER_RUN = 100;
+
+export interface ReceiptEventDrainResult {
+  readonly purged: number;
+  readonly batches: number;
+  readonly hasMore: boolean;
+}
 
 export interface ReceiptEventDatabase {
   recordReceived(message: IngestMessage): Promise<void>;
@@ -213,4 +220,45 @@ function boundedDeleteLimit(value: number): number {
     throw new Error("receipt retention limit is invalid");
   }
   return value;
+}
+
+function boundedBatchLimit(value: number): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > MAX_RECEIPT_EVENT_RETENTION_BATCHES_PER_RUN
+  ) {
+    throw new Error("receipt retention maxBatches must be a safe integer from 1 through 100");
+  }
+  return value;
+}
+
+export async function drainExpiredReceiptEvents(input: {
+  readonly database: ReceiptEventDatabase;
+  readonly now: Date;
+  readonly limit?: number;
+  readonly maxBatches?: number;
+  readonly checkBudget?: () => void;
+}): Promise<ReceiptEventDrainResult> {
+  if (Number.isNaN(input.now.valueOf())) {
+    throw new Error("receipt retention time is invalid");
+  }
+  const cutoff = new Date(
+    input.now.getTime() - RECEIPT_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  const batchSize = boundedDeleteLimit(input.limit ?? MAX_RECEIPT_EVENT_RETENTION_DELETES_PER_RUN);
+  const maxBatches = boundedBatchLimit(
+    input.maxBatches ?? MAX_RECEIPT_EVENT_RETENTION_BATCHES_PER_RUN,
+  );
+  let purged = 0;
+  let batches = 0;
+  let hasMore = false;
+  do {
+    input.checkBudget?.();
+    const deleted = await input.database.deleteBefore(cutoff, batchSize);
+    batches += 1;
+    purged += deleted;
+    hasMore = deleted === batchSize;
+  } while (hasMore && batches < maxBatches);
+  return { purged, batches, hasMore };
 }

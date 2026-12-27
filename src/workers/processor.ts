@@ -177,6 +177,8 @@ import {
 } from "../storage/raw-archive-retention";
 import {
   createD1ReceiptEventDatabase,
+  drainExpiredReceiptEvents,
+  type ReceiptEventDrainResult,
   RECEIPT_EVENT_RETENTION_DAYS,
 } from "../storage/receipt-events";
 import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
@@ -394,43 +396,50 @@ export async function runPortfolioMonitoring(
         return domain;
       },
     );
-    for (const domain of selected) {
-      checkBudget?.();
-      domains += 1;
-      try {
-        const registrationResult = await dependencies.refreshRegistration(tenantId, domain);
-        if (registrationResult === "no-rdap-service") registrationNoRdapService += 1;
-        else if (
-          registrationResult === "unavailable" ||
-          registrationResult === "permanent-failure" ||
-          registrationResult === "not-found"
-        )
+    let attempted = 0;
+    try {
+      for (const domain of selected) {
+        checkBudget?.();
+        attempted += 1;
+        domains += 1;
+        try {
+          const registrationResult = await dependencies.refreshRegistration(tenantId, domain);
+          if (registrationResult === "no-rdap-service") registrationNoRdapService += 1;
+          else if (
+            registrationResult === "unavailable" ||
+            registrationResult === "permanent-failure" ||
+            registrationResult === "not-found"
+          )
+            registrationUnavailable += 1;
+          else alertEvaluationRequired ||= registrationResult === true;
+        } catch (error: unknown) {
+          if (error instanceof ProcessorJobTimeout) throw error;
           registrationUnavailable += 1;
-        else alertEvaluationRequired ||= registrationResult === true;
-      } catch {
-        registrationUnavailable += 1;
-      }
-      try {
-        const states = await dependencies.checkDependencies(tenantId, domain);
-        if (states?.some(({ status }) => status === "transient-unreachable")) {
+        }
+        try {
+          const states = await dependencies.checkDependencies(tenantId, domain);
+          if (states?.some(({ status }) => status === "transient-unreachable")) {
+            dependencyUnavailable += 1;
+          }
+          alertEvaluationRequired ||=
+            states?.some(
+              (state) => state.previousStatus !== null && state.previousStatus !== state.status,
+            ) ?? false;
+        } catch (error: unknown) {
+          if (error instanceof ProcessorJobTimeout) throw error;
           dependencyUnavailable += 1;
         }
-        alertEvaluationRequired ||=
-          states?.some(
-            (state) => state.previousStatus !== null && state.previousStatus !== state.status,
-          ) ?? false;
-      } catch {
-        dependencyUnavailable += 1;
       }
-    }
-    if (alertEvaluationRequired) {
-      await dependencies.scheduleAlertEvaluation(tenantId);
-    }
-    if (candidates.length > 0) {
-      await dependencies.writeRotationOffset(
-        tenantId,
-        (startOffset + selected.length) % candidates.length,
-      );
+      if (alertEvaluationRequired) {
+        await dependencies.scheduleAlertEvaluation(tenantId);
+      }
+    } finally {
+      if (candidates.length > 0 && attempted > 0) {
+        await dependencies.writeRotationOffset(
+          tenantId,
+          (startOffset + attempted) % candidates.length,
+        );
+      }
     }
   }
   return {
@@ -1043,9 +1052,21 @@ const DAILY_JOBS: readonly DailyJob[] = [
     },
   }),
   dailyJob("receipt-event-retention", SHORT_DAILY_JOB_MS, {
-    run: ({ env }) => expireReceiptEvents(env.DB, new Date()),
-    report(deleted, { cron }) {
-      logScheduledOutcome("receipt-event-retention-completed", cron, { deleted });
+    run: ({ env }, checkBudget) =>
+      expireScheduledReceiptEvents(env.DB, new Date(), { checkBudget }),
+    report(result, { cron }) {
+      logScheduledOutcome(
+        "receipt-event-retention-completed",
+        cron,
+        {
+          deleted: result.purged,
+          purged: result.purged,
+          batches: result.batches,
+          hasMore: result.hasMore,
+        },
+        result.hasMore ? "error" : "info",
+      );
+      if (result.hasMore) return { failure: "incomplete" };
     },
   }),
   dailyJob("audit-retention", SHORT_DAILY_JOB_MS, {
@@ -2035,6 +2056,14 @@ export async function expireScheduledFailureReports(
   }
 }
 
+export const RECEIPT_EVENT_RETENTION_BATCHES_PER_DAILY_RUN = 16;
+
+export interface ReceiptEventScheduleDependencies {
+  readonly limit?: number;
+  readonly maxBatches?: number;
+  readonly checkBudget?: () => void;
+}
+
 export async function expireReceiptEvents(
   database: D1Database,
   now: Date,
@@ -2044,6 +2073,20 @@ export async function expireReceiptEvents(
     now.getTime() - RECEIPT_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000,
   ).toISOString();
   return createD1ReceiptEventDatabase(database).deleteBefore(cutoff, limit);
+}
+
+export async function expireScheduledReceiptEvents(
+  database: D1Database,
+  now: Date,
+  dependencies: ReceiptEventScheduleDependencies = {},
+): Promise<ReceiptEventDrainResult> {
+  return drainExpiredReceiptEvents({
+    database: createD1ReceiptEventDatabase(database),
+    now,
+    ...(dependencies.limit === undefined ? {} : { limit: dependencies.limit }),
+    maxBatches: dependencies.maxBatches ?? RECEIPT_EVENT_RETENTION_BATCHES_PER_DAILY_RUN,
+    ...(dependencies.checkBudget === undefined ? {} : { checkBudget: dependencies.checkBudget }),
+  });
 }
 
 export async function expireScheduledReportDetails(
