@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* global console, fetch, AbortSignal, TextDecoder */
-import { readFile, stat } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -221,10 +221,16 @@ export function verifyLokiResponse(value, manifest) {
 }
 
 async function boundedFile(file, ceiling) {
-  if ((await stat(file)).size > ceiling) fail();
-  const bytes = await readFile(file);
-  if (bytes.byteLength > ceiling) fail();
-  return bytes.toString("utf8");
+  const handle = await open(file, "r");
+  try {
+    const info = await handle.stat();
+    if (info.size > ceiling) fail();
+    const bytes = await handle.readFile();
+    if (bytes.byteLength > ceiling) fail();
+    return bytes.toString("utf8");
+  } finally {
+    await handle.close();
+  }
 }
 async function boundedJson(response) {
   if (!response.ok || response.body === null) fail();

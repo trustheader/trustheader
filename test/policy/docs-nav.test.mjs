@@ -61,6 +61,7 @@ describe("documentation navigation policy", () => {
     expect(slugifyHeading("Microsoft 365 / Exchange Online")).toBe("microsoft-365-exchange-online");
     expect(slugifyHeading("Series cap / kill switch")).toBe("series-cap-kill-switch");
     expect(slugifyHeading("Using `wrangler.jsonc` (v1)")).toBe("using-wranglerjsonc-v1");
+    expect(slugifyHeading("A <em<em>>x</em>")).toBe("a-x");
   });
 
   it("rejects relative links that escape docs/", async () => {

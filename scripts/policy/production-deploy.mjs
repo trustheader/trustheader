@@ -99,6 +99,21 @@ function productionCommandsFromWorkflow(source, fileName) {
     }));
 }
 
+function referencesCloudflareApi(source) {
+  for (const token of source.split(/[\s"'`()\\]+/u)) {
+    if (!token.includes("api.cloudflare.com")) continue;
+    try {
+      if (new URL(token).hostname === "api.cloudflare.com") return true;
+    } catch {
+      const candidate = token.replace(/^[^a-z0-9]+/iu, "");
+      if (candidate === "api.cloudflare.com" || candidate.startsWith("api.cloudflare.com/")) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function hostedMutationLines(source) {
   const lines = source.split(/\r?\n/u);
   const mutations = [];
@@ -121,7 +136,7 @@ function hostedMutationLines(source) {
     }
   }
   if (
-    /api\.cloudflare\.com/u.test(source) &&
+    referencesCloudflareApi(source) &&
     /\bcurl\b[\s\S]{0,500}(?:-X|--request)\s+(?:POST|PUT|PATCH|DELETE)\b/u.test(source)
   ) {
     mutations.push("Cloudflare API");

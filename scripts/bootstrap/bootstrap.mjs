@@ -3,7 +3,7 @@
 /* global console */
 
 import { spawn } from "node:child_process";
-import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -341,11 +341,18 @@ function resolvedConfiguration(config, options, identifiers) {
 }
 
 async function readAdministratorIdentities(fileName) {
-  const metadata = await stat(fileName);
-  if (!metadata.isFile() || (metadata.mode & 0o777) !== 0o600) {
-    fail("--admin-identities-file must name a mode-0600 regular file");
+  const handle = await open(fileName, "r");
+  let rawIdentities;
+  try {
+    const metadata = await handle.stat();
+    if (!metadata.isFile() || (metadata.mode & 0o777) !== 0o600) {
+      fail("--admin-identities-file must name a mode-0600 regular file");
+    }
+    rawIdentities = await handle.readFile("utf8");
+  } finally {
+    await handle.close();
   }
-  const identities = (await readFile(fileName, "utf8"))
+  const identities = rawIdentities
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean);
@@ -606,7 +613,7 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
   }
   options.config = path.resolve(options.config);
   options.admin_identities_file = path.resolve(options.admin_identities_file);
-  await access(options.config);
+  const source = await readFile(options.config, "utf8");
   const administratorIdentities = await readAdministratorIdentities(options.admin_identities_file);
   const appSecrets = await writeAppSecretsFile(options.prefix, administratorIdentities);
   try {
@@ -617,7 +624,6 @@ export async function runBootstrap(argumentsList, dependencies = {}) {
       await runCommand("npm", ["run", "build"]);
     }
     const identifiers = await ensureResources(options, runCommand, write);
-    const source = await readFile(options.config, "utf8");
     const { config, deployOrder } = resolvedConfiguration(
       parseJsonc(options.config, source),
       options,
