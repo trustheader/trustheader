@@ -5604,7 +5604,7 @@
         },
         "responses": {
           "202": {
-            "description": "Payload archived and queued for asynchronous parsing; report type and parsed policy domain are not yet known until parsing completes.",
+            "description": "Payload archived. Check queued to see whether asynchronous parsing was scheduled; report type and parsed policy domain are not yet known until parsing completes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5654,7 +5654,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Tenant-scoped parse and triage status for an archived import object.",
+            "description": "Operator-only, tenant-scoped parse and triage status for an archived import object.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10501,6 +10501,7 @@
           },
           "state": {
             "type": "string",
+            "description": "Pending until the receipt is terminal. Stored takes precedence when reports exist; otherwise duplicate means all triage items are duplicates, triage means other triage items exist, and failed means no report or triage item exists.",
             "enum": ["pending", "stored", "duplicate", "triage", "failed"]
           },
           "reports": {

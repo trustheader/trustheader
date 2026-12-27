@@ -82,6 +82,7 @@ Alerting = [
     { "Bulk data export" = "operators/bulk-data-export.md" },
     { "Assessment runs" = "operators/assessment-runs.md" },
     { "Failure report review" = "operators/failure-report-review.md" },
+    { "Import report files" = "operators/report-import.md" },
     { "Report receipt evidence" = "operators/report-receipt-evidence.md" },
     { "Domain report triage" = "operators/domain-report-triage.md" },
     { "Blocklist delisting" = "operators/blocklist-delisting.md" },

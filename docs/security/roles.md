@@ -6,13 +6,16 @@ reader: operator
 # Access roles
 
 The authenticated application enforces three roles in the Worker, after validating the Cloudflare
-Access JWT and before dispatching any non-GET API route.
+Access JWT and before dispatching role-restricted API routes.
 
 | Role | Access |
 |---|---|
 | `admin` | Every read and mutation, including assigning and removing roles |
-| `operator` | Every product read and mutation except role assignment |
+| `operator` | Product reads and mutations except role assignment and administrator-only operations |
 | `viewer` | Read-only; every non-GET API route is denied with `access-denied` |
+
+Checking an import's status with `GET /api/v1/reports/import-status` requires an `operator` or
+`admin` role. Viewers cannot use that read route.
 
 User identities use the Access JWT `email` claim. Access service tokens use `common_name`; this is
 the stable name in the service-token application JWT, whose `sub` is empty. Identity keys are

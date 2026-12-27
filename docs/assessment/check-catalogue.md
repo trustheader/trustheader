@@ -32,6 +32,10 @@ recursive include/redirect loop, is a permanent SPF evaluation error at receiver
 correct the top-level record looks — remediate by reducing lookup-consuming terms across every
 included record.
 
+In the domain's SPF activity view, you can copy the reduced-record preview when a valid SPF record
+is available. The preview does not publish DNS. No observed mail is not proof that a sender is safe
+to remove; review each omitted term with its owner before changing the record.
+
 **`spf-address-space`** resolves the full policy tree to see what address space it actually
 authorizes: an unexpectedly broad literal prefix, dynamic authorization via bare `a`/`mx`, or a range
 that was flattened once and never refreshed. Address-query and void-query limits and the `all`
