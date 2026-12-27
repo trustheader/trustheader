@@ -46,7 +46,7 @@ describe("alerts dashboard", () => {
     expect(markup).toContain(`data-rule-type="${ruleType}"`);
     expect(markup.replaceAll(`data-rule-type="${ruleType}"`, "")).not.toContain(ruleType);
     expect(markup).toContain(`>${name}<`);
-    expect(markup).toContain(`aria-label="Edit ${name} for All monitored domains"`);
+    expect(markup).toContain(`aria-label="Edit rule: ${name} for All monitored domains"`);
   });
 
   it("flags only enabled unassigned rules and offers channel setup", () => {
@@ -423,8 +423,12 @@ describe("alerts v2 list contract", () => {
     );
     expect(markup).toContain('aria-label="Rules grouped by type"');
     expect(markup.match(/<summary\b/gu)).toHaveLength(2);
-    expect(markup).toContain('aria-label="Edit Registration change for first.example.invalid"');
-    expect(markup).toContain('aria-label="Edit Registration change for second.example.invalid"');
+    expect(markup).toContain(
+      'aria-label="Edit rule: Registration change for first.example.invalid"',
+    );
+    expect(markup).toContain(
+      'aria-label="Edit rule: Registration change for second.example.invalid"',
+    );
     expect(markup).not.toContain("<dialog");
   });
 

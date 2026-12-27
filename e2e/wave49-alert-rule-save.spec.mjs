@@ -79,7 +79,7 @@ for (const theme of themes) {
     const groups = screen.getByRole("region", { name: "Rules grouped by type" });
     await expect(groups).toBeVisible();
     const edit = groups.getByRole("button", {
-      name: "Edit New sender detected for synthetic.invalid",
+      name: "Edit rule: New sender detected for synthetic.invalid",
       exact: true,
     });
     await edit.click();
@@ -103,7 +103,10 @@ for (const theme of themes) {
     await expect.poll(() => refreshedRule).toBe(true);
     await expect(editor).toHaveCount(0);
     await groups
-      .getByRole("button", { name: "Edit New sender detected for other.invalid", exact: true })
+      .getByRole("button", {
+        name: "Edit rule: New sender detected for other.invalid",
+        exact: true,
+      })
       .click();
     await expect(threshold).toHaveValue("9");
     await expect(

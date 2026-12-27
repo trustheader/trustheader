@@ -25,7 +25,10 @@ for (const theme of themes) {
     await decision.selectOption("authorized");
 
     await expect(decision).toHaveValue("authorized");
-    await expect(screen.getByRole("status")).toContainText("Source decision stored.");
+    await expect(screen.getByText("Source decision stored.", { exact: true })).toBeVisible();
+    await expect(
+      page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]'),
+    ).toHaveText("Source decision stored.");
     expect(mutations).toEqual(["PATCH /api/v1/source-entities/synthetic-source"]);
     expect(entity.decision).toBe("authorized");
     await assertContrast(screen);

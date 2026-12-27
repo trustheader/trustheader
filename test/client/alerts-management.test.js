@@ -1,9 +1,12 @@
 import { existsSync } from "node:fs";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import { build } from "esbuild";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 
-it("edits alert settings with structured controls and guards channel actions", async () => {
+let bundleText;
+let browser;
+
+beforeAll(async () => {
   const result = await build({
     stdin: {
       // The entry point mounts the shell that feeds URL changes back to the alerts page.
@@ -17,13 +20,21 @@ it("edits alert settings with structured controls and guards channel actions", a
     jsx: "automatic",
     loader: { ".css": "empty" },
   });
+  bundleText = result.outputFiles[0].text;
   // The focused hosted check has system Chrome, but does not install Playwright browsers.
-  const browser = await chromium.launch({
+  browser = await chromium.launch({
     headless: true,
     channel: existsSync(chromium.executablePath()) ? undefined : "chrome",
   });
+}, 30_000);
+
+afterAll(async () => {
+  await browser?.close();
+});
+
+it("edits alert settings with structured controls and guards channel actions", async () => {
+  const page = await browser.newPage({ serviceWorkers: "block" });
   try {
-    const page = await browser.newPage({ serviceWorkers: "block" });
     page.setDefaultTimeout(5_000);
     let rule = {
       ruleId: 1,
@@ -87,7 +98,7 @@ it("edits alert settings with structured controls and guards channel actions", a
         case "/fixture.js":
           return route.fulfill({
             contentType: "application/javascript",
-            body: result.outputFiles[0].text,
+            body: bundleText,
           });
         case "/api/v1/viewer":
           return ok({ viewer: { identity: "operator@example.invalid", role: "operator" } });
@@ -114,13 +125,15 @@ it("edits alert settings with structured controls and guards channel actions", a
 
     await page.goto("http://fixture.invalid/alerts");
     await page.getByRole("heading", { name: "Alerts & notifications" }).waitFor();
+    const liveRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    await browserExpect(liveRegion).toBeEmpty();
     const channelTab = page.getByRole("tab", { name: "Delivery channels", exact: true });
     const channelForm = page.getByRole("form", { name: "Add a delivery channel" });
     await browserExpect(channelTab).toHaveAttribute("aria-selected", "false");
     await browserExpect(channelForm).toHaveCount(0);
     const groups = page.getByRole("region", { name: "Rules grouped by type" });
     expect(await groups.count(), "the loaded rules are grouped by type").toBe(1);
-    await groups.getByRole("button", { name: /^Edit Compliance regression for /u }).click();
+    await groups.getByRole("button", { name: /^Edit rule: Compliance regression for /u }).click();
     const editor = page.getByRole("dialog", { name: "Edit Compliance regression" });
     await editor.getByRole("checkbox", { name: "second.example.invalid", exact: true }).check();
     await editor.getByRole("checkbox", { name: "first.example.invalid", exact: true }).uncheck();
@@ -135,7 +148,11 @@ it("edits alert settings with structured controls and guards channel actions", a
     expect(mutations).toEqual([]);
     await minimum.fill("240");
     await save.click();
-    await browserExpect(page.getByText("Alert rule updated.", { exact: true })).toBeVisible();
+    await browserExpect(
+      page.locator('[data-screen="alerts"]').getByText("Alert rule updated.", { exact: true }),
+    ).toBeVisible();
+    await browserExpect(liveRegion).toHaveText("Alert rule updated.");
+    await browserExpect(page.locator('[data-screen="alerts"] > p[role="status"]')).toHaveCount(0);
     expect(rule.config.scope).toEqual(["unlisted.example.invalid", "second.example.invalid"]);
     expect(rule.config.parameters).toEqual({ minimumComparedMessages: 240, oldSwitch: true });
 
@@ -197,6 +214,140 @@ it("edits alert settings with structured controls and guards channel actions", a
       "POST /api/v1/alerts/channels/primary/test",
     ]);
   } finally {
-    await browser.close();
+    await page.close();
+  }
+}, 30_000);
+
+it("announces monitored-domain loading and errors and keeps alert roles on action failures", async () => {
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  try {
+    page.setDefaultTimeout(5_000);
+    let releaseDomains;
+    const domainsPending = new Promise((resolve) => {
+      releaseDomains = resolve;
+    });
+    let failHeaderPut = true;
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== "http://fixture.invalid") return route.abort();
+      const ok = (data) => route.fulfill({ json: { status: "ok", data } });
+      if (
+        request.method() === "PUT" &&
+        url.pathname === "/api/v1/channel-deliveries/primary/headers"
+      ) {
+        if (failHeaderPut) {
+          return route.fulfill({
+            status: 500,
+            json: { status: "error", error: { message: "Header update rejected." } },
+          });
+        }
+        return ok({ headers: [] });
+      }
+      switch (url.pathname) {
+        case "/alerts":
+          return route.fulfill({
+            contentType: "text/html",
+            body: '<div id="root"></div><script src="/fixture.js"></script>',
+          });
+        case "/fixture.js":
+          return route.fulfill({
+            contentType: "application/javascript",
+            body: bundleText,
+          });
+        case "/api/v1/viewer":
+          return ok({ viewer: { identity: "operator@example.invalid", role: "operator" } });
+        case "/api/v1/alerts/rules":
+          return ok({
+            rules: [
+              {
+                ruleId: 1,
+                ruleType: "compliance-posture-regression",
+                subjectDomain: null,
+                enabled: true,
+                severity: "warn",
+                config: {
+                  delivery: "digest",
+                  scope: "all",
+                  channelIds: ["primary"],
+                  threshold: 5,
+                  parameters: {},
+                },
+              },
+            ],
+          });
+        case "/api/v1/alerts/channels":
+          return ok({
+            channels: [
+              {
+                channelId: "primary",
+                kind: "webhook",
+                enabled: true,
+                targetPreview: "https://alerts.example.invalid/••••••••",
+              },
+            ],
+          });
+        case "/api/v1/alerts/history":
+          return ok({ events: [] });
+        case "/api/v1/alerts/digests":
+          return ok({ digests: [] });
+        case "/api/v1/channel-deliveries":
+          return ok({
+            channels: [{ channelId: "primary", headers: [], deliveries: [] }],
+            retryScheduleSeconds: [0, 5, 10],
+          });
+        case "/api/v1/domains":
+          await domainsPending;
+          return route.fulfill({
+            status: 500,
+            json: { status: "error", error: { message: "Domain inventory offline." } },
+          });
+        default:
+          return route.abort();
+      }
+    });
+
+    await page.goto("http://fixture.invalid/alerts");
+    await page.getByRole("heading", { name: "Alerts & notifications" }).waitFor();
+    const liveRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    await browserExpect(liveRegion).toBeEmpty();
+
+    await page.getByRole("button", { name: /^Edit rule: Compliance regression for /u }).click();
+    const editor = page.getByRole("dialog", { name: "Edit Compliance regression" });
+    await browserExpect(editor.getByText("Loading monitored domains…")).toBeVisible();
+    await browserExpect(liveRegion).toHaveText("Loading monitored domains…");
+    await browserExpect(editor.getByRole("status")).toHaveCount(0);
+
+    releaseDomains();
+    await browserExpect(
+      editor.getByText(
+        "Monitored domains could not load. Existing scope is kept unless you change it.",
+      ),
+    ).toBeVisible();
+    await browserExpect(liveRegion).toHaveText(
+      "Monitored domains could not load. Existing scope is kept unless you change it.",
+    );
+    await browserExpect(editor.getByRole("status")).toHaveCount(0);
+    await editor.getByRole("button", { name: "Cancel" }).click();
+
+    await page.getByRole("tab", { name: "Delivery channels", exact: true }).click();
+    await page.getByRole("button", { name: "Replace headers", exact: true }).click();
+    await browserExpect(page.getByRole("alert")).toHaveText("Header update rejected.");
+    await browserExpect(liveRegion).toHaveText(
+      "Monitored domains could not load. Existing scope is kept unless you change it.",
+    );
+
+    failHeaderPut = false;
+    await page.getByRole("button", { name: "Replace headers", exact: true }).click();
+    await browserExpect(page.getByRole("alert")).toHaveCount(0);
+    await browserExpect(
+      page
+        .locator('[data-screen="alerts"]')
+        .getByText("Webhook custom headers replaced.", { exact: true }),
+    ).toBeVisible();
+    await browserExpect(liveRegion).toHaveText("Webhook custom headers replaced.");
+    await browserExpect(page.locator('[data-screen="alerts"] > p[role="status"]')).toHaveCount(0);
+  } finally {
+    await page.close();
   }
 }, 30_000);
