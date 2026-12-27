@@ -99,14 +99,18 @@ describe("self-hosted intake", () => {
     expect(failed.status).toBe(503);
   });
 
-  it("lists absent features as unavailable", async () => {
+  it("lists generic OIDC as available and absent features as unavailable", async () => {
     const request = new Request("http://intake/capabilities", {
       headers: { authorization: "Bearer synthetic-intake-token" },
     });
     const response = await handleIntake(request, env, recorder().deliver);
 
     expect(await response.json()).toEqual(CAPABILITIES);
-    expect(new Set(Object.values(CAPABILITIES))).toEqual(new Set(["unavailable"]));
+    expect(CAPABILITIES.generic_oidc).toBe("available");
+    const unavailableEntries = Object.entries(CAPABILITIES).filter(
+      ([name]) => name !== "generic_oidc",
+    );
+    expect(new Set(unavailableEntries.map(([, state]) => state))).toEqual(new Set(["unavailable"]));
   });
 
   it("unfolds headers, skips hostile ones and stops at the first blank line", () => {
