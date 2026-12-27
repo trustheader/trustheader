@@ -308,6 +308,7 @@ export type ExportDeliveryResult = Readonly<{
   outcome: "delivered" | "retryable-failure" | "permanent-failure";
   statusCode: number | null;
   detail: string | null;
+  destinationVersion?: number;
 }>;
 
 export interface RunDueExportsFailure {

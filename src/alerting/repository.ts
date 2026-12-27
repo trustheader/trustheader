@@ -64,7 +64,9 @@ export interface AlertDeliveryAttempt {
   readonly detail: string | null;
 }
 
-export type NewAlertDeliveryAttempt = AlertDeliveryAttempt;
+export interface NewAlertDeliveryAttempt extends AlertDeliveryAttempt {
+  readonly destinationVersion?: number;
+}
 
 export interface AlertHistoryEntry {
   readonly eventId: number;
@@ -593,25 +595,13 @@ export function createAlertRepository(database: AlertDatabase): AlertRepository 
             attempt.channelId,
           ],
         },
-        {
-          sql: `
-            UPDATE alert_channel
-            SET
-              last_attempt_at = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
-                  THEN ?3
-                ELSE last_attempt_at
-              END,
-              last_outcome = CASE
-                WHEN last_attempt_at IS NULL OR last_attempt_at <= ?3
-                  THEN ?4
-                ELSE last_outcome
-              END
-            WHERE tenant_id = ?1 AND channel_id = ?2
-            RETURNING tenant_id, channel_id
-          `,
-          params: [tenant, attempt.channelId, attempt.at, attempt.outcome],
-        },
+        alertChannelSummaryUpdateQuery(
+          tenant,
+          attempt.channelId,
+          attempt.at,
+          attempt.outcome,
+          attempt.destinationVersion,
+        ),
       ];
       if (attempt.eventId !== null) {
         queries.push({
@@ -702,10 +692,52 @@ function validNewAttempt(attempt: NewAlertDeliveryAttempt): void {
     attempt.attemptNumber > MAX_DELIVERY_ATTEMPTS ||
     !isCanonicalTimestamp(attempt.at) ||
     !isAttemptOutcome(attempt.outcome) ||
-    !isNullableStatusCode(attempt.statusCode)
+    !isNullableStatusCode(attempt.statusCode) ||
+    !isOptionalDestinationVersion(attempt.destinationVersion)
   ) {
     throw new Error("alert attempt is invalid");
   }
+}
+
+export function isOptionalDestinationVersion(value: number | undefined): boolean {
+  return value === undefined || (Number.isSafeInteger(value) && value >= 1);
+}
+
+/**
+ * Updates a channel's delivery summary only when the attempt belongs to the
+ * active destination (matching destination_version when known, or not predating
+ * target_updated_at) and is no older than the existing summary.
+ */
+export function alertChannelSummaryUpdateQuery(
+  tenantId: string,
+  channelId: string,
+  at: string,
+  outcome: AlertAttemptOutcome,
+  destinationVersion?: number,
+): AlertQuery {
+  return {
+    sql: `
+      UPDATE alert_channel
+      SET
+        last_attempt_at = CASE
+          WHEN (?5 IS NULL OR destination_version = ?5)
+           AND (?5 IS NOT NULL OR target_updated_at IS NULL OR target_updated_at <= ?3)
+           AND (last_attempt_at IS NULL OR last_attempt_at <= ?3)
+            THEN ?3
+          ELSE last_attempt_at
+        END,
+        last_outcome = CASE
+          WHEN (?5 IS NULL OR destination_version = ?5)
+           AND (?5 IS NOT NULL OR target_updated_at IS NULL OR target_updated_at <= ?3)
+           AND (last_attempt_at IS NULL OR last_attempt_at <= ?3)
+            THEN ?4
+          ELSE last_outcome
+        END
+      WHERE tenant_id = ?1 AND channel_id = ?2
+      RETURNING tenant_id, channel_id
+    `,
+    params: [tenantId, channelId, at, outcome, destinationVersion ?? null],
+  };
 }
 
 export function isCanonicalTimestamp(value: string): boolean {

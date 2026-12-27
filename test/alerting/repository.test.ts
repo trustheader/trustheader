@@ -410,6 +410,74 @@ describe("alert repository", () => {
     }
   });
 
+  it("ignores stale destination versions and pre-rotation timestamps when updating channel summaries", async () => {
+    const database = migratedDatabase();
+    try {
+      database.exec(`
+        INSERT INTO alert_channel (
+          tenant_id, channel_id, kind, enabled, target, created_at,
+          last_attempt_at, last_outcome, destination_version, target_updated_at
+        ) VALUES (
+          'default', 'primary', 'teams', 1,
+          'https://teams.example.com/replacement',
+          '2026-08-19T05:00:00.000Z', NULL, NULL, 2, '2026-08-19T05:30:00.000Z'
+        );
+      `);
+      const repository = createAlertRepository(sqliteAlertDatabase(database));
+      const staleVersion = await repository.appendAttempt("default", {
+        attemptId: "stale-version-attempt",
+        eventId: null,
+        digestId: null,
+        channelId: "primary",
+        attemptNumber: 1,
+        at: "2026-08-19T05:35:00.000Z",
+        outcome: "delivered",
+        statusCode: 204,
+        detail: null,
+        destinationVersion: 1,
+      });
+      expect("destinationVersion" in staleVersion).toBe(false);
+
+      await repository.appendAttempt("default", {
+        attemptId: "pre-rotation-timestamp-attempt",
+        eventId: null,
+        digestId: null,
+        channelId: "primary",
+        attemptNumber: 1,
+        at: "2026-08-19T05:29:00.000Z",
+        outcome: "permanent-failure",
+        statusCode: 400,
+        detail: "Pre-rotation timestamp.",
+      });
+
+      expect(
+        database
+          .prepare(
+            `SELECT last_attempt_at, last_outcome FROM alert_channel
+             WHERE tenant_id = 'default' AND channel_id = 'primary'`,
+          )
+          .get(),
+      ).toEqual({
+        last_attempt_at: null,
+        last_outcome: null,
+      });
+      expect(
+        database
+          .prepare(
+            `SELECT attempt_id FROM alert_delivery_attempt
+             WHERE tenant_id = 'default' AND channel_id = 'primary'
+             ORDER BY at`,
+          )
+          .all(),
+      ).toEqual([
+        { attempt_id: "pre-rotation-timestamp-attempt" },
+        { attempt_id: "stale-version-attempt" },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("snapshots each digest channel at enrolment and reuses its pending digest", async () => {
     const database = migratedDatabase();
     try {

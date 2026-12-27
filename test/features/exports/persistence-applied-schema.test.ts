@@ -1241,6 +1241,75 @@ describe("scheduled export persistence against the applied schema", () => {
         state: "failed",
         failure_detail: "Email recipient is not permitted by the send binding.",
       });
+      database.exec(`
+        UPDATE alert_channel
+        SET destination_version = 2,
+            target_updated_at = '2026-08-03T00:00:00.000Z',
+            last_attempt_at = NULL,
+            last_outcome = NULL
+        WHERE tenant_id = 'default' AND channel_id = 'email-primary'
+      `);
+      const nextPeriodKey = "2026-08-02T00:00:00.000Z/2026-08-03T00:00:00.000Z";
+      const nextPeriodClaim = await repository.claimPeriod(
+        "default",
+        "schedule-1",
+        nextPeriodKey,
+        "2026-08-03T00:00:00.000Z",
+      );
+      if (nextPeriodClaim.state !== "claimed") {
+        throw new Error("second period fixture claim was not acquired");
+      }
+      const nextArtifact = await repository.put(
+        "default",
+        {
+          tenantId: "default",
+          scheduleId: "schedule-1",
+          periodKey: nextPeriodKey,
+          kind: "json",
+          filename: "scheduled-data.json",
+          contentType: "application/json; charset=utf-8",
+          createdAt: "2026-08-03T00:00:00.000Z",
+        },
+        textStream("{}"),
+        nextPeriodClaim.claimToken,
+      );
+      await repository.completePeriod(
+        "default",
+        "schedule-1",
+        nextPeriodKey,
+        nextPeriodClaim.claimToken,
+        [nextArtifact],
+        "2026-08-03T00:00:00.000Z",
+      );
+      await repository.recordDeliveryAttempt(
+        "default",
+        "schedule-1",
+        nextPeriodKey,
+        "2026-08-03T00:01:00.000Z",
+        {
+          eventId: null,
+          digestId: null,
+          notificationId: `scheduled-export:schedule-1:${nextPeriodKey}`,
+          channelId: "email-primary",
+          attemptNumber: 1,
+          outcome: "delivered",
+          statusCode: null,
+          detail: null,
+          destinationVersion: 1,
+        },
+      );
+      expect(
+        database
+          .prepare(
+            `SELECT last_attempt_at, last_outcome
+             FROM alert_channel
+             WHERE tenant_id = 'default' AND channel_id = 'email-primary'`,
+          )
+          .get(),
+      ).toEqual({
+        last_attempt_at: null,
+        last_outcome: null,
+      });
     } finally {
       database.close();
     }
