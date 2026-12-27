@@ -39,6 +39,9 @@ services:
       ALERT_CHANNEL_APPROVED_HOSTS: ${ALERT_CHANNEL_APPROVED_HOSTS:-}
       WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
       TELEMETRY_SUBJECT_KEY_SECRET: ${TELEMETRY_SUBJECT_KEY_SECRET:-}
+      MAX_RAW_REPORT_BYTES: ${MAX_RAW_REPORT_BYTES:-}
+      IMAP_HOST: ${IMAP_HOST:-}
+      SMTP_ENABLED: ${SMTP_ENABLED:-}
     ports:
       - "${APP_BIND:-127.0.0.1:8787}:8787"
       - "${PUBLIC_BIND:-127.0.0.1:8788}:8788"
@@ -57,5 +60,43 @@ services:
       timeout: 3s
       retries: 20
 
+  # Self-hosted mail intake: polls an IMAP mailbox by default when IMAP_HOST is set, and can also
+  # run an optional SMTP listener when SMTP_ENABLED=true (add compose.smtp.yaml to publish port 2525).
+  # Keeps its checkpoint SQLite database in its own volume so workerd never shares state files.
+  intake:
+    <<: *image
+    command: [intake]
+    init: true
+    restart: unless-stopped
+    depends_on:
+      trustheader:
+        condition: service_healthy
+    environment:
+      INTAKE_URL: http://trustheader:8789
+      INTAKE_TOKEN: ${INTAKE_TOKEN:?}
+      REPORTING_DOMAIN: ${REPORTING_DOMAIN:?}
+      MAX_RAW_REPORT_BYTES: ${MAX_RAW_REPORT_BYTES:-}
+      IMAP_HOST: ${IMAP_HOST:-}
+      IMAP_PORT: ${IMAP_PORT:-}
+      IMAP_TLS_MODE: ${IMAP_TLS_MODE:-implicit}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASSWORD: ${IMAP_PASSWORD:-}
+      IMAP_MAILBOX: ${IMAP_MAILBOX:-INBOX}
+      IMAP_POLL_INTERVAL_SECONDS: ${IMAP_POLL_INTERVAL_SECONDS:-60}
+      IMAP_MARK_SEEN: ${IMAP_MARK_SEEN:-false}
+      IMAP_ENVELOPE_TO: ${IMAP_ENVELOPE_TO:-}
+      SMTP_ENABLED: ${SMTP_ENABLED:-false}
+      SMTP_HOST: ${SMTP_HOST:-0.0.0.0}
+      SMTP_PORT: ${SMTP_PORT:-2525}
+      SMTP_HOSTNAME: ${SMTP_HOSTNAME:-}
+      SMTP_TLS_CERT_FILE: ${SMTP_TLS_CERT_FILE:-}
+      SMTP_TLS_KEY_FILE: ${SMTP_TLS_KEY_FILE:-}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-false}
+    volumes:
+      - intake-data:/data
+    healthcheck:
+      disable: true
+
 volumes:
   data:
+  intake-data:

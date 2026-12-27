@@ -9,7 +9,10 @@ import {
   serviceBindings,
   UNBOUND,
 } from "../../deploy/compose/config.mjs";
+import { MAX_INTAKE_BYTES as CLIENT_MAX_INTAKE_BYTES } from "../../deploy/compose/intake/client.mjs";
+import { loadIntakeConfig } from "../../deploy/compose/intake/runner.mjs";
 import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
+import { MAX_INTAKE_BYTES as WORKER_MAX_INTAKE_BYTES } from "../../src/selfhost/intake.ts";
 
 const wrangler = parseJsonc(
   await readFile(fileURLToPath(new URL("../../wrangler.jsonc", import.meta.url)), "utf8"),
@@ -184,6 +187,83 @@ describe("self-hosted workerd configuration", () => {
     expect(capnpText('a"b\\c\nd')).toBe('"a\\"b\\\\c\\x0ad"');
   });
 
+  it("advertises configured intake routes without writing IMAP credentials into capnp", () => {
+    const config = renderServeConfig(
+      manifest,
+      {
+        ...environment,
+        IMAP_HOST: "imap.example.org",
+        IMAP_PASSWORD: "synthetic-imap-secret",
+        SMTP_ENABLED: "true",
+        MAX_RAW_REPORT_BYTES: "1048576",
+      },
+      { dataDirectory: "/data" },
+    );
+
+    expect(config).toContain('(name = "MAILBOX_POLLING_ENABLED", text = "true")');
+    expect(config).toContain('(name = "SMTP_LISTENER_ENABLED", text = "true")');
+    expect(config).toContain('(name = "MAX_RAW_REPORT_BYTES", text = "1048576")');
+    expect(config).not.toContain("synthetic-imap-secret");
+    expect(config).not.toContain("imap.example.org");
+  });
+
+  it("keeps intake raw-size ceiling aligned and validates intake runner configuration", () => {
+    expect(CLIENT_MAX_INTAKE_BYTES).toBe(WORKER_MAX_INTAKE_BYTES);
+
+    const standby = loadIntakeConfig({ INTAKE_TOKEN: "synthetic-token" });
+    expect(standby.imap).toBeNull();
+    expect(standby.smtp).toBeNull();
+    expect(standby.maxBytes).toBe(WORKER_MAX_INTAKE_BYTES);
+
+    const configured = loadIntakeConfig({
+      INTAKE_TOKEN: "synthetic-token",
+      REPORTING_DOMAIN: "reports.example.net",
+      IMAP_HOST: "imap.example.org",
+      IMAP_USER: "dmarc@example.org",
+      IMAP_PASSWORD: "synthetic-password",
+      SMTP_ENABLED: "true",
+      MAX_RAW_REPORT_BYTES: "1048576",
+    });
+    expect(configured.imap).toMatchObject({
+      host: "imap.example.org",
+      port: 993,
+      tlsMode: "implicit",
+      mailbox: "INBOX",
+      pollIntervalMs: 60_000,
+      markSeen: false,
+    });
+    expect(configured.smtp).toMatchObject({
+      host: "0.0.0.0",
+      port: 2525,
+      hostname: "reports.example.net",
+      requireTls: false,
+    });
+    expect(configured.maxBytes).toBe(1048576);
+
+    expect(() => loadIntakeConfig({ INTAKE_TOKEN: "t", IMAP_HOST: "imap.example.org" })).toThrow(
+      "IMAP_USER",
+    );
+    expect(() =>
+      loadIntakeConfig({
+        INTAKE_TOKEN: "t",
+        IMAP_HOST: "imap.example.org",
+        IMAP_USER: "u@example.org",
+        IMAP_PASSWORD: "p",
+        IMAP_TLS_MODE: "invalid",
+      }),
+    ).toThrow("IMAP_TLS_MODE");
+    expect(() =>
+      loadIntakeConfig({
+        INTAKE_TOKEN: "t",
+        SMTP_ENABLED: "true",
+        SMTP_REQUIRE_TLS: "true",
+      }),
+    ).toThrow("SMTP_REQUIRE_TLS");
+    expect(() => loadIntakeConfig({ INTAKE_TOKEN: "t", MAX_RAW_REPORT_BYTES: "0" })).toThrow(
+      "MAX_RAW_REPORT_BYTES",
+    );
+  });
+
   it("renders workerd bindings for generic OIDC without Cloudflare Access variables", () => {
     const oidcEnvironment = {
       REPORTING_DOMAIN: "reports.example.net",
@@ -335,5 +415,75 @@ describe("self-hosted workerd configuration", () => {
         { dataDirectory: "/data", accessCa: "fixture" },
       ),
     ).toThrow("https://");
+  });
+});
+
+function extractYamlSection(source, indent, key) {
+  const lines = source.split(/\r?\n/);
+  const headerPattern = new RegExp(`^ {${indent}}${key}:\\s*(?:#.*)?$`);
+  const startIndex = lines.findIndex((line) => headerPattern.test(line));
+  if (startIndex === -1) {
+    return null;
+  }
+
+  const body = [];
+  for (let i = startIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*(?:#.*)?$/.test(line)) {
+      body.push(line);
+      continue;
+    }
+    const leadingSpaces = line.match(/^ */)?.[0].length ?? 0;
+    if (leadingSpaces <= indent) {
+      break;
+    }
+    body.push(line);
+  }
+  return body.join("\n");
+}
+
+function extractIntakeHealthcheck(composeYaml) {
+  const services = extractYamlSection(composeYaml, 0, "services");
+  if (!services) {
+    return null;
+  }
+  const intake = extractYamlSection(services, 2, "intake");
+  if (!intake) {
+    return null;
+  }
+  const inlineMatch = intake.match(/^ {4}healthcheck:\s*\{([^}]*)\}\s*(?:#.*)?$/m);
+  if (inlineMatch) {
+    return inlineMatch[1];
+  }
+  return extractYamlSection(intake, 4, "healthcheck");
+}
+
+describe("self-hosted compose definitions", () => {
+  it("disables the inherited Dockerfile HTTP healthcheck on the intake sidecar", async () => {
+    const [composeYaml, smtpComposeYaml, dockerfile] = await Promise.all([
+      readFile(
+        fileURLToPath(new URL("../../deploy/compose/compose.yaml", import.meta.url)),
+        "utf8",
+      ),
+      readFile(
+        fileURLToPath(new URL("../../deploy/compose/compose.smtp.yaml", import.meta.url)),
+        "utf8",
+      ),
+      readFile(fileURLToPath(new URL("../../deploy/compose/Dockerfile", import.meta.url)), "utf8"),
+    ]);
+
+    expect(dockerfile).toContain("HEALTHCHECK");
+    expect(dockerfile).toContain("127.0.0.1:8789/healthz");
+
+    const healthcheck = extractIntakeHealthcheck(composeYaml);
+    expect(healthcheck).not.toBeNull();
+    expect(healthcheck).toMatch(/(?:^|\n|,)\s*disable:\s*true\s*(?:#.*)?(?=$|\n|,)/);
+    expect(healthcheck).not.toContain("8789/healthz");
+    expect(healthcheck).not.toMatch(/\btest\s*:/);
+
+    const smtpServices = extractYamlSection(smtpComposeYaml, 0, "services");
+    const smtpIntake = smtpServices ? extractYamlSection(smtpServices, 2, "intake") : null;
+    expect(smtpIntake).not.toBeNull();
+    expect(smtpIntake).not.toMatch(/^\s*healthcheck:/m);
   });
 });

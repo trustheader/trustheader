@@ -21,6 +21,36 @@ export interface IntakeMessage {
 
 export interface IntakeEnvironment {
   readonly INTAKE_TOKEN?: string;
+  readonly MAX_RAW_REPORT_BYTES?: string;
+  readonly MAILBOX_POLLING_ENABLED?: string;
+  readonly SMTP_LISTENER_ENABLED?: string;
+}
+
+export type CapabilityState = "available" | "unavailable";
+
+/** Resolves the self-hosted capability map from the configured intake environment. */
+export function capabilitiesFor(
+  env: IntakeEnvironment,
+): Record<keyof typeof CAPABILITIES, CapabilityState> {
+  return {
+    ...CAPABILITIES,
+    mailbox_polling: env.MAILBOX_POLLING_ENABLED === "true" ? "available" : "unavailable",
+    smtp_listener: env.SMTP_LISTENER_ENABLED === "true" ? "available" : "unavailable",
+  };
+}
+
+/**
+ * Resolves the effective raw intake byte ceiling. When `MAX_RAW_REPORT_BYTES` is
+ * set it must be a canonical positive integer and can only tighten the 25 MiB
+ * intake ceiling, never raise it.
+ */
+export function resolveIntakeByteLimit(rawValue: string | undefined): number | null {
+  if (rawValue === undefined || rawValue.trim() === "") return MAX_INTAKE_BYTES;
+  const trimmed = rawValue.trim();
+  if (!/^[1-9]\d*$/u.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
+  return Math.min(parsed, MAX_INTAKE_BYTES);
 }
 
 const reply = (status: number, body: Record<string, unknown>): Response =>
@@ -67,19 +97,23 @@ export async function handleIntake(
   const token = env.INTAKE_TOKEN?.trim();
   if (!token) return reply(503, { status: "unavailable" });
   if (!(await authorised(request, token))) return reply(401, { status: "unauthorised" });
-  if (url.pathname === "/capabilities" && request.method === "GET") return reply(200, CAPABILITIES);
+  if (url.pathname === "/capabilities" && request.method === "GET") {
+    return reply(200, capabilitiesFor(env));
+  }
   if (url.pathname !== "/intake") return reply(404, { status: "not-found" });
   if (request.method !== "POST") return reply(405, { status: "method-not-allowed" });
+  const maxIntakeBytes = resolveIntakeByteLimit(env.MAX_RAW_REPORT_BYTES);
+  if (maxIntakeBytes === null) return reply(503, { status: "unavailable" });
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
   if (from === null || !to) return reply(400, { status: "invalid-envelope" });
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_INTAKE_BYTES) {
+  if (Number(request.headers.get("content-length") ?? 0) > maxIntakeBytes) {
     return reply(413, { status: "too-large" });
   }
   if (request.body === null) return reply(400, { status: "empty-message" });
   let bytes: Uint8Array | null;
   try {
-    bytes = await readBoundedBytes(request.body as ReadableStream<Uint8Array>, MAX_INTAKE_BYTES);
+    bytes = await readBoundedBytes(request.body as ReadableStream<Uint8Array>, maxIntakeBytes);
   } catch {
     return reply(400, { status: "incomplete-message" });
   }
