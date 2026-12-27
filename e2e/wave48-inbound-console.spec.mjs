@@ -41,7 +41,7 @@ for (const [theme, viewportName, viewport] of appearances) {
     await expect(
       editor.getByRole("region", { name: "Enable inbound analysis", exact: true }),
     ).toBeVisible();
-    await expect(editor.getByRole("region", { name: "Inbound evidence coverage" })).toBeVisible();
+    await expectCoverageDisclosure(editor);
     await expectReadableAndBounded(page, editor, "Inbound setup editor");
 
     await page.goto("/inbound/correspondents/synthetic.invalid", { waitUntil: "domcontentloaded" });

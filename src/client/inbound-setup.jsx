@@ -6,8 +6,7 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import InboundCaptureWindow from "./inbound-capture.jsx";
 import {
   InboundCopyMechanismGuidance,
-  InboundCoverageDisclosure,
-  InboundExtractionLossDisclosure,
+  InboundEvidenceNotes,
   InboundSubnav,
   inboundExtractionLoss,
 } from "./inbound-coverage.jsx";
@@ -88,11 +87,6 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       </header>
       <InboundSubnav current="setup" />
       <PrivacyBoundary />
-      <InboundCopyMechanismGuidance />
-      <InboundCoverageDisclosure />
-      {state.status === "ready" ? (
-        <InboundExtractionLossDisclosure extractionLoss={state.data.extractionLoss} />
-      ) : null}
       {state.status === "loading" ? <RouteLoadingState label="Loading inbound setup" /> : null}
       {state.status === "error" ? (
         <ErrorState
@@ -138,6 +132,11 @@ export default function InboundSetupPage({ request = defaultFetch }) {
           />
         </>
       ) : null}
+      <InboundEvidenceNotes
+        extractionLoss={state.status === "ready" ? state.data.extractionLoss : undefined}
+      >
+        <InboundCopyMechanismGuidance />
+      </InboundEvidenceNotes>
     </section>
   );
 }

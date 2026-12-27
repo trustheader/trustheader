@@ -252,5 +252,10 @@ describe("overview client", () => {
     expect(html).toContain("No reports yet");
     expect(html).toContain('href="/domains/new"');
     expect(html).not.toContain("Domains monitored");
+    expect(html.match(/<ol\b/g)).toHaveLength(1);
+    expect(html.match(/<li\b/g)).toHaveLength(3);
+    expect(html.match(/Wait for reports/g)).toHaveLength(1);
+    expect(html.indexOf('href="/domains/new"')).toBeLessThan(html.indexOf("No reports yet"));
+    expect(html.indexOf("Add a monitored domain")).toBeLessThan(html.indexOf("No reports yet"));
   });
 });

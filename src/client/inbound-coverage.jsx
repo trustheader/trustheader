@@ -44,6 +44,7 @@ export function InboundEvidenceNotes({
   quality = undefined,
   extractionLoss = undefined,
   channelDirectory = undefined,
+  children = null,
 }) {
   return (
     <details className="min-w-0 border-y border-border bg-surface" data-inbound-evidence-notes="">
@@ -51,6 +52,7 @@ export function InboundEvidenceNotes({
         Coverage and evidence limits
       </summary>
       <div className="grid gap-3 border-t border-border p-3">
+        {children}
         <InboundCoverageDisclosure />
         {quality == null ? null : (
           <InboundVerdictQualityBanner channelDirectory={channelDirectory} quality={quality} />

@@ -29,6 +29,10 @@ test("inbound evidence surfaces distinguish recorded extraction loss from an una
   }
 
   await page.goto("/inbound/setup", { waitUntil: "domcontentloaded" });
+  const setupNote = page.locator("details").filter({ hasText: "Coverage and evidence limits" });
+  await expect(setupNote.locator('[data-inbound-extraction-loss="unavailable"]')).toBeAttached();
+  await expect(setupNote).not.toHaveAttribute("open", "");
+  await setupNote.locator("summary").click();
   const unavailable = page.getByRole("region", { name: "Inbound extraction-loss observation" });
   await expect(unavailable).toHaveAttribute("data-inbound-extraction-loss", "unavailable");
   await expect(unavailable).toContainText("does not show zero rejections");
