@@ -232,7 +232,7 @@ export default function AppShell({
     ),
   );
   const demoMode = instance.data?.demoMode === true;
-  const [overviewViewer, setOverviewViewer] = useState(null);
+  const [viewer, setViewer] = useState(null);
   const sidebarRef = useRef(null);
   const navigationTriggerRef = useRef(null);
   const sidebarWasOpen = useRef(false);
@@ -304,16 +304,13 @@ export default function AppShell({
   }, [route, sidebarOpen]);
 
   const awayFromOverview = route !== "/";
-  // The overview reports its own viewer. Elsewhere it is read once and kept for every page. A failed
-  // read leaves the explicit unavailable state in place.
+  // The overview reports its own viewer. Elsewhere it is read once through the lightweight viewer
+  // endpoint and kept for every page. A failed read leaves the explicit unavailable state in place.
   const readViewer = useCallback(async (signal) => {
-    const { viewer } = await requestData("/api/v1/overview", {
-      signal,
-      validate: (data) => isViewer(data?.viewer),
-    });
-    if (!signal.aborted) setOverviewViewer(viewer);
+    const loaded = await loadViewerIdentity(defaultFetch, signal);
+    if (!signal.aborted) setViewer(loaded);
   }, []);
-  useLoad(awayFromOverview && overviewViewer === null ? readViewer : null);
+  useLoad(awayFromOverview && viewer === null ? readViewer : null);
 
   useEffect(() => writeThemePreference(undefined, theme), [theme]);
   useEffect(() => {
@@ -479,17 +476,17 @@ export default function AppShell({
           ))}
         </nav>
         <div className="sidebar-footer">
-          <Avatar name={overviewViewer?.identity ?? "Access"} />
+          <Avatar name={viewer?.identity ?? "Access"} />
           <div className="min-w-0 wrap-anywhere">
-            {overviewViewer === null ? (
+            {viewer === null ? (
               <span>Identity unavailable</span>
             ) : (
               <>
                 <strong className="font-mono" data-sidebar-identity="true">
-                  {overviewViewer.identity}
+                  {viewer.identity}
                 </strong>
                 <span className="capitalize" data-sidebar-role="true">
-                  {overviewViewer.role}
+                  {viewer.role}
                 </span>
               </>
             )}
@@ -577,7 +574,7 @@ export default function AppShell({
         <main ref={main} id="main-content" className="main-content" tabIndex={-1}>
           <RouteErrorBoundary key={routeKey}>
             <Suspense fallback={<RouteLoadingState />}>
-              {route === "/" ? <OverviewPage onViewer={setOverviewViewer} /> : null}
+              {route === "/" ? <OverviewPage onViewer={setViewer} /> : null}
               {route === "/domains/:domain/exit" ? (
                 <DomainExitRoute pathname={pathname} onDomainScope={rememberDomain} />
               ) : null}
@@ -953,6 +950,15 @@ export function resolvePolicyDomainScope(
 export function domainSurfaceHref(path, policyDomain) {
   if (!["/reports", "/assessments", "/tls"].includes(path) || policyDomain === null) return path;
   return `${path}?policyDomain=${encodeURIComponent(policyDomain)}`;
+}
+
+export async function loadViewerIdentity(request = defaultFetch, signal = undefined) {
+  const { viewer } = await requestData("/api/v1/viewer", {
+    request,
+    signal,
+    validate: (data) => isViewer(data?.viewer),
+  });
+  return viewer;
 }
 
 export async function loadInstanceStatus(request = defaultFetch, signal = undefined) {

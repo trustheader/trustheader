@@ -92,6 +92,7 @@ export const API_V1_ROUTES = [
   ...wave24PendingChanges.routes,
   ...wave28ProofDns.routes,
   ...wave24Instance.routes,
+  ...viewerModule.routes,
   {
     method: "GET",
     path: "/api/v1/overview",
@@ -1232,3 +1233,4 @@ import * as wave24SpfActivity from "./modules/spf-activity";
 import * as wave24Subdomains from "./modules/subdomains";
 import * as wave24TlsPolicyEffectiveness from "./modules/tls-policy-effectiveness";
 import * as wave24Usage from "./modules/usage";
+import * as viewerModule from "./modules/viewer";

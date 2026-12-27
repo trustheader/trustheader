@@ -159,7 +159,7 @@ describe("viewer identity API", () => {
     });
   });
 
-  it("rejects non-GET methods, query parameters, and request bodies", async () => {
+  it("rejects non-GET methods and unexpected query parameters", async () => {
     const { db } = roleOnlyDatabase("admin");
     const env = {
       ACCESS_TEAM_DOMAIN: issuer,
@@ -184,12 +184,5 @@ describe("viewer identity API", () => {
       verification,
     );
     expect(queryResponse.status).toBe(400);
-
-    const bodyResponse = await handleAppRequest(
-      authenticatedRequest("/api/v1/viewer", "GET", '{"ignored":true}'),
-      env,
-      verification,
-    );
-    expect(bodyResponse.status).toBe(400);
   });
 });

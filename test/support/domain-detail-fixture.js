@@ -4,7 +4,7 @@ export const recordsPath = `/domains/${domain}`;
 export const detailApi = `/api/v1${recordsPath}`;
 export const domainApis = {
   detail: detailApi,
-  viewer: "/api/v1/overview",
+  viewer: "/api/v1/viewer",
   preview: `/api/v1/mta-sts/preview?policyDomain=${domain}`,
   policy: `${detailApi}/mta-sts`,
   journey: `/api/v1/setup-journey?policyDomain=${domain}`,

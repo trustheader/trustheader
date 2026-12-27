@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import AppShell, {
   drawerFocusTarget,
   loadDelegationExitBundle,
+  loadViewerIdentity,
   navigation,
   RouteErrorBoundary,
 } from "../../src/client/app-shell.jsx";
@@ -305,5 +306,39 @@ describe("delegation exit bundle loader", () => {
     await expect(loadDelegationExitBundle("customer.example.invalid", request)).rejects.toThrow(
       "exit bundle response was invalid",
     );
+  });
+});
+
+describe("viewer identity loader", () => {
+  it("loads the verified viewer identity and role from /api/v1/viewer", async () => {
+    const calls = [];
+    const request = async (path, options) => {
+      calls.push({ path, options });
+      return new Response(
+        JSON.stringify({
+          apiVersion: "v1",
+          status: "ok",
+          data: { viewer: { identity: "operator@example.invalid", role: "operator" } },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    await expect(loadViewerIdentity(request)).resolves.toEqual({
+      identity: "operator@example.invalid",
+      role: "operator",
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toBe("/api/v1/viewer");
+  });
+
+  it("rejects a response without a valid viewer object", async () => {
+    const request = async () =>
+      new Response(JSON.stringify({ apiVersion: "v1", status: "ok", data: {} }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+
+    await expect(loadViewerIdentity(request)).rejects.toThrow("unexpected response");
   });
 });

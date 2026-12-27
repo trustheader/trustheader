@@ -1,17 +1,12 @@
 import type { OverviewRepository } from "../features/overview";
 import { projectOverview } from "../features/overview";
 import {
-  authenticateAccessRequest,
   type AccessEnvironment,
   type AccessVerificationOptions,
+  authenticateAccessRequest,
 } from "../security/access";
-import {
-  accessAuthorizationFromPayload,
-  identityKeyFromAccessPayload,
-  resolveAccessAuthorization,
-  roleResolutionEnvironment,
-} from "../security/roles";
 import { apiAccessErrorResponse, apiError, apiSuccess } from "./http";
+import { resolveApiViewer } from "./modules/viewer";
 
 export const OVERVIEW_PATH = "/api/v1/overview";
 
@@ -49,17 +44,10 @@ export async function handleOverviewRequest(
   }
   try {
     const input = await dependencies.overview.load(requiredTenant(dependencies.tenantId));
-    const roles = roleResolutionEnvironment(dependencies.accessEnvironment);
-    const authorization =
-      accessAuthorizationFromPayload(payload) ??
-      (roles === null || identityKeyFromAccessPayload(payload) === null
-        ? null
-        : await resolveAccessAuthorization(payload, roles).catch(() => null));
+    const viewer = await resolveApiViewer(payload, dependencies.accessEnvironment);
     return apiSuccess({
       overview: projectOverview(input),
-      ...(authorization === null
-        ? {}
-        : { viewer: { identity: authorization.identityKey, role: authorization.role } }),
+      ...(viewer === null ? {} : { viewer }),
     });
   } catch {
     return apiError(500, "internal-error", "Internal server error");

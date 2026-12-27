@@ -152,7 +152,7 @@ it("keeps 64 domain summaries small and opens just one domain without a second A
       if (pathname === "/rollout-test.js") {
         return route.fulfill({ contentType: "text/javascript", body: script });
       }
-      if (pathname === "/api/v1/overview" && request.method() === "GET") {
+      if (pathname === "/api/v1/viewer" && request.method() === "GET") {
         return route.fulfill({ json: { status: "ok", data: {} } });
       }
       apiRequests.push(`${request.method()} ${pathname}${search}`);
