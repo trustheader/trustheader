@@ -832,25 +832,14 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
         : h(
             "p",
             { role: "status" },
-            `Additional duplicate payload items already stored: ${duplicateItems
-              .map((item) => {
-                const type = item.detectedReportType ?? "report";
-                return item.policyDomain ? `${type} for ${item.policyDomain}` : type;
-              })
-              .join("; ")}.`,
+            `Additional duplicate payload items already stored: ${formatDuplicateItems(duplicateItems)}.`,
           ),
       extraTriage.length === 0
         ? null
         : h(
             "p",
             { role: "status" },
-            `Additional payload items in triage: ${extraTriage
-              .map((item) =>
-                item.policyDomain
-                  ? `${item.kind} for ${item.policyDomain} (${item.errorCode})`
-                  : `${item.kind} (${item.errorCode})`,
-              )
-              .join("; ")}.`,
+            `Additional payload items in triage: ${formatTriageItems(extraTriage)}.`,
           ),
       h(
         "dl",
@@ -929,12 +918,37 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
   }
 
   if (importStatus.state === "triage") {
-    const primary = importStatus.triageItems[0] ?? null;
+    const unresolvedNonDuplicates = importStatus.triageItems.filter(
+      (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
+    );
+    const unresolvedChildFailures = unresolvedNonDuplicates.filter(
+      (item) => item.kind !== "dead-letter",
+    );
+    const resolvedNonDuplicates = importStatus.triageItems.filter(
+      (item) => item.kind !== "duplicate" && item.reprocessStatus === "resolved",
+    );
+    const duplicateItems = importStatus.triageItems.filter((item) => item.kind === "duplicate");
+    const primary =
+      unresolvedChildFailures[0] ??
+      unresolvedNonDuplicates[0] ??
+      resolvedNonDuplicates[0] ??
+      importStatus.triageItems[0] ??
+      null;
+    const remainingFailures = unresolvedNonDuplicates.filter((item) => item !== primary);
     const triageDomains = uniqueNonEmpty(importStatus.triageItems.map((item) => item.policyDomain));
     const triageTypes = uniqueNonEmpty(
       importStatus.triageItems.map((item) => item.detectedReportType),
     );
-    const isUnmonitored = importStatus.triageItems.some((item) => item.kind === "unmonitored");
+    const duplicateDomains = uniqueNonEmpty(duplicateItems.map((item) => item.policyDomain));
+    const linkedDuplicateMismatchDomains =
+      selectedPolicyDomain === null
+        ? []
+        : duplicateDomains.filter(
+            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+          );
+    const isUnmonitored =
+      primary?.kind === "unmonitored" ||
+      unresolvedNonDuplicates.some((item) => item.kind === "unmonitored");
     const hasMismatch =
       selectedPolicyDomain !== null &&
       triageDomains.some((domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase());
@@ -957,26 +971,61 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
             "p",
             { role: "alert", "data-import-domain-mismatch": "true" },
             h("strong", null, `Domain mismatch (${primary?.kind ?? "triage"}). `),
-            `Parsed for ${domainSummary}, not the selected domain ${selectedPolicyDomain}. Recorded in triage under ${domainSummary} (${primary?.errorCode ?? "triage"}).`,
+            `Parsed for ${domainSummary}, not the selected domain ${selectedPolicyDomain}. Recorded in triage (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
           )
-        : triageDomains.length > 0
+        : primary?.policyDomain
           ? h(
               "p",
               { role: "alert" },
-              h("strong", null, `Recorded in triage (${primary?.kind ?? "triage"}). `),
-              `Parsed for ${domainSummary} (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
+              h("strong", null, `Recorded in triage (${primary.kind}). `),
+              `Parsed for ${primary.policyDomain} (${primary.errorCode}): ${primary.errorDetail}`,
             )
-          : h(
-              "p",
-              { role: "alert" },
-              h("strong", null, `Recorded in triage (${primary?.kind ?? "triage"}). `),
-              `No policy domain could be established from the payload (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
-            );
+          : triageDomains.length > 0
+            ? h(
+                "p",
+                { role: "alert" },
+                h("strong", null, `Recorded in triage (${primary?.kind ?? "triage"}). `),
+                `A payload item failed (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
+              )
+            : h(
+                "p",
+                { role: "alert" },
+                h("strong", null, `Recorded in triage (${primary?.kind ?? "triage"}). `),
+                `No policy domain could be established from the payload (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
+              );
 
     return h(
       Fragment,
       null,
       statusNode,
+      ...linkedDuplicateMismatchDomains.map((domain) =>
+        h(
+          "p",
+          { key: `view-triage-duplicate-domain-${domain}` },
+          h(
+            "a",
+            {
+              className: "inline-link",
+              href: `/reports?policyDomain=${encodeURIComponent(domain)}`,
+            },
+            `View reports for ${domain}`,
+          ),
+        ),
+      ),
+      remainingFailures.length === 0
+        ? null
+        : h(
+            "p",
+            { role: "alert" },
+            `Additional payload items in triage: ${formatTriageItems(remainingFailures)}.`,
+          ),
+      duplicateItems.length === 0
+        ? null
+        : h(
+            "p",
+            { role: "status" },
+            `Additional duplicate payload items already stored: ${formatDuplicateItems(duplicateItems)}.`,
+          ),
       h(
         "dl",
         null,
@@ -1033,6 +1082,25 @@ function uniqueNonEmpty(values) {
     result.push(trimmed);
   }
   return result;
+}
+
+function formatDuplicateItems(items) {
+  return items
+    .map((item) => {
+      const type = item.detectedReportType ?? "report";
+      return item.policyDomain ? `${type} for ${item.policyDomain}` : type;
+    })
+    .join("; ");
+}
+
+function formatTriageItems(items) {
+  return items
+    .map((item) =>
+      item.policyDomain
+        ? `${item.kind} for ${item.policyDomain} (${item.errorCode})`
+        : `${item.kind} (${item.errorCode})`,
+    )
+    .join("; ");
 }
 
 function outcomeField(label, value) {

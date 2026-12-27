@@ -384,6 +384,94 @@ describe("reports feature views", () => {
     );
   });
 
+  it("prioritizes unresolved failures ahead of resolved duplicates in triage and summarizes remaining items", () => {
+    const duplicateBeforeMalformed = renderToStaticMarkup(
+      createElement(ReportImportView, {
+        policyDomain: "selected.example.invalid",
+        busy: false,
+        outcomes: [
+          {
+            id: "triage-dup-then-malformed",
+            fileName: "dup-and-bad.zip",
+            state: "complete",
+            outcome: {
+              source: "operator-upload",
+              objectKey: "raw/unknown/2026-08-19/01K00000000000000000000008.zip",
+              detectedFormat: "unknown",
+              rawSize: 1024,
+              sha256: "4".repeat(64),
+              queued: true,
+              rejectedReason: null,
+            },
+            parseResult: {
+              status: "resolved",
+              importStatus: {
+                objectKey: "raw/unknown/2026-08-19/01K00000000000000000000008.zip",
+                state: "triage",
+                reports: [],
+                triageItems: [
+                  {
+                    id: 21,
+                    kind: "duplicate",
+                    policyDomain: "selected.example.invalid",
+                    reportTypeHint: "unknown",
+                    detectedReportType: "dmarc-aggregate",
+                    errorCode: "duplicate-report",
+                    errorDetail:
+                      "The report content was already stored; this raw receipt remains referenced for expiry.",
+                    reprocessStatus: "resolved",
+                  },
+                  {
+                    id: 22,
+                    kind: "malformed",
+                    policyDomain: null,
+                    reportTypeHint: "unknown",
+                    detectedReportType: "dmarc-aggregate",
+                    errorCode: "aggregate-parse-failed",
+                    errorDetail: "missing required feedback metadata",
+                    reprocessStatus: "pending",
+                  },
+                  {
+                    id: 23,
+                    kind: "unsupported",
+                    policyDomain: null,
+                    reportTypeHint: "unknown",
+                    detectedReportType: "unknown",
+                    errorCode: "parser-unavailable",
+                    errorDetail: "the detected report type has no storage parser yet",
+                    reprocessStatus: "pending",
+                  },
+                ],
+                receipt: {
+                  receivedAt: "2026-08-19T12:00:00.000Z",
+                  parsedAt: null,
+                  completedAt: null,
+                  externalDependencyFailedAt: null,
+                  deadLetteredAt: "2026-08-19T12:00:05.000Z",
+                },
+              },
+            },
+          },
+        ],
+        onFiles: () => {},
+      }),
+    );
+
+    expect(duplicateBeforeMalformed).toContain("Recorded in triage (malformed).");
+    expect(duplicateBeforeMalformed).toContain("aggregate-parse-failed");
+    expect(duplicateBeforeMalformed).toContain("missing required feedback metadata");
+    expect(duplicateBeforeMalformed).toContain(
+      "malformed (aggregate-parse-failed): missing required feedback metadata",
+    );
+    expect(duplicateBeforeMalformed).toContain(
+      "Additional payload items in triage: unsupported (parser-unavailable).",
+    );
+    expect(duplicateBeforeMalformed).toContain(
+      "Additional duplicate payload items already stored: dmarc-aggregate for selected.example.invalid.",
+    );
+    expect(duplicateBeforeMalformed).not.toContain("Recorded in triage (duplicate).");
+  });
+
   it("renders a bounded source ranking with pass/fail segmentation and drilldown links", () => {
     const markup = renderToStaticMarkup(
       createElement(SourceVolumeView, {
