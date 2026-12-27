@@ -403,6 +403,18 @@ address of the form `<48-hex-token>@<reporting-domain>` or a per-zone address. A
 `mailto:` URI to the existing `rua` tag at `_dmarc.<monitored-domain>`; do not replace unrelated DMARC
 tags or weaken the existing policy.
 
+On **Monitored domains**, search by domain name, filter by status or health, and sort by domain,
+health, status or routing. The count shows how many domains match. Open a domain to copy the host
+names and values in its required DNS records.
+
+If a DNS provider is configured on the server, an active domain also offers **Publish via DNS
+provider**. This publishes the customer-owned TXT records in the most specific accessible zone;
+credentials stay on the server. A confirmed publication has passed DNS read-back, but independent
+domain verification still decides whether the domain is verified. If publication is unconfirmed,
+wait for propagation and select **Verify DNS now**. If no accessible zone covers the domain, the
+provider is unavailable, or publication fails, use the required DNS records table to publish
+manually. A failed publication may have written some records, so check DNS before retrying.
+
 When the reporting destination is outside the monitored domain's organizational domain, receivers
 also require this TXT record in the **reporting zone**:
 

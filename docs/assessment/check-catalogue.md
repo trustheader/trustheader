@@ -184,6 +184,11 @@ Logo validation rejects inline style and base URI attributes and external resour
 and certificate retrieval requires a public HTTPS destination whose resolved addresses are public.
 Correct the asset or its destination if the assessment reports that it cannot retrieve or validate it.
 
+The destination must use a multi-label public hostname, HTTPS port `443` and no credentials or
+control characters. IP literals, internal hostnames and redirects are rejected. If an existing BIMI
+record uses one of these destinations, change it to an eligible HTTPS URL or its assessment cannot
+retrieve the asset.
+
 **`bimi-certificate`** inspects the mark certificate a BIMI assertion points to for expiry and
 mark/domain match. Certificate type is inferred from the certificate's own `markType` claim rather
 than issuer-authenticated, and full certificate-chain validation is not performed because this
