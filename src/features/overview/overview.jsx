@@ -182,6 +182,23 @@ export function FirstRunOverview() {
         </p>
       </header>
 
+      <section
+        className="grid gap-4 border-y border-border bg-surface px-6 py-5"
+        aria-labelledby="setup-heading"
+      >
+        <div>
+          <p className="text-sm font-medium text-ink-muted">Next action</p>
+          <h2 id="setup-heading" className="text-md font-semibold text-ink">
+            Set up reporting
+          </h2>
+        </div>
+        <div>
+          <Button nativeButton={false} render={<a href="/domains/new" />} size="sm">
+            Add a monitored domain
+          </Button>
+        </div>
+      </section>
+
       <ol
         className="grid divide-y divide-border border-y border-border"
         data-v2-journey-rail="first-run"
@@ -198,37 +215,6 @@ export function FirstRunOverview() {
           </li>
         ))}
       </ol>
-
-      <section
-        className="grid gap-4 border-y border-border bg-surface px-6 py-5"
-        aria-labelledby="setup-heading"
-      >
-        <div>
-          <p className="text-sm font-medium text-ink-muted">Next action</p>
-          <h2 id="setup-heading" className="text-md font-semibold text-ink">
-            Set up reporting
-          </h2>
-        </div>
-        <ol className="grid list-decimal gap-3 pl-5 text-sm text-ink-soft">
-          <li>
-            <strong className="font-medium text-ink">Add a monitored domain.</strong> Choose the
-            domain and the ingest mode that fits its routing.
-          </li>
-          <li>
-            <strong className="font-medium text-ink">Publish the generated DNS records.</strong>{" "}
-            Verification checks the exact records, rather than asking for confirmation.
-          </li>
-          <li>
-            <strong className="font-medium text-ink">Wait for reports.</strong> Receiver schedules
-            vary, so first data may take several days after verification succeeds.
-          </li>
-        </ol>
-        <div>
-          <Button nativeButton={false} render={<a href="/domains/new" />} size="sm">
-            Add a monitored domain
-          </Button>
-        </div>
-      </section>
 
       <section
         className="border-l-2 border-strong bg-surface px-6 py-4"
