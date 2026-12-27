@@ -50,6 +50,7 @@ import {
 } from "./report-import";
 import type { AssessmentListQuery, ReportListQuery } from "./repository";
 import { readJsonBody } from "./request-body";
+import { enforceRequestOrigin } from "./request-origin";
 import { handleRolloutRequest } from "./rollout";
 import { handleScheduledExportsRequest, isScheduledExportsPath } from "./scheduled-exports";
 import { handleSourceDecisionRequest, isSourceDecisionPath } from "./source-decisions";
@@ -527,6 +528,11 @@ export async function routeApiV1Request(
     return apiAccessErrorResponse(error);
   }
   const auditRoute = matched ?? { method: request.method.toUpperCase(), path: "/api/v1/unknown" };
+  const originRejection = enforceRequestOrigin(request, identity);
+  if (originRejection !== null) {
+    await recordAuditOutcome(dependencies, identity, auditRoute, pathname, originRejection.status);
+    return originRejection;
+  }
   // Configuration and query errors precede these handlers' stricter checks.
   const gate =
     access === failureReportAccess || access === domainPublicationAccess ? "operator" : access;
