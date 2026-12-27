@@ -281,6 +281,8 @@ export interface RolloutBlockedSpoofing {
 
 export interface RolloutAssessment {
   readonly policyDomain: string;
+  /** Raw TXT value of the single observed DMARC record, or null when absent/multiple. */
+  readonly observedRecord?: string | null;
   readonly observationWindow: RolloutObservationWindow;
   readonly currentStage: RolloutStage;
   readonly nextStep: RolloutPolicyStep | null;
