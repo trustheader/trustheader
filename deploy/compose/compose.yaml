@@ -61,7 +61,7 @@ services:
       retries: 20
 
   # Self-hosted mail intake: polls an IMAP mailbox by default when IMAP_HOST is set, and can also
-  # run an optional SMTP listener when SMTP_ENABLED=true (add compose.smtp.yaml to publish port 2525).
+  # run an optional SMTP listener when SMTP_ENABLED=true (add compose.smtp.yaml to publish SMTP_PORT).
   # Keeps its checkpoint SQLite database in its own volume so workerd never shares state files.
   intake:
     <<: *image

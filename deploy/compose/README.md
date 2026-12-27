@@ -79,10 +79,11 @@ Three intake routes are available:
    docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.smtp.yaml up --detach --build --wait
    ```
 
-   This binds an RFC 5321 SMTP listener on `SMTP_BIND` (`127.0.0.1:2525` by default). It enforces
-   declared and streamed message size ceilings (`552`), strict CRLF `DATA` termination, line,
-   recipient, and connection limits, and optional `STARTTLS` (`SMTP_TLS_CERT_FILE`,
-   `SMTP_TLS_KEY_FILE`, `SMTP_REQUIRE_TLS=true`), then delivers each message to `POST /intake`.
+   This binds an RFC 5321 SMTP listener on `SMTP_PORT` (`2525` by default) and publishes it on
+   `SMTP_BIND` (`127.0.0.1:2525` by default). It enforces declared and streamed message size
+   ceilings (`552`), strict CRLF `DATA` termination, line, recipient, and connection limits, and
+   optional `STARTTLS` (`SMTP_TLS_CERT_FILE`, `SMTP_TLS_KEY_FILE`, `SMTP_REQUIRE_TLS=true`), then
+   delivers each message to `POST /intake`.
 3. **Cloudflare Email Forwarding Worker (optional).** If your reporting domain uses Cloudflare
    Email Routing, deploy `src/selfhost/email-forwarder.ts` using
    `deploy/compose/forwarder/wrangler.jsonc.example` and set `INTAKE_URL` (HTTPS, for example over
