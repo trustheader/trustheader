@@ -384,6 +384,42 @@ describe("BIMI mark certificate check", () => {
       "a .internal evidence hostname",
       "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.internal/mark.pem",
     ],
+    [
+      "a .local evidence hostname",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.local/mark.pem",
+    ],
+    [
+      "a .localhost evidence hostname",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://assets.localhost/mark.pem",
+    ],
+    [
+      "a localhost evidence hostname",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://localhost/mark.pem",
+    ],
+    [
+      "a single-label evidence hostname",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://intranet/mark.pem",
+    ],
+    [
+      "an IPv6 loopback evidence URL",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://[::1]/mark.pem",
+    ],
+    [
+      "an IPv4-mapped IPv6 evidence URL",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://[::ffff:127.0.0.1]/mark.pem",
+    ],
+    [
+      "a non-HTTPS evidence scheme",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=http://assets.example/mark.pem",
+    ],
+    [
+      "credentials in the evidence URL",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://user:pass@assets.example/mark.pem",
+    ],
+    [
+      "empty userinfo in the evidence URL",
+      "v=BIMI1; l=https://assets.example/logo.svg; a=https://@assets.example/mark.pem",
+    ],
   ] as const)(
     "skips certificate fetch for %s without issuing a request",
     async (_label, record) => {
@@ -401,10 +437,35 @@ describe("BIMI mark certificate check", () => {
     },
   );
 
+  it("accepts a public HTTPS evidence URL with an explicit port 443", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith(".svg") ? logoResponse() : new Response(REGISTERED_MARK_CERTIFICATE),
+    );
+    const finding = await certificatePlugin.check.run({
+      domain: "brand.example",
+      resolver: resolverFor(
+        "v=BIMI1; l=https://assets.example:443/logo.svg; a=https://assets.example:443/mark.pem",
+      ),
+      fetcher,
+      now: Date.parse("2026-08-18T12:00:00Z"),
+    });
+
+    expect(finding.status).toBe("pass");
+    expect(fetcher).toHaveBeenCalledWith("https://assets.example/mark.pem", {
+      redirect: "manual",
+      signal: expect.any(AbortSignal),
+    });
+    expect(fetcher).toHaveBeenCalledWith("https://assets.example/logo.svg", {
+      redirect: "manual",
+      signal: expect.any(AbortSignal),
+    });
+  });
+
   it.each([
     ["loopback IPv4", { a: ["127.0.0.1"] }],
     ["private IPv4", { a: ["172.16.0.1"] }],
     ["link-local IPv6", { aaaa: ["fe80::1"] }],
+    ["RFC 9637 documentation IPv6", { aaaa: ["3fff::1"] }],
     ["no public addresses", {}],
   ] as const)(
     "refuses certificate fetch when the evidence host resolves to %s",

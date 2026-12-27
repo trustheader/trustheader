@@ -240,6 +240,10 @@ describe("BIMI record and logo check", () => {
     ["a .local logo hostname", "v=BIMI1; l=https://assets.local/logo.svg"],
     ["a .internal logo hostname", "v=BIMI1; l=https://assets.internal/logo.svg"],
     ["a .localhost logo hostname", "v=BIMI1; l=https://assets.localhost/logo.svg"],
+    ["a localhost logo hostname", "v=BIMI1; l=https://localhost/logo.svg"],
+    ["a single-label logo hostname", "v=BIMI1; l=https://intranet/logo.svg"],
+    ["credentials in the logo URL", "v=BIMI1; l=https://user:pass@assets.example/logo.svg"],
+    ["empty userinfo in the logo URL", "v=BIMI1; l=https://@assets.example/logo.svg"],
   ] as const)("rejects %s in the assertion syntax", async (_caseName, record) => {
     const fetcher = vi.fn<typeof fetch>();
     const finding = await recordPlugin.check.run({
@@ -325,6 +329,30 @@ describe("BIMI record and logo check", () => {
     });
     expect(timeout).toHaveBeenCalledWith(10_000);
     timeout.mockRestore();
+  });
+
+  it("accepts a public HTTPS logo URL with an explicit port 443", async () => {
+    const logo =
+      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Example mark</title><rect width="10" height="10"/></svg>';
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(logo, { headers: { "content-type": "image/svg+xml" } })),
+    );
+
+    const finding = await recordPlugin.check.run({
+      domain: "example.test",
+      resolver: bimiResolver("v=BIMI1; l=https://assets.example:443/logo.svg; a="),
+      fetcher,
+    });
+
+    expect(finding).toMatchObject({
+      status: "pass",
+      observed: "Valid BIMI assertion and bounded SVG logo",
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledWith("https://assets.example/logo.svg", {
+      redirect: "manual",
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it("validates a bounded gzip-compressed SVGZ logo", async () => {
@@ -465,6 +493,7 @@ describe("BIMI record and logo check", () => {
     ["loopback IPv6", { aaaa: ["::1"] }],
     ["link-local IPv6", { aaaa: ["fe80::1"] }],
     ["unique-local IPv6", { aaaa: ["fc00::1"] }],
+    ["RFC 9637 documentation IPv6", { aaaa: ["3fff::1"] }],
     ["mixed public and private addresses", { a: ["8.8.8.8", "127.0.0.1"] }],
     ["no resolved public addresses", {}],
   ] as const)(
