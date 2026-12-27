@@ -133,6 +133,7 @@ export function createSmtpListener({
       if (finalReply && !socket.destroyed) {
         socket.end(`${finalReply}\r\n`);
       } else {
+        activeSockets.delete(socket);
         socket.destroy();
       }
     };
@@ -176,7 +177,7 @@ export function createSmtpListener({
       target.on("data", onSocketData);
       target.on("timeout", onSocketTimeout);
       target.on("error", onSocketError);
-      target.on("close", () => onSocketClose(target));
+      target.once("close", () => onSocketClose(target));
     };
 
     const detachSocket = (target) => {
@@ -192,6 +193,9 @@ export function createSmtpListener({
         return;
       }
       await writeReply("220 2.0.0 Ready to start TLS");
+      if (closed || socket.destroyed) {
+        return;
+      }
       const plainSocket = socket;
       detachSocket(plainSocket);
       plainSocket.setTimeout(0);
@@ -202,23 +206,64 @@ export function createSmtpListener({
       });
       activeSockets.delete(plainSocket);
       activeSockets.add(tlsSocket);
+      tlsSocket.once("close", () => onSocketClose(tlsSocket));
+      tlsSocket.on("error", onSocketError);
       socket = tlsSocket;
       isTls = true;
       resetTransaction();
       await new Promise((resolve, reject) => {
-        const onError = (error) => {
+        let settled = false;
+        let handshakeTimer = null;
+
+        const cleanup = () => {
+          if (handshakeTimer !== null) {
+            clearTimeout(handshakeTimer);
+            handshakeTimer = null;
+          }
           tlsSocket.off("secure", onSecure);
+          tlsSocket.off("error", onHandshakeError);
+          tlsSocket.off("close", onHandshakeClose);
+        };
+
+        const fail = (error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          activeSockets.delete(tlsSocket);
+          tlsSocket.destroy();
+          if (!plainSocket.destroyed) {
+            plainSocket.destroy();
+          }
           reject(error);
         };
+
+        const onHandshakeError = (error) => fail(error);
+        const onHandshakeClose = () => fail(new Error("TLS handshake closed before completion"));
         const onSecure = () => {
-          tlsSocket.off("error", onError);
+          if (settled) return;
+          settled = true;
+          cleanup();
           resolve();
         };
-        tlsSocket.once("error", onError);
+
+        if (Number.isFinite(socketTimeoutMs) && socketTimeoutMs > 0) {
+          handshakeTimer = setTimeout(() => {
+            fail(new Error("TLS handshake timed out"));
+          }, socketTimeoutMs);
+          handshakeTimer.unref?.();
+        }
+
+        tlsSocket.once("error", onHandshakeError);
+        tlsSocket.once("close", onHandshakeClose);
         tlsSocket.once("secure", onSecure);
         plainSocket.resume();
       });
-      attachSocket(tlsSocket);
+      if (closed || tlsSocket.destroyed) {
+        return;
+      }
+      tlsSocket.setTimeout(socketTimeoutMs);
+      tlsSocket.on("data", onSocketData);
+      tlsSocket.on("timeout", onSocketTimeout);
     };
 
     const deliverMessage = async (rawBytes) => {

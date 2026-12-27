@@ -3,8 +3,8 @@
 // UIDVALIDITY + UID + content digest checkpoints so each report is ingested once across restarts.
 
 import net from "node:net";
-import tls from "node:tls";
 import { setTimeout as delay } from "node:timers/promises";
+import tls from "node:tls";
 import {
   deliverToIntake,
   extractEnvelopeFromHeaders,
@@ -13,6 +13,8 @@ import {
 } from "./client.mjs";
 
 const MAX_IMAP_LINE_BYTES = 64 * 1024;
+const MAX_UID_SEARCH_WINDOW = 1000;
+const MIN_UID_SEARCH_WINDOW = 256;
 const DEFAULT_SOCKET_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_MESSAGES_PER_POLL = 50;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
@@ -229,35 +231,77 @@ export class ImapClient {
     return `A${String(this.#tagCounter).padStart(4, "0")}`;
   }
 
-  async #openSocket() {
+  #awaitSocketReady(socket, readyEvent, timeoutMessage, extraDestroySocket = null) {
     return new Promise((resolve, reject) => {
       let settled = false;
-      const onError = (error) => {
+      let timer = null;
+
+      const cleanup = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        socket.off("error", onError);
+        socket.off("close", onClose);
+        socket.off(readyEvent, onReady);
+      };
+
+      const fail = (error) => {
         if (settled) return;
         settled = true;
+        cleanup();
+        // Prevent unhandled error events emitted while tearing down a pending socket.
+        socket.on("error", () => {});
+        socket.destroy();
+        if (extraDestroySocket !== null && !extraDestroySocket.destroyed) {
+          extraDestroySocket.on("error", () => {});
+          extraDestroySocket.destroy();
+        }
         reject(error);
       };
-      const sni = net.isIP(this.#host) ? {} : { servername: this.#host };
-      const socket =
-        this.#tlsMode === "implicit"
-          ? tls.connect({
-              host: this.#host,
-              port: this.#port,
-              ...sni,
-              rejectUnauthorized: true,
-              ...this.#tlsOptions,
-            })
-          : net.connect({ host: this.#host, port: this.#port });
 
-      const readyEvent = this.#tlsMode === "implicit" ? "secureConnect" : "connect";
-      socket.once("error", onError);
-      socket.once(readyEvent, () => {
+      const onError = (error) => fail(error);
+      const onClose = () =>
+        fail(new ImapProtocolError("connection-closed", "IMAP connection closed unexpectedly"));
+      const onReady = () => {
         if (settled) return;
         settled = true;
-        socket.off("error", onError);
+        cleanup();
         resolve(socket);
-      });
+      };
+
+      if (Number.isFinite(this.#timeoutMs) && this.#timeoutMs > 0) {
+        timer = setTimeout(() => {
+          fail(new ImapProtocolError("timeout", timeoutMessage));
+        }, this.#timeoutMs);
+        timer.unref?.();
+      }
+
+      socket.once("error", onError);
+      socket.once("close", onClose);
+      socket.once(readyEvent, onReady);
     });
+  }
+
+  async #openSocket() {
+    const sni = net.isIP(this.#host) ? {} : { servername: this.#host };
+    const socket =
+      this.#tlsMode === "implicit"
+        ? tls.connect({
+            host: this.#host,
+            port: this.#port,
+            ...sni,
+            rejectUnauthorized: true,
+            ...this.#tlsOptions,
+          })
+        : net.connect({ host: this.#host, port: this.#port });
+
+    const readyEvent = this.#tlsMode === "implicit" ? "secureConnect" : "connect";
+    const timeoutMessage =
+      this.#tlsMode === "implicit"
+        ? "IMAP TLS connection timed out"
+        : "IMAP TCP connection timed out";
+    return this.#awaitSocketReady(socket, readyEvent, timeoutMessage);
   }
 
   async #upgradeStartTls() {
@@ -270,27 +314,27 @@ export class ImapClient {
     }
     const plainSocket = this.#socket;
     this.#reader.detach();
+    this.#reader = null;
     plainSocket.setTimeout(0);
     const sni = net.isIP(this.#host) ? {} : { servername: this.#host };
-    const tlsSocket = await new Promise((resolve, reject) => {
-      let settled = false;
-      const upgraded = tls.connect({
-        socket: plainSocket,
-        ...sni,
-        rejectUnauthorized: true,
-        ...this.#tlsOptions,
-      });
-      upgraded.once("error", (error) => {
-        if (settled) return;
-        settled = true;
-        reject(error);
-      });
-      upgraded.once("secureConnect", () => {
-        if (settled) return;
-        settled = true;
-        resolve(upgraded);
-      });
+    const upgraded = tls.connect({
+      socket: plainSocket,
+      ...sni,
+      rejectUnauthorized: true,
+      ...this.#tlsOptions,
     });
+    let tlsSocket;
+    try {
+      tlsSocket = await this.#awaitSocketReady(
+        upgraded,
+        "secureConnect",
+        "IMAP STARTTLS negotiation timed out",
+        plainSocket,
+      );
+    } catch (error) {
+      this.#socket = null;
+      throw error;
+    }
     this.#socket = tlsSocket;
     this.#reader = new ImapStreamReader(tlsSocket, { timeoutMs: this.#timeoutMs });
   }
@@ -371,19 +415,39 @@ export class ImapClient {
   async selectMailbox(mailbox, { readOnly = true } = {}) {
     const verb = readOnly ? "EXAMINE" : "SELECT";
     const response = await this.#command(`${verb} ${quoteImapString(mailbox, "IMAP_MAILBOX")}`);
+    let uidvalidity = null;
+    let uidnext = null;
+    let exists = null;
     for (const entry of response.untagged) {
-      const match = /^\*\s+OK\s+\[UIDVALIDITY\s+(\d+)\]/iu.exec(entry.line);
-      if (match !== null) {
-        const uidvalidity = Number(match[1]);
-        if (Number.isSafeInteger(uidvalidity) && uidvalidity > 0) {
-          return { uidvalidity };
+      const uidvalidityMatch = /^\*\s+OK\s+\[UIDVALIDITY\s+(\d+)\]/iu.exec(entry.line);
+      if (uidvalidityMatch !== null) {
+        const parsed = Number(uidvalidityMatch[1]);
+        if (Number.isSafeInteger(parsed) && parsed > 0) {
+          uidvalidity = parsed;
+        }
+      }
+      const uidnextMatch = /^\*\s+OK\s+\[UIDNEXT\s+(\d+)\]/iu.exec(entry.line);
+      if (uidnextMatch !== null) {
+        const parsed = Number(uidnextMatch[1]);
+        if (Number.isSafeInteger(parsed) && parsed > 0) {
+          uidnext = parsed;
+        }
+      }
+      const existsMatch = /^\*\s+(\d+)\s+EXISTS\b/iu.exec(entry.line);
+      if (existsMatch !== null) {
+        const parsed = Number(existsMatch[1]);
+        if (Number.isSafeInteger(parsed) && parsed >= 0) {
+          exists = parsed;
         }
       }
     }
-    throw new ImapProtocolError(
-      "missing-uidvalidity",
-      "IMAP server did not report a valid UIDVALIDITY on mailbox selection",
-    );
+    if (uidvalidity === null) {
+      throw new ImapProtocolError(
+        "missing-uidvalidity",
+        "IMAP server did not report a valid UIDVALIDITY on mailbox selection",
+      );
+    }
+    return { uidvalidity, uidnext, exists };
   }
 
   async searchUids(criteria) {
@@ -403,6 +467,131 @@ export class ImapClient {
       }
     }
     return [...uids].sort((a, b) => a - b);
+  }
+
+  async fetchHighestUid() {
+    const response = await this.#command("UID FETCH * (UID)");
+    let highest = null;
+    for (const entry of response.untagged) {
+      if (!/^\*\s+\d+\s+FETCH\b/iu.test(entry.line)) continue;
+      const uidMatch = /\bUID\s+(\d+)\b/iu.exec(entry.line);
+      if (uidMatch !== null) {
+        const uid = Number(uidMatch[1]);
+        if (Number.isSafeInteger(uid) && uid > 0 && (highest === null || uid > highest)) {
+          highest = uid;
+        }
+      }
+    }
+    return highest;
+  }
+
+  async fetchUidAtSequence(seq) {
+    const response = await this.#command(`FETCH ${String(seq)} (UID)`);
+    for (const entry of response.untagged) {
+      if (!/^\*\s+\d+\s+FETCH\b/iu.test(entry.line)) continue;
+      const uidMatch = /\bUID\s+(\d+)\b/iu.exec(entry.line);
+      if (uidMatch !== null) {
+        const uid = Number(uidMatch[1]);
+        if (Number.isSafeInteger(uid) && uid > 0) return uid;
+      }
+    }
+    return null;
+  }
+
+  async #findFirstUidAtOrAbove(minUid, exists) {
+    let lo = 1;
+    let hi = exists;
+    let found = null;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const uid = await this.fetchUidAtSequence(mid);
+      if (uid === null) return null;
+      if (uid >= minUid) {
+        found = uid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return found;
+  }
+
+  async searchCandidateUids({ minUid = 1, uidnext = null, exists = null, limit }) {
+    if (limit <= 0 || exists === 0) return [];
+    if (uidnext !== null && minUid >= uidnext) return [];
+
+    // A mailbox holding at most one bounded window of messages cannot overflow MAX_IMAP_LINE_BYTES
+    // in a single SEARCH response, even if its UIDs are arbitrarily sparse.
+    if (exists !== null && exists <= MAX_UID_SEARCH_WINDOW) {
+      const criteria =
+        uidnext !== null
+          ? `UID ${String(minUid)}:${String(uidnext - 1)}`
+          : `UID ${String(minUid)}:*`;
+      const uids = await this.searchUids(criteria);
+      return uids.filter((uid) => uid >= minUid).slice(0, limit);
+    }
+
+    let maxUid = uidnext !== null ? uidnext - 1 : null;
+    if (maxUid === null) {
+      try {
+        maxUid = await this.fetchHighestUid();
+      } catch (error) {
+        if (
+          error instanceof ImapProtocolError &&
+          error.code === "command-failed" &&
+          exists !== null &&
+          exists > 0
+        ) {
+          maxUid = await this.fetchUidAtSequence(exists);
+        } else {
+          throw error;
+        }
+      }
+    }
+    if (maxUid === null || maxUid < minUid) return [];
+
+    const collected = [];
+    let rangeStart = minUid;
+    let windowSize = Math.min(MAX_UID_SEARCH_WINDOW, Math.max(limit * 4, MIN_UID_SEARCH_WINDOW));
+    let jumpedEmptyStreak = false;
+
+    while (rangeStart <= maxUid && collected.length < limit) {
+      const rangeEnd = Math.min(maxUid, rangeStart + windowSize - 1);
+      const uids = await this.searchUids(`UID ${String(rangeStart)}:${String(rangeEnd)}`);
+      for (const uid of uids) {
+        if (uid >= rangeStart && uid <= rangeEnd) {
+          collected.push(uid);
+          if (collected.length >= limit) break;
+        }
+      }
+      rangeStart = rangeEnd + 1;
+      if (uids.length > 0) {
+        jumpedEmptyStreak = false;
+      } else {
+        if (
+          !jumpedEmptyStreak &&
+          windowSize >= MAX_UID_SEARCH_WINDOW &&
+          exists !== null &&
+          exists > 0 &&
+          maxUid - rangeStart > MAX_UID_SEARCH_WINDOW * 4
+        ) {
+          jumpedEmptyStreak = true;
+          try {
+            const nextUid = await this.#findFirstUidAtOrAbove(rangeStart, exists);
+            if (nextUid !== null && nextUid > rangeStart) {
+              rangeStart = nextUid;
+            }
+          } catch (error) {
+            if (!(error instanceof ImapProtocolError && error.code === "command-failed")) {
+              throw error;
+            }
+          }
+        }
+        windowSize = Math.min(MAX_UID_SEARCH_WINDOW, windowSize * 2);
+      }
+    }
+
+    return collected;
   }
 
   async fetchSize(uid) {
@@ -447,7 +636,10 @@ export class ImapClient {
   }
 
   async logout() {
-    if (this.#socket === null || this.#socket.destroyed) return;
+    if (this.#socket === null || this.#socket.destroyed || this.#reader === null) {
+      this.destroy();
+      return;
+    }
     try {
       await this.#command("LOGOUT");
     } catch {
@@ -519,17 +711,20 @@ export async function pollMailboxOnce({
 
   try {
     await client.connect({ user, password });
-    const { uidvalidity } = await client.selectMailbox(mailbox, { readOnly: !markSeen });
+    const { uidvalidity, uidnext, exists } = await client.selectMailbox(mailbox, {
+      readOnly: !markSeen,
+    });
     summary.uidvalidity = uidvalidity;
 
     const saved = checkpointStore.getCheckpoint(mailboxKey);
     const sameUidValidity = saved !== null && saved.uidvalidity === uidvalidity;
-    const rawUids = sameUidValidity
-      ? await client.searchUids(`UID ${String(saved.lastUid + 1)}:*`)
-      : await client.searchUids("ALL");
-    const candidateUids = (
-      sameUidValidity ? rawUids.filter((uid) => uid > saved.lastUid) : rawUids
-    ).slice(0, maxMessagesPerPoll);
+    const minUid = sameUidValidity ? saved.lastUid + 1 : 1;
+    const candidateUids = await client.searchCandidateUids({
+      minUid,
+      uidnext,
+      exists,
+      limit: maxMessagesPerPoll,
+    });
 
     if (candidateUids.length === 0) {
       if (!sameUidValidity) {
