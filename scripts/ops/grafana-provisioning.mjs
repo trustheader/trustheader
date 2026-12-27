@@ -37,7 +37,6 @@ function expressionQuery(refId, expression) {
 }
 
 function alertPayload(rule, receiver) {
-  if (rule.requiresRuntimeDomainKey !== undefined) fail("Refusing a retired no-report rule");
   const data = rule.queries.map((query) => {
     if (query.datasource === "expression") return expressionQuery(query.refId, query.expression);
     return {
