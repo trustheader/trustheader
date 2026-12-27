@@ -82,9 +82,22 @@ export interface DeliveryAttemptStore {
   ): Promise<unknown>;
 }
 
+export interface DeliveryReceipt {
+  readonly attemptId: string;
+  readonly at: string;
+  readonly result: RecordedDeliveryResult;
+}
+
+export interface DeliveryReceiptStore {
+  get(key: string): Promise<DeliveryReceipt | undefined>;
+  put(key: string, receipt: DeliveryReceipt): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
 /** Sends one event or digest to one delivery channel, records the try and says what follows. */
 export async function attemptDelivery(options: {
   readonly store: DeliveryAttemptStore;
+  readonly receipts?: DeliveryReceiptStore;
   readonly tenantId: string;
   readonly parent: { readonly eventId: number } | { readonly digestId: string };
   readonly channelId: string;
@@ -96,34 +109,56 @@ export async function attemptDelivery(options: {
   readonly id: () => string;
 }): Promise<AttemptSettlement> {
   const { attemptNumber, channelId, parent } = options;
-  let result: AlertDeliveryResult;
-  try {
-    result = await options.deliver();
-  } catch (error: unknown) {
-    result = {
-      outcome: "retryable-failure",
-      statusCode: null,
-      detail: error instanceof Error ? error.message : "Delivery failed.",
+  const idempotencyKey = deliveryIdempotencyKey({ ...parent, channelId });
+  const receiptKey = `${idempotencyKey}:attempt:${String(attemptNumber)}`;
+  let receipt = await options.receipts?.get(receiptKey);
+  let settlement: AttemptSettlement;
+  if (receipt !== undefined) {
+    const recordedAt = new Date(receipt.at);
+    settlement = settleAttempt({
+      result: receipt.result,
+      attemptNumber,
+      waitingSince: options.waitingSince,
+      now: Number.isFinite(recordedAt.getTime()) ? recordedAt : options.now(),
+    });
+  } else {
+    let result: AlertDeliveryResult;
+    try {
+      result = await options.deliver();
+    } catch (error: unknown) {
+      result = {
+        outcome: "retryable-failure",
+        statusCode: null,
+        detail: error instanceof Error ? error.message : "Delivery failed.",
+      };
+    }
+    const now = options.now();
+    settlement = settleAttempt({
+      result,
+      attemptNumber,
+      waitingSince: options.waitingSince,
+      now,
+    });
+    if (settlement.record === null) return settlement;
+    receipt = {
+      attemptId: options.id(),
+      at: now.toISOString(),
+      result: settlement.record,
     };
+    await options.receipts?.put(receiptKey, receipt);
   }
-  const now = options.now();
-  const settlement = settleAttempt({
-    result,
-    attemptNumber,
-    waitingSince: options.waitingSince,
-    now,
-  });
   if (settlement.record !== null) {
     await options.store.appendAttempt(options.tenantId, {
-      attemptId: options.id(),
+      attemptId: receipt.attemptId,
       eventId: "eventId" in parent ? parent.eventId : null,
       digestId: "digestId" in parent ? parent.digestId : null,
       channelId,
-      idempotencyKey: deliveryIdempotencyKey({ ...parent, channelId }),
+      idempotencyKey,
       attemptNumber,
-      at: now.toISOString(),
-      ...settlement.record,
+      at: receipt.at,
+      ...receipt.result,
     });
+    await options.receipts?.delete(receiptKey);
   }
   return settlement;
 }

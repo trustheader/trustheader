@@ -6,6 +6,7 @@ import {
   capacityWaitExpired,
   concludeEvent,
   type DeliveryAttemptStore,
+  type DeliveryReceiptStore,
   type EventClaim,
   type EventClaimCoordinator,
   earliest,
@@ -105,6 +106,7 @@ export class AlertMaintenanceProcessor {
   readonly #coordinator: AlertMaintenanceCoordinator;
   readonly #eventDelivery: AlertEventChannelDelivery;
   readonly #digestDelivery: AlertDigestDelivery;
+  readonly #receipts: DeliveryReceiptStore | undefined;
   readonly #now: () => Date;
   readonly #id: () => string;
 
@@ -113,6 +115,7 @@ export class AlertMaintenanceProcessor {
     coordinator: AlertMaintenanceCoordinator;
     eventDelivery: AlertEventChannelDelivery;
     digestDelivery: AlertDigestDelivery;
+    receipts?: DeliveryReceiptStore;
     now?: () => Date;
     id?: () => string;
   }) {
@@ -120,6 +123,7 @@ export class AlertMaintenanceProcessor {
     this.#coordinator = options.coordinator;
     this.#eventDelivery = options.eventDelivery;
     this.#digestDelivery = options.digestDelivery;
+    this.#receipts = options.receipts;
     this.#now = options.now ?? (() => new Date());
     this.#id = options.id ?? (() => crypto.randomUUID());
   }
@@ -177,6 +181,7 @@ export class AlertMaintenanceProcessor {
         }
         const settlement = await attemptDelivery({
           store: this.#store,
+          ...(this.#receipts === undefined ? {} : { receipts: this.#receipts }),
           tenantId,
           parent: { eventId: obligation.eventId },
           channelId: obligation.channelId,
@@ -299,6 +304,7 @@ export class AlertMaintenanceProcessor {
       }
       const settlement = await attemptDelivery({
         store: this.#store,
+        ...(this.#receipts === undefined ? {} : { receipts: this.#receipts }),
         tenantId,
         parent: { digestId: digest.digestId },
         channelId: digest.channelId,

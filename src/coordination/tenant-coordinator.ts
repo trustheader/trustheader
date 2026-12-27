@@ -13,7 +13,11 @@ import type {
   RunState,
 } from "../shared/types";
 import { ASSESSMENT_D1_BUDGET_MS, assessmentFailureCode } from "./assessment-failure";
-import { createLeaseKindHandlerRegistry, type LeaseKindHandlerRegistry } from "./handlers";
+import {
+  ALERT_EVALUATION_BATCH_KEY,
+  createLeaseKindHandlerRegistry,
+  type LeaseKindHandlerRegistry,
+} from "./handlers";
 
 export const CLAIM_GRACE_MS = 60_000;
 export const DAILY_ASSESSMENT_CRON = "0 12 * * *";
@@ -45,17 +49,22 @@ const RETRY_DELAY_MAX_MS = 15 * 60_000;
 // Attempts a subject gets between two fresh enqueues (one scheduled cycle) before it is dropped
 // from the queue; the next enqueue starts a new budget.
 const MAX_SUBJECT_ATTEMPTS = 3;
+// Attempts an alert evaluation gets within one wake cycle before it stops retrying.
+const MAX_EVALUATION_ATTEMPTS = 3;
 // The failure code of a run that a restart of this object cut short.
 const INTERRUPTED_RUN_CODE = "run-interrupted";
 const MAX_LOGGED_ERROR_MESSAGE_LENGTH = 240;
 
-// When each kind next needs an alarm. A run in progress has no schedule row, so its subject stands in
-// for one: if a restart cuts the run short, the alarm comes back when the lease expires.
+// When each kind next needs an alarm. A run in progress has no schedule row, so its active record
+// stands in for one: if a restart cuts the run short, the alarm comes back when the lease expires.
 const WAKE_TIMES = `
   SELECT kind, next_run_at FROM schedule
   UNION ALL
   SELECT running_subject.kind, COALESCE(lease.expires_at, 0)
-  FROM running_subject LEFT JOIN lease ON lease.kind = running_subject.kind`;
+  FROM running_subject LEFT JOIN lease ON lease.kind = running_subject.kind
+  UNION ALL
+  SELECT running_kind.kind, COALESCE(lease.expires_at, 0)
+  FROM running_kind LEFT JOIN lease ON lease.kind = running_kind.kind`;
 
 type LeaseRow = Record<string, SqlStorageValue> & {
   lease_id: string;
@@ -89,6 +98,16 @@ type SubjectRow = Record<string, SqlStorageValue> & {
 
 type RunningSubjectRow = SubjectRow & {
   started_at: number;
+};
+
+type RunningKindRow = Record<string, SqlStorageValue> & {
+  started_at: number;
+  batch_started_at: number;
+};
+
+type KindAttemptRow = Record<string, SqlStorageValue> & {
+  attempts: number;
+  batch_started_at: number;
 };
 
 export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
@@ -145,6 +164,16 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         kind TEXT PRIMARY KEY,
         subject TEXT NOT NULL,
         started_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS running_kind (
+        kind TEXT PRIMARY KEY,
+        started_at INTEGER NOT NULL,
+        batch_started_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS kind_attempt (
+        kind TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL,
+        batch_started_at INTEGER NOT NULL
       );
     `);
     const columns = this.ctx.storage.sql
@@ -452,6 +481,7 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         // Back in the queue like the rest of it, so that a poison alarm does not wake itself again.
         const interrupted = this.#runningSubject(kind);
         if (interrupted !== null) this.#retryOrDiscard(kind, interrupted.subject);
+        if (this.#runningKind(kind) !== null) await this.#discardKindRun(kind);
         this.#finishRunState(kind, "failed", errorCode, cursor);
       }
       await this.#rearmAlarm();
@@ -495,9 +525,9 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     }
 
     try {
-      const interrupted = await this.#settleInterruptedRun(kind, retryCount);
-      // Settling can use up the last subject. A subject kind has nothing to run without one.
-      if (!interrupted || this.#peekSubject(kind) !== null) {
+      const settlement = await this.#settleInterruptedRun(kind, retryCount);
+      // Settling can use up the last subject or exhaust the evaluation attempt limit.
+      if (!settlement.interrupted || settlement.retry) {
         await this.#runKind(kind, retryCount, handlers, lease.leaseId, lease.expiresAt);
       }
     } finally {
@@ -524,11 +554,28 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
     const tenantId = this.#tenantId();
     const startedAt = Date.now();
     const subject = this.#dequeueSubject(kind, startedAt);
+    const existingKindAttempt = kind === "alert-evaluation" ? this.#kindAttempt(kind) : null;
+    const batchStartedAt = existingKindAttempt?.batch_started_at ?? startedAt;
+    if (kind === "alert-evaluation") {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO running_kind (kind, started_at, batch_started_at) VALUES (?, ?, ?)",
+        kind,
+        startedAt,
+        batchStartedAt,
+      );
+    }
     this.#startRunState(kind, startedAt, subject);
     try {
       const result = await handlers[kind].runChunk({
         tenantId,
-        ...(kind === "alert-evaluation" ? { triggeredAt: this.#alertTriggers() } : {}),
+        ...(kind === "alert-evaluation"
+          ? {
+              triggeredAt: this.#alertTriggers(),
+              ...(existingKindAttempt !== null && existingKindAttempt.attempts > 0
+                ? { interruptedStartedAt: existingKindAttempt.batch_started_at }
+                : {}),
+            }
+          : {}),
         leaseId,
         cursor: subject,
         // An assessment can still need to write its failure row after a handler rejects.
@@ -537,6 +584,9 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
           (kind === "assessment" ? ASSESSMENT_D1_BUDGET_MS : HANDLER_DEADLINE_SAFETY_MS),
       });
       if (subject !== null) this.#finishSubject(kind, subject);
+      if (kind === "alert-evaluation") {
+        this.#finishKindRun(kind, result.cursor === null, batchStartedAt);
+      }
       const nextSubject = this.#peekSubject(kind);
       const cursor = result.cursor ?? nextSubject;
       this.#finishRunState(kind, result.outcome, result.errorCode, cursor);
@@ -561,10 +611,14 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
         retryCount,
       );
       if (subject !== null) this.#retryOrDiscard(kind, subject);
+      const shouldRetryKind =
+        kind === "alert-evaluation"
+          ? await this.#retryOrDiscardKind(kind, batchStartedAt)
+          : subject === null;
       const cursor = this.#peekSubject(kind);
       this.#finishRunState(kind, "failed", errorCode, cursor);
       // A subject kind with nothing left to run has nothing to retry.
-      if (subject === null || cursor !== null) {
+      if ((subject === null && shouldRetryKind) || cursor !== null) {
         const failures = this.#stateRow(kind)?.consecutive_failures ?? 1;
         await this.scheduleNextRun(kind, Date.now() + retryDelayMs(failures));
       }
@@ -572,38 +626,60 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   }
 
   /**
-   * Settles the subject of a run that a restart cut short: alarm runs never overlap, so a record
-   * found at dispatch has no run behind it. Unless the result was already saved, the interruption
-   * counts as a failed attempt. Returns whether there was such a subject.
+   * Settles a run that a restart cut short: alarm runs never overlap, so a record found at
+   * dispatch has no run behind it. Unless an assessment already saved its result, the
+   * interruption counts as a failed attempt.
    */
-  async #settleInterruptedRun(kind: LeaseKind, retryCount: number): Promise<boolean> {
+  async #settleInterruptedRun(
+    kind: LeaseKind,
+    retryCount: number,
+  ): Promise<{ readonly interrupted: boolean; readonly retry: boolean }> {
     const run = this.#runningSubject(kind);
-    if (run === null) return false;
-    const saved = kind === "assessment" ? await this.#savedAssessmentOutcome(run) : null;
-    if (saved !== null && saved !== "failed") {
-      this.#finishSubject(kind, run.subject);
-      this.#finishRunState(kind, saved, null, this.#peekSubject(kind));
-      return true;
+    if (run !== null) {
+      const saved = kind === "assessment" ? await this.#savedAssessmentOutcome(run) : null;
+      if (saved !== null && saved !== "failed") {
+        this.#finishSubject(kind, run.subject);
+        this.#finishRunState(kind, saved, null, this.#peekSubject(kind));
+        return { interrupted: true, retry: this.#peekSubject(kind) !== null };
+      }
+      logCoordinatorError("coordinator-run-interrupted", {
+        tenantId: this.#tenantId(),
+        kind,
+        errorCode: INTERRUPTED_RUN_CODE,
+      });
+      // A run that had saved its failure only missed being queued again.
+      const errorCode =
+        saved === "failed"
+          ? INTERRUPTED_RUN_CODE
+          : await this.#recordFailedRun(
+              kind,
+              run.subject,
+              run.started_at,
+              INTERRUPTED_RUN_CODE,
+              retryCount,
+            );
+      this.#retryOrDiscard(kind, run.subject);
+      this.#finishRunState(kind, "failed", errorCode, this.#peekSubject(kind));
+      return { interrupted: true, retry: this.#peekSubject(kind) !== null };
     }
+
+    const kindRun = this.#runningKind(kind);
+    if (kindRun === null) return { interrupted: false, retry: false };
     logCoordinatorError("coordinator-run-interrupted", {
       tenantId: this.#tenantId(),
       kind,
       errorCode: INTERRUPTED_RUN_CODE,
     });
-    // A run that had saved its failure only missed being queued again.
-    const errorCode =
-      saved === "failed"
-        ? INTERRUPTED_RUN_CODE
-        : await this.#recordFailedRun(
-            kind,
-            run.subject,
-            run.started_at,
-            INTERRUPTED_RUN_CODE,
-            retryCount,
-          );
-    this.#retryOrDiscard(kind, run.subject);
-    this.#finishRunState(kind, "failed", errorCode, this.#peekSubject(kind));
-    return true;
+    const errorCode = await this.#recordFailedRun(
+      kind,
+      null,
+      kindRun.started_at,
+      INTERRUPTED_RUN_CODE,
+      retryCount,
+    );
+    const retry = await this.#retryOrDiscardKind(kind, kindRun.batch_started_at);
+    this.#finishRunState(kind, "failed", errorCode, null);
+    return { interrupted: true, retry };
   }
 
   /** The outcome the interrupted run saved, or null when it saved none or D1 cannot say. */
@@ -747,6 +823,75 @@ export class TenantCoordinator extends DurableObject<Cloudflare.ProcessorEnv> {
   #finishSubject(kind: LeaseKind, subject: string): void {
     this.ctx.storage.sql.exec("DELETE FROM running_subject WHERE kind = ?", kind);
     this.#clearAttempts(kind, subject);
+  }
+
+  #runningKind(kind: LeaseKind): RunningKindRow | null {
+    return (
+      this.ctx.storage.sql
+        .exec<RunningKindRow>(
+          "SELECT started_at, batch_started_at FROM running_kind WHERE kind = ?",
+          kind,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
+  #kindAttempt(kind: LeaseKind): KindAttemptRow | null {
+    return (
+      this.ctx.storage.sql
+        .exec<KindAttemptRow>(
+          "SELECT attempts, batch_started_at FROM kind_attempt WHERE kind = ?",
+          kind,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
+  #finishKindRun(kind: LeaseKind, clearAttempts: boolean, batchStartedAt: number): void {
+    this.ctx.storage.sql.exec("DELETE FROM running_kind WHERE kind = ?", kind);
+    if (clearAttempts) {
+      this.ctx.storage.sql.exec("DELETE FROM kind_attempt WHERE kind = ?", kind);
+    } else {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO kind_attempt (kind, attempts, batch_started_at) VALUES (?, 0, ?)",
+        kind,
+        batchStartedAt,
+      );
+    }
+  }
+
+  async #discardKindRun(kind: LeaseKind): Promise<void> {
+    this.ctx.storage.sql.exec("DELETE FROM running_kind WHERE kind = ?", kind);
+    this.ctx.storage.sql.exec("DELETE FROM kind_attempt WHERE kind = ?", kind);
+    if (kind === "alert-evaluation") {
+      await this.ctx.storage.delete(ALERT_EVALUATION_BATCH_KEY);
+    }
+  }
+
+  /**
+   * Counts a failed or interrupted evaluation attempt and returns whether it stays within the
+   * attempt budget. Discards the in-progress batch and pending schedule at the limit.
+   */
+  async #retryOrDiscardKind(kind: LeaseKind, batchStartedAt: number): Promise<boolean> {
+    this.ctx.storage.sql.exec("DELETE FROM running_kind WHERE kind = ?", kind);
+    const attempts = this.ctx.storage.sql
+      .exec<{ attempts: number }>(
+        `INSERT INTO kind_attempt (kind, attempts, batch_started_at) VALUES (?, 1, ?)
+         ON CONFLICT (kind) DO UPDATE SET attempts = attempts + 1
+         RETURNING attempts`,
+        kind,
+        batchStartedAt,
+      )
+      .one().attempts;
+    if (attempts < MAX_EVALUATION_ATTEMPTS) return true;
+    await this.#discardKindRun(kind);
+    this.#clearSchedule(kind);
+    logCoordinatorError("coordinator-evaluation-discarded", {
+      tenantId: this.#tenantId(),
+      kind,
+      attempts,
+    });
+    return false;
   }
 
   /** Counts a failed attempt, then queues the subject again or drops it at the attempt limit. */

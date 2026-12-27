@@ -2755,3 +2755,8 @@ Additive to section 10.3. The coordinator stores the subject it is running until
 If a restart cuts the run short, the next alarm after the lease expires records `run-interrupted`,
 counts it as one of the subject's attempts and queues the subject again, or drops it at the limit. An
 assessment that had already saved its result is not repeated.
+
+For `alert-evaluation`, the coordinator also records the active run until settled and bounds both
+interrupted and thrown runs to three attempts per wake cycle. Checkpointing pending rule progress
+and delivery receipts in Durable Object storage prevents a retry from repeating an evaluation or
+delivery that already succeeded before the restart.

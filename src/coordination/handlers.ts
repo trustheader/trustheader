@@ -7,6 +7,7 @@ import {
 } from "../alerting/channels";
 import { resolveApprovedAlertChannelHosts } from "../alerting/channels/approval";
 import { createDurableChatChannelCeiling } from "../alerting/channels/channel-ceiling";
+import type { DeliveryReceipt, DeliveryReceiptStore } from "../alerting/delivery-attempt";
 import { AlertEventDispatcher } from "../alerting/engine";
 import {
   type AlertEvaluationContinuation,
@@ -137,6 +138,9 @@ export function createLeaseKindHandlerRegistry(
   };
 }
 
+export const ALERT_EVALUATION_BATCH_KEY = "alert-evaluation:pending";
+const ALERT_DELIVERY_RECEIPT_PREFIX = "alert-delivery-receipt:";
+
 export function createAlertEvaluationHandler(
   env: AlertingLeaseHandlerEnvironment,
   services: Partial<{
@@ -166,10 +170,31 @@ export function createAlertEvaluationHandler(
         webhookSigningSecret,
         approvedExternalHosts,
       );
+      const storage = services.storage;
+      const receipts: DeliveryReceiptStore | undefined = storage
+        ? {
+            get: (key) => storage.get<DeliveryReceipt>(`${ALERT_DELIVERY_RECEIPT_PREFIX}${key}`),
+            put: (key, receipt) => storage.put(`${ALERT_DELIVERY_RECEIPT_PREFIX}${key}`, receipt),
+            delete: async (key) => {
+              await storage.delete(`${ALERT_DELIVERY_RECEIPT_PREFIX}${key}`);
+            },
+          }
+        : undefined;
+      let pendingContinuation: AlertEvaluationContinuation | null = null;
+      const saveProgress = async (next: AlertEvaluationContinuation | null) => {
+        if (!storage) return;
+        if (next !== null) {
+          await storage.put(ALERT_EVALUATION_BATCH_KEY, next);
+        } else {
+          await storage.delete(ALERT_EVALUATION_BATCH_KEY);
+        }
+      };
       const dispatcher = new AlertEventDispatcher({
         coordinator,
         store: repository,
         delivery,
+        ...(receipts === undefined ? {} : { receipts }),
+        onEventPersisted: () => saveProgress(pendingContinuation),
         now: () => new Date(),
         id: () => crypto.randomUUID(),
       });
@@ -215,25 +240,34 @@ export function createAlertEvaluationHandler(
         services.listPolicyDomains === undefined
           ? await listAlertPolicyDomains(env.DB, ctx.tenantId)
           : await services.listPolicyDomains(ctx.tenantId);
-      const batchKey = "alert-evaluation:pending";
-      const continuation = await services.storage?.get<AlertEvaluationContinuation>(batchKey);
+      const continuation = await storage?.get<AlertEvaluationContinuation>(
+        ALERT_EVALUATION_BATCH_KEY,
+      );
       const result = await evaluation.evaluate({
         triggeredAt: ctx.triggeredAt ?? {},
         continuation: continuation ?? null,
+        ...(ctx.interruptedStartedAt !== undefined
+          ? { interruptedStartedAt: ctx.interruptedStartedAt }
+          : {}),
+        onBeforeDispatch: (next) => {
+          pendingContinuation = next;
+        },
+        onProgress: saveProgress,
         tenantId: ctx.tenantId,
         policyDomains: [...policyDomains, null],
         deadlineAt: ctx.deadlineAt,
       });
       if (result.continuation !== null) {
-        await services.storage?.put(batchKey, result.continuation);
-      } else if (continuation !== undefined) {
-        await services.storage?.delete(batchKey);
+        await storage?.put(ALERT_EVALUATION_BATCH_KEY, result.continuation);
+      } else {
+        await storage?.delete(ALERT_EVALUATION_BATCH_KEY);
       }
       const maintenance = new AlertMaintenanceProcessor({
         store: createD1AlertMaintenanceStore(database),
         coordinator,
         eventDelivery: delivery,
         digestDelivery,
+        ...(receipts === undefined ? {} : { receipts }),
       });
       await maintenance.processEventRetries(ctx.tenantId, {
         deadlineAt: ctx.deadlineAt,
