@@ -2,6 +2,7 @@ import { ArrowLeftIcon, CaretLeftIcon, CaretRightIcon } from "@phosphor-icons/re
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { DOMAIN_SECTIONS } from "../domain-sections.js";
+import { isCapabilityUnavailable, useInstanceCapabilities } from "../instance-capabilities.jsx";
 import { DomainHealthChip } from "./list.jsx";
 import { useLoad } from "../surface-shared.jsx";
 import { fetchDomain, fetchLatestDomainAssessment } from "./requests.js";
@@ -36,6 +37,11 @@ export function DomainHeader({
   section = "",
   onDomainScope = undefined,
 }) {
+  const capabilities = useInstanceCapabilities();
+  const visibleTabs = tabs.filter(
+    ({ path }) =>
+      path !== "hosted-spf" || !isCapabilityUnavailable(capabilities, "dns_publication"),
+  );
   const base = `/domains/${encodeURIComponent(domain)}`;
   const nav = useRef(null);
   const currentLink = useRef(null);
@@ -116,7 +122,7 @@ export function DomainHeader({
           <CaretLeftIcon weight="bold" aria-hidden="true" size={16} />
         </button>
         <div className="flex min-w-0 gap-1 overflow-x-auto px-1 py-1" ref={nav}>
-          {tabs.map(({ path, label }) => (
+          {visibleTabs.map(({ path, label }) => (
             <a
               aria-current={section === path ? "page" : undefined}
               className="shrink-0 rounded-md px-3 py-2 text-md whitespace-nowrap text-ink hover:bg-hover aria-[current=page]:bg-nav aria-[current=page]:text-on-nav aria-[current=page]:font-semibold"

@@ -41,6 +41,12 @@ import {
   useState,
 } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { isInstanceCapabilities } from "../shared/instance-capabilities.ts";
+import {
+  InstanceCapabilitiesContext,
+  isCapabilityUnavailable,
+  SELFHOST_CAPABILITIES,
+} from "./instance-capabilities.jsx";
 import { requestData, useLoad, useSurface } from "./surface-shared.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
 import { DOMAIN_SECTIONS } from "./domain-sections.js";
@@ -172,7 +178,7 @@ export const navigation = [
         icon: CalendarDotIcon,
       },
       { href: "/data-export", label: "Data export", icon: DownloadSimpleIcon },
-      { href: "/relay", label: "Relay", icon: ArrowsLeftRightIcon },
+      { href: "/relay", label: "Relay", icon: ArrowsLeftRightIcon, capability: "relay" },
     ],
   },
   {
@@ -193,6 +199,7 @@ export const navigation = [
         href: "/pending-changes",
         label: "Pending changes",
         icon: GitDiffIcon,
+        capability: "pending_changes",
       },
     ],
   },
@@ -210,6 +217,7 @@ export default function AppShell({
   search: initialSearch = "",
   instanceRequest = defaultFetch,
   inboundNavigationVisible = false,
+  capabilities: initialCapabilities = undefined,
 }) {
   const [{ pathname, search }, setLocation] = useState({
     pathname: initialPath,
@@ -225,13 +233,21 @@ export default function AppShell({
   const [expandedGroups, setExpandedGroups] = useState(() =>
     Object.fromEntries(navigation.map((group) => [group.label, true])),
   );
+  const capabilitiesHint = hasCapabilitiesHint();
+  const shouldLoadInstance = hasDemoModeHint() || capabilitiesHint;
   const instance = useLoad(
     useMemo(
-      () => (hasDemoModeHint() ? (signal) => loadInstanceStatus(instanceRequest, signal) : null),
-      [instanceRequest],
+      () => (shouldLoadInstance ? (signal) => loadInstanceStatus(instanceRequest, signal) : null),
+      [instanceRequest, shouldLoadInstance],
     ),
   );
   const demoMode = instance.data?.demoMode === true;
+  const capabilities =
+    initialCapabilities !== undefined
+      ? initialCapabilities
+      : capabilitiesHint
+        ? (instance.data?.capabilities ?? SELFHOST_CAPABILITIES)
+        : (instance.data?.capabilities ?? null);
   const [viewer, setViewer] = useState(null);
   const sidebarRef = useRef(null);
   const navigationTriggerRef = useRef(null);
@@ -452,7 +468,12 @@ export default function AppShell({
               {expandedGroups[group.label] ? (
                 <ul id={`navigation-group-${group.label}`}>
                   {group.items
-                    .filter((item) => !item.inboundOnly || inboundNavigationVisible)
+                    .filter(
+                      (item) =>
+                        (!item.inboundOnly || inboundNavigationVisible) &&
+                        (!item.capability ||
+                          !isCapabilityUnavailable(capabilities, item.capability)),
+                    )
                     .map((item) => {
                       const active = item.match?.(route) ?? route === item.href;
                       const href = domainSurfaceHref(item.href, policyDomain);
@@ -649,7 +670,11 @@ export default function AppShell({
       </div>
     </div>
   );
-  return <StatusAnnouncerProvider>{shell}</StatusAnnouncerProvider>;
+  return (
+    <InstanceCapabilitiesContext.Provider value={capabilities}>
+      <StatusAnnouncerProvider>{shell}</StatusAnnouncerProvider>
+    </InstanceCapabilitiesContext.Provider>
+  );
 }
 
 function InboundCorrespondentRoute({ pathname }) {
@@ -972,17 +997,31 @@ export async function loadInstanceStatus(request = defaultFetch, signal = undefi
     body?.status !== "ok" ||
     body.data === null ||
     typeof body.data !== "object" ||
-    typeof body.data.demoMode !== "boolean"
+    typeof body.data.demoMode !== "boolean" ||
+    (body.data.capabilities !== undefined && !isInstanceCapabilities(body.data.capabilities))
   ) {
     throw new Error(body?.error?.message ?? "The instance response was invalid.");
   }
-  return Object.freeze({ demoMode: body.data.demoMode });
+  if (body.data.capabilities === undefined) {
+    return Object.freeze({ demoMode: body.data.demoMode });
+  }
+  return Object.freeze({
+    demoMode: body.data.demoMode,
+    capabilities: Object.freeze({ ...body.data.capabilities }),
+  });
 }
 
 export function hasDemoModeHint(document = globalThis.document) {
   return (
     document?.querySelector?.('meta[name="trustheader-demo-mode"]')?.getAttribute("content") ===
     "true"
+  );
+}
+
+export function hasCapabilitiesHint(document = globalThis.document) {
+  return (
+    document?.querySelector?.('meta[name="trustheader-capabilities"]')?.getAttribute("content") ===
+    "restricted"
   );
 }
 

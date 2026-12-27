@@ -5,11 +5,10 @@ COPY package.json package-lock.json ./
 COPY vendor ./vendor
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npm run build && node deploy/compose/build.mjs /out/bundle
+# Bundles Workers and copies the directly pinned workerd binary from package.json (independent of miniflare).
+RUN npm run build && node deploy/compose/build.mjs /out/bundle /out/workerd
 # The synthetic local verifier under scripts/dev is only read by the client build's plugin; nothing
 # from it is copied into the runtime stage.
-# The workerd release miniflare pins, which the repository's own tests run against.
-RUN cp "$(node -e 'const { createRequire } = require("node:module"); const fromMiniflare = createRequire(require.resolve("miniflare")); process.stdout.write(fromMiniflare("workerd").default)')" /out/workerd
 
 FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 # Intentionally unpinned so Debian ca-certificates security updates stay buildable.

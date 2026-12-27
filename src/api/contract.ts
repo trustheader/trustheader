@@ -13,6 +13,7 @@ import type { SubdomainObservationRepository } from "../features/subdomains/repo
 import type { TlsPolicyEffectivenessRepository } from "../features/tls/policy-effectiveness";
 import type { UsageRepository } from "../features/usage/repository";
 import type { AccessEnvironment, AccessVerificationOptions } from "../security/access";
+import type { InstanceCapabilities } from "../shared/instance-capabilities";
 import type { Resolver } from "../shared/resolver";
 import type { EnqueueResult } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
@@ -126,6 +127,7 @@ export interface ApiHandlerDependencies
   readonly incidents?: IncidentRepository;
   readonly incidentAbuseContacts?: AbuseContactLookup;
   readonly demoMode?: string;
+  readonly capabilities?: Readonly<Partial<InstanceCapabilities>>;
   readonly channelDeliveries?: ChannelDeliveryLogStore;
   readonly managedRecords?: ManagedRecordService;
   readonly pendingChanges?: PendingChangeService;

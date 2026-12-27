@@ -145,6 +145,44 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  compose-acceptance:
+    name: Compose acceptance (amd64)
+    needs: changes
+    if: needs.changes.outputs.heavy != 'false'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - uses: rknightion/.github/.github/actions/setup-just@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+      - run: just setup
+      - name: Run Docker Compose acceptance suite
+        run: just compose-acceptance </dev/null
+
+  compose-arm64:
+    name: Compose image (arm64)
+    needs: changes
+    if: needs.changes.outputs.heavy != 'false'
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build arm64 Compose image and verify workerd binary
+        run: |
+          docker build --file deploy/compose/Dockerfile --tag trustheader-selfhost:arm64 .
+          docker run --rm --entrypoint workerd trustheader-selfhost:arm64 --version
+
   # Pull request only: a push to main adds nothing a pull request run did not already lint, and the
   # job costs a runner start. ci-success requires it to pass on a pull request and to be skipped off one.
   actionlint:
@@ -201,7 +239,7 @@ jobs:
     name: ci-success
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, static, heavy, actionlint, zizmor, dependency-review, codeql, docker-security]
+    needs: [changes, static, heavy, compose-acceptance, compose-arm64, actionlint, zizmor, dependency-review, codeql, docker-security]
     timeout-minutes: 5
     permissions:
       contents: read
@@ -240,7 +278,9 @@ jobs:
           for (const name of always) expect(name, "success");
           const heavyWanted =
             pullRequest && results.changes?.outputs?.heavy === "false" ? "skipped" : "success";
-          expect("heavy", heavyWanted);
+          for (const name of ["heavy", "compose-acceptance", "compose-arm64"]) {
+            expect(name, heavyWanted);
+          }
           for (const name of pullRequestOnly) {
             expect(name, pullRequest ? "success" : "skipped");
           }

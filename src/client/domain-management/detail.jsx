@@ -8,6 +8,7 @@ import { extractObservedDmarcRecord } from "../dmarc-editor-model.ts";
 
 import { recommendationDisplayText, recordsCopy } from "../../shared/operator-copy.ts";
 import { MTASTS_PROMOTION_CONTROL_ID } from "../domain-sections.js";
+import { isCapabilityUnavailable, useInstanceCapabilities } from "../instance-capabilities.jsx";
 import { formatOperatorTimestamp } from "../presentation.jsx";
 import { Button } from "../shell-primitives.jsx";
 import {
@@ -82,6 +83,8 @@ export function ExternalAuthorizationNotice({
   observedMessageCount,
   publication,
 }) {
+  const capabilities = useInstanceCapabilities();
+  const dnsPublicationUnavailable = isCapabilityUnavailable(capabilities, "dns_publication");
   const authorization = health?.externalAuthorization;
   if (
     authorization === undefined ||
@@ -90,7 +93,10 @@ export function ExternalAuthorizationNotice({
   )
     return null;
   const providerPublished = ["published", "already-published"].includes(publication?.status);
-  if (providerPublished || ["denied", "unavailable"].includes(publication?.status)) {
+  if (
+    !dnsPublicationUnavailable &&
+    (providerPublished || ["denied", "unavailable"].includes(publication?.status))
+  ) {
     return (
       <aside className="border-s-2 border-warn bg-surface p-4" role="status">
         <h3>
@@ -155,7 +161,9 @@ export function ExternalAuthorizationNotice({
       <p>{volume}</p>
       <p>
         {actionNeeded
-          ? "The platform manages this authorisation record. Retry DNS verification or contact the platform administrator; do not publish it yourself."
+          ? dnsPublicationUnavailable
+            ? "Automated DNS publication is unavailable in this deployment flavour. Publish this external authorisation TXT record manually in your reporting domain's DNS zone, then retry DNS verification."
+            : "The platform manages this authorisation record. Retry DNS verification or contact the platform administrator; do not publish it yourself."
           : "Retry DNS verification before taking remediation action; an unverifiable lookup is not evidence that the record is missing."}
       </p>
     </aside>
@@ -257,6 +265,8 @@ export function MtastsInitialPreparation({
   onEnforceWithoutReadableIncumbent = (_maxAge) => {},
   onSetEnforceMaxAge = (_id, _revision, _maxAge) => {},
 }) {
+  const capabilities = useInstanceCapabilities();
+  const dnsPublicationUnavailable = isCapabilityUnavailable(capabilities, "dns_publication");
   const [confirmationOpen, setConfirmationOpen] = useState(false);
   const [initialEnforceConfirmationOpen, setInitialEnforceConfirmationOpen] = useState(false);
   const [operationOpen, setOperationOpen] = useState(null);
@@ -350,6 +360,14 @@ export function MtastsInitialPreparation({
           MTA-STS hostname is routed. Pending DNS discovery is not a private draft, proof of HTTPS
           reachability, or proof of current DNS verification. This action does not write DNS.
         </p>
+        {dnsPublicationUnavailable ? (
+          <p className="text-ink-soft" data-capability-note="mta-sts-manual-dns">
+            Automated DNS publication is unavailable in this deployment flavour. Preparing a policy
+            serves <code>/.well-known/mta-sts.txt</code> on the public endpoint; publish the{" "}
+            <code>_mta-sts</code> TXT record in your own DNS and route the MTA-STS hostname through
+            your TLS proxy, then confirm DNS discovery here.
+          </p>
+        ) : null}
         <div className="grid gap-2 border-t border-border pt-3">
           <p id="mtasts-initial-enforce-consequence">
             Enforce-first can make senders fail delivery when MX is wrong. Use this only when no

@@ -142,7 +142,7 @@ export function requireEnvironment(env, { warn = console.warn } = {}) {
   }
 }
 
-function textBindings(manifest, service, env) {
+function textBindings(manifest, service, env, { allowResolverOverride = false } = {}) {
   const vars = { ...manifest.services[service].vars };
   for (const name of DROPPED_VARS) delete vars[name];
   vars.TELEMETRY_SERVICE_NAME = `trustheader-selfhost-${service}`;
@@ -158,6 +158,16 @@ function textBindings(manifest, service, env) {
   }
   if (service === "app" && env.PUBLIC_HOSTED_ASSET_ORIGIN?.trim())
     vars.PUBLIC_HOSTED_ASSET_ORIGIN = env.PUBLIC_HOSTED_ASSET_ORIGIN.trim();
+  if (allowResolverOverride && service === "app") {
+    for (const key of ["DNS_RESOLVER_PRIMARY", "DNS_RESOLVER_SECONDARY"]) {
+      const value = env[key]?.trim();
+      if (!value) continue;
+      if (!value.startsWith("https://")) {
+        throw new Error(`${key} must be an https:// endpoint.`);
+      }
+      vars[key] = value;
+    }
+  }
   return Object.entries(vars).map(([name, value]) =>
     binding(name, `text = ${capnpText(String(value))}`),
   );
@@ -170,7 +180,7 @@ function secretBindings(env, names) {
     .map((name) => binding(name, `fromEnvironment = ${capnpText(name)}`));
 }
 
-export function serviceBindings(manifest, service, env) {
+export function serviceBindings(manifest, service, env, options = {}) {
   const config = manifest.services[service];
   const r2 = config.r2Buckets.map(({ binding: name, bucket }) =>
     binding(name, `r2Bucket = ${designator("r2", { bucket })}`),
@@ -188,7 +198,13 @@ export function serviceBindings(manifest, service, env) {
         `durableObjectNamespace = (className = ${capnpText(className)}${owner ? `, serviceName = ${capnpText(owner)}` : ""})`,
       ),
     );
-  const common = [d1Binding, ...r2, ...queues, ...limits, ...textBindings(manifest, service, env)];
+  const common = [
+    d1Binding,
+    ...r2,
+    ...queues,
+    ...limits,
+    ...textBindings(manifest, service, env, options),
+  ];
   const cache = binding("CACHE", `kvNamespace = ${designator("kv", { namespace: "cache" })}`);
   const analytics = binding("ANALYTICS", 'analyticsEngine = "analytics-sink"');
   switch (service) {
@@ -239,7 +255,7 @@ export function serviceBindings(manifest, service, env) {
   }
 }
 
-function applicationWorker(manifest, service, env, outbound) {
+function applicationWorker(manifest, service, env, outbound, options = {}) {
   const classes = DURABLE_OBJECTS[service];
   const storage =
     classes.length === 0
@@ -253,7 +269,23 @@ function applicationWorker(manifest, service, env, outbound) {
   return `(name = "${service}", worker = (modules = [(name = "${service}.js", esModule = embed "${service}.js")],
     compatibilityDate = ${capnpText(manifest.compatibilityDate)},
     compatibilityFlags = ${list(manifest.compatibilityFlags.map(capnpText))},
-    bindings = ${list(serviceBindings(manifest, service, env))}${storage}${outbound ? `, globalOutbound = ${capnpText(outbound)}` : ""}))`;
+    bindings = ${list(serviceBindings(manifest, service, env, options))}${storage}${outbound ? `, globalOutbound = ${capnpText(outbound)}` : ""}))`;
+}
+
+/** Queue runtime services shared between serve rendering and the queue-retry acceptance probe. */
+export function queuesServices(consumers, dataDirectory, consumerService = "processor") {
+  return [
+    bundledWorker("queues", {
+      durableClass: "QueueShard",
+      flags: ["service_binding_extra_handlers"],
+      bindings: [
+        binding("SHARD", 'durableObjectNamespace = "QueueShard"'),
+        binding("CONSUMERS", `json = ${capnpText(JSON.stringify(consumers))}`),
+        binding(consumerService, `service = ${capnpText(consumerService)}`),
+      ],
+    }),
+    disk("queues-disk", `${dataDirectory}/queues`),
+  ];
 }
 
 const header =
@@ -274,7 +306,9 @@ export function renderServeConfig(
   const processor = binding("processor", 'service = "processor"');
   const services = [
     ...SERVICES.map((service) =>
-      applicationWorker(manifest, service, env, service === "app" && accessCa && "app-outbound"),
+      applicationWorker(manifest, service, env, service === "app" && accessCa && "app-outbound", {
+        allowResolverOverride: Boolean(accessCa),
+      }),
     ),
     `(name = "app-assets", assets = (path = ${capnpText(manifest.assets.directory)}, userWorker = "app", config = ${capnpText(JSON.stringify(manifest.assets.config))}))`,
     '(name = "analytics-sink", worker = (modules = [(name = "analytics-sink.js", esModule = embed "analytics-sink.js")], compatibilityDate = "2026-01-01"))',
@@ -292,16 +326,7 @@ export function renderServeConfig(
     bundledWorker("r2", { bindings: [binding("BLOBS", 'service = "r2-blobs"')] }),
     '(name = "r2-blobs", bucket = (path = "r2", localDisk = "r2-disk"))',
     disk("r2-disk", dataDirectory),
-    bundledWorker("queues", {
-      durableClass: "QueueShard",
-      flags: ["service_binding_extra_handlers"],
-      bindings: [
-        binding("SHARD", 'durableObjectNamespace = "QueueShard"'),
-        binding("CONSUMERS", `json = ${capnpText(JSON.stringify(consumers))}`),
-        processor,
-      ],
-    }),
-    disk("queues-disk", `${dataDirectory}/queues`),
+    ...queuesServices(consumers, dataDirectory, "processor"),
     bundledWorker("cron", {
       durableClass: "Schedule",
       flags: ["service_binding_extra_handlers"],

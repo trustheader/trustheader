@@ -3,18 +3,33 @@
 services:
   issuer:
     image: trustheader-selfhost:local
+    user: "0:0"
+    init: true
     entrypoint: [node, /issuer/issuer.mjs]
+    command: []
     volumes:
       - ${ISSUER_DIRECTORY:?}:/issuer:ro
     networks:
       default:
         aliases: [trustheader-acceptance.cloudflareaccess.com]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const { get } = require("node:https"); const { readFileSync } = require("node:fs"); const req = get({ host: "127.0.0.1", port: 443, path: "/cdn-cgi/access/certs", ca: readFileSync("/issuer/ca.crt"), servername: "trustheader-acceptance.cloudflareaccess.com", timeout: 2000 }, (r) => { r.resume(); process.exit(r.statusCode === 200 ? 0 : 1); }); req.on("timeout", () => req.destroy(new Error("timeout"))); req.on("error", () => process.exit(1));
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
   trustheader:
     depends_on:
       issuer:
-        condition: service_started
+        condition: service_healthy
     environment:
       ACCESS_CA_FILE: /issuer-ca/ca.crt
+      DNS_RESOLVER_PRIMARY: https://trustheader-acceptance.cloudflareaccess.com/dns-query
+      DNS_RESOLVER_SECONDARY: https://trustheader-acceptance.cloudflareaccess.com/dns-query
     volumes:
       - ${ISSUER_DIRECTORY:?}/ca.crt:/issuer-ca/ca.crt:ro
