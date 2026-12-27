@@ -5,6 +5,7 @@ import {
   concludeEvent,
   confirmEventClaim,
   type DeliveryAttemptStore,
+  type DeliveryReceiptStore,
   type EventClaim,
   earliest,
   holdEventClaim,
@@ -125,6 +126,8 @@ export class AlertEventDispatcher {
   readonly #coordinator: DispatchCoordinator;
   readonly #store: DispatchStore;
   readonly #delivery: DispatchDelivery;
+  readonly #receipts: DeliveryReceiptStore | undefined;
+  readonly #onEventPersisted: (() => Promise<void>) | undefined;
   readonly #now: () => Date;
   readonly #id: () => string;
 
@@ -132,12 +135,16 @@ export class AlertEventDispatcher {
     coordinator: DispatchCoordinator;
     store: DispatchStore;
     delivery: DispatchDelivery;
+    receipts?: DeliveryReceiptStore;
+    onEventPersisted?: () => Promise<void>;
     now: () => Date;
     id: () => string;
   }) {
     this.#coordinator = options.coordinator;
     this.#store = options.store;
     this.#delivery = options.delivery;
+    this.#receipts = options.receipts;
+    this.#onEventPersisted = options.onEventPersisted;
     this.#now = options.now;
     this.#id = options.id;
   }
@@ -186,6 +193,7 @@ export class AlertEventDispatcher {
       }
       throw error;
     }
+    await this.#onEventPersisted?.();
     const claim: EventClaim = {
       eventKey: request.eventKey,
       claimToken,
@@ -202,6 +210,7 @@ export class AlertEventDispatcher {
     for (const channelId of request.channelIds) {
       const settlement = await attemptDelivery({
         store: this.#store,
+        ...(this.#receipts === undefined ? {} : { receipts: this.#receipts }),
         tenantId: request.tenantId,
         parent: { eventId: event.eventId },
         channelId,

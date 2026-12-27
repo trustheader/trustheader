@@ -115,6 +115,9 @@ export class AlertEvaluationEngine {
     readonly deadlineAt: number;
     readonly triggeredAt?: Readonly<Record<string, number>>;
     readonly continuation?: AlertEvaluationContinuation | null;
+    readonly interruptedStartedAt?: number;
+    readonly onBeforeDispatch?: (continuation: AlertEvaluationContinuation) => void;
+    readonly onProgress?: (continuation: AlertEvaluationContinuation | null) => Promise<void>;
   }): Promise<AlertEvaluationRunResult> {
     const tenantId = request.tenantId.trim();
     if (tenantId === "" || !Number.isFinite(request.deadlineAt)) {
@@ -227,7 +230,14 @@ export class AlertEvaluationEngine {
         }
         const trigger = request.triggeredAt?.[rule.ruleType];
         const fresh = trigger !== undefined && previous !== null && trigger > Date.parse(previous);
-        if (!fresh && !isDue(previous, at, rule.config.evaluationIntervalSeconds)) {
+        const alreadyEvaluatedInRun =
+          request.interruptedStartedAt !== undefined &&
+          previous !== null &&
+          Date.parse(previous) >= request.interruptedStartedAt;
+        if (
+          !fresh &&
+          (alreadyEvaluatedInRun || !isDue(previous, at, rule.config.evaluationIntervalSeconds))
+        ) {
           skipped += 1;
           continue;
         }
@@ -306,12 +316,30 @@ export class AlertEvaluationEngine {
             channelIds: rule.config.channelIds,
             dedupeWindowSeconds: rule.config.dedupeWindowSeconds,
           };
+          const nextContinuation: AlertEvaluationContinuation = {
+            observedAt,
+            ruleId: rule.ruleId,
+            ruleType: rule.ruleType,
+            policyDomain,
+            signals: signals.slice(index + 1),
+          };
+          request.onBeforeDispatch?.(nextContinuation);
           try {
             const result: AlertDispatchResult = await this.#dispatcher.dispatch(dispatch);
             if (result.state !== "suppressed") dispatched += 1;
+            await request.onProgress?.(nextContinuation);
           } catch (error: unknown) {
             errors.push(evaluationError(rule, policyDomain, "dispatch", error));
           }
+        }
+        if (signals.length > 0 || remaining !== undefined) {
+          await request.onProgress?.({
+            observedAt,
+            ruleId: rule.ruleId,
+            ruleType: rule.ruleType,
+            policyDomain,
+            signals: [],
+          });
         }
         await markEvaluated(
           this.#store,
@@ -321,6 +349,9 @@ export class AlertEvaluationEngine {
           new Date(observedAt),
           errors,
         );
+        if (signals.length > 0 || remaining !== undefined) {
+          await request.onProgress?.(null);
+        }
       }
     }
 
