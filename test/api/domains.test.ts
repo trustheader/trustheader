@@ -1338,6 +1338,84 @@ describe("domain onboarding actions", () => {
       data: { publication: { status: "confirmed" } },
     });
   });
+  it("reports whether provider DNS publication is configured in domain detail without exposing credentials", async () => {
+    const unconfigured = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid"),
+      dependencies({ domains: store([row()]) }),
+    );
+    expect(unconfigured.status).toBe(200);
+    expect(await dataOf(unconfigured)).toMatchObject({
+      domain: { domain: "other.invalid", providerDnsConfigured: false },
+    });
+
+    const configured = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid"),
+      dependencies({
+        domains: store([row()]),
+        providerDns: {
+          listZones: async () => [],
+          listRecords: async () => [],
+          createRecord: async () => {},
+        },
+      }),
+    );
+    expect(configured.status).toBe(200);
+    const bodyText = await configured.text();
+    expect(JSON.parse(bodyText).data.domain.providerDnsConfigured).toBe(true);
+    expect(bodyText).not.toContain("listZones");
+  });
+  it("returns out-of-scope and manual fallback outcomes from provider-dns", async () => {
+    const outOfScopeResponse = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/provider-dns", "POST"),
+      dependencies({
+        domains: store([row()]),
+        accessVerification: {
+          verifyToken: async () =>
+            attachAccessAuthorization(
+              {},
+              {
+                identityKey: "test",
+                role: "operator",
+                source: "identity-role",
+                bootstrapOpen: false,
+              },
+            ),
+        },
+        providerDns: {
+          listZones: async () => [{ id: "unrelated", name: "unrelated.invalid" }],
+          listRecords: async () => [],
+          createRecord: async () => {},
+        },
+      }),
+    );
+    expect(outOfScopeResponse.status).toBe(200);
+    expect(await dataOf(outOfScopeResponse)).toMatchObject({
+      publication: { status: "zone-not-in-scope", domain: "other.invalid" },
+    });
+
+    const fallbackResponse = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/provider-dns", "POST"),
+      dependencies({
+        domains: store([row()]),
+        accessVerification: {
+          verifyToken: async () =>
+            attachAccessAuthorization(
+              {},
+              {
+                identityKey: "test",
+                role: "operator",
+                source: "identity-role",
+                bootstrapOpen: false,
+              },
+            ),
+        },
+      }),
+    );
+    expect(fallbackResponse.status).toBe(200);
+    expect(await dataOf(fallbackResponse)).toMatchObject({
+      publication: { status: "raw-records", reason: "provider-unavailable" },
+    });
+  });
   it("reads all delegated names without assuming certificate readiness", async () => {
     const { post, query } = setup("admin", true);
     const response = await post("hosted-mta-sts");

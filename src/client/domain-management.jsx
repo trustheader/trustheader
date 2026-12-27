@@ -32,6 +32,7 @@ import {
   hasDomainChanges,
   isMtastsInitialState,
   isMtastsPreview,
+  isProviderDnsPublication,
   needsManualVerification,
 } from "./domain-management/model.js";
 import {
@@ -45,6 +46,7 @@ import {
   fetchMtastsPolicy,
   fetchMtastsPreview,
   patchDomain,
+  publishProviderDns,
   updateMtastsPolicy,
 } from "./domain-management/requests.js";
 import { FormValidationError, useFormValidation } from "./form-validation.jsx";
@@ -434,6 +436,8 @@ export default function DomainManagement({
   // The last check of this domain. Without one, the loaded domain has its own verification.
   const [verified, setVerified] = useState(null);
   const [verifying, setVerifying] = useState(false);
+  const [publishingProviderDns, setPublishingProviderDns] = useState(false);
+  const [providerPublication, setProviderPublication] = useState(null);
   const [busy, setBusy] = useState(false);
   const [addMode, setAddMode] = useState("single");
   const [draftDomain, setDraftDomain] = useState("");
@@ -773,11 +777,59 @@ export default function DomainManagement({
         ),
     ).finally(() => setVerifying(false));
   };
+  const publishDomainDns = (domain) => {
+    const expectedGeneration = actionGeneration.current + 1;
+    const isCurrent = () =>
+      mounted.current &&
+      actionGeneration.current === expectedGeneration &&
+      selectedDomain.current === domain;
+    setPublishingProviderDns(true);
+    setProviderPublication(null);
+    void run(
+      async () => {
+        const data = await publishProviderDns(domain);
+        if (!isCurrent()) return;
+        if (!isProviderDnsPublication(data?.publication)) {
+          throw new Error("The provider DNS publication response was invalid.");
+        }
+        setProviderPublication({
+          domain,
+          status: data.publication.status,
+          publication: data.publication,
+        });
+        if (data.publication.status === "confirmed") {
+          try {
+            const verifiedData = await checkDomainDns(domain);
+            if (!isCurrent()) return;
+            const fresh = await loadDomainDetail(domain);
+            if (!isCurrent()) return;
+            loadedDetail.setData(fresh);
+            setChangeDraft(null);
+            setVerified({ domain, verification: verifiedData.verification });
+          } catch {
+            // Keep the provider outcome; independent verification can be retried manually.
+          }
+        }
+      },
+      (cause) => {
+        if (isCurrent()) {
+          setProviderPublication({
+            domain,
+            status: "error",
+            error: errorMessage(cause, "Provider DNS publication failed."),
+          });
+        }
+      },
+    ).finally(() => {
+      if (mounted.current) setPublishingProviderDns(false);
+    });
+  };
   const removeDomain = (domain) =>
     void run(async () => {
       const data = await deleteDomain(domain);
       onDomainRemoved(domain);
       setChangeDraft(null);
+      setProviderPublication(null);
       setRemoveConfirmationOpen(false);
       setNotice({ tone: "info", text: data.removal.summary });
       navigate("/domains");
@@ -997,7 +1049,12 @@ export default function DomainManagement({
           }
           busy={busy}
           verifying={verifying}
+          publishingProviderDns={publishingProviderDns}
+          providerPublication={
+            providerPublication?.domain === detail.domain ? providerPublication : null
+          }
           onVerify={() => verifyDomain(detail.domain)}
+          onPublishProviderDns={() => publishDomainDns(detail.domain)}
           onRemove={() => removeDomain(detail.domain)}
           editDraft={editDraft}
           onEditChange={updateEditDraft}

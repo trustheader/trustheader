@@ -46,6 +46,10 @@ export function checkDomainDns(domain) {
   return apiRequest(`${domainPath(domain)}/verify`, { method: "POST" });
 }
 
+export function publishProviderDns(domain, request) {
+  return apiRequest(`${domainPath(domain)}/provider-dns`, { method: "POST" }, request);
+}
+
 export function fetchMtastsPreview(domain, signal) {
   return apiRequest(`/api/v1/mta-sts/preview?policyDomain=${encodeURIComponent(domain)}`, {
     signal,
