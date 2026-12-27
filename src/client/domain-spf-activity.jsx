@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { CopyButton } from "./copy-button.jsx";
 import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
 import { pageDomain, requestData, SurfaceError, useLoad } from "./surface-shared.jsx";
 
@@ -115,12 +116,19 @@ export function SpfActivityResults({ activity }) {
         {activity.prunePreview.record === null ? (
           <p>A preview is unavailable until one valid SPF record can be read.</p>
         ) : (
-          <pre
-            className="min-w-0 overflow-x-auto border-y border-border bg-surface px-4 py-3 text-xs"
-            aria-label="SPF prune preview"
-          >
-            {activity.prunePreview.record}
-          </pre>
+          <div className="grid min-w-0 justify-items-start gap-2">
+            <pre
+              className="w-full min-w-0 overflow-x-auto border-y border-border bg-surface px-4 py-3 text-xs"
+              aria-label="SPF prune preview"
+            >
+              {activity.prunePreview.record}
+            </pre>
+            <CopyButton
+              key={activity.prunePreview.record}
+              name="reduced SPF record"
+              value={activity.prunePreview.record}
+            />
+          </div>
         )}
         {activity.prunePreview.removedTerms.length === 0 ? (
           <p>No terms qualify for a none-observed preview in this window.</p>

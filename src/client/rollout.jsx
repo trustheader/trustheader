@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { rolloutRecordCopy } from "../shared/operator-copy.ts";
+import { CopyButton } from "./copy-button.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import {
   Button,
@@ -438,8 +439,13 @@ function NextRecord({ assessment }) {
           <dl className="grid min-w-0 gap-3 border border-border bg-canvas p-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             <div className="min-w-0">
               <dt>DNS name</dt>
-              <dd>
+              <dd className="mt-1 grid min-w-0 justify-items-start gap-2">
                 <code className="[overflow-wrap:anywhere]">{nextAction.recordName}</code>
+                <CopyButton
+                  key={nextAction.recordName}
+                  name={`${nextAction.recordName} DNS name`}
+                  value={nextAction.recordName}
+                />
               </dd>
             </div>
             <div>
@@ -450,8 +456,13 @@ function NextRecord({ assessment }) {
             </div>
             <div className="min-w-0">
               <dt>Value</dt>
-              <dd>
+              <dd className="mt-1 grid min-w-0 justify-items-start gap-2">
                 <code className="[overflow-wrap:anywhere]">{nextAction.recordValue}</code>
+                <CopyButton
+                  key={nextAction.recordValue}
+                  name={`${nextAction.recordName} DNS value`}
+                  value={nextAction.recordValue}
+                />
               </dd>
             </div>
           </dl>
@@ -711,6 +722,18 @@ function SenderRemediation({ remediation }) {
               <p className="[overflow-wrap:anywhere]">
                 <code>{record.recordName}</code> {record.recordType} <code>{record.value}</code>
               </p>
+              <div className="flex flex-wrap gap-2">
+                <CopyButton
+                  key={`name:${record.recordName}`}
+                  name={`${record.recordName} DNS name (${remediation.sourceIp})`}
+                  value={record.recordName}
+                />
+                <CopyButton
+                  key={`value:${record.value}`}
+                  name={`${record.recordName} DNS value (${remediation.sourceIp})`}
+                  value={record.value}
+                />
+              </div>
               <p className="text-sm text-ink-muted">
                 Evidence observed {formatDate(record.observedAt)}.
               </p>
