@@ -39,6 +39,8 @@ Checks run in a fixed order: a topological sort over the prerequisite graph, wit
 check ID (`src/assessment/registry.ts:215`). A cycle in the prerequisite graph is also a hard
 construction-time error.
 
+SPF checks share their DNS tree analysis within one assessment run. A later run reads DNS again.
+
 ## The finding contract
 
 Every check returns exactly one `Finding` (`src/shared/types.ts:83`): `checkId`, `status`,

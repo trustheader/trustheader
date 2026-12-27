@@ -61,6 +61,9 @@ available, affected messages is `null`, not zero. A stricter policy recommendati
 the concrete affected senders and all blocker remediation are reviewed. TrustHeader does not publish
 DNS from this assessment.
 
+In Rollout, you can copy the proposed DNS name and value and any exact sender remediation records
+shown for a source. Review the records before publishing them in your DNS.
+
 ## Contract checks
 
 Focused projection tests pin all four readiness states, the 30-day boundary, unknown evidence,
