@@ -1,5 +1,6 @@
 import type { DnsResponse, RecordType, Resolver } from "../../../shared/resolver";
 import type { AssessmentExecutionContext } from "../../context";
+import { getAssessmentRunStore } from "../../registry";
 import { decodeTxtPresentation, readTxtAnswer } from "../txt";
 import {
   type ParsedSpfRecord,
@@ -125,7 +126,42 @@ const ADDRESS_LOOKUP_LIMIT = 10;
 const MAX_PTR_SOURCE_IPS = 20;
 const FLATTENED_IP_MECHANISM_THRESHOLD = 5;
 
+const spfRunCacheKey = {};
+
 export async function analyzeSpf(context: SpfAssessmentContext): Promise<SpfAnalysis> {
+  const runCache = getAssessmentRunStore(
+    spfRunCacheKey,
+    () => new Map<Resolver, Map<string, Promise<SpfAnalysis>>>(),
+  );
+  if (runCache === undefined) {
+    return performAnalyzeSpf(context);
+  }
+
+  const domain = normalizeDomain(context.domain);
+  const observedSourceIps = [...new Set(context.observedSourceIps ?? [])];
+  const cacheKey = JSON.stringify([domain, observedSourceIps]);
+  let byKey = runCache.get(context.resolver);
+  if (byKey === undefined) {
+    byKey = new Map<string, Promise<SpfAnalysis>>();
+    runCache.set(context.resolver, byKey);
+  }
+  const cached = byKey.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const analysis = performAnalyzeSpf(context).then(
+    (result) => result,
+    (error: unknown) => {
+      byKey.delete(cacheKey);
+      throw error;
+    },
+  );
+  byKey.set(cacheKey, analysis);
+  return analysis;
+}
+
+async function performAnalyzeSpf(context: SpfAssessmentContext): Promise<SpfAnalysis> {
   const state: MutableAnalysis = {
     lookupCount: 0,
     lookupLimitExceeded: false,
