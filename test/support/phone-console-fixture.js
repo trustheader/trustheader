@@ -86,6 +86,7 @@ const traffic = (messageVolume, alignedPassRate, sendingSources) => ({
 });
 const responses = new Map([
   ["/api/v1/instance", { demoMode: false }],
+  ["/api/v1/viewer", { viewer: { identity: "operator@example.invalid", role: "operator" } }],
   ["/api/v1/domains", { domains }],
   [
     "/api/v1/overview",

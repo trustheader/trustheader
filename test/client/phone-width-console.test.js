@@ -607,7 +607,7 @@ it.each([390, 768, 1023])(
   async (width) => {
     await withPage(width, async (page) => {
       const identity = "operator@example.invalid";
-      await page.route("**/api/v1/overview", (route) =>
+      await page.route("**/api/v1/viewer", (route) =>
         route.fulfill({ json: { status: "ok", data: { viewer: { identity, role: "operator" } } } }),
       );
       await open(

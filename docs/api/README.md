@@ -45,6 +45,7 @@ and the artifact.
 | Group | Covers |
 |---|---|
 | Overview | `/api/v1/overview` - the dashboard landing summary. |
+| Viewer | `/api/v1/viewer` - verified caller identity and resolved role. |
 | Domains | `/api/v1/domains` and `/api/v1/domains/:domain` - monitored-domain CRUD, verification, hosted SPF, MTA-STS transitions, RDAP registration and the delegation-exit bundle. |
 | Reports | `/api/v1/reports`, its detail, raw and evidence sub-routes, and the authenticity-override toggle. |
 | Failure reports | `/api/v1/failure-reports` tenant-scoped listing/detail and per-report complete raw-plus-derived deletion; domain purge is separately bounded. |

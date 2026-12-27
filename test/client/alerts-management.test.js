@@ -89,7 +89,7 @@ it("edits alert settings with structured controls and guards channel actions", a
             contentType: "application/javascript",
             body: result.outputFiles[0].text,
           });
-        case "/api/v1/overview":
+        case "/api/v1/viewer":
           return ok({ viewer: { identity: "operator@example.invalid", role: "operator" } });
         case "/api/v1/alerts/rules":
           return ok({ rules: [rule] });

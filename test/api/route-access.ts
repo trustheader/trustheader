@@ -38,6 +38,7 @@ export const READ_ACCESS = {
   "GET /api/v1/search": "viewer",
   "GET /api/v1/pending-changes": "viewer",
   "GET /api/v1/instance": "viewer",
+  "GET /api/v1/viewer": "viewer",
   "GET /api/v1/overview": "viewer",
   "GET /api/v1/reports": "viewer",
   "GET /api/v1/reports/:reportId": "viewer",

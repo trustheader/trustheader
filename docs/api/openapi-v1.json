@@ -4281,6 +4281,56 @@
         }
       }
     },
+    "/api/v1/viewer": {
+      "get": {
+        "operationId": "getViewer",
+        "description": "Returns the verified caller identity and resolved role without loading dashboard data.",
+        "responses": {
+          "200": {
+            "description": "The verified caller identity and role, when the role can be resolved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SuccessEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "viewer": {
+                              "type": "object",
+                              "required": ["identity", "role"],
+                              "properties": {
+                                "identity": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "role": {
+                                  "enum": ["admin", "operator", "viewer"]
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
     "/api/v1/search": {
       "get": {
         "operationId": "searchOperatorEntities",

@@ -207,6 +207,7 @@ describe("API v1 routing and authentication", () => {
       { method: "POST", path: "/api/v1/proof-dns/teardown" },
       { method: "POST", path: "/api/v1/proof-dns/hosted-spf-fixture-teardown" },
       { method: "GET", path: "/api/v1/instance" },
+      { method: "GET", path: "/api/v1/viewer" },
       { method: "GET", path: "/api/v1/overview" },
       { method: "GET", path: "/api/v1/reports" },
       { method: "GET", path: "/api/v1/reports/import-status" },
