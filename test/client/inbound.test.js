@@ -114,6 +114,19 @@ describe("inbound read surfaces", () => {
     expect(markup).toContain("undeliverable notice to the operator");
   });
 
+  it("keeps the privacy boundary visible outside collapsed evidence notes on setup", () => {
+    const markup = renderToStaticMarkup(createElement(InboundSetupPage));
+    const details = markup.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/u);
+
+    expect(markup).toContain('data-inbound-privacy="body-discard"');
+    expect(details, "expected collapsed evidence notes on inbound setup").not.toBeNull();
+    expect(details?.[1]).toContain("data-inbound-evidence-notes");
+    expect(details?.[1]).not.toMatch(/\bopen(?:\s|=|$)/u);
+    expect(details?.[2]).toContain('data-inbound-copy-mechanisms="explained"');
+    expect(details?.[2]).toContain('data-inbound-coverage="carried-sealed-chain-survival"');
+    expect(details?.[2]).not.toContain('data-inbound-privacy="body-discard"');
+  });
+
   it("accepts the complete shape-only correspondent response and rejects invalid counters", () => {
     const response = {
       status: "ok",
