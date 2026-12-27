@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.3](https://github.com/trustheader/trustheader/compare/v1.2.2...v1.2.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **ingest:** pin Worker CPU limit and log inbound extraction timing ([#310](https://github.com/trustheader/trustheader/issues/310)) ([c4e9f50](https://github.com/trustheader/trustheader/commit/c4e9f50a4cacfb60cc1efae033f55c5ad8c603c5))
+
+
+### Miscellaneous
+
+* **deps:** update dependency rknightion/.github to v1.69.7 ([#309](https://github.com/trustheader/trustheader/issues/309)) ([f6723d0](https://github.com/trustheader/trustheader/commit/f6723d0eab068b2e4d0bba4afe2d7b9bee7ee72c))
+
 ## [1.2.2](https://github.com/trustheader/trustheader/compare/v1.2.1...v1.2.2) (2026-12-27)
 
 
