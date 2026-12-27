@@ -343,7 +343,11 @@ async function loadTopSources(
          ${messageTotalSql("row.count")} AS message_count,
          ${messageTotalSql(`CASE
            WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
-             THEN row.count ELSE 0 END`)} AS aligned_message_count
+             THEN row.count ELSE 0 END`)} AS aligned_message_count,
+         TOTAL(row.count) AS message_weight,
+         TOTAL(CASE
+           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+             THEN row.count ELSE 0 END) AS aligned_message_weight
        FROM dmarc_row AS row
        INNER JOIN report
          ON report.tenant_id = row.tenant_id AND report.id = row.report_id
@@ -367,13 +371,27 @@ async function loadTopSources(
     .all();
   return result.results.map((value) => {
     const row = tenantRow(value, tenantId, "scheduled export source summary");
+    const messageCount = nonnegativeInteger(
+      row.message_count,
+      "scheduled export source message count",
+    );
+    const alignedMessageCount = nonnegativeInteger(
+      row.aligned_message_count,
+      "scheduled export source aligned message count",
+    );
+    const messageWeight =
+      row.message_weight === undefined
+        ? messageCount
+        : nonnegativeWeight(row.message_weight, "scheduled export source message weight");
+    const alignedMessageWeight =
+      row.aligned_message_weight === undefined
+        ? alignedMessageCount
+        : nonnegativeWeight(row.aligned_message_weight, "scheduled export source aligned weight");
     return {
       name: nonemptyString(row.source_name, "scheduled export source name"),
-      messageCount: nonnegativeInteger(row.message_count, "scheduled export source message count"),
-      alignedMessageCount: nonnegativeInteger(
-        row.aligned_message_count,
-        "scheduled export source aligned message count",
-      ),
+      messageCount,
+      alignedMessageCount,
+      alignedPassRate: messageWeight === 0 ? null : alignedMessageWeight / messageWeight,
     };
   });
 }

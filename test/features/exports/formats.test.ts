@@ -238,4 +238,38 @@ describe("scheduled report formats", () => {
     expect(report).not.toContain(">0<");
     expect(report).not.toContain("0%");
   });
+
+  it("uses explicit top-source alignedPassRate when present and falls back to counts when omitted", () => {
+    const report = renderStakeholderSummary({
+      ...snapshot,
+      topSources: [
+        {
+          name: "Oversized Mailer",
+          messageCount: Number.MAX_SAFE_INTEGER,
+          alignedMessageCount: 6_000_000_000_000_000,
+          alignedPassRate: 0.5,
+        },
+        {
+          name: "Legacy Mailer",
+          messageCount: 200,
+          alignedMessageCount: 150,
+        },
+        {
+          name: "Unmeasured Mailer",
+          messageCount: 0,
+          alignedMessageCount: 0,
+          alignedPassRate: null,
+        },
+      ],
+    });
+
+    expect(report).toContain(
+      "<strong>Oversized Mailer</strong> — 9,007,199,254,740,991 messages; 50% aligned",
+    );
+    expect(report).not.toContain("66.61% aligned");
+    expect(report).toContain("<strong>Legacy Mailer</strong> — 200 messages; 75% aligned");
+    expect(report).toContain(
+      "<strong>Unmeasured Mailer</strong> — 0 messages; alignment not measured",
+    );
+  });
 });

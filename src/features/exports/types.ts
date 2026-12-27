@@ -106,6 +106,8 @@ export interface ExportSourceSummary {
   readonly name: string;
   readonly messageCount: number;
   readonly alignedMessageCount: number;
+  /** A fraction from 0 through 1, or null when no conclusion is possible. */
+  readonly alignedPassRate?: number | null;
 }
 
 export interface ExportPreviousPeriodSummary {
