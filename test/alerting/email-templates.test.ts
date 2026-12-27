@@ -143,11 +143,11 @@ const parityFacts: Readonly<Record<AlertEmailTemplateKind, readonly string[]>> =
   "policy-downgrade": ["v=DMARC1; p=reject", "v=DMARC1; p=none"],
   "failure-spike": ["SPF", "3.4×", "11.2%"],
   "tls-delivery": ["certificate-expired", "mx1.example.com", "17"],
-  "no-report": ["Quiet since", "2026-08-18T10:00:00.000Z"],
+  "no-report": ["Quiet since", "18 Aug 2026, 10:00 UTC"],
   incident: ["Domain renewal due", "Check the renewal date."],
   "generic-alert": ["synthetic-event", "All monitored domains"],
-  "scheduled-export": ["summary.html", "2026-08-18T00:00:00.000Z"],
-  "daily-digest": ["New sender needs review", "2026-08-18T00:00:00.000Z"],
+  "scheduled-export": ["summary.html", "18 Aug 2026, 00:00 UTC"],
+  "daily-digest": ["New sender needs review", "18 Aug 2026, 00:00 UTC"],
 };
 
 describe("TrustHeader email templates", () => {
@@ -247,7 +247,7 @@ describe("TrustHeader email templates", () => {
       links,
     );
 
-    expect(rendered.text).toContain("Period: [Unavailable, Unavailable)");
+    expect(rendered.text).toContain("Period: Unavailable");
     expect(rendered.text).toContain("Downloads:\n- Unavailable");
     expect(rendered.text).not.toContain("Artifacts: 0");
     expect(rendered.html).toContain("Unavailable");
@@ -288,7 +288,7 @@ describe("TrustHeader email templates", () => {
     expect(rendered.html).toContain("Daily digest");
     expect(rendered.html).not.toContain("Weekly");
     expect(rendered.text).toContain(
-      "Collection window: [2026-08-18T00:00:00.000Z, 2026-08-19T00:00:00.000Z)",
+      "Collection window: 18 Aug 2026, 00:00 UTC to 19 Aug 2026, 00:00 UTC",
     );
     expect(rendered.text).toContain("https://app.example.invalid/sources/192.0.2.12");
   });
@@ -682,7 +682,7 @@ describe("TrustHeader email templates", () => {
 
     expect(alertEmailTemplateKind(event)).toBe("no-report");
     expect(rendered.text).toContain("example.invalid");
-    expect(rendered.text).toContain("Quiet since: 2026-08-20T10:11:12.000Z");
+    expect(rendered.text).toContain("Quiet since: 20 Aug 2026, 10:11:12 UTC");
     expect(rendered.text).not.toContain("must not render");
 
     const unavailable = renderAlertDispatchEmail({ ...event, detail: "{}" }, links);
@@ -752,7 +752,7 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).toContain("example.invalid");
     expect(rendered.text).toContain("Authentication failure spike");
     expect(rendered.text).toContain("Ingest pipeline health");
-    expect(rendered.text).toContain("Quiet since: 2026-08-18T10:00:00.000Z");
+    expect(rendered.text).toContain("Quiet since: 18 Aug 2026, 10:00 UTC");
     expect(rendered.text).not.toContain("hostile raw report detail");
     expect(rendered.text).not.toContain('{"');
   });
@@ -797,7 +797,7 @@ describe("TrustHeader email templates", () => {
     expect(preheader).toMatch(/domain with included findings/iu);
     expect(preheader).not.toContain("monitored domain");
     expect(rendered.text).toContain(
-      "Collection window: [2026-08-18T03:00:00.000Z, 2026-08-19T03:00:00.000Z)",
+      "Collection window: 18 Aug 2026, 03:00 UTC to 19 Aug 2026, 03:00 UTC",
     );
     for (const body of [rendered.html, rendered.text]) {
       expect(body).toMatch(/domains? with included findings/iu);
@@ -808,7 +808,7 @@ describe("TrustHeader email templates", () => {
       expect(body).not.toContain("half-open period");
       expect(body).toContain("alpha.example.invalid");
       expect(body).toContain("Authentication failure spike");
-      expect(body).toContain("Quiet since: 2026-08-18T10:00:00.000Z");
+      expect(body).toContain("Quiet since: 18 Aug 2026, 10:00 UTC");
     }
   });
 
@@ -841,7 +841,7 @@ describe("TrustHeader email templates", () => {
     expect(preheader).toMatch(/domains with included findings/iu);
     expect(preheader).not.toContain("0 monitored domains");
     expect(rendered.text).toContain(
-      "Collection window: [2026-08-18T03:00:00.000Z, 2026-08-19T03:00:00.000Z)",
+      "Collection window: 18 Aug 2026, 03:00 UTC to 19 Aug 2026, 03:00 UTC",
     );
     for (const body of [rendered.html, rendered.text]) {
       expect(body).toMatch(/domains with included findings/iu);
