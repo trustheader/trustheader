@@ -108,6 +108,7 @@ API = [
 Operations = [
     { "Quick start" = "operators/quick-start.md" },
     { "Self-hosting" = "operators/self-hosting.md" },
+    { "Docker Compose" = "operators/compose.md" },
     { "Data residency" = "operators/data-residency.md" },
     { "Secure relay" = "operators/secure-relay.md" },
     { "Configuration reference" = "operations/configuration.md" },

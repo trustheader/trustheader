@@ -12,6 +12,8 @@ default (`public`, `processor`, `ingest`, `report_auth_dns`, `app`), optionally 
 Cloudflare Container `smtp_probe` Worker when `--with-smtp-probe` is passed, and leaves the
 separately configured `mcp`, `relay_control` and `relay` Workers to manual deployment when needed.
 
+To run the experimental local runtime instead, see [Docker Compose](compose.md).
+
 ## Prerequisites
 
 Have all of these before starting:

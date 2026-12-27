@@ -28,11 +28,13 @@ behavior. It is not a blanket claim that every optional feature is implemented.
 | Retirement of `pct` | Implemented as a compatibility boundary, not as current policy. A legacy record may be inspected, but `pct` is warned as legacy; mixing it with current-only tags is invalid. A current RFC 9990 report carrying `<pct>` is retained with an `obsolete-pct` warning. The record tests (`test/assessment/checks/dmarc/record.test.ts`) and aggregate parser tests (`test/ingest/parse/aggregate.test.mjs`) prove those paths. |
 | Organisational-domain discovery | Implemented with the RFC 9989 DNS tree walk, capped at eight queries. DNS failures remain inconclusive rather than becoming a pass. The Public Suffix List is retained only as a legacy comparison. The tree-walk tests (`test/assessment/checks/dmarc/discovery.test.ts`) cover the cap, partial failures, `psd` stops, and comparison reporting. |
 
-TrustHeader is not an inbound mail receiver, so it does not apply `t` to the
+TrustHeader does not deliver inbound mail to user mailboxes, so it does not apply `t` to the
 disposition of a live message. It assesses and explains the published policy.
 It also does not offer a `pct` rollout control: RFC 9989 retired that mechanism,
 so legacy `pct` is visible for diagnosis but cannot drive a new rollout. Those
 boundaries are covered by the same record-policy tests (`test/assessment/checks/dmarc/record.test.ts`).
+The [record editor](readiness.md#blockers-and-remediation) preserves observed legacy sampling until
+you choose to remove it.
 
 ## RFC 9990 aggregate reporting
 

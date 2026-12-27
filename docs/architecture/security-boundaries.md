@@ -59,20 +59,12 @@ disabled. See [Read-only MCP access](../operators/mcp.md) for client setup and s
 ## The verification itself
 
 For a request under `/api/v1`, `app`'s request handler resolves the Access environment and calls the
-JWT verifier *before* any dependency wiring or routing happens — before a single repository, D1
-binding or coordinator is constructed (`src/workers/app.ts:144-160`). A verification failure at this
-point returns immediately; nothing downstream of it runs. Every concrete handler in `src/api/`
-(`domains.ts`, `alerts.ts`, `overview.ts`, `export.ts`, and the rest) independently repeats the same
-verification against the same resolved Access environment before it touches its own dependencies
-(for example `src/api/domains.ts:74`, `src/api/export.ts:78`). Precisely: this is not a single
-exclusive gate — it is a first gate ahead of dispatch, and a second, independent check inside every
-handler. The outer gate is what determines rate-limit admission and produces the config/auth failure
-response for the request as a whole; the inner, per-handler check means no handler is ever reachable
-by a code path that skips authentication, including a handler invoked directly rather than through
-the router.
+JWT verifier *before* dependency wiring and routing. A verification failure returns immediately.
+Handlers reuse the verified identity for the same request. When called independently, they verify
+the request before touching their dependencies (`src/workers/app.ts`, `src/security/access.ts`).
 
 The gate is implemented in `src/security/access.ts` using the `jose` library
-(`createRemoteJWKSet`, `jwtVerify`). It verifies:
+(`createRemoteJWKSet`, `jwtVerify`). For Cloudflare Access it verifies:
 
 - The token arrives in the `Cf-Access-Jwt-Assertion` header (constant `accessJwtHeader`,
   `src/security/access.ts:9`).
@@ -101,8 +93,7 @@ same in-code verification gate with asymmetric signing algorithms only (`RS*`, `
 `EdDSA`), a mandatory `kid` header, and required `aud`, `iss` and `exp` claims. Whenever an OIDC
 JWT carries a non-empty `email` claim, it must also carry strict boolean `email_verified: true`
 (failing closed with HTTP 403 `access-denied` otherwise) so unverified self-registered accounts
-cannot inherit email-based administrator or stored role assignments; tokens without an `email`
-claim still authenticate via their immutable `sub` claim where role resolution is not required.
+cannot inherit email-based administrator or stored role assignments.
 Configuring both Cloudflare Access and generic OIDC variables, omitting required settings, or
 supplying invalid or non-HTTPS URLs fails closed with `AccessConfigurationError` (HTTP 500
 `configuration-error`).
@@ -114,7 +105,7 @@ Three distinct outcomes exist, mapped to three different responses:
 | Condition | Exception | HTTP status |
 |---|---|---|
 | Team domain or audience missing, unreadable, or fails validation | `AccessConfigurationError` | 500, `configuration-error` |
-| No `Cf-Access-Jwt-Assertion` header, or it is blank | `AccessTokenMissingError` | 401, `authentication-required` |
+| Configured JWT header missing or blank | `AccessTokenMissingError` | 401, `authentication-required` |
 | Header present but the token fails verification (bad signature, wrong audience, wrong issuer, expired, algorithm mismatch) | any other error | 403, `access-denied` |
 
 Distinguishing these is safe to expose: none of the three responses reveals anything about the

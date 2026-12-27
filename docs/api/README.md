@@ -19,17 +19,17 @@ and shapes; treat this page as authoritative for how to read it.
 
 ## Authentication
 
-A request under `/api/v1` is verified against a Cloudflare Access JWT before any dependency is
-constructed: `app`'s request handler resolves the Access environment and verifies the assertion ahead
+A request under `/api/v1` is verified against the configured JWT before any dependency is
+constructed: `app`'s request handler resolves the authentication environment and verifies the assertion ahead
 of routing, so an unauthenticated or misconfigured request never reaches a repository or a database
-binding. Every concrete handler in `src/api/` then independently repeats that same verification
-before touching its own dependencies, so no handler is reachable by a path that skips authentication.
+binding. Handlers reuse that request's verified identity, or verify it when invoked independently,
+before touching their own dependencies.
 See [Security boundaries](../architecture/security-boundaries.md) for the full mechanism — the
 verified claims, the algorithm constraint, the header name, and the three-way failure mapping.
 
 Whether a deployment admits human single sign-on, service tokens, or both is an Access application
-policy decision. It is not implied by the OpenAPI security scheme, which only describes the assertion
-boundary itself.
+policy decision. Compose can also use generic OIDC; see [Docker Compose](../operators/compose.md).
+The OpenAPI security scheme describes the Cloudflare Access assertion boundary.
 
 State-changing requests must use an HTTP or HTTPS request URL. If sent, `Origin` must be a single
 valid origin matching the request URL, and `Sec-Fetch-Site` must be `same-origin` if present. A human
