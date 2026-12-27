@@ -356,7 +356,7 @@ async function importReport(
     await dependencies.queue.send(message);
   } catch {
     queued = false;
-    rejectedReason = "The archived report could not be queued; reprocess it from the archive.";
+    rejectedReason = "The archived report could not be queued; submit the file again.";
   }
   return apiSuccess(
     {
