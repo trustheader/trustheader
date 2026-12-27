@@ -442,6 +442,18 @@ function extractYamlSection(source, indent, key) {
   return body.join("\n");
 }
 
+function extractIntakeSection(composeYaml, key) {
+  const services = extractYamlSection(composeYaml, 0, "services");
+  if (!services) {
+    return null;
+  }
+  const intake = extractYamlSection(services, 2, "intake");
+  if (!intake) {
+    return null;
+  }
+  return extractYamlSection(intake, 4, key);
+}
+
 function extractIntakeHealthcheck(composeYaml) {
   const services = extractYamlSection(composeYaml, 0, "services");
   if (!services) {
@@ -456,6 +468,45 @@ function extractIntakeHealthcheck(composeYaml) {
     return inlineMatch[1];
   }
   return extractYamlSection(intake, 4, "healthcheck");
+}
+
+function stripYamlScalarQuotes(rawValue) {
+  const trimmed = rawValue.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function interpolateComposeValue(rawValue, env) {
+  return stripYamlScalarQuotes(rawValue).replace(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:-|-)([^}]*))?\}/gu,
+    (_match, name, operator, fallback = "") => {
+      const value = env[name];
+      if (operator === ":-") {
+        return value !== undefined && value !== "" ? value : fallback;
+      }
+      if (operator === "-") {
+        return value !== undefined ? value : fallback;
+      }
+      return value ?? "";
+    },
+  );
+}
+
+function extractYamlListItems(sectionBody) {
+  return sectionBody
+    .split(/\r?\n/)
+    .map((line) => line.match(/^\s*-\s*(.+?)\s*(?:#.*)?$/)?.[1] ?? null)
+    .filter((item) => item !== null);
+}
+
+function extractComposeEnvVar(sectionBody, key) {
+  const pattern = new RegExp(`^\\s*${key}:\\s*(.+?)\\s*(?:#.*)?$`, "m");
+  return sectionBody.match(pattern)?.[1] ?? null;
 }
 
 describe("self-hosted compose definitions", () => {
@@ -485,5 +536,54 @@ describe("self-hosted compose definitions", () => {
     const smtpIntake = smtpServices ? extractYamlSection(smtpServices, 2, "intake") : null;
     expect(smtpIntake).not.toBeNull();
     expect(smtpIntake).not.toMatch(/^\s*healthcheck:/m);
+  });
+
+  it("maps the SMTP overlay container port to SMTP_PORT so custom listener ports remain reachable", async () => {
+    const [composeYaml, smtpComposeYaml] = await Promise.all([
+      readFile(
+        fileURLToPath(new URL("../../deploy/compose/compose.yaml", import.meta.url)),
+        "utf8",
+      ),
+      readFile(
+        fileURLToPath(new URL("../../deploy/compose/compose.smtp.yaml", import.meta.url)),
+        "utf8",
+      ),
+    ]);
+
+    const baseIntakeEnv = extractIntakeSection(composeYaml, "environment");
+    const smtpIntakePorts = extractIntakeSection(smtpComposeYaml, "ports");
+    expect(baseIntakeEnv).not.toBeNull();
+    expect(smtpIntakePorts).not.toBeNull();
+
+    const baseSmtpPortExpr = extractComposeEnvVar(baseIntakeEnv ?? "", "SMTP_PORT");
+    expect(baseSmtpPortExpr).not.toBeNull();
+
+    const portSpecs = extractYamlListItems(smtpIntakePorts ?? "");
+    expect(portSpecs).toHaveLength(1);
+
+    for (const [env, expectedBinding, expectedPort] of [
+      [{}, "127.0.0.1:2525", 2525],
+      [{ SMTP_PORT: "2526" }, "127.0.0.1:2525", 2526],
+      [{ SMTP_PORT: "2526", SMTP_BIND: "127.0.0.1:2526" }, "127.0.0.1:2526", 2526],
+    ]) {
+      const resolvedPortExpr = interpolateComposeValue(baseSmtpPortExpr ?? "", env);
+      const intakeConfig = loadIntakeConfig({
+        INTAKE_TOKEN: "synthetic-token",
+        SMTP_ENABLED: "true",
+        SMTP_PORT: resolvedPortExpr,
+      });
+      const resolvedMapping = interpolateComposeValue(portSpecs[0] ?? "", env);
+      const separatorIndex = resolvedMapping.lastIndexOf(":");
+      expect(separatorIndex).toBeGreaterThan(0);
+
+      const hostBinding = resolvedMapping.slice(0, separatorIndex);
+      const containerPort = Number(
+        resolvedMapping.slice(separatorIndex + 1).replace(/\/(tcp|udp)$/u, ""),
+      );
+
+      expect(hostBinding).toBe(expectedBinding);
+      expect(containerPort).toBe(expectedPort);
+      expect(containerPort).toBe(intakeConfig.smtp?.port);
+    }
   });
 });
