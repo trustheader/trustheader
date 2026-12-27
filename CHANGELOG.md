@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.2.1](https://github.com/trustheader/trustheader/compare/v1.2.0...v1.2.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **client:** prefix alert edit labels and announce dynamic updates ([#305](https://github.com/trustheader/trustheader/issues/305)) ([7621402](https://github.com/trustheader/trustheader/commit/7621402c37615070e4d0161b4ce95693c0533466))
+* **compose:** map SMTP overlay target port to SMTP_PORT ([#303](https://github.com/trustheader/trustheader/issues/303)) ([f0523a2](https://github.com/trustheader/trustheader/commit/f0523a2dcb130fb0137053b10c3a8da6e4be5400))
+
+
+### Documentation
+
+* refresh documentation for changes since ede714bd16d4 ([#297](https://github.com/trustheader/trustheader/issues/297)) ([384d042](https://github.com/trustheader/trustheader/commit/384d042d0107f92625131c9f3b0beed4034c6edf))
+
+
+### Miscellaneous
+
+* **deps:** update dependency workerd to v1.20261223.1 ([#300](https://github.com/trustheader/trustheader/issues/300)) ([9c133d5](https://github.com/trustheader/trustheader/commit/9c133d58e118cf189fbdc1c8b45092bb143c115a))
+* **deps:** update rknightion/.github action to v1.69.1 ([#299](https://github.com/trustheader/trustheader/issues/299)) ([60d4ac9](https://github.com/trustheader/trustheader/commit/60d4ac909891a70819115d04b386ddeb0b262b3d))
+
 ## [1.2.0](https://github.com/trustheader/trustheader/compare/v1.1.8...v1.2.0) (2026-12-27)
 
 
