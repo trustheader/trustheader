@@ -5,6 +5,7 @@ import type {
   ApiAssessmentRunSummary,
   AssessmentListQuery,
 } from "../../api/repository";
+import { messageTotalSql } from "../../data/message-counts";
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import type { ReportInclusionOrigin } from "../../shared/types";
 import type { SelectorDiscoveryClaim, SelectorSnapshotInput } from "./selector-health";
@@ -105,8 +106,8 @@ const selectorPassRateSql = `
     END AS inclusion_origin,
     MIN(auth.period_start) AS first_seen,
     MAX(auth.period_end) AS last_seen,
-    SUM(CASE WHEN auth.passed = 1 THEN auth.count ELSE 0 END) AS pass_messages,
-    SUM(auth.count) AS total_messages
+    ${messageTotalSql("CASE WHEN auth.passed = 1 THEN auth.count ELSE 0 END")} AS pass_messages,
+    ${messageTotalSql("auth.count")} AS total_messages
   FROM auth
   LEFT JOIN report_authenticity_override AS latest_override
     ON latest_override.tenant_id = auth.tenant_id
@@ -170,7 +171,7 @@ const complianceTrendSql = `
     evaluated.aligned_outcome AS policy_evaluated_dkim,
     evaluated.aligned_outcome AS policy_evaluated_spf,
     evaluated.inclusion_origin,
-    SUM(evaluated.count) AS message_count
+    ${messageTotalSql("evaluated.count")} AS message_count
   FROM evaluated
   WHERE evaluated.aligned_outcome IS NOT NULL
   GROUP BY

@@ -1,3 +1,4 @@
+import { messageTotalSql } from "../../data/message-counts";
 import { prepareTenantScoped } from "../../data/tenant";
 import {
   EFFECTIVE_SOURCE_DECISION,
@@ -161,18 +162,19 @@ const NEW_SENDER_QUERY_BASE = `
       row.tenant_id,
       report.policy_domain,
       row.source_ip,
-      SUM(row.count) AS message_count,
-      SUM(CASE WHEN lower(row.dkim_evaluated) = 'pass' THEN row.count ELSE 0 END)
+      TOTAL(row.count) AS message_weight,
+      ${messageTotalSql("row.count")} AS message_count,
+      ${messageTotalSql("CASE WHEN lower(row.dkim_evaluated) = 'pass' THEN row.count ELSE 0 END")}
         AS dkim_pass_messages,
-      SUM(CASE WHEN lower(row.spf_evaluated) = 'pass' THEN row.count ELSE 0 END)
+      ${messageTotalSql("CASE WHEN lower(row.spf_evaluated) = 'pass' THEN row.count ELSE 0 END")}
         AS spf_pass_messages,
-      SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
+      ${messageTotalSql(`CASE WHEN report.authenticity_effective_disposition = 'include'
         AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
-        THEN row.count ELSE 0 END) AS authentically_included_messages,
-      SUM(CASE WHEN report.authenticity_effective_disposition = 'include'
-        AND latest_override.decision = 'include' THEN row.count ELSE 0 END)
+        THEN row.count ELSE 0 END`)} AS authentically_included_messages,
+      ${messageTotalSql(`CASE WHEN report.authenticity_effective_disposition = 'include'
+        AND latest_override.decision = 'include' THEN row.count ELSE 0 END`)}
         AS operator_included_messages,
-      SUM(CASE WHEN report.authenticity_effective_disposition IS NULL THEN row.count ELSE 0 END)
+      ${messageTotalSql("CASE WHEN report.authenticity_effective_disposition IS NULL THEN row.count ELSE 0 END")}
         AS unassessed_messages
     FROM dmarc_row AS row
     JOIN report
@@ -241,7 +243,7 @@ const NEW_SENDER_QUERY_BASE = `
           CAST(?6 AS TEXT) || ':' || candidate.policy_domain ||
           ':new-sender:' || candidate.source_ip
     )
-  ORDER BY candidate.message_count DESC, candidate.source_ip
+  ORDER BY candidate.message_weight DESC, candidate.source_ip
 `;
 
 const NEW_SENDER_QUERY = `${NEW_SENDER_QUERY_BASE}  LIMIT 1`;

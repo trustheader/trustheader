@@ -6,6 +6,7 @@ import {
 } from "../../assessment/checks/spf/analyzer";
 import type { SpfMechanism } from "../../assessment/checks/spf/parser";
 import { readTxtAnswer } from "../../assessment/checks/txt";
+import { addMessages } from "../../data/message-counts";
 import type { DnsResponse, RecordType, ResolveOpts, Resolver } from "../../shared/resolver";
 import type { SpfSourceObservation } from "./repository";
 
@@ -255,7 +256,7 @@ function frozenTerm(input: {
       Object.freeze({
         key: observation.entityKey,
         name: observation.entityName,
-        messageCount: (current?.messageCount ?? 0) + observation.messageCount,
+        messageCount: addMessages(current?.messageCount ?? 0, observation.messageCount),
       }),
     );
   }
@@ -269,7 +270,7 @@ function frozenTerm(input: {
     term: input.term,
     kind: input.kind,
     evidence: input.evidence,
-    messageCount: ordered.reduce((sum, entity) => sum + entity.messageCount, 0),
+    messageCount: ordered.reduce((sum, entity) => addMessages(sum, entity.messageCount), 0),
     entities: Object.freeze(ordered),
     removableFromRoot: input.removableFromRoot && input.evidence === "none-observed",
   });
