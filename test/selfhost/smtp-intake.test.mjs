@@ -466,4 +466,209 @@ describe("self-hosted SMTP intake listener", () => {
     expect(await nextClient.readReply()).toMatch(/^250 /u);
     expect(intake.queued).toHaveLength(1);
   });
+
+  it("destroys half-open idle sockets after timeout and releases the connection slot promptly", async () => {
+    const intake = await startLocalIntakeServer();
+    cleanups.push(() => intake.close());
+
+    const smtp = createSmtpListener({
+      host: "127.0.0.1",
+      port: 0,
+      hostname: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      maxConnections: 1,
+      socketTimeoutMs: 100,
+    });
+    const bound = await smtp.start();
+    cleanups.push(() => smtp.close());
+
+    // Client 1 stays half-open (keeps its TCP write side open after server sends 421 + FIN).
+    const halfOpen = await new Promise((resolve, reject) => {
+      const s = net.connect({ host: "127.0.0.1", port: bound.port, allowHalfOpen: true }, () =>
+        resolve(s),
+      );
+      s.once("error", reject);
+    });
+    cleanups.push(() => halfOpen.destroy());
+    halfOpen.on("error", () => {});
+
+    let received = "";
+    const halfOpenEnded = new Promise((resolve) => {
+      halfOpen.once("end", () => resolve(true));
+    });
+    const halfOpenClosed = new Promise((resolve) => {
+      halfOpen.once("close", () => resolve("closed"));
+    });
+    halfOpen.on("data", (chunk) => {
+      received += chunk.toString("latin1");
+    });
+
+    await Promise.race([
+      halfOpenEnded,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("half-open client never received server FIN")), 1000),
+      ),
+    ]);
+    expect(received).toContain("220 ");
+    expect(received).toContain("421 4.4.2 Connection timeout");
+    expect(halfOpen.writableEnded).toBe(false);
+
+    // Shortly after the bounded close-grace deadline, the slot must be released so a second
+    // client connects with 220 (instead of 421 Too many connections) and delivers a report.
+    const deadline = Date.now() + 1000;
+    let secondClient = null;
+    let lastGreeting = "";
+    while (Date.now() < deadline) {
+      const candidate = await connectSmtpClient(bound.port);
+      lastGreeting = candidate.greeting;
+      if (/^220 /u.test(candidate.greeting)) {
+        secondClient = candidate;
+        break;
+      }
+      candidate.close();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+
+    expect(lastGreeting).toMatch(/^220 /u);
+    expect(secondClient).not.toBeNull();
+    cleanups.push(() => secondClient.close());
+
+    // Probing the first half-open client confirms the server destroyed its socket rather than
+    // only removing it from activeSockets.
+    halfOpen.write("NOOP\r\n");
+    const firstCloseOutcome = await Promise.race([
+      halfOpenClosed,
+      new Promise((resolve) => setTimeout(() => resolve("still-open"), 500)),
+    ]);
+    expect(firstCloseOutcome).toBe("closed");
+
+    expect(await secondClient.command("EHLO sender.example.org")).toMatch(/^250/u);
+    expect(await secondClient.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await secondClient.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await secondClient.command("DATA")).toMatch(/^354 /u);
+    await secondClient.sendRaw(
+      Buffer.concat([
+        dotStuff(buildDmarcAggregateEmail({ reportId: "smtp-after-half-open-timeout" })),
+        Buffer.from(".\r\n", "latin1"),
+      ]),
+    );
+    expect(await secondClient.readReply()).toMatch(/^250 /u);
+    expect(intake.queued).toHaveLength(1);
+  });
+
+  it("accumulates large CRLF-dense SMTP DATA with bounded heap overhead and exact reconstruction", async () => {
+    const delivered = [];
+    const maxBytes = 1024 * 1024 + 1024;
+    const smtp = createSmtpListener({
+      host: "127.0.0.1",
+      port: 0,
+      hostname: TEST_REPORTING_DOMAIN,
+      intakeUrl: "http://127.0.0.1:8789",
+      intakeToken: TEST_INTAKE_TOKEN,
+      maxBytes,
+      fetchImpl: async (_url, init) => {
+        delivered.push(Buffer.from(init.body));
+        return new Response(null, { status: 202 });
+      },
+    });
+    const bound = await smtp.start();
+    cleanups.push(() => smtp.close());
+
+    const client = await connectSmtpClient(bound.port);
+    cleanups.push(() => client.close());
+
+    // Pre-allocate all client buffers before sampling baseline heap so heap delta measures
+    // server-side DATA accumulation overhead.
+    const header = Buffer.from(
+      "From: dmarc@reporter.example.org\r\nSubject: crlf-density-test\r\n\r\n",
+      "latin1",
+    );
+    const crlfChunk = Buffer.from("\r\n".repeat(32_768), "latin1"); // 64 KiB = 32,768 empty lines
+    const chunkCount = 16; // 1 MiB = 524,288 empty CRLF lines
+    const trailerWire = Buffer.from("..leading-dot\r\nfinal-line\r\n", "latin1");
+    const trailerExpected = Buffer.from(".leading-dot\r\nfinal-line\r\n", "latin1");
+
+    expect(await client.command("EHLO sender.example.org")).toMatch(/^250/u);
+    expect(await client.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await client.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await client.command("DATA")).toMatch(/^354 /u);
+
+    const baselineHeap = process.memoryUsage().heapUsed;
+    let peakHeapDelta = 0;
+    const recordHeap = () => {
+      const delta = process.memoryUsage().heapUsed - baselineHeap;
+      if (delta > peakHeapDelta) peakHeapDelta = delta;
+    };
+
+    await client.sendRaw(header);
+    for (let i = 0; i < chunkCount; i += 1) {
+      await client.sendRaw(crlfChunk);
+      await new Promise((resolve) => setImmediate(resolve));
+      recordHeap();
+    }
+    await client.sendRaw(trailerWire);
+    // Allow server to finish draining loopback buffers while DATA is still held live.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    recordHeap();
+
+    // Per-line Buffer/array-entry retention allocates ~50-70 MiB of V8 heap for 1 MiB of CRLF;
+    // bounded 64 KiB blocks keep V8 heap delta tiny.
+    expect(peakHeapDelta).toBeLessThan(16 * 1024 * 1024);
+
+    await client.sendRaw(Buffer.from(".\r\n", "latin1"));
+    expect(await client.readReply()).toMatch(/^250 /u);
+
+    expect(delivered).toHaveLength(1);
+    const reconstructed = delivered[0];
+    const crlfBytes = crlfChunk.byteLength * chunkCount;
+    expect(reconstructed.byteLength).toBe(
+      header.byteLength + crlfBytes + trailerExpected.byteLength,
+    );
+    expect(reconstructed.subarray(0, header.byteLength).equals(header)).toBe(true);
+    for (let i = 0; i < chunkCount; i += 1) {
+      const start = header.byteLength + i * crlfChunk.byteLength;
+      expect(reconstructed.subarray(start, start + crlfChunk.byteLength).equals(crlfChunk)).toBe(
+        true,
+      );
+    }
+    expect(reconstructed.subarray(header.byteLength + crlfBytes).equals(trailerExpected)).toBe(
+      true,
+    );
+
+    // Block-boundary edge cases: CRLF straddling 64 KiB boundary + dot-stuffed line + >64 KiB line.
+    const boundaryLine = Buffer.from("x".repeat(65_535), "latin1");
+    const longLine = Buffer.from("y".repeat(70_000), "latin1");
+    expect(await client.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await client.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await client.command("DATA")).toMatch(/^354 /u);
+    await client.sendRaw(
+      Buffer.concat([
+        boundaryLine,
+        Buffer.from("\r\n..after-boundary\r\n", "latin1"),
+        longLine,
+        Buffer.from("\r\n.\r\n", "latin1"),
+      ]),
+    );
+    expect(await client.readReply()).toMatch(/^250 /u);
+    expect(delivered).toHaveLength(2);
+    const expectedBoundary = Buffer.concat([
+      boundaryLine,
+      Buffer.from("\r\n.after-boundary\r\n", "latin1"),
+      longLine,
+      Buffer.from("\r\n", "latin1"),
+    ]);
+    expect(delivered[1].equals(expectedBoundary)).toBe(true);
+
+    // Enforcing maxBytes over CRLF-dense DATA still rejects with 552 and skips delivery.
+    expect(await client.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await client.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await client.command("DATA")).toMatch(/^354 /u);
+    for (let i = 0; i < chunkCount; i += 1) {
+      await client.sendRaw(crlfChunk);
+    }
+    await client.sendRaw(Buffer.from("\r\n".repeat(600) + ".\r\n", "latin1"));
+    expect(await client.readReply()).toMatch(/^552 5\.3\.4 /u);
+    expect(delivered).toHaveLength(2);
+  });
 });
