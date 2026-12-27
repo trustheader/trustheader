@@ -465,6 +465,19 @@ function remoteKeyResolver(config: AccessConfig): AccessKeyResolver {
   return resolver;
 }
 
+function assertVerifiedOidcEmail(payload: JWTPayload, config: AccessConfig): void {
+  if (config.provider !== "oidc") {
+    return;
+  }
+  if (
+    typeof payload.email === "string" &&
+    payload.email.trim() !== "" &&
+    payload.email_verified !== true
+  ) {
+    throw new AccessTokenInvalidError();
+  }
+}
+
 export async function verifyAccessJwt(
   token: string,
   config: AccessConfig,
@@ -488,6 +501,7 @@ export async function verifyAccessJwt(
     // non-identity caller while adding nothing over exp.
     requiredClaims: ["aud", "iss", "exp"],
   });
+  assertVerifiedOidcEmail(payload, config);
   return payload;
 }
 
@@ -571,6 +585,7 @@ export async function authenticateAccessRequest(
 
   const verifier = options.verifyToken ?? verifyAccessJwt;
   const payload = await verifier(token, config, options.keyResolver);
+  assertVerifiedOidcEmail(payload, config);
   if (accessAuthorizationFromPayload(payload) !== null) {
     return payload;
   }

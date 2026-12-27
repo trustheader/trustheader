@@ -12,6 +12,7 @@ import {
   AccessConfigurationError,
   type AccessEnvironment,
   type AccessKeyResolver,
+  AccessTokenInvalidError,
   accessConfigFromEnv,
   authenticateAccessRequest,
   resolveAccessEnvironment,
@@ -89,7 +90,7 @@ async function signToken(
     alg?: "RS256" | "ES256";
     kid?: string;
     key?: CryptoKey;
-    omit?: "exp" | "nbf";
+    omit?: "exp" | "nbf" | "email" | "email_verified";
   } = {},
 ): Promise<string> {
   const alg = options.alg ?? "RS256";
@@ -99,7 +100,10 @@ async function signToken(
     aud: oidcAudience,
     iss: oidcIssuer,
     sub: "oidc-user-1",
-    email: "admin@example.com",
+    ...(options.omit === "email" ? {} : { email: "admin@example.com" }),
+    ...(options.omit === "email" || options.omit === "email_verified"
+      ? {}
+      : { email_verified: true }),
     ...(options.omit === "exp" ? {} : { exp: now + 300 }),
     ...(options.omit === "nbf" ? {} : { nbf: now - 10 }),
     ...overrides,
@@ -125,6 +129,7 @@ function makeUnsignedToken(overrides: JWTPayload = {}): string {
     iss: oidcIssuer,
     sub: "oidc-user-1",
     email: "admin@example.com",
+    email_verified: true,
     exp: now + 300,
     ...overrides,
   });
@@ -138,6 +143,7 @@ async function signSymmetricHs256Token(overrides: JWTPayload = {}): Promise<stri
     iss: oidcIssuer,
     sub: "oidc-user-1",
     email: "admin@example.com",
+    email_verified: true,
     exp: now + 300,
     ...overrides,
   })
@@ -496,17 +502,181 @@ describe("Generic OIDC verification and request handling", () => {
       });
     }
   });
+
+  it.each([
+    ["email_verified: false", { email_verified: false }, undefined],
+    ["omitted email_verified", {}, "email_verified"],
+    ["string email_verified", { email_verified: "true" }, undefined],
+    ["numeric email_verified", { email_verified: 1 }, undefined],
+    ["null email_verified", { email_verified: null }, undefined],
+  ] as const)(
+    "rejects OIDC email claims with %s before configured-admin or stored role lookup",
+    async (_label, overrides, omit) => {
+      const token = await signToken(
+        { email: "admin@example.com", ...overrides },
+        { kid: rs256Kid, ...(omit === undefined ? {} : { omit }) },
+      );
+
+      await expect(
+        verifyAccessJwt(
+          token,
+          accessConfigFromEnv(await resolveAccessEnvironment(oidcEnv())),
+          localKeyResolver,
+        ),
+      ).rejects.toBeInstanceOf(AccessTokenInvalidError);
+
+      const configuredAdminDb = roleOnlyDatabase("admin");
+      const configuredAdminResponse = await handleAppRequest(
+        new Request("https://app.example.com/api/v1/viewer", {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+        {
+          ...oidcEnv({ ACCESS_ADMIN_IDENTITIES: "admin@example.com" }),
+          DEFAULT_TENANT_ID: "tenant-a",
+          DB: configuredAdminDb,
+          AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
+        },
+        { keyResolver: localKeyResolver },
+      );
+      expect(configuredAdminResponse.status).toBe(403);
+      await expect(configuredAdminResponse.json()).resolves.toMatchObject({
+        error: { code: "access-denied" },
+      });
+      expect(configuredAdminDb.prepare).not.toHaveBeenCalled();
+
+      const storedRoleDb = roleOnlyDatabase("admin");
+      const storedRoleResponse = await handleAppRequest(
+        new Request("https://app.example.com/api/v1/viewer", {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+        {
+          ...oidcEnv(),
+          DEFAULT_TENANT_ID: "tenant-a",
+          DB: storedRoleDb,
+          AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
+        },
+        { keyResolver: localKeyResolver },
+      );
+      expect(storedRoleResponse.status).toBe(403);
+      await expect(storedRoleResponse.json()).resolves.toMatchObject({
+        error: { code: "access-denied" },
+      });
+      expect(storedRoleDb.prepare).not.toHaveBeenCalled();
+    },
+  );
+
+  it("enforces email_verified: true even when a custom token verifier is supplied", async () => {
+    await expect(
+      authenticateAccessRequest(
+        new Request("https://app.example.com/api/v1/viewer", {
+          headers: { authorization: "Bearer synthetic-token" },
+        }),
+        oidcEnv({ ACCESS_ADMIN_IDENTITIES: "admin@example.com" }),
+        {
+          verifyToken: async () => ({
+            aud: oidcAudience,
+            iss: oidcIssuer,
+            sub: "oidc-user-1",
+            email: "admin@example.com",
+            email_verified: false,
+          }),
+        },
+      ),
+    ).rejects.toBeInstanceOf(AccessTokenInvalidError);
+  });
+
+  it("accepts verified OIDC email claims for stored role assignments", async () => {
+    const token = await signToken(
+      { email: "operator@example.com", email_verified: true },
+      { kid: rs256Kid },
+    );
+    const db = roleOnlyDatabase("operator");
+
+    const response = await handleAppRequest(
+      new Request("https://app.example.com/api/v1/viewer", {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      {
+        ...oidcEnv({ ACCESS_ADMIN_IDENTITIES: "admin@example.com" }),
+        DEFAULT_TENANT_ID: "tenant-a",
+        DB: db,
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
+      },
+      { keyResolver: localKeyResolver },
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      apiVersion: "v1",
+      status: "ok",
+      data: {
+        viewer: {
+          identity: "operator@example.com",
+          role: "operator",
+        },
+      },
+    });
+    expect(db.prepare).toHaveBeenCalled();
+  });
+
+  it("authenticates a sub-only OIDC token without email using its immutable sub identity", async () => {
+    const token = await signToken({ sub: "oidc-service-1" }, { kid: rs256Kid, omit: "email" });
+    const rateLimiter = allowRateLimiter();
+    const env = {
+      ...oidcEnv({ ACCESS_ADMIN_IDENTITIES: "admin@example.com" }),
+      REPORTING_DOMAIN: "reports.example.com",
+      DEFAULT_TENANT_ID: "tenant-a",
+      DB: roleOnlyDatabase("viewer"),
+      AUTHENTICATED_API_RATE_LIMITER: rateLimiter,
+    };
+
+    await expect(
+      authenticateAccessRequest(
+        new Request("https://app.example.com/api/health", {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+        env,
+        { keyResolver: localKeyResolver },
+      ),
+    ).resolves.toMatchObject({
+      iss: oidcIssuer,
+      aud: oidcAudience,
+      sub: "oidc-service-1",
+    });
+
+    const domainsResponse = await handleAppRequest(
+      new Request("https://app.example.com/api/v1/domains", {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      env,
+      { keyResolver: localKeyResolver },
+    );
+    expect(domainsResponse.status).toBe(200);
+    expect(rateLimiter.getByName).toHaveBeenCalledWith("access:subject:oidc-service-1");
+
+    const viewerResponse = await handleAppRequest(
+      new Request("https://app.example.com/api/v1/viewer", {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      env,
+      { keyResolver: localKeyResolver },
+    );
+    expect(viewerResponse.status).toBe(403);
+    await expect(viewerResponse.json()).resolves.toMatchObject({
+      error: { code: "access-denied" },
+    });
+  });
 });
 
 describe("Cloudflare Access invariance", () => {
-  it("keeps Cloudflare Access restricted to RS256 and Cf-Access-Jwt-Assertion", async () => {
+  it("keeps Cloudflare Access restricted to RS256 and Cf-Access-Jwt-Assertion without requiring email_verified", async () => {
     const cfEnv: AccessEnvironment = {
       ACCESS_TEAM_DOMAIN: cfIssuer,
       ACCESS_POLICY_AUD: cfAudience,
     };
     const validRs256 = await signToken(
-      { iss: cfIssuer, aud: cfAudience },
-      { alg: "RS256", kid: rs256Kid, omit: "nbf" },
+      { iss: cfIssuer, aud: cfAudience, email: "admin@example.com" },
+      { alg: "RS256", kid: rs256Kid, omit: "email_verified" },
     );
     const es256ForCf = await signToken(
       { iss: cfIssuer, aud: cfAudience },
@@ -521,7 +691,25 @@ describe("Cloudflare Access invariance", () => {
         cfEnv,
         { keyResolver: localKeyResolver },
       ),
-    ).resolves.toMatchObject({ iss: cfIssuer, aud: cfAudience });
+    ).resolves.toMatchObject({ iss: cfIssuer, aud: cfAudience, email: "admin@example.com" });
+
+    const viewerResponse = await handleAppRequest(
+      new Request("https://app.example.com/api/v1/viewer", {
+        headers: { "cf-access-jwt-assertion": validRs256 },
+      }),
+      {
+        ...cfEnv,
+        ACCESS_ADMIN_IDENTITIES: "admin@example.com",
+        DEFAULT_TENANT_ID: "tenant-a",
+        DB: roleOnlyDatabase("viewer"),
+        AUTHENTICATED_API_RATE_LIMITER: allowRateLimiter(),
+      },
+      { keyResolver: localKeyResolver },
+    );
+    expect(viewerResponse.status).toBe(200);
+    await expect(viewerResponse.json()).resolves.toMatchObject({
+      data: { viewer: { identity: "admin@example.com", role: "admin" } },
+    });
 
     await expect(
       verifyAccessJwt(es256ForCf, accessConfigFromEnv(cfEnv), localKeyResolver),

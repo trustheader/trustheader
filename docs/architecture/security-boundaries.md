@@ -98,9 +98,14 @@ Self-hosted deployments may alternatively configure a generic OIDC provider via 
 `OIDC_AUDIENCE`, `OIDC_JWKS_URI`, and an optional `OIDC_JWT_HEADER` (defaulting to
 `Authorization: Bearer <token>`, or a custom proxy JWT header name). Generic OIDC mode enforces the
 same in-code verification gate with asymmetric signing algorithms only (`RS*`, `PS*`, `ES*`,
-`EdDSA`), a mandatory `kid` header, and required `aud`, `iss` and `exp` claims. Configuring both
-Cloudflare Access and generic OIDC variables, omitting required settings, or supplying invalid or
-non-HTTPS URLs fails closed with `AccessConfigurationError` (HTTP 500 `configuration-error`).
+`EdDSA`), a mandatory `kid` header, and required `aud`, `iss` and `exp` claims. Whenever an OIDC
+JWT carries a non-empty `email` claim, it must also carry strict boolean `email_verified: true`
+(failing closed with HTTP 403 `access-denied` otherwise) so unverified self-registered accounts
+cannot inherit email-based administrator or stored role assignments; tokens without an `email`
+claim still authenticate via their immutable `sub` claim where role resolution is not required.
+Configuring both Cloudflare Access and generic OIDC variables, omitting required settings, or
+supplying invalid or non-HTTPS URLs fails closed with `AccessConfigurationError` (HTTP 500
+`configuration-error`).
 
 ### Failure mapping
 

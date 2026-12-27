@@ -37,7 +37,9 @@ Cloudflare Access or a generic OIDC provider in `.env`, never both:
   `OIDC_JWT_HEADER`. When `OIDC_JWT_HEADER` is unset, TrustHeader reads `Authorization: Bearer
   <jwt>`. When set to another header name (for example `X-Forwarded-Access-Token`), TrustHeader
   reads the raw JWT from that header. Signed tokens must use an asymmetric signing algorithm with a
-  `kid` header and carry `email` (for role resolution) and `sub` (for rate limiting).
+  `kid` header and carry `sub` (for rate limiting); any token carrying a non-empty `email` claim
+  (used for role resolution) must also carry boolean `email_verified: true` or it is rejected with
+  `403`.
 
 For both providers, set at least one administrator identity in `ACCESS_ADMIN_IDENTITIES` in `.env`.
 Startup refuses to proceed if `ACCESS_ADMIN_IDENTITIES` is unset, empty or contains no non-empty

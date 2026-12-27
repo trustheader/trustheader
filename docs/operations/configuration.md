@@ -232,6 +232,11 @@ behaviour described in [security/roles.md](../security/roles.md#bootstrap-open-s
 | `OIDC_JWKS_URI` | Empty | HTTPS JWKS endpoint used to verify generic OIDC JWT signatures. |
 | `OIDC_JWT_HEADER` | `authorization` | HTTP header carrying the OIDC JWT. Defaults to `Authorization: Bearer <token>`; any other valid header name is read as a raw JWT. |
 
+In generic OIDC mode, any JWT carrying a non-empty `email` claim must also carry strict boolean
+`email_verified: true`; otherwise verification fails closed with HTTP 403 (`access-denied`) before
+email-based role resolution. Tokens without an `email` claim still authenticate using their
+immutable `sub` claim where role resolution is not required.
+
 ## Values deliberately not in the repository
 
 - **`OUT_OF_SCOPE_MAIL_FORWARD_TO`** is bound as a secret, never a variable, because it is a real
