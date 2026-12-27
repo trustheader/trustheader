@@ -6,6 +6,7 @@ export const RECEIPT_EVENT_RETENTION_DAYS = 90;
 export interface ReceiptEventDatabase {
   recordReceived(message: IngestMessage): Promise<void>;
   recordParsedIfStored(message: IngestMessage, observedAt: string): Promise<void>;
+  recordCompleted(message: IngestMessage, observedAt: string): Promise<void>;
   recordExternalDependencyFailure(
     message: IngestMessage,
     dependency: ExternalDependency,
@@ -48,6 +49,20 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
         )
         .bind(
           requiredTimestamp(observedAt, "parsed time"),
+          required(message.tenantId, "receipt tenant"),
+          required(message.r2Key, "receipt archive key"),
+        )
+        .run();
+    },
+    async recordCompleted(message, observedAt) {
+      await database
+        .prepare(
+          `UPDATE ingest_receipt_event
+           SET completed_at = COALESCE(completed_at, ?)
+           WHERE tenant_id = ? AND r2_key = ?`,
+        )
+        .bind(
+          requiredTimestamp(observedAt, "completed time"),
           required(message.tenantId, "receipt tenant"),
           required(message.r2Key, "receipt archive key"),
         )

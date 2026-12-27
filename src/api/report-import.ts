@@ -35,6 +35,7 @@ import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "./
 import { readJsonBody, readRequestBytes } from "./request-body";
 
 export const REPORT_IMPORT_PATH = "/api/v1/reports/import";
+export const REPORT_IMPORT_STATUS_PATH = "/api/v1/reports/import-status";
 export const REPORT_REPROCESS_PATH = "/api/v1/reports/reprocess";
 export const REPORT_RAW_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/raw$/u;
 export const REPORT_EVIDENCE_PATH_PATTERN = /^\/api\/v1\/reports\/([^/]+)\/evidence$/u;
@@ -80,6 +81,55 @@ export interface ReportArchiveDependencies {
   readonly tenantId: string;
   readonly reports: ReportsFeatureRepository & ReportEvidenceRepository;
   readonly archive: ArchiveBucket;
+}
+
+export interface ReportImportStatusDependencies {
+  readonly accessEnvironment: AccessEnvironment;
+  readonly accessVerification: AccessVerificationOptions;
+  readonly tenantId: string;
+  readonly reports: Pick<ReportsFeatureRepository, "findImportStatus">;
+}
+
+export async function handleReportImportStatusRequest(
+  request: Request,
+  dependencies: ReportImportStatusDependencies,
+): Promise<Response> {
+  try {
+    await authenticateAccessRequest(
+      request,
+      dependencies.accessEnvironment,
+      dependencies.accessVerification,
+      true,
+    );
+  } catch (error) {
+    return apiAccessErrorResponse(error);
+  }
+  if (request.method !== "GET") return apiMethodNotAllowed("GET");
+  const url = new URL(request.url);
+  if (url.pathname !== REPORT_IMPORT_STATUS_PATH) {
+    return apiError(404, "route-not-found", "API route not found");
+  }
+  if (hasRequestBody(request)) return apiInvalidRequest();
+  const objectKeys = url.searchParams.getAll("objectKey");
+  if ([...url.searchParams.keys()].some((key) => key !== "objectKey") || objectKeys.length !== 1) {
+    return apiInvalidRequest();
+  }
+  const objectKey = objectKeys[0]?.trim() ?? "";
+  if (!archiveKeyPattern.test(objectKey)) {
+    return apiInvalidRequest();
+  }
+  if (dependencies.reports.findImportStatus === undefined) {
+    return apiError(500, "configuration-error", "Internal configuration error");
+  }
+  try {
+    const importStatus = await dependencies.reports.findImportStatus(
+      dependencies.tenantId,
+      objectKey,
+    );
+    return apiSuccess({ importStatus });
+  } catch {
+    return apiInternalError();
+  }
 }
 
 export async function handleReportArchiveRequest(
@@ -318,6 +368,11 @@ async function importReport(
         sha256: archived.sha256,
         queued,
         rejectedReason,
+        selectedPolicyDomain: row.domain,
+        parseStatus: queued ? "pending" : "not-queued",
+        statusDetail: queued
+          ? "Queued for parsing. Report type and policy domain are not yet known until parsing finishes."
+          : rejectedReason,
       },
     },
     202,
