@@ -373,4 +373,97 @@ describe("self-hosted SMTP intake listener", () => {
     await longLineClient.sendRaw(`EHLO ${"a".repeat(2500)}\r\n`);
     expect(await longLineClient.readReply()).toMatch(/^500 5\.5\.2 /u);
   });
+
+  it("enforces a handshake deadline on stalled STARTTLS and releases the connection slot", async () => {
+    const dir = makeTempDir();
+    const cert = generateSelfSignedCert(dir);
+    const intake = await startLocalIntakeServer();
+    cleanups.push(() => intake.close());
+
+    const smtp = createSmtpListener({
+      host: "127.0.0.1",
+      port: 0,
+      hostname: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      maxConnections: 1,
+      socketTimeoutMs: 150,
+      tls: { cert: cert.cert, key: cert.key },
+      requireTls: true,
+    });
+    const bound = await smtp.start();
+    cleanups.push(() => smtp.close());
+
+    // Client 1 requests STARTTLS and stalls without sending any TLS handshake bytes.
+    const stalled = await new Promise((resolve, reject) => {
+      const s = net.connect({ host: "127.0.0.1", port: bound.port }, () => resolve(s));
+      s.once("error", reject);
+    });
+    cleanups.push(() => stalled.destroy());
+    stalled.on("error", () => {});
+
+    let stalledBuf = "";
+    const readStalledLine = () =>
+      new Promise((resolve, reject) => {
+        const check = () => {
+          const idx = stalledBuf.indexOf("\r\n");
+          if (idx >= 0) {
+            const line = stalledBuf.slice(0, idx);
+            stalledBuf = stalledBuf.slice(idx + 2);
+            stalled.off("data", onData);
+            stalled.off("close", onClose);
+            resolve(line);
+          }
+        };
+        const onData = (chunk) => {
+          stalledBuf += chunk.toString("latin1");
+          check();
+        };
+        const onClose = () => {
+          stalled.off("data", onData);
+          reject(new Error("stalled socket closed before reply"));
+        };
+        stalled.on("data", onData);
+        stalled.once("close", onClose);
+        check();
+      });
+
+    const closedPromise = new Promise((resolve) => {
+      stalled.once("close", () => resolve("closed"));
+    });
+
+    expect(await readStalledLine()).toMatch(/^220 /u);
+    stalled.write("STARTTLS\r\n");
+    expect(await readStalledLine()).toMatch(/^220 2\.0\.0 Ready to start TLS/u);
+
+    // While client 1 holds the single connection slot, a concurrent connection is rejected with 421.
+    const rejectedClient = await connectSmtpClient(bound.port);
+    cleanups.push(() => rejectedClient.close());
+    expect(rejectedClient.greeting).toMatch(/^421 4\.7\.0 Too many connections/u);
+
+    // Server must destroy the stalled STARTTLS socket shortly after socketTimeoutMs.
+    const closeOutcome = await Promise.race([
+      closedPromise,
+      new Promise((resolve) => setTimeout(() => resolve("still-open"), 1000)),
+    ]);
+    expect(closeOutcome).toBe("closed");
+
+    // Once the stalled socket is destroyed, the connection slot is free and the next client succeeds.
+    const nextClient = await connectSmtpClient(bound.port);
+    cleanups.push(() => nextClient.close());
+    expect(nextClient.greeting).toMatch(/^220 /u);
+    await nextClient.startTls(cert.cert);
+    expect(await nextClient.command("EHLO sender.example.org")).toMatch(/^250/u);
+    expect(await nextClient.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await nextClient.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await nextClient.command("DATA")).toMatch(/^354 /u);
+    await nextClient.sendRaw(
+      Buffer.concat([
+        dotStuff(buildDmarcAggregateEmail({ reportId: "smtp-after-stalled-starttls" })),
+        Buffer.from(".\r\n", "latin1"),
+      ]),
+    );
+    expect(await nextClient.readReply()).toMatch(/^250 /u);
+    expect(intake.queued).toHaveLength(1);
+  });
 });

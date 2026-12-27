@@ -5,7 +5,12 @@ import path from "node:path";
 import tls from "node:tls";
 import { afterEach, describe, expect, it } from "vitest";
 import { IntakeCheckpointStore } from "../../deploy/compose/intake/checkpoint.mjs";
-import { pollMailboxOnce } from "../../deploy/compose/intake/imap.mjs";
+import {
+  buildMailboxKey,
+  ImapProtocolError,
+  pollMailboxOnce,
+  startImapPoller,
+} from "../../deploy/compose/intake/imap.mjs";
 import {
   buildAdversarialEmail,
   buildDmarcAggregateEmail,
@@ -84,9 +89,14 @@ async function startMockImapServer({ uidvalidity = 1001, messages = [], tlsConfi
       if (upper.startsWith("UID SEARCH ")) {
         const criteria = upper.slice("UID SEARCH ".length).trim();
         let matched = mailbox.map((m) => m.uid);
-        const rangeMatch = /^UID\s+(\d+):\*$/u.exec(criteria);
-        if (rangeMatch !== null) {
-          const start = Number(rangeMatch[1]);
+        const boundedMatch = /^UID\s+(\d+):(\d+)$/u.exec(criteria);
+        const openMatch = /^UID\s+(\d+):\*$/u.exec(criteria);
+        if (boundedMatch !== null) {
+          const low = Math.min(Number(boundedMatch[1]), Number(boundedMatch[2]));
+          const high = Math.max(Number(boundedMatch[1]), Number(boundedMatch[2]));
+          matched = matched.filter((uid) => uid >= low && uid <= high);
+        } else if (openMatch !== null) {
+          const start = Number(openMatch[1]);
           // Match RFC 3501 §9 behavior: when start > highest UID, return the highest UID.
           const above = matched.filter((uid) => uid >= start);
           matched =
@@ -98,6 +108,16 @@ async function startMockImapServer({ uidvalidity = 1001, messages = [], tlsConfi
       }
 
       if (upper.startsWith("UID FETCH ")) {
+        const starMatch = /^UID FETCH\s+\*\s+\((.+)\)$/iu.exec(rest);
+        if (starMatch !== null) {
+          if (mailbox.length > 0) {
+            const lastIndex = mailbox.length - 1;
+            const lastMsg = mailbox[lastIndex];
+            write(`* ${String(lastIndex + 1)} FETCH (UID ${String(lastMsg.uid)})\r\n`);
+          }
+          write(`${tag} OK UID FETCH completed\r\n`);
+          return;
+        }
         const match = /^UID FETCH\s+(\d+)\s+\((.+)\)$/iu.exec(rest);
         if (match === null) {
           write(`${tag} BAD invalid FETCH\r\n`);
@@ -541,5 +561,391 @@ describe("self-hosted IMAP mailbox intake", () => {
     store.close();
 
     expect(rateLimited).toMatchObject({ examined: 1, rejected: 1, accepted: 0 });
+  });
+
+  it("times out stalled implicit-TLS and STARTTLS handshakes and lets stop() resolve cleanly", async () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, "state.sqlite");
+    const intake = await startLocalIntakeServer();
+    cleanups.push(() => intake.close());
+
+    // 1. Implicit TLS stall: accepts TCP and never sends any TLS handshake bytes.
+    const implicitSockets = new Set();
+    const stalledImplicitServer = net.createServer((sock) => {
+      implicitSockets.add(sock);
+      sock.on("close", () => implicitSockets.delete(sock));
+      sock.on("error", () => implicitSockets.delete(sock));
+    });
+    await new Promise((resolve, reject) => {
+      stalledImplicitServer.once("error", reject);
+      stalledImplicitServer.listen(0, "127.0.0.1", () => {
+        stalledImplicitServer.off("error", reject);
+        resolve();
+      });
+    });
+    cleanups.push(async () => {
+      for (const s of implicitSockets) s.destroy();
+      implicitSockets.clear();
+      await new Promise((resolve) => stalledImplicitServer.close(() => resolve()));
+    });
+    const implicitPort = stalledImplicitServer.address().port;
+
+    const store = new IntakeCheckpointStore(dbPath);
+    cleanups.push(() => store.close());
+
+    const implicitResult = await Promise.race([
+      pollMailboxOnce({
+        host: "127.0.0.1",
+        port: implicitPort,
+        tlsMode: "implicit",
+        tlsOptions: { rejectUnauthorized: false },
+        user: "dmarc@example.org",
+        password: "synthetic-password",
+        reportingDomain: TEST_REPORTING_DOMAIN,
+        intakeUrl: intake.url,
+        intakeToken: TEST_INTAKE_TOKEN,
+        checkpointStore: store,
+        socketTimeoutMs: 150,
+      }).then(
+        () => ({ status: "resolved" }),
+        (error) => ({ status: "rejected", error }),
+      ),
+      new Promise((resolve) => setTimeout(() => resolve({ status: "hung" }), 1000)),
+    ]);
+    expect(implicitResult.status).toBe("rejected");
+    expect(implicitResult.error).toBeInstanceOf(ImapProtocolError);
+    expect(implicitResult.error.code).toBe("timeout");
+
+    const implicitPoller = startImapPoller({
+      host: "127.0.0.1",
+      port: implicitPort,
+      tlsMode: "implicit",
+      tlsOptions: { rejectUnauthorized: false },
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store,
+      socketTimeoutMs: 150,
+      pollIntervalMs: 5000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const implicitStop = await Promise.race([
+      implicitPoller.stop().then(() => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("hung"), 1000)),
+    ]);
+    expect(implicitStop).toBe("stopped");
+
+    // 2. STARTTLS stall: sends greeting, accepts STARTTLS with OK, then never completes TLS.
+    const starttlsSockets = new Set();
+    const stalledStartTlsServer = net.createServer((sock) => {
+      starttlsSockets.add(sock);
+      sock.on("close", () => starttlsSockets.delete(sock));
+      sock.on("error", () => starttlsSockets.delete(sock));
+      let buf = "";
+      sock.on("data", (chunk) => {
+        buf += chunk.toString("latin1");
+        const crlf = buf.indexOf("\r\n");
+        if (crlf >= 0) {
+          const line = buf.slice(0, crlf);
+          buf = buf.slice(crlf + 2);
+          const tag = line.split(" ", 1)[0];
+          if (line.toUpperCase().endsWith(" STARTTLS")) {
+            sock.write(`${tag} OK Begin TLS negotiation\r\n`);
+          }
+        }
+      });
+      sock.write("* OK IMAP4rev1 stalled-starttls ready\r\n");
+    });
+    await new Promise((resolve, reject) => {
+      stalledStartTlsServer.once("error", reject);
+      stalledStartTlsServer.listen(0, "127.0.0.1", () => {
+        stalledStartTlsServer.off("error", reject);
+        resolve();
+      });
+    });
+    cleanups.push(async () => {
+      for (const s of starttlsSockets) s.destroy();
+      starttlsSockets.clear();
+      await new Promise((resolve) => stalledStartTlsServer.close(() => resolve()));
+    });
+    const starttlsPort = stalledStartTlsServer.address().port;
+
+    const starttlsResult = await Promise.race([
+      pollMailboxOnce({
+        host: "127.0.0.1",
+        port: starttlsPort,
+        tlsMode: "starttls",
+        tlsOptions: { rejectUnauthorized: false },
+        user: "dmarc@example.org",
+        password: "synthetic-password",
+        reportingDomain: TEST_REPORTING_DOMAIN,
+        intakeUrl: intake.url,
+        intakeToken: TEST_INTAKE_TOKEN,
+        checkpointStore: store,
+        socketTimeoutMs: 150,
+      }).then(
+        () => ({ status: "resolved" }),
+        (error) => ({ status: "rejected", error }),
+      ),
+      new Promise((resolve) => setTimeout(() => resolve({ status: "hung" }), 1000)),
+    ]);
+    expect(starttlsResult.status).toBe("rejected");
+    expect(starttlsResult.error).toBeInstanceOf(ImapProtocolError);
+    expect(starttlsResult.error.code).toBe("timeout");
+
+    const starttlsPoller = startImapPoller({
+      host: "127.0.0.1",
+      port: starttlsPort,
+      tlsMode: "starttls",
+      tlsOptions: { rejectUnauthorized: false },
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store,
+      socketTimeoutMs: 150,
+      pollIntervalMs: 5000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const starttlsStop = await Promise.race([
+      starttlsPoller.stop().then(() => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("hung"), 1000)),
+    ]);
+    expect(starttlsStop).toBe("stopped");
+  });
+
+  it("bounds UID searches on large mailboxes (15,000 UIDs) without tripping line-too-long", async () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, "state.sqlite");
+    const intake = await startLocalIntakeServer();
+    cleanups.push(() => intake.close());
+
+    async function startLargeRangeImapServer({
+      uidvalidity,
+      firstUid,
+      lastUid,
+      advertiseUidNext = true,
+    }) {
+      const count = lastUid - firstUid + 1;
+      const searchCommands = [];
+      const activeSockets = new Set();
+      const server = net.createServer((socket) => {
+        activeSockets.add(socket);
+        let buf = "";
+        socket.on("close", () => activeSockets.delete(socket));
+        socket.on("error", () => activeSockets.delete(socket));
+        const write = (chunk) => {
+          if (!socket.destroyed) socket.write(chunk);
+        };
+        socket.on("data", (chunk) => {
+          buf += chunk.toString("latin1");
+          for (;;) {
+            const crlf = buf.indexOf("\r\n");
+            if (crlf < 0) break;
+            const line = buf.slice(0, crlf);
+            buf = buf.slice(crlf + 2);
+            const space = line.indexOf(" ");
+            if (space < 0) continue;
+            const tag = line.slice(0, space);
+            const rest = line.slice(space + 1);
+            const upper = rest.toUpperCase();
+
+            if (upper.startsWith("LOGIN ")) {
+              write(`${tag} OK LOGIN completed\r\n`);
+              continue;
+            }
+            if (upper.startsWith("SELECT ") || upper.startsWith("EXAMINE ")) {
+              write(`* ${String(count)} EXISTS\r\n`);
+              write(`* OK [UIDVALIDITY ${String(uidvalidity)}] UIDs valid\r\n`);
+              if (advertiseUidNext) {
+                write(`* OK [UIDNEXT ${String(lastUid + 1)}] Predicted next UID\r\n`);
+              }
+              write(`${tag} OK SELECT completed\r\n`);
+              continue;
+            }
+            if (upper.startsWith("UID SEARCH ")) {
+              const criteria = upper.slice("UID SEARCH ".length).trim();
+              searchCommands.push(criteria);
+              let low = firstUid;
+              let high = lastUid;
+              const bounded = /^UID\s+(\d+):(\d+)$/u.exec(criteria);
+              const open = /^UID\s+(\d+):\*$/u.exec(criteria);
+              if (bounded !== null) {
+                low = Math.max(firstUid, Math.min(Number(bounded[1]), Number(bounded[2])));
+                high = Math.min(lastUid, Math.max(Number(bounded[1]), Number(bounded[2])));
+              } else if (open !== null) {
+                const start = Number(open[1]);
+                low = start > lastUid ? lastUid : Math.max(firstUid, start);
+                high = lastUid;
+              }
+              const uids = [];
+              for (let u = low; u <= high; u += 1) uids.push(String(u));
+              write(`* SEARCH${uids.length > 0 ? ` ${uids.join(" ")}` : ""}\r\n`);
+              write(`${tag} OK UID SEARCH completed\r\n`);
+              continue;
+            }
+            if (upper.startsWith("UID FETCH ")) {
+              if (/^UID FETCH\s+\*\s+\((.+)\)$/iu.test(rest)) {
+                write(`* ${String(count)} FETCH (UID ${String(lastUid)})\r\n`);
+                write(`${tag} OK UID FETCH completed\r\n`);
+                continue;
+              }
+              const match = /^UID FETCH\s+(\d+)\s+\((.+)\)$/iu.exec(rest);
+              if (match !== null) {
+                const uid = Number(match[1]);
+                const attrs = match[2].toUpperCase();
+                const raw = buildDmarcAggregateEmail({ reportId: `imap-large-${String(uid)}` });
+                if (attrs.includes("RFC822.SIZE")) {
+                  write(
+                    `* ${String(uid - firstUid + 1)} FETCH (UID ${String(uid)} RFC822.SIZE ${String(raw.byteLength)})\r\n`,
+                  );
+                  write(`${tag} OK UID FETCH completed\r\n`);
+                  continue;
+                }
+                if (attrs.includes("BODY.PEEK[]")) {
+                  write(
+                    Buffer.concat([
+                      Buffer.from(
+                        `* ${String(uid - firstUid + 1)} FETCH (UID ${String(uid)} BODY[] {${String(raw.byteLength)}}\r\n`,
+                        "utf8",
+                      ),
+                      raw,
+                      Buffer.from(")\r\n", "utf8"),
+                      Buffer.from(`${tag} OK UID FETCH completed\r\n`, "utf8"),
+                    ]),
+                  );
+                  continue;
+                }
+              }
+            }
+            if (upper.startsWith("FETCH ")) {
+              const seqMatch = /^FETCH\s+(\d+)\s+\(UID\)$/iu.exec(rest);
+              if (seqMatch !== null) {
+                const seq = Number(seqMatch[1]);
+                if (seq >= 1 && seq <= count) {
+                  write(`* ${String(seq)} FETCH (UID ${String(firstUid + seq - 1)})\r\n`);
+                }
+                write(`${tag} OK FETCH completed\r\n`);
+                continue;
+              }
+            }
+            if (upper === "LOGOUT") {
+              write("* BYE logging out\r\n");
+              write(`${tag} OK LOGOUT completed\r\n`);
+              socket.end();
+              continue;
+            }
+            write(`${tag} BAD unsupported command\r\n`);
+          }
+        });
+        write("* OK IMAP4rev1 large-mailbox mock ready\r\n");
+      });
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+          server.off("error", reject);
+          resolve();
+        });
+      });
+      const port = server.address().port;
+      cleanups.push(async () => {
+        for (const s of activeSockets) s.destroy();
+        activeSockets.clear();
+        await new Promise((resolve) => server.close(() => resolve()));
+      });
+      return { host: "127.0.0.1", port, searchCommands };
+    }
+
+    // Case 1: UIDs 1..15000 with UIDNEXT advertised (an unbounded UID 1:* search is ~78.9 KiB > 64 KiB).
+    const largeWithUidNext = await startLargeRangeImapServer({
+      uidvalidity: 9001,
+      firstUid: 1,
+      lastUid: 15_000,
+      advertiseUidNext: true,
+    });
+    const store = new IntakeCheckpointStore(dbPath);
+    cleanups.push(() => store.close());
+
+    const firstPoll = await pollMailboxOnce({
+      host: largeWithUidNext.host,
+      port: largeWithUidNext.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store,
+      maxMessagesPerPoll: 5,
+    });
+    expect(firstPoll).toMatchObject({
+      uidvalidity: 9001,
+      examined: 5,
+      accepted: 5,
+      retried: 0,
+    });
+    const key1 = buildMailboxKey({
+      host: largeWithUidNext.host,
+      port: largeWithUidNext.port,
+      user: "dmarc@example.org",
+      mailbox: "INBOX",
+    });
+    expect(store.getCheckpoint(key1)).toEqual({ uidvalidity: 9001, lastUid: 5 });
+    expect(largeWithUidNext.searchCommands.length).toBeGreaterThan(0);
+    expect(largeWithUidNext.searchCommands.every((cmd) => /^UID \d+:\d+$/u.test(cmd))).toBe(true);
+
+    const secondPoll = await pollMailboxOnce({
+      host: largeWithUidNext.host,
+      port: largeWithUidNext.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store,
+      maxMessagesPerPoll: 5,
+    });
+    expect(secondPoll).toMatchObject({ examined: 5, accepted: 5 });
+    expect(store.getCheckpoint(key1)).toEqual({ uidvalidity: 9001, lastUid: 10 });
+
+    // Case 2: UIDs 1501..16500 without UIDNEXT (empty leading ranges must advance without tripping line-too-long).
+    const largeWithoutUidNext = await startLargeRangeImapServer({
+      uidvalidity: 9002,
+      firstUid: 1501,
+      lastUid: 16_500,
+      advertiseUidNext: false,
+    });
+    const sparsePoll = await pollMailboxOnce({
+      host: largeWithoutUidNext.host,
+      port: largeWithoutUidNext.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store,
+      maxMessagesPerPoll: 3,
+    });
+    expect(sparsePoll).toMatchObject({
+      uidvalidity: 9002,
+      examined: 3,
+      accepted: 3,
+    });
+    const key2 = buildMailboxKey({
+      host: largeWithoutUidNext.host,
+      port: largeWithoutUidNext.port,
+      user: "dmarc@example.org",
+      mailbox: "INBOX",
+    });
+    expect(store.getCheckpoint(key2)).toEqual({ uidvalidity: 9002, lastUid: 1503 });
+    expect(largeWithoutUidNext.searchCommands.length).toBeGreaterThan(1);
+    expect(largeWithoutUidNext.searchCommands.every((cmd) => /^UID \d+:\d+$/u.test(cmd))).toBe(
+      true,
+    );
   });
 });
