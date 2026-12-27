@@ -15,6 +15,23 @@ import {
 } from "./roles";
 
 export const accessJwtHeader = "cf-access-jwt-assertion";
+const defaultOidcJwtHeader = "authorization";
+
+const cloudflareAccessAlgorithms = ["RS256"] as const;
+const genericOidcAlgorithms = [
+  "RS256",
+  "RS384",
+  "RS512",
+  "PS256",
+  "PS384",
+  "PS512",
+  "ES256",
+  "ES384",
+  "ES512",
+  "EdDSA",
+] as const;
+
+type AuthProviderMode = "cloudflare-access" | "oidc";
 
 export type SecretStoreBinding = Pick<SecretsStoreSecret, "get">;
 
@@ -24,17 +41,28 @@ export interface AccessEnvironment extends AccessRoleEnvironment {
   ACCESS_TEAM_DOMAIN_STORE?: SecretStoreBinding;
   ACCESS_POLICY_AUD_STORE?: SecretStoreBinding;
   ACCESS_ADMIN_IDENTITIES_STORE?: SecretStoreBinding;
+  OIDC_ISSUER?: string;
+  OIDC_AUDIENCE?: string;
+  OIDC_JWKS_URI?: string;
+  OIDC_JWT_HEADER?: string;
 }
 
 export interface ResolvedAccessEnvironment extends AccessRoleEnvironment {
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_POLICY_AUD?: string;
+  OIDC_ISSUER?: string;
+  OIDC_AUDIENCE?: string;
+  OIDC_JWKS_URI?: string;
+  OIDC_JWT_HEADER?: string;
 }
 
 export interface AccessConfig {
+  provider?: AuthProviderMode;
   issuer: string;
   audience: string;
   jwksUrl: URL;
+  jwtHeader?: string;
+  algorithms?: readonly string[];
 }
 
 export type AccessKeyResolver = JWTVerifyGetKey<CryptoKey>;
@@ -84,6 +112,61 @@ export class AccessTokenInvalidError extends Error {
 const placeholderPattern = /(?:example\.invalid|replace(?:-at-deploy)?|placeholder|<[^>]+>)/i;
 const audiencePattern = /^[A-Za-z0-9_-]{32,128}$/;
 const allZeroAudiencePattern = /^0+$/;
+const httpHeaderNamePattern = /^[A-Za-z][A-Za-z0-9-]*$/u;
+const forbiddenOidcJwtHeaders = new Set([
+  "cookie",
+  "host",
+  "origin",
+  "referer",
+  "content-type",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+]);
+
+function containsControlOrWhitespace(value: string): boolean {
+  if (/\s/u.test(value)) return true;
+  return [...value].some((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint < 32 || codePoint === 127;
+  });
+}
+
+function hasAccessConfiguration(env: AccessEnvironment): boolean {
+  return (
+    env.ACCESS_TEAM_DOMAIN !== undefined ||
+    env.ACCESS_POLICY_AUD !== undefined ||
+    env.ACCESS_TEAM_DOMAIN_STORE !== undefined ||
+    env.ACCESS_POLICY_AUD_STORE !== undefined
+  );
+}
+
+function firstDefinedOidcVariable(
+  env: Pick<
+    AccessEnvironment,
+    "OIDC_ISSUER" | "OIDC_AUDIENCE" | "OIDC_JWKS_URI" | "OIDC_JWT_HEADER"
+  >,
+): "OIDC_ISSUER" | "OIDC_AUDIENCE" | "OIDC_JWKS_URI" | "OIDC_JWT_HEADER" | null {
+  if (env.OIDC_ISSUER !== undefined) return "OIDC_ISSUER";
+  if (env.OIDC_AUDIENCE !== undefined) return "OIDC_AUDIENCE";
+  if (env.OIDC_JWKS_URI !== undefined) return "OIDC_JWKS_URI";
+  if (env.OIDC_JWT_HEADER !== undefined) return "OIDC_JWT_HEADER";
+  return null;
+}
+
+function resolveRequiredDirect(
+  name: string,
+  value: string | undefined,
+  validate: (candidate: string) => boolean,
+): string {
+  if (value === undefined) {
+    throw new AccessConfigurationError(name, "direct", "missing");
+  }
+  if (!validate(value)) {
+    throw new AccessConfigurationError(name, "direct", "malformed");
+  }
+  return value.trim();
+}
 
 export interface SecretResolutionOptions {
   readonly secretName: string;
@@ -125,6 +208,43 @@ export async function resolveStoreFirstSecret(
 export async function resolveAccessEnvironment(
   env: AccessEnvironment,
 ): Promise<ResolvedAccessEnvironment> {
+  const firstOidc = firstDefinedOidcVariable(env);
+  const hasAccess = hasAccessConfiguration(env);
+  if (hasAccess && firstOidc !== null) {
+    throw new AccessConfigurationError(firstOidc, "direct", "malformed");
+  }
+
+  if (firstOidc !== null) {
+    const issuer = resolveRequiredDirect("OIDC_ISSUER", env.OIDC_ISSUER, isValidOidcIssuer);
+    const audience = resolveRequiredDirect("OIDC_AUDIENCE", env.OIDC_AUDIENCE, isValidOidcAudience);
+    const jwksUri = resolveRequiredDirect("OIDC_JWKS_URI", env.OIDC_JWKS_URI, isValidOidcJwksUri);
+    const jwtHeader =
+      env.OIDC_JWT_HEADER === undefined
+        ? undefined
+        : resolveRequiredDirect(
+            "OIDC_JWT_HEADER",
+            env.OIDC_JWT_HEADER,
+            isValidOidcJwtHeader,
+          ).toLowerCase();
+    const adminIdentities = await resolveStoreFirstSecret(
+      env.ACCESS_ADMIN_IDENTITIES_STORE,
+      env.ACCESS_ADMIN_IDENTITIES,
+      {
+        secretName: "ACCESS_ADMIN_IDENTITIES",
+        validate: (value, source) => source === "direct" || value.trim() !== "",
+      },
+    );
+    return {
+      OIDC_ISSUER: issuer,
+      OIDC_AUDIENCE: audience,
+      OIDC_JWKS_URI: jwksUri,
+      ...(jwtHeader === undefined ? {} : { OIDC_JWT_HEADER: jwtHeader }),
+      ...(adminIdentities === undefined ? {} : { ACCESS_ADMIN_IDENTITIES: adminIdentities }),
+      ...(env.DB === undefined ? {} : { DB: env.DB }),
+      ...(env.DEFAULT_TENANT_ID === undefined ? {} : { DEFAULT_TENANT_ID: env.DEFAULT_TENANT_ID }),
+    };
+  }
+
   const [teamDomain, audience, adminIdentities] = await Promise.all([
     resolveStoreFirstSecret(env.ACCESS_TEAM_DOMAIN_STORE, env.ACCESS_TEAM_DOMAIN, {
       secretName: "ACCESS_TEAM_DOMAIN",
@@ -162,6 +282,34 @@ export async function resolveAccessEnvironment(
 }
 
 export function accessConfigFromEnv(env: ResolvedAccessEnvironment): AccessConfig {
+  const firstOidc = firstDefinedOidcVariable(env);
+  const hasAccess = hasAccessConfiguration(env);
+  if (hasAccess && firstOidc !== null) {
+    throw new AccessConfigurationError(firstOidc, "direct", "malformed");
+  }
+
+  if (firstOidc !== null) {
+    const issuer = resolveRequiredDirect("OIDC_ISSUER", env.OIDC_ISSUER, isValidOidcIssuer);
+    const audience = resolveRequiredDirect("OIDC_AUDIENCE", env.OIDC_AUDIENCE, isValidOidcAudience);
+    const jwksUri = resolveRequiredDirect("OIDC_JWKS_URI", env.OIDC_JWKS_URI, isValidOidcJwksUri);
+    const jwtHeader =
+      env.OIDC_JWT_HEADER === undefined
+        ? defaultOidcJwtHeader
+        : resolveRequiredDirect(
+            "OIDC_JWT_HEADER",
+            env.OIDC_JWT_HEADER,
+            isValidOidcJwtHeader,
+          ).toLowerCase();
+    return {
+      provider: "oidc",
+      issuer,
+      audience,
+      jwksUrl: new URL(jwksUri),
+      jwtHeader,
+      algorithms: genericOidcAlgorithms,
+    };
+  }
+
   const rawTeamDomain = env.ACCESS_TEAM_DOMAIN;
   if (rawTeamDomain === undefined) {
     throw new AccessConfigurationError("ACCESS_TEAM_DOMAIN", "direct", "missing");
@@ -183,9 +331,12 @@ export function accessConfigFromEnv(env: ResolvedAccessEnvironment): AccessConfi
 
   const issuer = teamUrl.origin;
   return {
+    provider: "cloudflare-access",
     issuer,
     audience,
     jwksUrl: new URL("/cdn-cgi/access/certs", issuer),
+    jwtHeader: accessJwtHeader,
+    algorithms: cloudflareAccessAlgorithms,
   };
 }
 
@@ -224,6 +375,80 @@ function isValidTeamDomain(value: string): boolean {
   }
 }
 
+function isValidOidcIssuer(value: string): boolean {
+  const issuer = value.trim();
+  if (
+    issuer === "" ||
+    placeholderPattern.test(issuer) ||
+    !issuer.startsWith("https://") ||
+    issuer.includes("?") ||
+    issuer.includes("#") ||
+    containsControlOrWhitespace(issuer)
+  ) {
+    return false;
+  }
+  try {
+    const issuerUrl = new URL(issuer);
+    return (
+      issuerUrl.protocol === "https:" &&
+      issuerUrl.hostname !== "" &&
+      issuerUrl.username === "" &&
+      issuerUrl.password === "" &&
+      issuerUrl.search === "" &&
+      issuerUrl.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidOidcAudience(value: string): boolean {
+  const audience = value.trim();
+  return (
+    audience !== "" &&
+    audience.length <= 512 &&
+    !placeholderPattern.test(audience) &&
+    !allZeroAudiencePattern.test(audience) &&
+    !containsControlOrWhitespace(audience)
+  );
+}
+
+function isValidOidcJwksUri(value: string): boolean {
+  const jwksUri = value.trim();
+  if (
+    jwksUri === "" ||
+    placeholderPattern.test(jwksUri) ||
+    !jwksUri.startsWith("https://") ||
+    jwksUri.includes("#") ||
+    containsControlOrWhitespace(jwksUri)
+  ) {
+    return false;
+  }
+  try {
+    const jwksUrl = new URL(jwksUri);
+    return (
+      jwksUrl.protocol === "https:" &&
+      jwksUrl.hostname !== "" &&
+      jwksUrl.username === "" &&
+      jwksUrl.password === "" &&
+      jwksUrl.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidOidcJwtHeader(value: string): boolean {
+  const header = value.trim();
+  return (
+    header !== "" &&
+    header.length <= 128 &&
+    !placeholderPattern.test(header) &&
+    httpHeaderNamePattern.test(header) &&
+    !forbiddenOidcJwtHeaders.has(header.toLowerCase())
+  );
+}
+
 // This cache contains only immutable public key material managed by jose. It never
 // stores request, user, token, response, or tenant state.
 const remoteKeyResolvers = new Map<string, AccessKeyResolver>();
@@ -254,7 +479,7 @@ export async function verifyAccessJwt(
   };
 
   const { payload } = await jwtVerify(token, resolveKeyById, {
-    algorithms: ["RS256"],
+    algorithms: [...(config.algorithms ?? cloudflareAccessAlgorithms)],
     audience: config.audience,
     issuer: config.issuer,
     // nbf is validated whenever it is present, but its presence is not
@@ -264,6 +489,37 @@ export async function verifyAccessJwt(
     requiredClaims: ["aud", "iss", "exp"],
   });
   return payload;
+}
+
+function extractRequestToken(request: Request, config: AccessConfig): string {
+  const jwtHeader = config.jwtHeader ?? accessJwtHeader;
+  const provider = config.provider ?? "cloudflare-access";
+  const headerValue = request.headers.get(jwtHeader);
+  if (headerValue === null || headerValue.trim() === "") {
+    throw new AccessTokenMissingError();
+  }
+  if (provider === "cloudflare-access") {
+    return headerValue;
+  }
+  if (jwtHeader === defaultOidcJwtHeader) {
+    const bearerMatch = /^Bearer(?:\s+(.*))?$/iu.exec(headerValue.trim());
+    if (bearerMatch === null) {
+      throw new AccessTokenMissingError();
+    }
+    const token = bearerMatch[1]?.trim() ?? "";
+    if (token === "") {
+      throw new AccessTokenMissingError();
+    }
+    if (/\s/u.test(token)) {
+      throw new AccessTokenInvalidError();
+    }
+    return token;
+  }
+  const token = headerValue.trim();
+  if (/\s/u.test(token)) {
+    throw new AccessTokenInvalidError();
+  }
+  return token;
 }
 
 const verifiedAccessSymbol = Symbol("verified-access-identity");
@@ -311,10 +567,7 @@ export async function authenticateAccessRequest(
 
   const resolvedEnvironment = await resolveAccessEnvironment(env);
   const config = accessConfigFromEnv(resolvedEnvironment);
-  const token = request.headers.get(accessJwtHeader);
-  if (token === null || token.trim() === "") {
-    throw new AccessTokenMissingError();
-  }
+  const token = extractRequestToken(request, config);
 
   const verifier = options.verifyToken ?? verifyAccessJwt;
   const payload = await verifier(token, config, options.keyResolver);

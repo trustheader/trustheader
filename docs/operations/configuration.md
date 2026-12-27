@@ -227,6 +227,10 @@ behaviour described in [security/roles.md](../security/roles.md#bootstrap-open-s
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `ALLOW_OPEN_BOOTSTRAP` | Empty | Compose-only startup opt-in when no administrator identity is configured. `true` or `1` enables it, ignoring surrounding whitespace and case; startup logs a warning. |
+| `OIDC_ISSUER` | Empty | HTTPS issuer URL for generic OIDC sign-in (matched verbatim against `iss`). Mutually exclusive with `ACCESS_TEAM_DOMAIN` and `ACCESS_POLICY_AUD`. |
+| `OIDC_AUDIENCE` | Empty | Expected JWT `aud` claim for generic OIDC sign-in. |
+| `OIDC_JWKS_URI` | Empty | HTTPS JWKS endpoint used to verify generic OIDC JWT signatures. |
+| `OIDC_JWT_HEADER` | `authorization` | HTTP header carrying the OIDC JWT. Defaults to `Authorization: Bearer <token>`; any other valid header name is read as a raw JWT. |
 
 ## Values deliberately not in the repository
 

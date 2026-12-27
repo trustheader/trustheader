@@ -94,6 +94,14 @@ not be all zeroes or a placeholder value (`example.invalid`, `replace`, `placeho
 angle-bracketed template). A value that fails validation raises the same configuration error whether
 it came from the store or the direct binding.
 
+Self-hosted deployments may alternatively configure a generic OIDC provider via `OIDC_ISSUER`,
+`OIDC_AUDIENCE`, `OIDC_JWKS_URI`, and an optional `OIDC_JWT_HEADER` (defaulting to
+`Authorization: Bearer <token>`, or a custom proxy JWT header name). Generic OIDC mode enforces the
+same in-code verification gate with asymmetric signing algorithms only (`RS*`, `PS*`, `ES*`,
+`EdDSA`), a mandatory `kid` header, and required `aud`, `iss` and `exp` claims. Configuring both
+Cloudflare Access and generic OIDC variables, omitting required settings, or supplying invalid or
+non-HTTPS URLs fails closed with `AccessConfigurationError` (HTTP 500 `configuration-error`).
+
 ### Failure mapping
 
 Three distinct outcomes exist, mapped to three different responses:
