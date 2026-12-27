@@ -33,7 +33,7 @@ afterAll(async () => {
   }
 });
 
-async function fixturePage({ width = 1450, domains = [{ domain: domainName }], create } = {}) {
+async function fixturePage({ width = 1450, domains = [{ domain: domainName }], create, get } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: "block" });
   const posts = [];
   await page.route("**/*", async (route) => {
@@ -42,6 +42,10 @@ async function fixturePage({ width = 1450, domains = [{ domain: domainName }], c
     if (url.origin !== origin) return route.abort();
     const method = request.method();
     if (method === "GET") {
+      if (get) {
+        const custom = get(url.pathname + url.search);
+        if (custom !== undefined) return route.fulfill(custom);
+      }
       if (url.pathname === "/api/v1/instance") return success({ demoMode: false });
       if (url.pathname === "/api/v1/domains") return success({ domains });
       if (url.pathname === "/api/v1/relay") return success({ credentials: [] });
@@ -49,8 +53,9 @@ async function fixturePage({ width = 1450, domains = [{ domain: domainName }], c
       return url.pathname.startsWith("/api/") ? route.abort() : route.continue();
     }
     if (method !== "POST" || create?.path !== url.pathname) return route.abort();
-    posts.push(request.postDataJSON());
-    return route.fulfill(create.reply(posts.length));
+    const payload = request.postDataJSON();
+    posts.push(payload);
+    return route.fulfill(create.reply(posts.length, payload));
 
     function success(data) {
       return route.fulfill({ json: { apiVersion: "v1", status: "ok", data } });
@@ -202,6 +207,183 @@ it("keeps the selected schedule format and announces the rejected date beside it
     await browserExpect(page.getByText("Scheduled export created.", { exact: true })).toHaveCount(
       0,
     );
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
+function createdDomainDetail(domain, ingestMode) {
+  return {
+    status: 201,
+    json: {
+      apiVersion: "v1",
+      status: "ok",
+      data: {
+        domain: {
+          domain,
+          ingestMode,
+          reportAddress:
+            ingestMode === "per-zone" ? `dmarc@${domain}` : `r-token@reports.example.invalid`,
+          isActive: true,
+          intentionallyNonSending: null,
+          health: null,
+          requiredRecords: [],
+          recommendation: null,
+          verification: null,
+          removal: { summary: "Reports and assessments are retained." },
+        },
+        authorizationPublication: { status: "not-required" },
+      },
+    },
+  };
+}
+
+it("stays on the add view for repeat adds and records each domain outcome", async () => {
+  const { page, posts } = await fixturePage({
+    create: {
+      path: "/api/v1/domains",
+      reply: (_count, payload) =>
+        payload.domain === "duplicate.example.invalid"
+          ? invalid({ domain: fieldMessage })
+          : createdDomainDetail(payload.domain, payload.ingestMode),
+    },
+  });
+  try {
+    await page.goto(`${origin}/domains/new`);
+    const control = page.getByRole("textbox", { name: "Monitored domain", exact: true });
+    const addAnother = page.getByRole("button", { name: "Add and add another", exact: true });
+    await browserExpect(addAnother).toBeVisible();
+
+    await page.getByRole("radio", { name: /Per-domain routing/u }).check();
+    await control.fill("https://first.example.invalid/setup");
+    await addAnother.click();
+
+    await browserExpect(control).toHaveValue("");
+    await browserExpect(control).toBeFocused();
+    await browserExpect(page.getByRole("radio", { name: /Per-domain routing/u })).toBeChecked();
+    expect(new URL(page.url()).pathname).toBe("/domains/new");
+
+    const outcomes = page.getByRole("region", { name: "Domain outcomes", exact: true });
+    await browserExpect(outcomes).toContainText("first.example.invalid");
+    await browserExpect(
+      outcomes.getByRole("link", { name: "Open records for first.example.invalid", exact: true }),
+    ).toHaveAttribute("href", "/domains/first.example.invalid");
+
+    await control.fill("duplicate.example.invalid");
+    await addAnother.click();
+    await browserExpect(control).toHaveValue("duplicate.example.invalid");
+    await browserExpect(control).toHaveAttribute("aria-invalid", "true");
+    await browserExpect(control).toBeFocused();
+    await browserExpect(control).toHaveAccessibleDescription(
+      `If you paste a web address, only the domain is kept. ${fieldMessage}`,
+    );
+
+    await control.fill("second.example.invalid");
+    await addAnother.click();
+    await browserExpect(control).toHaveValue("");
+    await browserExpect(control).toBeFocused();
+    await browserExpect(outcomes).toContainText("second.example.invalid");
+    await browserExpect(
+      outcomes.getByRole("link", { name: "Open records for second.example.invalid", exact: true }),
+    ).toHaveAttribute("href", "/domains/second.example.invalid");
+
+    expect(posts).toEqual([
+      { domain: "first.example.invalid", ingestMode: "per-zone" },
+      { domain: "duplicate.example.invalid", ingestMode: "per-zone" },
+      { domain: "second.example.invalid", ingestMode: "per-zone" },
+    ]);
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
+it("adds a bounded list of domains sequentially and reports per-domain outcomes", async () => {
+  const { page, posts } = await fixturePage({
+    create: {
+      path: "/api/v1/domains",
+      reply: (_count, payload) =>
+        payload.domain === "taken.example.invalid"
+          ? invalid({ domain: fieldMessage })
+          : createdDomainDetail(payload.domain, payload.ingestMode),
+    },
+    get: (path) => {
+      if (path === "/api/v1/domains/alpha.example.invalid") {
+        const detail = createdDomainDetail("alpha.example.invalid", "central").json.data.domain;
+        return { json: { apiVersion: "v1", status: "ok", data: { domain: detail } } };
+      }
+      if (path === "/api/v1/mta-sts/preview?policyDomain=alpha.example.invalid") {
+        return { status: 404, json: { status: "error" } };
+      }
+      if (path.startsWith("/api/v1/domains/alpha.example.invalid/mta-sts")) {
+        return {
+          json: {
+            apiVersion: "v1",
+            status: "ok",
+            data: { domain: "alpha.example.invalid", state: "absent" },
+          },
+        };
+      }
+      if (path === "/api/v1/setup-journey?policyDomain=alpha.example.invalid") {
+        return { status: 404, json: { status: "error" } };
+      }
+      if (path.startsWith("/api/v1/assessments")) {
+        return { json: { apiVersion: "v1", status: "ok", data: { assessments: [] } } };
+      }
+      return undefined;
+    },
+  });
+  try {
+    await page.goto(`${origin}/domains/new`);
+    const multipleToggle = page.getByRole("button", { name: "Multiple domains", exact: true });
+    await browserExpect(multipleToggle).toBeVisible();
+    await multipleToggle.click();
+    await browserExpect(multipleToggle).toHaveAttribute("aria-pressed", "true");
+
+    const batchInput = page.getByRole("textbox", { name: "Monitored domains", exact: true });
+    const submitBatch = page.getByRole("button", { name: "Add domains", exact: true });
+
+    const overLimit = Array.from({ length: 26 }, (_, index) => `d${index}.example.invalid`).join(
+      "\n",
+    );
+    await batchInput.fill(overLimit);
+    await submitBatch.click();
+    await browserExpect(batchInput).toHaveAttribute("aria-invalid", "true");
+    await browserExpect(batchInput).toBeFocused();
+    await browserExpect(batchInput).toHaveAccessibleDescription(/at most 25 domains/u);
+    expect(posts).toHaveLength(0);
+
+    await batchInput.fill(
+      "https://alpha.example.invalid/login, taken.example.invalid\nalpha.example.invalid\nbeta.example.invalid",
+    );
+    await submitBatch.click();
+
+    const outcomes = page.getByRole("region", { name: "Domain outcomes", exact: true });
+    await browserExpect(outcomes).toContainText("2 added, 1 not added");
+    await browserExpect(outcomes).toContainText("alpha.example.invalid");
+    await browserExpect(outcomes).toContainText("taken.example.invalid");
+    await browserExpect(outcomes).toContainText(fieldMessage);
+    await browserExpect(outcomes).toContainText("beta.example.invalid");
+    await browserExpect(batchInput).toHaveValue("taken.example.invalid");
+
+    expect(posts).toEqual([
+      { domain: "alpha.example.invalid", ingestMode: "central" },
+      { domain: "taken.example.invalid", ingestMode: "central" },
+      { domain: "beta.example.invalid", ingestMode: "central" },
+    ]);
+
+    const alphaLink = outcomes.getByRole("link", {
+      name: "Open records for alpha.example.invalid",
+      exact: true,
+    });
+    await browserExpect(alphaLink).toHaveAttribute("href", "/domains/alpha.example.invalid");
+    await browserExpect(
+      outcomes.getByRole("link", { name: "Open records for taken.example.invalid", exact: true }),
+    ).toHaveCount(0);
+
+    await alphaLink.click();
+    await browserExpect(
+      page.getByRole("heading", { name: "DNS records for alpha.example.invalid", exact: true }),
+    ).toBeVisible();
   } finally {
     await page.close();
   }
