@@ -30,6 +30,7 @@ import type { ApiHandlerDependencies } from "../api/contract";
 import { apiAccessErrorResponse, apiError } from "../api/http";
 import { createD1InboundSignalsRepository } from "../api/modules/inbound-signals";
 import { isDemoModeEnabled } from "../api/modules/instance";
+import type { InstanceCapabilities } from "../shared/instance-capabilities";
 import {
   createD1LockdownStateStore,
   createLockdownVerifier,
@@ -470,10 +471,15 @@ export async function handleAppScheduled(
   }
 }
 
+export interface AppRequestOptions {
+  readonly capabilities?: Readonly<Partial<InstanceCapabilities>>;
+}
+
 export async function handleAppRequest(
   request: Request,
   env: AppEnvironment,
   verification: AccessVerificationOptions = {},
+  options: AppRequestOptions = {},
 ): Promise<Response> {
   const context = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
   const url = new URL(request.url);
@@ -627,6 +633,7 @@ export async function handleAppRequest(
       incidents: createD1IncidentRepository(env.DB),
       incidentAbuseContacts: createRdapAbuseContactLookup(),
       ...(env.DEMO_MODE === undefined ? {} : { demoMode: env.DEMO_MODE }),
+      ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
       channelDeliveries: createChannelDeliveryLogStore(
         createD1ChannelDeliveryLogDatabase(env.DB as D1Database),
       ),
@@ -862,9 +869,14 @@ export async function handleAppRequest(
       outcome: "accepted",
       httpStatus: response.status,
     });
-    const prepared = isDemoModeEnabled(env.DEMO_MODE)
-      ? await injectDemoModeHint(response)
-      : response;
+    const markers: string[] = [];
+    if (isDemoModeEnabled(env.DEMO_MODE)) {
+      markers.push('<meta name="trustheader-demo-mode" content="true">');
+    }
+    if (options.capabilities !== undefined) {
+      markers.push('<meta name="trustheader-capabilities" content="restricted">');
+    }
+    const prepared = markers.length > 0 ? await injectHtmlHints(response, markers) : response;
     return withVersionSkewVaryHeaders(prepared);
   }
 
@@ -913,16 +925,16 @@ function withVersionSkewVaryHeaders(response: Response): Response {
   });
 }
 
-async function injectDemoModeHint(response: Response): Promise<Response> {
+async function injectHtmlHints(response: Response, markers: readonly string[]): Promise<Response> {
   if (!response.headers.get("content-type")?.toLowerCase().includes("text/html")) return response;
   const html = await response.text();
-  const marker = '<meta name="trustheader-demo-mode" content="true">';
-  if (html.includes(marker)) return new Response(html, response);
+  const missing = markers.filter((marker) => !html.includes(marker));
+  if (missing.length === 0) return new Response(html, response);
   const headEnd = html.toLowerCase().indexOf("</head>");
   if (headEnd < 0) return new Response(html, response);
   const headers = new Headers(response.headers);
   headers.delete("content-length");
-  return new Response(`${html.slice(0, headEnd)}${marker}${html.slice(headEnd)}`, {
+  return new Response(`${html.slice(0, headEnd)}${missing.join("")}${html.slice(headEnd)}`, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -1183,56 +1195,69 @@ function optionalPositiveInteger(value: string): number | null {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-export default {
-  fetch(request, env, context): Promise<Response> {
-    const operation = createOperationContext(request.headers.get("x-correlation-id") ?? undefined);
-    return observeDirectOtlp(
-      {
-        worker: "app",
-        operation: "fetch",
-        correlationId: operation.correlationId,
-        httpMethod: request.method,
-        environment: env,
-        context,
-      },
-      (tracedEnv) =>
-        handleAppRequest(request, {
-          ...tracedEnv,
-          TENANT_COORDINATOR:
-            tracedEnv.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
-          MTA_STS_PUBLICATION_COORDINATOR:
-            tracedEnv.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
-          AUTHENTICATED_API_RATE_LIMITER:
-            tracedEnv.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-          REPORT_AUTH_DNS: tracedEnv.REPORT_AUTH_DNS as unknown as NonNullable<
-            AppEnvironment["REPORT_AUTH_DNS"]
-          >,
-        }),
-    );
-  },
-  scheduled(_controller, env, context): Promise<void> {
-    const operation = createOperationContext();
-    return observeDirectOtlp(
-      {
-        worker: "app",
-        operation: "scheduled",
-        correlationId: operation.correlationId,
-        environment: env,
-        context,
-      },
-      (tracedEnv) =>
-        handleAppScheduled({
-          ...tracedEnv,
-          TENANT_COORDINATOR:
-            tracedEnv.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
-          MTA_STS_PUBLICATION_COORDINATOR:
-            tracedEnv.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
-          AUTHENTICATED_API_RATE_LIMITER:
-            tracedEnv.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
-          REPORT_AUTH_DNS: tracedEnv.REPORT_AUTH_DNS as unknown as NonNullable<
-            AppEnvironment["REPORT_AUTH_DNS"]
-          >,
-        }),
-    );
-  },
-} satisfies ExportedHandler<Cloudflare.AppEnv>;
+export function createAppHandler(
+  options: AppRequestOptions = {},
+): ExportedHandler<Cloudflare.AppEnv> {
+  return {
+    fetch(request, env, context): Promise<Response> {
+      const operation = createOperationContext(
+        request.headers.get("x-correlation-id") ?? undefined,
+      );
+      return observeDirectOtlp(
+        {
+          worker: "app",
+          operation: "fetch",
+          correlationId: operation.correlationId,
+          httpMethod: request.method,
+          environment: env,
+          context,
+        },
+        (tracedEnv) =>
+          handleAppRequest(
+            request,
+            {
+              ...tracedEnv,
+              TENANT_COORDINATOR:
+                tracedEnv.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+              MTA_STS_PUBLICATION_COORDINATOR:
+                tracedEnv.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
+              AUTHENTICATED_API_RATE_LIMITER:
+                tracedEnv.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+              REPORT_AUTH_DNS: tracedEnv.REPORT_AUTH_DNS as unknown as NonNullable<
+                AppEnvironment["REPORT_AUTH_DNS"]
+              >,
+            },
+            {},
+            options,
+          ),
+      );
+    },
+    scheduled(_controller, env, context): Promise<void> {
+      const operation = createOperationContext();
+      return observeDirectOtlp(
+        {
+          worker: "app",
+          operation: "scheduled",
+          correlationId: operation.correlationId,
+          environment: env,
+          context,
+        },
+        (tracedEnv) =>
+          handleAppScheduled({
+            ...tracedEnv,
+            TENANT_COORDINATOR:
+              tracedEnv.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>,
+            MTA_STS_PUBLICATION_COORDINATOR:
+              tracedEnv.MTA_STS_PUBLICATION_COORDINATOR as unknown as DurableObjectNamespace<MtaStsPublicationCoordinator>,
+            AUTHENTICATED_API_RATE_LIMITER:
+              tracedEnv.AUTHENTICATED_API_RATE_LIMITER as unknown as AuthenticatedApiRateLimiterNamespace,
+            REPORT_AUTH_DNS: tracedEnv.REPORT_AUTH_DNS as unknown as NonNullable<
+              AppEnvironment["REPORT_AUTH_DNS"]
+            >,
+          }),
+      );
+    },
+  };
+}
+
+export default createAppHandler();

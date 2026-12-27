@@ -19,6 +19,8 @@
     "src/onboarding/domain-connect.ts!"
   ],
   "project": ["src/**/*.{ts,tsx,js,jsx}!"],
+  // Used by deploy/compose/Dockerfile to copy the pinned workerd binary independently of miniflare.
+  "ignoreDependencies": ["workerd"],
   "playwright": false,
   "ignoreExportsUsedInFile": true,
   "include": ["files", "exports", "types"]

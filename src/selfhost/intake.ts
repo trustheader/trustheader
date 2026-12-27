@@ -2,22 +2,13 @@
 // Cloudflare, handing one raw message to the existing ingest handler. It is never a public surface.
 
 import { readBoundedBytes } from "../shared/bounded-response";
+import { SELFHOST_CAPABILITIES } from "../shared/instance-capabilities";
 
 /** Cloudflare Email Routing's inbound message limit. */
 export const MAX_INTAKE_BYTES = 25 * 1024 * 1024;
 const MAX_HEADER_BYTES = 64 * 1024;
 
-export const CAPABILITIES = Object.freeze({
-  mailbox_polling: "unavailable",
-  smtp_listener: "unavailable",
-  generic_oidc: "available",
-  alert_email: "unavailable",
-  smtp_probe: "unavailable",
-  dns_publication: "unavailable",
-  pending_changes: "unavailable",
-  chat_callbacks: "unavailable",
-  blocklist_checks: "unavailable",
-});
+export const CAPABILITIES = SELFHOST_CAPABILITIES;
 
 export interface IntakeMessage {
   readonly from: string;

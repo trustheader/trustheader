@@ -1,4 +1,5 @@
 import { authenticateAccessRequest } from "../../security/access";
+import type { InstanceCapabilities } from "../../shared/instance-capabilities";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
 import { apiAccessErrorResponse, apiError, apiSuccess, hasRequestBody } from "../http";
 
@@ -9,6 +10,7 @@ export const routes = [
 
 interface InstanceModuleDependencies extends ApiHandlerDependencies {
   readonly demoMode?: string;
+  readonly capabilities?: Readonly<Partial<InstanceCapabilities>>;
 }
 
 export async function handle(
@@ -29,7 +31,10 @@ export async function handle(
     return apiError(400, "invalid-request", "Invalid request");
   }
   const dependencies = context as InstanceModuleDependencies;
-  return apiSuccess({ demoMode: isDemoModeEnabled(dependencies.demoMode) });
+  return apiSuccess({
+    demoMode: isDemoModeEnabled(dependencies.demoMode),
+    ...(dependencies.capabilities === undefined ? {} : { capabilities: dependencies.capabilities }),
+  });
 }
 
 export function isDemoModeEnabled(value: string | undefined): boolean {

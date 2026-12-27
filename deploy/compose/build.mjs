@@ -1,6 +1,7 @@
 // Image build step: bundle the Workers and record what the runtime configuration needs from
 // wrangler.jsonc and migrations/.
-import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -8,6 +9,27 @@ import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
 import { SERVICES } from "./config.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
+
+/** Copies the workerd binary pinned directly in package.json (independent of miniflare). */
+export async function copyPinnedWorkerd(destination, projectRoot = root) {
+  const pkg = JSON.parse(await readFile(path.join(projectRoot, "package.json"), "utf8"));
+  const expected = pkg.devDependencies?.workerd;
+  if (typeof expected !== "string" || !/^\d+\.\d+\.\d+$/u.test(expected)) {
+    throw new Error(
+      `package.json must pin an exact devDependencies.workerd version, got ${expected}`,
+    );
+  }
+  const fromRoot = createRequire(path.join(projectRoot, "package.json"));
+  const installed = fromRoot("workerd/package.json");
+  if (installed.version !== expected) {
+    throw new Error(
+      `workerd version mismatch: installed ${installed.version} !== pinned ${expected}`,
+    );
+  }
+  const binary = fromRoot("workerd").default;
+  await mkdir(path.dirname(destination), { recursive: true });
+  await copyFile(binary, destination);
+}
 
 export async function readManifest() {
   const wrangler = parseJsonc(await readFile(path.join(root, "wrangler.jsonc"), "utf8"));
@@ -52,7 +74,7 @@ export async function readManifest() {
   };
 }
 
-async function main(output) {
+async function main(output, workerdOutput) {
   await mkdir(output, { recursive: true });
   const entries = {
     ingest: "src/selfhost/ingest.ts",
@@ -82,8 +104,11 @@ async function main(output) {
   await writeFile(path.join(output, "migrations.json"), JSON.stringify(migrations));
   await writeFile(path.join(output, "manifest.json"), JSON.stringify(await readManifest()));
   await cp(path.join(root, "dist", "client"), path.join(output, "client"), { recursive: true });
+  if (workerdOutput) {
+    await copyPinnedWorkerd(path.resolve(workerdOutput));
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await main(process.argv[2] ?? path.join(root, "dist", "compose"));
+  await main(process.argv[2] ?? path.join(root, "dist", "compose"), process.argv[3]);
 }

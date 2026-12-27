@@ -14,6 +14,7 @@ import { alertRule, alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
 import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
+import { isCapabilityUnavailable, useInstanceCapabilities } from "./instance-capabilities.jsx";
 import { Timestamp } from "./presentation.jsx";
 import { navigate, replaceViewParameter } from "./routes.js";
 import {
@@ -1356,12 +1357,19 @@ function channelIdFromName(name) {
 }
 
 function AddChannelForm({ channels, onAdd }) {
+  const capabilities = useInstanceCapabilities();
+  const emailUnavailable = isCapabilityUnavailable(capabilities, "alert_email");
+  const chatCallbacksUnavailable = isCapabilityUnavailable(capabilities, "chat_callbacks");
+  const availableChannelKinds = emailUnavailable
+    ? channelKinds.filter((value) => value !== "email")
+    : channelKinds;
   const [name, setName] = useState("");
   const [kind, setKind] = useState("webhook");
   const [target, setTarget] = useState("");
   const [errors, setErrors] = useState(/** @type {Record<string,string>} */ ({}));
   const [busy, setBusy] = useState(false);
   const channelId = channelIdFromName(name);
+  const effectiveKind = availableChannelKinds.includes(kind) ? kind : "webhook";
 
   async function submit(event) {
     event.preventDefault();
@@ -1373,11 +1381,15 @@ function AddChannelForm({ channels, onAdd }) {
     else if (channels.some((channel) => channel.channelId === channelId))
       invalid.name = "That delivery channel ID is already in use. Choose a different name.";
     if (
-      (kind !== "webhook" && kind !== "email" && kind !== "slack" && kind !== "teams") ||
-      !isValidAlertChannelTarget(kind, target)
+      (effectiveKind !== "webhook" &&
+        effectiveKind !== "email" &&
+        effectiveKind !== "slack" &&
+        effectiveKind !== "teams") ||
+      !availableChannelKinds.includes(effectiveKind) ||
+      !isValidAlertChannelTarget(effectiveKind, target)
     ) {
       invalid.target =
-        kind === "email"
+        effectiveKind === "email"
           ? "Enter a valid email address."
           : "Enter a valid HTTPS endpoint on a public hostname.";
     }
@@ -1385,7 +1397,7 @@ function AddChannelForm({ channels, onAdd }) {
     if (Object.keys(invalid).length > 0) return;
     setBusy(true);
     try {
-      if ((await onAdd({ channelId, kind, target })) === false)
+      if ((await onAdd({ channelId, kind: effectiveKind, target })) === false)
         throw new Error("The delivery channel could not be added.");
       setName("");
       setTarget("");
@@ -1412,7 +1424,11 @@ function AddChannelForm({ channels, onAdd }) {
       <div className="grid gap-1">
         <h2 id="add-channel-heading">Add a delivery channel</h2>
         <p className="m-0 text-sm text-ink-soft">
-          Use an approved email address or HTTPS endpoint. Chat requires a configured integration.
+          {emailUnavailable
+            ? chatCallbacksUnavailable
+              ? "Use an approved HTTPS endpoint. Email alert delivery and interactive chat callbacks are unavailable in this deployment flavour."
+              : "Use an approved HTTPS endpoint. Email alert delivery is unavailable in this deployment flavour."
+            : "Use an approved email address or HTTPS endpoint. Chat requires a configured integration."}
         </p>
       </div>
       <fieldset className="grid min-w-0 gap-3 md:grid-cols-2" disabled={busy}>
@@ -1454,9 +1470,9 @@ function AddChannelForm({ channels, onAdd }) {
                 setTarget("");
                 setErrors((current) => ({ ...current, target: undefined, form: undefined }));
               }}
-              value={kind}
+              value={effectiveKind}
             >
-              {channelKinds.map((value) => (
+              {availableChannelKinds.map((value) => (
                 <option value={value} key={value}>
                   {value}
                 </option>
@@ -1468,13 +1484,13 @@ function AddChannelForm({ channels, onAdd }) {
           {(attributes) => (
             <input
               {...attributes}
-              autoComplete={kind === "email" ? "off" : "new-password"}
+              autoComplete={effectiveKind === "email" ? "off" : "new-password"}
               onChange={(event) => {
                 setTarget(event.target.value);
                 setErrors((current) => ({ ...current, target: undefined, form: undefined }));
               }}
               required
-              type={kind === "email" ? "email" : "password"}
+              type={effectiveKind === "email" ? "email" : "password"}
               value={target}
             />
           )}

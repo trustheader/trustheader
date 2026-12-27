@@ -6,11 +6,15 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(".github/workflows/ci.yml", "utf8");
 const staticJobSource = /^ {2}static:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
 const heavyJobSource = /^ {2}heavy:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
+const composeAcceptanceJobSource =
+  /^ {2}compose-acceptance:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
+const composeArm64JobSource = /^ {2}compose-arm64:\n(?: {4}[^\n]*\n|\n)*/mu.exec(source)?.[0] ?? "";
 const aggregateJobSource = source.match(/ {2}ci-success:[\s\S]*$/u)?.[0];
 if (!aggregateJobSource) throw new Error("CI aggregate job not found");
 const script = source.match(/<<'JS'\n([\s\S]*?)\n\s+JS\s*$/u)?.[1];
 if (!script) throw new Error("CI aggregate program not found");
 
+const heavyJobs = ["heavy", "compose-acceptance", "compose-arm64"];
 const pullRequestOnly = ["actionlint", "zizmor", "dependency-review"];
 const pushOnly = ["codeql", "docker-security"];
 // The acceptance-evidence check reads the pull request body, so it runs in pr-metadata.yml.
@@ -25,7 +29,7 @@ function aggregate(
   // Each event skips the other event's jobs, so that is their default there.
   const skipped = event === "pull_request" ? pushOnly : pullRequestOnly;
   const results = Object.fromEntries(
-    ["changes", "static", "heavy", ...pullRequestOnly, ...pushOnly]
+    ["changes", "static", ...heavyJobs, ...pullRequestOnly, ...pushOnly]
       .filter((name) => overrides[name] !== null)
       .map((name) => [
         name,
@@ -46,7 +50,7 @@ function aggregate(
 
 // Renovate bumps this whole string (see renovate.json), so keep it in one piece.
 const sharedWorkflowPin =
-  "rknightion/.github/.github/workflows/ac-evidence.yml@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0";
+  "rknightion/.github/.github/workflows/ac-evidence.yml@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1";
 
 describe("CI sensor aggregate", () => {
   it("requires the gate and names the one sensor it does not count", () => {
@@ -65,8 +69,19 @@ describe("CI sensor aggregate", () => {
   it("waits for every job it judges", () => {
     const needs = /needs: \[([^\]]+)\]/u.exec(aggregateJobSource)?.[1].split(", ");
     expect(needs?.toSorted()).toEqual(
-      ["changes", "static", "heavy", ...pullRequestOnly, ...pushOnly].toSorted(),
+      ["changes", "static", ...heavyJobs, ...pullRequestOnly, ...pushOnly].toSorted(),
     );
+  });
+
+  it("runs Compose acceptance on amd64 and builds the arm64 Compose image in CI", () => {
+    expect(composeAcceptanceJobSource).toMatch(/^ {4}runs-on: ubuntu-latest$/mu);
+    expect(composeAcceptanceJobSource).toMatch(
+      /^ {6}(?:- | {2})run: just compose-acceptance(?: <\/dev\/null)?$/mu,
+    );
+    expect(composeArm64JobSource).toMatch(/^ {4}runs-on: ubuntu-24\.04-arm$/mu);
+    expect(composeArm64JobSource).toContain("deploy/compose/Dockerfile");
+    expect(aggregate({ "compose-acceptance": "failure" }).exitCode).toBe(1);
+    expect(aggregate({ "compose-arm64": "failure" }).exitCode).toBe(1);
   });
 
   it("runs actionlint on pull requests only", () => {
@@ -123,17 +138,21 @@ describe("CI sensor aggregate", () => {
   });
 
   it("allows heavy to skip only on docs-only pull requests and fails closed otherwise", () => {
-    expect(aggregate({ heavy: "skipped" }, "pull_request", "false").exitCode).toBe(0);
+    const allHeavySkipped = Object.fromEntries(heavyJobs.map((name) => [name, "skipped"]));
+    expect(aggregate(allHeavySkipped, "pull_request", "false").exitCode).toBe(0);
     expect(aggregate({ heavy: "success" }, "pull_request", "false").exitCode).toBe(1);
     expect(aggregate({ heavy: "skipped" }, "pull_request", "true").exitCode).toBe(1);
-    expect(aggregate({ heavy: "skipped" }, "push", "false").exitCode).toBe(1);
+    expect(aggregate({ "compose-acceptance": "skipped" }, "pull_request", "true").exitCode).toBe(1);
+    expect(aggregate({ "compose-arm64": "skipped" }, "pull_request", "true").exitCode).toBe(1);
+    expect(aggregate(allHeavySkipped, "push", "false").exitCode).toBe(1);
   });
 
   it("runs docs contracts even when a docs-only pull request skips the heavy job", () => {
+    const allHeavySkipped = Object.fromEntries(heavyJobs.map((name) => [name, "skipped"]));
     expect(staticJobSource, "static job must run the docs contract recipe").toMatch(
       /^ {6}(?:- | {2})run: just test-doc-contracts(?: <\/dev\/null)?$/mu,
     );
-    expect(aggregate({ heavy: "skipped", static: "failure" }, "pull_request", "false")).toEqual({
+    expect(aggregate({ ...allHeavySkipped, static: "failure" }, "pull_request", "false")).toEqual({
       exitCode: 1,
       output: [
         "scorecard: scheduled only; not counted for this commit",

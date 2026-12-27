@@ -359,6 +359,63 @@ describe("self-hosted workerd configuration", () => {
     expect(() => requireEnvironment(env)).toThrow(message);
     expect(() => renderServeConfig(manifest, env, { dataDirectory: "/data" })).toThrow(message);
   });
+
+  it("pins workerd directly in package.json, separate from miniflare, and holds it off automerge", async () => {
+    const pkg = JSON.parse(
+      await readFile(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"),
+    );
+    const dockerfile = await readFile(
+      fileURLToPath(new URL("../../deploy/compose/Dockerfile", import.meta.url)),
+      "utf8",
+    );
+    const buildScript = await readFile(
+      fileURLToPath(new URL("../../deploy/compose/build.mjs", import.meta.url)),
+      "utf8",
+    );
+    const renovate = JSON.parse(
+      await readFile(fileURLToPath(new URL("../../renovate.json", import.meta.url)), "utf8"),
+    );
+
+    expect(pkg.devDependencies.workerd).toMatch(/^\d+\.\d+\.\d+$/u);
+    expect(dockerfile).not.toContain("fromMiniflare");
+    expect(dockerfile).toContain("deploy/compose/build.mjs /out/bundle /out/workerd");
+    expect(buildScript).toContain('fromRoot("workerd/package.json")');
+    expect(buildScript).toContain("devDependencies?.workerd");
+    expect(buildScript).not.toContain('resolve("miniflare")');
+    expect(buildScript).not.toContain("fromMiniflare");
+    expect(
+      renovate.packageRules.some(
+        (rule) =>
+          Array.isArray(rule.matchPackageNames) &&
+          rule.matchPackageNames.includes("workerd") &&
+          rule.automerge === false,
+      ),
+    ).toBe(true);
+  });
+
+  it("allows custom HTTPS resolver endpoints only with an acceptance CA and rejects HTTP", () => {
+    const resolverEnv = {
+      ...environment,
+      DNS_RESOLVER_PRIMARY: "https://resolver.example.com/dns-query",
+      DNS_RESOLVER_SECONDARY: "https://resolver.example.com/dns-query",
+    };
+    const withoutCa = renderServeConfig(manifest, resolverEnv, { dataDirectory: "/data" });
+    expect(withoutCa).not.toContain("https://resolver.example.com/dns-query");
+
+    const withCa = renderServeConfig(manifest, resolverEnv, {
+      dataDirectory: "/data",
+      accessCa: "fixture",
+    });
+    expect(withCa).toContain('text = "https://resolver.example.com/dns-query"');
+
+    expect(() =>
+      renderServeConfig(
+        manifest,
+        { ...environment, DNS_RESOLVER_PRIMARY: "http://127.0.0.1/dns-query" },
+        { dataDirectory: "/data", accessCa: "fixture" },
+      ),
+    ).toThrow("https://");
+  });
 });
 
 function extractYamlSection(source, indent, key) {

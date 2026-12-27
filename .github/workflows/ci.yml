@@ -73,7 +73,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             spec/package-lock.json
-      - uses: rknightion/.github/.github/actions/setup-just@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+      - uses: rknightion/.github/.github/actions/setup-just@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
       - run: just setup
       - name: Run formatting, lint, typecheck and policy checks
         run: just fmt-check lint gen-check typecheck policy-check
@@ -81,7 +81,7 @@ jobs:
         run: just semconv-check </dev/null
       # Page kinds, links and headings in docs/. This job runs on documentation-only pull requests.
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+        uses: rknightion/.github/.github/actions/docs-check@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
       - name: Test the documentation contracts
         run: just test-doc-contracts </dev/null
       - name: Run Quint formal specification check
@@ -107,7 +107,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - uses: rknightion/.github/.github/actions/setup-just@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+      - uses: rknightion/.github/.github/actions/setup-just@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
       - run: just setup
       - name: Evaluate operational alert queries
         run: just test-operational-alert-queries </dev/null
@@ -145,13 +145,51 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  compose-acceptance:
+    name: Compose acceptance (amd64)
+    needs: changes
+    if: needs.changes.outputs.heavy != 'false'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - uses: rknightion/.github/.github/actions/setup-just@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+      - run: just setup
+      - name: Run Docker Compose acceptance suite
+        run: just compose-acceptance </dev/null
+
+  compose-arm64:
+    name: Compose image (arm64)
+    needs: changes
+    if: needs.changes.outputs.heavy != 'false'
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build arm64 Compose image and verify workerd binary
+        run: |
+          docker build --file deploy/compose/Dockerfile --tag trustheader-selfhost:arm64 .
+          docker run --rm --entrypoint workerd trustheader-selfhost:arm64 --version
+
   # Pull request only: a push to main adds nothing a pull request run did not already lint, and the
   # job costs a runner start. ci-success requires it to pass on a pull request and to be skipped off one.
   actionlint:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+    uses: rknightion/.github/.github/workflows/actionlint.yml@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
 
   # zizmor fails a pull request on any finding (enforce). Pull request only: a push run uploads
   # SARIF for workflows a pull request has already checked.
@@ -161,7 +199,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+    uses: rknightion/.github/.github/workflows/zizmor.yml@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
     with:
       enforce: true
 
@@ -171,7 +209,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # comments on failure; a fork's token stays read-only and does not comment
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
 
   # Pushes to main only: both upload results to code scanning, which a fork's read-only token cannot
   # do. A release follows a successful CI run on main, so it waits for them. security.yml repeats
@@ -183,7 +221,7 @@ jobs:
       packages: read
       actions: read
       contents: read
-    uses: rknightion/.github/.github/workflows/codeql.yml@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+    uses: rknightion/.github/.github/workflows/codeql.yml@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
     with:
       languages: '[{"language":"javascript-typescript","build-mode":"none"},{"language":"actions","build-mode":"none"}]'
       extra-paths-ignore: '["design/console-v2"]'
@@ -193,7 +231,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: rknightion/.github/.github/workflows/docker-security.yml@6ee2615562e07f119965fc7ca7cb3eeb3ec27e22 # v1.69.0
+    uses: rknightion/.github/.github/workflows/docker-security.yml@4c357ce7cfb8d9b7f6282fd66125ec065daa7458 # v1.69.1
 
   # The one required check. It counts every sensor except scorecard, which only runs on a schedule
   # against the default branch (scorecard.yml) and so has no result for a commit under test.
@@ -201,7 +239,7 @@ jobs:
     name: ci-success
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, static, heavy, actionlint, zizmor, dependency-review, codeql, docker-security]
+    needs: [changes, static, heavy, compose-acceptance, compose-arm64, actionlint, zizmor, dependency-review, codeql, docker-security]
     timeout-minutes: 5
     permissions:
       contents: read
@@ -240,7 +278,9 @@ jobs:
           for (const name of always) expect(name, "success");
           const heavyWanted =
             pullRequest && results.changes?.outputs?.heavy === "false" ? "skipped" : "success";
-          expect("heavy", heavyWanted);
+          for (const name of ["heavy", "compose-acceptance", "compose-arm64"]) {
+            expect(name, heavyWanted);
+          }
           for (const name of pullRequestOnly) {
             expect(name, pullRequest ? "success" : "skipped");
           }

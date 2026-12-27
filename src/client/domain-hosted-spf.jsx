@@ -1,10 +1,11 @@
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
-import { useCallback, useState } from "react";
+import { useMemo, useState } from "react";
 import { ulid } from "ulid";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
 import { CopyButton } from "./copy-button.jsx";
+import { isCapabilityUnavailable, useInstanceCapabilities } from "./instance-capabilities.jsx";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import { useLoad } from "./surface-shared.jsx";
@@ -51,11 +52,16 @@ async function loadHostedSpfState(domain, request, signal) {
 }
 
 export default function DomainHostedSpfPage({ domain, request = defaultFetch }) {
+  const capabilities = useInstanceCapabilities();
+  const dnsPublicationUnavailable = isCapabilityUnavailable(capabilities, "dns_publication");
   const normalizedDomain = normalizeDomain(domain);
   const loaded = useLoad(
-    useCallback(
-      (signal) => loadHostedSpfState(normalizedDomain, request, signal),
-      [normalizedDomain, request],
+    useMemo(
+      () =>
+        dnsPublicationUnavailable
+          ? null
+          : (signal) => loadHostedSpfState(normalizedDomain, request, signal),
+      [dnsPublicationUnavailable, normalizedDomain, request],
     ),
   );
   const [previewState, setPreviewState] = useState(
@@ -72,8 +78,15 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
     ),
   );
 
-  const state =
-    loaded.status === "ready" ? loaded.data : { status: loaded.status, message: loaded.detail };
+  const state = dnsPublicationUnavailable
+    ? {
+        status: "unbound",
+        message:
+          "Hosted SPF publication requires automated DNS publication, which is unavailable in this deployment flavour.",
+      }
+    : loaded.status === "ready"
+      ? loaded.data
+      : { status: loaded.status, message: loaded.detail };
 
   const retry = () => {
     setPreviewState(null);
