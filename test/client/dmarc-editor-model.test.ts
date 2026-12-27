@@ -238,6 +238,57 @@ describe("guided DMARC editor model", () => {
     });
   });
 
+  it("rejects unescaped semicolons and control characters in reporting URIs while allowing percent-encoded %3B", () => {
+    const initial = createInitialDmarcDraft("v=DMARC1; p=reject");
+
+    for (const tag of ["rua", "ruf"] as const) {
+      for (const malicious of [
+        "https://reports.example.invalid/;sp=none",
+        "mailto:dmarc@example.invalid;sp=none",
+        "mailto:agg@example.invalid, https://reports.example.invalid/;sp=none",
+      ]) {
+        const preview = buildDmarcPreview({ ...initial.draft, [tag]: malicious });
+        expect(preview).toMatchObject({
+          valid: false,
+          value: null,
+        });
+        expect(preview.error).toMatch(/semicolon|%3B/iu);
+      }
+
+      for (const withControl of [
+        "https://reports.example.invalid/\nsp=none",
+        "mailto:dmarc@example.invalid\u0000",
+        "https://reports.example.invalid/\tpath",
+      ]) {
+        const preview = buildDmarcPreview({ ...initial.draft, [tag]: withControl });
+        expect(preview).toMatchObject({
+          valid: false,
+          value: null,
+        });
+      }
+    }
+
+    const encodedPreview = buildDmarcPreview({
+      ...initial.draft,
+      rua: "https://reports.example.invalid/%3Bsp=none",
+      ruf: "mailto:dmarc%3Btest@example.invalid",
+    });
+    expect(encodedPreview.valid).toBe(true);
+    if (!encodedPreview.valid) return;
+    expect(encodedPreview.value).toBe(
+      "v=DMARC1; p=reject; rua=https://reports.example.invalid/%3Bsp=none; ruf=mailto:dmarc%3Btest@example.invalid",
+    );
+    const reparsed = parseDmarcRecord(encodedPreview.value);
+    expect(reparsed.valid).toBe(true);
+    expect(reparsed.tags.sp).toBeNull();
+    expect(reparsed.tags.rua?.map((entry) => entry.uri)).toEqual([
+      "https://reports.example.invalid/%3Bsp=none",
+    ]);
+    expect(reparsed.tags.ruf?.map((entry) => entry.uri)).toEqual([
+      "mailto:dmarc%3Btest@example.invalid",
+    ]);
+  });
+
   it("surfaces errors from malformed observed records and flags multiple DMARC records", () => {
     const malformed = createInitialDmarcDraft("v=dmarc1; p=reject; extra=kept");
     expect(malformed.observedErrors.length).toBeGreaterThan(0);

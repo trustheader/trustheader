@@ -146,6 +146,14 @@ export function toggleFailureOption(
   return Object.freeze(FAILURE_OPTION_ORDER.filter((candidate) => next.has(candidate)));
 }
 
+function hasControlOrWhitespace(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return /\s/u.test(value);
+}
+
 function parseReportingUriInput(
   raw: string,
   tagName: "rua" | "ruf",
@@ -156,6 +164,20 @@ function parseReportingUriInput(
   const parts = raw.split(",").map((part) => part.trim());
   if (parts.some((part) => part === "")) {
     return { uris: undefined, error: `Tag ${tagName} contains an empty URI.` };
+  }
+  for (const part of parts) {
+    if (part.includes(";")) {
+      return {
+        uris: undefined,
+        error: `Tag ${tagName} cannot contain an unescaped semicolon (;); encode it as %3B.`,
+      };
+    }
+    if (hasControlOrWhitespace(part)) {
+      return {
+        uris: undefined,
+        error: `Tag ${tagName} cannot contain whitespace or control characters.`,
+      };
+    }
   }
   return { uris: parts, error: null };
 }

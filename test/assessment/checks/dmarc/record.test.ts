@@ -499,6 +499,8 @@ describe("DMARC record parsing properties", () => {
             ],
           }),
           fc.constant({ p: "reject" as const, rua: ["not-a-uri"] }),
+          fc.constant({ p: "reject" as const, rua: ["https://reports.example.invalid/;sp=none"] }),
+          fc.constant({ p: "reject" as const, ruf: ["mailto:dmarc@example.invalid;sp=none"] }),
         ),
         (badWrite) => {
           expect(() => writeDmarcRecord(badWrite)).toThrow();

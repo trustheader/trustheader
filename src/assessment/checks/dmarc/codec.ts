@@ -254,8 +254,8 @@ export function writeDmarcRecord(input: WritableDmarcRecord): string {
   append(entries, "sp", input.sp);
   append(entries, "adkim", input.adkim);
   append(entries, "aspf", input.aspf);
-  append(entries, "rua", input.rua?.join(","));
-  append(entries, "ruf", input.ruf?.join(","));
+  append(entries, "rua", formatReportingUris(input.rua, "rua"));
+  append(entries, "ruf", formatReportingUris(input.ruf, "ruf"));
   append(entries, "fo", input.fo?.join(":"));
 
   const names = new Set(entries.map(({ name }) => name));
@@ -295,6 +295,22 @@ export function isValidUnknownDmarcTag(
 
 function append(entries: DmarcTagEntry[], name: string, value: string | undefined): void {
   if (value !== undefined) entries.push({ name, value });
+}
+
+function formatReportingUris(
+  uris: readonly string[] | undefined,
+  tag: "rua" | "ruf",
+): string | undefined {
+  if (uris === undefined) return undefined;
+  if (uris.length === 0) {
+    throw new Error(`Tag ${tag} must contain at least one reporting URI.`);
+  }
+  for (const uri of uris) {
+    if (uri.trim() === "" || uri.includes(",") || !validTagValue(uri)) {
+      throw new Error(`Tag ${tag} contains an invalid reporting URI.`);
+    }
+  }
+  return uris.join(",");
 }
 
 function validTagValue(value: string): boolean {
