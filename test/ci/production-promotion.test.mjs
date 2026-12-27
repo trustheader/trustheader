@@ -162,6 +162,7 @@ describe("production configuration preparation", () => {
         expect.objectContaining({ name: "prd-trustheader-pending-changes" }),
       ]),
     );
+    expect(production.env.ingest.limits).toEqual({ cpu_ms: 30000 });
     expect(production.env.ingest.vars.OUT_OF_SCOPE_MAIL_DISPOSITION).toBe("reject");
     expect(production.env.ingest.secrets.required).not.toContain("OUT_OF_SCOPE_MAIL_FORWARD_TO");
     expect(JSON.stringify(production)).toContain("OTLP_EXPORT_ENDPOINT");
