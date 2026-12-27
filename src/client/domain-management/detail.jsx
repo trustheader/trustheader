@@ -1009,8 +1009,13 @@ function DnsRecordTable({ records, verification }) {
             return (
               <tr key={record.name}>
                 <th className="min-w-0" scope="row">
-                  <div className="grid min-w-0 gap-2 font-normal">
+                  <div className="grid min-w-0 justify-items-start gap-2 font-normal">
                     <code className="min-w-0 break-all font-medium">{record.name}</code>
+                    <CopyButton
+                      key={`host:${record.name}`}
+                      value={record.name}
+                      name={`${record.name} (host name)`}
+                    />
                     <span>
                       {record.type} ·{" "}
                       {record.publishedBy === "platform" ? "Platform-managed" : "Customer-managed"}
@@ -1077,12 +1082,158 @@ function DnsRecordTable({ records, verification }) {
   );
 }
 
+function ProviderDnsOutcome({ providerPublication, verification }) {
+  if (providerPublication === null || providerPublication === undefined) return null;
+  if (providerPublication.status === "error") {
+    return (
+      <div
+        className="grid gap-1 border-s-2 border-fail bg-raised p-3"
+        data-provider-dns-outcome="error"
+        role="alert"
+      >
+        <strong>Publication failed</strong>
+        <p>{providerPublication.error}</p>
+        <p className="text-ink-muted">
+          Use the Required DNS records table below to publish the DNS records manually.
+        </p>
+      </div>
+    );
+  }
+  const publication = providerPublication.publication;
+  if (!publication) return null;
+  if (publication.status === "confirmed") {
+    const verified = verification?.status === "verified";
+    return (
+      <div
+        className="grid gap-1 border-s-2 border-primary bg-raised p-3"
+        data-provider-dns-outcome="confirmed"
+        role="status"
+      >
+        <strong>Confirmed</strong>
+        <p>
+          {publication.published.length > 0
+            ? `Published ${publication.published.map((record) => record.name).join(", ")} in zone ${publication.zone.name} and confirmed through DNS read-back.`
+            : `Required customer records were already present in zone ${publication.zone.name} and confirmed through DNS read-back.`}
+        </p>
+        <p className="text-ink-muted">
+          {verified
+            ? "Independent DNS verification also confirms this domain is verified."
+            : "Independent DNS verification still decides the result. Review the Required DNS records table below or run Verify DNS now."}
+        </p>
+      </div>
+    );
+  }
+  if (publication.status === "unconfirmed") {
+    const pendingNames = publication.pending.map((record) => record.name).join(", ");
+    return (
+      <div
+        className="grid gap-1 border-s-2 border-warn bg-raised p-3"
+        data-provider-dns-outcome="unconfirmed"
+        role="status"
+      >
+        <strong>Unconfirmed</strong>
+        <p>
+          Targeted zone {publication.zone.name}, but independent DNS read-back has not confirmed{" "}
+          {pendingNames || "the required records"} yet.
+        </p>
+        <p className="text-ink-muted">
+          Wait for DNS propagation and run Verify DNS now, or publish the records manually using the
+          Required DNS records table below.
+        </p>
+      </div>
+    );
+  }
+  if (publication.status === "zone-not-in-scope") {
+    return (
+      <div
+        className="grid gap-1 border-s-2 border-warn bg-raised p-3"
+        data-provider-dns-outcome="out-of-scope"
+        role="status"
+      >
+        <strong>Out of scope</strong>
+        <p>
+          No zone accessible to the server&apos;s DNS provider token covers{" "}
+          <code>{publication.domain}</code>. No DNS record was written.
+        </p>
+        <p className="text-ink-muted">
+          Publish the records manually using the Required DNS records table below.
+        </p>
+      </div>
+    );
+  }
+  if (publication.status === "raw-records") {
+    return (
+      <div
+        className="grid gap-1 border-s-2 border-warn bg-raised p-3"
+        data-provider-dns-outcome="manual-fallback"
+        role="status"
+      >
+        <strong>Manual fallback</strong>
+        <p>
+          The server-configured DNS provider was unavailable, so no DNS record was written
+          automatically.
+        </p>
+        <p className="text-ink-muted">
+          Publish the records manually using the Required DNS records table below.
+        </p>
+      </div>
+    );
+  }
+  return null;
+}
+
+function ProviderDnsPublication({
+  detail,
+  verification,
+  busy,
+  publishingProviderDns,
+  providerPublication,
+  onPublishProviderDns,
+}) {
+  if (detail.providerDnsConfigured !== true && !providerPublication) return null;
+  const label = publishingProviderDns ? "Publishing via DNS provider…" : "Publish via DNS provider";
+  return (
+    <section
+      className="grid min-w-0 justify-items-start gap-2 rounded-md border border-border bg-surface p-4"
+      aria-labelledby="provider-dns-heading"
+      data-provider-dns="configured"
+    >
+      <h3 id="provider-dns-heading" className="font-medium">
+        Provider DNS publication
+      </h3>
+      <p className="text-ink-muted">
+        Optional: publish customer-owned TXT records through the server-configured DNS provider.
+        Credentials stay on the server, and independent DNS verification still decides the result.
+      </p>
+      <button
+        className={actionClass}
+        type="button"
+        onClick={onPublishProviderDns}
+        disabled={busy || !detail.isActive}
+        aria-busy={publishingProviderDns}
+      >
+        {label}
+      </button>
+      {!detail.isActive && (
+        <p className="text-ink-muted">
+          Activate this domain before publishing through the DNS provider, or use the Required DNS
+          records table below manually.
+        </p>
+      )}
+      <ProviderDnsOutcome providerPublication={providerPublication} verification={verification} />
+    </section>
+  );
+}
+
 export function DomainDetail({
   detail,
   verification,
   busy,
   verifying = false,
+  publishingProviderDns = false,
+  providerPublication = null,
   onVerify,
+  onPublishProviderDns = () => {},
   onRemove,
   editDraft,
   onEditChange,
@@ -1171,6 +1322,14 @@ export function DomainDetail({
               Scroll the table to compare both values.
             </p>
           )}
+          <ProviderDnsPublication
+            detail={detail}
+            verification={verification}
+            busy={busy}
+            publishingProviderDns={publishingProviderDns}
+            providerPublication={providerPublication}
+            onPublishProviderDns={onPublishProviderDns}
+          />
           <DnsRecordTable records={detail.requiredRecords} verification={verification} />
         </div>
         <ExternalAuthorizationNotice

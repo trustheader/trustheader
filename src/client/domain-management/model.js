@@ -136,3 +136,46 @@ export function isMtastsInitialState(value) {
     (policy.publishedAt === null || typeof policy.publishedAt === "string")
   );
 }
+
+function isProviderDnsRecordList(records) {
+  return (
+    Array.isArray(records) &&
+    records.every(
+      (record) =>
+        record !== null &&
+        typeof record === "object" &&
+        !Array.isArray(record) &&
+        typeof record.name === "string" &&
+        record.type === "TXT" &&
+        typeof record.value === "string",
+    )
+  );
+}
+
+function isProviderDnsZone(zone) {
+  return (
+    zone !== null &&
+    typeof zone === "object" &&
+    !Array.isArray(zone) &&
+    typeof zone.id === "string" &&
+    typeof zone.name === "string"
+  );
+}
+
+export function isProviderDnsPublication(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  if (!isProviderDnsRecordList(value.records)) return false;
+  if (value.status === "raw-records") return value.reason === "provider-unavailable";
+  if (value.status === "zone-not-in-scope") return typeof value.domain === "string";
+  if (value.status === "confirmed") {
+    return isProviderDnsZone(value.zone) && isProviderDnsRecordList(value.published);
+  }
+  if (value.status === "unconfirmed") {
+    return (
+      isProviderDnsZone(value.zone) &&
+      isProviderDnsRecordList(value.published) &&
+      isProviderDnsRecordList(value.pending)
+    );
+  }
+  return false;
+}

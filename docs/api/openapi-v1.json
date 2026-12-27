@@ -11516,6 +11516,9 @@
               },
               "removal": {
                 "$ref": "#/components/schemas/RemovalOutcome"
+              },
+              "providerDnsConfigured": {
+                "type": "boolean"
               }
             }
           }

@@ -847,6 +847,7 @@ async function detailFor(
     verification,
     recommendation,
     removal: removalOutcome(retained.reports, retained.assessmentRuns),
+    providerDnsConfigured: dependencies.providerDns !== undefined,
   };
 }
 
