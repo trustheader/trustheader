@@ -408,12 +408,21 @@ export default function ReportsPage({
                 without creating those rows.
               </p>
             </Explanation>
+            <AlignmentScopeNotice policyDomain={policyDomain} filters={filters} />
             <EvidenceAvailabilityNotice availability={evidenceAvailability} />
             {alignment.totalMessages === 0 && sourceVolume.rows.length === 0 ? (
-              <EmptyState title="No DMARC aggregate report volume yet">
-                Alignment and sending-source rankings appear after parsed DMARC aggregate report
-                rows are available for this domain. Other report types do not populate these views.
-              </EmptyState>
+              hasEvidenceFilters(filters) ? (
+                <EmptyState title="No DMARC aggregate report volume matches these filters">
+                  No parsed DMARC aggregate report rows match the active reporter or period filters
+                  for this domain.
+                </EmptyState>
+              ) : (
+                <EmptyState title="No DMARC aggregate report volume yet">
+                  Alignment and sending-source rankings appear after parsed DMARC aggregate report
+                  rows are available for this domain. Other report types do not populate these
+                  views.
+                </EmptyState>
+              )
             ) : (
               <>
                 <ReportCharts alignment={alignment} sourceVolume={sourceVolume} />
@@ -447,7 +456,8 @@ export default function ReportsPage({
                 this domain. Rows received before domain-scoped triage recording are excluded; no
                 domain is inferred for them. Reprocess only after the format or authenticity concern
                 is understood; doing so asks the pipeline to evaluate the archived payload again and
-                does not mark it as valid.
+                does not mark it as valid. Triage items and failure reports are domain-wide and are
+                not filtered by the report browser filters.
               </p>
             </Explanation>
             <Panel as="div" data-panel="triage-items">
@@ -512,6 +522,40 @@ function focusReportImport() {
   heading?.scrollIntoView({ block: "start" });
 }
 
+function hasEvidenceFilters(filters) {
+  return Boolean(
+    filters?.reporter || filters?.periodStart !== undefined || filters?.periodEnd !== undefined,
+  );
+}
+
+function AlignmentScopeNotice({ policyDomain, filters }) {
+  const parts = [policyDomain];
+  if (filters?.reporter) {
+    parts.push(`reporter matching "${filters.reporter}"`);
+  }
+  if (filters?.periodStart !== undefined && filters?.periodEnd !== undefined) {
+    parts.push(`period ${filterDate(filters.periodStart)} to ${filterDate(filters.periodEnd)}`);
+  } else if (filters?.periodStart !== undefined) {
+    parts.push(`period on or after ${filterDate(filters.periodStart)}`);
+  } else if (filters?.periodEnd !== undefined) {
+    parts.push(`period on or before ${filterDate(filters.periodEnd)}`);
+  }
+  const scopeLead = hasEvidenceFilters(filters)
+    ? `Scope: DMARC aggregate reports for ${parts.join(" · ")}.`
+    : `Scope: all DMARC aggregate reports for ${policyDomain}.`;
+  const listOnlyNote = filters?.reportType ? " Report type filters the report list only." : "";
+  return (
+    <p
+      className={calloutClass({ className: "text-sm text-ink-soft" })}
+      data-alignment-scope=""
+      role="note"
+    >
+      {scopeLead} Source volume aggregates all matching reports; alignment observations show up to
+      the newest 100 matching rows.{listOnlyNote}
+    </p>
+  );
+}
+
 export function EvidenceAvailabilityNotice({ availability }) {
   if (availability === "retention-expired") {
     return (
@@ -556,6 +600,11 @@ export function CompactReportBrowser({
           <p className="text-xs text-ink-muted">
             Matching reports by newest period end, not by receipt time.
           </p>
+          <p className="mt-1 text-xs text-ink-soft" data-report-filter-scope="">
+            Reporter and period filters also scope the Alignment &amp; volume tab and charts. Report
+            type filters the report list only; alignment and source volume always use DMARC
+            aggregate reports. Needs triage and failure reports remain domain-wide.
+          </p>
         </div>
         <form
           className="grid items-end gap-3 md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_1fr_auto]"
@@ -565,7 +614,9 @@ export function CompactReportBrowser({
             event.preventDefault();
             const params = new URLSearchParams();
             for (const [name, value] of new FormData(event.currentTarget)) {
-              if (typeof value === "string") params.append(name, value);
+              if (typeof value === "string" && (name === "policyDomain" || value.trim() !== "")) {
+                params.append(name, value);
+              }
             }
             navigate(`/reports?${params}`);
           }}

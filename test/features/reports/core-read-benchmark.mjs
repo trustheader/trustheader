@@ -82,6 +82,24 @@ export async function measureCoreReads(schema, { repeatedFailures = false } = {}
         reports.getEvidenceAvailability(tenant, "other.example.invalid"),
       ),
       volume: await probe(() => reports.getSourceVolume(tenant, domain, 3)),
+      filteredVolume: await probe(() =>
+        reports.getSourceVolume(tenant, domain, 3, {
+          periodStart: 721 * 86_400,
+          periodEnd: 730 * 86_400,
+        }),
+      ),
+      filteredAlignment: await probe(() =>
+        reports.listAlignmentObservations(tenant, domain, 25, {
+          periodStart: 721 * 86_400,
+          periodEnd: 730 * 86_400,
+        }),
+      ),
+      filteredAvailability: await probe(() =>
+        reports.getEvidenceAvailability(tenant, domain, {
+          periodStart: 721 * 86_400,
+          periodEnd: 730 * 86_400,
+        }),
+      ),
       inventory: await probe(() => loadSourceInventory(sources, tenant)),
       entities: await probe(() => loadSourceEntitiesPage(sources, tenant)),
       emptyFailures: await probe(() => reports.listFailureReports(tenant, domain, 10)),

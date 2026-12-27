@@ -148,12 +148,15 @@ export interface ReportBrowserItem {
   readonly archive: ArchiveDownloadView;
 }
 
-export interface ReportBrowserFilters {
-  readonly policyDomain?: string;
+export interface ReportEvidenceFilters {
   readonly reporter?: string;
-  readonly reportType?: ReportType;
   readonly periodStart?: number;
   readonly periodEnd?: number;
+}
+
+export interface ReportBrowserFilters extends ReportEvidenceFilters {
+  readonly policyDomain?: string;
+  readonly reportType?: ReportType;
 }
 
 export interface ReportBrowserQuery extends ReportBrowserFilters {
@@ -277,16 +280,22 @@ export interface FailureReportProjection extends FailureReportInput {
 }
 
 export interface ReportsFeatureRepository {
-  getEvidenceAvailability?(tenantId: string, policyDomain: string): Promise<EvidenceAvailability>;
+  getEvidenceAvailability?(
+    tenantId: string,
+    policyDomain: string,
+    filters?: ReportEvidenceFilters,
+  ): Promise<EvidenceAvailability>;
   getSourceVolume(
     tenantId: string,
     policyDomain: string,
     maxRows: number,
+    filters?: ReportEvidenceFilters,
   ): Promise<SourceVolumeProjection>;
   listAlignmentObservations(
     tenantId: string,
     policyDomain: string,
     limit: number,
+    filters?: ReportEvidenceFilters,
   ): Promise<readonly AlignmentObservation[]>;
   listReportBrowserItems(
     tenantId: string,
