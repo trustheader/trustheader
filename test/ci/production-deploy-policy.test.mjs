@@ -183,11 +183,27 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
 const target = "prd-trustheader";
 exec("curl -X POST https://api.cloudflare.com/client/v4/accounts/example/workers");
 `;
-    const unrelatedHost = `
+    const templatedPath = `
 const target = "prd-trustheader";
-exec("curl -X POST https://not-api.cloudflare.com.example.invalid/test");
+exec(\`curl -X POST https://api.cloudflare.com/client/v4/accounts/\${account}/workers\`);
 `;
     expect(validateProductionMutationSurface("scripts/deploy.mjs", mutating)).not.toEqual([]);
-    expect(validateProductionMutationSurface("scripts/deploy.mjs", unrelatedHost)).toEqual([]);
+    expect(validateProductionMutationSurface("scripts/deploy.mjs", templatedPath)).not.toEqual([]);
+
+    for (const spoofedTarget of [
+      "https://not-api.cloudflare.com.example.invalid/test",
+      "https://evil.example/api.cloudflare.com",
+      "https://api.cloudflare.com.evil.example/client/v4",
+      "https://evil.example/client/v4?next=https://api.cloudflare.com",
+      "https://api.cloudflare.com@evil.example/client/v4",
+      "/api.cloudflare.com/client/v4",
+      "ftp://api.cloudflare.com/client/v4",
+    ]) {
+      const source = `
+const target = "prd-trustheader";
+exec("curl -X POST ${spoofedTarget}");
+`;
+      expect(validateProductionMutationSurface("scripts/deploy.mjs", source)).toEqual([]);
+    }
   });
 });
