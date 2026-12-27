@@ -198,10 +198,104 @@ it("describes the missing authenticity override reason and clears the error on e
   });
 });
 
+it("announces audit filter, load-more, and empty results without announcing initial loads", async () => {
+  const live = (page) => page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+
+  await withConsole("/audit?empty=1", async (page) => {
+    await expect(
+      page.getByRole("heading", { name: "No audit events match these filters" }),
+    ).toBeVisible();
+    await expect(page.locator('[data-screen="audit"] [role="status"]')).toHaveCount(0);
+    await expect(live(page)).toBeEmpty();
+  });
+
+  await withConsole("/audit", async (page) => {
+    await expect(page.getByRole("cell", { name: "/api/v1/domains/:domain" }).first()).toBeVisible();
+    await expect(live(page)).toBeEmpty();
+
+    await page.getByRole("button", { name: "Load older events" }).click();
+    await expect(
+      page.getByRole("cell", { name: "/api/v1/alerts/rules/:id" }).first(),
+    ).toBeVisible();
+    await expect(live(page)).toContainText("2 older audit events loaded");
+
+    await page.getByRole("combobox", { name: "Method" }).selectOption("PATCH");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(live(page)).toContainText("1 audit event");
+
+    await page.getByRole("combobox", { name: "Method" }).selectOption("DELETE");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(
+      page.getByRole("heading", { name: "No audit events match these filters" }),
+    ).toBeVisible();
+    await expect(page.locator('[data-screen="audit"] [role="status"]')).toHaveCount(0);
+    await expect(live(page)).toHaveText("No audit events match these filters.");
+
+    await page.getByRole("combobox", { name: "Method" }).selectOption("");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(live(page)).toContainText("2 audit events");
+
+    await page.evaluate(() => {
+      window.__failAuditLoadMore = true;
+    });
+    const beforeError = await live(page).innerText();
+    await page.getByRole("button", { name: "Load older events" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Audit events are unavailable.");
+    await expect(live(page)).toHaveText(beforeError);
+  });
+}, 30_000);
+
+it("announces DMARC parsed record page changes, empty, and retention-expired states without initial-load noise", async () => {
+  await withConsole("/reports?fixture=records", async (page) => {
+    const live = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    const detail = page.locator("#report-evidence-detail");
+    const buttons = page.getByRole("button", { name: "Receipt evidence" });
+
+    await expect(buttons).toHaveCount(4);
+    await expect(live).toBeEmpty();
+
+    // Report 43: populated page 1 (25 rows) -> no announcement on initial open, announces on page change.
+    await buttons.nth(1).click();
+    await expect(detail.getByText("192.0.2.1", { exact: true })).toBeVisible();
+    await expect(detail.getByRole("status")).toHaveCount(0);
+    await expect(live).toBeEmpty();
+
+    await detail.getByRole("button", { name: "Next records page" }).click();
+    await expect(detail.getByText("192.0.2.26", { exact: true })).toBeVisible();
+    await expect(live).toContainText("page 2");
+    await expect(live).toContainText("2 records");
+
+    await detail.getByRole("button", { name: "Previous records page" }).click();
+    await expect(detail.getByText("192.0.2.1", { exact: true })).toBeVisible();
+    await expect(live).toContainText("page 1");
+    await expect(live).toContainText("25 records");
+
+    // Report 42: empty parsed records.
+    await buttons.nth(0).click();
+    await expect(detail.getByText("This report has no parsed records.")).toBeVisible();
+    await expect(detail.getByRole("status")).toHaveCount(0);
+    await expect(live).toHaveText("This report has no parsed records.");
+
+    // Report 44: retention expired.
+    await buttons.nth(2).click();
+    await expect(
+      detail.getByText("Retention expired for this report's parsed records."),
+    ).toBeVisible();
+    await expect(detail.getByRole("status")).toHaveCount(0);
+    await expect(live).toHaveText("Retention expired for this report's parsed records.");
+
+    // Report 45: error keeps role="alert" and does not announce to the polite live region.
+    await buttons.nth(3).click();
+    await expect(detail.getByRole("alert")).toContainText("Parsed records could not load.");
+    await expect(live).toHaveText("Retention expired for this report's parsed records.");
+  });
+}, 30_000);
+
 const fixture = `
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AssessmentRunControls } from "./src/client/assessment-surface.jsx";
+import AuditPage from "./src/client/audit.jsx";
 import DomainLookalikes from "./src/client/domain-lookalikes.jsx";
 import InboundCaptureWindow from "./src/client/inbound-capture.jsx";
 import ReportsPage from "./src/client/reports.jsx";
@@ -221,6 +315,13 @@ const archived = {
   archive: { state: "available", downloadHref: "/archive/42" },
   authenticity: { evidenceRecorded: true, excludedFromAnalyticsByDefault: true, label: "Low", reasons: [] },
 };
+const reportPaged = { ...archived, id: 43, recordCount: 27 };
+const reportExpired = { ...archived, id: 44, recordCount: 5 };
+const reportError = { ...archived, id: 45, recordCount: 5 };
+const recordRow = (index) => ({
+  rowId: index, sourceIp: "192.0.2." + String(index), count: 1, disposition: "none",
+  dkimEvaluated: "pass", spfEvaluated: "pass", headerFrom: domain,
+});
 const discarded = { state: "redacted", retainedValue: null, reason: "Discarded." };
 const failure = {
   id: 17, title: "Example failure", authFailure: [], receivedAt: date, feedbackType: "auth-failure",
@@ -228,20 +329,60 @@ const failure = {
   originalMailFrom: { state: "not-present" }, originalRecipient: { state: "not-present" },
 };
 const ok = (data) => Response.json({ status: "ok", data });
+const auditEvent = (id, routePath) => ({
+  id, actor: "operator-key", method: id === 101 ? "PATCH" : "POST", routePath,
+  pathParams: {}, outcome: 200, at: date,
+});
+const audit = async (path) => {
+  const url = new URL(path, "https://console.example.invalid");
+  const method = url.searchParams.get("method");
+  const cursor = url.searchParams.get("cursor");
+  if (cursor === "90") {
+    if (window.__failAuditLoadMore) {
+      return Response.json({ status: "error", error: { message: "Audit events are unavailable." } }, { status: 500 });
+    }
+    return ok({
+      events: [auditEvent(89, "/api/v1/alerts/rules/:id"), auditEvent(88, "/api/v1/alerts/rules/:id")],
+      nextCursor: null,
+    });
+  }
+  if (method === "DELETE") return ok({ events: [], nextCursor: null });
+  if (method === "PATCH") return ok({ events: [auditEvent(101, "/api/v1/domains/:domain")], nextCursor: null });
+  if (new URLSearchParams(location.search).get("empty") === "1") return ok({ events: [], nextCursor: null });
+  return ok({
+    events: [auditEvent(100, "/api/v1/domains/:domain"), auditEvent(99, "/api/v1/domains/:domain")],
+    nextCursor: 90,
+  });
+};
 const reports = async (path, { method } = {}) => {
   if (method === "DELETE" && path.startsWith("/api/v1/failure-reports?")) {
     await new Promise((resolve) => addEventListener("reject-fixture-purge", resolve, { once: true }));
     return Response.json({ status: "error", error: { message: "The purge was rejected." } }, { status: 409 });
   }
   if (path === "/api/v1/failure-reports/17") return ok({ failureReport: failure });
-  if (path === "/api/v1/reports/42") return ok({ report: archived });
+  const summaryMatch = path.match(/^\\/api\\/v1\\/reports\\/(\\d+)$/);
+  if (summaryMatch) {
+    const id = Number(summaryMatch[1]);
+    return ok({ report: [archived, reportPaged, reportExpired, reportError].find((item) => item.id === id) ?? archived });
+  }
   if (path.startsWith("/api/v1/reports/42/records?")) return ok({ availability: "available", rows: [], nextOffset: null });
-  if (path === "/api/v1/reports/42/evidence") return ok({ evidence: {
-    reportId: 42, receivedAt: date, detectedFormat: "dmarc-aggregate", schemaGeneration: "v1",
+  if (path === "/api/v1/reports/43/records?limit=25&offset=0") {
+    return ok({ availability: "available", rows: Array.from({ length: 25 }, (_, i) => recordRow(i + 1)), nextOffset: 25 });
+  }
+  if (path === "/api/v1/reports/43/records?limit=25&offset=25") {
+    return ok({ availability: "available", rows: [recordRow(26), recordRow(27)], nextOffset: null });
+  }
+  if (path.startsWith("/api/v1/reports/44/records?")) return ok({ availability: "retention-expired", rows: [], nextOffset: null });
+  if (path.startsWith("/api/v1/reports/45/records?")) {
+    return Response.json({ status: "error", error: { message: "Parsed records could not load." } }, { status: 500 });
+  }
+  const evidenceMatch = path.match(/^\\/api\\/v1\\/reports\\/(\\d+)\\/evidence$/);
+  if (evidenceMatch) return ok({ evidence: {
+    reportId: Number(evidenceMatch[1]), receivedAt: date, detectedFormat: "dmarc-aggregate", schemaGeneration: "v1",
     evidenceRecorded: false, reason: "predates-evidence-capture", rawSize: null, sha256: null,
     warnings: null, authenticity: null,
   }});
-  throw new Error("Unexpected report request");
+  throw new Error("Unexpected report request: " + path);
 };
 let assignments = [{ identityKey: "example-identity", role: "viewer", updatedAt: date, updatedBy: "example-admin" }];
 const roles = async (_path, { method } = {}) => {
@@ -279,11 +420,15 @@ function Reports() {
     addEventListener("console-navigation", sync);
     return () => removeEventListener("console-navigation", sync);
   }, []);
+  const reportList = new URLSearchParams(search).get("fixture") === "records"
+    ? [archived, reportPaged, reportExpired, reportError]
+    : [archived];
   return <ReportsPage search={search} request={reports} policyDomain={domain} filters={{ policyDomain: domain }}
-    reports={[archived]} failureReports={[failure]} failureReportPrivacy={{ retained: "Retained fields." }}
+    reports={reportList} failureReports={[failure]} failureReportPrivacy={{ retained: "Retained fields." }}
     triageItems={[]} sourceVolume={{rows: []}} alignment={{totalMessages: 0}} importOutcomes={[]} />;
 }
 const screens = {
+  "/audit": <AuditPage request={audit} />,
   "/reports": <Reports />,
   "/scheduled-exports": <ScheduledExportsPage request={schedules} />,
   "/roles": <RolesPage request={roles} />,

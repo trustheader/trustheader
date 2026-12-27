@@ -67,9 +67,15 @@ it("names and counts a bulk change before it runs, and runs it from the keyboard
     await browserExpect(dialog.getByRole("button", { name: "Mark 3 as Authorized" })).toBeFocused();
     await page.keyboard.press("Enter");
 
-    const result = page.getByRole("status").filter({ hasText: "marked as Authorized" });
-    await browserExpect(result).toHaveText("2 named sources and 1 address marked as Authorized.");
+    const main = page.getByRole("main");
+    await browserExpect(main.getByRole("status")).toHaveCount(0);
+    const result = main.getByText("2 named sources and 1 address marked as Authorized.", {
+      exact: true,
+    });
     await browserExpect(result).toBeFocused();
+    await browserExpect(
+      page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]'),
+    ).toHaveText("2 named sources and 1 address marked as Authorized.");
     expect(api.writes).toEqual([
       [
         "/api/v1/source-entities/decisions",
@@ -151,16 +157,24 @@ it("keeps the onboarding queue apart from the inventory and moves a decided addr
     await browserExpect(sender).toContainText("Address of Fictional Network");
     await expectNoSidewaysScroll(page);
 
+    const liveRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    await browserExpect(liveRegion).toBeEmpty();
     await sender.getByRole("button", { name: "Mark authorized" }).press("Enter");
 
-    const result = page.getByRole("status").filter({ hasText: "192.0.2.2 marked as Authorized." });
+    const main = page.getByRole("main");
+    await browserExpect(main.getByRole("status")).toHaveCount(0);
+    const result = main.getByText("192.0.2.2 marked as Authorized.", { exact: true });
     await browserExpect(result).toBeFocused();
+    await browserExpect(liveRegion).toHaveText("192.0.2.2 marked as Authorized.");
     expect(api.writes).toEqual([
       ["/api/v1/sources/192.0.2.2/onboarding", { kind: "authorized", spfInclude: null }],
     ]);
     await browserExpect(sender).toHaveCount(0);
     await page.getByRole("button", { name: "Show resolved addresses" }).click();
     await browserExpect(sender).toContainText("Resolved: Authorized");
+    await browserExpect(liveRegion).toContainText("Showing resolved addresses");
+    await page.getByRole("button", { name: "Show resolved addresses" }).click();
+    await browserExpect(liveRegion).toContainText("Resolved addresses hidden");
 
     await page.getByRole("tab", { name: "Sources" }).click();
     await browserExpect(page.getByRole("table", { name: "Named sending sources" })).toBeVisible();
@@ -233,6 +247,48 @@ it("draws a contrasting keyboard outline on source controls in every colour mode
   });
 }, 30_000);
 
+it("announces single-row source decisions without moving focus and onboarding Show more pages", async () => {
+  await withSources({}, async (page) => {
+    const liveRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    const main = page.getByRole("main");
+    await browserExpect(liveRegion).toBeEmpty();
+
+    const firstDecision = page.getByRole("combobox", { name: "Decision for Fictional Mail" });
+    await firstDecision.selectOption("authorized");
+    const storedFeedback = main.getByText("Source decision stored.", { exact: true });
+    await browserExpect(storedFeedback).toBeVisible();
+    await browserExpect(main.getByRole("status")).toHaveCount(0);
+    await browserExpect(liveRegion).toHaveText("Source decision stored.");
+    await browserExpect(storedFeedback).not.toBeFocused();
+
+    // A second single-row decision produces the same text, so the live region span must replace.
+    const previousSpan = await liveRegion.locator("span").elementHandle();
+    const secondDecision = page.getByRole("combobox", { name: "Decision for Fictional Network" });
+    await secondDecision.selectOption("forwarder");
+    await browserExpect(liveRegion).toHaveText("Source decision stored.");
+    await browserExpect
+      .poll(async () =>
+        liveRegion.locator("span").evaluate((node, old) => node !== old, previousSpan),
+      )
+      .toBe(true);
+    await previousSpan?.dispose();
+  });
+
+  const manySenders = Array.from({ length: 27 }, (_, index) =>
+    waitingSender(`192.0.2.${String(index + 1)}`),
+  );
+  await withSources(
+    { path: "/sources?view=onboarding", onboardingQueue: manySenders },
+    async (page) => {
+      const liveRegion = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+      await browserExpect(liveRegion).toBeEmpty();
+      await page.getByRole("button", { name: "Show more (2 left)", exact: true }).click();
+      await browserExpect(page.getByRole("article", { name: "Sender 192.0.2.27" })).toBeVisible();
+      await browserExpect(liveRegion).toHaveText("Showing 27 of 27 addresses.");
+    },
+  );
+}, 30_000);
+
 it("keeps the inventory usable when the onboarding queue cannot be read", async () => {
   await withSources({ failQueue: true }, async (page) => {
     await browserExpect(page.getByLabel("Decision for Fictional Mail")).toBeEnabled();
@@ -249,13 +305,14 @@ async function withSources(options, body) {
     removeMissing = false,
     failAddresses = false,
     failQueue = false,
+    onboardingQueue = null,
   } = options;
   const api = { writes: [] };
   const entities = [
     entity("catalogue:mail", "Fictional Mail", false, "192.0.2.1"),
     entity("asn:64500", "Fictional Network", true, "192.0.2.2"),
   ];
-  const queue = entities.map(({ addresses: [{ ip }] }) => waitingSender(ip));
+  const queue = onboardingQueue ?? entities.map(({ addresses: [{ ip }] }) => waitingSender(ip));
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(8_000);
   await page.route("**/api/**", async (route) => {
@@ -292,6 +349,12 @@ async function withSources(options, body) {
         applied: applied.map(({ key }) => ({ entityKey: key, decision: input.decision })),
         rejected: missing.map((entityKey) => ({ entityKey, reason: "Source not found." })),
       });
+    }
+    if (pathname.startsWith("/api/v1/source-entities/") && request.method() === "PATCH") {
+      const entityKey = decodeURIComponent(pathname.split("/").at(-1));
+      const matched = entities.find(({ key }) => key === entityKey);
+      if (matched !== undefined) matched.decision = input.decision;
+      return send({ entity: matched ?? {} });
     }
     if (failAddresses) return fail();
     const ips = input.sourceIps ?? [decodeURIComponent(pathname.split("/").at(-2))];

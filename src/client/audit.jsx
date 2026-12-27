@@ -1,9 +1,10 @@
 import { StatusWord } from "@m7kni/ui";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { usePagedLoad } from "./surface-shared.jsx";
 
 const DEFAULT_FILTERS = Object.freeze({
@@ -45,7 +46,12 @@ function mergeAuditEvents(existing, incoming) {
 }
 
 export default function AuditPage({ request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const pendingAction = useRef(
+    /** @type {{ kind: "filter" | "loadMore", previousCount: number } | null} */ (null),
+  );
+  const sawLoadingMore = useRef(false);
   const state = usePagedLoad(
     useCallback(
       async (cursor, signal) => {
@@ -56,6 +62,70 @@ export default function AuditPage({ request = defaultFetch }) {
     ),
     mergeAuditEvents,
   );
+
+  useEffect(() => {
+    const pending = pendingAction.current;
+    if (pending === null) return;
+    if (state.status === "error") {
+      pendingAction.current = null;
+      sawLoadingMore.current = false;
+      return;
+    }
+    if (pending.kind === "filter") {
+      if (state.status !== "ready" || state.loadingMore) return;
+      pendingAction.current = null;
+      const count = state.data.items.length;
+      if (count === 0 && state.data.nextCursor === null) {
+        announce("No audit events match these filters.");
+      } else if (count === 0) {
+        announce("0 audit events shown. Older events are available.");
+      } else {
+        announce(
+          `${count} ${count === 1 ? "audit event" : "audit events"} shown.${
+            state.data.nextCursor === null ? "" : " Older events are available."
+          }`,
+        );
+      }
+      return;
+    }
+    if (state.loadingMore) {
+      sawLoadingMore.current = true;
+      return;
+    }
+    if (state.loadMoreError !== null) {
+      pendingAction.current = null;
+      sawLoadingMore.current = false;
+      return;
+    }
+    if (sawLoadingMore.current && state.status === "ready") {
+      pendingAction.current = null;
+      sawLoadingMore.current = false;
+      const total = state.data.items.length;
+      const added = Math.max(0, total - pending.previousCount);
+      if (total === 0 && state.data.nextCursor === null) {
+        announce("No audit events match these filters.");
+      } else if (added > 0) {
+        announce(
+          `${added} older ${added === 1 ? "audit event" : "audit events"} loaded. ${total} total shown.${
+            state.data.nextCursor === null ? " End of audit log." : ""
+          }`,
+        );
+      } else {
+        announce(
+          state.data.nextCursor === null
+            ? `No more older audit events. ${total} shown.`
+            : `Older audit events loaded. ${total} shown.`,
+        );
+      }
+    }
+  }, [announce, state.data, state.loadMoreError, state.loadingMore, state.status]);
+
+  function loadMore() {
+    if (state.status !== "ready" || state.loadingMore || state.data.nextCursor === null) return;
+    sawLoadingMore.current = false;
+    pendingAction.current = { kind: "loadMore", previousCount: state.data.items.length };
+    state.loadMore();
+  }
 
   return (
     <section
@@ -76,7 +146,13 @@ export default function AuditPage({ request = defaultFetch }) {
           deletion path and is not available through the application API.
         </p>
       </header>
-      <AuditFilters onApply={(next) => setFilters({ ...DEFAULT_FILTERS, ...next })} />
+      <AuditFilters
+        onApply={(next) => {
+          sawLoadingMore.current = false;
+          pendingAction.current = { kind: "filter", previousCount: 0 };
+          setFilters({ ...DEFAULT_FILTERS, ...next });
+        }}
+      />
       {state.status === "loading" ? <RouteLoadingState label="Loading audit events" /> : null}
       {state.status === "error" ? (
         <ErrorState
@@ -92,7 +168,7 @@ export default function AuditPage({ request = defaultFetch }) {
           hasMore={state.data.nextCursor !== null}
           loadingMore={state.loadingMore}
           loadMoreError={state.loadMoreError ?? ""}
-          onLoadMore={state.loadMore}
+          onLoadMore={loadMore}
         />
       ) : null}
     </section>
@@ -171,7 +247,7 @@ export function AuditLogView({
 }) {
   if (events.length === 0 && !hasMore) {
     return (
-      <section className={calloutClass()} role="status">
+      <section className={calloutClass()}>
         <h2 className="text-sm font-semibold text-ink">No audit events match these filters</h2>
         <div className="mt-1 text-sm text-ink-soft">
           Try changing the filters to see other authenticated mutations.

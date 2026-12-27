@@ -20,6 +20,7 @@ import * as PhoneTable from "./phone-table.jsx";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import ReportCharts from "./report-charts.jsx";
 import { Button, calloutClass } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 
 const reportTabs = [
   { id: "reports", label: "Ingested reports" },
@@ -1167,7 +1168,10 @@ const reportRecordColumns = [
 ];
 
 function DmarcReportRecords({ reportId, request }) {
+  const announce = useStatusAnnouncement();
   const [offset, setOffset] = useState(0);
+  const pageChanged = useRef(false);
+  const lastAnnouncedLoad = useRef(/** @type {string | null} */ (null));
   const state = useLoad(
     useMemo(
       () => (signal) =>
@@ -1191,12 +1195,39 @@ function DmarcReportRecords({ reportId, request }) {
     ),
   );
   const data = state.data;
+  useEffect(() => {
+    if (state.status !== "ready" || data === undefined) return;
+    const key = `${reportId}:${offset}:${data.availability}:${data.rows.length}:${String(data.nextOffset)}`;
+    if (lastAnnouncedLoad.current === key) return;
+    if (data.availability === "retention-expired") {
+      lastAnnouncedLoad.current = key;
+      pageChanged.current = false;
+      announce("Retention expired for this report's parsed records.");
+      return;
+    }
+    if (data.rows.length === 0) {
+      lastAnnouncedLoad.current = key;
+      pageChanged.current = false;
+      announce(offset === 0 ? "This report has no parsed records." : "No more parsed records.");
+      return;
+    }
+    if (pageChanged.current) {
+      lastAnnouncedLoad.current = key;
+      pageChanged.current = false;
+      const page = Math.floor(offset / reportRecordsPageSize) + 1;
+      announce(
+        `Parsed DMARC records page ${page}: showing ${data.rows.length} ${
+          data.rows.length === 1 ? "record" : "records"
+        }.`,
+      );
+    }
+  }, [announce, data, offset, reportId, state.status]);
   return (
     <section className="grid min-w-0 gap-3 text-sm" aria-labelledby="report-records-heading">
       <h4 className="font-semibold text-ink" id="report-records-heading">
         Parsed DMARC records
       </h4>
-      {state.status === "loading" ? <p role="status">Loading parsed records…</p> : null}
+      {state.status === "loading" ? <p>Loading parsed records…</p> : null}
       {state.status === "error" ? (
         <ErrorState
           title="Parsed records are unavailable"
@@ -1206,11 +1237,9 @@ function DmarcReportRecords({ reportId, request }) {
         </ErrorState>
       ) : null}
       {data?.availability === "retention-expired" ? (
-        <p role="status">Retention expired for this report's parsed records.</p>
+        <p>Retention expired for this report's parsed records.</p>
       ) : data?.rows.length === 0 ? (
-        <p role="status">
-          {offset === 0 ? "This report has no parsed records." : "No more parsed records."}
-        </p>
+        <p>{offset === 0 ? "This report has no parsed records." : "No more parsed records."}</p>
       ) : data === undefined ? null : (
         <div className="phone-list w-full min-w-0">
           <PhoneTable.Table
@@ -1248,11 +1277,20 @@ function DmarcReportRecords({ reportId, request }) {
         <div className="flex flex-wrap gap-2" aria-label="Report record pages" role="group">
           <Button
             disabled={offset === 0 || state.status === "loading"}
-            onClick={() => setOffset(offset - reportRecordsPageSize)}
+            onClick={() => {
+              pageChanged.current = true;
+              setOffset(offset - reportRecordsPageSize);
+            }}
           >
             Previous records page
           </Button>
-          <Button disabled={data?.nextOffset == null} onClick={() => setOffset(data.nextOffset)}>
+          <Button
+            disabled={data?.nextOffset == null}
+            onClick={() => {
+              pageChanged.current = true;
+              setOffset(data.nextOffset);
+            }}
+          >
             Next records page
           </Button>
         </div>

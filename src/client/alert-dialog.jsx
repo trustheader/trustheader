@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 
+import { StatusAnnouncerProvider } from "./status-announcer.jsx";
+
 /** A modal that starts on `data-dialog-initial-focus` and gives focus back when it closes. */
 export function AlertDialog({
   labelledBy,
@@ -37,7 +39,7 @@ export function AlertDialog({
       role={critical ? "alertdialog" : undefined}
       tabIndex={-1}
     >
-      {children}
+      <StatusAnnouncerProvider>{children}</StatusAnnouncerProvider>
     </dialog>
   );
 }

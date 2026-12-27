@@ -4,6 +4,7 @@ import { useState } from "react";
 import { sourceDecisionLabel } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 
 const PAGE_SIZE = 25;
 
@@ -14,6 +15,7 @@ export function SenderOnboardingQueue({
   onResolve = undefined,
   sourceNames = new Map(),
 }) {
+  const announce = useStatusAnnouncement();
   const [showResolved, setShowResolved] = useState(false);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const waiting = entries.filter((entry) => entry.state !== "resolved");
@@ -45,7 +47,23 @@ export function SenderOnboardingQueue({
           <Button
             aria-pressed={showResolved}
             className="w-fit"
-            onClick={() => setShowResolved(!showResolved)}
+            onClick={() => {
+              const nextShowResolved = !showResolved;
+              setShowResolved(nextShowResolved);
+              if (nextShowResolved) {
+                const shownCount = Math.min(entries.length, limit);
+                announce(
+                  `Showing resolved addresses. ${shownCount} of ${entries.length} shown (${waiting.length} waiting, ${resolvedCount} resolved).`,
+                );
+              } else {
+                const shownCount = Math.min(waiting.length, limit);
+                announce(
+                  waiting.length === 0
+                    ? "Resolved addresses hidden. No address is waiting for a decision."
+                    : `Resolved addresses hidden. ${shownCount} of ${waiting.length} waiting shown.`,
+                );
+              }
+            }}
             size="sm"
             variant="outline"
           >
@@ -199,7 +217,17 @@ export function SenderOnboardingQueue({
       {listed.length > shown.length ? (
         <Button
           className="w-fit"
-          onClick={() => setLimit(limit + PAGE_SIZE)}
+          onClick={() => {
+            const nextLimit = limit + PAGE_SIZE;
+            setLimit(nextLimit);
+            const nextShownCount = Math.min(listed.length, nextLimit);
+            const remaining = listed.length - nextShownCount;
+            announce(
+              remaining > 0
+                ? `Showing ${nextShownCount} of ${listed.length} addresses (${remaining} left).`
+                : `Showing ${nextShownCount} of ${listed.length} addresses.`,
+            );
+          }}
           size="sm"
           variant="outline"
         >

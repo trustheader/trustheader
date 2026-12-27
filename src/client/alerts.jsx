@@ -7,7 +7,7 @@ import {
   ShieldWarningIcon,
   WarningIcon,
 } from "@phosphor-icons/react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
 import { alertRule, alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
@@ -26,6 +26,7 @@ import {
   ErrorState,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { readJsonResponse, useLoad } from "./surface-shared.jsx";
 
 function StatusLabel({ tone = "neutral", children }) {
@@ -188,6 +189,7 @@ export default function AlertsPage({ search = "" } = {}) {
   const domains = params.getAll("policyDomain");
   const policyDomain = domains.length === 1 ? parseDomain(domains[0]) : null;
   const model = useLoad(useCallback((signal) => loadAlerts(policyDomain, signal), [policyDomain]));
+  const announce = useStatusAnnouncement();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [testAttempt, setTestAttempt] = useState(null);
@@ -199,6 +201,7 @@ export default function AlertsPage({ search = "" } = {}) {
     try {
       const result = await action();
       setNotice(successMessage);
+      if (successMessage) announce(successMessage);
       // Keep the page up while the sections are read again.
       model.setData(await loadAlerts(policyDomain));
       return result;
@@ -222,7 +225,7 @@ export default function AlertsPage({ search = "" } = {}) {
         </div>
       </div>
       {error ? <p role="alert">{error}</p> : null}
-      {notice ? <p role="status">{notice}</p> : null}
+      {notice ? <p>{notice}</p> : null}
       <AlertsDashboard
         {...model.data}
         activeTab={activeTab}
@@ -911,7 +914,7 @@ function RuleGroups({ rules, onEdit }) {
                   )}
                 </div>
                 <Button
-                  aria-label={`Edit ${alertRuleDisplayName(type)} for ${scopeLabel(displayScope(rule))}`}
+                  aria-label={`Edit rule: ${alertRuleDisplayName(type)} for ${scopeLabel(displayScope(rule))}`}
                   className="w-fit"
                   intent="outline"
                   onClick={() => onEdit(rule.ruleId)}
@@ -1276,7 +1279,18 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
 }
 
 function RuleScopePicker({ allDomains, selected, onModeChange, onSelect, loadDomains }) {
+  const announce = useStatusAnnouncement();
   const inventory = useLoad(loadDomains);
+  const announcedStatus = useRef(/** @type {string | null} */ (null));
+  useEffect(() => {
+    if (inventory.status === announcedStatus.current) return;
+    announcedStatus.current = inventory.status;
+    if (inventory.status === "loading") {
+      announce("Loading monitored domains…");
+    } else if (inventory.status === "error") {
+      announce("Monitored domains could not load. Existing scope is kept unless you change it.");
+    }
+  }, [announce, inventory.status]);
   return (
     <>
       <Field id="alert-rule-scope" label="Apply to">
@@ -1293,11 +1307,9 @@ function RuleScopePicker({ allDomains, selected, onModeChange, onSelect, loadDom
           </select>
         )}
       </Field>
-      {inventory.status === "loading" ? <p role="status">Loading monitored domains…</p> : null}
+      {inventory.status === "loading" ? <p>Loading monitored domains…</p> : null}
       {inventory.status === "error" ? (
-        <p role="status">
-          Monitored domains could not load. Existing scope is kept unless you change it.
-        </p>
+        <p>Monitored domains could not load. Existing scope is kept unless you change it.</p>
       ) : null}
       {allDomains ? null : (
         <>

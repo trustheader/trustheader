@@ -29,9 +29,12 @@ test("a bulk decision is named, counted, stored and still there after a reload",
     expect(await readEntities(page)).toEqual(before);
 
     await dialog.getByRole("button", { name: "Mark 2 as Unauthorized", exact: true }).click();
-    await expect(page.getByRole("main").getByRole("status")).toHaveText(
-      "2 named sources marked as Unauthorized.",
-    );
+    await expect(
+      page.getByRole("main").getByText("2 named sources marked as Unauthorized.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]'),
+    ).toHaveText("2 named sources marked as Unauthorized.");
 
     await page.reload();
     for (const { name, decision } of before) {
@@ -53,9 +56,12 @@ test("a decided address leaves the onboarding queue and can be found as resolved
     await page.goto("/sources?view=onboarding");
     const sender = page.getByRole("article", { name: `Sender ${waitingAddress}`, exact: true });
     await sender.getByRole("button", { name: "Mark authorized", exact: true }).click();
-    await expect(page.getByRole("main").getByRole("status")).toHaveText(
-      `${waitingAddress} marked as Authorized.`,
-    );
+    await expect(
+      page.getByRole("main").getByText(`${waitingAddress} marked as Authorized.`, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]'),
+    ).toHaveText(`${waitingAddress} marked as Authorized.`);
     await expect(sender).toHaveCount(0);
 
     await page.reload();

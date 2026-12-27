@@ -176,7 +176,8 @@ describe("source decision client", () => {
       }),
     );
 
-    expect(success).toContain('role="status"');
+    expect(success).not.toContain('role="status"');
+    expect(success).not.toContain('role="alert"');
     expect(success).toContain("2 applied; 0 rejected.");
     expect(failure).toContain('role="alert"');
     expect(failure).toContain("The source decisions could not be stored.");
