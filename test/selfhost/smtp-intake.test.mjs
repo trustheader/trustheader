@@ -3,7 +3,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import tls from "node:tls";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSmtpListener } from "../../deploy/compose/intake/smtp.mjs";
 import {
   buildAdversarialEmail,
@@ -116,6 +116,9 @@ async function connectSmtpClient(port) {
     sendRaw,
     readReply,
     startTls,
+    setNoDelay(enabled) {
+      socket.setNoDelay(enabled);
+    },
     close() {
       socket.destroy();
     },
@@ -669,6 +672,141 @@ describe("self-hosted SMTP intake listener", () => {
     }
     await client.sendRaw(Buffer.from("\r\n".repeat(600) + ".\r\n", "latin1"));
     expect(await client.readReply()).toMatch(/^552 5\.3\.4 /u);
+    expect(delivered).toHaveLength(2);
+  });
+
+  it("streams large unfinished DATA lines without quadratic Buffer.concat copying and preserves cross-chunk framing", async () => {
+    const delivered = [];
+    const chunkSize = 8 * 1024;
+    const chunkCount = 384; // 3 MiB single unfinished line without CRLF
+    const payloadBytes = chunkSize * chunkCount;
+    const maxBytes = payloadBytes + 64 * 1024;
+    const smtp = createSmtpListener({
+      host: "127.0.0.1",
+      port: 0,
+      hostname: TEST_REPORTING_DOMAIN,
+      intakeUrl: "http://127.0.0.1:8789",
+      intakeToken: TEST_INTAKE_TOKEN,
+      maxBytes,
+      fetchImpl: async (_url, init) => {
+        delivered.push(Buffer.from(init.body));
+        return new Response(null, { status: 202 });
+      },
+    });
+    const bound = await smtp.start();
+    cleanups.push(() => smtp.close());
+
+    const client = await connectSmtpClient(bound.port);
+    cleanups.push(() => client.close());
+    client.setNoDelay(true);
+
+    // Pre-allocate distinct 8 KiB chunks (no CR or LF bytes) so we verify exact order and content.
+    const chunks = Array.from({ length: chunkCount }, (_, index) =>
+      Buffer.alloc(chunkSize, 0x41 + (index % 26)),
+    );
+    const header = Buffer.from(
+      "From: dmarc@reporter.example.org\r\nSubject: unfinished-line-test\r\n\r\n",
+      "latin1",
+    );
+
+    expect(await client.command("EHLO sender.example.org")).toMatch(/^250/u);
+    expect(await client.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await client.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await client.command("DATA")).toMatch(/^354 /u);
+
+    const originalConcat = Buffer.concat.bind(Buffer);
+    let concatBytesCopied = 0;
+    const concatSpy = vi.spyOn(Buffer, "concat").mockImplementation((list, totalLength) => {
+      const result = originalConcat(list, totalLength);
+      concatBytesCopied += result.byteLength;
+      return result;
+    });
+
+    const baselineHeap = process.memoryUsage().heapUsed;
+    let peakHeapDelta = 0;
+    const recordHeap = () => {
+      const delta = process.memoryUsage().heapUsed - baselineHeap;
+      if (delta > peakHeapDelta) peakHeapDelta = delta;
+    };
+    const startedAt = Date.now();
+    try {
+      await client.sendRaw(header);
+      for (const chunk of chunks) {
+        await client.sendRaw(chunk);
+        await new Promise((resolve) => setImmediate(resolve));
+        recordHeap();
+      }
+      await client.sendRaw(Buffer.from("\r\n.\r\n", "latin1"));
+      expect(await client.readReply()).toMatch(/^250 /u);
+    } finally {
+      concatSpy.mockRestore();
+    }
+    const elapsedMs = Date.now() - startedAt;
+
+    // On quadratic Buffer.concat([buffer, chunk]) per chunk, 3 MiB in 8 KiB chunks copies
+    // hundreds of MiB. Streaming directly into ChunkedByteAccumulator stays linear (<= 2x).
+    expect(concatBytesCopied).toBeLessThanOrEqual(payloadBytes * 2);
+    expect(peakHeapDelta).toBeLessThan(24 * 1024 * 1024);
+    expect(elapsedMs).toBeLessThan(5_000);
+
+    expect(delivered).toHaveLength(1);
+    const expectedLarge = originalConcat([header, ...chunks, Buffer.from("\r\n", "latin1")]);
+    expect(delivered[0].byteLength).toBe(expectedLarge.byteLength);
+    expect(delivered[0].equals(expectedLarge)).toBe(true);
+
+    // Cross-chunk dot-unstuffing, bare-CR after leading dot, and bare-LF smuggling resistance
+    // delivered across 1-byte chunks so every boundary state transition is exercised.
+    expect(await client.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await client.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await client.command("DATA")).toMatch(/^354 /u);
+
+    const boundaryWire = Buffer.from(
+      "From: a@example.org\r\n\r\n..dot-across-chunks\r\n...two-dots\r\nsmuggle\n.\nstill-body\r\n.\nbare-lf-dot\r\n.\rbare-cr-dot\r\n.\r\r\n.\r\n",
+      "latin1",
+    );
+    for (let i = 0; i < boundaryWire.byteLength; i += 1) {
+      await client.sendRaw(boundaryWire.subarray(i, i + 1));
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(await client.readReply()).toMatch(/^250 /u);
+    expect(delivered).toHaveLength(2);
+    const expectedBoundary = Buffer.from(
+      "From: a@example.org\r\n\r\n.dot-across-chunks\r\n..two-dots\r\nsmuggle\n.\nstill-body\r\n\nbare-lf-dot\r\n\rbare-cr-dot\r\n\r\r\n",
+      "latin1",
+    );
+    expect(delivered[1].equals(expectedBoundary)).toBe(true);
+
+    // Oversized unfinished line without CRLF must close with 552 promptly without delivery.
+    const smallSmtp = createSmtpListener({
+      host: "127.0.0.1",
+      port: 0,
+      hostname: TEST_REPORTING_DOMAIN,
+      intakeUrl: "http://127.0.0.1:8789",
+      intakeToken: TEST_INTAKE_TOKEN,
+      maxBytes: 8 * 1024,
+      fetchImpl: async () => new Response(null, { status: 202 }),
+    });
+    const smallBound = await smallSmtp.start();
+    cleanups.push(() => smallSmtp.close());
+
+    const smallClient = await connectSmtpClient(smallBound.port);
+    cleanups.push(() => smallClient.close());
+    smallClient.setNoDelay(true);
+    expect(await smallClient.command("EHLO sender.example.org")).toMatch(/^250/u);
+    expect(await smallClient.command("MAIL FROM:<dmarc@reporter.example.org>")).toMatch(/^250 /u);
+    expect(await smallClient.command(`RCPT TO:<${TEST_REPORT_ADDRESS}>`)).toMatch(/^250 /u);
+    expect(await smallClient.command("DATA")).toMatch(/^354 /u);
+
+    const filler = Buffer.alloc(8 * 1024, 0x5a);
+    for (let i = 0; i < 16; i += 1) {
+      try {
+        await smallClient.sendRaw(filler);
+      } catch {
+        break;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(await smallClient.readReply()).toMatch(/^552 5\.3\.4 /u);
     expect(delivered).toHaveLength(2);
   });
 });

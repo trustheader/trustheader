@@ -543,7 +543,7 @@ describe("self-hosted IMAP mailbox intake", () => {
       "doctype-or-entity",
     ]);
 
-    // Exhausted SMTP admission rate limiter also rejects IMAP deliveries via 422.
+    // Exhausted SMTP admission rate limiter defers IMAP delivery without advancing the checkpoint.
     intake.setRateLimitAllow(() => false);
     imap.addMessage({ uid: 9, raw: buildDmarcAggregateEmail({ reportId: "imap-rate-limited" }) });
     const rateLimited = await pollMailboxOnce({
@@ -558,9 +558,16 @@ describe("self-hosted IMAP mailbox intake", () => {
       checkpointStore: store,
       maxBytes,
     });
+    const ac2MailboxKey = buildMailboxKey({
+      host: imap.host,
+      port: imap.port,
+      user: "dmarc@example.org",
+      mailbox: "INBOX",
+    });
+    expect(store.getCheckpoint(ac2MailboxKey)?.lastUid).toBe(8);
     store.close();
 
-    expect(rateLimited).toMatchObject({ examined: 1, rejected: 1, accepted: 0 });
+    expect(rateLimited).toMatchObject({ examined: 1, rejected: 0, retried: 1, accepted: 0 });
   });
 
   it("times out stalled implicit-TLS and STARTTLS handshakes and lets stop() resolve cleanly", async () => {
@@ -947,5 +954,162 @@ describe("self-hosted IMAP mailbox intake", () => {
     expect(largeWithoutUidNext.searchCommands.every((cmd) => /^UID \d+:\d+$/u.test(cmd))).toBe(
       true,
     );
+  });
+
+  it("defers rate-limited mailbox messages without advancing the checkpoint and retries on the next poll", async () => {
+    const dir = makeTempDir();
+    const dbPath = path.join(dir, "state.sqlite");
+    const intake = await startLocalIntakeServer();
+    intake.setRateLimitAllow(() => intake.queued.length < 1);
+    cleanups.push(() => intake.close());
+
+    const imap = await startMockImapServer({
+      uidvalidity: 9501,
+      messages: [
+        { uid: 1, raw: buildDmarcAggregateEmail({ reportId: "imap-budget-1" }) },
+        { uid: 2, raw: buildDmarcAggregateEmail({ reportId: "imap-budget-2" }) },
+        { uid: 3, raw: buildDmarcAggregateEmail({ reportId: "imap-budget-3" }) },
+      ],
+    });
+    cleanups.push(() => imap.close());
+
+    const mailboxKey = buildMailboxKey({
+      host: imap.host,
+      port: imap.port,
+      user: "dmarc@example.org",
+      mailbox: "INBOX",
+    });
+
+    // Poll 1: UID 1 succeeds (202), UID 2 hits 422 "recipient admission budget exceeded".
+    // Checkpoint must stop at UID 1 and UID 3 must not jump ahead.
+    const store1 = new IntakeCheckpointStore(dbPath);
+    const poll1 = await pollMailboxOnce({
+      host: imap.host,
+      port: imap.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store1,
+      markSeen: true,
+    });
+    expect(poll1).toMatchObject({
+      uidvalidity: 9501,
+      examined: 2,
+      accepted: 1,
+      rejected: 0,
+      retried: 1,
+    });
+    expect(store1.getCheckpoint(mailboxKey)).toEqual({ uidvalidity: 9501, lastUid: 1 });
+    expect(store1.isUidProcessed(mailboxKey, 9501, 2)).toBe(false);
+    expect(store1.isUidProcessed(mailboxKey, 9501, 3)).toBe(false);
+    expect(imap.bodyFetchedUids).toEqual([1, 2]);
+    expect(imap.markedSeenUids).toEqual([1]);
+    expect(intake.queued).toHaveLength(1);
+    store1.close();
+
+    // Poll 2: admission budget resets -> UID 2 and UID 3 are delivered and checkpoint advances to 3.
+    intake.setRateLimitAllow(() => true);
+    const store2 = new IntakeCheckpointStore(dbPath);
+    cleanups.push(() => store2.close());
+    const poll2 = await pollMailboxOnce({
+      host: imap.host,
+      port: imap.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store2,
+      markSeen: true,
+    });
+    expect(poll2).toMatchObject({
+      uidvalidity: 9501,
+      examined: 2,
+      accepted: 2,
+      rejected: 0,
+      retried: 0,
+    });
+    expect(store2.getCheckpoint(mailboxKey)).toEqual({ uidvalidity: 9501, lastUid: 3 });
+    expect(imap.markedSeenUids).toEqual([1, 2, 3]);
+    expect(intake.queued).toHaveLength(3);
+    expect(intake.decoded.every((entry) => entry.result.reports[0]?.error === null)).toBe(true);
+
+    // HTTP 429 from /intake also defers without advancing the checkpoint, then succeeds on retry.
+    imap.addMessage({ uid: 4, raw: buildDmarcAggregateEmail({ reportId: "imap-http-429" }) });
+    let return429Once = true;
+    const rateLimitedFetch = (url, init) => {
+      if (return429Once) {
+        return429Once = false;
+        return Promise.resolve(
+          new Response(JSON.stringify({ status: "rate-limited" }), {
+            status: 429,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return globalThis.fetch(url, init);
+    };
+
+    const poll3 = await pollMailboxOnce({
+      host: imap.host,
+      port: imap.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store2,
+      fetchImpl: rateLimitedFetch,
+    });
+    expect(poll3).toMatchObject({ examined: 1, accepted: 0, rejected: 0, retried: 1 });
+    expect(store2.getCheckpoint(mailboxKey)).toEqual({ uidvalidity: 9501, lastUid: 3 });
+
+    const poll4 = await pollMailboxOnce({
+      host: imap.host,
+      port: imap.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store2,
+      fetchImpl: rateLimitedFetch,
+    });
+    expect(poll4).toMatchObject({ examined: 1, accepted: 1, rejected: 0, retried: 0 });
+    expect(store2.getCheckpoint(mailboxKey)).toEqual({ uidvalidity: 9501, lastUid: 4 });
+    expect(intake.queued).toHaveLength(4);
+
+    // Permanent 422 rejections (e.g. out-of-scope recipient) still checkpoint and do not wedge later UIDs.
+    imap.addMessage({
+      uid: 5,
+      raw: buildDmarcAggregateEmail({
+        reportId: "imap-permanent-reject",
+        to: "nobody@unrelated.example.org",
+      }),
+    });
+    imap.addMessage({
+      uid: 6,
+      raw: buildDmarcAggregateEmail({ reportId: "imap-after-permanent" }),
+    });
+    const poll5 = await pollMailboxOnce({
+      host: imap.host,
+      port: imap.port,
+      tlsMode: "none",
+      user: "dmarc@example.org",
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: intake.url,
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store2,
+    });
+    expect(poll5).toMatchObject({ examined: 2, accepted: 1, rejected: 1, retried: 0 });
+    expect(store2.getCheckpoint(mailboxKey)).toEqual({ uidvalidity: 9501, lastUid: 6 });
+    expect(intake.queued).toHaveLength(5);
   });
 });
