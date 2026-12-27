@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { handle, isDemoModeEnabled, routes } from "../../src/api/modules/instance";
 import { attachAccessAuthorization } from "../../src/security/roles";
+import { SELFHOST_CAPABILITIES } from "../../src/shared/instance-capabilities";
 
 describe("instance API", () => {
   it.each([
@@ -26,6 +27,20 @@ describe("instance API", () => {
       apiVersion: "v1",
       status: "ok",
       data: { demoMode: true },
+    });
+  });
+
+  it("includes capabilities when the deployment reports a restricted capability set", async () => {
+    const response = await handle(
+      request("/api/v1/instance"),
+      dependencies("false", SELFHOST_CAPABILITIES),
+    );
+
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toEqual({
+      apiVersion: "v1",
+      status: "ok",
+      data: { demoMode: false, capabilities: SELFHOST_CAPABILITIES },
     });
   });
 
@@ -56,7 +71,7 @@ function request(path: string, method = "GET") {
   });
 }
 
-function dependencies(demoMode?: string) {
+function dependencies(demoMode?: string, capabilities?: typeof SELFHOST_CAPABILITIES) {
   const authorization = {
     identityKey: "viewer@example.invalid",
     role: "viewer" as const,
@@ -76,5 +91,6 @@ function dependencies(demoMode?: string) {
     tenantId: "demo",
     reports: {},
     demoMode,
+    ...(capabilities === undefined ? {} : { capabilities }),
   } as never;
 }

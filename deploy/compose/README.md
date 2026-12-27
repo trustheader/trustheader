@@ -14,7 +14,9 @@ cp deploy/compose/.env.example deploy/compose/.env   # then fill it in
 docker compose -f deploy/compose/compose.yaml up --detach --build --wait
 ```
 
-A one-shot `migrate` service applies the database migrations before anything serves.
+A one-shot `migrate` service applies the database migrations before anything serves. The image
+builds on both `linux/amd64` and `linux/arm64` and pins `workerd` directly in `package.json`,
+separate from `miniflare`.
 
 | Port | Surface | Exposure |
 | --- | --- | --- |
@@ -67,25 +69,57 @@ curl --fail-with-body -X POST \
 The answer is `202` accepted, `400` empty or cut off, `413` too large, `422` rejected with a reason, or
 `503` try again. You can also upload report files in the dashboard.
 
+## Hosted MTA-STS
+
+You can prepare, serve and confirm a hosted MTA-STS policy in this flavour using manual DNS:
+
+1. In the domain's **Records** view, prepare a testing policy. Saving stores the policy in D1 and
+   immediately serves `/.well-known/mta-sts.txt` on the public port (`8788`) for requests carrying
+   `Host: mta-sts.<domain>` (with no port suffix, as forwarded by your TLS proxy).
+2. Route `https://mta-sts.<domain>` through your TLS proxy to port `8788`, and publish the
+   `_mta-sts.<domain>` TXT record with the policy id in your own DNS zone.
+3. Click **Confirm DNS discovery** in the dashboard. The server checks `_mta-sts.<domain>` over
+   DNS-over-HTTPS before marking the policy published and unlocking promotion and refresh transitions.
+
+Automated DNS writes (`REPORT_AUTH_DNS`) are unavailable in this flavour, so TrustHeader never writes
+`_mta-sts.<domain>` or `_report._dmarc.<reporting-domain>` records for you.
+
 ## Not supported
 
-`GET /capabilities` on the intake port, with the same token, reports `generic_oidc` as `available`
-and lists these as `unavailable`: mailbox polling, SMTP listening, alert email, the SMTP probe, DNS
-publication (and with it MTA-STS publishing and pending changes), chat callbacks and blocklist
-checks. The Cloudflare MCP and relay Workers are not run. Analytics Engine rollups are discarded.
-Logs go to the container output and no telemetry is exported.
+Both `GET /capabilities` on the intake port (with the intake token) and `GET /api/v1/instance` on the
+app port (with a valid Access token) report `generic_oidc` as `available` and list these as
+`unavailable`: mailbox polling, SMTP listening, alert email, the SMTP probe, automated DNS
+publication (including Hosted SPF, managed-record DNS restoration, automated `_report._dmarc` writes
+and automated `_mta-sts` DNS writes), pending changes, chat callbacks, blocklist checks and the
+outbound mail relay. The Cloudflare MCP and relay Workers are not run. Analytics Engine rollups are
+discarded. Logs go to the container output and no telemetry is exported.
 
-The dashboard is the Cloudflare one: some screens still describe features this flavour lacks, and
-they answer with an error when used.
+The dashboard reads these capabilities at startup and hides or disables unsupported screens and
+actions (`Relay`, `Pending changes`, `Hosted SPF`, email alert channels and automated DNS prompts)
+instead of offering controls that fail on submit.
 
 ## Data
 
 Everything is in the `data` volume. One process owns it: never scale the `trustheader` service or
-mount the volume into a second running instance. To back up, stop the services and copy the volume.
-To upgrade, back up, pull the source and run the start command again.
+mount the volume into a second running instance. To back up, stop the services and archive the
+volume:
+
+```sh
+docker compose -f deploy/compose/compose.yaml down
+docker run --rm -v trustheader_data:/data:ro -v "$PWD:/backup" \
+  --entrypoint sh --user root trustheader-selfhost:local \
+  -c "tar -czf /backup/trustheader-data.tar.gz -C /data ."
+```
+
+To restore into a fresh volume, extract the archive with `node:node` ownership before starting the
+services again. To upgrade, back up, pull the source and run the start command again; `migrate`
+applies only pending forward migrations against the existing volume.
 
 ## Check
 
-`just compose-acceptance` builds the image, sends a synthetic report through the intake, reads it
-back through the authenticated API, recreates the containers and reads it again. It needs Docker,
-OpenSSL, `npm ci` and free ports 18787 to 18789, and removes its own volume afterwards.
+`just compose-acceptance` builds the image and proves end to end: Access JWT and public/intake
+boundary enforcement, dashboard capability reporting, hosted MTA-STS preparation, public serving and
+manual DNS discovery confirmation, report intake and raw archive readback, container recreation,
+existing-volume upgrade with a new forward migration, full volume backup and restore into a fresh
+volume, and `workerd` queue retries with dead-lettering. It needs Docker, OpenSSL and `npm ci`,
+binds ephemeral loopback ports, and removes its own volume afterwards.

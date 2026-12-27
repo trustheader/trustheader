@@ -3,6 +3,7 @@ import { CopyIcon } from "@phosphor-icons/react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { isCapabilityUnavailable, useInstanceCapabilities } from "./instance-capabilities.jsx";
 import { Timestamp } from "./presentation.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
@@ -12,6 +13,8 @@ export function managedRecordsPath(domain) {
 }
 
 export default function DomainManagedRecordsPage({ domain }) {
+  const capabilities = useInstanceCapabilities();
+  const dnsPublicationUnavailable = isCapabilityUnavailable(capabilities, "dns_publication");
   const [reload, setReload] = useState(0);
   const [restoringKey, setRestoringKey] = useState(null);
   const [restoreError, setRestoreError] = useState(null);
@@ -97,6 +100,12 @@ export default function DomainManagedRecordsPage({ domain }) {
           Changed records show the previous verified and current observed values. Restoration is
           only offered when this service owns the record and the last verified value is unambiguous.
         </p>
+        {dnsPublicationUnavailable ? (
+          <p className="mt-2 text-sm text-ink-soft" data-capability-unavailable="dns_publication">
+            Automated DNS restoration is unavailable in this deployment flavour. Snapshot drift
+            history remains read-only.
+          </p>
+        ) : null}
       </header>
       <p
         aria-live="polite"

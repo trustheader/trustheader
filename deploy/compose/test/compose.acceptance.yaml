@@ -16,5 +16,7 @@ services:
         condition: service_started
     environment:
       ACCESS_CA_FILE: /issuer-ca/ca.crt
+      DNS_RESOLVER_PRIMARY: https://trustheader-acceptance.cloudflareaccess.com/dns-query
+      DNS_RESOLVER_SECONDARY: https://trustheader-acceptance.cloudflareaccess.com/dns-query
     volumes:
       - ${ISSUER_DIRECTORY:?}/ca.crt:/issuer-ca/ca.crt:ro

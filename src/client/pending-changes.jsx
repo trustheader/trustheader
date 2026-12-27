@@ -3,6 +3,11 @@ import { Button } from "@m7kni/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher";
+import {
+  isCapabilityUnavailable,
+  UnavailableFeatureNotice,
+  useInstanceCapabilities,
+} from "./instance-capabilities.jsx";
 import { ErrorState, FieldError, RouteLoadingState } from "./shell-primitives.jsx";
 import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { useSurface } from "./surface-shared.jsx";
@@ -10,14 +15,16 @@ import { useSurface } from "./surface-shared.jsx";
 const pendingChangesPath = "/api/v1/pending-changes";
 
 export default function PendingChangesPage() {
+  const capabilities = useInstanceCapabilities();
+  const unavailable = isCapabilityUnavailable(capabilities, "pending_changes");
   const announce = useStatusAnnouncement();
   const [reload, setReload] = useState(0);
   const [submitting, setSubmitting] = useState(null);
   const [decisionError, setDecisionError] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const reviewTrigger = useRef(null);
-  const state = useSurface(`${pendingChangesPath}#request-${reload}`);
-  const changes = state.status === "ready" ? pendingChanges(state.data) : null;
+  const state = useSurface(unavailable ? null : `${pendingChangesPath}#request-${reload}`);
+  const changes = !unavailable && state.status === "ready" ? pendingChanges(state.data) : null;
   const selectedChange = changes?.find((change) => change.id === selectedId) ?? null;
   async function decide(change, action) {
     setSubmitting(change.id);
@@ -51,9 +58,21 @@ export default function PendingChangesPage() {
           without action.
         </p>
       </header>
-      {decisionError === null ? null : <FieldError>{decisionError}</FieldError>}
-      {state.status === "loading" ? <RouteLoadingState label="Loading pending changes" /> : null}
-      {state.status === "error" ? (
+      {unavailable ? (
+        <UnavailableFeatureNotice
+          capability="pending_changes"
+          title="Pending changes are unavailable in this deployment flavour"
+        >
+          Approval-gated DNS remediation requires Cloudflare Workflows and automated DNS
+          publication, which are not available in this flavour. Review DNS snapshots and publish
+          changes manually in your DNS zone.
+        </UnavailableFeatureNotice>
+      ) : null}
+      {!unavailable && decisionError !== null ? <FieldError>{decisionError}</FieldError> : null}
+      {!unavailable && state.status === "loading" ? (
+        <RouteLoadingState label="Loading pending changes" />
+      ) : null}
+      {!unavailable && state.status === "error" ? (
         <ErrorState
           title="Pending changes are unavailable"
           action={
