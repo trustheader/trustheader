@@ -1,0 +1,13 @@
+# Optional overlay to enable and publish the SMTP intake listener.
+# Start with:
+#   docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.smtp.yaml up --detach --build --wait
+services:
+  trustheader:
+    environment:
+      SMTP_ENABLED: "true"
+
+  intake:
+    environment:
+      SMTP_ENABLED: "true"
+    ports:
+      - "${SMTP_BIND:-127.0.0.1:2525}:2525"

@@ -43,8 +43,40 @@ overwrite whatever the client sent.
 
 ## Getting reports in
 
-There is no SMTP listener and no mailbox polling. Anything that can obtain the raw message can post
-it, with the envelope addresses, to the intake:
+`workerd` does not support Cloudflare Email Workers. Self-hosted deployments deliver mail into the
+internal intake (`POST /intake` on port 8789), which hands every raw message to the same ingest
+handler, rate limiter, archive, and hostile-input decoder (`MAX_RAW_REPORT_BYTES`,
+`MAX_DECOMPRESSED_BYTES`, container depth, DOCTYPE/ENTITY rejection, and receipt cardinality
+budgets) that Cloudflare deployments use.
+
+Three intake routes are available:
+
+1. **IMAP mailbox polling (default).** Set `IMAP_HOST`, `IMAP_USER`, and `IMAP_PASSWORD` in
+   `deploy/compose/.env`. The `intake` service connects over implicit TLS (port 993 by default;
+   `IMAP_TLS_MODE=starttls` and `IMAP_TLS_MODE=none` are also supported), checks `RFC822.SIZE`
+   before downloading any body, and streams raw messages up to the 25 MiB intake ceiling (or a
+   lower `MAX_RAW_REPORT_BYTES`) into `POST /intake`. Checkpoints (`UIDVALIDITY`, `last_uid`, and
+   message SHA-256 digests) are stored in SQLite on the `intake-data` volume so each report is
+   ingested once, including across restarts and mailbox `UIDVALIDITY` resets. If you poll a
+   third-party mailbox outside `REPORTING_DOMAIN`, set `IMAP_ENVELOPE_TO` to the generated report
+   address.
+2. **SMTP listener (optional).** Start Compose with the SMTP overlay:
+
+   ```sh
+   docker compose -f deploy/compose/compose.yaml -f deploy/compose/compose.smtp.yaml up --detach --build --wait
+   ```
+
+   This binds an RFC 5321 SMTP listener on `SMTP_BIND` (`127.0.0.1:2525` by default). It enforces
+   declared and streamed message size ceilings (`552`), strict CRLF `DATA` termination, line,
+   recipient, and connection limits, and optional `STARTTLS` (`SMTP_TLS_CERT_FILE`,
+   `SMTP_TLS_KEY_FILE`, `SMTP_REQUIRE_TLS=true`), then delivers each message to `POST /intake`.
+3. **Cloudflare Email Forwarding Worker (optional).** If your reporting domain uses Cloudflare
+   Email Routing, deploy `src/selfhost/email-forwarder.ts` using
+   `deploy/compose/forwarder/wrangler.jsonc.example` and set `INTAKE_URL` (HTTPS, for example over
+   a Cloudflare Tunnel) and `INTAKE_TOKEN` as Worker secrets. The forwarder enforces the same raw
+   size and recipient-scope boundaries before forwarding to `POST /intake`.
+
+You can also post a raw message directly to the internal intake:
 
 ```sh
 curl --fail-with-body -X POST \
@@ -58,19 +90,21 @@ The answer is `202` accepted, `400` empty or cut off, `413` too large, `422` rej
 
 ## Not supported
 
-`GET /capabilities` on the intake port, with the same token, lists these as `unavailable`: mailbox
-polling, SMTP listening, generic OIDC sign-in, alert email, the SMTP probe, DNS publication (and
-with it MTA-STS publishing and pending changes), chat callbacks and blocklist checks. The Cloudflare
-MCP and relay Workers are not run. Analytics Engine rollups are discarded. Logs go to the container
-output and no telemetry is exported.
+`GET /capabilities` on the intake port, with the same token, reports `mailbox_polling` as
+`available` when `IMAP_HOST` is configured and `smtp_listener` as `available` when
+`SMTP_ENABLED=true` (otherwise `unavailable`). It always lists these as `unavailable`: generic OIDC
+sign-in, alert email, the SMTP probe, DNS publication (and with it MTA-STS publishing and pending
+changes), chat callbacks and blocklist checks. The Cloudflare MCP and relay Workers are not run.
+Analytics Engine rollups are discarded. Logs go to the container output and no telemetry is exported.
 
 The dashboard is the Cloudflare one: some screens still describe features this flavour lacks, and
 they answer with an error when used.
 
 ## Data
 
-Everything is in the `data` volume. One process owns it: never scale the `trustheader` service or
-mount the volume into a second running instance. To back up, stop the services and copy the volume.
+Worker state lives in the `data` volume and intake checkpoints live in the `intake-data` volume.
+One `trustheader` process owns `data`: never scale `trustheader` or `intake` or mount their volumes
+into a second running instance. To back up, stop the services and copy both volumes.
 To upgrade, back up, pull the source and run the start command again.
 
 ## Check

@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=build /out/workerd /usr/local/bin/workerd
 COPY --from=build --chown=node:node /out/bundle /app/bundle
 COPY deploy/compose/config.mjs deploy/compose/render.mjs deploy/compose/entrypoint.sh /app/compose/
+COPY deploy/compose/intake /app/compose/intake
 COPY LICENSE /app/LICENSE
 RUN mkdir /data && chown node:node /data
 USER node

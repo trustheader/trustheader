@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   CAPABILITIES,
+  capabilitiesFor,
   handleIntake,
   type IntakeMessage,
   MAX_INTAKE_BYTES,
+  resolveIntakeByteLimit,
   topLevelHeaders,
 } from "../../src/selfhost/intake";
 
@@ -99,14 +101,45 @@ describe("self-hosted intake", () => {
     expect(failed.status).toBe(503);
   });
 
-  it("lists absent features as unavailable", async () => {
-    const request = new Request("http://intake/capabilities", {
-      headers: { authorization: "Bearer synthetic-intake-token" },
-    });
-    const response = await handleIntake(request, env, recorder().deliver);
+  it("lists absent features as unavailable and configured intake routes as available", async () => {
+    const request = () =>
+      new Request("http://intake/capabilities", {
+        headers: { authorization: "Bearer synthetic-intake-token" },
+      });
+    const baseline = await handleIntake(request(), env, recorder().deliver);
 
-    expect(await response.json()).toEqual(CAPABILITIES);
+    expect(await baseline.json()).toEqual(CAPABILITIES);
     expect(new Set(Object.values(CAPABILITIES))).toEqual(new Set(["unavailable"]));
+
+    const enabledEnv = {
+      ...env,
+      MAILBOX_POLLING_ENABLED: "true",
+      SMTP_LISTENER_ENABLED: "true",
+    };
+    const enabled = await handleIntake(request(), enabledEnv, recorder().deliver);
+    expect(await enabled.json()).toEqual({
+      ...CAPABILITIES,
+      mailbox_polling: "available",
+      smtp_listener: "available",
+    });
+    expect(capabilitiesFor(enabledEnv).mailbox_polling).toBe("available");
+    expect(capabilitiesFor(enabledEnv).smtp_listener).toBe("available");
+  });
+
+  it("honours a tighter MAX_RAW_REPORT_BYTES ceiling and fails closed when invalid", async () => {
+    const { messages, deliver } = recorder();
+    const tightEnv = { ...env, MAX_RAW_REPORT_BYTES: "16" };
+
+    expect((await handleIntake(post("12345678901234567"), tightEnv, deliver)).status).toBe(413);
+    expect((await handleIntake(post("1234567890123456"), tightEnv, deliver)).status).toBe(202);
+    expect(messages).toHaveLength(1);
+
+    expect(resolveIntakeByteLimit(String(MAX_INTAKE_BYTES * 2))).toBe(MAX_INTAKE_BYTES);
+    expect(resolveIntakeByteLimit("0")).toBeNull();
+    expect(resolveIntakeByteLimit("not-a-number")).toBeNull();
+    expect(
+      (await handleIntake(post("x"), { ...env, MAX_RAW_REPORT_BYTES: "0" }, deliver)).status,
+    ).toBe(503);
   });
 
   it("unfolds headers, skips hostile ones and stops at the first blank line", () => {

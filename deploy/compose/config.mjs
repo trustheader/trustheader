@@ -125,6 +125,10 @@ export function requireEnvironment(env, { warn = console.warn } = {}) {
   }
 }
 
+function isSmtpEnabled(env) {
+  return OPEN_BOOTSTRAP_VALUES.has(env.SMTP_ENABLED?.trim().toLowerCase() ?? "");
+}
+
 function textBindings(manifest, service, env) {
   const vars = { ...manifest.services[service].vars };
   for (const name of DROPPED_VARS) delete vars[name];
@@ -134,6 +138,12 @@ function textBindings(manifest, service, env) {
     vars.NOTIFICATION_FROM_ADDRESS = `alerts@${vars.REPORTING_DOMAIN}`;
   // The blocklist provider key comes from Secrets Store, which is not bound here.
   if ("BLOCKLIST_ENABLED" in vars) vars.BLOCKLIST_ENABLED = "false";
+  if (service === "ingest") {
+    if (env.IMAP_HOST?.trim()) vars.MAILBOX_POLLING_ENABLED = "true";
+    if (isSmtpEnabled(env)) vars.SMTP_LISTENER_ENABLED = "true";
+    if (env.MAX_RAW_REPORT_BYTES?.trim())
+      vars.MAX_RAW_REPORT_BYTES = env.MAX_RAW_REPORT_BYTES.trim();
+  }
   if (service === "app" || service === "processor") {
     vars.APPLICATION_BASE_URL = env.APPLICATION_BASE_URL.trim();
     // An empty list disables every external alert channel.

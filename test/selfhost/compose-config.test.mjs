@@ -9,7 +9,10 @@ import {
   serviceBindings,
   UNBOUND,
 } from "../../deploy/compose/config.mjs";
+import { MAX_INTAKE_BYTES as CLIENT_MAX_INTAKE_BYTES } from "../../deploy/compose/intake/client.mjs";
+import { loadIntakeConfig } from "../../deploy/compose/intake/runner.mjs";
 import { parseJsonc } from "../../scripts/shared/jsonc.mjs";
+import { MAX_INTAKE_BYTES as WORKER_MAX_INTAKE_BYTES } from "../../src/selfhost/intake.ts";
 
 const wrangler = parseJsonc(
   await readFile(fileURLToPath(new URL("../../wrangler.jsonc", import.meta.url)), "utf8"),
@@ -182,5 +185,82 @@ describe("self-hosted workerd configuration", () => {
 
   it("cannot be broken out of a text literal", () => {
     expect(capnpText('a"b\\c\nd')).toBe('"a\\"b\\\\c\\x0ad"');
+  });
+
+  it("advertises configured intake routes without writing IMAP credentials into capnp", () => {
+    const config = renderServeConfig(
+      manifest,
+      {
+        ...environment,
+        IMAP_HOST: "imap.example.org",
+        IMAP_PASSWORD: "synthetic-imap-secret",
+        SMTP_ENABLED: "true",
+        MAX_RAW_REPORT_BYTES: "1048576",
+      },
+      { dataDirectory: "/data" },
+    );
+
+    expect(config).toContain('(name = "MAILBOX_POLLING_ENABLED", text = "true")');
+    expect(config).toContain('(name = "SMTP_LISTENER_ENABLED", text = "true")');
+    expect(config).toContain('(name = "MAX_RAW_REPORT_BYTES", text = "1048576")');
+    expect(config).not.toContain("synthetic-imap-secret");
+    expect(config).not.toContain("imap.example.org");
+  });
+
+  it("keeps intake raw-size ceiling aligned and validates intake runner configuration", () => {
+    expect(CLIENT_MAX_INTAKE_BYTES).toBe(WORKER_MAX_INTAKE_BYTES);
+
+    const standby = loadIntakeConfig({ INTAKE_TOKEN: "synthetic-token" });
+    expect(standby.imap).toBeNull();
+    expect(standby.smtp).toBeNull();
+    expect(standby.maxBytes).toBe(WORKER_MAX_INTAKE_BYTES);
+
+    const configured = loadIntakeConfig({
+      INTAKE_TOKEN: "synthetic-token",
+      REPORTING_DOMAIN: "reports.example.net",
+      IMAP_HOST: "imap.example.org",
+      IMAP_USER: "dmarc@example.org",
+      IMAP_PASSWORD: "synthetic-password",
+      SMTP_ENABLED: "true",
+      MAX_RAW_REPORT_BYTES: "1048576",
+    });
+    expect(configured.imap).toMatchObject({
+      host: "imap.example.org",
+      port: 993,
+      tlsMode: "implicit",
+      mailbox: "INBOX",
+      pollIntervalMs: 60_000,
+      markSeen: false,
+    });
+    expect(configured.smtp).toMatchObject({
+      host: "0.0.0.0",
+      port: 2525,
+      hostname: "reports.example.net",
+      requireTls: false,
+    });
+    expect(configured.maxBytes).toBe(1048576);
+
+    expect(() => loadIntakeConfig({ INTAKE_TOKEN: "t", IMAP_HOST: "imap.example.org" })).toThrow(
+      "IMAP_USER",
+    );
+    expect(() =>
+      loadIntakeConfig({
+        INTAKE_TOKEN: "t",
+        IMAP_HOST: "imap.example.org",
+        IMAP_USER: "u@example.org",
+        IMAP_PASSWORD: "p",
+        IMAP_TLS_MODE: "invalid",
+      }),
+    ).toThrow("IMAP_TLS_MODE");
+    expect(() =>
+      loadIntakeConfig({
+        INTAKE_TOKEN: "t",
+        SMTP_ENABLED: "true",
+        SMTP_REQUIRE_TLS: "true",
+      }),
+    ).toThrow("SMTP_REQUIRE_TLS");
+    expect(() => loadIntakeConfig({ INTAKE_TOKEN: "t", MAX_RAW_REPORT_BYTES: "0" })).toThrow(
+      "MAX_RAW_REPORT_BYTES",
+    );
   });
 });
