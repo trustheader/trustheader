@@ -892,4 +892,195 @@ describe("DNS record copy safety", () => {
       }),
     ).toBe("v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid");
   });
+
+  it("makes host names copyable in the manual records table", () => {
+    const detail = {
+      domain: "customer.example.invalid",
+      reportAddress: "reports@example.invalid",
+      ingestMode: "central",
+      isActive: true,
+      intentionallyNonSending: null,
+      health: null,
+      requiredRecords: [
+        {
+          kind: "dmarc-policy",
+          name: "_dmarc.customer.example.invalid",
+          type: "TXT",
+          value: "v=DMARC1; p=none; rua=mailto:reports@example.invalid",
+          publishedBy: "customer",
+          rationale: "Receive aggregate reports.",
+        },
+      ],
+      recommendation: null,
+      removal: { summary: "Reports and assessments are retained." },
+    };
+
+    const markup = renderToStaticMarkup(
+      createElement(DomainDetail, {
+        detail,
+        verification: null,
+        busy: false,
+        onVerify: () => {},
+        onRemove: () => {},
+        editDraft: { ...detail, preview: null, acknowledged: false },
+        onEditChange: () => {},
+        onPreviewChange: () => {},
+        onApplyChange: () => {},
+        mtastsPreview: null,
+        onAcknowledge: () => {},
+      }),
+    );
+
+    expect(markup).toContain(
+      'aria-label="Copy value for _dmarc.customer.example.invalid (host name)"',
+    );
+  });
+});
+
+describe("provider DNS publication UI contract", () => {
+  const baseDetail = {
+    domain: "customer.example.invalid",
+    reportAddress: "reports@example.invalid",
+    ingestMode: "central",
+    isActive: true,
+    intentionallyNonSending: null,
+    health: null,
+    requiredRecords: [
+      {
+        kind: "dmarc-policy",
+        name: "_dmarc.customer.example.invalid",
+        type: "TXT",
+        value: "v=DMARC1; p=none; rua=mailto:reports@example.invalid",
+        publishedBy: "customer",
+        rationale: "Receive aggregate reports.",
+      },
+    ],
+    recommendation: null,
+    removal: { summary: "Reports and assessments are retained." },
+  };
+
+  function renderDetail(overrides = {}) {
+    const detail = { ...baseDetail, ...(overrides.detail ?? {}) };
+    return renderToStaticMarkup(
+      createElement(DomainDetail, {
+        detail,
+        verification: overrides.verification ?? null,
+        busy: false,
+        onVerify: () => {},
+        onRemove: () => {},
+        editDraft: { ...detail, preview: null, acknowledged: false },
+        onEditChange: () => {},
+        onPreviewChange: () => {},
+        onApplyChange: () => {},
+        mtastsPreview: null,
+        onAcknowledge: () => {},
+        ...overrides.props,
+      }),
+    );
+  }
+
+  it("omits provider publication when no provider is configured", () => {
+    const markup = renderDetail({ detail: { providerDnsConfigured: false } });
+    expect(markup).not.toContain("Publish via DNS provider");
+    expect(markup).toContain("Required DNS records");
+  });
+
+  it("offers provider publication when configured and renders all clear outcomes with manual fallback", () => {
+    const configured = renderDetail({ detail: { providerDnsConfigured: true } });
+    expect(configured).toContain("Publish via DNS provider");
+    expect(configured).toContain("Credentials stay on the server");
+
+    const record = baseDetail.requiredRecords[0];
+    const zone = { id: "zone-1", name: "example.invalid" };
+
+    const confirmed = renderDetail({
+      detail: { providerDnsConfigured: true },
+      verification: {
+        status: "incomplete",
+        checkedAt: "2026-08-24T00:00:00.000Z",
+        records: [{ name: record.name, status: "missing", suggestedValue: null, observed: [] }],
+        missingRecords: [record],
+      },
+      props: {
+        providerPublication: {
+          domain: baseDetail.domain,
+          status: "confirmed",
+          publication: { status: "confirmed", zone, records: [record], published: [record] },
+        },
+      },
+    });
+    expect(confirmed).toContain('data-provider-dns-outcome="confirmed"');
+    expect(confirmed).toContain("example.invalid");
+    // Independent DNS verification still decides the verification state and table status.
+    expect(confirmed).toContain('data-domain-verification="incomplete"');
+    expect(confirmed).toContain("Missing");
+
+    const unconfirmed = renderDetail({
+      detail: { providerDnsConfigured: true },
+      props: {
+        providerPublication: {
+          domain: baseDetail.domain,
+          status: "unconfirmed",
+          publication: {
+            status: "unconfirmed",
+            zone,
+            records: [record],
+            published: [record],
+            pending: [record],
+          },
+        },
+      },
+    });
+    expect(unconfirmed).toContain('data-provider-dns-outcome="unconfirmed"');
+    expect(unconfirmed).toContain("Required DNS records");
+
+    const outOfScope = renderDetail({
+      detail: { providerDnsConfigured: true },
+      props: {
+        providerPublication: {
+          domain: baseDetail.domain,
+          status: "zone-not-in-scope",
+          publication: {
+            status: "zone-not-in-scope",
+            domain: baseDetail.domain,
+            records: [record],
+          },
+        },
+      },
+    });
+    expect(outOfScope).toContain('data-provider-dns-outcome="out-of-scope"');
+    expect(outOfScope).toContain("Required DNS records");
+
+    const fallback = renderDetail({
+      detail: { providerDnsConfigured: true },
+      props: {
+        providerPublication: {
+          domain: baseDetail.domain,
+          status: "raw-records",
+          publication: {
+            status: "raw-records",
+            records: [record],
+            reason: "provider-unavailable",
+          },
+        },
+      },
+    });
+    expect(fallback).toContain('data-provider-dns-outcome="manual-fallback"');
+    expect(fallback).toContain("Required DNS records");
+
+    const errored = renderDetail({
+      detail: { providerDnsConfigured: true },
+      props: {
+        providerPublication: {
+          domain: baseDetail.domain,
+          status: "error",
+          error: "The DNS provider rejected the request.",
+        },
+      },
+    });
+    expect(errored).toContain('data-provider-dns-outcome="error"');
+    expect(errored).toContain('role="alert"');
+    expect(errored).toContain("The DNS provider rejected the request.");
+    expect(errored).toContain("Required DNS records");
+  });
 });

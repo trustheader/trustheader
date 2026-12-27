@@ -722,4 +722,209 @@ describe("domain detail in Chromium", () => {
       },
     );
   }, 30_000);
+
+  it("copies record host names and exercises provider DNS publication outcomes with independent verification", async () => {
+    const providerUrl = `${origin}${detailApi}/provider-dns`;
+    const verifyUrl = `${origin}${detailApi}/verify`;
+    const detailUrl = `${origin}${detailApi}`;
+    const customerRecord = detail.requiredRecords[0];
+    const zone = { id: "zone-1", name: domain };
+    let providerConfigured = false;
+    let domainVerified = false;
+    let nextProviderOutcome = { kind: "error" };
+
+    await openFixture(async (page) => {
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async (value) => window.sessionStorage.setItem("clipboard", value),
+          },
+        });
+      });
+
+      await page.route(detailUrl, async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        return route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              domain: {
+                ...detail,
+                providerDnsConfigured: providerConfigured,
+                ...(domainVerified
+                  ? {
+                      health: {
+                        status: "verified",
+                        observedAt: "2026-11-30T12:05:00.000Z",
+                        isStale: false,
+                        actionNeededCount: 0,
+                      },
+                      verification: {
+                        status: "verified",
+                        checkedAt: "2026-11-30T12:05:00.000Z",
+                        missingRecords: [],
+                        records: [
+                          {
+                            name: dmarcName,
+                            status: "published",
+                            detail: null,
+                            observed: [dmarcExpected],
+                            suggestedValue: null,
+                          },
+                          detail.verification.records[1],
+                        ],
+                      },
+                    }
+                  : {}),
+              },
+            },
+          },
+        });
+      });
+
+      await page.route(providerUrl, async (route) => {
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().postData()).toBeNull();
+        if (nextProviderOutcome.kind === "error") {
+          return route.fulfill({
+            status: 500,
+            json: { status: "error", error: { message: "Provider DNS request failed." } },
+          });
+        }
+        return route.fulfill({
+          json: { status: "ok", data: { publication: nextProviderOutcome.publication } },
+        });
+      });
+
+      await page.route(verifyUrl, async (route) => {
+        expect(route.request().method()).toBe("POST");
+        return route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              verification: domainVerified
+                ? {
+                    status: "verified",
+                    checkedAt: "2026-11-30T12:05:00.000Z",
+                    missingRecords: [],
+                    records: [
+                      {
+                        name: dmarcName,
+                        status: "published",
+                        detail: null,
+                        observed: [dmarcExpected],
+                        suggestedValue: null,
+                      },
+                      detail.verification.records[1],
+                    ],
+                  }
+                : detail.verification,
+            },
+          },
+        });
+      });
+
+      // 1. Without provider configured, host names are copyable and provider publication is absent.
+      await page.goto(origin + recordsPath);
+      const table = page.getByRole("table", { name: "Required DNS records", exact: true });
+      const row = table.getByRole("row").filter({ hasText: dmarcName });
+      const copyHost = row.getByRole("button", {
+        name: `Copy value for ${dmarcName} (host name)`,
+        exact: true,
+      });
+      await browserExpect(copyHost).toHaveText("Copy value");
+      await copyHost.click();
+      expect(await page.evaluate(() => sessionStorage.getItem("clipboard"))).toBe(dmarcName);
+      await browserExpect(
+        row.getByRole("button", {
+          name: `Copied value for ${dmarcName} (host name)`,
+          exact: true,
+        }),
+      ).toHaveText("Copied");
+      await browserExpect(
+        page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]'),
+      ).toHaveText(`Copied value for ${dmarcName} (host name).`);
+      await browserExpect(
+        page.getByRole("button", { name: "Publish via DNS provider", exact: true }),
+      ).toHaveCount(0);
+
+      // 2. With provider configured, exercise all 5 outcomes and independent verification.
+      providerConfigured = true;
+      await page.reload();
+      const publishButton = page.getByRole("button", {
+        name: "Publish via DNS provider",
+        exact: true,
+      });
+      await browserExpect(publishButton).toBeVisible();
+
+      nextProviderOutcome = { kind: "error" };
+      await publishButton.click();
+      await browserExpect(page.locator('[data-provider-dns-outcome="error"]')).toBeVisible();
+      await browserExpect(page.locator('[data-provider-dns-outcome="error"]')).toContainText(
+        "Provider DNS request failed.",
+      );
+      await browserExpect(table).toBeVisible();
+
+      nextProviderOutcome = {
+        kind: "ok",
+        publication: {
+          status: "raw-records",
+          records: [customerRecord],
+          reason: "provider-unavailable",
+        },
+      };
+      await publishButton.click();
+      await browserExpect(
+        page.locator('[data-provider-dns-outcome="manual-fallback"]'),
+      ).toBeVisible();
+      await browserExpect(table).toBeVisible();
+
+      nextProviderOutcome = {
+        kind: "ok",
+        publication: {
+          status: "zone-not-in-scope",
+          domain,
+          records: [customerRecord],
+        },
+      };
+      await publishButton.click();
+      await browserExpect(page.locator('[data-provider-dns-outcome="out-of-scope"]')).toBeVisible();
+
+      nextProviderOutcome = {
+        kind: "ok",
+        publication: {
+          status: "unconfirmed",
+          zone,
+          records: [customerRecord],
+          published: [customerRecord],
+          pending: [customerRecord],
+        },
+      };
+      await publishButton.click();
+      await browserExpect(page.locator('[data-provider-dns-outcome="unconfirmed"]')).toBeVisible();
+      await browserExpect(page.locator('[data-domain-verification="incomplete"]')).toBeVisible();
+
+      // Provider reports confirmed, but independent DNS verification still decides incomplete.
+      domainVerified = false;
+      nextProviderOutcome = {
+        kind: "ok",
+        publication: {
+          status: "confirmed",
+          zone,
+          records: [customerRecord],
+          published: [customerRecord],
+        },
+      };
+      await publishButton.click();
+      await browserExpect(page.locator('[data-provider-dns-outcome="confirmed"]')).toBeVisible();
+      await browserExpect(page.locator('[data-domain-verification="incomplete"]')).toBeVisible();
+
+      // Once independent DNS verification observes the record, the result becomes verified.
+      domainVerified = true;
+      await publishButton.click();
+      await browserExpect(page.locator('[data-provider-dns-outcome="confirmed"]')).toBeVisible();
+      await browserExpect(page.locator('[data-domain-verification="verified"]')).toBeVisible();
+      await browserExpect(row).toContainText("Published");
+    });
+  }, 30_000);
 });
