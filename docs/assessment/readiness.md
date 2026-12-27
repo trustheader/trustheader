@@ -64,6 +64,14 @@ DNS from this assessment.
 In Rollout, you can copy the proposed DNS name and value and any exact sender remediation records
 shown for a source. Review the records before publishing them in your DNS.
 
+The guided DMARC record editor in Rollout and the domain's **Records** view previews a TXT value
+without publishing it. It starts from the observed record, or from `p=none` when none is loaded,
+and validates the draft before you copy it. Review any syntax warnings and preserved unrecognised
+tags before publishing. If multiple records are observed, the Records view starts from the first;
+consolidate them into one record. An observed legacy `pct` below `100` is preserved until you
+choose to remove it. Removing it can increase enforcement to all failing mail; resolve affected
+senders and review readiness first.
+
 ## Contract checks
 
 Focused projection tests pin all four readiness states, the 30-day boundary, unknown evidence,

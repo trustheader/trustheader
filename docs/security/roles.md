@@ -54,7 +54,7 @@ unlisted identities then become viewers even while the admin secret is absent.
 Cloudflare Workers deployments keep this bootstrap-open behaviour when `ACCESS_ADMIN_IDENTITIES` is
 absent. The self-hosted Docker Compose flavour refuses to start without at least one non-empty
 identity in `ACCESS_ADMIN_IDENTITIES` unless `ALLOW_OPEN_BOOTSTRAP=true` (or `1`) is set, in which
-case startup logs a warning; see `deploy/compose/README.md`.
+case startup logs a warning; see [Docker Compose](../operators/compose.md).
 
 New self-hosted environments require `just bootstrap` to receive a private mode-`0600`
 administrator-source file. Bootstrap deploys its nonempty configured-admin list to the app Worker by
