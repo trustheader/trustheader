@@ -6,17 +6,17 @@
 [![Runtime: Cloudflare Workers](https://img.shields.io/badge/runtime-Cloudflare_Workers-003f40)](wrangler.jsonc)
 [![DMARC: RFC 9989-9991](https://img.shields.io/badge/DMARC-RFC_9989--9991-003f40)](docs/assessment/current-rfc-support.md)
 
-TrustHeader is a self-hosted email-security reporting and domain-posture platform running on
-Cloudflare Workers. It ingests DMARC aggregate and failure reports and SMTP TLS reports, keeps
-original payloads in an immutable R2 archive, runs scheduled DNS and live SMTP posture assessments,
-hosts MTA-STS, BIMI and dynamic SPF policies, delivers alerts and compliance evidence packs, and
-exposes both an authenticated React console and a read-only MCP endpoint. Worker
-and package names keep the project's earlier name, `dmarc-reporties`.
+TrustHeader is a self-hosted DMARC and SMTP TLS reporting platform for email domain operators.
+Use it to see which sources send mail for your domains, investigate authentication failures, and
+check how your DNS and mail servers are configured. It runs in your Cloudflare account.
+
+- [Try it locally](#quick-start) with synthetic reports and no Cloudflare account.
+- [Deploy TrustHeader](https://docs.trustheader.app/operators/self-hosting/) using the self-hosting guide.
+- [Browse the documentation](https://docs.trustheader.app/) for setup, report interpretation and operations.
 
 Anonymous mail-infrastructure endpoints (hosted policies, TLS-report HTTPS ingest and chat
-callbacks) live on a separate deployable Worker from the Cloudflare Access protected dashboard.
-The platform is designed for operators who want explainable findings and an auditable report
-history rather than an unexplained score.
+callbacks) live on a separate deployable Worker from the dashboard protected by Cloudflare Access.
+Worker and package names keep the project's earlier name, `dmarc-reporties`.
 
 This repository is licensed under the GNU Affero General Public License, version 3. The complete
 licence text is in [LICENSE](LICENSE). AGPL-3.0 covers network use as well as redistribution:
