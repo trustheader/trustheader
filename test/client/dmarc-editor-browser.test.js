@@ -167,7 +167,7 @@ describe("guided DMARC record editor in Chromium", () => {
     const observedDmarc =
       "v=DMARC1; p=none; sp=quarantine; adkim=r; aspf=s; rua=mailto:agg@example.invalid; customtag=keep-me";
     const rolloutFixtures = new Map([
-      ["/api/v1/overview", { viewer: { identity: "operator@example.invalid", role: "operator" } }],
+      ["/api/v1/viewer", { viewer: { identity: "operator@example.invalid", role: "operator" } }],
       [
         "/api/v1/rollout",
         {
@@ -247,7 +247,7 @@ describe("guided DMARC record editor in Chromium", () => {
       expect(parsed.tags.aspf).toBe("s");
       expect(parsed.tags.rua?.map((entry) => entry.uri)).toEqual(["mailto:agg@example.invalid"]);
       expect(parsed.unknownTags).toEqual({ customtag: "keep-me" });
-      expect(apiRequests).toEqual(["GET /api/v1/overview", "GET /api/v1/rollout"]);
+      expect(apiRequests).toEqual(["GET /api/v1/viewer", "GET /api/v1/rollout"]);
     } finally {
       await page.close();
     }
