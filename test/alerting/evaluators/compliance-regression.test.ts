@@ -391,6 +391,118 @@ describe("D1 compliance regression provider", () => {
       sqlite.close();
     }
   });
+
+  it("does not let oversized baseline-only reporters scale down shared-reporter samples", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-a", "Tenant A", "2026-08-01T00:00:00.000Z");
+
+      const endEpoch = Math.floor(now.getTime() / 1_000);
+      const comparisonStartEpoch = endEpoch - 86_400;
+      const baselinePeriodEnd = comparisonStartEpoch - 3_600;
+      const comparisonPeriodEnd = endEpoch - 3_600;
+
+      const insertReport = sqlite.prepare(
+        `INSERT INTO report (
+           id, tenant_id, report_type, reporter_org, reporter_email,
+           external_report_id, policy_domain, period_start, period_end,
+           r2_key, schema_generation, received_at, record_count,
+           authenticity_confidence_score, authenticity_flagged,
+           authenticity_excluded_by_default, authenticity_effective_disposition
+         ) VALUES (?, 'tenant-a', 'dmarc-aggregate', ?, ?, ?, 'example.invalid',
+           ?, ?, ?, 'rfc9990', ?, 1, 100, 0, 0, 'include')`,
+      );
+      insertReport.run(
+        1,
+        "Shared Receiver",
+        "reports@shared.example.invalid",
+        "baseline-shared",
+        baselinePeriodEnd - 3_600,
+        baselinePeriodEnd,
+        "raw/baseline-shared.xml",
+        "2026-08-17T10:00:00.000Z",
+      );
+      insertReport.run(
+        2,
+        "Shared Receiver",
+        "reports@shared.example.invalid",
+        "comparison-shared",
+        comparisonPeriodEnd - 3_600,
+        comparisonPeriodEnd,
+        "raw/comparison-shared.xml",
+        "2026-08-19T09:00:00.000Z",
+      );
+      insertReport.run(
+        3,
+        "Baseline Only A",
+        "reports@baseline-a.example.invalid",
+        "baseline-only-a",
+        baselinePeriodEnd - 3_600,
+        baselinePeriodEnd,
+        "raw/baseline-only-a.xml",
+        "2026-08-17T10:00:00.000Z",
+      );
+      insertReport.run(
+        4,
+        "Baseline Only B",
+        "reports@baseline-b.example.invalid",
+        "baseline-only-b",
+        baselinePeriodEnd - 3_600,
+        baselinePeriodEnd,
+        "raw/baseline-only-b.xml",
+        "2026-08-17T10:00:00.000Z",
+      );
+
+      const insertRow = sqlite.prepare(
+        `INSERT INTO dmarc_row (
+           tenant_id, report_id, source_ip, count, disposition,
+           dkim_evaluated, spf_evaluated, header_from
+         ) VALUES ('tenant-a', ?, ?, ?, 'none', ?, ?, 'example.invalid')`,
+      );
+      insertRow.run(1, "192.0.2.20", 100, "pass", "pass");
+      insertRow.run(2, "192.0.2.20", 100, "fail", "fail");
+      insertRow.run(3, "198.51.100.10", 6_000_000_000_000_000, "pass", "pass");
+      insertRow.run(4, "198.51.100.11", 6_000_000_000_000_000, "pass", "pass");
+
+      const d1Provider = createD1ComplianceRegressionProvider(sqliteTenantDatabase(sqlite));
+      const loaded = await d1Provider.load("tenant-a", "example.invalid", {
+        baselineStartEpoch: comparisonStartEpoch - 14 * 86_400,
+        comparisonStartEpoch,
+        endEpoch,
+      });
+
+      expect(loaded.baseline?.reporters).toContainEqual({
+        reporterKey: "Shared Receiver",
+        alignedMessages: 100,
+        evaluatedMessages: 100,
+      });
+      expect(loaded.comparison?.reporters).toEqual([
+        {
+          reporterKey: "Shared Receiver",
+          alignedMessages: 0,
+          evaluatedMessages: 100,
+        },
+      ]);
+
+      const evaluator = createComplianceRegressionEvaluator(d1Provider);
+      const signal = await evaluator.evaluate(context());
+      expect(signal).toMatchObject({
+        eventType: "aligned-pass-rate-regression",
+        severity: "critical",
+        value: 100,
+      });
+      expect(JSON.parse(signal?.detail ?? "{}")).toMatchObject({
+        baselineAlignedPercent: 100,
+        comparisonAlignedPercent: 0,
+        reporterCoverageChanged: true,
+        responsibleSources: ["192.0.2.20"],
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
 });
 
 function sqliteTenantDatabase(sqlite: DatabaseSync): TenantDatabase {

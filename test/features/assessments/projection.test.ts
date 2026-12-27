@@ -231,6 +231,43 @@ describe("selector health projection", () => {
 
     expect(response.selectors[0]?.discoverySources).toEqual([]);
   });
+
+  it("preserves pass-rate proportions across buckets whose combined total exceeds MAX_SAFE_INTEGER", () => {
+    const response = projectSelectorHealth("example.invalid", [
+      {
+        tenantId: "tenant-a",
+        selector: "split-large",
+        sourceIp: "192.0.2.10",
+        bucketDate: "2026-08-18",
+        firstSeen: 1_787_011_200,
+        lastSeen: 1_787_097_600,
+        passMessages: Number.MAX_SAFE_INTEGER,
+        totalMessages: Number.MAX_SAFE_INTEGER,
+      },
+      {
+        tenantId: "tenant-a",
+        selector: "split-large",
+        sourceIp: "192.0.2.11",
+        bucketDate: "2026-08-18",
+        firstSeen: 1_787_011_200,
+        lastSeen: 1_787_097_600,
+        passMessages: 0,
+        totalMessages: Number.MAX_SAFE_INTEGER,
+      },
+    ]);
+
+    expect(response.selectors[0]).toMatchObject({
+      selector: "split-large",
+      passMessages: Math.round(Number.MAX_SAFE_INTEGER / 2),
+      totalMessages: Number.MAX_SAFE_INTEGER,
+      passRate: 50,
+      reportInclusionMessageCounts: {
+        authenticallyIncluded: 0,
+        operatorIncluded: 0,
+        unassessed: Number.MAX_SAFE_INTEGER,
+      },
+    });
+  });
 });
 
 describe("compliance trend projection", () => {

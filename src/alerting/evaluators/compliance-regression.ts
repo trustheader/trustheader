@@ -329,30 +329,52 @@ function reporterPeriods(
     else if (row.period_kind === "comparison") comparison.push(measurement);
     else throw new Error("compliance regression period kind is invalid");
   }
+  const comparisonKeys = new Set(comparison.map((reporter) => reporter.reporterKey));
+  const sharedKeys = new Set(
+    baseline
+      .map((reporter) => reporter.reporterKey)
+      .filter((reporterKey) => comparisonKeys.has(reporterKey)),
+  );
   return {
-    baseline: asPeriod(boundedReporterMeasurements(baseline)),
-    comparison: asPeriod(boundedReporterMeasurements(comparison)),
+    baseline: asPeriod(boundedReporterMeasurements(baseline, sharedKeys)),
+    comparison: asPeriod(boundedReporterMeasurements(comparison, sharedKeys)),
   };
 }
 
 function boundedReporterMeasurements(
   reporters: readonly ReporterMeasurement[],
+  sharedKeys: ReadonlySet<string>,
 ): readonly ReporterMeasurement[] {
-  const totalEvaluated = reporters.reduce((sum, reporter) => sum + reporter.evaluatedMessages, 0);
-  if (totalEvaluated <= Number.MAX_SAFE_INTEGER) return reporters;
-  const scale = Number.MAX_SAFE_INTEGER / totalEvaluated;
+  const sharedEvaluated = reporters.reduce(
+    (sum, reporter) =>
+      sharedKeys.has(reporter.reporterKey) ? sum + reporter.evaluatedMessages : sum,
+    0,
+  );
+  const sharedScale =
+    sharedEvaluated > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER / sharedEvaluated : null;
   return reporters.map((reporter) => {
-    const evaluatedMessages = boundedMessageCount(Math.floor(reporter.evaluatedMessages * scale));
-    const alignedMessages = Math.min(
-      evaluatedMessages,
-      boundedMessageCount(Math.round(reporter.alignedMessages * scale)),
-    );
-    return {
-      reporterKey: reporter.reporterKey,
-      alignedMessages,
-      evaluatedMessages,
-    };
+    if (sharedKeys.has(reporter.reporterKey)) {
+      return sharedScale === null ? reporter : scaleReporterMeasurement(reporter, sharedScale);
+    }
+    if (reporter.evaluatedMessages <= Number.MAX_SAFE_INTEGER) return reporter;
+    return scaleReporterMeasurement(reporter, Number.MAX_SAFE_INTEGER / reporter.evaluatedMessages);
   });
+}
+
+function scaleReporterMeasurement(
+  reporter: ReporterMeasurement,
+  scale: number,
+): ReporterMeasurement {
+  const evaluatedMessages = boundedMessageCount(Math.floor(reporter.evaluatedMessages * scale));
+  const alignedMessages = Math.min(
+    evaluatedMessages,
+    boundedMessageCount(Math.round(reporter.alignedMessages * scale)),
+  );
+  return {
+    reporterKey: reporter.reporterKey,
+    alignedMessages,
+    evaluatedMessages,
+  };
 }
 
 function asPeriod(reporters: readonly ReporterMeasurement[]): ReporterPeriod | null {

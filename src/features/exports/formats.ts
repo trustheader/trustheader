@@ -281,6 +281,9 @@ function sourceAlignmentLabel(aligned: number, total: number): string {
 }
 
 function currentAlignedPassRate(snapshot: ExportSnapshot): number | null {
+  if (snapshot.totals.alignedPassRate !== undefined) {
+    return snapshot.totals.alignedPassRate;
+  }
   const messages = snapshot.totals.messageCount;
   const aligned = snapshot.totals.alignedMessageCount;
   if (messages === null || aligned === null || messages === 0) return null;

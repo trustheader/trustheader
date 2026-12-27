@@ -2,6 +2,12 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 
 import type { TenantDatabase, TenantStatement } from "../../../src/data/tenant";
+import {
+  periodicSummaryData,
+  renderPeriodicSummaryText,
+  renderStakeholderSummary,
+  renderTechnicalReport,
+} from "../../../src/features/exports/formats";
 import { createD1ScheduledExportDataSource } from "../../../src/features/exports/source";
 import { migratedDatabase } from "../../support/migrated-database";
 
@@ -639,6 +645,81 @@ describe("scheduled export D1 snapshot source", () => {
           alignedMessageCount: Number.MAX_SAFE_INTEGER,
         },
       ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves full-weight current aligned pass rate and failed count when combined domain volume exceeds MAX_SAFE_INTEGER", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-a", "Tenant A", "2026-07-01T00:00:00.000Z");
+      const insertDomain = sqlite.prepare(
+        `INSERT INTO monitored_domain (
+           tenant_id, domain, added_at, ingest_mode, report_token, is_active
+         ) VALUES ('tenant-a', ?, '2026-07-01T00:00:00.000Z', 'shared-token', ?, 1)`,
+      );
+      insertDomain.run("aligned.example.invalid", "tok-aligned");
+      insertDomain.run("failing.example.invalid", "tok-failing");
+
+      const insertReport = sqlite.prepare(
+        `INSERT INTO report (
+           id, tenant_id, report_type, reporter_org, reporter_email,
+           external_report_id, policy_domain, period_start, period_end,
+           r2_key, schema_generation, received_at, record_count,
+           authenticity_confidence_score, authenticity_flagged,
+           authenticity_excluded_by_default, authenticity_effective_disposition
+         ) VALUES (?, 'tenant-a', 'dmarc-aggregate', 'Example Receiver',
+           'reports@receiver.example.invalid', ?, ?, 1785456000, 1785542400,
+           ?, 'rfc9990', '2026-08-01T12:00:00.000Z', 1, 100, 0, 0, 'include')`,
+      );
+      insertReport.run(1, "curr-aligned", "aligned.example.invalid", "raw/curr-aligned.xml");
+      insertReport.run(2, "curr-failing", "failing.example.invalid", "raw/curr-failing.xml");
+
+      const insertRow = sqlite.prepare(
+        `INSERT INTO dmarc_row (
+           tenant_id, report_id, source_ip, count, disposition,
+           dkim_evaluated, spf_evaluated, header_from
+         ) VALUES ('tenant-a', ?, ?, ?, 'none', ?, ?, ?)`,
+      );
+      insertRow.run(
+        1,
+        "192.0.2.80",
+        6_000_000_000_000_000,
+        "pass",
+        "pass",
+        "aligned.example.invalid",
+      );
+      insertRow.run(
+        2,
+        "198.51.100.81",
+        6_000_000_000_000_000,
+        "fail",
+        "fail",
+        "failing.example.invalid",
+      );
+
+      const source = createD1ScheduledExportDataSource(fullSqliteTenantDatabase(sqlite));
+      const snapshot = await source.loadSnapshot("tenant-a", { kind: "all-domains" }, period);
+
+      expect(snapshot.totals).toMatchObject({
+        messageCount: Number.MAX_SAFE_INTEGER,
+        alignedMessageCount: 6_000_000_000_000_000,
+        failedMessageCount: 6_000_000_000_000_000,
+        alignedPassRate: 0.5,
+        reportCount: 2,
+      });
+      expect(periodicSummaryData(snapshot)).toMatchObject({
+        messageCount: Number.MAX_SAFE_INTEGER,
+        alignedPassRate: 50,
+      });
+      expect(renderStakeholderSummary(snapshot)).toContain(
+        "<span>Aligned pass rate</span><strong>50%</strong>",
+      );
+      expect(renderPeriodicSummaryText(snapshot)).toContain("Aligned pass rate: 50%");
+      expect(renderTechnicalReport(snapshot)).toContain("- Failed messages: 6000000000000000");
     } finally {
       sqlite.close();
     }

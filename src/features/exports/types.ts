@@ -47,6 +47,8 @@ export interface ExportTotals {
   readonly messageCount: number | null;
   readonly alignedMessageCount: number | null;
   readonly failedMessageCount: number | null;
+  /** A fraction from 0 through 1, or null when no conclusion is possible. */
+  readonly alignedPassRate?: number | null;
   readonly reportCount: number | null;
   readonly domainsTotal: number;
   readonly domainsChecked: number;

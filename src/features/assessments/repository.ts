@@ -5,7 +5,7 @@ import type {
   ApiAssessmentRunSummary,
   AssessmentListQuery,
 } from "../../api/repository";
-import { messageTotalSql } from "../../data/message-counts";
+import { boundedMessageCount, messageTotalSql } from "../../data/message-counts";
 import { assertTenantScopedSql, type TenantDatabase } from "../../data/tenant";
 import type { ReportInclusionOrigin } from "../../shared/types";
 import type { SelectorDiscoveryClaim, SelectorSnapshotInput } from "./selector-health";
@@ -19,6 +19,8 @@ export interface SelectorPassRateBucketRow {
   readonly lastSeen: number;
   readonly passMessages: number;
   readonly totalMessages: number;
+  readonly passMessageWeight?: number;
+  readonly totalMessageWeight?: number;
   readonly inclusionOrigin?: ReportInclusionOrigin;
 }
 
@@ -106,8 +108,8 @@ const selectorPassRateSql = `
     END AS inclusion_origin,
     MIN(auth.period_start) AS first_seen,
     MAX(auth.period_end) AS last_seen,
-    ${messageTotalSql("CASE WHEN auth.passed = 1 THEN auth.count ELSE 0 END")} AS pass_messages,
-    ${messageTotalSql("auth.count")} AS total_messages
+    TOTAL(CASE WHEN auth.passed = 1 THEN auth.count ELSE 0 END) AS pass_messages,
+    TOTAL(auth.count) AS total_messages
   FROM auth
   LEFT JOIN report_authenticity_override AS latest_override
     ON latest_override.tenant_id = auth.tenant_id
@@ -417,23 +419,37 @@ function selectorBucketFromRow(value: unknown, tenantId: string): SelectorPassRa
     !isNonNegativeInteger(value.first_seen) ||
     !isNonNegativeInteger(value.last_seen) ||
     value.last_seen < value.first_seen ||
-    !isNonNegativeInteger(value.pass_messages) ||
-    !isNonNegativeInteger(value.total_messages) ||
+    !isNonNegativeMessageWeight(value.pass_messages) ||
+    !isNonNegativeMessageWeight(value.total_messages) ||
     value.pass_messages > value.total_messages
   ) {
     throw new Error("Selector health query returned an invalid row");
   }
-  return Object.freeze({
+  const passWeight = value.pass_messages;
+  const totalWeight = value.total_messages;
+  const totalMessages = boundedMessageCount(totalWeight);
+  const passMessages =
+    totalWeight <= Number.MAX_SAFE_INTEGER
+      ? boundedMessageCount(passWeight)
+      : Math.min(
+          totalMessages,
+          boundedMessageCount(Math.round((passWeight / totalWeight) * totalMessages)),
+        );
+  const row: SelectorPassRateBucketRow = {
     tenantId,
     selector: value.selector,
     sourceIp: value.source_ip,
     bucketDate: value.bucket_date,
     firstSeen: value.first_seen,
     lastSeen: value.last_seen,
-    passMessages: value.pass_messages,
-    totalMessages: value.total_messages,
+    passMessages,
+    totalMessages,
+    ...(totalWeight > Number.MAX_SAFE_INTEGER
+      ? { passMessageWeight: passWeight, totalMessageWeight: totalWeight }
+      : {}),
     inclusionOrigin: inclusionOrigin(value.inclusion_origin, "Selector health"),
-  });
+  };
+  return Object.freeze(row);
 }
 
 function trendRowFromRow(value: unknown, tenantId: string): OriginAwareComplianceTrendRow {
@@ -516,6 +532,13 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isNonNegativeMessageWeight(value: unknown): value is number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return false;
+  }
+  return value > Number.MAX_SAFE_INTEGER || Number.isSafeInteger(value);
 }
 
 function isPositiveInteger(value: unknown): value is number {

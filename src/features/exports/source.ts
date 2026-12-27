@@ -1,4 +1,4 @@
-import { addMessages, messageTotalSql } from "../../data/message-counts";
+import { boundedMessageCount, messageTotalSql } from "../../data/message-counts";
 import type { TenantDatabase } from "../../data/tenant";
 import { createD1ExportRepository } from "../export/d1-repository";
 import { canonicalExportPeriod, validateExportScope } from "./cadence";
@@ -34,6 +34,7 @@ interface MetricRow {
   readonly alignedMessageCount: number;
   readonly messageWeight: number;
   readonly alignedMessageWeight: number;
+  readonly failedMessageWeight: number;
   readonly reportCount: number;
 }
 
@@ -112,20 +113,30 @@ export function createD1ScheduledExportDataSource(
         ),
       );
       const observationsAvailable = scopedMetrics.length > 0;
-      const messageCount = observationsAvailable
-        ? scopedMetrics.reduce((total, row) => addMessages(total, row.messageCount), 0)
+      const messageWeight = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.messageWeight, 0)
         : null;
-      const alignedMessageCount = observationsAvailable
-        ? scopedMetrics.reduce((total, row) => addMessages(total, row.alignedMessageCount), 0)
+      const alignedMessageWeight = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.alignedMessageWeight, 0)
         : null;
-      const previousMessageCount =
-        scopedPreviousMetrics.length === 0
+      const failedMessageWeight = observationsAvailable
+        ? scopedMetrics.reduce((total, row) => total + row.failedMessageWeight, 0)
+        : null;
+      const messageCount = messageWeight === null ? null : boundedMessageCount(messageWeight);
+      const alignedMessageCount =
+        alignedMessageWeight === null ? null : boundedMessageCount(alignedMessageWeight);
+      const failedMessageCount =
+        failedMessageWeight === null ? null : boundedMessageCount(failedMessageWeight);
+      const alignedPassRate =
+        messageWeight === null || alignedMessageWeight === null || messageWeight === 0
           ? null
-          : scopedPreviousMetrics.reduce((total, row) => addMessages(total, row.messageCount), 0);
+          : alignedMessageWeight / messageWeight;
       const previousMessageWeight =
         scopedPreviousMetrics.length === 0
           ? null
           : scopedPreviousMetrics.reduce((total, row) => total + row.messageWeight, 0);
+      const previousMessageCount =
+        previousMessageWeight === null ? null : boundedMessageCount(previousMessageWeight);
       const previousAlignedMessageWeight =
         scopedPreviousMetrics.length === 0
           ? null
@@ -137,10 +148,8 @@ export function createD1ScheduledExportDataSource(
         totals: {
           messageCount,
           alignedMessageCount,
-          failedMessageCount:
-            messageCount === null || alignedMessageCount === null
-              ? null
-              : messageCount - alignedMessageCount,
+          failedMessageCount,
+          alignedPassRate,
           reportCount: observationsAvailable
             ? scopedMetrics.reduce((total, row) => total + row.reportCount, 0)
             : null,
@@ -263,6 +272,9 @@ async function loadMetrics(
          TOTAL(CASE
            WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
              THEN row.count ELSE 0 END) AS aligned_message_weight,
+         TOTAL(CASE
+           WHEN row.dkim_evaluated = 'pass' OR row.spf_evaluated = 'pass'
+             THEN 0 ELSE COALESCE(row.count, 0) END) AS failed_message_weight,
          COUNT(DISTINCT report.id) AS report_count
        FROM report AS report
        LEFT JOIN dmarc_row AS row
@@ -288,18 +300,25 @@ async function loadMetrics(
       row.aligned_message_count,
       "scheduled export aligned message count",
     );
+    const messageWeight =
+      row.message_weight === undefined
+        ? messageCount
+        : nonnegativeWeight(row.message_weight, "scheduled export message weight");
+    const alignedMessageWeight =
+      row.aligned_message_weight === undefined
+        ? alignedMessageCount
+        : nonnegativeWeight(row.aligned_message_weight, "scheduled export aligned weight");
+    const failedMessageWeight =
+      row.failed_message_weight === undefined
+        ? Math.max(0, messageWeight - alignedMessageWeight)
+        : nonnegativeWeight(row.failed_message_weight, "scheduled export failed weight");
     return {
       policyDomain: nonemptyString(row.policy_domain, "scheduled export metric domain"),
       messageCount,
       alignedMessageCount,
-      messageWeight:
-        row.message_weight === undefined
-          ? messageCount
-          : nonnegativeWeight(row.message_weight, "scheduled export message weight"),
-      alignedMessageWeight:
-        row.aligned_message_weight === undefined
-          ? alignedMessageCount
-          : nonnegativeWeight(row.aligned_message_weight, "scheduled export aligned weight"),
+      messageWeight,
+      alignedMessageWeight,
+      failedMessageWeight,
       reportCount: nonnegativeInteger(row.report_count, "scheduled export report count"),
     };
   });
