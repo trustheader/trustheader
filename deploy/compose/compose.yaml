@@ -94,6 +94,8 @@ services:
       SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-false}
     volumes:
       - intake-data:/data
+    healthcheck:
+      disable: true
 
 volumes:
   data:

@@ -360,3 +360,73 @@ describe("self-hosted workerd configuration", () => {
     expect(() => renderServeConfig(manifest, env, { dataDirectory: "/data" })).toThrow(message);
   });
 });
+
+function extractYamlSection(source, indent, key) {
+  const lines = source.split(/\r?\n/);
+  const headerPattern = new RegExp(`^ {${indent}}${key}:\\s*(?:#.*)?$`);
+  const startIndex = lines.findIndex((line) => headerPattern.test(line));
+  if (startIndex === -1) {
+    return null;
+  }
+
+  const body = [];
+  for (let i = startIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*(?:#.*)?$/.test(line)) {
+      body.push(line);
+      continue;
+    }
+    const leadingSpaces = line.match(/^ */)?.[0].length ?? 0;
+    if (leadingSpaces <= indent) {
+      break;
+    }
+    body.push(line);
+  }
+  return body.join("\n");
+}
+
+function extractIntakeHealthcheck(composeYaml) {
+  const services = extractYamlSection(composeYaml, 0, "services");
+  if (!services) {
+    return null;
+  }
+  const intake = extractYamlSection(services, 2, "intake");
+  if (!intake) {
+    return null;
+  }
+  const inlineMatch = intake.match(/^ {4}healthcheck:\s*\{([^}]*)\}\s*(?:#.*)?$/m);
+  if (inlineMatch) {
+    return inlineMatch[1];
+  }
+  return extractYamlSection(intake, 4, "healthcheck");
+}
+
+describe("self-hosted compose definitions", () => {
+  it("disables the inherited Dockerfile HTTP healthcheck on the intake sidecar", async () => {
+    const [composeYaml, smtpComposeYaml, dockerfile] = await Promise.all([
+      readFile(
+        fileURLToPath(new URL("../../deploy/compose/compose.yaml", import.meta.url)),
+        "utf8",
+      ),
+      readFile(
+        fileURLToPath(new URL("../../deploy/compose/compose.smtp.yaml", import.meta.url)),
+        "utf8",
+      ),
+      readFile(fileURLToPath(new URL("../../deploy/compose/Dockerfile", import.meta.url)), "utf8"),
+    ]);
+
+    expect(dockerfile).toContain("HEALTHCHECK");
+    expect(dockerfile).toContain("127.0.0.1:8789/healthz");
+
+    const healthcheck = extractIntakeHealthcheck(composeYaml);
+    expect(healthcheck).not.toBeNull();
+    expect(healthcheck).toMatch(/(?:^|\n|,)\s*disable:\s*true\s*(?:#.*)?(?=$|\n|,)/);
+    expect(healthcheck).not.toContain("8789/healthz");
+    expect(healthcheck).not.toMatch(/\btest\s*:/);
+
+    const smtpServices = extractYamlSection(smtpComposeYaml, 0, "services");
+    const smtpIntake = smtpServices ? extractYamlSection(smtpServices, 2, "intake") : null;
+    expect(smtpIntake).not.toBeNull();
+    expect(smtpIntake).not.toMatch(/^\s*healthcheck:/m);
+  });
+});
