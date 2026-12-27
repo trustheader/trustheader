@@ -7,6 +7,7 @@ import {
   createInitialDmarcDraft,
   dmarcDraftsEqual,
   toggleFailureOption,
+  toggleLegacySamplingRemoval,
 } from "./dmarc-editor-model.ts";
 import { Button, FieldError, calloutClass } from "./shell-primitives.jsx";
 
@@ -42,6 +43,10 @@ export function DmarcRecordEditor({
 
   const preview = useMemo(() => buildDmarcPreview(draft), [draft]);
   const dirty = !dmarcDraftsEqual(draft, initial.draft);
+  const legacySamplingRemoved = draft.pct === undefined;
+  const actionableObservedWarnings = initial.observedWarnings.filter(
+    (warning) => warning !== "The record uses only tags common to both DMARC generations.",
+  );
 
   function updateField(field, value) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -85,6 +90,21 @@ export function DmarcRecordEditor({
           <ul className="mt-1 list-disc ps-5 text-sm text-ink-soft">
             {initial.observedErrors.map((error) => (
               <li key={error}>{error}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {actionableObservedWarnings.length > 0 ? (
+        <div
+          className={calloutClass({ tone: "warn", density: "compact" })}
+          data-dmarc-observed-warnings=""
+          role="status"
+        >
+          <p className="text-sm font-medium text-ink">Observed DMARC record warnings:</p>
+          <ul className="mt-1 list-disc ps-5 text-sm text-ink-soft">
+            {actionableObservedWarnings.map((warning) => (
+              <li key={warning}>{warning}</li>
             ))}
           </ul>
         </div>
@@ -261,6 +281,49 @@ export function DmarcRecordEditor({
           <code>fo</code>.
         </p>
       </fieldset>
+
+      {initial.observedLegacyPct !== null ? (
+        <div
+          className={calloutClass({
+            tone: legacySamplingRemoved ? "warn" : "neutral",
+            density: "compact",
+            surface: "canvas",
+          })}
+          data-dmarc-legacy-sampling=""
+        >
+          <label className="flex min-w-0 items-center gap-2 text-sm font-medium text-ink">
+            <input
+              className="min-h-0"
+              type="checkbox"
+              checked={legacySamplingRemoved}
+              onChange={(event) =>
+                setDraft((current) =>
+                  toggleLegacySamplingRemoval(
+                    current,
+                    event.target.checked,
+                    initial.observedLegacyPct,
+                  ),
+                )
+              }
+            />
+            <span>Remove legacy sampling (pct={String(initial.observedLegacyPct)})</span>
+          </label>
+          {legacySamplingRemoved ? (
+            <p className="mt-2 text-sm text-ink-soft" role="status">
+              {draft.p === "none"
+                ? `Legacy sampling pct=${String(initial.observedLegacyPct)} has been removed from this draft. RFC 9989 removed per-message percentage sampling; if you raise p to quarantine or reject, enforcement will apply to 100% of failing mail.`
+                : `Removing pct=${String(initial.observedLegacyPct)} increases enforcement to 100% of failing mail under p=${draft.p}. RFC 9989 removed per-message percentage sampling; publish this converted record only after readiness evidence is complete and affected senders are resolved.`}
+            </p>
+          ) : (
+            <p className="mt-2 text-xs text-ink-muted">
+              Preserving <code>pct={String(initial.observedLegacyPct)}</code> from the observed
+              record so the preview does not silently increase enforcement. RFC 9989 removed
+              per-message percentage sampling; remove legacy <code>pct</code> only after readiness
+              evidence is complete.
+            </p>
+          )}
+        </div>
+      ) : null}
 
       {draft.unknownTags.length > 0 ? (
         <div className={calloutClass({ density: "compact", surface: "canvas" })} role="note">

@@ -21,11 +21,13 @@ export interface DmarcEditorDraft {
   readonly fo: readonly DmarcFailureOption[];
   readonly t: "" | "y" | "n";
   readonly psd?: "y" | "n" | "u";
+  readonly pct?: number;
   readonly unknownTags: readonly DmarcTagEntry[];
 }
 
 export interface InitialDmarcDraftResult {
   readonly draft: DmarcEditorDraft;
+  readonly observedLegacyPct: number | null;
   readonly observedErrors: readonly string[];
   readonly observedWarnings: readonly string[];
   readonly hasObservedRecord: boolean;
@@ -69,6 +71,7 @@ export function createInitialDmarcDraft(
         t: "",
         unknownTags: Object.freeze([]),
       }),
+      observedLegacyPct: null,
       observedErrors: Object.freeze([]),
       observedWarnings: Object.freeze([]),
       hasObservedRecord: false,
@@ -76,6 +79,8 @@ export function createInitialDmarcDraft(
   }
 
   const parsed = parseDmarcRecord(observedRecord);
+  const observedLegacyPct =
+    parsed.tags.pct !== null && parsed.tags.pct < 100 ? parsed.tags.pct : null;
   const unknownTags: DmarcTagEntry[] = [];
   const extraErrors: string[] = [];
   const usedNames = new Set<string>();
@@ -100,15 +105,29 @@ export function createInitialDmarcDraft(
     fo: Object.freeze(parsed.tags.fo ? [...parsed.tags.fo] : []),
     t: parsed.tags.t ?? "",
     ...(parsed.tags.psd === null ? {} : { psd: parsed.tags.psd }),
+    ...(observedLegacyPct === null ? {} : { pct: observedLegacyPct }),
     unknownTags: Object.freeze(unknownTags),
   };
 
   return Object.freeze({
     draft: Object.freeze(draft),
+    observedLegacyPct,
     observedErrors: Object.freeze([...parsed.errors, ...extraErrors]),
     observedWarnings: Object.freeze([...parsed.warnings]),
     hasObservedRecord: true,
   });
+}
+
+export function toggleLegacySamplingRemoval(
+  draft: DmarcEditorDraft,
+  remove: boolean,
+  observedLegacyPct: number | null,
+): DmarcEditorDraft {
+  if (remove || observedLegacyPct === null) {
+    const { pct: _removed, ...rest } = draft;
+    return Object.freeze(rest);
+  }
+  return Object.freeze({ ...draft, pct: observedLegacyPct });
 }
 
 export function toggleFailureOption(
@@ -141,7 +160,26 @@ function parseReportingUriInput(
   return { uris: parts, error: null };
 }
 
+function insertPctTag(record: string, pct: number): string {
+  const parts = record.split("; ");
+  const pIndex = parts.findIndex((part) => part.startsWith("p="));
+  const insertAt = pIndex === -1 ? parts.length : pIndex + 1;
+  parts.splice(insertAt, 0, `pct=${String(pct)}`);
+  return parts.join("; ");
+}
+
 export function buildDmarcPreview(draft: DmarcEditorDraft): DmarcPreviewResult {
+  if (
+    draft.pct !== undefined &&
+    (!Number.isInteger(draft.pct) || draft.pct < 0 || draft.pct > 100)
+  ) {
+    return Object.freeze({
+      valid: false,
+      value: null,
+      error: "Tag pct must be an integer between 0 and 100.",
+      warnings: Object.freeze([]),
+    });
+  }
   const rua = parseReportingUriInput(draft.rua, "rua");
   if (rua.error !== null) {
     return Object.freeze({
@@ -176,8 +214,17 @@ export function buildDmarcPreview(draft: DmarcEditorDraft): DmarcPreviewResult {
   };
 
   try {
-    const value = writeDmarcRecord(input);
+    const baseValue = writeDmarcRecord(input);
+    const value = draft.pct === undefined ? baseValue : insertPctTag(baseValue, draft.pct);
     const reparsed = parseDmarcRecord(value);
+    if (!reparsed.valid) {
+      return Object.freeze({
+        valid: false,
+        value: null,
+        error: reparsed.errors.join(" "),
+        warnings: Object.freeze([]),
+      });
+    }
     return Object.freeze({
       valid: true,
       value,
@@ -205,6 +252,7 @@ export function dmarcDraftsEqual(left: DmarcEditorDraft, right: DmarcEditorDraft
     left.ruf === right.ruf &&
     left.t === right.t &&
     left.psd === right.psd &&
+    left.pct === right.pct &&
     left.fo.length === right.fo.length &&
     left.fo.every((value, index) => value === right.fo[index]) &&
     left.unknownTags.length === right.unknownTags.length &&

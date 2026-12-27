@@ -12,6 +12,7 @@ import {
   dmarcDraftsEqual,
   extractObservedDmarcRecord,
   toggleFailureOption,
+  toggleLegacySamplingRemoval,
 } from "../../src/client/dmarc-editor-model";
 
 const policyArb = fc.constantFrom<DmarcPolicy>("none", "quarantine", "reject");
@@ -128,6 +129,60 @@ describe("guided DMARC editor model", () => {
       value: "v=DMARC1; p=none",
       error: null,
       warnings: expect.any(Array),
+    });
+  });
+
+  it("preserves legacy sampling (pct < 100) until explicitly converted and restores it on undo", () => {
+    const observed = "v=DMARC1; p=reject; pct=10; rua=mailto:agg@example.invalid";
+    const initial = createInitialDmarcDraft(observed);
+
+    expect(initial.hasObservedRecord).toBe(true);
+    expect(initial.observedLegacyPct).toBe(10);
+    expect(initial.draft.pct).toBe(10);
+    expect(initial.observedWarnings).toContain(
+      "The pct tag is legacy syntax and is not part of RFC 9989.",
+    );
+
+    const untouchedPreview = buildDmarcPreview(initial.draft);
+    expect(untouchedPreview.valid).toBe(true);
+    if (!untouchedPreview.valid) return;
+    expect(untouchedPreview.value).toBe(observed);
+    expect(parseDmarcRecord(untouchedPreview.value).tags.pct).toBe(10);
+    expect(dmarcDraftsEqual(initial.draft, initial.draft)).toBe(true);
+
+    const convertedDraft = toggleLegacySamplingRemoval(
+      initial.draft,
+      true,
+      initial.observedLegacyPct,
+    );
+    expect(convertedDraft.pct).toBeUndefined();
+    expect(dmarcDraftsEqual(convertedDraft, initial.draft)).toBe(false);
+
+    const convertedPreview = buildDmarcPreview(convertedDraft);
+    expect(convertedPreview.valid).toBe(true);
+    if (!convertedPreview.valid) return;
+    expect(convertedPreview.value).toBe("v=DMARC1; p=reject; rua=mailto:agg@example.invalid");
+    expect(parseDmarcRecord(convertedPreview.value).tags.pct).toBeNull();
+
+    const restoredDraft = toggleLegacySamplingRemoval(
+      convertedDraft,
+      false,
+      initial.observedLegacyPct,
+    );
+    expect(dmarcDraftsEqual(restoredDraft, initial.draft)).toBe(true);
+
+    const fullPct = createInitialDmarcDraft(
+      "v=DMARC1; p=reject; pct=100; rua=mailto:agg@example.invalid",
+    );
+    expect(fullPct.observedLegacyPct).toBeNull();
+    expect(fullPct.draft.pct).toBeUndefined();
+    expect(fullPct.observedWarnings).toContain(
+      "The pct tag is legacy syntax and is not part of RFC 9989.",
+    );
+
+    expect(buildDmarcPreview({ ...initial.draft, pct: 101 })).toMatchObject({
+      valid: false,
+      value: null,
     });
   });
 

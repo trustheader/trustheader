@@ -252,4 +252,81 @@ describe("guided DMARC record editor in Chromium", () => {
       await page.close();
     }
   }, 30_000);
+
+  it("preserves legacy pct sampling and renders observed warnings until the operator explicitly opts into conversion", async () => {
+    const observedDmarc = "v=DMARC1; p=reject; pct=10; rua=mailto:agg@example.invalid";
+    const domainFixtures = new Map(fixtures);
+    domainFixtures.set(detailApi, {
+      domain: {
+        ...detail,
+        verification: {
+          ...detail.verification,
+          records: [
+            {
+              kind: "dmarc-policy",
+              name: dmarcName,
+              status: "mismatch",
+              detail: "Observed DMARC record uses legacy percentage sampling.",
+              observed: [observedDmarc],
+              suggestedValue: "v=DMARC1; p=reject; t=n; rua=mailto:agg@example.invalid",
+            },
+            detail.verification.records[1],
+          ],
+        },
+      },
+    });
+
+    const { page } = await openEditorPage(recordsPath, domainFixtures);
+    try {
+      const editor = page.getByRole("region", { name: "Guided DMARC record editor" });
+      await browserExpect(editor).toBeVisible();
+
+      const warningsCallout = editor.locator("[data-dmarc-observed-warnings]");
+      await browserExpect(warningsCallout).toBeVisible();
+      await browserExpect(warningsCallout).toContainText(
+        /pct tag is legacy syntax and is not part of RFC 9989/iu,
+      );
+
+      const previewValue = editor.locator("[data-dmarc-preview-value]");
+      await browserExpect(previewValue).toHaveText(observedDmarc);
+
+      const removeSamplingCheckbox = editor.getByRole("checkbox", {
+        name: "Remove legacy sampling (pct=10)",
+        exact: true,
+      });
+      await browserExpect(removeSamplingCheckbox).not.toBeChecked();
+      await browserExpect(editor.getByRole("button", { name: "Reset to observed" })).toHaveCount(0);
+
+      await removeSamplingCheckbox.check();
+
+      await browserExpect(editor.getByRole("button", { name: "Reset to observed" })).toBeVisible();
+      await browserExpect(editor.locator("[data-dmarc-legacy-sampling]")).toContainText(
+        /increases enforcement to 100% of failing mail under p=reject/iu,
+      );
+      await browserExpect(editor.locator("[data-dmarc-legacy-sampling]")).toContainText(
+        /readiness evidence is complete/iu,
+      );
+      await browserExpect(previewValue).toHaveText(
+        "v=DMARC1; p=reject; rua=mailto:agg@example.invalid",
+      );
+
+      await editor
+        .getByRole("button", { name: "Copy value for DMARC record preview", exact: true })
+        .click();
+
+      const copied = await page.evaluate(() => sessionStorage.getItem("clipboard"));
+      expect(copied).toBe("v=DMARC1; p=reject; rua=mailto:agg@example.invalid");
+      const parsed = parseDmarcRecord(copied ?? "");
+      expect(parsed.valid).toBe(true);
+      expect(parsed.tags.p).toBe("reject");
+      expect(parsed.tags.pct).toBeNull();
+
+      await editor.getByRole("button", { name: "Reset to observed" }).click();
+      await browserExpect(removeSamplingCheckbox).not.toBeChecked();
+      await browserExpect(previewValue).toHaveText(observedDmarc);
+      await browserExpect(editor.getByRole("button", { name: "Reset to observed" })).toHaveCount(0);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
 });
