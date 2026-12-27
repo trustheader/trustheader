@@ -99,16 +99,42 @@ function productionCommandsFromWorkflow(source, fileName) {
     }));
 }
 
+const CLOUDFLARE_API_PROTOCOLS = new Set(["http:", "https:"]);
+const CLOUDFLARE_API_HOSTNAME = "api.cloudflare.com";
+
+function parseCloudflareApiCandidate(token) {
+  const cleaned = token.replace(/^[^a-z0-9/]+/iu, "").replace(/[;,]+$/u, "");
+  if (cleaned.length === 0) return null;
+  try {
+    return new URL(cleaned);
+  } catch {
+    if (cleaned.startsWith("//")) {
+      try {
+        return new URL(cleaned, "https://invalid.example");
+      } catch {
+        return null;
+      }
+    }
+    if (!/^[a-z][a-z0-9+.-]*:/iu.test(cleaned) && !cleaned.startsWith("/")) {
+      try {
+        return new URL(`https://${cleaned}`);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
 function referencesCloudflareApi(source) {
   for (const token of source.split(/[\s"'`()\\]+/u)) {
-    if (!token.includes("api.cloudflare.com")) continue;
-    try {
-      if (new URL(token).hostname === "api.cloudflare.com") return true;
-    } catch {
-      const candidate = token.replace(/^[^a-z0-9]+/iu, "");
-      if (candidate === "api.cloudflare.com" || candidate.startsWith("api.cloudflare.com/")) {
-        return true;
-      }
+    const parsed = parseCloudflareApiCandidate(token);
+    if (
+      parsed !== null &&
+      CLOUDFLARE_API_PROTOCOLS.has(parsed.protocol) &&
+      parsed.hostname === CLOUDFLARE_API_HOSTNAME
+    ) {
+      return true;
     }
   }
   return false;
