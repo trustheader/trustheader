@@ -6,6 +6,7 @@ import {
   buildDomainMutationBody,
   canApplyDomainChange,
   copyValueForRecord,
+  DomainAddOutcomes,
   DomainChangePreviewPanel,
   DomainDetail,
   DomainDetailLoadState,
@@ -23,6 +24,7 @@ import {
   loadDomainList,
   MtastsPreview,
   needsManualVerification,
+  parseBatchDomains,
 } from "../../src/client/domain-management.jsx";
 import { MtastsInitialPreparation } from "../../src/client/domain-management/detail.jsx";
 import { DomainHeader } from "../../src/client/domain-management/header.jsx";
@@ -891,5 +893,62 @@ describe("DNS record copy safety", () => {
         suggestedValue: "v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid",
       }),
     ).toBe("v=DMARC1; p=quarantine; rua=mailto:reports@example.invalid");
+  });
+});
+
+describe("multi-domain batch parsing and outcome summary", () => {
+  it("splits comma and newline lists, strips web URLs, and deduplicates normalized domains", () => {
+    const parsed = parseBatchDomains(
+      "https://One.Example.Invalid/login, two.example.invalid\n\none.example.invalid.\n",
+      3,
+    );
+
+    expect(parsed.error).toBe("");
+    expect(parsed.entries).toEqual([
+      {
+        raw: "https://One.Example.Invalid/login",
+        domain: "One.Example.Invalid",
+        normalized: "one.example.invalid",
+      },
+      {
+        raw: "two.example.invalid",
+        domain: "two.example.invalid",
+        normalized: "two.example.invalid",
+      },
+    ]);
+  });
+
+  it("rejects empty and over-limit domain lists", () => {
+    expect(parseBatchDomains(" , \n ", 2).error).toBe("Enter at least one domain to add.");
+    expect(
+      parseBatchDomains("a.example.invalid, b.example.invalid, c.example.invalid", 2).error,
+    ).toBe("Enter at most 2 domains at a time.");
+  });
+
+  it("renders per-domain outcomes with record links only for added domains", () => {
+    const markup = renderToStaticMarkup(
+      createElement(DomainAddOutcomes, {
+        outcomes: [
+          {
+            domain: "added.example.invalid",
+            ingestMode: "central",
+            status: "added",
+            detail: "Central routing. Ready to review DNS records.",
+          },
+          {
+            domain: "taken.example.invalid",
+            ingestMode: "central",
+            status: "failed",
+            detail: "That domain is already monitored.",
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain("1 added, 1 not added");
+    expect(markup).toContain('href="/domains/added.example.invalid"');
+    expect(markup).toContain('aria-label="Open records for added.example.invalid"');
+    expect(markup).toContain("That domain is already monitored.");
+    expect(markup).not.toContain('href="/domains/taken.example.invalid"');
   });
 });

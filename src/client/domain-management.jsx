@@ -17,8 +17,10 @@ import {
 import { refreshEnrollmentAuthorization } from "./domain-management/enrollment.js";
 import {
   DomainAddForm,
+  DomainAddOutcomes,
   domainInputWithoutUrl,
   IngestModeDisclosure,
+  parseBatchDomains,
 } from "./domain-management/editor.jsx";
 import { DomainHeader } from "./domain-management/header.jsx";
 import { DomainHealthChip, DomainHealthIndicator, DomainList } from "./domain-management/list.jsx";
@@ -45,7 +47,7 @@ import {
   patchDomain,
   updateMtastsPolicy,
 } from "./domain-management/requests.js";
-import { useFormValidation } from "./form-validation.jsx";
+import { FormValidationError, useFormValidation } from "./form-validation.jsx";
 import { safeDecode, useLoad } from "./surface-shared.jsx";
 
 export { delegationExitHref } from "./domain-management/header.jsx";
@@ -54,6 +56,7 @@ export {
   canApplyDomainChange,
   copyValueForRecord,
   DomainAddForm,
+  DomainAddOutcomes,
   DomainChangePreviewPanel,
   DomainDetail,
   DomainDetailLoadState,
@@ -69,6 +72,7 @@ export {
   MtastsInitialPreparation,
   MtastsPreview,
   needsManualVerification,
+  parseBatchDomains,
 };
 export const domainSurfaceHref = (surface, domain) =>
   `/${surface}?policyDomain=${encodeURIComponent(domain)}`;
@@ -100,6 +104,26 @@ export async function loadDomainDetail(domain, request = defaultFetch, signal) {
   return data.domain;
 }
 const errorMessage = (cause, fallback) => (cause instanceof Error ? cause.message : fallback);
+function outcomeErrorMessage(cause, fallback) {
+  if (cause instanceof FormValidationError) {
+    const detailMessage = cause.detail?.domain ?? cause.detail?.ingestMode;
+    if (typeof detailMessage === "string" && detailMessage.trim() !== "") return detailMessage;
+  }
+  return cause instanceof Error && cause.message.trim() !== "" ? cause.message : fallback;
+}
+function addedOutcomeDetail(mode, publication) {
+  const modeName = mode === "per-zone" ? "Per-domain routing" : "Central routing";
+  if (publication?.status === "denied" || publication?.status === "unavailable") {
+    return `${modeName}. Platform external authorisation is ${publication.status}; open records for details.`;
+  }
+  return `${modeName}. Ready to review DNS records.`;
+}
+function upsertAddOutcome(previous, nextOutcome) {
+  const key = nextOutcome.domain.toLowerCase();
+  const index = previous.findIndex((item) => item.domain.toLowerCase() === key);
+  if (index === -1) return [...previous, nextOutcome];
+  return previous.map((item, itemIndex) => (itemIndex === index ? nextOutcome : item));
+}
 export async function loadMtastsInitialState(domain, request = defaultFetch, signal = undefined) {
   try {
     const data = await fetchMtastsPolicy(domain, request, signal);
@@ -411,7 +435,11 @@ export default function DomainManagement({
   const [verified, setVerified] = useState(null);
   const [verifying, setVerifying] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [addMode, setAddMode] = useState("single");
   const [draftDomain, setDraftDomain] = useState("");
+  const [draftDomains, setDraftDomains] = useState("");
+  const [addOutcomes, setAddOutcomes] = useState([]);
+  const [batchProgress, setBatchProgress] = useState(null);
   const addValidation = useFormValidation();
   const [ingestMode, setIngestMode] = useState("central");
   const [ingestModeHelpOpen, setIngestModeHelpOpen] = useState(false);
@@ -420,7 +448,18 @@ export default function DomainManagement({
   const [removeConfirmationOpen, setRemoveConfirmationOpen] = useState(false);
   const selectedDomain = useRef(routeDomain);
   const mtastsPreparationGeneration = useRef(0);
+  const domainInputRef = useRef(null);
+  const domainsInputRef = useRef(null);
+  const outcomesHeadingRef = useRef(null);
+  const pendingFocusTarget = useRef(null);
   selectedDomain.current = routeDomain;
+  useEffect(() => {
+    if (busy || pendingFocusTarget.current === null) return;
+    const target = pendingFocusTarget.current;
+    pendingFocusTarget.current = null;
+    if (target === "domain") domainInputRef.current?.focus();
+    else if (target === "outcomes") outcomesHeadingRef.current?.focus();
+  }, [busy, addOutcomes]);
   useEffect(() => {
     if (publication?.domain !== routeDomain) return undefined;
     const controller = new AbortController();
@@ -531,9 +570,29 @@ export default function DomainManagement({
         }
       });
   };
+  const submitSingleDomain = async (domainValue) => {
+    const data = await createDomain(domainValue, ingestMode);
+    if (data?.domain?.domain !== domainValue.toLowerCase().replace(/\.$/u, "")) {
+      throw new Error("The added domain could not be confirmed. Check the monitored domain list.");
+    }
+    return data;
+  };
+  const handleAddModeChange = (nextMode) => {
+    if (busy || nextMode === addMode) return;
+    addValidation.clear();
+    setError("");
+    if (nextMode === "multiple" && draftDomains.trim() === "" && draftDomain.trim() !== "") {
+      setDraftDomains(domainInputWithoutUrl(draftDomain));
+    }
+    setAddMode(nextMode);
+  };
   const addDomain = (event) => {
     event.preventDefault();
     if (busy) return;
+    if (addMode === "multiple") {
+      addBatchDomains(event);
+      return;
+    }
     addValidation.clear();
     const domain = domainInputWithoutUrl(draftDomain);
     setDraftDomain(domain);
@@ -541,18 +600,13 @@ export default function DomainManagement({
       async () => {
         const generation = actionGeneration.current;
         const origin = selectedDomain.current;
-        const data = await createDomain(domain, ingestMode);
+        const data = await submitSingleDomain(domain);
         if (
           !mounted.current ||
           actionGeneration.current !== generation ||
           selectedDomain.current !== origin
         )
           return;
-        if (data?.domain?.domain !== domain.toLowerCase().replace(/\.$/u, "")) {
-          throw new Error(
-            "The added domain could not be confirmed. Check the monitored domain list.",
-          );
-        }
         setPublication({ domain: data.domain.domain, ...data.authorizationPublication });
         setChangeDraft(null);
         setVerified({ domain: data.domain.domain, verification: null });
@@ -568,6 +622,122 @@ export default function DomainManagement({
       (cause) =>
         addValidation.showError(cause, ["domain", "ingestMode"], "The domain could not be added."),
     );
+  };
+  const addAnotherDomain = () => {
+    if (busy) return;
+    addValidation.clear();
+    const domain = domainInputWithoutUrl(draftDomain);
+    setDraftDomain(domain);
+    if (domain === "") {
+      addValidation.showError(
+        new FormValidationError("Enter a domain such as example.invalid.", {
+          domain: "Enter a domain such as example.invalid.",
+        }),
+        ["domain"],
+        "The domain could not be added.",
+      );
+      return;
+    }
+    void run(
+      async () => {
+        const generation = actionGeneration.current;
+        const origin = selectedDomain.current;
+        const data = await submitSingleDomain(domain);
+        if (
+          !mounted.current ||
+          actionGeneration.current !== generation ||
+          selectedDomain.current !== origin
+        )
+          return;
+        setDraftDomain("");
+        setAddOutcomes((previous) =>
+          upsertAddOutcome(previous, {
+            domain: data.domain.domain,
+            ingestMode,
+            status: "added",
+            detail: addedOutcomeDetail(ingestMode, data.authorizationPublication),
+          }),
+        );
+        pendingFocusTarget.current = "domain";
+        setNotice({
+          tone: "success",
+          text: `${data.domain.domain} added. Enter another domain or open its records below.`,
+        });
+      },
+      (cause) =>
+        addValidation.showError(cause, ["domain", "ingestMode"], "The domain could not be added."),
+    );
+  };
+  const addBatchDomains = (event) => {
+    event.preventDefault();
+    if (busy) return;
+    addValidation.clear();
+    const parsed = parseBatchDomains(draftDomains);
+    if (parsed.error !== "") {
+      addValidation.showError(
+        new FormValidationError(parsed.error, { domains: parsed.error }),
+        ["domains"],
+        parsed.error,
+      );
+      return;
+    }
+    void run(async () => {
+      const generation = actionGeneration.current;
+      const origin = selectedDomain.current;
+      const isCurrent = () =>
+        mounted.current &&
+        actionGeneration.current === generation &&
+        selectedDomain.current === origin;
+      const batchOutcomes = [];
+      const failedRaw = [];
+      try {
+        for (const [index, entry] of parsed.entries.entries()) {
+          if (!isCurrent()) return;
+          setBatchProgress({
+            completed: index,
+            total: parsed.entries.length,
+            currentDomain: entry.domain,
+          });
+          try {
+            const data = await submitSingleDomain(entry.domain);
+            if (!isCurrent()) return;
+            const outcome = {
+              domain: data.domain.domain,
+              ingestMode,
+              status: "added",
+              detail: addedOutcomeDetail(ingestMode, data.authorizationPublication),
+            };
+            batchOutcomes.push(outcome);
+            setAddOutcomes((previous) => upsertAddOutcome(previous, outcome));
+          } catch (cause) {
+            if (!isCurrent()) return;
+            const outcome = {
+              domain: entry.normalized,
+              ingestMode,
+              status: "failed",
+              detail: outcomeErrorMessage(cause, "The domain could not be added."),
+            };
+            batchOutcomes.push(outcome);
+            failedRaw.push(entry.raw);
+            setAddOutcomes((previous) => upsertAddOutcome(previous, outcome));
+          }
+        }
+      } finally {
+        if (mounted.current && actionGeneration.current === generation) setBatchProgress(null);
+      }
+      if (!isCurrent()) return;
+      setDraftDomains(failedRaw.join("\n"));
+      const addedCount = batchOutcomes.filter((item) => item.status === "added").length;
+      const failedCount = batchOutcomes.length - addedCount;
+      pendingFocusTarget.current = "outcomes";
+      setNotice({
+        tone: failedCount > 0 && addedCount === 0 ? "info" : "success",
+        text:
+          failedCount === 0
+            ? `Added ${addedCount} ${addedCount === 1 ? "domain" : "domains"}. Open any domain below to review its DNS records.`
+            : `Added ${addedCount} of ${batchOutcomes.length} ${batchOutcomes.length === 1 ? "domain" : "domains"}; ${failedCount} could not be added. Review the outcomes below.`,
+      });
+    });
   };
   const verifyDomain = (domain) => {
     setVerifying(true);
@@ -776,24 +946,43 @@ export default function DomainManagement({
           onRetry={() => void run(async () => list.retry())}
         />
       ) : viewKind === "add" ? (
-        <DomainAddForm
-          busy={busy}
-          draftDomain={draftDomain}
-          ingestMode={ingestMode}
-          ingestModeHelpOpen={ingestModeHelpOpen}
-          validation={addValidation}
-          onSubmit={addDomain}
-          onDomainChange={(value) => {
-            addValidation.clearField("domain");
-            setDraftDomain(value);
-          }}
-          onIngestModeChange={(value) => {
-            addValidation.clearField("ingestMode");
-            setIngestMode(value);
-          }}
-          onHelpToggle={() => setIngestModeHelpOpen((open) => !open)}
-          onHelpDismiss={() => setIngestModeHelpOpen(false)}
-        />
+        <>
+          <DomainAddForm
+            busy={busy}
+            addMode={addMode}
+            onAddModeChange={handleAddModeChange}
+            draftDomain={draftDomain}
+            draftDomains={draftDomains}
+            ingestMode={ingestMode}
+            ingestModeHelpOpen={ingestModeHelpOpen}
+            domainInputRef={domainInputRef}
+            domainsInputRef={domainsInputRef}
+            batchProgress={batchProgress}
+            validation={addValidation}
+            onSubmit={addDomain}
+            onAddAnother={addAnotherDomain}
+            onDomainChange={(value) => {
+              addValidation.clearField("domain");
+              setDraftDomain(value);
+            }}
+            onDomainsChange={(value) => {
+              addValidation.clearField("domains");
+              setDraftDomains(value);
+            }}
+            onIngestModeChange={(value) => {
+              addValidation.clearField("ingestMode");
+              setIngestMode(value);
+            }}
+            onHelpToggle={() => setIngestModeHelpOpen((open) => !open)}
+            onHelpDismiss={() => setIngestModeHelpOpen(false)}
+          />
+          <DomainAddOutcomes
+            outcomes={addOutcomes}
+            busy={busy}
+            headingRef={outcomesHeadingRef}
+            onClear={() => setAddOutcomes([])}
+          />
+        </>
       ) : detail === null ? (
         <DomainDetailLoadState error={loadedDetail.detail} onRetry={loadedDetail.retry} />
       ) : (
