@@ -29,6 +29,7 @@ import type {
   ReportBrowserItem,
   ReportBrowserQuery,
   ReportEvidence,
+  ReportEvidenceFilters,
   ReportEvidenceRepository,
   ReportsFeatureRepository,
   SourceVolumeProjection,
@@ -36,7 +37,10 @@ import type {
 } from "./models";
 import { projectFailureReport } from "./projections";
 
-const sourceVolumeSql = `
+function buildSourceVolumeSql(extraPredicates: readonly string[]): string {
+  const filterSql =
+    extraPredicates.length === 0 ? "" : `\n      AND ${extraPredicates.join("\n      AND ")}`;
+  return `
   WITH ${latestReportOverrideCte}, included_rows AS (
     SELECT
       d.tenant_id,
@@ -60,7 +64,7 @@ const sourceVolumeSql = `
       ON s.tenant_id = d.tenant_id AND s.ip = d.source_ip
     WHERE r.tenant_id = ?1 AND r.policy_domain = ?
       AND (r.authenticity_effective_disposition IS NULL
-        OR r.authenticity_effective_disposition = 'include')
+        OR r.authenticity_effective_disposition = 'include')${filterSql}
   ), source_totals AS (
     SELECT
       tenant_id,
@@ -114,15 +118,19 @@ const sourceVolumeSql = `
   WHERE source_rank <= visible_limit
   ORDER BY source_rank
 `;
+}
 
-const evidenceAvailabilitySql = `
+function buildEvidenceAvailabilitySql(extraPredicates: readonly string[]): string {
+  const filterSql =
+    extraPredicates.length === 0 ? "" : `\n      AND ${extraPredicates.join("\n      AND ")}`;
+  return `
   WITH included_reports AS NOT MATERIALIZED (
     SELECT tenant_id, id, record_count
     FROM report
     WHERE tenant_id = ?1 AND policy_domain = ?
       AND report_type = 'dmarc-aggregate'
       AND (authenticity_effective_disposition IS NULL
-        OR authenticity_effective_disposition = 'include')
+        OR authenticity_effective_disposition = 'include')${filterSql}
   )
   SELECT ?1 AS tenant_id, CASE
     WHEN EXISTS (
@@ -135,8 +143,12 @@ const evidenceAvailabilitySql = `
     ELSE 'never-received'
   END AS availability
 `;
+}
 
-const alignmentRowsSql = `
+function buildAlignmentRowsSql(extraPredicates: readonly string[]): string {
+  const filterSql =
+    extraPredicates.length === 0 ? "" : `\n    AND ${extraPredicates.join("\n    AND ")}`;
+  return `
   SELECT
     d.tenant_id, d.id, d.source_ip, ${messageCountSql("d.count")} AS count, d.header_from,
     d.dkim_evaluated, d.spf_evaluated,
@@ -157,10 +169,11 @@ const alignmentRowsSql = `
     ON r.tenant_id = d.tenant_id AND r.id = d.report_id
   WHERE d.tenant_id = ? AND r.tenant_id = ? AND r.policy_domain = ?
     AND (r.authenticity_effective_disposition IS NULL
-      OR r.authenticity_effective_disposition = 'include')
+      OR r.authenticity_effective_disposition = 'include')${filterSql}
   ORDER BY r.period_end DESC, d.count DESC, d.id DESC
   LIMIT ?
 `;
+}
 
 const triageBrowserSql = `
   SELECT
@@ -277,33 +290,61 @@ function failureReportSelect(filterSql: string): string {
 export function createD1ReportsFeatureRepository(
   database: TenantDatabase,
 ): ReportsFeatureRepository & {
-  getEvidenceAvailability(tenantId: string, policyDomain: string): Promise<EvidenceAvailability>;
+  getEvidenceAvailability(
+    tenantId: string,
+    policyDomain: string,
+    filters?: ReportEvidenceFilters,
+  ): Promise<EvidenceAvailability>;
 } & ReportEvidenceRepository &
   FailureReportsRepository &
   ReportAuthenticityOverrideStore {
   const authenticityOverrides = createD1ReportAuthenticityOverrideStore(database);
   return {
     ...authenticityOverrides,
-    async getEvidenceAvailability(tenantId, policyDomain) {
+    async getEvidenceAvailability(tenantId, policyDomain, filters) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
-      const result = await query(database, tenant, evidenceAvailabilitySql, domain);
+      const extra = reportEvidenceFilterPredicates(filters);
+      const result = await query(
+        database,
+        tenant,
+        buildEvidenceAvailabilitySql(extra.predicates),
+        domain,
+        ...extra.values,
+      );
       return evidenceAvailabilityFromRows(result.results, tenant);
     },
 
-    async getSourceVolume(tenantId, policyDomain, maxRows) {
+    async getSourceVolume(tenantId, policyDomain, maxRows, filters) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
       const limit = requiredLimit(maxRows);
-      const result = await query(database, tenant, sourceVolumeSql, domain, limit);
+      const extra = reportEvidenceFilterPredicates(filters, "r");
+      const result = await query(
+        database,
+        tenant,
+        buildSourceVolumeSql(extra.predicates),
+        domain,
+        ...extra.values,
+        limit,
+      );
       return sourceVolumeFromRows(result.results, tenant);
     },
 
-    async listAlignmentObservations(tenantId, policyDomain, limit) {
+    async listAlignmentObservations(tenantId, policyDomain, limit, filters) {
       const tenant = requiredTenantId(tenantId);
       const domain = requiredPolicyDomain(policyDomain);
       const pageSize = requiredLimit(limit);
-      const result = await query(database, tenant, alignmentRowsSql, tenant, domain, pageSize);
+      const extra = reportEvidenceFilterPredicates(filters, "r");
+      const result = await query(
+        database,
+        tenant,
+        buildAlignmentRowsSql(extra.predicates),
+        tenant,
+        domain,
+        ...extra.values,
+        pageSize,
+      );
       const baseRows = result.results.map((row) => alignmentBaseFromRow(row, tenant));
       if (baseRows.length === 0) return [];
 
@@ -452,23 +493,23 @@ function evidenceAvailabilityFromRows(
   throw new Error("Report evidence availability is invalid");
 }
 
-function buildReportBrowserQuery(filters: ReportBrowserQuery): {
-  readonly sql: string;
+function reportEvidenceFilterPredicates(
+  filters: ReportEvidenceFilters | undefined,
+  alias = "",
+): {
+  readonly predicates: readonly string[];
   readonly values: readonly unknown[];
 } {
-  const predicates = ["tenant_id = ?", "policy_domain = ?"];
-  const values: unknown[] = [requiredPolicyDomain(filters.policyDomain)];
+  if (filters === undefined) {
+    return { predicates: [], values: [] };
+  }
+  const column = (name: string) => (alias === "" ? name : `${alias}.${name}`);
+  const predicates: string[] = [];
+  const values: unknown[] = [];
   const reporter = filters.reporter?.trim().toLowerCase();
   if (reporter !== undefined && reporter.length > 0) {
-    predicates.push("lower(COALESCE(reporter_org, '')) LIKE ? ESCAPE '~'");
+    predicates.push(`lower(COALESCE(${column("reporter_org")}, '')) LIKE ? ESCAPE '~'`);
     values.push(`%${escapeLike(reporter)}%`);
-  }
-  if (filters.reportType !== undefined) {
-    if (!isReportType(filters.reportType)) {
-      throw new Error("reportType is invalid");
-    }
-    predicates.push("report_type = ?");
-    values.push(filters.reportType);
   }
   const periodStart = optionalEpoch(filters.periodStart, "periodStart");
   const periodEnd = optionalEpoch(filters.periodEnd, "periodEnd");
@@ -476,13 +517,32 @@ function buildReportBrowserQuery(filters: ReportBrowserQuery): {
     throw new Error("periodStart must not be after periodEnd");
   }
   if (periodStart !== undefined) {
-    predicates.push("period_end >= ?");
+    predicates.push(`${column("period_end")} >= ?`);
     values.push(periodStart);
   }
   if (periodEnd !== undefined) {
-    predicates.push("period_start <= ?");
+    predicates.push(`${column("period_start")} <= ?`);
     values.push(periodEnd);
   }
+  return { predicates, values };
+}
+
+function buildReportBrowserQuery(filters: ReportBrowserQuery): {
+  readonly sql: string;
+  readonly values: readonly unknown[];
+} {
+  const predicates = ["tenant_id = ?", "policy_domain = ?"];
+  const values: unknown[] = [requiredPolicyDomain(filters.policyDomain)];
+  if (filters.reportType !== undefined) {
+    if (!isReportType(filters.reportType)) {
+      throw new Error("reportType is invalid");
+    }
+    predicates.push("report_type = ?");
+    values.push(filters.reportType);
+  }
+  const shared = reportEvidenceFilterPredicates(filters);
+  predicates.push(...shared.predicates);
+  values.push(...shared.values);
   values.push(requiredLimit(filters.limit));
   return {
     sql: `

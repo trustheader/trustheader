@@ -22,6 +22,7 @@ import {
 import type {
   FailureReportsRepository,
   ReportBrowserQuery,
+  ReportEvidenceFilters,
   ReportEvidenceRepository,
   ReportsFeatureRepository,
 } from "../features/reports/models";
@@ -93,19 +94,34 @@ export async function handleReportSurface(
 
   try {
     const tenantId = requiredTenantId(dependencies.tenantId);
+    const evidenceFilters: ReportEvidenceFilters | undefined =
+      query.reporter === undefined &&
+      query.periodStart === undefined &&
+      query.periodEnd === undefined
+        ? undefined
+        : {
+            ...(query.reporter === undefined ? {} : { reporter: query.reporter }),
+            ...(query.periodStart === undefined ? {} : { periodStart: query.periodStart }),
+            ...(query.periodEnd === undefined ? {} : { periodEnd: query.periodEnd }),
+          };
+    const evidenceFilterArgs: readonly [ReportEvidenceFilters] | readonly [] =
+      evidenceFilters === undefined ? [] : [evidenceFilters];
     const evidenceAvailability = await dependencies.reportSurfaces.getEvidenceAvailability(
       tenantId,
       query.policyDomain,
+      ...evidenceFilterArgs,
     );
     const sourceVolume = await dependencies.reportSurfaces.getSourceVolume(
       tenantId,
       query.policyDomain,
       Math.min(query.limit, 25),
+      ...evidenceFilterArgs,
     );
     const alignmentRows = await dependencies.reportSurfaces.listAlignmentObservations(
       tenantId,
       query.policyDomain,
       query.limit,
+      ...evidenceFilterArgs,
     );
     const reports = await dependencies.reportSurfaces.listReportBrowserItems(tenantId, query);
     const triageItems = await dependencies.reportSurfaces.listTriageBrowserItems(

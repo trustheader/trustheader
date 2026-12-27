@@ -7027,6 +7027,7 @@
             "name": "reporter",
             "in": "query",
             "required": false,
+            "description": "Filters the report list, alignment breakdown, and source-volume summary by reporter organization substring.",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -7037,6 +7038,7 @@
             "name": "reportType",
             "in": "query",
             "required": false,
+            "description": "Filters the report list by report type. Alignment and source volume always use DMARC aggregate reports.",
             "schema": {
               "type": "string",
               "enum": ["dmarc-aggregate", "dmarc-failure", "tlsrpt", "unknown"]
@@ -7046,6 +7048,7 @@
             "name": "periodStart",
             "in": "query",
             "required": false,
+            "description": "Inclusive epoch-seconds lower bound (period_end >= periodStart) applied to the report list, alignment breakdown, and source-volume summary.",
             "schema": {
               "type": "integer",
               "minimum": 0
@@ -7055,6 +7058,7 @@
             "name": "periodEnd",
             "in": "query",
             "required": false,
+            "description": "Inclusive epoch-seconds upper bound (period_start <= periodEnd) applied to the report list, alignment breakdown, and source-volume summary.",
             "schema": {
               "type": "integer",
               "minimum": 0
