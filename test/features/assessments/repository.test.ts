@@ -301,6 +301,76 @@ describe("assessment feature repository", () => {
       sqlite.close();
     }
   });
+
+  it("bounds oversized stored message counts in selector pass-rate buckets and compliance trend rows", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      seedAssessmentRows(sqlite);
+      sqlite.exec(`
+        INSERT INTO dmarc_row (
+          id, tenant_id, report_id, source_ip, count, disposition,
+          dkim_evaluated, spf_evaluated, header_from, envelope_from, envelope_to
+        ) VALUES
+          (21, 'default', 7, '192.0.2.50', 9223372036854775807, 'none', 'pass', 'pass',
+           'example.invalid', 'bounce.invalid', NULL),
+          (22, 'default', 7, '192.0.2.50', 9223372036854775807, 'none', 'pass', 'pass',
+           'example.invalid', 'bounce.invalid', NULL),
+          (23, 'default', 7, '192.0.2.51', 15, 'reject', 'fail', 'fail',
+           'example.invalid', 'bounce.invalid', NULL);
+        INSERT INTO dmarc_auth_dkim (
+          tenant_id, dmarc_row_id, domain, selector, result, human_result
+        ) VALUES
+          ('default', 21, 'example.invalid', 'selector-large', 'pass', NULL),
+          ('default', 22, 'example.invalid', 'selector-large', 'pass', NULL),
+          ('default', 11, 'example.invalid', 'selector-normal', 'pass', NULL);
+      `);
+      const repository = createAssessmentFeatureRepository(
+        assessmentRepository([]),
+        sqliteTenantDatabase(sqlite),
+      );
+      const range = {
+        policyDomain: "example.invalid",
+        startEpoch: 1_787_000_000,
+        endEpoch: 1_787_200_000,
+      };
+
+      const buckets = await repository.listSelectorPassRateBuckets("default", range);
+      expect(buckets).toEqual([
+        expect.objectContaining({
+          selector: "selector-large",
+          passMessages: Number.MAX_SAFE_INTEGER,
+          totalMessages: Number.MAX_SAFE_INTEGER,
+        }),
+        expect.objectContaining({
+          selector: "selector-normal",
+          passMessages: 40,
+          totalMessages: 40,
+        }),
+      ]);
+
+      const trend = await repository.listComplianceTrendRows("default", range);
+      expect(trend).toEqual([
+        {
+          bucketDate: "2026-08-19",
+          policyEvaluatedDkim: "fail",
+          policyEvaluatedSpf: "fail",
+          messageCount: 15,
+          sampleInterval: 1,
+          inclusionOrigin: "unassessed",
+        },
+        {
+          bucketDate: "2026-08-19",
+          policyEvaluatedDkim: "pass",
+          policyEvaluatedSpf: "pass",
+          messageCount: Number.MAX_SAFE_INTEGER,
+          sampleInterval: 1,
+          inclusionOrigin: "unassessed",
+        },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });
 
 function assessmentRepository(calls: unknown[][]): ApiAssessmentRepository {

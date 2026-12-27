@@ -1,11 +1,18 @@
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { ParsedAggregateReport } from "../../src/ingest/parse";
+import {
+  claimPendingAuthenticityReplay,
+  loadAuthenticityBaseline,
+} from "../../src/storage/report-authenticity";
 import {
   type ReportDatabase,
   type SqlCommand,
   writeAggregateReport,
 } from "../../src/storage/report-writer";
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("production report authenticity persistence", () => {
   it("stores a trusted failure, ordered reasons, and default exclusion atomically", async () => {
@@ -184,7 +191,145 @@ describe("production report authenticity persistence", () => {
     );
     expect(command).toBeDefined();
   });
+
+  it("bounds oversized stored message counts in authenticity baseline and replay reads", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const insertReport = sqlite.prepare(
+        `INSERT INTO report (
+           id, tenant_id, report_type, reporter_org, reporter_email,
+           external_report_id, policy_domain, period_start, period_end,
+           r2_key, schema_generation, received_at, record_count,
+           authenticity_provenance_source, authenticity_provenance_observed_at,
+           authenticity_source_event_id, authenticity_confidence_score,
+           authenticity_flagged, authenticity_excluded_by_default,
+           authenticity_effective_disposition
+         ) VALUES (?, 'default', 'dmarc-aggregate', 'Example Receiver',
+           'reports@receiver.example.invalid', ?, 'example.invalid',
+           1776470400, 1776556800, ?, 'rfc9990', ?, 2,
+           'operator-upload', ?, NULL, 100, 0, 0, 'include')`,
+      );
+      insertReport.run(
+        10,
+        "oversized-prior",
+        "raw/oversized-prior.xml",
+        "2026-08-19T00:00:00.000Z",
+        "2026-08-19T00:00:00.000Z",
+      );
+      insertReport.run(
+        11,
+        "normal-prior",
+        "raw/normal-prior.xml",
+        "2026-08-18T00:00:00.000Z",
+        "2026-08-18T00:00:00.000Z",
+      );
+
+      const insertRow = sqlite.prepare(
+        `INSERT INTO dmarc_row (
+           tenant_id, report_id, source_ip, count, disposition,
+           dkim_evaluated, spf_evaluated, header_from
+         ) VALUES ('default', ?, ?, ?, 'none', 'pass', 'pass', 'example.invalid')`,
+      );
+      insertRow.run(10, "192.0.2.10", 9_223_372_036_854_775_807n);
+      insertRow.run(10, "192.0.2.11", 9_223_372_036_854_775_807n);
+      insertRow.run(11, "192.0.2.12", 42);
+
+      sqlite
+        .prepare(
+          `INSERT INTO report_authenticity_replay (
+             tenant_id, report_id, state, failure_detail, claim_token, updated_at
+           ) VALUES ('default', 10, 'pending', NULL, NULL, '2026-08-19T00:01:00.000Z')`,
+        )
+        .run();
+
+      const db = sqliteReportDatabase(sqlite);
+      const baseline = await loadAuthenticityBaseline(db, "default", {
+        reportType: "dmarc-aggregate",
+        reporterEmail: "reports@receiver.example.invalid",
+        externalReportId: "current-report",
+        policyDomain: "example.invalid",
+        envelopeFrom: "bounce@receiver.example.invalid",
+        periodStart: 1_776_556_800,
+        periodEnd: 1_776_643_200,
+        receivedAt: "2026-08-20T00:00:00.000Z",
+        volume: 100,
+        authenticationEvidence: {
+          provenance: null,
+          senderAuthentication: "unknown",
+          spfAligned: null,
+          dkimAligned: null,
+          reasonCode: "email-routing-receipt-unavailable",
+        },
+      });
+
+      expect(baseline).toEqual([
+        expect.objectContaining({
+          externalReportId: "oversized-prior",
+          volume: Number.MAX_SAFE_INTEGER,
+        }),
+        expect.objectContaining({
+          externalReportId: "normal-prior",
+          volume: 42,
+        }),
+      ]);
+
+      const replay = await claimPendingAuthenticityReplay(
+        db,
+        "default",
+        10,
+        "2026-08-20T00:05:00.000Z",
+      );
+      expect(replay?.points.map((point) => point.messageCount)).toEqual([
+        Number.MAX_SAFE_INTEGER,
+        Number.MAX_SAFE_INTEGER,
+      ]);
+      expect(replay?.details.map((detail) => detail.count)).toEqual([
+        Number.MAX_SAFE_INTEGER,
+        Number.MAX_SAFE_INTEGER,
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
 });
+
+function sqliteReportDatabase(sqlite: DatabaseSync): ReportDatabase {
+  return {
+    first<T>(command: SqlCommand): Promise<T | null> {
+      return Promise.resolve(
+        (sqlite.prepare(command.sql).get(...sqliteBindings(command.params)) as T | undefined) ??
+          null,
+      );
+    },
+    all<T>(command: SqlCommand): Promise<readonly T[]> {
+      return Promise.resolve(
+        sqlite
+          .prepare(command.sql)
+          .all(...sqliteBindings(command.params)) as unknown as readonly T[],
+      );
+    },
+    batch(commands: readonly SqlCommand[]): Promise<void> {
+      for (const command of commands) {
+        sqlite.prepare(command.sql).run(...sqliteBindings(command.params));
+      }
+      return Promise.resolve();
+    },
+  };
+}
+
+function sqliteBindings(values: readonly unknown[]): SQLInputValue[] {
+  return values.map((value) => {
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "bigint"
+    ) {
+      return value;
+    }
+    throw new Error("test database received a non-SQL binding");
+  });
+}
 
 function authenticityDatabase(
   rows: readonly Record<string, unknown>[],

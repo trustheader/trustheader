@@ -223,4 +223,50 @@ describe("SPF include activity", () => {
     const sharedTxtQueries = resolver.calls.filter((call) => call === "shared.example.invalid|TXT");
     expect(sharedTxtQueries).toHaveLength(1);
   });
+
+  it("saturates summed entity and term message counts within Number.MAX_SAFE_INTEGER", async () => {
+    const activity = await buildSpfActivity({
+      policyDomain: "example.invalid",
+      rangeDays: 30,
+      observations: [
+        {
+          ip: "192.0.2.8",
+          entityKey: "catalogue:primary",
+          entityName: "Primary sender",
+          messageCount: Number.MAX_SAFE_INTEGER,
+        },
+        {
+          ip: "192.0.2.9",
+          entityKey: "catalogue:primary",
+          entityName: "Primary sender",
+          messageCount: Number.MAX_SAFE_INTEGER,
+        },
+        {
+          ip: "192.0.2.10",
+          entityKey: "catalogue:secondary",
+          entityName: "Secondary sender",
+          messageCount: 100,
+        },
+      ],
+      resolver: new FixtureResolver({
+        "example.invalid|TXT": ["v=spf1 ip4:192.0.2.0/24 -all"],
+      }),
+    });
+
+    const term = activity.terms.find((entry) => entry.term === "ip4:192.0.2.0/24");
+    expect(term?.messageCount).toBe(Number.MAX_SAFE_INTEGER);
+    expect(Number.isSafeInteger(term?.messageCount)).toBe(true);
+    expect(term?.entities).toEqual([
+      {
+        key: "catalogue:primary",
+        name: "Primary sender",
+        messageCount: Number.MAX_SAFE_INTEGER,
+      },
+      {
+        key: "catalogue:secondary",
+        name: "Secondary sender",
+        messageCount: 100,
+      },
+    ]);
+  });
 });
