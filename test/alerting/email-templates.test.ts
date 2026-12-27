@@ -143,11 +143,11 @@ const parityFacts: Readonly<Record<AlertEmailTemplateKind, readonly string[]>> =
   "policy-downgrade": ["v=DMARC1; p=reject", "v=DMARC1; p=none"],
   "failure-spike": ["SPF", "3.4×", "11.2%"],
   "tls-delivery": ["certificate-expired", "mx1.example.com", "17"],
-  "no-report": ["Quiet since", "2026-08-18T10:00:00.000Z"],
+  "no-report": ["Quiet since", "18 Aug 2026, 10:00 UTC"],
   incident: ["Domain renewal due", "Check the renewal date."],
   "generic-alert": ["synthetic-event", "All monitored domains"],
-  "scheduled-export": ["summary.html", "2026-08-18T00:00:00.000Z"],
-  "daily-digest": ["New sender needs review", "2026-08-18T00:00:00.000Z"],
+  "scheduled-export": ["summary.html", "18 Aug 2026, 00:00 UTC"],
+  "daily-digest": ["New sender needs review", "18 Aug 2026, 00:00 UTC"],
 };
 
 describe("TrustHeader email templates", () => {
@@ -247,7 +247,7 @@ describe("TrustHeader email templates", () => {
       links,
     );
 
-    expect(rendered.text).toContain("Period: [Unavailable, Unavailable)");
+    expect(rendered.text).toContain("Period: Unavailable");
     expect(rendered.text).toContain("Downloads:\n- Unavailable");
     expect(rendered.text).not.toContain("Artifacts: 0");
     expect(rendered.html).toContain("Unavailable");
@@ -288,7 +288,7 @@ describe("TrustHeader email templates", () => {
     expect(rendered.html).toContain("Daily digest");
     expect(rendered.html).not.toContain("Weekly");
     expect(rendered.text).toContain(
-      "Collection window: [2026-08-18T00:00:00.000Z, 2026-08-19T00:00:00.000Z)",
+      "Collection window: 18 Aug 2026, 00:00 UTC to 19 Aug 2026, 00:00 UTC",
     );
     expect(rendered.text).toContain("https://app.example.invalid/sources/192.0.2.12");
   });
@@ -682,7 +682,7 @@ describe("TrustHeader email templates", () => {
 
     expect(alertEmailTemplateKind(event)).toBe("no-report");
     expect(rendered.text).toContain("example.invalid");
-    expect(rendered.text).toContain("Quiet since: 2026-08-20T10:11:12.000Z");
+    expect(rendered.text).toContain("Quiet since: 20 Aug 2026, 10:11:12 UTC");
     expect(rendered.text).not.toContain("must not render");
 
     const unavailable = renderAlertDispatchEmail({ ...event, detail: "{}" }, links);
@@ -752,7 +752,7 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).toContain("example.invalid");
     expect(rendered.text).toContain("Authentication failure spike");
     expect(rendered.text).toContain("Ingest pipeline health");
-    expect(rendered.text).toContain("Quiet since: 2026-08-18T10:00:00.000Z");
+    expect(rendered.text).toContain("Quiet since: 18 Aug 2026, 10:00 UTC");
     expect(rendered.text).not.toContain("hostile raw report detail");
     expect(rendered.text).not.toContain('{"');
   });
@@ -797,7 +797,7 @@ describe("TrustHeader email templates", () => {
     expect(preheader).toMatch(/domain with included findings/iu);
     expect(preheader).not.toContain("monitored domain");
     expect(rendered.text).toContain(
-      "Collection window: [2026-08-18T03:00:00.000Z, 2026-08-19T03:00:00.000Z)",
+      "Collection window: 18 Aug 2026, 03:00 UTC to 19 Aug 2026, 03:00 UTC",
     );
     for (const body of [rendered.html, rendered.text]) {
       expect(body).toMatch(/domains? with included findings/iu);
@@ -808,7 +808,7 @@ describe("TrustHeader email templates", () => {
       expect(body).not.toContain("half-open period");
       expect(body).toContain("alpha.example.invalid");
       expect(body).toContain("Authentication failure spike");
-      expect(body).toContain("Quiet since: 2026-08-18T10:00:00.000Z");
+      expect(body).toContain("Quiet since: 18 Aug 2026, 10:00 UTC");
     }
   });
 
@@ -841,7 +841,7 @@ describe("TrustHeader email templates", () => {
     expect(preheader).toMatch(/domains with included findings/iu);
     expect(preheader).not.toContain("0 monitored domains");
     expect(rendered.text).toContain(
-      "Collection window: [2026-08-18T03:00:00.000Z, 2026-08-19T03:00:00.000Z)",
+      "Collection window: 18 Aug 2026, 03:00 UTC to 19 Aug 2026, 03:00 UTC",
     );
     for (const body of [rendered.html, rendered.text]) {
       expect(body).toMatch(/domains with included findings/iu);
@@ -939,6 +939,189 @@ describe("TrustHeader email templates", () => {
     expect(rendered.text).not.toContain(
       "Whether TrustHeader initiated this change is unavailable.",
     );
+  });
+
+  it("uses a fluid 600px-capped shell with MSO 600px fallback, mobile media rules, and dark-mode styles", () => {
+    const sample = inputs[0];
+    if (sample === undefined) throw new Error("email template fixture missing");
+    const rendered = renderAlertEmail(sample);
+
+    expect(rendered.html).toContain('<meta name="color-scheme" content="light dark">');
+    expect(rendered.html).toContain('<meta name="supported-color-schemes" content="light dark">');
+    expect(rendered.html).toMatch(/<!--\[if mso\]>[\s\S]*width="600"[\s\S]*<!\[endif\]-->/u);
+    expect(rendered.html).toMatch(
+      /class="email-card"[^>]*width="100%"[^>]*style="[^"]*width:100%;max-width:600px;/u,
+    );
+    expect(rendered.html).toContain("@media only screen and (max-width: 600px)");
+    expect(rendered.html).toContain("@media (prefers-color-scheme: dark)");
+    expect(rendered.html).toContain(".email-canvas");
+    expect(rendered.html).toContain(".email-card");
+    expect(rendered.html).toContain(".email-badge-critical");
+    expect(rendered.html).toContain("#f9f6f2");
+    expect(rendered.html).toContain("#ece2ff");
+    expect(rendered.html).toContain("#7b50b9");
+    expect(rendered.html).toContain("#00764d");
+  });
+
+  it("formats UTC timestamps without bracketed intervals across no-report, export, and digest emails", () => {
+    const noReport = renderAlertEmail({
+      kind: "no-report",
+      policyDomain: "example.com",
+      quietSince: "2026-08-20T10:11:12.000Z",
+      ...links,
+    });
+    for (const body of [noReport.html, noReport.text]) {
+      expect(body).toContain("20 Aug 2026, 10:11:12 UTC");
+      expect(body).not.toContain("2026-08-20T10:11:12.000Z");
+    }
+
+    const scheduled = renderAlertEmail({
+      kind: "scheduled-export",
+      policyDomain: "example.com",
+      periodStart: "2026-08-18T00:00:00.000Z",
+      periodEnd: "2026-08-19T00:00:00.000Z",
+      downloads: [],
+      summary: null,
+      ...links,
+    });
+    for (const body of [scheduled.html, scheduled.text]) {
+      expect(body).toContain("18 Aug 2026, 00:00 UTC to 19 Aug 2026, 00:00 UTC");
+      expect(body).not.toContain("[2026-08-18");
+      expect(body).not.toContain("2026-08-18T00:00:00.000Z");
+    }
+
+    const unavailableExport = renderAlertEmail({
+      kind: "scheduled-export",
+      policyDomain: "example.com",
+      periodStart: null,
+      periodEnd: null,
+      downloads: null,
+      summary: null,
+      ...links,
+    });
+    expect(unavailableExport.text).toContain("Period: Unavailable");
+    expect(unavailableExport.text).not.toContain("[Unavailable");
+
+    const digest = renderDailyDigestEmail(
+      {
+        digestId: "digest-readable-utc",
+        channelId: "primary",
+        periodStart: "2026-08-18T03:00:00.000Z",
+        periodEnd: "2026-08-19T03:00:00.000Z",
+        attemptNumber: 0,
+        lastAttemptAt: null,
+        lastOutcome: null,
+        members: [
+          {
+            eventId: 1,
+            ruleType: "no-report",
+            policyDomain: "example.invalid",
+            eventType: "no-report",
+            severity: "warn",
+            detail: JSON.stringify({ lastQualifyingReceivedAt: "2026-08-18T10:00:00.000Z" }),
+            createdAt: "2026-08-18T14:00:00.000Z",
+          },
+        ],
+      },
+      links,
+    );
+    for (const body of [digest.html, digest.text]) {
+      expect(body).toContain("Collection window: 18 Aug 2026, 03:00 UTC to 19 Aug 2026, 03:00 UTC");
+      expect(body).toContain("Quiet since: 18 Aug 2026, 10:00 UTC");
+      expect(body).not.toContain("2026-08-18T03:00:00.000Z");
+      expect(body).not.toContain("[18 Aug");
+      expect(body).toContain("domains with included findings");
+      expect(body).toContain("carried forward from earlier failed deliveries");
+    }
+  });
+
+  it("uses singular and plural nouns accurately across alert, export, and digest templates", () => {
+    const sender = renderAlertEmail({
+      kind: "new-sender",
+      policyDomain: "example.com",
+      sourceIp: "192.0.2.20",
+      messageCount: 1,
+      observationHours: 1,
+      previouslyObserved: false,
+      ...links,
+    });
+    expect(sender.html).toContain("Last 1 hour");
+    expect(sender.text).toContain("Period: Last 1 hour");
+    expect(sender.html).not.toContain("1 hours");
+    expect(sender.text).not.toContain("1 hours");
+
+    const regression = renderAlertEmail({
+      kind: "compliance-regression",
+      policyDomain: "example.com",
+      previousAlignedPercent: 95,
+      currentAlignedPercent: 80,
+      responsibleSources: ["192.0.2.10"],
+      ...links,
+    });
+    expect(regression.html).toContain("Source responsible");
+    expect(regression.html).not.toContain("Sources responsible");
+    expect(regression.text).toContain("Source responsible: 1");
+
+    const scheduled = renderAlertDispatchEmail(
+      scheduledSummaryEvent({
+        posture: "Action needed",
+        messageCount: 1,
+        alignedPassRate: 90,
+        reportCount: 1,
+        previousMessageCount: 2,
+        previousAlignedPassRate: 91,
+        previousReportCount: 1,
+        attentionItemCount: 0,
+        attentionItemsOmitted: 0,
+        attentionItems: [],
+      }),
+      links,
+    );
+    for (const body of [scheduled.html, scheduled.text]) {
+      expect(body).toContain("50% lower (2 to 1 message)");
+      expect(body).toContain("Unchanged at 1 report");
+      expect(body).toContain("1 percentage point lower");
+      expect(body).not.toContain("1 messages");
+      expect(body).not.toContain("1 reports");
+      expect(body).not.toContain("1 percentage points");
+    }
+
+    const digest = renderDailyDigestEmail(
+      {
+        digestId: "digest-plural-warnings",
+        channelId: "primary",
+        periodStart: "2026-08-18T00:00:00.000Z",
+        periodEnd: "2026-08-19T00:00:00.000Z",
+        attemptNumber: 0,
+        lastAttemptAt: null,
+        lastOutcome: null,
+        members: [
+          {
+            eventId: 1,
+            ruleType: "no-report",
+            policyDomain: "alpha.example.invalid",
+            eventType: "no-report",
+            severity: "warn",
+            detail: null,
+            createdAt: "2026-08-18T10:00:00.000Z",
+          },
+          {
+            eventId: 2,
+            ruleType: "failure-spike-delivery-health",
+            policyDomain: "alpha.example.invalid",
+            eventType: "authentication-failure-spike",
+            severity: "warn",
+            detail: null,
+            createdAt: "2026-08-18T11:00:00.000Z",
+          },
+        ],
+      },
+      links,
+    );
+    for (const body of [digest.html, digest.text]) {
+      expect(body).toContain("2 warnings");
+      expect(body).not.toMatch(/\b2 warning\b/u);
+    }
   });
 });
 

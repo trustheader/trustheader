@@ -1,17 +1,20 @@
 import type { RenderedAlertEmail } from "../../src/alerting/email-templates";
 
 /**
- * The two deterministic desktop-mail profiles model the constraints that the
- * email design deliberately targets:
+ * The deterministic mail profiles model the constraints that the email design
+ * deliberately targets:
  *
  * - inline desktop clients retain inline declarations but may ignore a head
  *   stylesheet and responsive CSS;
- * - legacy table clients use HTML presentation attributes for widths, ignore
- *   `max-width` and may ignore rounded corners.
+ * - legacy table clients use HTML presentation attributes and MSO conditional
+ *   tables for fixed 600px widths, ignore `max-width` and may ignore rounded
+ *   corners;
+ * - mobile responsive clients render the fluid card with `@media` narrow-screen
+ *   padding/stacking and `@media (prefers-color-scheme: dark)` styles.
  *
  * This is a compatibility model, not a claim of pixel identity with a named
  * mail application. It is intentionally source-only so the proof is stable in
- * CI and does not require a human or an installed desktop application.
+ * CI and does not require a human or an installed mail application.
  */
 export const DESKTOP_MAIL_PROFILES = ["inline-desktop", "legacy-table-desktop"] as const;
 
@@ -33,8 +36,21 @@ export interface DesktopMailRender {
   readonly profiles: readonly DesktopMailProfileRender[];
 }
 
+export interface MobileMailRender {
+  readonly pass: boolean;
+  readonly viewportWidth: number;
+  readonly cardWidth: number | null;
+  readonly cardFitsViewport: boolean;
+  readonly hasColorSchemeMeta: boolean;
+  readonly hasDarkModeStyles: boolean;
+  readonly hasMobileMediaRules: boolean;
+  readonly visibleText: string;
+  readonly issues: readonly string[];
+}
+
 const CONTRACT_CARD_WIDTH = 600;
 const DEFAULT_VIEWPORT_WIDTH = 1024;
+const DEFAULT_MOBILE_VIEWPORT_WIDTH = 375;
 const VOID_ELEMENTS = new Set([
   "area",
   "base",
@@ -68,6 +84,65 @@ export function renderDesktopMail(
   return {
     pass: profiles.every((profile) => profile.issues.length === 0),
     profiles,
+  };
+}
+
+/** Render a notification through the narrow-screen mobile & dark-mode compatibility model. */
+export function renderMobileMail(
+  email: RenderedAlertEmail,
+  viewportWidth = DEFAULT_MOBILE_VIEWPORT_WIDTH,
+): MobileMailRender {
+  if (!Number.isSafeInteger(viewportWidth) || viewportWidth <= 0) {
+    throw new Error("mobile mail viewport width must be a positive safe integer");
+  }
+
+  const document = parseHtml(email.html);
+  const base = renderProfile(document, email, "inline-desktop", viewportWidth);
+  const issues = new Set<string>(base.issues);
+  const nodes = descendants(document.root);
+  const metaTags = nodes.filter((node) => node.tag === "meta");
+  const hasColorScheme = metaTags.some(
+    (node) =>
+      node.attributes.get("name")?.toLowerCase() === "color-scheme" &&
+      /\blight\b/iu.test(node.attributes.get("content") ?? "") &&
+      /\bdark\b/iu.test(node.attributes.get("content") ?? ""),
+  );
+  const hasSupportedColorSchemes = metaTags.some(
+    (node) =>
+      node.attributes.get("name")?.toLowerCase() === "supported-color-schemes" &&
+      /\blight\b/iu.test(node.attributes.get("content") ?? "") &&
+      /\bdark\b/iu.test(node.attributes.get("content") ?? ""),
+  );
+  const hasColorSchemeMeta = hasColorScheme && hasSupportedColorSchemes;
+  if (!hasColorSchemeMeta) issues.add("missing-color-scheme-meta");
+
+  const styleCss = nodes
+    .filter((node) => node.tag === "style")
+    .map((node) => node.text)
+    .join("\n");
+  const hasDarkModeStyles =
+    /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)/iu.test(styleCss) &&
+    styleCss.includes(".email-canvas") &&
+    styleCss.includes(".email-card") &&
+    styleCss.includes(".email-text");
+  if (!hasDarkModeStyles) issues.add("missing-dark-mode-styles");
+
+  const hasMobileMediaRules =
+    /@media[^{]*\(\s*max-width\s*:\s*600px\s*\)/iu.test(styleCss) &&
+    styleCss.includes(".email-section-pad");
+  if (!hasMobileMediaRules) issues.add("missing-mobile-media-rules");
+
+  const sortedIssues = [...issues].sort();
+  return {
+    pass: sortedIssues.length === 0,
+    viewportWidth,
+    cardWidth: base.cardWidth,
+    cardFitsViewport: base.cardFitsViewport,
+    hasColorSchemeMeta,
+    hasDarkModeStyles,
+    hasMobileMediaRules,
+    visibleText: base.visibleText,
+    issues: sortedIssues,
   };
 }
 
@@ -130,51 +205,63 @@ function renderProfile(
     }
   }
 
-  const unsafeMarkup = validationNodes.some((node) => {
-    if (new Set(["img", "iframe", "object", "embed", "video", "audio", "script"]).has(node.tag)) {
-      return true;
-    }
-    if (
-      node.tag === "link" &&
-      /\bstylesheet\b/iu.test(node.attributes.get("rel") ?? "") &&
-      (node.attributes.get("href")?.trim() ?? "") !== ""
-    ) {
-      return true;
-    }
-    return (
-      node.attributes.has("src") ||
-      node.attributes.has("background") ||
-      hasRemoteCss(node.attributes.get("style"))
-    );
-  });
+  const styleCss = nodes
+    .filter((node) => node.tag === "style")
+    .map((node) => node.text)
+    .join("\n");
+  const unsafeMarkup =
+    validationNodes.some((node) => {
+      if (new Set(["img", "iframe", "object", "embed", "video", "audio", "script"]).has(node.tag)) {
+        return true;
+      }
+      if (
+        node.tag === "link" &&
+        /\bstylesheet\b/iu.test(node.attributes.get("rel") ?? "") &&
+        (node.attributes.get("href")?.trim() ?? "") !== ""
+      ) {
+        return true;
+      }
+      return (
+        node.attributes.has("src") ||
+        node.attributes.has("background") ||
+        hasRemoteCss(node.attributes.get("style"))
+      );
+    }) ||
+    hasRemoteCss(styleCss) ||
+    /@import\b/iu.test(styleCss);
   if (unsafeMarkup) issues.add("remote-resource");
 
   if (
     validationNodes.some((node) => {
       const style = node.attributes.get("style") ?? "";
       return hasBrowserOnlyLayout(style);
-    })
+    }) ||
+    hasBrowserOnlyCss(styleCss)
   ) {
     issues.add("unsupported-layout");
   }
 
-  if (
-    nodes.some((node) => node.tag === "style") ||
-    /@media\s*\{/iu.test(documentText(document.root))
-  ) {
-    issues.add("head-style-dependency");
+  const body = nodes.find((node) => node.tag === "body");
+  if (parseStyle(body?.attributes.get("style")).get("background-color") === undefined) {
+    issues.add("missing-inline-light-styles");
   }
 
+  const msoTables = msoNodes.filter((node) => node.tag === "table");
   const card = findCard(tables);
-  const cardWidth = card === null ? null : effectiveCardWidth(card, name, viewportWidth);
+  const cardWidth = card === null ? null : effectiveCardWidth(card, name, viewportWidth, msoTables);
   if (card === null) {
     issues.add("missing-card-width");
   } else {
     const declaredWidth = htmlLength(card.attributes.get("width"));
+    const declaredPercent = htmlPercent(card.attributes.get("width"));
     const style = parseStyle(card.attributes.get("style"));
     const styledWidth = cssLength(style.get("width"));
+    const styledPercent = cssPercent(style.get("width"));
     const maxWidth = cssLength(style.get("max-width"));
-    if (declaredWidth !== CONTRACT_CARD_WIDTH || styledWidth !== CONTRACT_CARD_WIDTH) {
+    const validPixelCard =
+      declaredWidth === CONTRACT_CARD_WIDTH && styledWidth === CONTRACT_CARD_WIDTH;
+    const validFluidCard = declaredPercent === 100 && styledPercent === 100;
+    if (!validPixelCard && !validFluidCard) {
       issues.add("card-width-exceeds-contract");
     }
     if (maxWidth !== CONTRACT_CARD_WIDTH) issues.add("missing-card-max-width");
@@ -182,6 +269,13 @@ function renderProfile(
       issues.add("card-width-exceeds-contract");
     }
     if (cardWidth !== null && cardWidth > viewportWidth) issues.add("card-overflows-viewport");
+    if (
+      name === "legacy-table-desktop" &&
+      validFluidCard &&
+      findMsoWrapperWidth(msoTables) === null
+    ) {
+      issues.add("missing-legacy-table-fallback");
+    }
   }
 
   if (
@@ -217,30 +311,50 @@ function findCard(tables: readonly MailNode[]): MailNode | null {
       const style = parseStyle(table.attributes.get("style"));
       return (
         style.get("background-color")?.toLowerCase() === "#ffffff" &&
-        (htmlLength(table.attributes.get("width")) !== null ||
-          cssLength(style.get("width")) !== null)
+        (table.attributes.has("width") || style.has("width"))
       );
     }) ?? null
   );
 }
 
+function findMsoWrapperWidth(msoTables: readonly MailNode[]): number | null {
+  for (const table of msoTables) {
+    const width =
+      htmlLength(table.attributes.get("width")) ??
+      cssLength(parseStyle(table.attributes.get("style")).get("width"));
+    if (width !== null) return width;
+  }
+  return null;
+}
+
 function effectiveCardWidth(
   card: MailNode,
   profile: DesktopMailProfile,
-  _viewportWidth: number,
+  viewportWidth: number,
+  msoTables: readonly MailNode[],
 ): number | null {
   const style = parseStyle(card.attributes.get("style"));
   const presentationWidth = htmlLength(card.attributes.get("width"));
+  const presentationPercent = htmlPercent(card.attributes.get("width"));
   const inlineWidth = cssLength(style.get("width"));
+  const inlinePercent = cssPercent(style.get("width"));
   const maxWidth = cssLength(style.get("max-width"));
+  if (profile === "legacy-table-desktop") {
+    if (presentationWidth !== null) return presentationWidth;
+    if (presentationPercent !== null) {
+      return (
+        findMsoWrapperWidth(msoTables) ?? Math.round((viewportWidth * presentationPercent) / 100)
+      );
+    }
+    return inlineWidth;
+  }
   const declared =
-    profile === "legacy-table-desktop"
-      ? (presentationWidth ?? inlineWidth)
-      : (inlineWidth ?? presentationWidth);
+    inlineWidth ??
+    (inlinePercent !== null ? Math.round((viewportWidth * inlinePercent) / 100) : null) ??
+    presentationWidth ??
+    (presentationPercent !== null ? Math.round((viewportWidth * presentationPercent) / 100) : null);
   if (declared === null) return null;
-  const constrained =
-    profile === "legacy-table-desktop" ? declared : Math.min(declared, maxWidth ?? declared);
-  return constrained;
+  return Math.min(declared, maxWidth ?? declared);
 }
 
 function parseHtml(html: string): ParsedDocument {
@@ -322,6 +436,7 @@ function documentText(root: MailNode): string {
 
 function visibleText(root: MailNode): string {
   const collect = (node: MailNode): string => {
+    if (node.tag === "style" || node.tag === "title") return "";
     if (node.tag !== "#root" && isHidden(node)) return "";
     return `${node.text} ${node.children.map(collect).join(" ")}`;
   };
@@ -356,9 +471,25 @@ function htmlLength(value: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function htmlPercent(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const match = /^(\d+(?:\.\d+)?)%$/u.exec(value.trim());
+  if (match === null) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function cssLength(value: string | undefined): number | null {
   if (value === undefined) return null;
   const match = /^(\d+(?:\.\d+)?)px$/iu.exec(value.trim());
+  if (match === null) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function cssPercent(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const match = /^(\d+(?:\.\d+)?)%$/iu.exec(value.trim());
   if (match === null) return null;
   const parsed = Number(match[1]);
   return Number.isFinite(parsed) ? parsed : null;
@@ -388,6 +519,12 @@ function usableActionHref(value: string | undefined): boolean {
 
 function hasBrowserOnlyLayout(value: string): boolean {
   return /(?:display\s*:\s*(?:flex|grid)|position\s*:\s*(?:absolute|fixed|sticky)|float\s*:|@media\b|var\s*\()/iu.test(
+    value,
+  );
+}
+
+function hasBrowserOnlyCss(value: string): boolean {
+  return /(?:display\s*:\s*(?:flex|grid)|position\s*:\s*(?:absolute|fixed|sticky)|float\s*:|var\s*\()/iu.test(
     value,
   );
 }
