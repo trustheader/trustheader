@@ -368,8 +368,9 @@ export async function maintainPreResolutionArchives(input: {
     FROM pre_resolution_ingest_archive
     WHERE (
       received_at <= ?
-      OR (raw_deleted_at IS NULL AND received_at <= ?)
+      OR raw_deleted_at IS NULL
     )
+      AND received_at <= ?
       AND NOT EXISTS (
         SELECT 1 FROM report
         WHERE report.r2_key = pre_resolution_ingest_archive.r2_key
@@ -609,6 +610,7 @@ export async function drainPreResolutionArchives(input: {
   readonly archive: PreResolutionArchiveDeleter;
   readonly now: Date;
   readonly maxBatches?: number;
+  readonly checkBudget?: () => void;
 }): Promise<PreResolutionRetentionCycleResult> {
   const maxBatches = input.maxBatches ?? MAX_PRE_RESOLUTION_PURGE_BATCHES_PER_CYCLE;
   if (!Number.isSafeInteger(maxBatches) || maxBatches < 1) {
@@ -620,6 +622,7 @@ export async function drainPreResolutionArchives(input: {
   let batches = 0;
   let result: PreResolutionRetentionResult;
   do {
+    input.checkBudget?.();
     result = await maintainPreResolutionArchives(input);
     rawDeleted += result.rawDeleted;
     lifecycleDeleted += result.lifecycleDeleted;

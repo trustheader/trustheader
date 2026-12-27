@@ -59,6 +59,7 @@ function fixture(
     readonly activeDomainsByTenant?: Readonly<Record<string, readonly string[]>>;
     readonly referenceDataCurrentKeys?: readonly string[];
     readonly assessmentSchedule?: string;
+    readonly db?: D1Database;
   } = {},
 ) {
   const lookalikeEnabled =
@@ -143,7 +144,7 @@ function fixture(
   };
   const referenceDataCurrentKeys = new Set(overrides.referenceDataCurrentKeys ?? []);
   const env = {
-    DB: {
+    DB: overrides.db ?? {
       prepare,
       batch: vi.fn(async (statements: readonly { run(): Promise<unknown> }[]) =>
         Promise.all(statements.map((statement) => statement.run())),
@@ -560,6 +561,112 @@ describe("native daily processor outcomes", () => {
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("drains more than 500 expired receipt events across bounded batches within the daily cycle", async () => {
+    const { db, sqlite } = createAppliedSqliteD1();
+    try {
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-receipt-drain", "Receipt Drain Tenant", "2024-01-01T00:00:00.000Z");
+      const insert = sqlite.prepare(
+        `INSERT INTO ingest_receipt_event (
+           tenant_id, r2_key, reporter_domain, received_at, ingest_origin
+         ) VALUES (?, ?, ?, ?, 'smtp')`,
+      );
+      sqlite.exec("BEGIN");
+      for (let index = 0; index < 1200; index += 1) {
+        insert.run(
+          "tenant-receipt-drain",
+          `raw/dmarc-aggregate/2024-01-01/expired-${String(index).padStart(4, "0")}.eml`,
+          "reporter.example.invalid",
+          "2024-01-01T00:00:00.000Z",
+        );
+      }
+      insert.run(
+        "tenant-receipt-drain",
+        "raw/dmarc-aggregate/2026-12-27/recent.eml",
+        "reporter.example.invalid",
+        new Date().toISOString(),
+      );
+      sqlite.exec("COMMIT");
+
+      const { run, events } = fixture({ db });
+      await run(DAILY);
+
+      expect(events("receipt-event-retention-completed")).toEqual([
+        expect.objectContaining({
+          deleted: 1200,
+          purged: 1200,
+          batches: 3,
+          hasMore: false,
+        }),
+      ]);
+      expect(events("processor-daily-completed")).toHaveLength(1);
+      expect(events("processor-daily-failed")).toEqual([]);
+      const remaining = sqlite
+        .prepare("SELECT COUNT(*) AS count FROM ingest_receipt_event WHERE tenant_id = ?")
+        .get("tenant-receipt-drain") as { count: number };
+      expect(remaining.count).toBe(1);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("reports hasMore and marks the daily cycle incomplete when receipt-event retention exhausts its batch budget", async () => {
+    const { RECEIPT_EVENT_RETENTION_BATCHES_PER_DAILY_RUN } = await import(
+      "../../src/workers/processor"
+    );
+    const { MAX_RECEIPT_EVENT_RETENTION_DELETES_PER_RUN } = await import(
+      "../../src/storage/receipt-events"
+    );
+    const perRunLimit =
+      RECEIPT_EVENT_RETENTION_BATCHES_PER_DAILY_RUN * MAX_RECEIPT_EVENT_RETENTION_DELETES_PER_RUN;
+    const { db, sqlite } = createAppliedSqliteD1();
+    try {
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-receipt-budget", "Receipt Budget Tenant", "2024-01-01T00:00:00.000Z");
+      const insert = sqlite.prepare(
+        `INSERT INTO ingest_receipt_event (
+           tenant_id, r2_key, reporter_domain, received_at, ingest_origin
+         ) VALUES (?, ?, ?, ?, 'smtp')`,
+      );
+      sqlite.exec("BEGIN");
+      for (let index = 0; index < perRunLimit + 1; index += 1) {
+        insert.run(
+          "tenant-receipt-budget",
+          `raw/dmarc-aggregate/2024-01-01/expired-${String(index).padStart(5, "0")}.eml`,
+          "reporter.example.invalid",
+          "2024-01-01T00:00:00.000Z",
+        );
+      }
+      sqlite.exec("COMMIT");
+
+      const { run, events } = fixture({ db });
+      await run(DAILY);
+
+      expect(events("receipt-event-retention-completed")).toEqual([
+        expect.objectContaining({
+          deleted: perRunLimit,
+          purged: perRunLimit,
+          batches: RECEIPT_EVENT_RETENTION_BATCHES_PER_DAILY_RUN,
+          hasMore: true,
+        }),
+      ]);
+      expect(events("processor-daily-completed")).toEqual([]);
+      expect(events("processor-daily-failed")).toEqual([
+        expect.objectContaining({
+          failures: [{ job: "receipt-event-retention", reason: "incomplete" }],
+        }),
+      ]);
+      const remaining = sqlite
+        .prepare("SELECT COUNT(*) AS count FROM ingest_receipt_event WHERE tenant_id = ?")
+        .get("tenant-receipt-budget") as { count: number };
+      expect(remaining.count).toBe(1);
+    } finally {
+      sqlite.close();
     }
   });
 });

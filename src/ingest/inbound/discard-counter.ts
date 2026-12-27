@@ -16,6 +16,14 @@ export const INBOUND_DISCARD_METRIC_MAX_BYTES = 8 * 1024 * 1024 + 1;
 
 export type InboundDiscardMetricReason = "extracted" | InboundExtractionDiagnosticReason;
 
+export type InboundDiscardCounterStep = "validation" | "reservation" | "d1-upsert";
+export type InboundDiscardCounterTimeoutStep = "reservation" | "d1-upsert";
+
+export type InboundDiscardCounterObservation =
+  | { readonly outcome: "recorded" | "capacity-exhausted" }
+  | { readonly outcome: "failed"; readonly step: InboundDiscardCounterStep }
+  | { readonly outcome: "timed-out"; readonly step: InboundDiscardCounterTimeoutStep };
+
 const INSERT_DISCARD_BUCKET = `
   INSERT INTO inbound_extraction_discard_bucket (
     tenant_id,
@@ -59,63 +67,78 @@ export async function recordInboundDiscardFailOpen(input: {
   readonly reason: InboundDiscardMetricReason;
   readonly discardedBytes: number;
 }): Promise<InboundExtractionCounterEdgeOutcome> {
-  let operation: Promise<
-    Exclude<InboundExtractionCounterEdgeOutcome, "unconfigured" | "timed-out">
-  >;
-  try {
-    operation = recordInboundDiscard(input);
-  } catch {
-    return "failed";
-  }
-
-  // Keep the rejection handler attached after the timeout wins. The late
-  // result is deliberately abandoned and cannot create a second D1 attempt.
-  const settled = operation.then(
-    (outcome) => outcome,
-    () => "failed" as const,
-  );
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<"timed-out">((resolve) => {
-    timer = setTimeout(() => resolve("timed-out"), INBOUND_EXTRACTION_COUNTER_EDGE_TIMEOUT_MS);
-  });
-  const outcome = await Promise.race([settled, timeout]);
-  if (timer !== undefined) clearTimeout(timer);
-  return outcome;
+  const observation = await recordInboundDiscardWithStep(input);
+  return observation.outcome;
 }
 
-async function recordInboundDiscard(input: {
+/**
+ * Same fail-open, bounded recorder as `recordInboundDiscardFailOpen`, returning
+ * which step (`reservation` or `d1-upsert`) timed out or failed so edge logs
+ * can attribute latency without retrying or leaking backend error text.
+ */
+export async function recordInboundDiscardWithStep(input: {
   readonly database: D1Database;
   readonly state: InboundExtractionCounterStateStub;
   readonly tenantId: string;
   readonly reason: InboundDiscardMetricReason;
   readonly discardedBytes: number;
-}): Promise<Exclude<InboundExtractionCounterEdgeOutcome, "unconfigured" | "timed-out">> {
-  const tenantId = boundedTenantId(input.tenantId);
-  if (!isInboundDiscardMetricReason(input.reason)) {
-    throw new Error("Inbound discard metric reason is invalid.");
-  }
-  if (!isBoundedDiscardedBytes(input.discardedBytes)) {
-    throw new Error("Inbound discard metric byte count is invalid.");
-  }
+}): Promise<InboundDiscardCounterObservation> {
+  let step: InboundDiscardCounterStep = "validation";
+  let timedOut = false;
 
-  // This is the only reservation call and it precedes every D1 operation.
-  const reservation = validatedReservation(await input.state.reserve());
-  if (!reservation.reserved) return "capacity-exhausted";
+  const operation = (async (): Promise<InboundDiscardCounterObservation> => {
+    const tenantId = boundedTenantId(input.tenantId);
+    if (!isInboundDiscardMetricReason(input.reason)) {
+      throw new Error("Inbound discard metric reason is invalid.");
+    }
+    if (!isBoundedDiscardedBytes(input.discardedBytes)) {
+      throw new Error("Inbound discard metric byte count is invalid.");
+    }
 
-  const bins = metricBins(input.discardedBytes);
-  await input.database
-    .prepare(INSERT_DISCARD_BUCKET)
-    .bind(
-      tenantId,
-      reservation.bucketStart,
-      input.reason,
-      1,
-      input.discardedBytes,
-      input.discardedBytes,
-      ...bins,
-    )
-    .run();
-  return "recorded";
+    // This is the only reservation call and it precedes every D1 operation.
+    step = "reservation";
+    const reservation = validatedReservation(await input.state.reserve());
+    // If the shared budget already expired while waiting on the DO, abandon
+    // before touching D1 so late reservations do not add load to a busy DB.
+    if (timedOut) return { outcome: "timed-out", step: "reservation" };
+    if (!reservation.reserved) return { outcome: "capacity-exhausted" };
+
+    step = "d1-upsert";
+    const bins = metricBins(input.discardedBytes);
+    await input.database
+      .prepare(INSERT_DISCARD_BUCKET)
+      .bind(
+        tenantId,
+        reservation.bucketStart,
+        input.reason,
+        1,
+        input.discardedBytes,
+        input.discardedBytes,
+        ...bins,
+      )
+      .run();
+    return { outcome: "recorded" };
+  })();
+
+  // Keep the rejection handler attached after the timeout wins. The late
+  // result is deliberately abandoned and cannot create a second D1 attempt.
+  const settled: Promise<InboundDiscardCounterObservation> = operation.then(
+    (observation) => observation,
+    () => ({ outcome: "failed" as const, step }),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<InboundDiscardCounterObservation>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve({
+        outcome: "timed-out",
+        step: step === "d1-upsert" ? "d1-upsert" : "reservation",
+      });
+    }, INBOUND_EXTRACTION_COUNTER_EDGE_TIMEOUT_MS);
+  });
+  const observation = await Promise.race([settled, timeout]);
+  if (timer !== undefined) clearTimeout(timer);
+  return observation;
 }
 
 function isInboundDiscardMetricReason(value: unknown): value is InboundDiscardMetricReason {
