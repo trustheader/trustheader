@@ -1,5 +1,112 @@
 # Changelog
 
+## [1.2.0](https://github.com/trustheader/trustheader/compare/v1.1.8...v1.2.0) (2026-12-27)
+
+
+### Features
+
+* **alerts:** update delivery channels and scope store reads to alert routes ([#190](https://github.com/trustheader/trustheader/issues/190)) ([0e3f15b](https://github.com/trustheader/trustheader/commit/0e3f15ba3042a030257ec11c41ec908975a91699))
+* **api:** enforce shared request-origin validation on authenticated mutating requests ([#277](https://github.com/trustheader/trustheader/issues/277)) ([f628ce4](https://github.com/trustheader/trustheader/commit/f628ce4a5b96acb5b6125e73dd378b18e1cbf4a7))
+* **client:** add guided DMARC record editor to rollout and records pages ([#281](https://github.com/trustheader/trustheader/issues/281)) ([a02e504](https://github.com/trustheader/trustheader/commit/a02e504985c7ed63659f672ad7fc6c3907f32ddc))
+* **domains:** make DNS host names copyable and expose optional provider DNS publication ([#275](https://github.com/trustheader/trustheader/issues/275)) ([2de586f](https://github.com/trustheader/trustheader/commit/2de586f84362a2f172bbc66fd6f8fddfbc6cd2a8))
+* **hosted-spf:** add publication preview with explicit confirmation and expose staged exit ([#220](https://github.com/trustheader/trustheader/issues/220)) ([3dcffff](https://github.com/trustheader/trustheader/commit/3dcffffa82de522e55137c0511bf803ab0ffc8b3))
+* inspect and replay one retained dead letter from Diagnostics ([#211](https://github.com/trustheader/trustheader/issues/211)) ([d6cde85](https://github.com/trustheader/trustheader/commit/d6cde85c7a4d2fd67031e17a7de207822ce38e69))
+* inspect paged records from an aggregate report ([#198](https://github.com/trustheader/trustheader/issues/198)) ([fc75295](https://github.com/trustheader/trustheader/commit/fc75295e907d48c35b9650bd13493722f7ac4a2c))
+* link assessment findings to the relevant policy screen ([#205](https://github.com/trustheader/trustheader/issues/205)) ([b9dd449](https://github.com/trustheader/trustheader/commit/b9dd4493e8df027806b61befc60a83499bea7a77))
+* **security:** support generic OIDC sign-in for self-hosted deployments ([#289](https://github.com/trustheader/trustheader/issues/289)) ([2f59171](https://github.com/trustheader/trustheader/commit/2f59171a3259409c614be41bf4d25c6f255dfca9))
+* **selfhost:** add IMAP mailbox polling, SMTP listener, and Cloudflare forwarding intake ([#290](https://github.com/trustheader/trustheader/issues/290)) ([4df1899](https://github.com/trustheader/trustheader/commit/4df18994b7a768a69b562dddedaafc918b5400c7))
+* **tls:** add optional _smtp._tls DNS verification and empty-state setup guidance ([#235](https://github.com/trustheader/trustheader/issues/235)) ([7e06d8e](https://github.com/trustheader/trustheader/commit/7e06d8ebfe6c7244c0964307800c775eb2b09c25))
+* **web:** add accessible filtering, sorting, and live summaries to domains and sources tables ([#271](https://github.com/trustheader/trustheader/issues/271)) ([d865042](https://github.com/trustheader/trustheader/commit/d865042102cd3beabc3d98e885df98b15cf26a33))
+* **web:** add copy controls to rollout DNS records and SPF preview ([#250](https://github.com/trustheader/trustheader/issues/250)) ([05acc59](https://github.com/trustheader/trustheader/commit/05acc59f6c05b8b5ca3f908bfc0f7bdd53f7f854))
+* **web:** support repeat-add and bounded multi-domain onboarding with per-domain outcomes ([#259](https://github.com/trustheader/trustheader/issues/259)) ([c25e9f2](https://github.com/trustheader/trustheader/commit/c25e9f2a8b3029bbfd4a3fbdf1694e6c3053332e))
+
+
+### Bug Fixes
+
+* **alerting:** responsive dark-mode alert emails with readable UTC timestamps and pluralised counts ([#263](https://github.com/trustheader/trustheader/issues/263)) ([955bed1](https://github.com/trustheader/trustheader/commit/955bed182482dfe14f992c6371c50a32151cee34))
+* **alerts:** prevent late pre-rotation attempts from refreshing replaced destination summaries ([#257](https://github.com/trustheader/trustheader/issues/257)) ([f6979d3](https://github.com/trustheader/trustheader/commit/f6979d3995c598ecb53a80c631355d558e03ffcb))
+* **alerts:** tolerate one missed ingest queue poll ([#204](https://github.com/trustheader/trustheader/issues/204)) ([3d8f6c3](https://github.com/trustheader/trustheader/commit/3d8f6c3f9034cc5210f4b08dda9244f11f0859c6))
+* align email actions and navigation with the intended view ([#194](https://github.com/trustheader/trustheader/issues/194)) ([3e8c921](https://github.com/trustheader/trustheader/commit/3e8c9211d5600a805b44e76d2704a432e01772da))
+* align report totals, deployment settings and admission events ([#184](https://github.com/trustheader/trustheader/issues/184)) ([0207c37](https://github.com/trustheader/trustheader/commit/0207c37c51b832a6edfbbe4e8b772e7d438cfe43))
+* **api:** instruct resubmission when unqueued import fails ([#286](https://github.com/trustheader/trustheader/issues/286)) ([a687fc1](https://github.com/trustheader/trustheader/commit/a687fc16e808495cd815b2b77f3012409d5018d6))
+* **bimi:** enforce shared destination URL policy for logo and certificate checks ([#279](https://github.com/trustheader/trustheader/issues/279)) ([22da2db](https://github.com/trustheader/trustheader/commit/22da2dbf4f2f92ff79ad9562fe50ea2e9339760d))
+* **charts:** honour reduced motion, avoid ECharts teardown, add decals and keyboard legends ([#221](https://github.com/trustheader/trustheader/issues/221)) ([d24b109](https://github.com/trustheader/trustheader/commit/d24b109e48caa80d051f2e4767a142fc38509e82))
+* **client:** announce status and restore visible keyboard focus ([#182](https://github.com/trustheader/trustheader/issues/182)) ([a86ac60](https://github.com/trustheader/trustheader/commit/a86ac60989aeefe815f7be4ca2951bb07a158d3e))
+* **client:** retain report context and label navigation destinations ([#189](https://github.com/trustheader/trustheader/issues/189)) ([931bdde](https://github.com/trustheader/trustheader/commit/931bdde729c1790922af226469f139c606fc7043))
+* **coordination:** resume interrupted alert evaluations with bounded idempotent retries ([#273](https://github.com/trustheader/trustheader/issues/273)) ([1f4d379](https://github.com/trustheader/trustheader/commit/1f4d3795b2fa8478463f1d8b1b0fea532ed1435a))
+* **data:** use bounded message-count aggregation in alerting, assessment, export, and SPF readers ([#267](https://github.com/trustheader/trustheader/issues/267)) ([e474a21](https://github.com/trustheader/trustheader/commit/e474a219ff6072779ff4b839dac13328807d8fcc))
+* **deps:** update dependency @m7kni/ui to v3.1.1 ([#173](https://github.com/trustheader/trustheader/issues/173)) ([c030a6c](https://github.com/trustheader/trustheader/commit/c030a6c7df5e25790c9ccaad66f9a9357550dad6))
+* **deps:** update dependency @m7kni/ui to v3.2.0 ([#176](https://github.com/trustheader/trustheader/issues/176)) ([206b09a](https://github.com/trustheader/trustheader/commit/206b09ae48b58de021547cc803d8a915e1f78e3c))
+* **deps:** update non-major dependency updates ([#208](https://github.com/trustheader/trustheader/issues/208)) ([9982f0e](https://github.com/trustheader/trustheader/commit/9982f0e834bd1928a6482d9de7299c44cc8d8e98))
+* **deps:** update non-major dependency updates ([#255](https://github.com/trustheader/trustheader/issues/255)) ([413f05a](https://github.com/trustheader/trustheader/commit/413f05afd2d9899f3635a4c916bc69625397ad69))
+* **diagnostics:** classify active zero-report domains as unknown and align domain throughput runbook ([#223](https://github.com/trustheader/trustheader/issues/223)) ([48fc785](https://github.com/trustheader/trustheader/commit/48fc7854b165ade0cf96d92ec4cf01d8f697b288))
+* **observability:** add 5s abort timeout to direct OTLP exports ([#243](https://github.com/trustheader/trustheader/issues/243)) ([c6a72ee](https://github.com/trustheader/trustheader/commit/c6a72eedb495bfad1489f8042bac99c15918f34b))
+* **observability:** omit db.namespace on Cloudflare database client spans for service graph naming ([#237](https://github.com/trustheader/trustheader/issues/237)) ([85b55d3](https://github.com/trustheader/trustheader/commit/85b55d3dd5cbbc409c3158aab18f61a62fd780c6))
+* **policy:** validate Cloudflare API hostname via URL parser ([#294](https://github.com/trustheader/trustheader/issues/294)) ([353aff2](https://github.com/trustheader/trustheader/commit/353aff2bb80b4ee39d4935b6925ebc8caba60caa))
+* **processor:** bound D1 maintenance scans and attribute discard-counter timeouts ([#284](https://github.com/trustheader/trustheader/issues/284)) ([16ea8a1](https://github.com/trustheader/trustheader/commit/16ea8a1e7f79c3e1d8e29a2aec44141fd0779d45))
+* remediate Dockerfile and script code-scanning alerts ([#287](https://github.com/trustheader/trustheader/issues/287)) ([1f62497](https://github.com/trustheader/trustheader/commit/1f62497f67d4e97b85940075e569b047dafd0163))
+* **reports:** scope alignment and source-volume charts to active reporter and period filters ([#261](https://github.com/trustheader/trustheader/issues/261)) ([f636783](https://github.com/trustheader/trustheader/commit/f636783ede1f2b271b5fc35b7b8cf748bdc955b9))
+* **reports:** surface explicit restricted state and honest failure count for non-admin roles ([#231](https://github.com/trustheader/trustheader/issues/231)) ([ded1387](https://github.com/trustheader/trustheader/commit/ded13875d1b551b24a395a57d187f37bf28e4008))
+* **reports:** surface pre-parse pending status and post-parse domain mismatch on manual import ([#239](https://github.com/trustheader/trustheader/issues/239)) ([7ca602a](https://github.com/trustheader/trustheader/commit/7ca602a133d6afea32902f89af05daa579aa045b))
+* restore focus and label interactive views in the console ([#195](https://github.com/trustheader/trustheader/issues/195)) ([2c106cf](https://github.com/trustheader/trustheader/commit/2c106cfc8239ddf35f873ddd78aaae4124b9b0cc))
+* **setup-journey:** filter first-report and mail-routing checks to live DMARC aggregate reports ([#222](https://github.com/trustheader/trustheader/issues/222)) ([f14607b](https://github.com/trustheader/trustheader/commit/f14607bc3e40768c6cac8736f8ef626498fcaeeb))
+* show the test delivery outcome on the selected channel ([#199](https://github.com/trustheader/trustheader/issues/199)) ([baa5234](https://github.com/trustheader/trustheader/commit/baa5234267ae26ac35c2434912cbaf4292f6f332))
+* **web:** declutter first-run overview and surface inbound enable action above evidence notes ([#265](https://github.com/trustheader/trustheader/issues/265)) ([a37ee70](https://github.com/trustheader/trustheader/commit/a37ee70effbb1b159e406d1f068294e9cb501d9d))
+
+
+### Performance
+
+* **api:** add lightweight GET /api/v1/viewer for non-overview pages ([#254](https://github.com/trustheader/trustheader/issues/254)) ([1fc1d7d](https://github.com/trustheader/trustheader/commit/1fc1d7d977baeed2ebc25b468e8735165d909be9))
+* **assessment:** memoize SPF tree walk per assessment run ([#252](https://github.com/trustheader/trustheader/issues/252)) ([770a907](https://github.com/trustheader/trustheader/commit/770a9071ca4d2f3de0a5be242bc71a36079c7932))
+* bound retained report reads per distinct page key ([#203](https://github.com/trustheader/trustheader/issues/203)) ([4c4dfae](https://github.com/trustheader/trustheader/commit/4c4dfae55b097626e35d668b897f93795e3c37d5))
+* **d1:** index dmarc_row report order and replace past-end sort with covering probe ([#228](https://github.com/trustheader/trustheader/issues/228)) ([40ed8a1](https://github.com/trustheader/trustheader/commit/40ed8a19383266705dfde48bf54e408bd1be23d4))
+* record incident observations in bounded batches ([#209](https://github.com/trustheader/trustheader/issues/209)) ([d864fdd](https://github.com/trustheader/trustheader/commit/d864fdd157303b1b913c148911a201f741f4ef75))
+
+
+### Refactoring
+
+* **api:** remove obsolete inbound assessability shims ([#244](https://github.com/trustheader/trustheader/issues/244)) ([e3f3977](https://github.com/trustheader/trustheader/commit/e3f397735287d2a04202c62f03568e2fa9d58b22))
+* **diagnostics:** remove obsolete dual-read migration scaffolding ([#245](https://github.com/trustheader/trustheader/issues/245)) ([2314c76](https://github.com/trustheader/trustheader/commit/2314c76346aea925d96f0d6e3c8388552b430f2e))
+* **observability:** remove retired Grafana no-report alert template ([#247](https://github.com/trustheader/trustheader/issues/247)) ([1ebbadf](https://github.com/trustheader/trustheader/commit/1ebbadf4f90a2de047159a377241c29a269f1fb2))
+* **policy:** remove obsolete schema v1 identifier baseline branches ([#246](https://github.com/trustheader/trustheader/issues/246)) ([740854a](https://github.com/trustheader/trustheader/commit/740854a8fc77ec2650c99eb9ffc8da30dd276977))
+
+
+### Documentation
+
+* **operators:** align failure reporting guide with accepted central and per-zone ingest addresses ([#226](https://github.com/trustheader/trustheader/issues/226)) ([bb2cb5b](https://github.com/trustheader/trustheader/commit/bb2cb5b23b775b911e9743798e97dd6a2b25140e))
+* **operators:** align Section 10 synthetic ingest checks with monitored domains and triage inspection ([#230](https://github.com/trustheader/trustheader/issues/230)) ([d50f4d3](https://github.com/trustheader/trustheader/commit/d50f4d328ca62167366e5fbd7e86dd640d4d8faa))
+* refresh documentation for changes since 5d151324d442 ([#225](https://github.com/trustheader/trustheader/issues/225)) ([b7a5647](https://github.com/trustheader/trustheader/commit/b7a5647975e78cabec2edeaef993e25ac19e8e1d))
+* refresh documentation for changes since 69b81b5694dc ([#200](https://github.com/trustheader/trustheader/issues/200)) ([5d15132](https://github.com/trustheader/trustheader/commit/5d151324d4429ff55ee48d95a6f2eb0b62b379ef))
+* refresh documentation for changes since 7ec0c93d6c47 ([#269](https://github.com/trustheader/trustheader/issues/269)) ([b48bcd2](https://github.com/trustheader/trustheader/commit/b48bcd224102b3f285ddc338c2c3f7319007eb77))
+* refresh documentation for changes since b48bcd224102 ([#291](https://github.com/trustheader/trustheader/issues/291)) ([ede714b](https://github.com/trustheader/trustheader/commit/ede714bd16d4e8ed9fa35613e30beac647cadc03))
+* refresh documentation for changes since b7a5647975e7 ([#248](https://github.com/trustheader/trustheader/issues/248)) ([7ec0c93](https://github.com/trustheader/trustheader/commit/7ec0c93d6c47306a13d7e8c8289afa25ef92a93a))
+* refresh documentation for changes since v1.1.8 ([#193](https://github.com/trustheader/trustheader/issues/193)) ([69b81b5](https://github.com/trustheader/trustheader/commit/69b81b5694dcb9fe46cab59d2e5ad82fa2a62e84))
+
+
+### Build & CI
+
+* **codeql:** bump hub workflows to v1.69.0 and exclude design/console-v2 ([#293](https://github.com/trustheader/trustheader/issues/293)) ([4f8f504](https://github.com/trustheader/trustheader/commit/4f8f504c4c884408615f375d5ae2e971519616bd))
+* **compose:** add self-hosted Compose stack acceptance workflow ([#292](https://github.com/trustheader/trustheader/issues/292)) ([773a4bf](https://github.com/trustheader/trustheader/commit/773a4bfd47e1f2862d35cb2bfea1581d8c453322))
+* enforce applicable checks and bound setup retries ([#197](https://github.com/trustheader/trustheader/issues/197)) ([8aeb74f](https://github.com/trustheader/trustheader/commit/8aeb74fc46d899ff2f47b1c78a0a15ca4e95b53a))
+* isolate main builds and attach tested dependency evidence to releases ([#180](https://github.com/trustheader/trustheader/issues/180)) ([5e13fba](https://github.com/trustheader/trustheader/commit/5e13fbac64d83ea77d7f4a332700c3e42afc77b3))
+* run operational alert queries in the required Docker job ([#186](https://github.com/trustheader/trustheader/issues/186)) ([ffc6867](https://github.com/trustheader/trustheader/commit/ffc6867f54906cfaa83cccf2f931caae63c2f995))
+
+
+### Miscellaneous
+
+* **deps:** update cloudflare toolchain ([#70](https://github.com/trustheader/trustheader/issues/70)) ([b33d518](https://github.com/trustheader/trustheader/commit/b33d5188f5f7cbeaff44fccf1f56bb5a987f72e4))
+* **deps:** update dependency minimatch to v11.0.24 ([#174](https://github.com/trustheader/trustheader/issues/174)) ([17bf811](https://github.com/trustheader/trustheader/commit/17bf811c2bc91ccf6eba9594160b8a4f7cbf15c5))
+* **deps:** update dependency minimatch to v11.0.26 ([#175](https://github.com/trustheader/trustheader/issues/175)) ([27f91be](https://github.com/trustheader/trustheader/commit/27f91be4d2238d45251be7ebf16bdc9f3e6f8d9a))
+* **deps:** update dependency minimatch to v11.0.27 ([#177](https://github.com/trustheader/trustheader/issues/177)) ([b9f3e7c](https://github.com/trustheader/trustheader/commit/b9f3e7c4bc33e44cac2aed349f204f644577fbd8))
+* **deps:** update dependency rknightion/.github to v1.65.1 ([#172](https://github.com/trustheader/trustheader/issues/172)) ([235b5aa](https://github.com/trustheader/trustheader/commit/235b5aa2f66df71d85de87d8b9e8470b08b55998))
+* **deps:** update dependency rknightion/.github to v1.65.3 ([#187](https://github.com/trustheader/trustheader/issues/187)) ([f50817c](https://github.com/trustheader/trustheader/commit/f50817cdf3063999ae825691fb54cede4b1ac4be))
+* **deps:** update dependency rknightion/.github to v1.67.1 ([#202](https://github.com/trustheader/trustheader/issues/202)) ([e15823f](https://github.com/trustheader/trustheader/commit/e15823fe0f2fd7703ae03c67ac7ac734e3b425a4))
+* **deps:** update dependency rknightion/.github to v1.68.0 ([#234](https://github.com/trustheader/trustheader/issues/234)) ([e2d31b8](https://github.com/trustheader/trustheader/commit/e2d31b884bd7a51094c6fa0e247bf1703cce901e))
+* **deps:** update non-major dependency updates ([#170](https://github.com/trustheader/trustheader/issues/170)) ([ddaec8c](https://github.com/trustheader/trustheader/commit/ddaec8cefdc0fabcca4adc7ae33957b613f0f388))
+* **deps:** update non-major dependency updates ([#295](https://github.com/trustheader/trustheader/issues/295)) ([b042e43](https://github.com/trustheader/trustheader/commit/b042e430e883accc2ac86e9ab431863059a1ac78))
+* **scripts:** remove orphaned wave 31 and closeout scripts ([#241](https://github.com/trustheader/trustheader/issues/241)) ([c38b571](https://github.com/trustheader/trustheader/commit/c38b57160675cf4cfb06a3bde712b98cc091c90a))
+* **vended:** sync from rknightion/.github main ([#196](https://github.com/trustheader/trustheader/issues/196)) ([ec3b27c](https://github.com/trustheader/trustheader/commit/ec3b27cb34fbeb7506da632d2ae6365d0d2b247f))
+
 ## [1.1.8](https://github.com/trustheader/trustheader/compare/v1.1.7...v1.1.8) (2026-12-25)
 
 
