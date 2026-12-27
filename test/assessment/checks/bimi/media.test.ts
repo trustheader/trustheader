@@ -54,9 +54,15 @@ describe("BIMI media outbound fetch", () => {
     ["an IPv4 loopback literal", "https://127.0.0.1/logo.svg"],
     ["a link-local literal", "https://169.254.169.254/logo.svg"],
     ["an IPv6 literal", "https://[::1]/logo.svg"],
+    ["an IPv4-mapped IPv6 literal", "https://[::ffff:127.0.0.1]/logo.svg"],
     ["a non-443 port", "https://media.example.invalid:8443/logo.svg"],
+    ["a non-HTTPS scheme", "http://media.example.invalid/logo.svg"],
+    ["URL credentials", "https://user:pass@media.example.invalid/logo.svg"],
+    ["localhost", "https://localhost/logo.svg"],
+    ["a single-label hostname", "https://intranet/logo.svg"],
     ["a .local hostname", "https://media.local/logo.svg"],
     ["a .internal hostname", "https://media.internal/logo.svg"],
+    ["a .localhost hostname", "https://media.localhost/logo.svg"],
   ] as const)("refuses %s without issuing an outbound fetch", async (_label, href) => {
     const fetcher = vi.fn<typeof fetch>(() =>
       Promise.resolve(new Response(logo, { headers: { "content-type": "image/svg+xml" } })),

@@ -37,15 +37,31 @@ export function isPublicIpAddress(value: string): boolean {
   }
   if (first === 0x2002) return false;
   if (first === 0x0100 && second === 0) return false;
+  if (first === 0x3fff && (second & 0xf000) === 0) return false;
   return (first & 0xe000) === 0x2000;
 }
 
+/**
+ * Parses and validates an outbound public HTTPS destination URL (scheme `https:`,
+ * default or explicit port 443, no userinfo/credentials, no ASCII control
+ * characters, and a multi-label non-internal hostname without IP literals).
+ *
+ * URL and hostname syntax checks complement, rather than replace, DNS
+ * resolution validation and edge egress protections.
+ */
 export function parsePublicHttpsUrl(value: string | URL): URL | null {
   let url: URL;
   if (value instanceof URL) {
     url = value;
   } else {
-    if (value === "" || value.trim() !== value) return null;
+    if (
+      value === "" ||
+      value.trim() !== value ||
+      hasControlCharacter(value) ||
+      hasAuthorityUserinfo(value)
+    ) {
+      return null;
+    }
     try {
       url = new URL(value);
     } catch {
@@ -133,6 +149,12 @@ export type GuardedFetchResult =
   | { readonly ok: true; readonly response: Response }
   | { readonly ok: false; readonly reason: "disallowed-destination" | "network-error" };
 
+/**
+ * Fetches an external HTTPS resource with redirect rejection, optional timeout,
+ * shared URL destination validation, and optional pre-flight DNS public-address
+ * verification. These application-layer checks complement, rather than replace,
+ * DNS and edge egress protections because the runtime performs its own lookup.
+ */
 export async function guardedPublicHttpsFetch(
   value: string | URL,
   options: {
@@ -180,11 +202,45 @@ function extractRecordData(message: DohJsonMessage, type: number): readonly stri
 function hasDisallowedCnameTarget(message: DohJsonMessage): boolean {
   for (const target of extractRecordData(message, 5)) {
     const normalized = target.toLowerCase().replace(/\.$/u, "");
-    if (normalized === "localhost" || hasPrivateHostSuffix(normalized)) {
+    const topLabel = normalized.split(".").at(-1);
+    if (
+      normalized === "" ||
+      normalized.endsWith(".") ||
+      !normalized.includes(".") ||
+      normalized.includes(":") ||
+      normalized.includes("[") ||
+      normalized.includes("]") ||
+      parseIpv4(normalized) !== null ||
+      hasPrivateHostSuffix(normalized) ||
+      topLabel === undefined ||
+      /^(?:\d+|0x[0-9a-f]+)$/iu.test(topLabel)
+    ) {
       return true;
     }
   }
   return false;
+}
+
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasAuthorityUserinfo(value: string): boolean {
+  const schemeEnd = value.indexOf("://");
+  if (schemeEnd < 0) return false;
+  const authorityStart = schemeEnd + 3;
+  const authorityEnd = value.slice(authorityStart).search(/[/?#\\]/u);
+  const authority =
+    authorityEnd < 0
+      ? value.slice(authorityStart)
+      : value.slice(authorityStart, authorityStart + authorityEnd);
+  return authority.includes("@");
 }
 
 function hasPrivateHostSuffix(host: string): boolean {
