@@ -1,7 +1,9 @@
+import { chunkArray, D1_IN_CLAUSE_CHUNK_SIZE } from "../api/d1-chunks";
 import type { ExternalDependency } from "../shared/errors";
 import type { IngestMessage } from "../shared/types";
 
 export const RECEIPT_EVENT_RETENTION_DAYS = 90;
+export const MAX_RECEIPT_EVENT_RETENTION_DELETES_PER_RUN = 500;
 
 export interface ReceiptEventDatabase {
   recordReceived(message: IngestMessage): Promise<void>;
@@ -13,7 +15,7 @@ export interface ReceiptEventDatabase {
     observedAt: string,
   ): Promise<void>;
   recordDeadLetter(message: IngestMessage, observedAt: string): Promise<void>;
-  deleteBefore(cutoff: string): Promise<number>;
+  deleteBefore(cutoff: string, limit?: number): Promise<number>;
 }
 
 export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEventDatabase {
@@ -97,10 +99,13 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
         )
         .run();
     },
-    async deleteBefore(cutoff) {
-      const result = await database
+    async deleteBefore(cutoff, limit = MAX_RECEIPT_EVENT_RETENTION_DELETES_PER_RUN) {
+      const safeCutoff = requiredTimestamp(cutoff, "receipt retention cutoff");
+      const safeLimit = boundedDeleteLimit(limit);
+      const candidates = await database
         .prepare(
-          `DELETE FROM ingest_receipt_event AS receipt
+          `SELECT receipt.id
+           FROM ingest_receipt_event AS receipt
            WHERE receipt.received_at < ?
              AND NOT EXISTS (
                SELECT 1
@@ -112,11 +117,39 @@ export function createD1ReceiptEventDatabase(database: D1Database): ReceiptEvent
                    OR (triage.kind = 'duplicate' AND triage.error_code = 'duplicate-report')
                  )
              )
-           RETURNING id`,
+           ORDER BY receipt.received_at, receipt.id
+           LIMIT ?`,
         )
-        .bind(requiredTimestamp(cutoff, "receipt retention cutoff"))
-        .all<{ id: number }>();
-      return result.results.length;
+        .bind(safeCutoff, safeLimit)
+        .all<{ readonly id: number }>();
+      const ids = candidates.results
+        .map(({ id }) => id)
+        .filter((id) => Number.isSafeInteger(id) && id > 0);
+      if (ids.length === 0) return 0;
+      let deleted = 0;
+      for (const chunk of chunkArray(ids, D1_IN_CLAUSE_CHUNK_SIZE - 1)) {
+        const result = await database
+          .prepare(
+            `DELETE FROM ingest_receipt_event AS receipt
+             WHERE receipt.id IN (${chunk.map(() => "?").join(", ")})
+               AND receipt.received_at < ?
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM ingest_triage AS triage
+                 WHERE triage.tenant_id = receipt.tenant_id
+                   AND triage.r2_key = receipt.r2_key
+                   AND (
+                     triage.kind IN ('unknown', 'malformed')
+                     OR (triage.kind = 'duplicate' AND triage.error_code = 'duplicate-report')
+                   )
+               )
+             RETURNING id`,
+          )
+          .bind(...chunk, safeCutoff)
+          .all<{ readonly id: number }>();
+        deleted += result.results.length;
+      }
+      return deleted;
     },
   };
 }
@@ -168,5 +201,16 @@ function required(value: string, label: string): string {
 
 function requiredTimestamp(value: string, label: string): string {
   if (!Number.isFinite(Date.parse(value))) throw new Error(`${label} is invalid`);
+  return value;
+}
+
+function boundedDeleteLimit(value: number): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > MAX_RECEIPT_EVENT_RETENTION_DELETES_PER_RUN
+  ) {
+    throw new Error("receipt retention limit is invalid");
+  }
   return value;
 }

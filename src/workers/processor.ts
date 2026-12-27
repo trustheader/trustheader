@@ -395,6 +395,7 @@ export async function runPortfolioMonitoring(
       },
     );
     for (const domain of selected) {
+      checkBudget?.();
       domains += 1;
       try {
         const registrationResult = await dependencies.refreshRegistration(tenantId, domain);
@@ -1093,7 +1094,12 @@ const DAILY_JOBS: readonly DailyJob[] = [
       const database = createD1PreResolutionArchiveDatabase(env.DB);
       const before = await measurePreResolutionRetentionBacklog({ database, now });
       checkBudget();
-      const result = await drainPreResolutionArchives({ database, archive: env.ARCHIVE, now });
+      const result = await drainPreResolutionArchives({
+        database,
+        archive: env.ARCHIVE,
+        now,
+        checkBudget,
+      });
       checkBudget();
       const after = await measurePreResolutionRetentionBacklog({ database, now });
       return { before, result, after };
@@ -2029,11 +2035,15 @@ export async function expireScheduledFailureReports(
   }
 }
 
-export async function expireReceiptEvents(database: D1Database, now: Date): Promise<number> {
+export async function expireReceiptEvents(
+  database: D1Database,
+  now: Date,
+  limit?: number,
+): Promise<number> {
   const cutoff = new Date(
     now.getTime() - RECEIPT_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000,
   ).toISOString();
-  return createD1ReceiptEventDatabase(database).deleteBefore(cutoff);
+  return createD1ReceiptEventDatabase(database).deleteBefore(cutoff, limit);
 }
 
 export async function expireScheduledReportDetails(

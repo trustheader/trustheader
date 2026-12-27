@@ -13,7 +13,11 @@ import {
 } from "./admission";
 import { buildInboundCaptureRequestDecision } from "./capture";
 import { classifyInboundCopy, classifyInboundOuterDiscard } from "./classify";
-import { type InboundDiscardMetricReason, recordInboundDiscardFailOpen } from "./discard-counter";
+import {
+  type InboundDiscardCounterStep,
+  type InboundDiscardMetricReason,
+  recordInboundDiscardWithStep,
+} from "./discard-counter";
 import {
   createD1InboundExtractionCounter,
   recordInboundExtractionRejectionFailOpen,
@@ -298,6 +302,42 @@ async function observeCounters(
   else context.waitUntil(observation);
 }
 
+const DISCARD_COUNTER_FAILURE_LOG_COOLDOWN_MS = 60_000;
+// Closed key set: outcome ("failed" | "timed-out") x step ("validation" | "reservation" | "d1-upsert").
+const discardCounterFailureLogState = new Map<
+  string,
+  { lastLoggedAt: number; suppressed: number }
+>();
+
+function logDiscardCounterFailure(
+  outcome: "failed" | "timed-out",
+  step: InboundDiscardCounterStep,
+): void {
+  const key = `${outcome}:${step}`;
+  const now = Date.now();
+  const state = discardCounterFailureLogState.get(key);
+  if (
+    state !== undefined &&
+    now >= state.lastLoggedAt &&
+    now - state.lastLoggedAt < DISCARD_COUNTER_FAILURE_LOG_COOLDOWN_MS
+  ) {
+    state.suppressed += 1;
+    return;
+  }
+  const suppressed = state !== undefined && now >= state.lastLoggedAt ? state.suppressed : 0;
+  discardCounterFailureLogState.set(key, { lastLoggedAt: now, suppressed: 0 });
+  // Optional fail-open telemetry logs at warning level so a D1 or DO outage
+  // cannot flood error logs while still attributing which step failed.
+  console.warn(
+    JSON.stringify({
+      event: "inbound-discard-counter-failure",
+      outcome,
+      step,
+      ...(suppressed > 0 ? { suppressed } : {}),
+    }),
+  );
+}
+
 async function recordDiscardVolume(
   env: InboundEdgeEnvironment,
   database: D1Database,
@@ -307,17 +347,16 @@ async function recordDiscardVolume(
 ): Promise<void> {
   if (discardedBytes === 0 || env.INBOUND_EXTRACTION_COUNTER === undefined) return;
   try {
-    const outcome = await recordInboundDiscardFailOpen({
+    const observation = await recordInboundDiscardWithStep({
       database,
       state: env.INBOUND_EXTRACTION_COUNTER.getByName(tenantId),
       tenantId,
       reason,
       discardedBytes,
     });
-    if (outcome === "failed")
-      console.error(JSON.stringify({ event: "inbound-discard-counter-failure", outcome }));
-    else if (outcome === "timed-out")
-      console.warn(JSON.stringify({ event: "inbound-discard-counter-failure", outcome }));
+    if (observation.outcome === "failed" || observation.outcome === "timed-out") {
+      logDiscardCounterFailure(observation.outcome, observation.step);
+    }
   } catch {
     // Optional binding lookup cannot change extraction, admission, or queue output.
   }
