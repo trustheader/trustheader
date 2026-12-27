@@ -490,7 +490,10 @@ describe("rollout client surface", () => {
         },
       ],
     });
-    expect(withoutRecords).not.toContain("Copy value");
+    // Updated for trustheader/trustheader#179: the guided DMARC editor always offers a preview copy control,
+    // while proposed rollout and sender exact DNS records must still omit their copy controls when absent.
+    expect(withoutRecords).not.toContain(`Copy value for _dmarc.${assessment.policyDomain}`);
+    expect(withoutRecords).not.toContain("Copy value for @ DNS");
   });
 });
 

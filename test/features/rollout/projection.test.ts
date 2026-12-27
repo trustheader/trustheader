@@ -1032,4 +1032,29 @@ describe("rollout next action", () => {
       blocked: false,
     });
   });
+
+  it("carries the single observed DMARC record and omits absent records", () => {
+    const present = buildRolloutAssessment(
+      input({
+        currentPolicy: {
+          record: "v=DMARC1; p=none; rua=mailto:reports@example.invalid; future=keep",
+          observedAt: now,
+        },
+      }),
+    );
+    expect(present.observedRecord).toBe(
+      "v=DMARC1; p=none; rua=mailto:reports@example.invalid; future=keep",
+    );
+
+    const absent = buildRolloutAssessment(
+      input({
+        currentPolicy: {
+          record: "",
+          observedAt: now,
+          absent: true,
+        },
+      }),
+    );
+    expect(absent.observedRecord).toBeNull();
+  });
 });

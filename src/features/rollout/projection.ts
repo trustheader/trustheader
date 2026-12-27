@@ -161,6 +161,7 @@ export function projectRollout(input: RolloutProjectionInput): RolloutAssessment
 
   return Object.freeze({
     policyDomain,
+    observedRecord: policy.absent || policy.parsed.raw.trim() === "" ? null : policy.parsed.raw,
     observationWindow,
     currentStage: stageComputation.stage,
     nextStep,

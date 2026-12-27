@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { rolloutRecordCopy } from "../shared/operator-copy.ts";
 import { CopyButton } from "./copy-button.jsx";
+import { DmarcRecordEditor } from "./dmarc-editor.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import {
   Button,
@@ -327,6 +328,12 @@ function RolloutAssessmentSection({ assessment, heading }) {
 
       <NextRecord assessment={assessment} />
       <BlockerReviews assessment={assessment} groups={groups} />
+
+      <DmarcRecordEditor
+        domain={assessment.policyDomain}
+        observedRecord={assessment.observedRecord ?? null}
+        headingLevel="h2"
+      />
 
       <Surface>
         <h2>Current stage</h2>
@@ -864,6 +871,9 @@ function isRolloutAssessment(value) {
   return (
     isObject(value) &&
     nonEmptyString(value.policyDomain) &&
+    (value.observedRecord === undefined ||
+      value.observedRecord === null ||
+      typeof value.observedRecord === "string") &&
     isObservationWindow(value.observationWindow) &&
     isStage(value.currentStage) &&
     (value.nextStep === null || isNextStep(value.nextStep)) &&

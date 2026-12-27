@@ -3,6 +3,8 @@ import { ArrowsClockwiseIcon, TrashIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { closeAlertDialog } from "../alert-dialog.jsx";
 import { CopyButton } from "../copy-button.jsx";
+import { DmarcRecordEditor } from "../dmarc-editor.jsx";
+import { extractObservedDmarcRecord } from "../dmarc-editor-model.ts";
 
 import { recommendationDisplayText, recordsCopy } from "../../shared/operator-copy.ts";
 import { MTASTS_PROMOTION_CONTROL_ID } from "../domain-sections.js";
@@ -1274,6 +1276,8 @@ export function DomainDetail({
     editDraft.preview,
     editDraft.acknowledged,
   );
+  const { observedRecord: observedDmarcRecord, multipleObserved: multipleObservedDmarc } =
+    extractObservedDmarcRecord(verification, detail.domain);
   return (
     <>
       <section
@@ -1339,6 +1343,14 @@ export function DomainDetail({
             detail.recommendation?.observedMessageCount ?? detail.observedMessageCount
           }
           publication={detail.authorizationPublication}
+        />
+        <DmarcRecordEditor
+          domain={detail.domain}
+          observedRecord={observedDmarcRecord}
+          multipleObserved={multipleObservedDmarc}
+          suggestedReportAddress={detail.reportAddress}
+          headingLevel="h3"
+          className="grid min-w-0 gap-4 border-t border-border pt-4"
         />
         <section
           className="grid gap-3 border-t border-border pt-4"

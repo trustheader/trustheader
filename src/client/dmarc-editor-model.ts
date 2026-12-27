@@ -1,0 +1,243 @@
+import {
+  type DmarcFailureOption,
+  type DmarcPolicy,
+  type DmarcTagEntry,
+  isValidUnknownDmarcTag,
+  parseDmarcRecord,
+  type WritableDmarcRecord,
+  writeDmarcRecord,
+} from "../assessment/checks/dmarc/codec";
+
+export type { DmarcFailureOption };
+
+export interface DmarcEditorDraft {
+  readonly p: DmarcPolicy;
+  readonly sp: "" | DmarcPolicy;
+  readonly np: "" | DmarcPolicy;
+  readonly adkim: "" | "r" | "s";
+  readonly aspf: "" | "r" | "s";
+  readonly rua: string;
+  readonly ruf: string;
+  readonly fo: readonly DmarcFailureOption[];
+  readonly t: "" | "y" | "n";
+  readonly psd?: "y" | "n" | "u";
+  readonly unknownTags: readonly DmarcTagEntry[];
+}
+
+export interface InitialDmarcDraftResult {
+  readonly draft: DmarcEditorDraft;
+  readonly observedErrors: readonly string[];
+  readonly observedWarnings: readonly string[];
+  readonly hasObservedRecord: boolean;
+}
+
+export type DmarcPreviewResult =
+  | {
+      readonly valid: true;
+      readonly value: string;
+      readonly error: null;
+      readonly warnings: readonly string[];
+    }
+  | {
+      readonly valid: false;
+      readonly value: null;
+      readonly error: string;
+      readonly warnings: readonly string[];
+    };
+
+export interface ObservedDmarcExtraction {
+  readonly observedRecord: string | null;
+  readonly multipleObserved: boolean;
+}
+
+const FAILURE_OPTION_ORDER: readonly DmarcFailureOption[] = ["0", "1", "d", "s"];
+
+export function createInitialDmarcDraft(
+  observedRecord: string | null | undefined,
+): InitialDmarcDraftResult {
+  if (typeof observedRecord !== "string" || observedRecord.trim() === "") {
+    return Object.freeze({
+      draft: Object.freeze({
+        p: "none",
+        sp: "",
+        np: "",
+        adkim: "",
+        aspf: "",
+        rua: "",
+        ruf: "",
+        fo: Object.freeze([]),
+        t: "",
+        unknownTags: Object.freeze([]),
+      }),
+      observedErrors: Object.freeze([]),
+      observedWarnings: Object.freeze([]),
+      hasObservedRecord: false,
+    });
+  }
+
+  const parsed = parseDmarcRecord(observedRecord);
+  const unknownTags: DmarcTagEntry[] = [];
+  const extraErrors: string[] = [];
+  const usedNames = new Set<string>();
+  for (const [name, value] of Object.entries(parsed.unknownTags)) {
+    const normalizedName = name.toLowerCase();
+    if (isValidUnknownDmarcTag(normalizedName, value, usedNames)) {
+      usedNames.add(normalizedName);
+      unknownTags.push(Object.freeze({ name: normalizedName, value }));
+    } else {
+      extraErrors.push(`Observed tag ${name} cannot be preserved in the generated record.`);
+    }
+  }
+
+  const draft: DmarcEditorDraft = {
+    p: parsed.tags.p ?? parsed.effectivePolicy ?? "none",
+    sp: parsed.tags.sp ?? "",
+    np: parsed.tags.np ?? "",
+    adkim: parsed.tags.adkim ?? "",
+    aspf: parsed.tags.aspf ?? "",
+    rua: (parsed.tags.rua ?? []).map((entry) => entry.uri).join(", "),
+    ruf: (parsed.tags.ruf ?? []).map((entry) => entry.uri).join(", "),
+    fo: Object.freeze(parsed.tags.fo ? [...parsed.tags.fo] : []),
+    t: parsed.tags.t ?? "",
+    ...(parsed.tags.psd === null ? {} : { psd: parsed.tags.psd }),
+    unknownTags: Object.freeze(unknownTags),
+  };
+
+  return Object.freeze({
+    draft: Object.freeze(draft),
+    observedErrors: Object.freeze([...parsed.errors, ...extraErrors]),
+    observedWarnings: Object.freeze([...parsed.warnings]),
+    hasObservedRecord: true,
+  });
+}
+
+export function toggleFailureOption(
+  current: readonly DmarcFailureOption[],
+  option: DmarcFailureOption,
+  checked: boolean,
+): readonly DmarcFailureOption[] {
+  const next = new Set<DmarcFailureOption>(current);
+  if (checked) {
+    next.add(option);
+    if (option === "0") next.delete("1");
+    if (option === "1") next.delete("0");
+  } else {
+    next.delete(option);
+  }
+  return Object.freeze(FAILURE_OPTION_ORDER.filter((candidate) => next.has(candidate)));
+}
+
+function parseReportingUriInput(
+  raw: string,
+  tagName: "rua" | "ruf",
+): { readonly uris: readonly string[] | undefined; readonly error: string | null } {
+  if (raw.trim() === "") {
+    return { uris: undefined, error: null };
+  }
+  const parts = raw.split(",").map((part) => part.trim());
+  if (parts.some((part) => part === "")) {
+    return { uris: undefined, error: `Tag ${tagName} contains an empty URI.` };
+  }
+  return { uris: parts, error: null };
+}
+
+export function buildDmarcPreview(draft: DmarcEditorDraft): DmarcPreviewResult {
+  const rua = parseReportingUriInput(draft.rua, "rua");
+  if (rua.error !== null) {
+    return Object.freeze({
+      valid: false,
+      value: null,
+      error: rua.error,
+      warnings: Object.freeze([]),
+    });
+  }
+  const ruf = parseReportingUriInput(draft.ruf, "ruf");
+  if (ruf.error !== null) {
+    return Object.freeze({
+      valid: false,
+      value: null,
+      error: ruf.error,
+      warnings: Object.freeze([]),
+    });
+  }
+
+  const input: WritableDmarcRecord = {
+    p: draft.p,
+    ...(draft.sp === "" ? {} : { sp: draft.sp }),
+    ...(draft.np === "" ? {} : { np: draft.np }),
+    ...(draft.adkim === "" ? {} : { adkim: draft.adkim }),
+    ...(draft.aspf === "" ? {} : { aspf: draft.aspf }),
+    ...(rua.uris === undefined ? {} : { rua: rua.uris }),
+    ...(ruf.uris === undefined ? {} : { ruf: ruf.uris }),
+    ...(draft.fo.length === 0 ? {} : { fo: draft.fo }),
+    ...(draft.t === "" ? {} : { t: draft.t }),
+    ...(draft.psd === undefined ? {} : { psd: draft.psd }),
+    ...(draft.unknownTags.length === 0 ? {} : { unknownTags: draft.unknownTags }),
+  };
+
+  try {
+    const value = writeDmarcRecord(input);
+    const reparsed = parseDmarcRecord(value);
+    return Object.freeze({
+      valid: true,
+      value,
+      error: null,
+      warnings: Object.freeze([...reparsed.warnings]),
+    });
+  } catch (error) {
+    return Object.freeze({
+      valid: false,
+      value: null,
+      error: error instanceof Error ? error.message : "DMARC record configuration is invalid.",
+      warnings: Object.freeze([]),
+    });
+  }
+}
+
+export function dmarcDraftsEqual(left: DmarcEditorDraft, right: DmarcEditorDraft): boolean {
+  return (
+    left.p === right.p &&
+    left.sp === right.sp &&
+    left.np === right.np &&
+    left.adkim === right.adkim &&
+    left.aspf === right.aspf &&
+    left.rua === right.rua &&
+    left.ruf === right.ruf &&
+    left.t === right.t &&
+    left.psd === right.psd &&
+    left.fo.length === right.fo.length &&
+    left.fo.every((value, index) => value === right.fo[index]) &&
+    left.unknownTags.length === right.unknownTags.length &&
+    left.unknownTags.every(
+      (tag, index) =>
+        tag.name === right.unknownTags[index]?.name &&
+        tag.value === right.unknownTags[index]?.value,
+    )
+  );
+}
+
+export function extractObservedDmarcRecord(
+  verification:
+    | {
+        readonly records?: readonly {
+          readonly kind?: string;
+          readonly name?: string;
+          readonly observed?: readonly string[];
+        }[];
+      }
+    | null
+    | undefined,
+  domain: string,
+): ObservedDmarcExtraction {
+  const expectedName = `_dmarc.${domain}`.toLowerCase();
+  const entry = verification?.records?.find(
+    (record) => record.kind === "dmarc-policy" || record.name?.toLowerCase() === expectedName,
+  );
+  const candidates = (entry?.observed ?? []).filter((value) =>
+    /^\s*[vV]\s*=\s*DMARC1\s*(?:;|$)/u.test(value),
+  );
+  return Object.freeze({
+    observedRecord: candidates[0] ?? null,
+    multipleObserved: candidates.length > 1,
+  });
+}
