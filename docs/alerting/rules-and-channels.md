@@ -208,6 +208,12 @@ retryable failure.
 
 ## Tries and retries
 
+An interrupted alert evaluation resumes its saved progress after its lease expires. After three
+consecutive failed or interrupted coordinator attempts, the pending batch is discarded and
+`coordinator-evaluation-discarded` is logged; evaluation waits for a later wake. Check the processor
+logs and repair the cause if this occurs. Delivery attempt receipts help avoid sending the same
+attempt again when recording its result is interrupted.
+
 `src/alerting/delivery-attempt.ts` decides what follows every attempt: the first try of an event, its
 retries and digests. An event or digest gets three tries per delivery channel. The second follows 5
 seconds after the first and the third 10 seconds after the second, or 61 seconds in both cases when

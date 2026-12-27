@@ -224,7 +224,7 @@ describe("operator report import API", () => {
     expect(data.import.statusDetail).not.toMatch(/parsed|stored/iu);
   });
 
-  it("returns a recoverable queued false outcome when enqueue fails after archive", async () => {
+  it("returns queued false and instructs resubmission rather than reprocess when enqueue fails after archive", async () => {
     const response = await handleReportImportRequest(
       importRequest(),
       dependencies({
@@ -236,10 +236,21 @@ describe("operator report import API", () => {
 
     expect(response.status).toBe(202);
     const data = (await dataOf(response)) as {
-      import: { queued: boolean; rejectedReason: string | null };
+      import: {
+        queued: boolean;
+        parseStatus?: string;
+        rejectedReason: string | null;
+        statusDetail?: string | null;
+      };
     };
-    expect(data.import.queued).toBe(false);
+    expect(data.import).toMatchObject({
+      queued: false,
+      parseStatus: "not-queued",
+    });
     expect(data.import.rejectedReason).toBeTruthy();
+    expect(data.import.statusDetail).toBe(data.import.rejectedReason);
+    expect(data.import.rejectedReason).not.toMatch(/reprocess/iu);
+    expect(data.import.rejectedReason).toMatch(/(submit|upload).*again/iu);
   });
 
   it("rejects an inactive or unmonitored domain before archive writes", async () => {

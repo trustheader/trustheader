@@ -92,6 +92,13 @@ export const stateDirectories = (dataDirectory) =>
   ["d1", "do", "kv/blobs", "r2", "queues", "cron"].map((part) => `${dataDirectory}/${part}`);
 
 const OPEN_BOOTSTRAP_VALUES = new Set(["true", "1"]);
+const ACCESS_AUTH_VARS = ["ACCESS_TEAM_DOMAIN", "ACCESS_POLICY_AUD"];
+const OIDC_REQUIRED_VARS = ["OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_JWKS_URI"];
+const OIDC_AUTH_VARS = [...OIDC_REQUIRED_VARS, "OIDC_JWT_HEADER"];
+
+function hasEnvValue(env, name) {
+  return Boolean(env[name]?.trim());
+}
 
 function hasConfiguredAdmins(value) {
   return typeof value === "string" && value.split(",").some((identity) => identity.trim() !== "");
@@ -102,17 +109,27 @@ function isOpenBootstrapEnabled(env) {
 }
 
 export function requireEnvironment(env, { warn = console.warn } = {}) {
-  const missing = [
-    "REPORTING_DOMAIN",
-    "ACCESS_TEAM_DOMAIN",
-    "ACCESS_POLICY_AUD",
-    "INTAKE_TOKEN",
-    "APPLICATION_BASE_URL",
-  ].filter((name) => !env[name]?.trim());
+  const hasAccess = ACCESS_AUTH_VARS.some((name) => hasEnvValue(env, name));
+  const hasOidc = OIDC_AUTH_VARS.some((name) => hasEnvValue(env, name));
+  if (hasAccess && hasOidc) {
+    throw new Error(
+      "Configure either Cloudflare Access (ACCESS_TEAM_DOMAIN, ACCESS_POLICY_AUD) or generic OIDC (OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URI), not both.",
+    );
+  }
+  const authVars = hasOidc ? OIDC_REQUIRED_VARS : ACCESS_AUTH_VARS;
+  const missing = ["REPORTING_DOMAIN", ...authVars, "INTAKE_TOKEN", "APPLICATION_BASE_URL"].filter(
+    (name) => !hasEnvValue(env, name),
+  );
   if (missing.length > 0) throw new Error(`Set ${missing.join(", ")} before starting.`);
   // The processor builds alert and export links from this and fails its schedule without HTTPS.
   if (!env.APPLICATION_BASE_URL.trim().startsWith("https://"))
     throw new Error("APPLICATION_BASE_URL must be an https:// origin.");
+  if (hasOidc) {
+    if (!env.OIDC_ISSUER.trim().startsWith("https://"))
+      throw new Error("OIDC_ISSUER must be an https:// URL.");
+    if (!env.OIDC_JWKS_URI.trim().startsWith("https://"))
+      throw new Error("OIDC_JWKS_URI must be an https:// URL.");
+  }
   if (!hasConfiguredAdmins(env.ACCESS_ADMIN_IDENTITIES)) {
     if (!isOpenBootstrapEnabled(env)) {
       throw new Error(
@@ -217,6 +234,10 @@ export function serviceBindings(manifest, service, env) {
         ...secretBindings(env, [
           "ACCESS_TEAM_DOMAIN",
           "ACCESS_POLICY_AUD",
+          "OIDC_ISSUER",
+          "OIDC_AUDIENCE",
+          "OIDC_JWKS_URI",
+          "OIDC_JWT_HEADER",
           ...(hasConfiguredAdmins(env.ACCESS_ADMIN_IDENTITIES) ? ["ACCESS_ADMIN_IDENTITIES"] : []),
           "WEBHOOK_SIGNING_SECRET",
         ]),

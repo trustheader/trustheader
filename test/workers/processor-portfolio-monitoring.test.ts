@@ -227,4 +227,75 @@ describe("scheduled portfolio monitoring", () => {
       "domain-01.example",
     ]);
   });
+
+  it("persists partial rotation progress when the budget expires mid-slice so repeated runs advance", async () => {
+    const candidates = [
+      "domain-0.example",
+      "domain-1.example",
+      "domain-2.example",
+      "domain-3.example",
+    ];
+    let offset = 0;
+    const visited: string[] = [];
+    const dependencies = {
+      listTenantIds: async () => ["tenant-a"],
+      listActiveDomains: async () => candidates,
+      readRotationOffset: async () => offset,
+      writeRotationOffset: async (_tenantId: string, nextOffset: number) => {
+        offset = nextOffset;
+      },
+      refreshRegistration: async (_tenantId: string, domain: string) => {
+        visited.push(domain);
+        return undefined;
+      },
+      checkDependencies: async () => undefined,
+      scheduleAlertEvaluation: async () => undefined,
+    };
+
+    for (let run = 0; run < candidates.length; run += 1) {
+      let checksInRun = 0;
+      const checkBudget = () => {
+        checksInRun += 1;
+        // Allow tenant check + 1 domain check, then exhaust budget before domain 2.
+        if (checksInRun >= 3) {
+          throw new Error("portfolio budget exhausted");
+        }
+      };
+      await expect(runPortfolioMonitoring(dependencies, checkBudget)).rejects.toThrow(
+        "portfolio budget exhausted",
+      );
+    }
+
+    expect(visited).toEqual(candidates);
+    expect(offset).toBe(0);
+  });
+
+  it("does not advance the cursor when budget expires before any domain is attempted", async () => {
+    let offset = 2;
+    let writes = 0;
+    let checks = 0;
+    await expect(
+      runPortfolioMonitoring(
+        {
+          listTenantIds: async () => ["tenant-a"],
+          listActiveDomains: async () => ["d0.example", "d1.example", "d2.example"],
+          readRotationOffset: async () => offset,
+          writeRotationOffset: async (_tenantId, nextOffset) => {
+            writes += 1;
+            offset = nextOffset;
+          },
+          refreshRegistration: async () => undefined,
+          checkDependencies: async () => undefined,
+          scheduleAlertEvaluation: async () => undefined,
+        },
+        () => {
+          checks += 1;
+          if (checks >= 2) throw new Error("portfolio budget exhausted");
+        },
+      ),
+    ).rejects.toThrow("portfolio budget exhausted");
+
+    expect(writes).toBe(0);
+    expect(offset).toBe(2);
+  });
 });

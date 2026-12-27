@@ -282,8 +282,13 @@ try {
     200,
     "capabilities listed",
   );
-  assert.ok(Object.values(capabilities).every((state) => state === "unavailable"));
-  check("every Cloudflare-only or absent feature reports unavailable");
+  assert.equal(capabilities.generic_oidc, "available");
+  assert.ok(
+    Object.entries(capabilities)
+      .filter(([name]) => name !== "generic_oidc")
+      .every(([, state]) => state === "unavailable"),
+  );
+  check("generic OIDC reports available and every absent feature reports unavailable");
 
   compose("down");
   compose("up", "--detach", "--wait");
@@ -297,7 +302,10 @@ try {
     200,
     "settings read after restart",
   );
-  assert.ok(JSON.stringify(domains).includes("example.com"));
+  assert.ok(
+    Array.isArray(domains.domains) &&
+      domains.domains.some((entry) => entry.domain === "example.com"),
+  );
   check("monitored domain survives the restart");
   failed = false;
   console.log("PASS");

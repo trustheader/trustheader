@@ -10,7 +10,7 @@ const MAX_HEADER_BYTES = 64 * 1024;
 export const CAPABILITIES = Object.freeze({
   mailbox_polling: "unavailable",
   smtp_listener: "unavailable",
-  generic_oidc: "unavailable",
+  generic_oidc: "available",
   alert_email: "unavailable",
   smtp_probe: "unavailable",
   dns_publication: "unavailable",

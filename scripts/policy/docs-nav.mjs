@@ -87,11 +87,16 @@ const CUSTOM_ANCHOR_PATTERN = /\s*\{#([A-Za-z0-9_-]+)\}\s*$/u;
  * hyphen.
  */
 export function slugifyHeading(headingText) {
-  const plain = headingText
+  let plain = headingText
     .replace(/!\[([^\]]*)\]\([^)]*\)/gu, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
-    .replace(/`([^`]+)`/gu, "$1")
-    .replace(/<[^>]+>/gu, "")
+    .replace(/`([^`]+)`/gu, "$1");
+  let previous;
+  do {
+    previous = plain;
+    plain = plain.replace(/<[^>]+>/gu, "");
+  } while (plain !== previous);
+  plain = plain
     .replace(/\*\*([^*]+)\*\*/gu, "$1")
     .replace(/\*([^*]+)\*/gu, "$1")
     .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/gu, "$1$2")

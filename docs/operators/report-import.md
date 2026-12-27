@@ -12,7 +12,7 @@ operator or admin role.
 2. Choose **Import reports**, then select or drop one or more `.eml`, `.gz`, `.gzip`, `.zip`,
    `.xml` or `.json` files.
 3. Check the outcome shown for each file. Acceptance means the file was archived; it does not mean
-   parsing succeeded. A file can be archived without being queued if queueing fails.
+   parsing succeeded. If queueing fails, the file was archived but not queued. Submit the file again.
 
 While a queued file is being parsed, its report type and policy domain are not yet established.
 The displayed format can be a pre-parse hint. The parser takes the report type and policy domain

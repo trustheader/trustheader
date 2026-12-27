@@ -203,30 +203,44 @@ export async function expireFailureReports(
     params: [tenantId, cutoff, limit + 1],
   });
   const triageRows = await input.database.all<FailureTriageTargetRow>({
-    sql: `SELECT
+    sql: `WITH failure_triage AS (
+        SELECT tenant_id, r2_key, received_at
+        FROM ingest_triage
+        WHERE tenant_id = ?
+          AND report_type_hint = 'dmarc-failure'
+          AND received_at <= ?
+          AND kind IN ('unknown', 'malformed', 'unmonitored', 'duplicate', 'dead-letter', 'processing-failure')
+        UNION ALL
+        SELECT tenant_id, r2_key, received_at
+        FROM ingest_triage
+        WHERE tenant_id = ?
+          AND detected_report_type = 'dmarc-failure'
+          AND received_at <= ?
+          AND kind IN ('unknown', 'malformed', 'unmonitored', 'duplicate', 'dead-letter', 'processing-failure')
+        UNION ALL
+        SELECT tenant_id, r2_key, received_at
+        FROM ingest_triage
+        WHERE tenant_id = ?
+          AND requested_report_type = 'dmarc-failure'
+          AND received_at <= ?
+          AND kind IN ('unknown', 'malformed', 'unmonitored', 'duplicate', 'dead-letter', 'processing-failure')
+      )
+      SELECT
         t.tenant_id, t.r2_key, MIN(t.received_at) AS received_at
-      FROM ingest_triage t
-      WHERE t.tenant_id = ?
-        AND t.kind IN ('unknown', 'malformed', 'unmonitored', 'duplicate', 'dead-letter', 'processing-failure')
-        AND (
-          t.report_type_hint = 'dmarc-failure'
-          OR t.detected_report_type = 'dmarc-failure'
-          OR t.requested_report_type = 'dmarc-failure'
-        )
-        AND t.received_at <= ?
-        AND NOT EXISTS (
-          SELECT 1
-          FROM report r
-          INNER JOIN dmarc_failure_report f
-            ON f.tenant_id = r.tenant_id AND f.report_id = r.id
-          WHERE r.tenant_id = t.tenant_id
-            AND r.r2_key = t.r2_key
-            AND r.report_type = 'dmarc-failure'
-        )
+      FROM failure_triage t
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM report r
+        INNER JOIN dmarc_failure_report f
+          ON f.tenant_id = r.tenant_id AND f.report_id = r.id
+        WHERE r.tenant_id = t.tenant_id
+          AND r.r2_key = t.r2_key
+          AND r.report_type = 'dmarc-failure'
+      )
       GROUP BY t.tenant_id, t.r2_key
       ORDER BY MIN(t.received_at), t.r2_key
       LIMIT ?`,
-    params: [tenantId, cutoff, limit + 1],
+    params: [tenantId, cutoff, tenantId, cutoff, tenantId, cutoff, limit + 1],
   });
   const selected = [
     ...rows.map((row): ExpiryTarget => ({ kind: "report", row })),

@@ -1,3 +1,4 @@
+import { addMessages, boundedMessageCount, messageTotalSql } from "../../data/message-counts";
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import type { ReportInclusionMessageCounts } from "../../shared/types";
 import type { AlertRuleEvaluatorV1 } from "../evaluation";
@@ -151,14 +152,14 @@ export function createD1ComplianceRegressionProvider(
            CASE WHEN period_end >= ? THEN 'comparison' ELSE 'baseline' END
              AS period_kind,
            reporter_key,
-           SUM(CASE WHEN aligned = 1 THEN count ELSE 0 END)
+           TOTAL(CASE WHEN aligned = 1 THEN count ELSE 0 END)
              AS aligned_messages,
-           SUM(count) AS evaluated_messages,
-           SUM(CASE WHEN inclusion_origin = 'authentically-included' THEN count ELSE 0 END)
+           TOTAL(count) AS evaluated_messages,
+           ${messageTotalSql("CASE WHEN inclusion_origin = 'authentically-included' THEN count ELSE 0 END")}
              AS authentically_included_messages,
-           SUM(CASE WHEN inclusion_origin = 'operator-included' THEN count ELSE 0 END)
+           ${messageTotalSql("CASE WHEN inclusion_origin = 'operator-included' THEN count ELSE 0 END")}
              AS operator_included_messages,
-           SUM(CASE WHEN inclusion_origin = 'unassessed' THEN count ELSE 0 END)
+           ${messageTotalSql("CASE WHEN inclusion_origin = 'unassessed' THEN count ELSE 0 END")}
              AS unassessed_messages
          FROM scoped
          WHERE aligned IS NOT NULL
@@ -176,7 +177,7 @@ export function createD1ComplianceRegressionProvider(
         tenantId,
         `/* compliance-regression:sources */
          SELECT report.tenant_id, row.source_ip,
-                SUM(row.count) AS failed_messages
+                ${messageTotalSql("row.count")} AS failed_messages
          FROM report
          INNER JOIN dmarc_row AS row
            ON row.tenant_id = report.tenant_id
@@ -191,7 +192,7 @@ export function createD1ComplianceRegressionProvider(
            AND lower(row.dkim_evaluated) = 'fail'
            AND lower(row.spf_evaluated) = 'fail'
          GROUP BY report.tenant_id, row.source_ip
-         ORDER BY failed_messages DESC, row.source_ip
+         ORDER BY TOTAL(row.count) DESC, row.source_ip
          LIMIT 10`,
         [domain, range.comparisonStartEpoch, range.endEpoch],
       ).all();
@@ -292,9 +293,18 @@ function reportInclusionCounts(
   const counts = { authenticallyIncluded: 0, operatorIncluded: 0, unassessed: 0 };
   for (const value of values) {
     const row = tenantRow(value, tenantId, "compliance regression reporter");
-    counts.authenticallyIncluded += optionalNonnegativeInteger(row.authentically_included_messages);
-    counts.operatorIncluded += optionalNonnegativeInteger(row.operator_included_messages);
-    counts.unassessed += optionalNonnegativeInteger(row.unassessed_messages);
+    counts.authenticallyIncluded = addMessages(
+      counts.authenticallyIncluded,
+      optionalNonnegativeInteger(row.authentically_included_messages),
+    );
+    counts.operatorIncluded = addMessages(
+      counts.operatorIncluded,
+      optionalNonnegativeInteger(row.operator_included_messages),
+    );
+    counts.unassessed = addMessages(
+      counts.unassessed,
+      optionalNonnegativeInteger(row.unassessed_messages),
+    );
   }
   return counts;
 }
@@ -309,8 +319,8 @@ function reporterPeriods(
     const row = tenantRow(value, tenantId, "compliance regression reporter");
     const measurement = {
       reporterKey: nonemptyString(row.reporter_key, "reporter key"),
-      alignedMessages: nonnegativeInteger(row.aligned_messages, "aligned messages"),
-      evaluatedMessages: nonnegativeInteger(row.evaluated_messages, "evaluated messages"),
+      alignedMessages: nonnegativeMessageWeight(row.aligned_messages, "aligned messages"),
+      evaluatedMessages: nonnegativeMessageWeight(row.evaluated_messages, "evaluated messages"),
     };
     if (measurement.alignedMessages > measurement.evaluatedMessages) {
       throw new Error("compliance regression reporter count is invalid");
@@ -319,9 +329,51 @@ function reporterPeriods(
     else if (row.period_kind === "comparison") comparison.push(measurement);
     else throw new Error("compliance regression period kind is invalid");
   }
+  const comparisonKeys = new Set(comparison.map((reporter) => reporter.reporterKey));
+  const sharedKeys = new Set(
+    baseline
+      .map((reporter) => reporter.reporterKey)
+      .filter((reporterKey) => comparisonKeys.has(reporterKey)),
+  );
   return {
-    baseline: asPeriod(baseline),
-    comparison: asPeriod(comparison),
+    baseline: asPeriod(boundedReporterMeasurements(baseline, sharedKeys)),
+    comparison: asPeriod(boundedReporterMeasurements(comparison, sharedKeys)),
+  };
+}
+
+function boundedReporterMeasurements(
+  reporters: readonly ReporterMeasurement[],
+  sharedKeys: ReadonlySet<string>,
+): readonly ReporterMeasurement[] {
+  const sharedEvaluated = reporters.reduce(
+    (sum, reporter) =>
+      sharedKeys.has(reporter.reporterKey) ? sum + reporter.evaluatedMessages : sum,
+    0,
+  );
+  const sharedScale =
+    sharedEvaluated > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER / sharedEvaluated : null;
+  return reporters.map((reporter) => {
+    if (sharedKeys.has(reporter.reporterKey)) {
+      return sharedScale === null ? reporter : scaleReporterMeasurement(reporter, sharedScale);
+    }
+    if (reporter.evaluatedMessages <= Number.MAX_SAFE_INTEGER) return reporter;
+    return scaleReporterMeasurement(reporter, Number.MAX_SAFE_INTEGER / reporter.evaluatedMessages);
+  });
+}
+
+function scaleReporterMeasurement(
+  reporter: ReporterMeasurement,
+  scale: number,
+): ReporterMeasurement {
+  const evaluatedMessages = boundedMessageCount(Math.floor(reporter.evaluatedMessages * scale));
+  const alignedMessages = Math.min(
+    evaluatedMessages,
+    boundedMessageCount(Math.round(reporter.alignedMessages * scale)),
+  );
+  return {
+    reporterKey: reporter.reporterKey,
+    alignedMessages,
+    evaluatedMessages,
   };
 }
 
@@ -427,6 +479,16 @@ function nonnegativeInteger(value: unknown, label: string): number {
     throw new Error(`${label} is invalid`);
   }
   return value as number;
+}
+
+function nonnegativeMessageWeight(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${label} is invalid`);
+  }
+  if (value <= Number.MAX_SAFE_INTEGER && !Number.isSafeInteger(value)) {
+    throw new Error(`${label} is invalid`);
+  }
+  return value;
 }
 
 function optionalNonnegativeInteger(value: unknown): number {

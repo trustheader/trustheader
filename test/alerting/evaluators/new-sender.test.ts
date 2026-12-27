@@ -1,3 +1,5 @@
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -5,6 +7,7 @@ import {
   createNewSenderEvaluator,
 } from "../../../src/alerting/evaluators/new-sender";
 import type { AlertRuleRecord } from "../../../src/alerting/repository";
+import { migratedDatabase } from "../../support/migrated-database";
 
 const now = new Date("2026-08-19T12:00:00.000Z");
 
@@ -218,7 +221,152 @@ describe("new-sender evaluator", () => {
     });
     expect(capturedSql[0]).not.toMatch(/LIMIT\s+1\b/u);
   });
+
+  it("bounds oversized stored message counts in D1 new-sender reads without overflow", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      sqlite
+        .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+        .run("tenant-a", "Tenant A", "2026-08-01T00:00:00.000Z");
+      const insertReport = sqlite.prepare(
+        `INSERT INTO report (
+           id, tenant_id, report_type, reporter_org, reporter_email,
+           external_report_id, policy_domain, period_start, period_end,
+           r2_key, schema_generation, received_at, record_count,
+           authenticity_confidence_score, authenticity_flagged,
+           authenticity_excluded_by_default, authenticity_effective_disposition
+         ) VALUES (?, 'tenant-a', 'dmarc-aggregate', 'Example Receiver',
+           'reports@receiver.example.invalid', ?, 'example.invalid',
+           1787097600, 1787184000, ?, 'rfc9990', ?, 2, ?, ?, ?, ?)`,
+      );
+      insertReport.run(
+        1,
+        "new-sender-1",
+        "raw/new-sender-1.xml",
+        "2026-08-19T06:00:00.000Z",
+        100,
+        0,
+        0,
+        "include",
+      );
+      insertReport.run(
+        2,
+        "new-sender-2",
+        "raw/new-sender-2.xml",
+        "2026-08-19T07:00:00.000Z",
+        100,
+        0,
+        0,
+        "include",
+      );
+      insertReport.run(
+        3,
+        "new-sender-3",
+        "raw/new-sender-3.xml",
+        "2026-08-19T08:00:00.000Z",
+        null,
+        null,
+        null,
+        null,
+      );
+      sqlite
+        .prepare(
+          `INSERT INTO report_authenticity_override (
+             tenant_id, report_id, override_id, decision, reason, actor, at, commit_order
+           ) VALUES ('tenant-a', 2, 'override-1', 'include', 'verified by operator', 'operator', '2026-08-19T07:05:00.000Z', 1)`,
+        )
+        .run();
+
+      const insertRow = sqlite.prepare(
+        `INSERT INTO dmarc_row (
+           tenant_id, report_id, source_ip, count, disposition,
+           dkim_evaluated, spf_evaluated, header_from
+         ) VALUES ('tenant-a', ?, ?, ?, 'none', ?, ?, 'example.invalid')`,
+      );
+      insertRow.run(1, "192.0.2.44", 9_223_372_036_854_775_807n, "pass", "pass");
+      insertRow.run(1, "192.0.2.44", 9_223_372_036_854_775_807n, "pass", "pass");
+      insertRow.run(2, "192.0.2.44", 9_223_372_036_854_775_807n, "pass", "fail");
+      insertRow.run(2, "192.0.2.44", 9_223_372_036_854_775_807n, "fail", "pass");
+      insertRow.run(3, "192.0.2.44", 9_223_372_036_854_775_807n, "fail", "fail");
+      insertRow.run(3, "192.0.2.44", 9_223_372_036_854_775_807n, "fail", "fail");
+      insertRow.run(1, "192.0.2.45", 12, "pass", "fail");
+
+      const d1Provider = createD1NewSenderProvider(sqliteD1Database(sqlite));
+      const evaluator = createNewSenderEvaluator(d1Provider);
+
+      const single = await d1Provider.load(context());
+      expect(single).toMatchObject({
+        sourceIp: "192.0.2.44",
+        messageCount: Number.MAX_SAFE_INTEGER,
+        dkimPassMessages: Number.MAX_SAFE_INTEGER,
+        spfPassMessages: Number.MAX_SAFE_INTEGER,
+        reportInclusionMessageCounts: {
+          authenticallyIncluded: Number.MAX_SAFE_INTEGER,
+          operatorIncluded: Number.MAX_SAFE_INTEGER,
+          unassessed: Number.MAX_SAFE_INTEGER,
+        },
+      });
+
+      const evaluation = await evaluator.evaluate(context());
+      expect(evaluation).toMatchObject({
+        value: Number.MAX_SAFE_INTEGER,
+        eventKey: "17:example.invalid:new-sender:192.0.2.44",
+      });
+      expect(evaluation?.additionalSignals).toEqual([
+        expect.objectContaining({
+          value: 12,
+          eventKey: "17:example.invalid:new-sender:192.0.2.45",
+        }),
+      ]);
+      expect(JSON.parse(evaluation?.additionalSignals?.[0]?.detail ?? "{}")).toMatchObject({
+        messageCount: 12,
+        authentication: {
+          dkimPassMessages: 12,
+          spfPassMessages: 0,
+        },
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
 });
+
+function sqliteD1Database(sqlite: DatabaseSync): D1Database {
+  return {
+    prepare(sql: string) {
+      let bindings: readonly unknown[] = [];
+      const statement = {
+        bind(...values: unknown[]) {
+          bindings = values;
+          return statement;
+        },
+        first() {
+          return Promise.resolve(sqlite.prepare(sql).get(...sqliteBindings(bindings)) ?? null);
+        },
+        all() {
+          return Promise.resolve({
+            results: sqlite.prepare(sql).all(...sqliteBindings(bindings)),
+          });
+        },
+      };
+      return statement;
+    },
+  } as unknown as D1Database;
+}
+
+function sqliteBindings(values: readonly unknown[]): SQLInputValue[] {
+  return values.map((value) => {
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "bigint"
+    ) {
+      return value;
+    }
+    throw new Error("test database received a non-SQL binding");
+  });
+}
 
 function context(
   config: Partial<AlertRuleRecord["config"]> = {},

@@ -3,6 +3,7 @@ import type {
   ReportAuthenticityOverrideMutationResult,
   ReportAuthenticityOverrideStore,
 } from "../api/report-authenticity";
+import { messageCountSql, messageTotalSql } from "../data/message-counts";
 import type { TenantDatabase, TenantStatement } from "../data/tenant";
 import { assertTenantScopedSql } from "../data/tenant";
 import type {
@@ -133,7 +134,7 @@ export const authenticityBaselineSql = `
     r.period_start,
     r.period_end,
     r.received_at,
-    COALESCE(SUM(d.count), 0) AS volume,
+    ${messageTotalSql("d.count")} AS volume,
     r.authenticity_provenance_source,
     r.authenticity_provenance_observed_at,
     r.authenticity_source_event_id,
@@ -240,7 +241,10 @@ export async function claimPendingAuthenticityReplay(
         report.received_at, report.period_start, report.period_end,
         detail.source_ip, detail.disposition, detail.dkim_evaluated,
         detail.spf_evaluated, '' AS provider_key,
-        detail.count AS message_count, detail.envelope_to
+        CASE
+          WHEN detail.count IS NULL THEN NULL
+          ELSE ${messageCountSql("detail.count")}
+        END AS message_count, detail.envelope_to
       FROM report_authenticity_replay AS replay
       INNER JOIN report
         ON report.tenant_id = replay.tenant_id

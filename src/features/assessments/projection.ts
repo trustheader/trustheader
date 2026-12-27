@@ -9,6 +9,7 @@ import {
   type DkimSelectorSweepHit,
 } from "../../assessment/checks/dkim/selector-sweep";
 import { scoreFindings } from "../../assessment/scoring";
+import { addMessages, boundedMessageCount } from "../../data/message-counts";
 import type { Finding, ReportInclusionMessageCounts } from "../../shared/types";
 import type { OriginAwareComplianceTrendRow, SelectorPassRateBucketRow } from "./repository";
 import type { SelectorSnapshotEvidence } from "./selector-health";
@@ -180,17 +181,17 @@ export function projectSelectorHealth(
     state.sourceIps.add(row.sourceIp);
     state.firstSeen = minimum(state.firstSeen, row.firstSeen);
     state.lastSeen = maximum(state.lastSeen, row.lastSeen);
-    addCounts(state, row.passMessages, row.totalMessages);
+    addCounts(state, row);
     addInclusionMessages(
       state.reportInclusionMessageCounts,
       row.inclusionOrigin ?? "unassessed",
       row.totalMessages,
     );
     const bucket = state.history.get(row.bucketDate) ?? {
-      passMessages: 0,
-      totalMessages: 0,
+      passWeight: 0,
+      totalWeight: 0,
     };
-    addCounts(bucket, row.passMessages, row.totalMessages);
+    addCounts(bucket, row);
     state.history.set(row.bucketDate, bucket);
   }
 
@@ -349,8 +350,8 @@ function catalogueAnchor(checkId: string): string {
 }
 
 interface MutableCounts {
-  passMessages: number;
-  totalMessages: number;
+  passWeight: number;
+  totalWeight: number;
 }
 
 interface MutableSelector extends MutableCounts {
@@ -377,8 +378,8 @@ function selectorState(
     sourceIps: new Set(),
     firstSeen: null,
     lastSeen: null,
-    passMessages: 0,
-    totalMessages: 0,
+    passWeight: 0,
+    totalWeight: 0,
     history: new Map(),
     reportInclusionMessageCounts: {
       authenticallyIncluded: 0,
@@ -401,15 +402,17 @@ function selectorHealthItem(
   const passRateHistory = Object.freeze(
     [...state.history.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([date, counts]) =>
-        Object.freeze({
+      .map(([date, counts]) => {
+        const bounded = boundedCounts(counts);
+        return Object.freeze({
           date,
-          passMessages: counts.passMessages,
-          totalMessages: counts.totalMessages,
+          passMessages: bounded.passMessages,
+          totalMessages: bounded.totalMessages,
           passRate: rate(counts),
-        } satisfies SelectorPassRatePoint),
-      ),
+        } satisfies SelectorPassRatePoint);
+      }),
   );
+  const boundedTotals = boundedCounts(state);
   const snapshotState = selectorDnsState(evidence);
   const dnsState: SelectorDnsState =
     (snapshotState !== null && snapshotState !== "present" ? snapshotState : null) ??
@@ -423,8 +426,8 @@ function selectorHealthItem(
     sourceIps: Object.freeze([...state.sourceIps].sort()),
     firstSeen: state.firstSeen,
     lastSeen: state.lastSeen,
-    passMessages: state.passMessages,
-    totalMessages: state.totalMessages,
+    passMessages: boundedTotals.passMessages,
+    totalMessages: boundedTotals.totalMessages,
     reportInclusionMessageCounts: Object.freeze({ ...state.reportInclusionMessageCounts }),
     passRate: rate(state),
     passRateHistory,
@@ -449,9 +452,13 @@ function addInclusionMessages(
   origin: "authentically-included" | "operator-included" | "unassessed",
   messages: number,
 ): void {
-  if (origin === "authentically-included") counts.authenticallyIncluded += messages;
-  else if (origin === "operator-included") counts.operatorIncluded += messages;
-  else counts.unassessed += messages;
+  if (origin === "authentically-included") {
+    counts.authenticallyIncluded = addMessages(counts.authenticallyIncluded, messages);
+  } else if (origin === "operator-included") {
+    counts.operatorIncluded = addMessages(counts.operatorIncluded, messages);
+  } else {
+    counts.unassessed = addMessages(counts.unassessed, messages);
+  }
 }
 
 function inclusionCounts(
@@ -520,27 +527,54 @@ function keyTypeLabel(keyType: string): string {
   return keyType.toUpperCase();
 }
 
-function addCounts(target: MutableCounts, passMessages: number, totalMessages: number): void {
+function addCounts(target: MutableCounts, row: SelectorPassRateBucketRow): void {
   if (
-    !Number.isSafeInteger(passMessages) ||
-    !Number.isSafeInteger(totalMessages) ||
-    passMessages < 0 ||
-    totalMessages < 0 ||
-    passMessages > totalMessages
+    !Number.isSafeInteger(row.passMessages) ||
+    !Number.isSafeInteger(row.totalMessages) ||
+    row.passMessages < 0 ||
+    row.totalMessages < 0 ||
+    row.passMessages > row.totalMessages
   ) {
     throw new Error("Selector pass-rate counts are invalid");
   }
-  target.passMessages += passMessages;
-  target.totalMessages += totalMessages;
-  if (!Number.isSafeInteger(target.passMessages) || !Number.isSafeInteger(target.totalMessages)) {
-    throw new Error("Selector pass-rate counts exceed the safe integer range");
+  const hasWeights = row.passMessageWeight !== undefined || row.totalMessageWeight !== undefined;
+  const passWeight = hasWeights ? row.passMessageWeight : row.passMessages;
+  const totalWeight = hasWeights ? row.totalMessageWeight : row.totalMessages;
+  if (
+    !isNonNegativeMessageWeight(passWeight) ||
+    !isNonNegativeMessageWeight(totalWeight) ||
+    passWeight > totalWeight
+  ) {
+    throw new Error("Selector pass-rate counts are invalid");
   }
+  target.passWeight += passWeight;
+  target.totalWeight += totalWeight;
+}
+
+function boundedCounts(counts: MutableCounts): {
+  readonly passMessages: number;
+  readonly totalMessages: number;
+} {
+  const totalMessages = boundedMessageCount(counts.totalWeight);
+  const passMessages =
+    counts.totalWeight <= Number.MAX_SAFE_INTEGER
+      ? boundedMessageCount(counts.passWeight)
+      : Math.min(
+          totalMessages,
+          boundedMessageCount(Math.round((counts.passWeight / counts.totalWeight) * totalMessages)),
+        );
+  return { passMessages, totalMessages };
+}
+
+function isNonNegativeMessageWeight(value: unknown): value is number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return false;
+  }
+  return value > Number.MAX_SAFE_INTEGER || Number.isSafeInteger(value);
 }
 
 function rate(counts: MutableCounts): number | null {
-  return counts.totalMessages === 0
-    ? null
-    : round((counts.passMessages / counts.totalMessages) * 100);
+  return counts.totalWeight === 0 ? null : round((counts.passWeight / counts.totalWeight) * 100);
 }
 
 function minimum(current: number | null, value: number): number {
