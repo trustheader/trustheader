@@ -73,7 +73,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             spec/package-lock.json
-      - uses: rknightion/.github/.github/actions/setup-just@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+      - uses: rknightion/.github/.github/actions/setup-just@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
       - run: just setup
       - name: Run formatting, lint, typecheck and policy checks
         run: just fmt-check lint gen-check typecheck policy-check
@@ -81,7 +81,7 @@ jobs:
         run: just semconv-check </dev/null
       # Page kinds, links and headings in docs/. This job runs on documentation-only pull requests.
       - name: Check the docs
-        uses: rknightion/.github/.github/actions/docs-check@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+        uses: rknightion/.github/.github/actions/docs-check@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
       - name: Test the documentation contracts
         run: just test-doc-contracts </dev/null
       - name: Run Quint formal specification check
@@ -107,7 +107,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - uses: rknightion/.github/.github/actions/setup-just@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+      - uses: rknightion/.github/.github/actions/setup-just@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
       - run: just setup
       - name: Evaluate operational alert queries
         run: just test-operational-alert-queries </dev/null
@@ -161,7 +161,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      - uses: rknightion/.github/.github/actions/setup-just@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+      - uses: rknightion/.github/.github/actions/setup-just@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
       - run: just setup
       - name: Run Docker Compose acceptance suite
         run: just compose-acceptance </dev/null
@@ -189,7 +189,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/actionlint.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/actionlint.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
 
   # zizmor fails a pull request on any finding (enforce). Pull request only: a push run uploads
   # SARIF for workflows a pull request has already checked.
@@ -199,7 +199,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/zizmor.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
     with:
       enforce: true
 
@@ -209,7 +209,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # comments on failure; a fork's token stays read-only and does not comment
-    uses: rknightion/.github/.github/workflows/dependency-review.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/dependency-review.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
 
   # Pushes to main only: both upload results to code scanning, which a fork's read-only token cannot
   # do. A release follows a successful CI run on main, so it waits for them. security.yml repeats
@@ -221,7 +221,7 @@ jobs:
       packages: read
       actions: read
       contents: read
-    uses: rknightion/.github/.github/workflows/codeql.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/codeql.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
     with:
       languages: '[{"language":"javascript-typescript","build-mode":"none"},{"language":"actions","build-mode":"none"}]'
       extra-paths-ignore: '["design/console-v2"]'
@@ -231,7 +231,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: rknightion/.github/.github/workflows/docker-security.yml@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
+    uses: rknightion/.github/.github/workflows/docker-security.yml@8151753e1ac3fba57f1a8c8935a9504509520e26 # v1.69.8
 
   # The one required check. It counts every sensor except scorecard, which only runs on a schedule
   # against the default branch (scorecard.yml) and so has no result for a commit under test.
