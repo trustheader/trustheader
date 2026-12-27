@@ -33,10 +33,7 @@ export const routes = [
 const collectionPath = "/api/v1/inbound/correspondents";
 
 interface InboundCorrespondentQualityDependencies {
-  readonly inboundSignals?: Pick<
-    InboundSignalsRepository,
-    "loadAssessability" | "getAssessability" | "loadQuality"
-  >;
+  readonly inboundSignals?: Pick<InboundSignalsRepository, "loadQuality">;
 }
 
 export async function handle(
@@ -97,14 +94,9 @@ async function loadInboundQuality(
   tenantId: string,
 ) {
   const repository = context.inboundSignals;
-  const load = repository?.loadAssessability ?? repository?.getAssessability;
-  if (repository?.loadQuality === undefined && load === undefined)
-    return unavailableInboundQuality();
+  if (repository?.loadQuality === undefined) return unavailableInboundQuality();
   try {
-    if (repository?.loadQuality !== undefined) return await repository.loadQuality(tenantId);
-    // The compatibility singleton has no trusted per-channel identity or observation counts.
-    await load?.(tenantId);
-    return unavailableInboundQuality();
+    return await repository.loadQuality(tenantId);
   } catch {
     return unavailableInboundQuality();
   }

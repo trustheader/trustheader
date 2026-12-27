@@ -49,7 +49,7 @@ and the artifact.
 | Domains | `/api/v1/domains` and `/api/v1/domains/:domain` - monitored-domain CRUD, verification, hosted SPF, MTA-STS transitions, RDAP registration and the delegation-exit bundle. |
 | Reports | `/api/v1/reports`, its detail, raw and evidence sub-routes, and the authenticity-override toggle. |
 | Failure reports | `/api/v1/failure-reports` tenant-scoped listing/detail and per-report complete raw-plus-derived deletion; domain purge is separately bounded. |
-| Report import | `/api/v1/reports/import` and `/api/v1/reports/reprocess`. |
+| Report import | `/api/v1/reports/import`, `/api/v1/reports/import-status`, and `/api/v1/reports/reprocess`. |
 | Assessments | `/api/v1/assessments` list and trigger, and `/api/v1/assessments/:runId` detail. |
 | Inbound analysis | `/api/v1/inbound/*` - opt-in inbound-copy setup, correspondent inventory, header-derived evidence, posture summaries and signals. |
 | Compliance | `/api/v1/compliance-evidence` - deterministic point-in-time posture evidence pack export. |

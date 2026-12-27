@@ -4,7 +4,6 @@ import {
   INGEST_METRICS,
   type IngestOutcome,
   type IngestStage,
-  isOpaqueSubjectKey,
   OBSERVABILITY_STACK,
 } from "./telemetry";
 
@@ -16,8 +15,6 @@ export const DURABLE_INBOX_CAPACITY_SHED_EVENT = "durable-inbox-capacity-shed" a
 export const REPORT_DETAIL_RETENTION_BACKLOG_EVENT = "report-detail-retention-backlog" as const;
 export const PRE_RESOLUTION_RETENTION_BACKLOG_EVENT = "pre-resolution-retention-backlog" as const;
 export const RETENTION_BACKLOG_EVALUATION_RANGE = "48h" as const;
-export const DOMAIN_KEY_TEMPLATE = "${domain_key}" as const;
-export const NO_REPORT_RANGE_TEMPLATE = "${established_interval}" as const;
 
 // Native processor console logs use the deployed service name. Do not mix staging or direct OTLP
 // operation records into the scheduled-job and queue populations.
@@ -50,7 +47,6 @@ export interface IngestAlertDefinition {
   readonly condition: AlertCondition;
   readonly labels: Readonly<Record<string, string>>;
   readonly annotations: Readonly<Record<string, string>>;
-  readonly requiresRuntimeDomainKey?: boolean;
 }
 
 function ratioQueries(
@@ -79,34 +75,6 @@ function ratioQueries(
     },
   ];
 }
-
-/** @deprecated Retired. This template must not be provisioned; D1 owns per-domain no-report. */
-export const NO_REPORT_ALERT_TEMPLATE: IngestAlertDefinition = {
-  stack: OBSERVABILITY_STACK,
-  uid: "dmarc-ingest-no-report",
-  title: "No report for monitored domain",
-  severity: "warning",
-  for: "0m",
-  noDataState: "Alerting",
-  errorState: "Error",
-  queries: [
-    {
-      refId: "received",
-      datasource: "logs",
-      query: metricCountQuery(INGEST_METRICS.received.name, NO_REPORT_RANGE_TEMPLATE, {
-        stage: "email",
-        domainKey: DOMAIN_KEY_TEMPLATE,
-      }),
-    },
-  ],
-  condition: { refId: "received", operator: "lt", threshold: 1, unit: "count" },
-  labels: { alert_family: "ingest", alert_kind: "no-report" },
-  annotations: {
-    summary: "No report arrived for the monitored domain in its established interval.",
-    runbook: "Inspect the email receipt, queue and storage spans for the same domain key.",
-  },
-  requiresRuntimeDomainKey: true,
-};
 
 export const UNKNOWN_SPIKE_ALERT: IngestAlertDefinition = {
   stack: OBSERVABILITY_STACK,
@@ -428,65 +396,3 @@ export const INGEST_ALERT_DEFINITIONS = Object.freeze([
   ASSESSMENT_COMPLETION_ALERT,
   WORKER_EXCEPTION_RATE_ALERT,
 ] as const);
-
-function durationForLokiRange(
-  intervalSeconds: number,
-): `${number}s` | `${number}m` | `${number}h` | `${number}d` {
-  if (
-    !Number.isSafeInteger(intervalSeconds) ||
-    intervalSeconds < 1 ||
-    intervalSeconds > 31_536_000
-  ) {
-    throw new Error(
-      "established report interval must be a whole number of seconds from 1 through 31536000",
-    );
-  }
-  if (intervalSeconds % 86_400 === 0) {
-    const days = String(intervalSeconds / 86_400) as `${number}`;
-    return `${days}d`;
-  }
-  if (intervalSeconds % 3_600 === 0) {
-    const hours = String(intervalSeconds / 3_600) as `${number}`;
-    return `${hours}h`;
-  }
-  if (intervalSeconds % 60 === 0) {
-    const minutes = String(intervalSeconds / 60) as `${number}`;
-    return `${minutes}m`;
-  }
-  const seconds = String(intervalSeconds) as `${number}`;
-  return `${seconds}s`;
-}
-
-/** @deprecated Retired along with the no-report template. Do not provision the result. */
-export function createNoReportAlert(input: {
-  readonly domainKey: string;
-  readonly intervalSeconds: number;
-}): IngestAlertDefinition {
-  if (!isOpaqueSubjectKey(input.domainKey)) {
-    throw new Error("no-report alerts require an opaque domain key");
-  }
-  const range = durationForLokiRange(input.intervalSeconds);
-  return {
-    ...NO_REPORT_ALERT_TEMPLATE,
-    uid: `${NO_REPORT_ALERT_TEMPLATE.uid}-${input.domainKey}`,
-    queries: [
-      {
-        refId: "received",
-        datasource: "logs",
-        query: metricCountQuery(INGEST_METRICS.received.name, range, {
-          stage: "email",
-          domainKey: input.domainKey,
-        }),
-      },
-    ],
-    labels: {
-      ...NO_REPORT_ALERT_TEMPLATE.labels,
-      domain_key: input.domainKey,
-    },
-    annotations: {
-      ...NO_REPORT_ALERT_TEMPLATE.annotations,
-      summary: `No report arrived for domain key ${input.domainKey} in its established interval.`,
-    },
-    requiresRuntimeDomainKey: false,
-  };
-}

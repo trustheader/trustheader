@@ -46,6 +46,7 @@ import {
   handleDeadLetters,
   handleReportArchiveRequest,
   handleReportImportRequest,
+  handleReportImportStatusRequest,
 } from "./report-import";
 import type { AssessmentListQuery, ReportListQuery } from "./repository";
 import { readJsonBody } from "./request-body";
@@ -100,6 +101,12 @@ export const API_V1_ROUTES = [
     handler: handleOverviewRequest,
   },
   { method: "GET", path: "/api/v1/reports", access: "authenticated", handler: handleListReports },
+  {
+    method: "GET",
+    path: "/api/v1/reports/import-status",
+    access: "operator",
+    handler: reportImportStatus,
+  },
   {
     method: "GET",
     path: "/api/v1/reports/:reportId",
@@ -448,14 +455,18 @@ function matchApiRoute(
   pathname: string,
 ): ApiRouteDescriptor | undefined {
   const actual = pathname.split("/").filter(Boolean);
-  return API_V1_ROUTES.find((route) => {
+  const matches = (route: ApiRouteDescriptor) => {
     if (method !== undefined && route.method !== method.toUpperCase()) return false;
     const expected = route.path.split("/").slice(1);
     return (
       expected.length === actual.length &&
       expected.every((part, index) => part.startsWith(":") || part === actual[index])
     );
-  });
+  };
+  return (
+    API_V1_ROUTES.find((route) => !route.path.includes("/:") && matches(route)) ??
+    API_V1_ROUTES.find(matches)
+  );
 }
 
 /** Resolve role data before rate limiting, without making ordinary reads depend on role storage. */
@@ -686,6 +697,21 @@ async function reportImport(
     tenantId: dependencies.tenantId,
     reports: dependencies.reportSurfaces,
     ...dependencies.reportImport,
+  });
+}
+
+async function reportImportStatus(
+  request: Request,
+  dependencies: ApiHandlerDependencies,
+): Promise<Response> {
+  if (dependencies.reportSurfaces === undefined) {
+    return apiError(500, "configuration-error", "Internal configuration error");
+  }
+  return handleReportImportStatusRequest(request, {
+    accessEnvironment: dependencies.accessEnvironment,
+    accessVerification: dependencies.accessVerification,
+    tenantId: dependencies.tenantId,
+    reports: dependencies.reportSurfaces,
   });
 }
 

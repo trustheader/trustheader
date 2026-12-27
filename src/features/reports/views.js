@@ -247,7 +247,7 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
     h(
       "p",
       null,
-      `Files are archived and queued for parsing for ${policyDomain}. Acceptance here does not mean a report has parsed successfully.`,
+      `Files are archived and queued for parsing while ${policyDomain} is selected. Acceptance here does not mean a report has parsed successfully, and the parser establishes the report type and policy domain from the payload.`,
     ),
     h(
       "label",
@@ -288,7 +288,10 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
                 ? h("p", { role: "status" }, "Uploading…")
                 : entry.state === "rejected"
                   ? h("p", { role: "alert" }, h("strong", null, "Rejected. "), entry.reason)
-                  : importOutcomeView(entry.outcome),
+                  : importOutcomeView(entry.outcome, {
+                      selectedPolicyDomain: policyDomain,
+                      parseResult: entry.parseResult,
+                    }),
             ),
           ),
         ),
@@ -690,17 +693,37 @@ function reprocessResultView(result) {
     : h("p", { role: "alert" }, h("strong", null, "Reprocess request rejected. "), result.reason);
 }
 
-function importOutcomeView(outcome) {
+function importOutcomeView(outcome, options = {}) {
+  const selectedPolicyDomain = options.selectedPolicyDomain ?? outcome.selectedPolicyDomain ?? null;
+  const parseResult = options.parseResult ?? null;
+  const resolved =
+    parseResult?.status === "resolved" && parseResult.importStatus?.state !== "pending"
+      ? parseResult.importStatus
+      : null;
+
+  if (outcome.source === "operator-upload" && outcome.queued && resolved !== null) {
+    return resolvedOperatorImportView(outcome, selectedPolicyDomain, resolved);
+  }
+
+  const isOperatorUpload = outcome.source === "operator-upload";
+  const pendingHint =
+    outcome.detectedFormat === "unknown"
+      ? "Not yet known (pending parse)"
+      : `Pending parse (pre-parse hint: ${outcome.detectedFormat})`;
+  const pendingStatusCopy =
+    parseResult?.status === "timeout"
+      ? "Still waiting for parser completion; report type and policy domain are not yet known. Check the report browser or triage shortly."
+      : parseResult?.status === "error"
+        ? `Report type and policy domain are not yet known (status check failed: ${parseResult.reason}).`
+        : isOperatorUpload
+          ? "Report type and policy domain are not yet known until parsing finishes."
+          : "The parser will process the archived bytes asynchronously.";
+
   return h(
     Fragment,
     null,
     outcome.queued
-      ? h(
-          "p",
-          { role: "status" },
-          h("strong", null, "Queued for parsing. "),
-          "The parser will process the archived bytes asynchronously.",
-        )
+      ? h("p", { role: "status" }, h("strong", null, "Queued for parsing. "), pendingStatusCopy)
       : h(
           "p",
           { role: "alert" },
@@ -712,11 +735,372 @@ function importOutcomeView(outcome) {
       null,
       outcomeField("Source", outcome.source),
       outcomeField("Archive object", outcome.objectKey),
-      outcomeField("Detected report type", outcome.detectedFormat),
+      isOperatorUpload && selectedPolicyDomain !== null
+        ? outcomeField("Selected domain", selectedPolicyDomain)
+        : null,
+      isOperatorUpload
+        ? outcomeField(
+            "Report type",
+            outcome.queued
+              ? pendingHint
+              : outcome.detectedFormat === "unknown"
+                ? "Not yet known (not parsed)"
+                : `Not parsed (pre-parse hint: ${outcome.detectedFormat})`,
+          )
+        : outcomeField("Detected report type", outcome.detectedFormat),
+      isOperatorUpload
+        ? outcomeField(
+            "Policy domain",
+            outcome.queued ? "Not yet known (pending parse)" : "Not parsed",
+          )
+        : null,
       outcomeField("Raw size", `${formatNumber(outcome.rawSize)} bytes`),
       outcomeField("SHA-256", outcome.sha256),
     ),
   );
+}
+
+function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus) {
+  if (importStatus.state === "stored") {
+    const storedDomains = uniqueNonEmpty(importStatus.reports.map((report) => report.policyDomain));
+    const duplicateItems = importStatus.triageItems.filter((item) => item.kind === "duplicate");
+    const extraTriage = importStatus.triageItems.filter(
+      (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
+    );
+    const duplicateDomains = uniqueNonEmpty(duplicateItems.map((item) => item.policyDomain));
+    const extraTriageDomains = uniqueNonEmpty(extraTriage.map((item) => item.policyDomain));
+    const parsedDomains = uniqueNonEmpty([
+      ...storedDomains,
+      ...duplicateDomains,
+      ...extraTriageDomains,
+    ]);
+    const parsedTypes = uniqueNonEmpty([
+      ...importStatus.reports.map((report) => report.reportType),
+      ...duplicateItems.map((item) => item.detectedReportType),
+      ...extraTriage.map((item) => item.detectedReportType),
+    ]);
+    const mismatchedDomains =
+      selectedPolicyDomain === null
+        ? []
+        : parsedDomains.filter(
+            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+          );
+    const linkedMismatchedDomains =
+      selectedPolicyDomain === null
+        ? []
+        : uniqueNonEmpty([...storedDomains, ...duplicateDomains]).filter(
+            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+          );
+    const hasMismatch = mismatchedDomains.length > 0;
+    const includesSelectedDomain =
+      selectedPolicyDomain !== null &&
+      parsedDomains.some((domain) => domain.toLowerCase() === selectedPolicyDomain.toLowerCase());
+    return h(
+      Fragment,
+      null,
+      hasMismatch
+        ? h(
+            "p",
+            { role: "status", "data-import-domain-mismatch": "true" },
+            h("strong", null, "Domain mismatch. "),
+            includesSelectedDomain
+              ? `Parsed as ${parsedTypes.join(", ")} covering ${parsedDomains.join(", ")}, including ${mismatchedDomains.join(", ")} outside the selected domain ${selectedPolicyDomain}.`
+              : `Parsed as ${parsedTypes.join(", ")} for ${parsedDomains.join(", ")}, not the selected domain ${selectedPolicyDomain}. The report was filed under ${storedDomains.join(", ")} rather than ${selectedPolicyDomain}.`,
+          )
+        : h(
+            "p",
+            { role: "status" },
+            h("strong", null, "Parsed and stored. "),
+            `Filed as ${parsedTypes.join(", ")} for ${storedDomains.join(", ")}.`,
+          ),
+      ...linkedMismatchedDomains.map((domain) =>
+        h(
+          "p",
+          { key: `view-domain-${domain}` },
+          h(
+            "a",
+            {
+              className: "inline-link",
+              href: `/reports?policyDomain=${encodeURIComponent(domain)}`,
+            },
+            `View reports for ${domain}`,
+          ),
+        ),
+      ),
+      duplicateItems.length === 0
+        ? null
+        : h(
+            "p",
+            { role: "status" },
+            `Additional duplicate payload items already stored: ${formatDuplicateItems(duplicateItems)}.`,
+          ),
+      extraTriage.length === 0
+        ? null
+        : h(
+            "p",
+            { role: "status" },
+            `Additional payload items in triage: ${formatTriageItems(extraTriage)}.`,
+          ),
+      h(
+        "dl",
+        null,
+        outcomeField("Source", outcome.source),
+        outcomeField("Archive object", outcome.objectKey),
+        selectedPolicyDomain === null
+          ? null
+          : outcomeField("Selected domain", selectedPolicyDomain),
+        outcomeField("Parsed report type", parsedTypes.join(", ")),
+        outcomeField("Parsed policy domain", parsedDomains.join(", ")),
+        outcomeField("Raw size", `${formatNumber(outcome.rawSize)} bytes`),
+        outcomeField("SHA-256", outcome.sha256),
+      ),
+    );
+  }
+
+  if (importStatus.state === "duplicate") {
+    const parsedDomains = uniqueNonEmpty(importStatus.triageItems.map((item) => item.policyDomain));
+    const parsedTypes = uniqueNonEmpty(
+      importStatus.triageItems.map((item) => item.detectedReportType),
+    );
+    const mismatchedDomains =
+      selectedPolicyDomain === null
+        ? []
+        : parsedDomains.filter(
+            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+          );
+    const hasMismatch = mismatchedDomains.length > 0;
+    return h(
+      Fragment,
+      null,
+      hasMismatch
+        ? h(
+            "p",
+            { role: "status", "data-import-domain-mismatch": "true" },
+            h("strong", null, "Domain mismatch (duplicate). "),
+            `Parsed as ${parsedTypes.join(", ") || "report"} for ${parsedDomains.join(", ")}, not the selected domain ${selectedPolicyDomain}. An identical report is already stored under ${parsedDomains.join(", ")}.`,
+          )
+        : h(
+            "p",
+            { role: "status" },
+            h("strong", null, "Duplicate report. "),
+            parsedDomains.length > 0
+              ? `Parsed as ${parsedTypes.join(", ") || "report"} for ${parsedDomains.join(", ")}; an identical report is already stored.`
+              : "An identical report is already stored.",
+          ),
+      ...mismatchedDomains.map((domain) =>
+        h(
+          "p",
+          { key: `view-duplicate-domain-${domain}` },
+          h(
+            "a",
+            {
+              className: "inline-link",
+              href: `/reports?policyDomain=${encodeURIComponent(domain)}`,
+            },
+            `View reports for ${domain}`,
+          ),
+        ),
+      ),
+      h(
+        "dl",
+        null,
+        outcomeField("Source", outcome.source),
+        outcomeField("Archive object", outcome.objectKey),
+        selectedPolicyDomain === null
+          ? null
+          : outcomeField("Selected domain", selectedPolicyDomain),
+        outcomeField("Parsed report type", parsedTypes.join(", ") || "Not established"),
+        outcomeField("Parsed policy domain", parsedDomains.join(", ") || "Not established"),
+        outcomeField("Raw size", `${formatNumber(outcome.rawSize)} bytes`),
+        outcomeField("SHA-256", outcome.sha256),
+      ),
+    );
+  }
+
+  if (importStatus.state === "triage") {
+    const unresolvedNonDuplicates = importStatus.triageItems.filter(
+      (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
+    );
+    const unresolvedChildFailures = unresolvedNonDuplicates.filter(
+      (item) => item.kind !== "dead-letter",
+    );
+    const resolvedNonDuplicates = importStatus.triageItems.filter(
+      (item) => item.kind !== "duplicate" && item.reprocessStatus === "resolved",
+    );
+    const duplicateItems = importStatus.triageItems.filter((item) => item.kind === "duplicate");
+    const primary =
+      unresolvedChildFailures[0] ??
+      unresolvedNonDuplicates[0] ??
+      resolvedNonDuplicates[0] ??
+      importStatus.triageItems[0] ??
+      null;
+    const remainingFailures = unresolvedNonDuplicates.filter((item) => item !== primary);
+    const triageDomains = uniqueNonEmpty(importStatus.triageItems.map((item) => item.policyDomain));
+    const triageTypes = uniqueNonEmpty(
+      importStatus.triageItems.map((item) => item.detectedReportType),
+    );
+    const duplicateDomains = uniqueNonEmpty(duplicateItems.map((item) => item.policyDomain));
+    const linkedDuplicateMismatchDomains =
+      selectedPolicyDomain === null
+        ? []
+        : duplicateDomains.filter(
+            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+          );
+    const isUnmonitored =
+      primary?.kind === "unmonitored" ||
+      unresolvedNonDuplicates.some((item) => item.kind === "unmonitored");
+    const hasMismatch =
+      selectedPolicyDomain !== null &&
+      triageDomains.some((domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase());
+    const domainSummary = triageDomains.join(", ");
+    const typeSummary = triageTypes.join(", ") || "Not classified";
+    const statusNode = isUnmonitored
+      ? h(
+          "p",
+          {
+            role: "alert",
+            ...(hasMismatch || triageDomains.length > 0
+              ? { "data-import-domain-mismatch": "true" }
+              : {}),
+          },
+          h("strong", null, "Domain mismatch (unmonitored domain). "),
+          `Parsed as ${typeSummary} for ${domainSummary || "an unmonitored domain"}, not the selected domain ${selectedPolicyDomain ?? "selected domain"}. Recorded in unmonitored triage under ${domainSummary || "that domain"} rather than filed under ${selectedPolicyDomain ?? "the selected domain"}.`,
+        )
+      : hasMismatch
+        ? h(
+            "p",
+            { role: "alert", "data-import-domain-mismatch": "true" },
+            h("strong", null, `Domain mismatch (${primary?.kind ?? "triage"}). `),
+            `Parsed for ${domainSummary}, not the selected domain ${selectedPolicyDomain}. Recorded in triage (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
+          )
+        : primary?.policyDomain
+          ? h(
+              "p",
+              { role: "alert" },
+              h("strong", null, `Recorded in triage (${primary.kind}). `),
+              `Parsed for ${primary.policyDomain} (${primary.errorCode}): ${primary.errorDetail}`,
+            )
+          : triageDomains.length > 0
+            ? h(
+                "p",
+                { role: "alert" },
+                h("strong", null, `Recorded in triage (${primary?.kind ?? "triage"}). `),
+                `A payload item failed (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
+              )
+            : h(
+                "p",
+                { role: "alert" },
+                h("strong", null, `Recorded in triage (${primary?.kind ?? "triage"}). `),
+                `No policy domain could be established from the payload (${primary?.errorCode ?? "triage"}): ${primary?.errorDetail ?? ""}`,
+              );
+
+    return h(
+      Fragment,
+      null,
+      statusNode,
+      ...linkedDuplicateMismatchDomains.map((domain) =>
+        h(
+          "p",
+          { key: `view-triage-duplicate-domain-${domain}` },
+          h(
+            "a",
+            {
+              className: "inline-link",
+              href: `/reports?policyDomain=${encodeURIComponent(domain)}`,
+            },
+            `View reports for ${domain}`,
+          ),
+        ),
+      ),
+      remainingFailures.length === 0
+        ? null
+        : h(
+            "p",
+            { role: "alert" },
+            `Additional payload items in triage: ${formatTriageItems(remainingFailures)}.`,
+          ),
+      duplicateItems.length === 0
+        ? null
+        : h(
+            "p",
+            { role: "status" },
+            `Additional duplicate payload items already stored: ${formatDuplicateItems(duplicateItems)}.`,
+          ),
+      h(
+        "dl",
+        null,
+        outcomeField("Source", outcome.source),
+        outcomeField("Archive object", outcome.objectKey),
+        selectedPolicyDomain === null
+          ? null
+          : outcomeField("Selected domain", selectedPolicyDomain),
+        outcomeField("Parsed report type", typeSummary),
+        outcomeField("Parsed policy domain", domainSummary || "Not established (unkeyed triage)"),
+        primary === null
+          ? null
+          : outcomeField(
+              "Triage detail",
+              `${primary.kind} (${primary.errorCode}): ${primary.errorDetail}`,
+            ),
+        outcomeField("Raw size", `${formatNumber(outcome.rawSize)} bytes`),
+        outcomeField("SHA-256", outcome.sha256),
+      ),
+    );
+  }
+
+  return h(
+    Fragment,
+    null,
+    h(
+      "p",
+      { role: "alert" },
+      h("strong", null, "Processing failed. "),
+      "The queued payload was dead-lettered before a report was stored.",
+    ),
+    h(
+      "dl",
+      null,
+      outcomeField("Source", outcome.source),
+      outcomeField("Archive object", outcome.objectKey),
+      selectedPolicyDomain === null ? null : outcomeField("Selected domain", selectedPolicyDomain),
+      outcomeField("Parsed report type", "Not established"),
+      outcomeField("Parsed policy domain", "Not established"),
+      outcomeField("Raw size", `${formatNumber(outcome.rawSize)} bytes`),
+      outcomeField("SHA-256", outcome.sha256),
+    ),
+  );
+}
+
+function uniqueNonEmpty(values) {
+  const seen = new Set();
+  const result = [];
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (trimmed === "" || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function formatDuplicateItems(items) {
+  return items
+    .map((item) => {
+      const type = item.detectedReportType ?? "report";
+      return item.policyDomain ? `${type} for ${item.policyDomain}` : type;
+    })
+    .join("; ");
+}
+
+function formatTriageItems(items) {
+  return items
+    .map((item) =>
+      item.policyDomain
+        ? `${item.kind} for ${item.policyDomain} (${item.errorCode})`
+        : `${item.kind} (${item.errorCode})`,
+    )
+    .join("; ");
 }
 
 function outcomeField(label, value) {

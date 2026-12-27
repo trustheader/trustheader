@@ -190,7 +190,6 @@ const OUTCOMES: readonly IngestOutcome[] = Object.values(SEMCONV_ATTRIBUTE_VALUE
 const WORKERS: readonly IngestWorker[] = ["ingest", "processor"];
 const ULID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const SUBJECT_KEY_PATTERN = /^[0-9a-f]{16}$/u;
 const SUBJECT_INPUT_MAX_LENGTH = 256;
 
 function defaultSink(): TelemetrySink {
@@ -275,10 +274,6 @@ export async function opaqueSubjectKey(
     encoder.encode(`dmarc-reporties:${kind}:v1:${normalized}`),
   );
   return bytesToHex(digest).slice(0, 16);
-}
-
-export function isOpaqueSubjectKey(value: string): boolean {
-  return SUBJECT_KEY_PATTERN.test(value);
 }
 
 async function safeSubjectKeys(

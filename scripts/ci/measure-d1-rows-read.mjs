@@ -307,7 +307,6 @@ export async function measureLocalD1RowsRead({ now = new Date() } = {}) {
   const fromDay = shiftUtcDays(toDay, -30);
   const previousFromDay = shiftUtcDays(fromDay, -30);
   const to = midnightIso(toDay);
-  const from = midnightIso(fromDay);
   const previousFrom = midnightIso(previousFromDay);
 
   const runtime = new Miniflare({
@@ -364,7 +363,6 @@ export async function measureLocalD1RowsRead({ now = new Date() } = {}) {
 
     const assessmentSource = source("src/features/assessments/repository.ts");
     const diagnosticsSource = source("src/features/diagnostics/repository.ts");
-    const diagnosticsTotals = diagnosticsTotalsMeasurement(diagnosticsSource);
     const exportSource = source("src/features/exports/source.ts");
 
     const selectorPassResult = await execute(constantSql(assessmentSource, "selectorPassRateSql"), [
@@ -382,16 +380,11 @@ export async function measureLocalD1RowsRead({ now = new Date() } = {}) {
       ],
     );
 
-    const diagnosticsResult = await execute(diagnosticsTotals.sql, [
+    const diagnosticsResult = await execute(constantSql(diagnosticsSource, "projectionTotalsSql"), [
       requiredText(diagnosticsScope.tenant_id, "diagnostics tenantId"),
-      ...diagnosticsTotals.values({
-        previousFrom,
-        from,
-        to,
-        previousFromDay,
-        fromDay,
-        toDay,
-      }),
+      previousFromDay,
+      fromDay,
+      toDay,
     ]);
 
     const windows = new Set(diagnosticsResult.results.map((row) => row.window));
@@ -462,25 +455,6 @@ function constantSql(contents, name) {
   const match = contents.match(new RegExp(`const ${name} = \`([\\s\\S]*?)\`;`, "u"));
   if (match?.[1] === undefined) throw new Error(`Unable to locate ${name}.`);
   return match[1];
-}
-
-function diagnosticsTotalsMeasurement(contents) {
-  const match = contents.match(
-    /export const DIAGNOSTICS_TOTALS_SOURCE = "(dual-read|projection)" as const;/u,
-  );
-  if (match?.[1] === "dual-read") {
-    return {
-      sql: constantSql(contents, "totalsSql"),
-      values: ({ previousFrom, from, to }) => [previousFrom, from, to],
-    };
-  }
-  if (match?.[1] === "projection") {
-    return {
-      sql: constantSql(contents, "projectionTotalsSql"),
-      values: ({ previousFromDay, fromDay, toDay }) => [previousFromDay, fromDay, toDay],
-    };
-  }
-  throw new Error("Diagnostics totals source is missing or invalid.");
 }
 
 function utcDayAfter(value) {

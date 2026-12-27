@@ -6,7 +6,7 @@ import {
   type InboundSignalsRepository,
 } from "../../src/api/modules/inbound-signals";
 import type { InboundSignal } from "../../src/features/inbound/read-model";
-import type { InboundAssessabilityState } from "../../src/features/inbound/verdict-quality";
+import type { InboundQuality } from "../../src/features/inbound/read-model-quality";
 import type { ApiHandlerDependencies } from "../../src/api/contract";
 
 const accessEnvironment = {
@@ -34,12 +34,14 @@ const newlyRegisteredSignal: InboundSignal = {
   observedAt: "2026-08-26T00:00:00.000Z",
 };
 
-const assessability: InboundAssessabilityState = {
-  tenantId: "tenant-a",
-  status: "not-assessable",
-  assessedAt: "2026-08-26T00:00:00.000Z",
-  reason: "gateway-in-path",
-  remediation: "Point the monitored domain's MX at the mailbox provider.",
+const unavailableQuality: InboundQuality = {
+  status: "unavailable",
+  channels: [],
+  eligiblePass: 0,
+  eligibleFail: 0,
+  excludedCount: 0,
+  eligibleObservationRate: null,
+  tenantScore: null,
 };
 
 describe("inbound signals API", () => {
@@ -96,36 +98,12 @@ describe("inbound signals API", () => {
       { receivingChannelId: channelB, qualityState: "unavailable" },
     ]);
   });
-  it("fails closed with a complete quality shape when only singleton assessability is available", async () => {
-    const repository: InboundSignalsRepository = {
-      listSignals: vi.fn(() => Promise.resolve([signal])),
-      loadAssessability: vi.fn(() =>
-        Promise.resolve({ ...assessability, status: "assessable" as const }),
-      ),
-    };
-    const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
-    expect(response?.status).toBe(200);
-    const body = (await response?.json()) as { data: { quality: unknown; signals: unknown[] } };
-    expect(body.data.quality).toEqual({
-      status: "unavailable",
-      channels: [],
-      eligiblePass: 0,
-      eligibleFail: 0,
-      excludedCount: 0,
-      eligibleObservationRate: null,
-      tenantScore: null,
-    });
-    expect(body.data.signals).toMatchObject([
-      { receivingChannelId: null, qualityState: "unavailable" },
-    ]);
-    expect(repository.loadAssessability).toHaveBeenCalledWith("tenant-a");
-  });
 
   it("returns extraction loss beside verdict-derived signals", async () => {
     const response = await handle(request("/api/v1/inbound/signals"), {
       ...dependencies({
         listSignals: async () => [],
-        loadAssessability: async () => null,
+        loadQuality: async () => unavailableQuality,
       }),
       inboundExtractionLoss: {
         read: async () => ({
@@ -152,7 +130,7 @@ describe("inbound signals API", () => {
   it("always includes quality state and makes score/rate exclusion visible", async () => {
     const repository: InboundSignalsRepository = {
       listSignals: vi.fn(() => Promise.resolve([signal])),
-      loadAssessability: vi.fn(() => Promise.resolve(assessability)),
+      loadQuality: vi.fn(() => Promise.resolve(unavailableQuality)),
     };
     const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
 
@@ -178,8 +156,8 @@ describe("inbound signals API", () => {
 
   it("uses an explicit unavailable quality state when no state has been recorded", async () => {
     const repository: InboundSignalsRepository = {
-      list: vi.fn(() => Promise.resolve([])),
-      getAssessability: vi.fn(() => Promise.resolve(null)),
+      listSignals: vi.fn(() => Promise.resolve([])),
+      loadQuality: vi.fn(() => Promise.resolve(unavailableQuality)),
     };
     const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
     await expect(response?.json()).resolves.toMatchObject({
@@ -202,7 +180,7 @@ describe("inbound signals API", () => {
   it("returns a bounded newly-registered observation without treating it as a platform verdict", async () => {
     const repository: InboundSignalsRepository = {
       listSignals: vi.fn(() => Promise.resolve([newlyRegisteredSignal])),
-      loadAssessability: vi.fn(() => Promise.resolve(assessability)),
+      loadQuality: vi.fn(() => Promise.resolve(unavailableQuality)),
     };
     const response = await handle(request("/api/v1/inbound/signals"), dependencies(repository));
 
@@ -226,7 +204,7 @@ describe("inbound signals API", () => {
   it("validates the read-only request before touching the repository", async () => {
     const repository: InboundSignalsRepository = {
       listSignals: vi.fn(() => Promise.resolve([])),
-      loadAssessability: vi.fn(() => Promise.resolve(null)),
+      loadQuality: vi.fn(() => Promise.resolve(unavailableQuality)),
     };
     const context = dependencies(repository);
     await expect(
@@ -240,14 +218,22 @@ describe("inbound signals API", () => {
       status: 405,
     });
     expect(repository.listSignals).not.toHaveBeenCalled();
+    expect(repository.loadQuality).not.toHaveBeenCalled();
   });
 
-  it("fails closed when root has not wired the repository", async () => {
-    await expect(handle(request("/api/v1/inbound/signals"), dependencies())).resolves.toMatchObject(
-      {
-        status: 500,
-      },
-    );
+  it("fails closed when root has not wired the full repository", async () => {
+    for (const repo of [
+      undefined,
+      { listSignals: async () => [] },
+      { loadQuality: async () => unavailableQuality },
+    ]) {
+      const response = await handle(request("/api/v1/inbound/signals"), dependencies(repo));
+      expect(response?.status).toBe(500);
+      await expect(response?.json()).resolves.toMatchObject({
+        status: "error",
+        error: { code: "configuration-error" },
+      });
+    }
   });
 
   it("does not claim to handle another path", async () => {

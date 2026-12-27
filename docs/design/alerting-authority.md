@@ -38,9 +38,10 @@ and make self-hosted product alerts depend on an external observability service.
 
 The definitions in `src/observability/alerts.ts` are operational observability definitions, not
 product alert rules. They may continue to cover Worker-pipeline health, but an externally evaluated
-firing is not evidence of a product alert event. D1 now owns per-domain no-report. The legacy
-`NO_REPORT_ALERT_TEMPLATE` and `createNoReportAlert` exports are retired and excluded from Grafana
-provisioning. Do not apply either or use them to satisfy product alert acceptance criteria.
+firing is not evidence of a product alert event. D1 owns per-domain no-report alerting; the legacy
+`NO_REPORT_ALERT_TEMPLATE` and `createNoReportAlert` exports are retired and removed from the
+codebase, and Grafana provisioning excludes product alert rules and cannot satisfy product alert
+acceptance criteria.
 
 This decision preserves the existing domain contract: D1 owns that an event fired; the tenant
 coordinator owns suppression; obligations and digest membership are snapshotted at event creation;

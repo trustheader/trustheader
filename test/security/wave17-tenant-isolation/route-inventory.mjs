@@ -184,6 +184,7 @@ export const routeInventory = [
   route("GET", "/api/v1/viewer", "viewer", "tenant-collection"),
   route("GET", "/api/v1/overview", "overview", "tenant-collection"),
   route("GET", "/api/v1/reports", "reports", "tenant-collection"),
+  route("GET", "/api/v1/reports/import-status", "report-import", "foreign-filtered-read", [200]),
   route("GET", "/api/v1/reports/:reportId", "reports", "foreign-detail", [404]),
   route("GET", "/api/v1/reports/:reportId/records", "reports", "foreign-detail", [404]),
   route("GET", "/api/v1/reports/:reportId/raw", "reports", "foreign-detail", [404]),

@@ -443,6 +443,55 @@ describe("rollout client surface", () => {
     expect(markup).toContain("dismissed from remediation, not counted as fixed");
     expect(markup).toContain('href="/sources/192.0.2.12#platform-remediation"');
   });
+
+  it("renders accessible copy controls for proposed and sender exact DNS records", () => {
+    const withDkimAndSpf = {
+      ...assessment,
+      senderRemediations: [
+        {
+          ...assessment.senderRemediations[0],
+          exactRecords: [
+            ...assessment.senderRemediations[0].exactRecords,
+            {
+              kind: "dkim-record",
+              recordName: "selector._domainkey.example.invalid",
+              recordType: "TXT",
+              value: "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA",
+              instruction: "Publish the DKIM selector record for this sender.",
+              provenance: "stored-dkim-snapshot",
+              observedAt: "2026-08-20T00:00:00.000Z",
+            },
+          ],
+        },
+      ],
+    };
+    const markup = renderDetail(withDkimAndSpf);
+
+    expect(markup).toContain('aria-label="Copy value for _dmarc.example.invalid DNS name"');
+    expect(markup).toContain('aria-label="Copy value for _dmarc.example.invalid DNS value"');
+    expect(markup).toContain('aria-label="Copy value for @ DNS name (192.0.2.11)"');
+    expect(markup).toContain('aria-label="Copy value for @ DNS value (192.0.2.11)"');
+    expect(markup).toContain(
+      'aria-label="Copy value for selector._domainkey.example.invalid DNS name (192.0.2.11)"',
+    );
+    expect(markup).toContain(
+      'aria-label="Copy value for selector._domainkey.example.invalid DNS value (192.0.2.11)"',
+    );
+    expect(markup).toContain('href="/sources/192.0.2.11#platform-remediation"');
+
+    const withoutRecords = renderDetail({
+      ...assessment,
+      nextAction: null,
+      senderRemediations: [
+        {
+          ...assessment.senderRemediations[0],
+          availability: "unavailable",
+          exactRecords: [],
+        },
+      ],
+    });
+    expect(withoutRecords).not.toContain("Copy value");
+  });
 });
 
 describe("rollout v2 findings contract", () => {

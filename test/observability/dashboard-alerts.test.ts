@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createNoReportAlert,
   DLQ_SPIKE_ALERT,
   DURABLE_INBOX_CAPACITY_SHED_ALERT,
   DURABLE_INBOX_CAPACITY_SHED_EVENT,
@@ -10,9 +9,7 @@ import {
   INGEST_DIAGNOSTICS_DASHBOARD,
   INGEST_METRICS,
   LOKI_STREAM_SELECTORS,
-  NO_REPORT_ALERT_TEMPLATE,
   OBSERVABILITY_STACK,
-  opaqueSubjectKey,
   PRE_RESOLUTION_RETENTION_BACKLOG_ALERT,
   PRE_RESOLUTION_RETENTION_BACKLOG_EVENT,
   REPORT_DETAIL_RETENTION_BACKLOG_ALERT,
@@ -21,8 +18,6 @@ import {
   TERMINAL_DLQ_FAILURE_ALERT,
   UNKNOWN_SPIKE_ALERT,
 } from "../../src/observability";
-
-const TEST_SUBJECT_KEY_SECRET = "fictional-test-only-subject-key-secret";
 
 describe("m7kni diagnostics dashboard source", () => {
   it("targets m7kni and references every emitted metric name", () => {
@@ -99,9 +94,6 @@ describe("m7kni ingest alerts", () => {
     expect(alertText).toContain(INGEST_METRICS.failed.name);
     expect(alertText).not.toContain("${domain_key}");
     expect(alertText).not.toContain("${established_interval}");
-    const retiredTemplate = JSON.stringify(NO_REPORT_ALERT_TEMPLATE);
-    expect(retiredTemplate).toContain("${domain_key}");
-    expect(retiredTemplate).toContain("${established_interval}");
     expect(TERMINAL_DLQ_FAILURE_ALERT.queries[0]?.query).toContain(
       'event="dead-letter-recording-terminal-failure"',
     );
@@ -144,28 +136,5 @@ describe("m7kni ingest alerts", () => {
       });
       expect(definition.annotations.runbook).toContain("oldestEligibleAt");
     }
-  });
-
-  it("renders a per-domain no-report rule only from an opaque key", async () => {
-    const domainKey = await opaqueSubjectKey(
-      "domain",
-      "domain.example.invalid",
-      TEST_SUBJECT_KEY_SECRET,
-    );
-    const alert = createNoReportAlert({
-      domainKey,
-      intervalSeconds: 3 * 86_400,
-    });
-    expect(alert.uid).toBe(`dmarc-ingest-no-report-${domainKey}`);
-    expect(alert.requiresRuntimeDomainKey).toBe(false);
-    expect(JSON.stringify(alert)).toContain(domainKey);
-    expect(JSON.stringify(alert)).not.toContain("domain.example.invalid");
-    expect(alert.queries[0]?.query).toContain("[3d]");
-    expect(() =>
-      createNoReportAlert({
-        domainKey: "domain.example.invalid",
-        intervalSeconds: 3 * 86_400,
-      }),
-    ).toThrow("opaque domain key");
   });
 });

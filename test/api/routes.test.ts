@@ -210,6 +210,7 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/viewer" },
       { method: "GET", path: "/api/v1/overview" },
       { method: "GET", path: "/api/v1/reports" },
+      { method: "GET", path: "/api/v1/reports/import-status" },
       { method: "GET", path: "/api/v1/reports/:reportId" },
       { method: "GET", path: "/api/v1/reports/:reportId/records" },
       { method: "GET", path: "/api/v1/reports/:reportId/raw" },

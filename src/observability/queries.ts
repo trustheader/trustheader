@@ -23,13 +23,7 @@ export const TEMPO_WORKER_QUERIES = Object.freeze({
 } as const);
 
 export type QueryRange =
-  | "$__interval"
-  | "$__range"
-  | "${established_interval}"
-  | `${number}s`
-  | `${number}m`
-  | `${number}h`
-  | `${number}d`;
+  "$__interval" | "$__range" | `${number}s` | `${number}m` | `${number}h` | `${number}d`;
 
 export interface MetricQueryFilters {
   readonly stage?: IngestStage;

@@ -112,8 +112,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
   it.each([
     ["viewer", 64],
-    ["operator", 115],
-    ["admin", 130],
+    ["operator", 116],
+    ["admin", 131],
   ])("checks every route as %s", async (role, count) => {
     const {
       sqlite,
@@ -130,7 +130,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const access = { ...READ_ACCESS, ...CHANGE_ACCESS };
       const probes = [...foreignAndCollectionProbes(identifiers), ...createOnlyProbes()];
-      expect(Object.keys(access)).toHaveLength(130);
+      expect(Object.keys(access)).toHaveLength(131);
       expect(probes.map((p) => p.key).sort()).toEqual(Object.keys(access).sort());
       expect(API_V1_ROUTES.map(routeKey).sort()).toEqual(Object.keys(access).sort());
       const caller =
@@ -474,7 +474,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(119);
+      expect(foreignProbes).toHaveLength(120);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -1137,6 +1137,13 @@ function foreignAndCollectionProbes(ids) {
       `/api/v1/reports/import?policyDomain=${ABSENT_DOMAIN}`,
       400,
       [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    filteredRequest(
+      "GET",
+      `/api/v1/reports/import-status?objectKey=${encodeURIComponent(FOREIGN_SYNTHETIC_OBJECT_KEY)}`,
+      `/api/v1/reports/import-status?objectKey=${encodeURIComponent(ABSENT_SYNTHETIC_OBJECT_KEY)}`,
+      200,
+      [FOREIGN_SYNTHETIC_OBJECT_KEY, ABSENT_SYNTHETIC_OBJECT_KEY],
     ),
     foreignJson(
       "POST",
