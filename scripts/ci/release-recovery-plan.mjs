@@ -2,7 +2,7 @@
 /* global console */
 
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import process from "node:process";
 
 const workers = [
@@ -66,12 +66,16 @@ function tagCommit(tag) {
 
 function readEvidence(filePath, tag, sha) {
   let record;
+  let fd;
   try {
-    const file = lstatSync(filePath);
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const file = fstatSync(fd);
     if (!file.isFile() || file.size > 16_384) fail("invalid evidence file");
-    record = JSON.parse(readFileSync(filePath, "utf8"));
+    record = JSON.parse(readFileSync(fd, "utf8"));
   } catch {
     fail("known-good evidence must be a readable JSON file of at most 16 KiB");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   if (
     !hasKeys(record, [

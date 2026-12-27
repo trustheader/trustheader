@@ -404,6 +404,10 @@ function isIp(value) {
 
 export function createProbeServer() {
   return createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/healthz") {
+      response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
+      return;
+    }
     if (request.method !== "POST" || request.url !== "/probe") {
       response.writeHead(404).end();
       return;

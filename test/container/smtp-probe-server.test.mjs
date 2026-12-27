@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   boundCertificateField,
   createLineReader,
+  createProbeServer,
   performSmtpDialogue,
   validateContainerInput,
 } from "../../container/smtp-probe/server.mjs";
@@ -111,6 +112,23 @@ test("STARTTLS detachment rejects buffered plaintext after the accepted reply", 
   assert.equal(await pending, "220 ready");
   assert.throws(() => reader.detach(), /unexpected plaintext/u);
   assert.equal(socket.destroyed, true);
+});
+
+test("the server exposes GET /healthz and rejects unknown routes with 404", async () => {
+  const server = createProbeServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address();
+    const health = await fetch(`http://127.0.0.1:${port}/healthz`);
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true });
+
+    const missing = await fetch(`http://127.0.0.1:${port}/unknown`);
+    assert.equal(missing.status, 404);
+    await missing.body?.cancel();
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 function input() {

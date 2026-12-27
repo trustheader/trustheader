@@ -297,7 +297,10 @@ try {
     200,
     "settings read after restart",
   );
-  assert.ok(JSON.stringify(domains).includes("example.com"));
+  assert.ok(
+    Array.isArray(domains.domains) &&
+      domains.domains.some((entry) => entry.domain === "example.com"),
+  );
   check("monitored domain survives the restart");
   failed = false;
   console.log("PASS");

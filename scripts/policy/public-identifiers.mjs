@@ -3,7 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, readFile, readlink, writeFile } from "node:fs/promises";
+import { constants, open, readFile, readlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
@@ -607,36 +607,37 @@ function optionsForPaths(options, paths) {
   };
 }
 
-async function exists(candidate) {
-  try {
-    await lstat(candidate);
-    return true;
-  } catch (error) {
-    if (error && typeof error === "object" && error.code === "ENOENT") return false;
-    throw error;
-  }
-}
-
-async function currentPaths(root) {
+function currentPaths(root) {
   const trackedAndUntracked = runGit(root, ["ls-files", "-co", "--exclude-standard", "-z"])
     .toString("utf8")
     .split("\0")
     .filter(Boolean);
   // Match checkout content, while still checking non-ignored new files before they are committed.
-  const candidates = [...new Set(trackedAndUntracked)].sort();
-  const present = await Promise.all(
-    candidates.map(async (candidate) =>
-      (await exists(path.join(root, candidate))) ? candidate : undefined,
-    ),
-  );
-  return present.filter((candidate) => candidate !== undefined);
+  return [...new Set(trackedAndUntracked)].sort();
 }
 
 // Scan the link text that Git stores without following the link. Only in-repo targets are scanned
-// independently under their own paths, if included in the current path list.
-async function currentContent(absolutePath) {
-  const info = await lstat(absolutePath);
-  return info.isSymbolicLink() ? Buffer.from(await readlink(absolutePath)) : readFile(absolutePath);
+// independently under their own paths, if included in the current path list. Returns null if the
+// tracked file is absent from the working tree.
+async function tryReadCurrentContent(absolutePath) {
+  try {
+    return Buffer.from(await readlink(absolutePath));
+  } catch (error) {
+    if (!(error && typeof error === "object" && error.code === "EINVAL")) {
+      if (error && typeof error === "object" && error.code === "ENOENT") return null;
+      throw error;
+    }
+  }
+  let handle;
+  try {
+    handle = await open(absolutePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    return await handle.readFile();
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") return null;
+    throw error;
+  } finally {
+    await handle?.close();
+  }
 }
 
 const BASELINE_SECTIONS = [
@@ -886,12 +887,25 @@ function classifyHistoryFindings(root, findings, blobContents, options) {
 export async function scanRepository(root, options = {}) {
   const absoluteRoot = path.resolve(root);
   const baselinePath = path.join(absoluteRoot, options.baselinePath ?? BASELINE_RELATIVE_PATH);
-  const baseline =
-    options.baseline !== undefined
-      ? validateBaseline(options.baseline)
-      : options.baselinePath === undefined && !(await exists(baselinePath))
-        ? EMPTY_BASELINE
-        : loadBaseline(await readFile(baselinePath));
+  let baseline;
+  if (options.baseline !== undefined) {
+    baseline = validateBaseline(options.baseline);
+  } else {
+    try {
+      baseline = loadBaseline(await readFile(baselinePath));
+    } catch (error) {
+      if (
+        options.baselinePath === undefined &&
+        error &&
+        typeof error === "object" &&
+        error.code === "ENOENT"
+      ) {
+        baseline = EMPTY_BASELINE;
+      } else {
+        throw error;
+      }
+    }
+  }
   const allowedCommits = baselineSet(baseline.commits, "commit");
   const allowedCurrent = baselineSet(baseline.current, "path");
   const findings = [];
@@ -992,9 +1006,10 @@ export async function scanRepository(root, options = {}) {
     }
   }
 
-  for (const relativePath of await currentPaths(absoluteRoot)) {
+  for (const relativePath of currentPaths(absoluteRoot)) {
+    const content = await tryReadCurrentContent(path.join(absoluteRoot, relativePath));
+    if (content === null) continue;
     coverage.currentPaths += 1;
-    const content = await currentContent(path.join(absoluteRoot, relativePath));
     const texts = decodedText(content);
     const detected = scanTextValues(texts, optionsForPaths(options, [relativePath]));
     if (texts.length > 0) coverage.currentTextPaths += 1;

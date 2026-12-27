@@ -79,9 +79,18 @@ async function cli(
       `
       import fs from "node:fs/promises";
       import { syncBuiltinESMExports } from "node:module";
+      const openFile = fs.open;
       const read = fs.readFile;
       const stat = fs.stat;
       const tokenPath = process.env.RDAP_VERIFY_TOKEN_FILE;
+      fs.open = async (file, ...rest) =>
+        file === tokenPath
+          ? {
+              stat: async () => ({ size: 15 }),
+              readFile: async () => Buffer.from("synthetic-token"),
+              close: async () => {},
+            }
+          : openFile(file, ...rest);
       fs.readFile = async (file, ...rest) => file === tokenPath ? Buffer.from("synthetic-token") : read(file, ...rest);
       fs.stat = async (file, ...rest) => file === tokenPath ? { size: 15 } : stat(file, ...rest);
       syncBuiltinESMExports();

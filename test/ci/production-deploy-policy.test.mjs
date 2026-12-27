@@ -177,4 +177,17 @@ exec("wrangler d1 migrations apply DB --remote --config /tmp/wrangler.production
     );
     expect(validateReleaseWorkflowSource(dispatched).join("\n")).toContain("workflow_run");
   });
+
+  it("checks the Cloudflare API host strictly without matching unrelated hostnames", () => {
+    const mutating = `
+const target = "prd-trustheader";
+exec("curl -X POST https://api.cloudflare.com/client/v4/accounts/example/workers");
+`;
+    const unrelatedHost = `
+const target = "prd-trustheader";
+exec("curl -X POST https://not-api.cloudflare.com.example.invalid/test");
+`;
+    expect(validateProductionMutationSurface("scripts/deploy.mjs", mutating)).not.toEqual([]);
+    expect(validateProductionMutationSurface("scripts/deploy.mjs", unrelatedHost)).toEqual([]);
+  });
 });

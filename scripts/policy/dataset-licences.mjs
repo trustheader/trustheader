@@ -2,7 +2,7 @@
 /* global console */
 
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -148,17 +148,26 @@ async function validateReviewedInput(root, entry, input, excludedScopes, reviewe
   }
   reviewedPaths.add(relativePath);
   const absolutePath = path.join(root, relativePath);
-  if (!(await exists(absolutePath))) {
-    failures.push(`${label}: reviewed input ${relativePath} does not exist.`);
-    return;
+  let handle;
+  let content;
+  try {
+    handle = await open(absolutePath, "r");
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      failures.push(`${label}: reviewed input ${relativePath} must identify a file.`);
+      return;
+    }
+    content = await handle.readFile();
+  } catch (error) {
+    if (error && typeof error === "object" && error.code === "ENOENT") {
+      failures.push(`${label}: reviewed input ${relativePath} does not exist.`);
+      return;
+    }
+    throw error;
+  } finally {
+    await handle?.close();
   }
-  if (!(await stat(absolutePath)).isFile()) {
-    failures.push(`${label}: reviewed input ${relativePath} must identify a file.`);
-    return;
-  }
-  const digest = createHash("sha256")
-    .update(await readFile(absolutePath))
-    .digest("hex");
+  const digest = createHash("sha256").update(content).digest("hex");
   if (digest !== input.sha256) {
     failures.push(
       `${label}: ${relativePath} changed since licence review (recorded ${input.sha256}, actual ${digest}). Review source, licence, acquisition mode and redistribution before updating the digest.`,
