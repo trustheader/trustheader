@@ -14,6 +14,7 @@ import {
   authenticateAccessRequest,
 } from "../security/access";
 import { accessAuthorizationFromPayload } from "../security/roles";
+import { mapBounded } from "../shared/map-bounded";
 import type { IngestMessage, ReportType } from "../shared/types";
 import {
   type ArchiveBucket,
@@ -462,28 +463,6 @@ async function archiveMetadata(archive: ReportArchiveBucket, key: string) {
   return object.customMetadata;
 }
 
-/** Bounds concurrent archive metadata lookups under the Workers 6-connection cap. */
-async function mapBounded<T, R>(
-  values: readonly T[],
-  concurrency: number,
-  operation: (value: T) => Promise<R>,
-): Promise<readonly R[]> {
-  const output: R[] = Array<R>(values.length);
-  let nextIndex = 0;
-  async function worker(): Promise<void> {
-    for (;;) {
-      const index = nextIndex;
-      nextIndex += 1;
-      if (index >= values.length) return;
-      const value = values[index];
-      if (value === undefined) return;
-      output[index] = await operation(value);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, () => worker()));
-  return output;
-}
-
 /** Admin routes expose only the dead-letter summary, never the archive identity or envelope. */
 export async function handleDeadLetters(
   request: Request,
@@ -516,6 +495,7 @@ export async function handleDeadLetters(
     const rows = await deadLetters.read(tenantId, id, before);
     if (id !== null && !rows.length) return reportResourceNotFound();
     const pageRows = rows.slice(0, 20);
+    // Bounds archive metadata lookups under the Workers 6-connection cap.
     const inspected = await mapBounded(pageRows, 4, async (row) => {
       const metadata = await archiveMetadata(reportImport.archive, row.r2_key);
       const message =

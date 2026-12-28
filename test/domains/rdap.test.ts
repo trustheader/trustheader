@@ -336,6 +336,46 @@ describe("RDAP client", () => {
     expect(sleep).toHaveBeenLastCalledWith(3_000);
   });
 
+  it("groups domains by registry host, so TLDs run by one registry share a group", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      json({
+        services: [
+          [["info"], ["https://rdap.identitydigital.services/rdap/"]],
+          [["net"], ["https://registry.example.invalid/net/"]],
+          [["com"], ["https://registry.example.invalid/com/"]],
+        ],
+      }),
+    );
+
+    await expect(
+      createRdapClient({ fetch: fetcher }).groupByRegistry([
+        "one.io",
+        "two.com",
+        "three.info",
+        "four.net",
+        "five.invalid",
+      ]),
+    ).resolves.toEqual([["one.io", "three.info"], ["two.com", "four.net"], ["five.invalid"]]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps every domain in one group when the bootstrap is unavailable", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+
+    await expect(
+      createRdapClient({ fetch: fetcher }).groupByRegistry(["one.io", "two.com"]),
+    ).resolves.toEqual([["one.io", "two.com"]]);
+  });
+
+  it.each([[[]], [["one.io"]]])("does not fetch the bootstrap to group %j", async (domains) => {
+    const fetcher = vi.fn<typeof fetch>();
+
+    await expect(createRdapClient({ fetch: fetcher }).groupByRegistry(domains)).resolves.toEqual([
+      domains,
+    ]);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it("rejects a response above the hard byte ceiling", async () => {
     const oversized = new Response("{}", {
       headers: { "content-length": "524289" },

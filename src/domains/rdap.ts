@@ -55,6 +55,12 @@ export interface RegistrationState {
 
 export interface RdapClient {
   lookup(domain: string): Promise<RegistrationState>;
+  /**
+   * Groups domains by the registry host that answers for them, in input order, so a
+   * caller can look up different registries at once and keep each one serial. All the
+   * domains share one group when the bootstrap is unavailable.
+   */
+  groupByRegistry(domains: readonly string[]): Promise<readonly (readonly string[])[]>;
 }
 
 /**
@@ -102,6 +108,24 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
     ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
   const hostCooldowns = new Map<string, number>();
   return {
+    async groupByRegistry(domains) {
+      if (domains.length < 2) return [domains];
+      let bootstrap: Bootstrap;
+      try {
+        bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep, hostCooldowns);
+      } catch {
+        return [domains];
+      }
+      const groups = new Map<string, string[]>();
+      for (const domain of domains) {
+        const baseUrl = registryBaseUrl(bootstrap, domain);
+        const host = baseUrl === null ? "" : new URL(baseUrl).host;
+        const group = groups.get(host);
+        if (group === undefined) groups.set(host, [domain]);
+        else group.push(domain);
+      }
+      return [...groups.values()];
+    },
     async lookup(domain) {
       const monitored = parseDomain(domain);
       if (monitored === null) throw new Error("RDAP domain is invalid");
@@ -131,8 +155,7 @@ export function createRdapClient(options: RdapClientOptions = {}): RdapClient {
         }
         lookupKind = "bootstrap";
         const bootstrap = await loadBootstrap(fetcher, options.cache, now, sleep, hostCooldowns);
-        const baseUrl =
-          authoritativeBaseUrl(bootstrap, normalized) ?? authoritativeOverrideBaseUrl(normalized);
+        const baseUrl = registryBaseUrl(bootstrap, normalized);
         if (baseUrl === null) {
           const tld = topLevelDomain(normalized);
           if (tld === null) throw new Error("RDAP domain is invalid");
@@ -296,6 +319,10 @@ function parseBootstrap(value: unknown): Bootstrap {
   }
   if (services.length === 0) throw new Error("IANA bootstrap has no usable services");
   return { services };
+}
+
+function registryBaseUrl(bootstrap: Bootstrap, domain: string): string | null {
+  return authoritativeBaseUrl(bootstrap, domain) ?? authoritativeOverrideBaseUrl(domain);
 }
 
 function authoritativeBaseUrl(bootstrap: Bootstrap, domain: string): string | null {

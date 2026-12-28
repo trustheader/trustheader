@@ -130,6 +130,7 @@ import { resolveStoreFirstSecret, type SecretSource } from "../security/access";
 import { ExternalDependencyFailure } from "../shared/errors";
 import { defaultFetch } from "../shared/fetcher";
 import { correlationFromR2Key, createOperationContext } from "../shared/logging";
+import { mapBounded } from "../shared/map-bounded";
 import { createResolver, type Resolver } from "../shared/resolver";
 import {
   createD1DetailRetentionDatabase,
@@ -338,6 +339,11 @@ function scheduledExportFailure(error: unknown, startedAt: number, cron: string)
 
 export const MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT = 32;
 
+// Each check waits on one connection at a time, so together these fill the six that a
+// Worker may have waiting. Any more would queue, and fetch timeouts run while queued.
+const PORTFOLIO_REGISTRY_CONCURRENCY = 3;
+const PORTFOLIO_DEPENDENCY_CONCURRENCY = 3;
+
 export interface PortfolioMonitoringResult {
   readonly tenants: number;
   readonly domains: number;
@@ -354,6 +360,8 @@ export interface PortfolioMonitoringDependencies {
   readonly listActiveDomains: (tenantId: string) => Promise<readonly string[]>;
   readonly readRotationOffset: (tenantId: string) => Promise<number>;
   readonly writeRotationOffset: (tenantId: string, nextOffset: number) => Promise<void>;
+  /** Domains in one group share a registry and are looked up one at a time. */
+  readonly groupByRegistry: (domains: readonly string[]) => Promise<readonly (readonly string[])[]>;
   /** `isStopped` turns true once the run has stopped waiting for this check. */
   readonly refreshRegistration: (
     tenantId: string,
@@ -369,9 +377,9 @@ export interface PortfolioMonitoringDependencies {
 }
 
 /**
- * Runs registration lookups and dependency checks in two lanes, each deliberately
- * serial. RDAP and DNS providers are shared infrastructure, so neither sees
- * concurrent domains, but a rate-limited registry no longer holds up DNS work.
+ * Runs registration lookups and dependency checks side by side. Registries are shared
+ * and rate-limited, so each one sees a single lookup at a time, but a slow registry
+ * holds up neither the others nor the DNS work. Dependency checks are few at a time.
  *
  * At `stopAfterMs` the run abandons the checks in progress and returns, which leaves
  * the caller time to record skipped domains and wake alert evaluation.
@@ -438,16 +446,16 @@ async function runPortfolioLanes(
         return domain;
       },
     );
-    let registrationsAttempted = 0;
-    let dependenciesAttempted = 0;
+    const registrationsAttempted = new Set<string>();
+    const dependenciesAttempted = new Set<string>();
     let lanesHalted = false;
     // An abandoned check may settle later. It must not change the reported result.
     const halted = () => lanesHalted || isStopped();
-    const registrationLane = async () => {
-      for (const domain of selected) {
+    const registryLane = async (registryDomains: readonly string[]) => {
+      for (const domain of registryDomains) {
         if (halted()) return;
         checkBudget?.();
-        registrationsAttempted += 1;
+        registrationsAttempted.add(domain);
         domains += 1;
         try {
           const outcome = await dependencies.refreshRegistration(tenantId, domain, isStopped);
@@ -467,27 +475,32 @@ async function runPortfolioLanes(
         }
       }
     };
-    const dependencyLane = async () => {
-      for (const domain of selected) {
+    const checkRegistrations = async () => {
+      const groups = await dependencies.groupByRegistry(selected);
+      await mapBounded(groups, PORTFOLIO_REGISTRY_CONCURRENCY, registryLane);
+    };
+    const checkDependency = async (domain: string) => {
+      if (halted()) return;
+      dependenciesAttempted.add(domain);
+      try {
+        const states = await dependencies.checkDependencies(tenantId, domain, isStopped);
         if (halted()) return;
-        dependenciesAttempted += 1;
-        try {
-          const states = await dependencies.checkDependencies(tenantId, domain, isStopped);
-          if (halted()) return;
-          if (states?.some(({ status }) => status === "transient-unreachable")) {
-            dependencyUnavailable += 1;
-          }
-          alertEvaluationRequired ||= states?.some(dependencyTransitioned) ?? false;
-        } catch (error: unknown) {
-          if (halted()) return;
-          if (error instanceof ProcessorJobTimeout) throw error;
+        if (states?.some(({ status }) => status === "transient-unreachable")) {
           dependencyUnavailable += 1;
         }
+        alertEvaluationRequired ||= states?.some(dependencyTransitioned) ?? false;
+      } catch (error: unknown) {
+        if (halted()) return;
+        if (error instanceof ProcessorJobTimeout) throw error;
+        dependencyUnavailable += 1;
       }
     };
     try {
       const finished = await Promise.race([
-        Promise.all([registrationLane(), dependencyLane()]).then(() => !isStopped()),
+        Promise.all([
+          checkRegistrations(),
+          mapBounded(selected, PORTFOLIO_DEPENDENCY_CONCURRENCY, checkDependency),
+        ]).then(() => !isStopped()),
         stop.then(() => false),
       ]);
       if (!finished) stoppedEarly = true;
@@ -496,8 +509,12 @@ async function runPortfolioLanes(
       }
     } finally {
       lanesHalted = true;
-      // The slower lane sets the pace, so the next run repeats a domain rather than miss one.
-      const attempted = Math.min(registrationsAttempted, dependenciesAttempted);
+      // Resume at the first domain missing either check, so the next run repeats a domain
+      // rather than miss one.
+      const missed = selected.findIndex(
+        (domain) => !registrationsAttempted.has(domain) || !dependenciesAttempted.has(domain),
+      );
+      const attempted = missed === -1 ? selected.length : missed;
       if (candidates.length > 0 && attempted > 0) {
         await dependencies.writeRotationOffset(
           tenantId,
@@ -637,6 +654,7 @@ export async function runScheduledPortfolioMonitoring(
     async writeRotationOffset(tenantId, nextOffset) {
       await env.CACHE.put(portfolioRotationKey(tenantId), String(nextOffset));
     },
+    groupByRegistry: (domains) => rdap.groupByRegistry(domains),
     async refreshRegistration(tenantId, domain, isStopped) {
       const outcome = await refreshRegistration(tenantId, domain, isStopped);
       // The refresh has saved its result, but a stopped run no longer reads it.
