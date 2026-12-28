@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT,
@@ -6,16 +6,16 @@ import {
 } from "../../src/workers/processor";
 
 describe("scheduled portfolio monitoring", () => {
-  it("runs tenants and domains sequentially within the per-tenant bound", async () => {
+  it("keeps each external provider serial within the per-tenant bound", async () => {
     const events: string[] = [];
-    let active = 0;
-    let maximumActive = 0;
-    const work = async (event: string) => {
-      active += 1;
-      maximumActive = Math.max(maximumActive, active);
-      events.push(event);
+    const active = { registration: 0, dependencies: 0 };
+    const maximumActive = { registration: 0, dependencies: 0 };
+    const work = async (provider: "registration" | "dependencies", target: string) => {
+      active[provider] += 1;
+      maximumActive[provider] = Math.max(maximumActive[provider], active[provider]);
+      events.push(`${provider}:${target}`);
       await Promise.resolve();
-      active -= 1;
+      active[provider] -= 1;
     };
 
     const result = await runPortfolioMonitoring({
@@ -28,16 +28,16 @@ describe("scheduled portfolio monitoring", () => {
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
       refreshRegistration: async (tenantId, domain) => {
-        await work(`registration:${tenantId}:${domain}`);
+        await work("registration", `${tenantId}:${domain}`);
         return undefined;
       },
       checkDependencies: async (tenantId, domain) => {
-        await work(`dependencies:${tenantId}:${domain}`);
+        await work("dependencies", `${tenantId}:${domain}`);
       },
       scheduleAlertEvaluation: async () => undefined,
     });
 
-    expect(maximumActive).toBe(1);
+    expect(maximumActive).toEqual({ registration: 1, dependencies: 1 });
     expect(result).toEqual({
       tenants: 2,
       domains: MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT * 2,
@@ -45,6 +45,7 @@ describe("scheduled portfolio monitoring", () => {
       registrationUnavailable: 0,
       dependencyUnavailable: 0,
       truncatedTenants: 2,
+      stoppedEarly: false,
     });
     expect(events.slice(0, 4)).toEqual([
       "registration:tenant-a:tenant-a-0.example",
@@ -80,6 +81,7 @@ describe("scheduled portfolio monitoring", () => {
       registrationUnavailable: 1,
       dependencyUnavailable: 1,
       truncatedTenants: 0,
+      stoppedEarly: false,
     });
     expect(visited).toEqual([
       "dependencies:first.example",
@@ -116,6 +118,7 @@ describe("scheduled portfolio monitoring", () => {
       registrationUnavailable: 3,
       dependencyUnavailable: 0,
       truncatedTenants: 0,
+      stoppedEarly: false,
     });
   });
 
@@ -298,4 +301,86 @@ describe("scheduled portfolio monitoring", () => {
     expect(writes).toBe(0);
     expect(offset).toBe(2);
   });
+
+  it("finishes dependency checks while a rate-limited registry is backing off", async () => {
+    vi.useFakeTimers();
+    try {
+      const candidates = Array.from({ length: 6 }, (_, index) => `d${String(index)}.example`);
+      const checked: string[] = [];
+      const run = runPortfolioMonitoring({
+        listTenantIds: async () => ["tenant-a"],
+        listActiveDomains: async () => candidates,
+        readRotationOffset: async () => 0,
+        writeRotationOffset: async () => undefined,
+        refreshRegistration: async (_tenantId, domain) => {
+          await delay(domain === "d0.example" ? 1_000 : 10);
+          return undefined;
+        },
+        checkDependencies: async (_tenantId, domain) => {
+          await delay(100);
+          checked.push(domain);
+          return undefined;
+        },
+        scheduleAlertEvaluation: async () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(700);
+      expect(checked).toEqual(candidates);
+      await vi.runAllTimersAsync();
+      await expect(run).resolves.toMatchObject({ domains: 6, stoppedEarly: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops cleanly with a lookup in progress and still wakes alerts for finished work", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      const listed: string[] = [];
+      let offset = 0;
+      const run = runPortfolioMonitoring(
+        {
+          listTenantIds: async () => ["tenant-a", "tenant-b"],
+          listActiveDomains: async (tenantId) => {
+            listed.push(tenantId);
+            return ["d0.example", "d1.example", "d2.example"];
+          },
+          readRotationOffset: async () => 0,
+          writeRotationOffset: async (_tenantId, nextOffset) => {
+            offset = nextOffset;
+          },
+          refreshRegistration: async (_tenantId, domain) => {
+            calls.push(domain);
+            if (domain === "d0.example") return true;
+            await delay(10_000);
+            return "unavailable";
+          },
+          checkDependencies: async () => undefined,
+          scheduleAlertEvaluation: async (tenantId) => {
+            calls.push(`wake:${tenantId}`);
+          },
+        },
+        undefined,
+        1_000,
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(run).resolves.toMatchObject({
+        domains: 2,
+        registrationUnavailable: 0,
+        stoppedEarly: true,
+      });
+      // The late answer for the abandoned lookup must not start the next domain.
+      await vi.runAllTimersAsync();
+      expect(calls).toEqual(["d0.example", "d1.example", "wake:tenant-a"]);
+      expect(offset).toBe(2);
+      // The second tenant is listed so its domains can be recorded as skipped.
+      expect(listed).toEqual(["tenant-a", "tenant-b"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}

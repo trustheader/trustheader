@@ -185,6 +185,7 @@ describe("processor cold PSL registration wiring", () => {
         registrationUnavailable: 0,
         dependencyUnavailable: 0,
         truncatedTenants: 0,
+        stoppedEarly: false,
       });
       expect(
         db
@@ -216,6 +217,32 @@ describe("processor cold PSL registration wiring", () => {
         { tenant_id: "tenant-b", domain: "child.source.invalid", is_active: 0 },
       ]);
     } finally {
+      db.close();
+    }
+  });
+
+  it("records a registration lookup abandoned at the stop time as skipped", async () => {
+    vi.resetModules();
+    const { runScheduledPortfolioMonitoring } = await import("../../src/workers/processor");
+    const { db, env } = registrationFixture();
+    const respond = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(input instanceof Request ? input.url : input.toString()).hostname ===
+      "registry.example.invalid"
+        ? new Promise<Response>(() => undefined)
+        : respond(input, init),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      db.exec("UPDATE monitored_domain SET is_active = 0 WHERE domain <> 'child.source.invalid'");
+      const run = runScheduledPortfolioMonitoring(env);
+      await vi.runAllTimersAsync();
+      expect(await run).toMatchObject({ domains: 1, stoppedEarly: true });
+      expect(
+        db.prepare("SELECT tenant_id,domain,outcome FROM registration_refresh_outcome").all(),
+      ).toEqual([{ tenant_id: "tenant-a", domain: "child.source.invalid", outcome: "skipped" }]);
+    } finally {
+      vi.useRealTimers();
       db.close();
     }
   });

@@ -345,6 +345,8 @@ export interface PortfolioMonitoringResult {
   readonly registrationUnavailable: number;
   readonly dependencyUnavailable: number;
   readonly truncatedTenants: number;
+  /** The run reached its stop time with checks still to do. */
+  readonly stoppedEarly: boolean;
 }
 
 export interface PortfolioMonitoringDependencies {
@@ -364,13 +366,39 @@ export interface PortfolioMonitoringDependencies {
 }
 
 /**
- * Keeps external portfolio checks deliberately serial. RDAP and DNS providers
- * are shared infrastructure, and one tenant must not occupy an unbounded cron
- * invocation merely because its portfolio grew.
+ * Runs registration lookups and dependency checks in two lanes, each deliberately
+ * serial. RDAP and DNS providers are shared infrastructure, so neither sees
+ * concurrent domains, but a rate-limited registry no longer holds up DNS work.
+ *
+ * At `stopAfterMs` the run abandons the checks in progress and returns, which leaves
+ * the caller time to record skipped domains and wake alert evaluation.
  */
 export async function runPortfolioMonitoring(
   dependencies: PortfolioMonitoringDependencies,
   checkBudget?: () => void,
+  stopAfterMs?: number,
+): Promise<PortfolioMonitoringResult> {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = new Promise<void>((resolve) => {
+    if (stopAfterMs === undefined) return;
+    timer = setTimeout(() => {
+      stopped = true;
+      resolve();
+    }, stopAfterMs);
+  });
+  try {
+    return await runPortfolioLanes(dependencies, checkBudget, stop, () => stopped);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runPortfolioLanes(
+  dependencies: PortfolioMonitoringDependencies,
+  checkBudget: (() => void) | undefined,
+  stop: Promise<void>,
+  isStopped: () => boolean,
 ): Promise<PortfolioMonitoringResult> {
   const tenantIds = await dependencies.listTenantIds();
   let domains = 0;
@@ -378,8 +406,15 @@ export async function runPortfolioMonitoring(
   let registrationUnavailable = 0;
   let dependencyUnavailable = 0;
   let truncatedTenants = 0;
+  let stoppedEarly = false;
   for (const tenantId of tenantIds) {
     checkBudget?.();
+    if (isStopped()) {
+      // Listing the domains lets the caller record them as skipped.
+      stoppedEarly = true;
+      await dependencies.listActiveDomains(tenantId);
+      continue;
+    }
     let alertEvaluationRequired = false;
     const candidates = [...(await dependencies.listActiveDomains(tenantId))].sort();
     if (candidates.length > MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT) truncatedTenants += 1;
@@ -396,28 +431,42 @@ export async function runPortfolioMonitoring(
         return domain;
       },
     );
-    let attempted = 0;
-    try {
+    let registrationsAttempted = 0;
+    let dependenciesAttempted = 0;
+    let lanesHalted = false;
+    // An abandoned check may settle later. It must not change the reported result.
+    const halted = () => lanesHalted || isStopped();
+    const registrationLane = async () => {
       for (const domain of selected) {
+        if (halted()) return;
         checkBudget?.();
-        attempted += 1;
+        registrationsAttempted += 1;
         domains += 1;
         try {
-          const registrationResult = await dependencies.refreshRegistration(tenantId, domain);
-          if (registrationResult === "no-rdap-service") registrationNoRdapService += 1;
+          const outcome = await dependencies.refreshRegistration(tenantId, domain);
+          if (halted()) return;
+          if (outcome === "no-rdap-service") registrationNoRdapService += 1;
           else if (
-            registrationResult === "unavailable" ||
-            registrationResult === "permanent-failure" ||
-            registrationResult === "not-found"
+            outcome === "unavailable" ||
+            outcome === "permanent-failure" ||
+            outcome === "not-found"
           )
             registrationUnavailable += 1;
-          else alertEvaluationRequired ||= registrationResult === true;
+          else alertEvaluationRequired ||= outcome === true;
         } catch (error: unknown) {
+          if (halted()) return;
           if (error instanceof ProcessorJobTimeout) throw error;
           registrationUnavailable += 1;
         }
+      }
+    };
+    const dependencyLane = async () => {
+      for (const domain of selected) {
+        if (halted()) return;
+        dependenciesAttempted += 1;
         try {
           const states = await dependencies.checkDependencies(tenantId, domain);
+          if (halted()) return;
           if (states?.some(({ status }) => status === "transient-unreachable")) {
             dependencyUnavailable += 1;
           }
@@ -426,14 +475,25 @@ export async function runPortfolioMonitoring(
               (state) => state.previousStatus !== null && state.previousStatus !== state.status,
             ) ?? false;
         } catch (error: unknown) {
+          if (halted()) return;
           if (error instanceof ProcessorJobTimeout) throw error;
           dependencyUnavailable += 1;
         }
       }
+    };
+    try {
+      const finished = await Promise.race([
+        Promise.all([registrationLane(), dependencyLane()]).then(() => !isStopped()),
+        stop.then(() => false),
+      ]);
+      if (!finished) stoppedEarly = true;
       if (alertEvaluationRequired) {
         await dependencies.scheduleAlertEvaluation(tenantId);
       }
     } finally {
+      lanesHalted = true;
+      // The slower lane sets the pace, so the next run repeats a domain rather than miss one.
+      const attempted = Math.min(registrationsAttempted, dependenciesAttempted);
       if (candidates.length > 0 && attempted > 0) {
         await dependencies.writeRotationOffset(
           tenantId,
@@ -449,6 +509,7 @@ export async function runPortfolioMonitoring(
     registrationUnavailable,
     dependencyUnavailable,
     truncatedTenants,
+    stoppedEarly,
   };
 }
 
@@ -516,15 +577,20 @@ export async function runScheduledPortfolioMonitoring(
       await env.CACHE.put(portfolioRotationKey(tenantId), String(nextOffset));
     },
     async refreshRegistration(tenantId, domain) {
-      const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
-      attempted.add(domain);
-      attemptedRegistrationDomains.set(tenantId, attempted);
+      // Mark the domain once it has an outcome, so a lookup abandoned at the stop time
+      // is recorded as skipped.
+      const markAttempted = () => {
+        const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
+        attempted.add(domain);
+        attemptedRegistrationDomains.set(tenantId, attempted);
+      };
       const observedAt = new Date();
       const recordedAt = observedAt.toISOString();
       let expiresAt: string | null;
       try {
         const state = await rdap.lookup(domain);
         const changedFields = await registration.save(tenantId, domain, state, recordedAt);
+        markAttempted();
         if (changedFields.length > 0)
           return changedFields.some((field) => field !== "initial-observation");
         expiresAt = state.expiryAt;
@@ -532,7 +598,9 @@ export async function runScheduledPortfolioMonitoring(
         const outcome = registrationRefreshOutcomeFor(error);
         try {
           await registration.recordOutcome(tenantId, domain, outcome, recordedAt);
+          markAttempted();
         } catch (outcomeError) {
+          markAttempted();
           outcomePersistenceFailure ??= outcomeError;
           failedOutcomeTenants.add(tenantId);
           throw outcomeError;
@@ -559,7 +627,7 @@ export async function runScheduledPortfolioMonitoring(
         .scheduleNextRun("alert-evaluation", Date.now(), "portfolio");
     },
   };
-  const result = await runPortfolioMonitoring(dependencies, checkBudget);
+  const result = await runPortfolioMonitoring(dependencies, checkBudget, PORTFOLIO_STOP_AFTER_MS);
   if (outcomePersistenceFailure !== null) throw outcomePersistenceFailure;
   for (const tenantId of activeDomainsByTenant.keys()) {
     await recordSkippedRegistrations(tenantId);
@@ -600,6 +668,8 @@ const MAX_DAILY_JOB_WAIT_MS = 14 * 60_000;
 const SHORT_DAILY_JOB_MS = 15_000;
 const MEDIUM_DAILY_JOB_MS = 35_000;
 const LONG_DAILY_JOB_MS = 75_000;
+// Leave time inside the portfolio job's budget to record skipped domains and wake alerts.
+const PORTFOLIO_STOP_AFTER_MS = LONG_DAILY_JOB_MS - 15_000;
 
 async function withDailyJobBudget<T>(
   budgetMs: number,
@@ -849,16 +919,19 @@ const DAILY_JOBS: readonly DailyJob[] = [
         dependencyUnavailable,
         domains,
         truncatedTenants,
+        stoppedEarly,
       } = result;
       logProcessorCompletion(
         "portfolio-monitoring-completed",
         { cron, ...result },
         registrationNoRdapService === 0 &&
           registrationUnavailable === 0 &&
-          dependencyUnavailable === 0
+          dependencyUnavailable === 0 &&
+          !stoppedEarly
           ? "info"
           : "warn",
       );
+      if (stoppedEarly) return { failure: "incomplete" };
       if (
         dependencyUnavailable > 0 ||
         truncatedTenants > 0 ||
