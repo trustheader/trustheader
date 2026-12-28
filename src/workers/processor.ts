@@ -569,6 +569,51 @@ export async function runScheduledPortfolioMonitoring(
     if ((await closedOut.promise) && !failedOutcomeTenants.has(tenantId))
       await wakeAlertEvaluation(tenantId);
   }
+  const refreshRegistration: PortfolioMonitoringDependencies["refreshRegistration"] = async (
+    tenantId,
+    domain,
+    isStopped,
+  ) => {
+    // Mark the domain once it has an outcome, so a lookup abandoned at the stop time
+    // is recorded as skipped.
+    const markAttempted = () => {
+      const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
+      attempted.add(domain);
+      attemptedRegistrationDomains.set(tenantId, attempted);
+    };
+    const observedAt = new Date();
+    const recordedAt = observedAt.toISOString();
+    let expiresAt: string | null;
+    try {
+      const state = await rdap.lookup(domain);
+      // The run records this domain as skipped, so a late answer must not replace that.
+      if (isStopped()) return undefined;
+      const changedFields = await registration.save(tenantId, domain, state, recordedAt);
+      markAttempted();
+      if (changedFields.length > 0)
+        return changedFields.some((field) => field !== "initial-observation");
+      expiresAt = state.expiryAt;
+    } catch (error) {
+      if (isStopped()) return undefined;
+      const outcome = registrationRefreshOutcomeFor(error);
+      try {
+        await registration.recordOutcome(tenantId, domain, outcome, recordedAt);
+        markAttempted();
+      } catch (outcomeError) {
+        markAttempted();
+        outcomePersistenceFailure ??= outcomeError;
+        failedOutcomeTenants.add(tenantId);
+        throw outcomeError;
+      }
+      return outcome;
+    }
+    // A save that outlasts the stop still needs its expiry wake.
+    if (!isStopped()) checkBudget?.();
+    return (
+      expiresAt !== null &&
+      (await shouldWakeRegistrationExpiry(env.DB, tenantId, domain, expiresAt, observedAt))
+    );
+  };
   const dependencies: PortfolioMonitoringDependencies = {
     async listTenantIds() {
       const result = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
@@ -593,48 +638,10 @@ export async function runScheduledPortfolioMonitoring(
       await env.CACHE.put(portfolioRotationKey(tenantId), String(nextOffset));
     },
     async refreshRegistration(tenantId, domain, isStopped) {
-      // Mark the domain once it has an outcome, so a lookup abandoned at the stop time
-      // is recorded as skipped.
-      const markAttempted = () => {
-        const attempted = attemptedRegistrationDomains.get(tenantId) ?? new Set<string>();
-        attempted.add(domain);
-        attemptedRegistrationDomains.set(tenantId, attempted);
-      };
-      const observedAt = new Date();
-      const recordedAt = observedAt.toISOString();
-      let expiresAt: string | null;
-      try {
-        const state = await rdap.lookup(domain);
-        // The run records this domain as skipped, so a late answer must not replace that.
-        if (isStopped()) return undefined;
-        const changedFields = await registration.save(tenantId, domain, state, recordedAt);
-        markAttempted();
-        if (changedFields.length > 0) {
-          const changed = changedFields.some((field) => field !== "initial-observation");
-          // The run stopped during the save and no longer reads this result.
-          if (changed && isStopped()) await wakeAfterCloseOut(tenantId);
-          return changed;
-        }
-        expiresAt = state.expiryAt;
-      } catch (error) {
-        if (isStopped()) return undefined;
-        const outcome = registrationRefreshOutcomeFor(error);
-        try {
-          await registration.recordOutcome(tenantId, domain, outcome, recordedAt);
-          markAttempted();
-        } catch (outcomeError) {
-          markAttempted();
-          outcomePersistenceFailure ??= outcomeError;
-          failedOutcomeTenants.add(tenantId);
-          throw outcomeError;
-        }
-        return outcome;
-      }
-      checkBudget?.();
-      return (
-        expiresAt !== null &&
-        (await shouldWakeRegistrationExpiry(env.DB, tenantId, domain, expiresAt, observedAt))
-      );
+      const outcome = await refreshRegistration(tenantId, domain, isStopped);
+      // The refresh has saved its result, but a stopped run no longer reads it.
+      if (outcome === true && isStopped()) await wakeAfterCloseOut(tenantId);
+      return outcome;
     },
     async checkDependencies(tenantId, domain, isStopped) {
       const states = await dependencyMonitor.check(tenantId, domain);

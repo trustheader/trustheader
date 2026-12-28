@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { alertRuleDefaultConfig } from "../../src/alerting/rule-catalogue";
 import { buildPublicSuffixIndex } from "../../src/assessment/checks/dmarc/public-suffix";
 import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
 import { createD1InboundChannelStore } from "../../src/features/inbound/channel";
@@ -222,9 +223,10 @@ describe("processor cold PSL registration wiring", () => {
   });
 
   it.each([
-    { late: "lookup", outcome: "skipped", handle: "earlier-registrant", wakes: 0 },
-    { late: "save", outcome: undefined, handle: "synthetic-registrant", wakes: 1 },
-  ])("keeps a registration change when its $late outlasts the stop time", async (scenario) => {
+    { late: "lookup", signal: "change", outcome: "skipped", wakes: 0 },
+    { late: "save", signal: "change", outcome: undefined, wakes: 1 },
+    { late: "save", signal: "expiry warning", outcome: undefined, wakes: 1 },
+  ])("keeps a registration $signal when its $late outlasts the stop time", async (scenario) => {
     vi.resetModules();
     const { runScheduledPortfolioMonitoring } = await import("../../src/workers/processor");
     const { db, binding, env } = registrationFixture();
@@ -248,11 +250,24 @@ describe("processor cold PSL registration wiring", () => {
     env.TENANT_COORDINATOR = {
       getByName: () => ({ scheduleNextRun: wake }),
     } as unknown as Cloudflare.ProcessorEnv["TENANT_COORDINATOR"];
+    const before = scenario.signal === "change" ? "earlier-registrant" : "synthetic-registrant";
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
+      if (scenario.signal === "expiry warning") {
+        const config = {
+          ...alertRuleDefaultConfig("registration-change", "child.source.invalid"),
+          parameters: { expiryWarningDays: 36_500 },
+        };
+        db.prepare(`INSERT INTO alert_rule (tenant_id,rule_type,subject_domain,config_json,is_enabled,created_at,updated_at)
+          VALUES ('tenant-a','registration-change','child.source.invalid',?,1,?,?)`).run(
+          JSON.stringify(config),
+          T,
+          T,
+        );
+      }
       db.exec(`UPDATE monitored_domain SET is_active = 0 WHERE domain <> 'child.source.invalid';
         INSERT INTO registration_state (tenant_id,domain,observed_at,expires_at,lock_codes_json,nameservers_json,registrant_handle,delegation_signed,rdap_url,changed_fields_json)
-          VALUES ('tenant-a','child.source.invalid','${T}','2030-01-01T00:00:00.000Z','["client transfer prohibited"]','["ns.source.invalid"]','earlier-registrant',1,'https://registry.example.invalid/rdap/domain/source.invalid','[]');`);
+          VALUES ('tenant-a','child.source.invalid','${T}','2030-01-01T00:00:00.000Z','["client transfer prohibited"]','["ns.source.invalid"]','${before}',1,'https://registry.example.invalid/rdap/domain/source.invalid','[]');`);
       const outcome = () =>
         db.prepare("SELECT outcome FROM registration_refresh_outcome").get()?.["outcome"];
       const run = runScheduledPortfolioMonitoring(env);
@@ -266,7 +281,7 @@ describe("processor cold PSL registration wiring", () => {
       expect(outcome()).toBe(scenario.outcome);
       expect(
         db.prepare("SELECT registrant_handle FROM registration_state").get()?.["registrant_handle"],
-      ).toBe(scenario.handle);
+      ).toBe(scenario.late === "lookup" ? before : "synthetic-registrant");
       expect(wake).toHaveBeenCalledTimes(scenario.wakes);
     } finally {
       vi.useRealTimers();
