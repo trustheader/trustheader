@@ -354,9 +354,11 @@ export interface PortfolioMonitoringDependencies {
   readonly listActiveDomains: (tenantId: string) => Promise<readonly string[]>;
   readonly readRotationOffset: (tenantId: string) => Promise<number>;
   readonly writeRotationOffset: (tenantId: string, nextOffset: number) => Promise<void>;
+  /** `isStopped` turns true once the run has stopped waiting for this lookup. */
   readonly refreshRegistration: (
     tenantId: string,
     domain: string,
+    isStopped: () => boolean,
   ) => Promise<boolean | RegistrationRefreshOutcome | undefined>;
   readonly checkDependencies: (
     tenantId: string,
@@ -443,7 +445,7 @@ async function runPortfolioLanes(
         registrationsAttempted += 1;
         domains += 1;
         try {
-          const outcome = await dependencies.refreshRegistration(tenantId, domain);
+          const outcome = await dependencies.refreshRegistration(tenantId, domain, isStopped);
           if (halted()) return;
           if (outcome === "no-rdap-service") registrationNoRdapService += 1;
           else if (
@@ -553,6 +555,11 @@ export async function runScheduledPortfolioMonitoring(
     }
     activeDomainsByTenant.delete(tenantId);
   }
+  async function wakeAlertEvaluation(tenantId: string) {
+    await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
+      .getByName(tenantId)
+      .scheduleNextRun("alert-evaluation", Date.now(), "portfolio");
+  }
   const dependencies: PortfolioMonitoringDependencies = {
     async listTenantIds() {
       const result = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
@@ -576,7 +583,7 @@ export async function runScheduledPortfolioMonitoring(
     async writeRotationOffset(tenantId, nextOffset) {
       await env.CACHE.put(portfolioRotationKey(tenantId), String(nextOffset));
     },
-    async refreshRegistration(tenantId, domain) {
+    async refreshRegistration(tenantId, domain, isStopped) {
       // Mark the domain once it has an outcome, so a lookup abandoned at the stop time
       // is recorded as skipped.
       const markAttempted = () => {
@@ -589,12 +596,19 @@ export async function runScheduledPortfolioMonitoring(
       let expiresAt: string | null;
       try {
         const state = await rdap.lookup(domain);
+        // The run records this domain as skipped, so a late answer must not replace that.
+        if (isStopped()) return undefined;
         const changedFields = await registration.save(tenantId, domain, state, recordedAt);
         markAttempted();
-        if (changedFields.length > 0)
-          return changedFields.some((field) => field !== "initial-observation");
+        if (changedFields.length > 0) {
+          const changed = changedFields.some((field) => field !== "initial-observation");
+          // The run stopped during the save and no longer reads this result.
+          if (changed && isStopped()) await wakeAlertEvaluation(tenantId);
+          return changed;
+        }
         expiresAt = state.expiryAt;
       } catch (error) {
+        if (isStopped()) return undefined;
         const outcome = registrationRefreshOutcomeFor(error);
         try {
           await registration.recordOutcome(tenantId, domain, outcome, recordedAt);
@@ -622,9 +636,7 @@ export async function runScheduledPortfolioMonitoring(
       if (failedOutcomeTenants.has(tenantId)) return;
       await recordSkippedRegistrations(tenantId);
       checkBudget?.();
-      await (env.TENANT_COORDINATOR as DurableObjectNamespace<TenantCoordinator>)
-        .getByName(tenantId)
-        .scheduleNextRun("alert-evaluation", Date.now(), "portfolio");
+      await wakeAlertEvaluation(tenantId);
     },
   };
   const result = await runPortfolioMonitoring(dependencies, checkBudget, PORTFOLIO_STOP_AFTER_MS);
