@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.2.4](https://github.com/trustheader/trustheader/compare/v1.2.3...v1.2.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **processor:** keep portfolio monitoring within its daily budget ([#324](https://github.com/trustheader/trustheader/issues/324)) ([1a2e01d](https://github.com/trustheader/trustheader/commit/1a2e01d9575466e6c386072dcfb8b1b1cf56b90c))
+
+
+### Documentation
+
+* make self-hosting and local setup easier to find ([#315](https://github.com/trustheader/trustheader/issues/315)) ([d6c209b](https://github.com/trustheader/trustheader/commit/d6c209bc35a1b9fa7560b73305d01216f5f5c5d9))
+
+
+### Miscellaneous
+
+* **deps:** lock file maintenance ([#317](https://github.com/trustheader/trustheader/issues/317)) ([ce08a2d](https://github.com/trustheader/trustheader/commit/ce08a2d5ac83c526cd3d2baa9d5301305c2c4263))
+* **deps:** update dependency knip to v6.59.0 ([#314](https://github.com/trustheader/trustheader/issues/314)) ([2d1beab](https://github.com/trustheader/trustheader/commit/2d1beabfa5ba0fdbd7530c72f1a7cec66dfadcb7))
+* **deps:** update dependency rknightion/.github to v1.69.8 ([#312](https://github.com/trustheader/trustheader/issues/312)) ([0831538](https://github.com/trustheader/trustheader/commit/083153824c1c4fb7112399ebb3bb4816030a4510))
+* **deps:** update non-major dependency updates to v10.3.0 ([#316](https://github.com/trustheader/trustheader/issues/316)) ([bb63825](https://github.com/trustheader/trustheader/commit/bb63825190086e0d10a86f7f27a1cad519559b7e))
+
 ## [1.2.3](https://github.com/trustheader/trustheader/compare/v1.2.2...v1.2.3) (2026-12-27)
 
 
