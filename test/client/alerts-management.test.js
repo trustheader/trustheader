@@ -151,6 +151,8 @@ it("edits alert settings with structured controls and guards channel actions", a
     await browserExpect(
       page.locator('[data-screen="alerts"]').getByText("Alert rule updated.", { exact: true }),
     ).toBeVisible();
+    // The dialog has its own live region until it closes.
+    await browserExpect(editor).toHaveCount(0);
     await browserExpect(liveRegion).toHaveText("Alert rule updated.");
     await browserExpect(page.locator('[data-screen="alerts"] > p[role="status"]')).toHaveCount(0);
     expect(rule.config.scope).toEqual(["unlisted.example.invalid", "second.example.invalid"]);
