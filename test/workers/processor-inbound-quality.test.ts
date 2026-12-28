@@ -274,6 +274,58 @@ describe("processor cold PSL registration wiring", () => {
     }
   });
 
+  it("wakes alerts for a dependency change saved after the stop time", async () => {
+    vi.resetModules();
+    const { runScheduledPortfolioMonitoring } = await import("../../src/workers/processor");
+    const { db, binding, env } = registrationFixture();
+    const respond = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (url.pathname !== "/dns-query") return respond(input, init);
+      const name = url.searchParams.get("name") ?? "";
+      // The include target publishes no SPF record, which is a conclusive failure.
+      const Answer =
+        name.replace(/\.$/u, "") === "child.source.invalid" &&
+        url.searchParams.get("type") === "TXT"
+          ? [{ name, type: 16, TTL: 60, data: "v=spf1 include:spf.source.invalid -all" }]
+          : [];
+      return Response.json({ Status: 0, Answer } satisfies DohJsonMessage);
+    });
+    const batch = binding.batch.bind(binding);
+    env.DB = Object.assign(binding, {
+      batch: async (statements: D1PreparedStatement[]) => {
+        await new Promise((resolve) => setTimeout(resolve, 70_000));
+        return batch(statements);
+      },
+    });
+    const wake = vi.fn(async () => undefined);
+    env.TENANT_COORDINATOR = {
+      getByName: () => ({ scheduleNextRun: wake }),
+    } as unknown as Cloudflare.ProcessorEnv["TENANT_COORDINATOR"];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      db.exec(`UPDATE monitored_domain SET is_active = 0 WHERE domain <> 'child.source.invalid';
+        INSERT INTO dependency_state (tenant_id,policy_domain,dependency_kind,dependency,status,previous_status,detail,checked_at,state_changed_at)
+          VALUES ('tenant-a','child.source.invalid','spf-include','spf.source.invalid','healthy',NULL,'synthetic','${T}','${T}');`);
+      const status = () =>
+        db
+          .prepare("SELECT status FROM dependency_state WHERE dependency = 'spf.source.invalid'")
+          .get()?.["status"];
+      const run = runScheduledPortfolioMonitoring(env);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await run).toMatchObject({ stoppedEarly: true });
+      expect(status()).toBe("healthy");
+      expect(wake).not.toHaveBeenCalled();
+
+      await vi.runAllTimersAsync();
+      expect(status()).toBe("hard-failure");
+      expect(wake).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
   it("inbound queue cold-loads R2 PSL and acknowledges a persisted parent registration signal for the original child", async () => {
     vi.resetModules();
     const { createProcessorHandler } = await import("../../src/workers/processor");

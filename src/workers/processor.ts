@@ -354,7 +354,7 @@ export interface PortfolioMonitoringDependencies {
   readonly listActiveDomains: (tenantId: string) => Promise<readonly string[]>;
   readonly readRotationOffset: (tenantId: string) => Promise<number>;
   readonly writeRotationOffset: (tenantId: string, nextOffset: number) => Promise<void>;
-  /** `isStopped` turns true once the run has stopped waiting for this lookup. */
+  /** `isStopped` turns true once the run has stopped waiting for this check. */
   readonly refreshRegistration: (
     tenantId: string,
     domain: string,
@@ -363,6 +363,7 @@ export interface PortfolioMonitoringDependencies {
   readonly checkDependencies: (
     tenantId: string,
     domain: string,
+    isStopped: () => boolean,
   ) => Promise<readonly DependencyState[] | undefined>;
   readonly scheduleAlertEvaluation: (tenantId: string) => Promise<void>;
 }
@@ -394,6 +395,10 @@ export async function runPortfolioMonitoring(
   } finally {
     clearTimeout(timer);
   }
+}
+
+function dependencyTransitioned({ previousStatus, status }: DependencyState): boolean {
+  return previousStatus !== null && previousStatus !== status;
 }
 
 async function runPortfolioLanes(
@@ -467,15 +472,12 @@ async function runPortfolioLanes(
         if (halted()) return;
         dependenciesAttempted += 1;
         try {
-          const states = await dependencies.checkDependencies(tenantId, domain);
+          const states = await dependencies.checkDependencies(tenantId, domain, isStopped);
           if (halted()) return;
           if (states?.some(({ status }) => status === "transient-unreachable")) {
             dependencyUnavailable += 1;
           }
-          alertEvaluationRequired ||=
-            states?.some(
-              (state) => state.previousStatus !== null && state.previousStatus !== state.status,
-            ) ?? false;
+          alertEvaluationRequired ||= states?.some(dependencyTransitioned) ?? false;
         } catch (error: unknown) {
           if (halted()) return;
           if (error instanceof ProcessorJobTimeout) throw error;
@@ -627,8 +629,11 @@ export async function runScheduledPortfolioMonitoring(
         (await shouldWakeRegistrationExpiry(env.DB, tenantId, domain, expiresAt, observedAt))
       );
     },
-    async checkDependencies(tenantId, domain) {
-      return dependencyMonitor.check(tenantId, domain);
+    async checkDependencies(tenantId, domain, isStopped) {
+      const states = await dependencyMonitor.check(tenantId, domain);
+      // The check has saved its result, but a stopped run no longer reads it.
+      if (isStopped() && states.some(dependencyTransitioned)) await wakeAlertEvaluation(tenantId);
+      return states;
     },
     async scheduleAlertEvaluation(tenantId) {
       // The alarm covers every active domain, not just the selected slice. Record
