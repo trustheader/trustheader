@@ -274,7 +274,7 @@ describe("processor cold PSL registration wiring", () => {
     }
   });
 
-  it("wakes alerts for a dependency change saved after the stop time", async () => {
+  it("wakes alerts for a dependency change saved after the stop time once close-out ends", async () => {
     vi.resetModules();
     const { runScheduledPortfolioMonitoring } = await import("../../src/workers/processor");
     const { db, binding, env } = registrationFixture();
@@ -298,6 +298,13 @@ describe("processor cold PSL registration wiring", () => {
         return batch(statements);
       },
     });
+    // The stop leaves the rotation write pending, so close-out ends after the late save.
+    env.CACHE = Object.assign(env.CACHE, {
+      put: async (key: string) => {
+        if (key.startsWith("portfolio-monitor:rotation:"))
+          await new Promise((resolve) => setTimeout(resolve, 30_000));
+      },
+    });
     const wake = vi.fn(async () => undefined);
     env.TENANT_COORDINATOR = {
       getByName: () => ({ scheduleNextRun: wake }),
@@ -313,12 +320,13 @@ describe("processor cold PSL registration wiring", () => {
           .get()?.["status"];
       const run = runScheduledPortfolioMonitoring(env);
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(await run).toMatchObject({ stoppedEarly: true });
       expect(status()).toBe("healthy");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(status()).toBe("hard-failure");
       expect(wake).not.toHaveBeenCalled();
 
       await vi.runAllTimersAsync();
-      expect(status()).toBe("hard-failure");
+      expect(await run).toMatchObject({ stoppedEarly: true });
       expect(wake).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();

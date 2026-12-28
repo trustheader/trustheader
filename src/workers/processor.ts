@@ -562,6 +562,13 @@ export async function runScheduledPortfolioMonitoring(
       .getByName(tenantId)
       .scheduleNextRun("alert-evaluation", Date.now(), "portfolio");
   }
+  // A check abandoned at the stop time can still save a change. Its wake waits for the
+  // skipped outcomes, because evaluation would read a missing outcome as a fresh result.
+  const closedOut = Promise.withResolvers<boolean>();
+  async function wakeAfterCloseOut(tenantId: string) {
+    if ((await closedOut.promise) && !failedOutcomeTenants.has(tenantId))
+      await wakeAlertEvaluation(tenantId);
+  }
   const dependencies: PortfolioMonitoringDependencies = {
     async listTenantIds() {
       const result = await env.DB.prepare("SELECT tenant_id FROM tenant ORDER BY tenant_id").all<{
@@ -605,7 +612,7 @@ export async function runScheduledPortfolioMonitoring(
         if (changedFields.length > 0) {
           const changed = changedFields.some((field) => field !== "initial-observation");
           // The run stopped during the save and no longer reads this result.
-          if (changed && isStopped()) await wakeAlertEvaluation(tenantId);
+          if (changed && isStopped()) await wakeAfterCloseOut(tenantId);
           return changed;
         }
         expiresAt = state.expiryAt;
@@ -632,7 +639,7 @@ export async function runScheduledPortfolioMonitoring(
     async checkDependencies(tenantId, domain, isStopped) {
       const states = await dependencyMonitor.check(tenantId, domain);
       // The check has saved its result, but a stopped run no longer reads it.
-      if (isStopped() && states.some(dependencyTransitioned)) await wakeAlertEvaluation(tenantId);
+      if (isStopped() && states.some(dependencyTransitioned)) await wakeAfterCloseOut(tenantId);
       return states;
     },
     async scheduleAlertEvaluation(tenantId) {
@@ -644,12 +651,18 @@ export async function runScheduledPortfolioMonitoring(
       await wakeAlertEvaluation(tenantId);
     },
   };
-  const result = await runPortfolioMonitoring(dependencies, checkBudget, PORTFOLIO_STOP_AFTER_MS);
-  if (outcomePersistenceFailure !== null) throw outcomePersistenceFailure;
-  for (const tenantId of activeDomainsByTenant.keys()) {
-    await recordSkippedRegistrations(tenantId);
+  let complete = false;
+  try {
+    const result = await runPortfolioMonitoring(dependencies, checkBudget, PORTFOLIO_STOP_AFTER_MS);
+    if (outcomePersistenceFailure !== null) throw outcomePersistenceFailure;
+    for (const tenantId of activeDomainsByTenant.keys()) {
+      await recordSkippedRegistrations(tenantId);
+    }
+    complete = true;
+    return result;
+  } finally {
+    closedOut.resolve(complete);
   }
-  return result;
 }
 
 function portfolioRotationKey(tenantId: string): string {
