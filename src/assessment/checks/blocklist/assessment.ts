@@ -1,5 +1,6 @@
 import { BLOCKLIST_DELISTING_GUIDANCE } from "../../../reference-data/blocklist-delisting";
 import { parseIpv4 } from "../../../shared/ip";
+import { mapBounded } from "../../../shared/map-bounded";
 import type { Finding } from "../../../shared/types";
 import { narrowAssessmentContext } from "../../context";
 import { defineCheck } from "../../registry";
@@ -165,7 +166,7 @@ export async function checkBlocklistIps(
   if (unique.length === 0) return [];
 
   const concurrency = boundedConcurrency(options.concurrency);
-  return mapBounded(unique, concurrency, async (ip) => {
+  const findings = await mapBounded(unique, concurrency, async (ip) => {
     const queryName = dqsQueryName(ip, options.key ?? "", options.zone);
     if (queryName === null) {
       return unavailable(ip, "invalid-ip", "The observed address is invalid.");
@@ -176,6 +177,7 @@ export async function checkBlocklistIps(
       return unavailable(ip, "dns-error", "The blocklist DNS lookup failed.");
     }
   });
+  return Object.freeze(findings);
 }
 
 export async function assessBlocklist(
@@ -377,26 +379,4 @@ function boundedConcurrency(value: number | undefined): number {
   const selected = value ?? CHECK_CONCURRENCY;
   if (!Number.isSafeInteger(selected) || selected < 1) return CHECK_CONCURRENCY;
   return Math.min(selected, MAX_CONCURRENCY);
-}
-
-async function mapBounded<T, R>(
-  values: readonly T[],
-  concurrency: number,
-  operation: (value: T) => Promise<R>,
-): Promise<readonly R[]> {
-  const output: R[] = Array<R>(values.length);
-  let nextIndex = 0;
-  async function worker(): Promise<void> {
-    for (;;) {
-      const index = nextIndex;
-      nextIndex += 1;
-      if (index >= values.length) return;
-      const value = values[index];
-      if (value === undefined) return;
-      output[index] = await operation(value);
-    }
-  }
-  const workers = Array.from({ length: Math.min(concurrency, values.length) }, () => worker());
-  await Promise.all(workers);
-  return Object.freeze(output);
 }

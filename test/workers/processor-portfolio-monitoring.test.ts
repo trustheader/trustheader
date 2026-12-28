@@ -6,7 +6,7 @@ import {
 } from "../../src/workers/processor";
 
 describe("scheduled portfolio monitoring", () => {
-  it("keeps each external provider serial within the per-tenant bound", async () => {
+  it("keeps one registry serial and bounds dependency checks within the per-tenant bound", async () => {
     const events: string[] = [];
     const active = { registration: 0, dependencies: 0 };
     const maximumActive = { registration: 0, dependencies: 0 };
@@ -27,6 +27,7 @@ describe("scheduled portfolio monitoring", () => {
         ),
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
+      groupByRegistry: oneRegistry,
       refreshRegistration: async (tenantId, domain) => {
         await work("registration", `${tenantId}:${domain}`);
         return undefined;
@@ -37,7 +38,7 @@ describe("scheduled portfolio monitoring", () => {
       scheduleAlertEvaluation: async () => undefined,
     });
 
-    expect(maximumActive).toEqual({ registration: 1, dependencies: 1 });
+    expect(maximumActive).toEqual({ registration: 1, dependencies: 3 });
     expect(result).toEqual({
       tenants: 2,
       domains: MAX_SCHEDULED_PORTFOLIO_DOMAINS_PER_TENANT * 2,
@@ -47,12 +48,12 @@ describe("scheduled portfolio monitoring", () => {
       truncatedTenants: 2,
       stoppedEarly: false,
     });
-    expect(events.slice(0, 4)).toEqual([
-      "registration:tenant-a:tenant-a-0.example",
-      "dependencies:tenant-a:tenant-a-0.example",
-      "registration:tenant-a:tenant-a-1.example",
-      "dependencies:tenant-a:tenant-a-1.example",
-    ]);
+    for (const provider of ["registration", "dependencies"]) {
+      expect(events.filter((event) => event.startsWith(provider)).slice(0, 2)).toEqual([
+        `${provider}:tenant-a:tenant-a-0.example`,
+        `${provider}:tenant-a:tenant-a-1.example`,
+      ]);
+    }
   });
 
   it("isolates an unavailable external observation without skipping later domains", async () => {
@@ -62,6 +63,7 @@ describe("scheduled portfolio monitoring", () => {
       listActiveDomains: async () => ["first.example", "second.example"],
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
+      groupByRegistry: oneRegistry,
       refreshRegistration: async (_tenantId, domain) => {
         if (domain === "first.example") throw new Error("RDAP unavailable");
         visited.push(`registration:${domain}`);
@@ -83,10 +85,11 @@ describe("scheduled portfolio monitoring", () => {
       truncatedTenants: 0,
       stoppedEarly: false,
     });
-    expect(visited).toEqual([
+    // Registrations and dependency checks interleave, so only the set matters.
+    expect([...visited].sort()).toEqual([
       "dependencies:first.example",
-      "registration:second.example",
       "dependencies:second.example",
+      "registration:second.example",
     ]);
   });
 
@@ -101,6 +104,7 @@ describe("scheduled portfolio monitoring", () => {
       ],
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
+      groupByRegistry: oneRegistry,
       refreshRegistration: async (_tenantId, domain) => {
         if (domain === "missing.example") return "no-rdap-service";
         if (domain === "permanent.example") return "permanent-failure";
@@ -148,6 +152,7 @@ describe("scheduled portfolio monitoring", () => {
           : [`${tenantId}.example`],
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
+      groupByRegistry: oneRegistry,
       refreshRegistration: async () => undefined,
       checkDependencies: async (tenantId, domain) => {
         if (tenantId === "tenant-unavailable") throw new Error("DNS unavailable");
@@ -170,6 +175,7 @@ describe("scheduled portfolio monitoring", () => {
       listActiveDomains: async () => ["initial.example", "transition.example"],
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
+      groupByRegistry: oneRegistry,
       refreshRegistration: async (_tenantId, domain) => domain === "transition.example",
       checkDependencies: async () => undefined,
       scheduleAlertEvaluation: async (tenantId) => {
@@ -188,6 +194,7 @@ describe("scheduled portfolio monitoring", () => {
       listActiveDomains: async () => ["initial.example"],
       readRotationOffset: async () => 0,
       writeRotationOffset: async () => undefined,
+      groupByRegistry: oneRegistry,
       refreshRegistration: async () => false,
       checkDependencies: async () => undefined,
       scheduleAlertEvaluation: async (tenantId) => {
@@ -212,6 +219,7 @@ describe("scheduled portfolio monitoring", () => {
       writeRotationOffset: async (_tenantId: string, nextOffset: number) => {
         offset = nextOffset;
       },
+      groupByRegistry: oneRegistry,
       refreshRegistration: async (_tenantId: string, domain: string) => {
         visited.push(domain);
         return undefined;
@@ -247,6 +255,7 @@ describe("scheduled portfolio monitoring", () => {
       writeRotationOffset: async (_tenantId: string, nextOffset: number) => {
         offset = nextOffset;
       },
+      groupByRegistry: oneRegistry,
       refreshRegistration: async (_tenantId: string, domain: string) => {
         visited.push(domain);
         return undefined;
@@ -287,6 +296,7 @@ describe("scheduled portfolio monitoring", () => {
             writes += 1;
             offset = nextOffset;
           },
+          groupByRegistry: oneRegistry,
           refreshRegistration: async () => undefined,
           checkDependencies: async () => undefined,
           scheduleAlertEvaluation: async () => undefined,
@@ -312,6 +322,7 @@ describe("scheduled portfolio monitoring", () => {
         listActiveDomains: async () => candidates,
         readRotationOffset: async () => 0,
         writeRotationOffset: async () => undefined,
+        groupByRegistry: oneRegistry,
         refreshRegistration: async (_tenantId, domain) => {
           await delay(domain === "d0.example" ? 1_000 : 10);
           return undefined;
@@ -349,6 +360,7 @@ describe("scheduled portfolio monitoring", () => {
           writeRotationOffset: async (_tenantId, nextOffset) => {
             offset = nextOffset;
           },
+          groupByRegistry: oneRegistry,
           refreshRegistration: async (_tenantId, domain) => {
             calls.push(domain);
             if (domain === "d0.example") return true;
@@ -379,7 +391,77 @@ describe("scheduled portfolio monitoring", () => {
       vi.useRealTimers();
     }
   });
+
+  it("looks up other registries while a rate-limited one stays serial", async () => {
+    vi.useFakeTimers();
+    try {
+      const candidates = ["a0.slow", "b1.fast", "c2.slow", "d3.other", "e4.fast"];
+      const active = new Map<string, number>();
+      const finished: string[] = [];
+      let sharedRegistry = false;
+      const run = runPortfolioMonitoring({
+        listTenantIds: async () => ["tenant-a"],
+        listActiveDomains: async () => candidates,
+        readRotationOffset: async () => 0,
+        writeRotationOffset: async () => undefined,
+        groupByRegistry: async () => [["a0.slow", "c2.slow"], ["b1.fast", "e4.fast"], ["d3.other"]],
+        refreshRegistration: async (_tenantId, domain) => {
+          const registry = domain.split(".")[1] ?? "";
+          const running = (active.get(registry) ?? 0) + 1;
+          active.set(registry, running);
+          sharedRegistry ||= running > 1;
+          await delay(registry === "slow" ? 13_000 : 100);
+          active.set(registry, running - 1);
+          finished.push(domain);
+          return undefined;
+        },
+        checkDependencies: async () => undefined,
+        scheduleAlertEvaluation: async () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect([...finished].sort()).toEqual(["b1.fast", "d3.other", "e4.fast"]);
+      await vi.advanceTimersByTimeAsync(25_000);
+      await expect(run).resolves.toMatchObject({ domains: 5, stoppedEarly: false });
+      expect(sharedRegistry).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resumes from the first unchecked domain when a later registry finished first", async () => {
+    vi.useFakeTimers();
+    try {
+      let offset = 0;
+      const run = runPortfolioMonitoring(
+        {
+          listTenantIds: async () => ["tenant-a"],
+          listActiveDomains: async () => ["a0.slow", "b1.slow", "c2.fast"],
+          readRotationOffset: async () => 0,
+          writeRotationOffset: async (_tenantId, nextOffset) => {
+            offset = nextOffset;
+          },
+          groupByRegistry: async () => [["a0.slow", "b1.slow"], ["c2.fast"]],
+          refreshRegistration: async (_tenantId, domain) => {
+            if (domain.endsWith(".slow")) await delay(10_000);
+            return undefined;
+          },
+          checkDependencies: async () => undefined,
+          scheduleAlertEvaluation: async () => undefined,
+        },
+        undefined,
+        1_000,
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(run).resolves.toMatchObject({ domains: 2, stoppedEarly: true });
+      expect(offset).toBe(1);
+      await vi.runAllTimersAsync();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+
+const oneRegistry = async (domains: readonly string[]) => [domains];
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));

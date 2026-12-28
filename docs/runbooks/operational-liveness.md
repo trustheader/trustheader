@@ -38,8 +38,9 @@ completion from one daily job cannot clear this alert for the whole cycle.
 
 A `portfolio-monitoring` failure with reason `incomplete` means that job reached its stop time. Check
 the `rdap-lookup` events for slow or rate-limited registries. Finished checks are kept, domains
-without a registration result are recorded as skipped, and the next run continues from where the
-slower set of checks stopped.
+without a registration result are recorded as skipped, and the next run continues from the first
+domain that missed a check. Each registry gets one lookup at a time, so many domains at one slow
+registry can still use up the time.
 
 ## Ingest queue age
 
