@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.5](https://github.com/trustheader/trustheader/compare/v1.2.4...v1.2.5) (2026-12-28)
+
+
+### Performance
+
+* check different registries in parallel in portfolio monitoring ([#331](https://github.com/trustheader/trustheader/issues/331)) ([805e94a](https://github.com/trustheader/trustheader/commit/805e94ada9bd6454be400a2deaa0eefbc55aef67))
+
+
+### Miscellaneous
+
+* **deps:** update dependency oxc-parser to ^0.165.0 ([#326](https://github.com/trustheader/trustheader/issues/326)) ([20bd990](https://github.com/trustheader/trustheader/commit/20bd990cf324bd05469c5f387d511b7031078812))
+* **deps:** update dependency oxc-parser to v0.165.1 ([#330](https://github.com/trustheader/trustheader/issues/330)) ([2a9a4ef](https://github.com/trustheader/trustheader/commit/2a9a4efc049524e417c6f445ddb6ebf756d4ee30))
+
 ## [1.2.4](https://github.com/trustheader/trustheader/compare/v1.2.3...v1.2.4) (2026-12-28)
 
 
