@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { alertRuleDefaultConfig } from "../../src/alerting/rule-catalogue";
 import { buildPublicSuffixIndex } from "../../src/assessment/checks/dmarc/public-suffix";
 import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
 import { createD1InboundChannelStore } from "../../src/features/inbound/channel";
@@ -185,6 +186,7 @@ describe("processor cold PSL registration wiring", () => {
         registrationUnavailable: 0,
         dependencyUnavailable: 0,
         truncatedTenants: 0,
+        stoppedEarly: false,
       });
       expect(
         db
@@ -216,6 +218,133 @@ describe("processor cold PSL registration wiring", () => {
         { tenant_id: "tenant-b", domain: "child.source.invalid", is_active: 0 },
       ]);
     } finally {
+      db.close();
+    }
+  });
+
+  it.each([
+    { late: "lookup", signal: "change", outcome: "skipped", wakes: 0 },
+    { late: "save", signal: "change", outcome: undefined, wakes: 1 },
+    { late: "save", signal: "expiry warning", outcome: undefined, wakes: 1 },
+  ])("keeps a registration $signal when its $late outlasts the stop time", async (scenario) => {
+    vi.resetModules();
+    const { runScheduledPortfolioMonitoring } = await import("../../src/workers/processor");
+    const { db, binding, env } = registrationFixture();
+    const respond = globalThis.fetch;
+    const late = () => new Promise((resolve) => setTimeout(resolve, 70_000));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (scenario.late === "lookup" && url.hostname === "registry.example.invalid") await late();
+      return respond(input, init);
+    });
+    const batch = binding.batch.bind(binding);
+    let batches = 0;
+    env.DB = Object.assign(binding, {
+      batch: async (statements: D1PreparedStatement[]) => {
+        batches += 1;
+        if (scenario.late === "save") await late();
+        return batch(statements);
+      },
+    });
+    const wake = vi.fn(async () => undefined);
+    env.TENANT_COORDINATOR = {
+      getByName: () => ({ scheduleNextRun: wake }),
+    } as unknown as Cloudflare.ProcessorEnv["TENANT_COORDINATOR"];
+    const before = scenario.signal === "change" ? "earlier-registrant" : "synthetic-registrant";
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      if (scenario.signal === "expiry warning") {
+        const config = {
+          ...alertRuleDefaultConfig("registration-change", "child.source.invalid"),
+          parameters: { expiryWarningDays: 36_500 },
+        };
+        db.prepare(`INSERT INTO alert_rule (tenant_id,rule_type,subject_domain,config_json,is_enabled,created_at,updated_at)
+          VALUES ('tenant-a','registration-change','child.source.invalid',?,1,?,?)`).run(
+          JSON.stringify(config),
+          T,
+          T,
+        );
+      }
+      db.exec(`UPDATE monitored_domain SET is_active = 0 WHERE domain <> 'child.source.invalid';
+        INSERT INTO registration_state (tenant_id,domain,observed_at,expires_at,lock_codes_json,nameservers_json,registrant_handle,delegation_signed,rdap_url,changed_fields_json)
+          VALUES ('tenant-a','child.source.invalid','${T}','2030-01-01T00:00:00.000Z','["client transfer prohibited"]','["ns.source.invalid"]','${before}',1,'https://registry.example.invalid/rdap/domain/source.invalid','[]');`);
+      const outcome = () =>
+        db.prepare("SELECT outcome FROM registration_refresh_outcome").get()?.["outcome"];
+      const run = runScheduledPortfolioMonitoring(env);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await run).toMatchObject({ domains: 1, stoppedEarly: true });
+      expect(outcome()).toBe("skipped");
+      expect(wake).not.toHaveBeenCalled();
+
+      await vi.runAllTimersAsync();
+      expect(batches).toBeGreaterThan(0);
+      expect(outcome()).toBe(scenario.outcome);
+      expect(
+        db.prepare("SELECT registrant_handle FROM registration_state").get()?.["registrant_handle"],
+      ).toBe(scenario.late === "lookup" ? before : "synthetic-registrant");
+      expect(wake).toHaveBeenCalledTimes(scenario.wakes);
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
+  });
+
+  it("wakes alerts for a dependency change saved after the stop time once close-out ends", async () => {
+    vi.resetModules();
+    const { runScheduledPortfolioMonitoring } = await import("../../src/workers/processor");
+    const { db, binding, env } = registrationFixture();
+    const respond = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (url.pathname !== "/dns-query") return respond(input, init);
+      const name = url.searchParams.get("name") ?? "";
+      // The include target publishes no SPF record, which is a conclusive failure.
+      const Answer =
+        name.replace(/\.$/u, "") === "child.source.invalid" &&
+        url.searchParams.get("type") === "TXT"
+          ? [{ name, type: 16, TTL: 60, data: "v=spf1 include:spf.source.invalid -all" }]
+          : [];
+      return Response.json({ Status: 0, Answer } satisfies DohJsonMessage);
+    });
+    const batch = binding.batch.bind(binding);
+    env.DB = Object.assign(binding, {
+      batch: async (statements: D1PreparedStatement[]) => {
+        await new Promise((resolve) => setTimeout(resolve, 70_000));
+        return batch(statements);
+      },
+    });
+    // The stop leaves the rotation write pending, so close-out ends after the late save.
+    env.CACHE = Object.assign(env.CACHE, {
+      put: async (key: string) => {
+        if (key.startsWith("portfolio-monitor:rotation:"))
+          await new Promise((resolve) => setTimeout(resolve, 30_000));
+      },
+    });
+    const wake = vi.fn(async () => undefined);
+    env.TENANT_COORDINATOR = {
+      getByName: () => ({ scheduleNextRun: wake }),
+    } as unknown as Cloudflare.ProcessorEnv["TENANT_COORDINATOR"];
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      db.exec(`UPDATE monitored_domain SET is_active = 0 WHERE domain <> 'child.source.invalid';
+        INSERT INTO dependency_state (tenant_id,policy_domain,dependency_kind,dependency,status,previous_status,detail,checked_at,state_changed_at)
+          VALUES ('tenant-a','child.source.invalid','spf-include','spf.source.invalid','healthy',NULL,'synthetic','${T}','${T}');`);
+      const status = () =>
+        db
+          .prepare("SELECT status FROM dependency_state WHERE dependency = 'spf.source.invalid'")
+          .get()?.["status"];
+      const run = runScheduledPortfolioMonitoring(env);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(status()).toBe("healthy");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(status()).toBe("hard-failure");
+      expect(wake).not.toHaveBeenCalled();
+
+      await vi.runAllTimersAsync();
+      expect(await run).toMatchObject({ stoppedEarly: true });
+      expect(wake).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
       db.close();
     }
   });
