@@ -273,11 +273,13 @@ export function MtastsInitialPreparation({
   const [maxAgeInput, setMaxAgeInput] = useState("3600");
   const activePolicy = state?.initial?.policy;
   const requestedMaxAge = Number(maxAgeInput);
+  const minMaxAge = 300;
+  const maxMaxAge = 31_557_600;
   const hasValidMaxAge =
     /^\d+$/u.test(maxAgeInput) &&
     Number.isSafeInteger(requestedMaxAge) &&
-    requestedMaxAge >= 300 &&
-    requestedMaxAge <= 31_557_600;
+    requestedMaxAge >= minMaxAge &&
+    requestedMaxAge <= maxMaxAge;
   useEffect(() => {
     if (activePolicy) setMaxAgeInput(String(activePolicy.maxAge === 86400 ? 3600 : 86400));
   }, [activePolicy?.id, activePolicy?.maxAge]);
@@ -340,6 +342,32 @@ export function MtastsInitialPreparation({
       </section>
     );
 
+  const currentMaxAge = initial.policy?.maxAge;
+  const validMaxAge = hasValidMaxAge && requestedMaxAge !== currentMaxAge;
+  // The policy state and mode make the four controls mutually exclusive.
+  const maxAgeHintId = "mtasts-max-age-hint";
+  const maxAgeAttributes = {
+    "aria-describedby": maxAgeHintId,
+    "aria-invalid": !validMaxAge || undefined,
+    className: controlClass,
+    type: "number",
+    min: minMaxAge,
+    max: maxMaxAge,
+    step: 1,
+    value: maxAgeInput,
+    onChange: (event) => setMaxAgeInput(event.target.value),
+    disabled: busy,
+  };
+  const maxAgeHint = (
+    <p id={maxAgeHintId} className="text-sm text-ink-soft">
+      Enter a whole number from {minMaxAge.toLocaleString("en-GB")} to{" "}
+      {maxMaxAge.toLocaleString("en-GB")} seconds.
+      {currentMaxAge === undefined
+        ? null
+        : ` Choose a value other than the current ${currentMaxAge.toLocaleString("en-GB")} seconds.`}
+    </p>
+  );
+
   if (initial.state === "absent")
     return (
       <section
@@ -355,7 +383,7 @@ export function MtastsInitialPreparation({
             cache lifetime.
           </p>
         </div>
-        <p id="mtasts-initial-consequence">
+        <p>
           Saving makes the testing policy body publicly available immediately wherever the existing
           MTA-STS hostname is routed. Pending DNS discovery is not a private draft, proof of HTTPS
           reachability, or proof of current DNS verification. This action does not write DNS.
@@ -369,23 +397,14 @@ export function MtastsInitialPreparation({
           </p>
         ) : null}
         <div className="grid gap-2 border-t border-border pt-3">
-          <p id="mtasts-initial-enforce-consequence">
+          <p>
             Enforce-first can make senders fail delivery when MX is wrong. Use this only when no
             incumbent policy is readable; a readable incumbent must use the parity path. This action
             does not write DNS.
           </p>
           <label htmlFor="mtasts-incumbentless-enforce-max-age">Enforce max_age in seconds</label>
-          <input
-            id="mtasts-incumbentless-enforce-max-age"
-            className={controlClass}
-            type="number"
-            min="300"
-            max="31557600"
-            step="1"
-            value={maxAgeInput}
-            onChange={(event) => setMaxAgeInput(event.target.value)}
-            disabled={busy}
-          />
+          <input id="mtasts-incumbentless-enforce-max-age" {...maxAgeAttributes} />
+          {maxAgeHint}
           <button
             className={actionClass}
             type="button"
@@ -413,7 +432,7 @@ export function MtastsInitialPreparation({
             <h4 id="mtasts-initial-confirmation-heading" className="font-medium">
               Confirm testing policy preparation
             </h4>
-            <p>
+            <p id="mtasts-initial-consequence">
               Saving makes the testing policy body publicly available immediately wherever the
               existing MTA-STS hostname is routed. Pending DNS discovery is not a private draft,
               proof of HTTPS reachability, or proof of current DNS verification. No DNS record is
@@ -453,7 +472,7 @@ export function MtastsInitialPreparation({
             <h4 id="mtasts-initial-enforce-confirmation-heading" className="font-medium">
               Confirm enforce without incumbent
             </h4>
-            <p>
+            <p id="mtasts-initial-enforce-consequence">
               This creates and publicly serves an enforce policy with a max_age of {requestedMaxAge}{" "}
               seconds. It can make senders fail delivery when MX is wrong. No DNS record is written
               by this action.
@@ -490,7 +509,6 @@ export function MtastsInitialPreparation({
   const { policy } = initial;
   if (policy === undefined) return null;
   const nextMaxAge = requestedMaxAge;
-  const validMaxAge = hasValidMaxAge && nextMaxAge !== policy.maxAge;
   return (
     <section
       className="grid min-w-0 gap-3 border-t border-border pt-4"
@@ -576,17 +594,8 @@ export function MtastsInitialPreparation({
           {policy.mode === "testing" && (
             <>
               <label htmlFor="mtasts-prepublication-max-age">Enforce max_age in seconds</label>
-              <input
-                id="mtasts-prepublication-max-age"
-                className={controlClass}
-                type="number"
-                min="300"
-                max="31557600"
-                step="1"
-                value={maxAgeInput}
-                onChange={(event) => setMaxAgeInput(event.target.value)}
-                disabled={busy}
-              />
+              <input id="mtasts-prepublication-max-age" {...maxAgeAttributes} />
+              {maxAgeHint}
               <button
                 className={actionClass}
                 type="button"
@@ -609,17 +618,8 @@ export function MtastsInitialPreparation({
                 body. This action does not write DNS.
               </p>
               <label htmlFor="mtasts-refresh-max-age">New max_age in seconds</label>
-              <input
-                id="mtasts-refresh-max-age"
-                className={controlClass}
-                type="number"
-                min="300"
-                max="31557600"
-                step="1"
-                value={maxAgeInput}
-                onChange={(event) => setMaxAgeInput(event.target.value)}
-                disabled={busy}
-              />
+              <input id="mtasts-refresh-max-age" {...maxAgeAttributes} />
+              {maxAgeHint}
               <button
                 className={actionClass}
                 type="button"
@@ -642,17 +642,8 @@ export function MtastsInitialPreparation({
           ) : (
             <>
               <label htmlFor="mtasts-enforce-max-age">New max_age in seconds</label>
-              <input
-                id="mtasts-enforce-max-age"
-                className={controlClass}
-                type="number"
-                min="300"
-                max="31557600"
-                step="1"
-                value={maxAgeInput}
-                onChange={(event) => setMaxAgeInput(event.target.value)}
-                disabled={busy}
-              />
+              <input id="mtasts-enforce-max-age" {...maxAgeAttributes} />
+              {maxAgeHint}
               <button
                 className={actionClass}
                 type="button"
@@ -683,6 +674,7 @@ export function MtastsInitialPreparation({
           busy={busy}
           onClose={() => setOperationOpen(null)}
           aria-labelledby="mtasts-operation-heading"
+          aria-describedby="mtasts-operation-consequence"
         >
           <h4 id="mtasts-operation-heading" className="font-medium">
             {operationOpen === "confirm"
@@ -697,7 +689,7 @@ export function MtastsInitialPreparation({
                       ? "Confirm enforce max_age change"
                       : "Confirm rollback"}
           </h4>
-          <p>
+          <p id="mtasts-operation-consequence">
             {operationOpen === "confirm"
               ? "The server will check the discovery TXT against this stored policy id before marking it published. No DNS record is written."
               : operationOpen === "refresh"
@@ -878,7 +870,7 @@ export function DomainChangePreviewPanel({
       <h4 id="domain-change-preview-heading" className="font-medium">
         Review before applying
       </h4>
-      <p id="domain-change-consequence">{preview.consequence}</p>
+      <p>{preview.consequence}</p>
       <dl className="grid gap-2 sm:grid-cols-2">
         <div>
           <dt>Current ingest mode</dt>
@@ -968,7 +960,7 @@ export function DomainChangePreviewPanel({
           <h5 id="domain-change-confirmation-heading" className="font-medium">
             Confirm address change
           </h5>
-          <p>
+          <p id="domain-change-consequence">
             Changing ingest mode changes the report address and requires the DNS changes shown
             above.
           </p>

@@ -4,7 +4,12 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { defaultFetch } from "../shared/fetcher.ts";
-import { FieldError } from "./shell-primitives.jsx";
+import {
+  FieldError,
+  FormError,
+  FormValidationError,
+  useFormValidation,
+} from "./form-validation.jsx";
 
 export const BULK_EXPORT_RESOURCES = ["reports", "sources", "findings"];
 export const BULK_EXPORT_FORMATS = ["csv", "json"];
@@ -26,12 +31,23 @@ const initialDraft = {
   limit: "10000",
 };
 
+const exportFields = Object.keys(initialDraft);
+const nativeValidationMessages = {
+  from: "Choose a valid UTC start date.",
+  to: "Choose a valid UTC end date.",
+  limit: "The row limit must be a whole number from 1 through 100,000.",
+};
+
+function exportFieldError(field, message) {
+  return new FormValidationError(message, { [field]: message });
+}
+
 export function buildBulkExportPath(draft) {
   if (!BULK_EXPORT_RESOURCES.includes(draft.resource)) {
-    throw new Error("Choose reports, sources, or findings to export.");
+    throw exportFieldError("resource", "Choose reports, sources, or findings to export.");
   }
   if (!BULK_EXPORT_FORMATS.includes(draft.format)) {
-    throw new Error("Choose CSV or JSON as the export format.");
+    throw exportFieldError("format", "Choose CSV or JSON as the export format.");
   }
 
   const policyDomain = optionalString(draft.policyDomain).toLowerCase();
@@ -42,29 +58,29 @@ export function buildBulkExportPath(draft) {
   const limit = optionalString(draft.limit);
 
   if (policyDomain !== "" && !isPolicyDomain(policyDomain)) {
-    throw new Error("Enter a valid policy domain.");
+    throw exportFieldError("policyDomain", "Enter a valid policy domain.");
   }
   if (from !== "" && !isUtcDate(from)) {
-    throw new Error("Choose a valid UTC start date.");
+    throw exportFieldError("from", nativeValidationMessages.from);
   }
   if (to !== "" && !isUtcDate(to)) {
-    throw new Error("Choose a valid UTC end date.");
+    throw exportFieldError("to", nativeValidationMessages.to);
   }
   if (from !== "" && to !== "" && from > to) {
-    throw new Error("The end date must be on or after the start date.");
+    throw exportFieldError("to", "The end date must be on or after the start date.");
   }
   if (limit !== "" && !isExportLimit(limit)) {
-    throw new Error("The row limit must be a whole number from 1 through 100,000.");
+    throw exportFieldError("limit", nativeValidationMessages.limit);
   }
 
   if (draft.resource !== "findings" && (status !== "" || severity !== "")) {
     throw new Error("Status and severity filters are available only for findings exports.");
   }
   if (status !== "" && !BULK_EXPORT_STATUSES.includes(status)) {
-    throw new Error("Choose a supported finding status.");
+    throw exportFieldError("status", "Choose a supported finding status.");
   }
   if (severity !== "" && !BULK_EXPORT_SEVERITIES.includes(severity)) {
-    throw new Error("Choose a supported finding severity.");
+    throw exportFieldError("severity", "Choose a supported finding severity.");
   }
 
   const parameters = new URLSearchParams({
@@ -155,10 +171,12 @@ export function BulkExportForm({
   onExport,
   draft = initialDraft,
   onDraftChange = (_value) => {},
+  validation = undefined,
 }) {
   const findingsSelected = draft.resource === "findings";
 
   function update(field, value) {
+    validation?.clearField(field);
     onDraftChange({
       ...draft,
       [field]: value,
@@ -168,6 +186,17 @@ export function BulkExportForm({
 
   return (
     <form
+      ref={validation?.formRef}
+      onInvalid={(event) => {
+        if (!validation || !(event.target instanceof HTMLInputElement)) return;
+        const field = event.target.name;
+        if (!Object.hasOwn(nativeValidationMessages, field)) return;
+        event.preventDefault();
+        validation.showError(
+          exportFieldError(field, nativeValidationMessages[field]),
+          exportFields,
+        );
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         void onExport(draft);
@@ -177,6 +206,7 @@ export function BulkExportForm({
         <ExportSelect
           label="Data to export"
           name="resource"
+          validation={validation}
           value={draft.resource}
           disabled={disabled}
           onChange={(event) => update("resource", event.target.value)}
@@ -189,6 +219,7 @@ export function BulkExportForm({
         <ExportSelect
           label="Format"
           name="format"
+          validation={validation}
           value={draft.format}
           disabled={disabled}
           onChange={(event) => update("format", event.target.value)}
@@ -200,6 +231,7 @@ export function BulkExportForm({
         <ExportField
           label="Policy domain (optional)"
           name="policyDomain"
+          validation={validation}
           type="text"
           value={draft.policyDomain}
           disabled={disabled}
@@ -212,6 +244,7 @@ export function BulkExportForm({
         <ExportField
           label="From date (optional)"
           name="from"
+          validation={validation}
           type="date"
           value={draft.from}
           disabled={disabled}
@@ -222,6 +255,7 @@ export function BulkExportForm({
         <ExportField
           label="To date (optional)"
           name="to"
+          validation={validation}
           type="date"
           value={draft.to}
           disabled={disabled}
@@ -232,6 +266,7 @@ export function BulkExportForm({
         <ExportField
           label="Maximum rows"
           name="limit"
+          validation={validation}
           type="number"
           min="1"
           max={MAX_EXPORT_LIMIT}
@@ -247,6 +282,7 @@ export function BulkExportForm({
             <ExportSelect
               label="Finding status (optional)"
               name="status"
+              validation={validation}
               value={draft.status}
               disabled={disabled}
               onChange={(event) => update("status", event.target.value)}
@@ -262,6 +298,7 @@ export function BulkExportForm({
             <ExportSelect
               label="Finding severity (optional)"
               name="severity"
+              validation={validation}
               value={draft.severity}
               disabled={disabled}
               onChange={(event) => update("severity", event.target.value)}
@@ -281,13 +318,17 @@ export function BulkExportForm({
           {disabled ? "Preparing export…" : "Download export"}
         </Button>
       </div>
+      {validation ? (
+        <FormError feedback={validation.feedback} announcement={validation.announcement} />
+      ) : null}
     </form>
   );
 }
 
 export default function BulkExportPage({ request = defaultFetch, environment = globalThis }) {
   const [draft, setDraft] = useState(initialDraft);
-  const [state, setState] = useState({ busy: false, error: "" });
+  const [busy, setBusy] = useState(false);
+  const validation = useFormValidation();
   const downloadToastId = useRef(undefined);
 
   function releaseDownloadToast({ id }) {
@@ -296,20 +337,19 @@ export default function BulkExportPage({ request = defaultFetch, environment = g
   }
 
   async function runExport(input) {
-    setState({ busy: true, error: "" });
+    validation.clear();
+    setBusy(true);
     try {
       const filename = await downloadBulkExport(input, request, environment);
-      setState({ busy: false, error: "" });
       downloadToastId.current = toast(<span role="status">{filename} download started.</span>, {
         id: downloadToastId.current,
         onDismiss: releaseDownloadToast,
         onAutoClose: releaseDownloadToast,
       });
     } catch (error) {
-      setState({
-        busy: false,
-        error: error instanceof Error ? error.message : "The export could not be prepared.",
-      });
+      validation.showError(error, exportFields, "The export could not be prepared.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -329,8 +369,6 @@ export default function BulkExportPage({ request = defaultFetch, environment = g
 
       <BulkExportGuidance />
 
-      {state.error ? <FieldError>{state.error}</FieldError> : null}
-
       <section
         aria-labelledby="bulk-export-form-title"
         className="grid min-w-0 gap-4 border-y border-border bg-surface p-4 sm:p-6"
@@ -339,10 +377,11 @@ export default function BulkExportPage({ request = defaultFetch, environment = g
           Prepare an export
         </h2>
         <BulkExportForm
-          disabled={state.busy}
+          disabled={busy}
           draft={draft}
           onDraftChange={setDraft}
           onExport={runExport}
+          validation={validation}
         />
       </section>
     </div>
@@ -381,23 +420,26 @@ function isExportLimit(value) {
 const exportControl =
   "h-7 min-h-0 w-full min-w-0 rounded-md border border-border bg-canvas px-2 py-0 text-xs text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 disabled:opacity-50";
 
-function ExportSelect({ label, children, ...props }) {
+function ExportSelect({ label, children, validation, ...props }) {
   const id = props.name;
+  const error = validation?.fieldError(id);
   return (
     <div className="grid content-start gap-1">
       <label htmlFor={id} className="text-xs text-ink-muted">
         {label}
       </label>
-      <select id={id} className={exportControl} {...props}>
+      <select id={id} className={exportControl} {...validation?.fieldAttributes(id)} {...props}>
         {children}
       </select>
+      {error?.message ? <FieldError {...error} /> : null}
     </div>
   );
 }
 
-function ExportField({ label, hint, ...props }) {
+function ExportField({ label, hint, validation, ...props }) {
   const id = props.name;
-  const hintId = `${id}-hint`;
+  const hintId = hint ? `${id}-hint` : undefined;
+  const error = validation?.fieldError(id);
   return (
     <div className="grid content-start gap-1">
       <label htmlFor={id} className="text-xs text-ink-muted">
@@ -406,7 +448,8 @@ function ExportField({ label, hint, ...props }) {
       <input
         id={id}
         className={exportControl}
-        aria-describedby={hint ? hintId : undefined}
+        aria-describedby={hintId}
+        {...validation?.fieldAttributes(id, hintId)}
         {...props}
       />
       {hint ? (
@@ -414,6 +457,7 @@ function ExportField({ label, hint, ...props }) {
           {hint}
         </p>
       ) : null}
+      {error?.message ? <FieldError {...error} /> : null}
     </div>
   );
 }

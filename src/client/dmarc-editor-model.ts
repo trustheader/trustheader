@@ -44,6 +44,7 @@ export type DmarcPreviewResult =
       readonly valid: false;
       readonly value: null;
       readonly error: string;
+      readonly errorField: "rua" | "ruf" | undefined;
       readonly warnings: readonly string[];
     };
 
@@ -190,36 +191,30 @@ function insertPctTag(record: string, pct: number): string {
   return parts.join("; ");
 }
 
+function invalidPreview(error: string): DmarcPreviewResult {
+  // The codec prefixes reporting URI diagnostics with the tag, even when the writer
+  // wraps a parser diagnostic. Keep that translation here, out of the form markup.
+  const tag = /^(?:DMARC record configuration is invalid: )?Tag (rua|ruf)\b/u.exec(error)?.[1];
+  return Object.freeze({
+    valid: false,
+    value: null,
+    error,
+    errorField: tag === "rua" || tag === "ruf" ? tag : undefined,
+    warnings: Object.freeze([]),
+  });
+}
+
 export function buildDmarcPreview(draft: DmarcEditorDraft): DmarcPreviewResult {
   if (
     draft.pct !== undefined &&
     (!Number.isInteger(draft.pct) || draft.pct < 0 || draft.pct > 100)
   ) {
-    return Object.freeze({
-      valid: false,
-      value: null,
-      error: "Tag pct must be an integer between 0 and 100.",
-      warnings: Object.freeze([]),
-    });
+    return invalidPreview("Tag pct must be an integer between 0 and 100.");
   }
   const rua = parseReportingUriInput(draft.rua, "rua");
-  if (rua.error !== null) {
-    return Object.freeze({
-      valid: false,
-      value: null,
-      error: rua.error,
-      warnings: Object.freeze([]),
-    });
-  }
+  if (rua.error !== null) return invalidPreview(rua.error);
   const ruf = parseReportingUriInput(draft.ruf, "ruf");
-  if (ruf.error !== null) {
-    return Object.freeze({
-      valid: false,
-      value: null,
-      error: ruf.error,
-      warnings: Object.freeze([]),
-    });
-  }
+  if (ruf.error !== null) return invalidPreview(ruf.error);
 
   const input: WritableDmarcRecord = {
     p: draft.p,
@@ -240,12 +235,7 @@ export function buildDmarcPreview(draft: DmarcEditorDraft): DmarcPreviewResult {
     const value = draft.pct === undefined ? baseValue : insertPctTag(baseValue, draft.pct);
     const reparsed = parseDmarcRecord(value);
     if (!reparsed.valid) {
-      return Object.freeze({
-        valid: false,
-        value: null,
-        error: reparsed.errors.join(" "),
-        warnings: Object.freeze([]),
-      });
+      return invalidPreview(reparsed.errors.join(" "));
     }
     return Object.freeze({
       valid: true,
@@ -254,12 +244,9 @@ export function buildDmarcPreview(draft: DmarcEditorDraft): DmarcPreviewResult {
       warnings: Object.freeze([...reparsed.warnings]),
     });
   } catch (error) {
-    return Object.freeze({
-      valid: false,
-      value: null,
-      error: error instanceof Error ? error.message : "DMARC record configuration is invalid.",
-      warnings: Object.freeze([]),
-    });
+    return invalidPreview(
+      error instanceof Error ? error.message : "DMARC record configuration is invalid.",
+    );
   }
 }
 

@@ -108,6 +108,32 @@ const sections = [
   ["/exit", "Exit and portability"],
 ];
 
+async function serveStoredMtasts(page, { discovery = "pending", mode = "testing" } = {}) {
+  const maxAge = 86400;
+  await page.route(`${origin}${domainApis.policy}`, (route) =>
+    route.fulfill({
+      json: {
+        status: "ok",
+        data: {
+          domain,
+          state: "prepared",
+          discovery,
+          policy: {
+            id: "examplepolicy",
+            revision: 1,
+            mode,
+            mx: [`mx.${domain}`],
+            maxAge,
+            body: `version: STSv1\nmode: ${mode}\nmx: mx.${domain}\nmax_age: ${maxAge}`,
+            createdAt: "2026-11-30T12:00:00.000Z",
+            publishedAt: discovery === "published" ? "2026-11-30T12:00:00.000Z" : null,
+          },
+        },
+      },
+    }),
+  );
+}
+
 describe("domain detail in Chromium", () => {
   it("titles the dashboard entry before mount and follows two console routes after mount", async () => {
     await openFixture(async (page) => {
@@ -918,6 +944,228 @@ describe("domain detail in Chromium", () => {
       },
     );
   }, 30_000);
+
+  it.each([
+    {
+      trigger: "Prepare testing policy",
+      name: "Confirm testing policy preparation",
+      description: /No DNS record is written by this action/iu,
+    },
+    {
+      trigger: "Enforce without a readable incumbent",
+      name: "Confirm enforce without incumbent",
+      description: /publicly serves an enforce policy with a max_age of 7200 seconds/iu,
+    },
+    {
+      trigger: "Confirm DNS discovery",
+      name: "Confirm published discovery",
+      description: /check the discovery TXT against this stored policy id/iu,
+    },
+    {
+      trigger: "Review address change",
+      name: "Confirm address change",
+      description: /changes the report address and requires the DNS changes shown above/iu,
+    },
+  ])(
+    "announces the consequence inside the domain dialog: $name",
+    async (scenario) => {
+      await openFixture(
+        async (page) => {
+          if (scenario.trigger === "Confirm DNS discovery") await serveStoredMtasts(page);
+          await page.goto(`${origin}${recordsPath}`);
+          if (scenario.trigger === "Enforce without a readable incumbent") {
+            await page.getByRole("spinbutton", { name: "Enforce max_age in seconds" }).fill("7200");
+          }
+          if (scenario.trigger === "Review address change") {
+            await page.getByLabel("Ingest mode", { exact: true }).selectOption("per-zone");
+            await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+          }
+          await page.getByRole("button", { name: scenario.trigger, exact: true }).click();
+          const dialog = page.getByRole("alertdialog", { name: scenario.name, exact: true });
+          await browserExpect(dialog).toBeVisible();
+
+          // An inert background paragraph can still appear in DOM-derived accessibility checks.
+          const accessibility = await page.context().newCDPSession(page);
+          await browserExpect
+            .poll(async () => {
+              const { nodes } = await accessibility.send("Accessibility.getFullAXTree");
+              return (
+                nodes.find(
+                  (node) =>
+                    !node.ignored &&
+                    node.role?.value === "alertdialog" &&
+                    node.name?.value === scenario.name,
+                )?.description?.value ?? ""
+              );
+            })
+            .toMatch(scenario.description);
+        },
+        async (route) => {
+          const request = route.request();
+          if (request.method() !== "PATCH" || new URL(request.url()).pathname !== detailApi) {
+            return route.abort();
+          }
+          expect(request.postDataJSON()).toEqual({ ingestMode: "per-zone", preview: true });
+          return route.fulfill({
+            json: {
+              status: "ok",
+              data: {
+                change: {
+                  currentIngestMode: "central",
+                  requestedIngestMode: "per-zone",
+                  currentIsActive: true,
+                  requestedIsActive: true,
+                  currentReportAddress: detail.reportAddress,
+                  resultingReportAddress: `reports@${domain}`,
+                  effect: "report-address-changed",
+                  consequence: "Receivers will use the new address after DNS changes propagate.",
+                  requiredRecordChanges: [],
+                },
+              },
+            },
+          });
+        },
+      );
+    },
+    30_000,
+  );
+
+  it.each([
+    {
+      label: "initial enforcement",
+      field: "Enforce max_age in seconds",
+      button: "Enforce without a readable incumbent",
+    },
+    {
+      label: "pre-publication enforcement",
+      field: "Enforce max_age in seconds",
+      button: "Enforce before first publication",
+      stored: { discovery: "pending" },
+    },
+    {
+      label: "testing refresh",
+      field: "New max_age in seconds",
+      button: "Refresh testing policy",
+      stored: { discovery: "published" },
+    },
+    {
+      label: "enforce update",
+      field: "New max_age in seconds",
+      button: "Set enforce max_age",
+      stored: { discovery: "published", mode: "enforce" },
+    },
+  ])(
+    "describes invalid settings input for $label max_age",
+    async (scenario) => {
+      await openFixture(async (page) => {
+        if (scenario.stored) await serveStoredMtasts(page, scenario.stored);
+        await page.goto(`${origin}${recordsPath}`);
+        const maxAge = page.getByRole("spinbutton", { name: scenario.field, exact: true });
+        const action = page.getByRole("button", { name: scenario.button, exact: true });
+
+        await maxAge.fill("1");
+        await browserExpect(maxAge).toHaveAttribute("aria-invalid", "true");
+        await browserExpect(maxAge).toHaveAccessibleDescription(
+          /whole number from 300 to 31,557,600 seconds/iu,
+        );
+        await browserExpect(
+          page.getByText(/whole number from 300 to 31,557,600 seconds/iu),
+        ).toBeVisible();
+        await browserExpect(action).toBeDisabled();
+        if (scenario.stored) {
+          await maxAge.fill("86400");
+          await browserExpect(maxAge).toHaveAttribute("aria-invalid", "true");
+          await browserExpect(maxAge).toHaveAccessibleDescription(
+            /other than the current 86,400 seconds/iu,
+          );
+          await browserExpect(action).toBeDisabled();
+        }
+        await maxAge.fill("7200");
+        await browserExpect(maxAge).not.toHaveAttribute("aria-invalid", "true");
+        await browserExpect(action).toBeEnabled();
+      });
+    },
+    30_000,
+  );
+
+  it("describes invalid settings input for a blank identity key", async () => {
+    await openFixture(async (page, requests) => {
+      await page.route(`${origin}/api/v1/roles`, (route) =>
+        route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              authorizationBootstrapOpen: false,
+              configuredAdmins: [],
+              currentIdentity: {
+                identityKey: "admin@example.invalid",
+                role: "admin",
+                source: "assignment",
+                bootstrapOpen: false,
+              },
+              assignments: [],
+            },
+          },
+        }),
+      );
+      await page.goto(`${origin}/roles`);
+      const form = page.getByRole("form", { name: "Assign a role" });
+      const identity = form.getByRole("textbox", { name: "Identity key" });
+      const save = form.getByRole("button", { name: "Save role" });
+      for (const value of ["   ", ""]) {
+        await identity.fill(value);
+        await save.click();
+        await browserExpect(identity).toHaveAttribute("aria-invalid", "true");
+        await browserExpect(identity).toHaveAccessibleDescription("Enter an identity key.");
+        await browserExpect(form.getByRole("alert")).toHaveText("Enter an identity key.");
+        await identity.fill("automation-client");
+        await browserExpect(identity).not.toHaveAttribute("aria-invalid", "true");
+      }
+      expect(requests.filter((entry) => entry.startsWith("PUT "))).toEqual([]);
+    });
+  }, 30_000);
+
+  it.each([
+    {
+      field: "Policy domain (optional)",
+      value: "bad..example.invalid",
+      corrected: "example.invalid",
+      error: /valid policy domain/iu,
+    },
+    {
+      field: "To date (optional)",
+      value: "2026-11-01",
+      corrected: "2026-11-03",
+      error: /end date must be on or after the start date/iu,
+    },
+    {
+      field: "Maximum rows",
+      value: "0",
+      corrected: "20",
+      error: /row limit must be a whole number/iu,
+    },
+  ])(
+    "describes invalid settings input for bulk export: $field",
+    async (scenario) => {
+      await openFixture(async (page, requests) => {
+        await page.goto(`${origin}/data-export`);
+        const form = page.getByRole("region", { name: "Prepare an export" });
+        const field = form.getByLabel(scenario.field, { exact: true });
+        if (scenario.field === "To date (optional)") {
+          await form.getByLabel("From date (optional)").fill("2026-11-02");
+        }
+        await field.fill(scenario.value);
+        await form.getByRole("button", { name: "Download export" }).click();
+        await browserExpect(field).toHaveAttribute("aria-invalid", "true");
+        await browserExpect(field).toHaveAccessibleDescription(scenario.error);
+        await browserExpect(form.getByText(scenario.error)).toBeVisible();
+        await field.fill(scenario.corrected);
+        await browserExpect(field).not.toHaveAttribute("aria-invalid", "true");
+        expect(requests.filter((entry) => entry.startsWith("GET /api/v1/export?"))).toEqual([]);
+      });
+    },
+    30_000,
+  );
 
   it("starts a managed-record restore confirmation on Cancel and returns to its trigger", async () => {
     await openFixture(async (page, requests) => {
