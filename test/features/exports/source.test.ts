@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { TenantDatabase, TenantStatement } from "../../../src/data/tenant";
 import {
   periodicSummaryData,
-  renderPeriodicSummaryText,
   renderStakeholderSummary,
   renderTechnicalReport,
 } from "../../../src/features/exports/formats";
@@ -721,7 +720,6 @@ describe("scheduled export D1 snapshot source", () => {
       expect(renderStakeholderSummary(snapshot)).toContain(
         "<span>Aligned pass rate</span><strong>50%</strong>",
       );
-      expect(renderPeriodicSummaryText(snapshot)).toContain("Aligned pass rate: 50%");
       expect(renderTechnicalReport(snapshot)).toContain("- Failed messages: 6000000000000000");
     } finally {
       sqlite.close();

@@ -14,7 +14,6 @@ import type { Resolver } from "../shared/resolver";
 import {
   type ExpansionTruncation,
   expandPlatformSpf,
-  matchPlatformPrefix,
   type PlatformCategory,
   type PlatformPrefix,
   type PlatformSeed,
@@ -74,34 +73,6 @@ export interface PlatformSpfDatasetLoadOptions {
   readonly cache?: VersionedDatasetCache<PlatformSpfDataset>;
 }
 
-export interface KnownForwarderInfrastructureMatch {
-  readonly platformKey: string;
-  readonly platformName: string;
-  readonly category: "security-gateway";
-  readonly matchedCidr: string;
-  readonly prefixLength: number;
-  readonly provenance: readonly string[];
-  readonly dynamic: boolean;
-  readonly expansionRefreshedAt: string;
-}
-
-export type KnownForwarderInfrastructureRecognition =
-  | {
-      readonly status: "matched";
-      readonly snapshotRefreshedAt: string;
-      readonly matches: readonly KnownForwarderInfrastructureMatch[];
-    }
-  | {
-      readonly status: "not-matched";
-      readonly snapshotRefreshedAt: string;
-      readonly matches: readonly KnownForwarderInfrastructureMatch[];
-    }
-  | {
-      readonly status: "unavailable";
-      readonly snapshotRefreshedAt: null;
-      readonly matches: readonly KnownForwarderInfrastructureMatch[];
-    };
-
 /**
  * Loads the latest global source-intelligence snapshot. Enrichment is
  * fail-open: an unavailable or corrupt reference dataset is an unresolved
@@ -115,71 +86,6 @@ export async function loadPlatformSourceIntelligence(
   } catch {
     return null;
   }
-}
-
-/**
- * Recognises a report source against the promoted forwarding-infrastructure
- * catalogue. An unavailable snapshot remains distinct from a completed
- * non-match so callers cannot present missing evidence as a negative result.
- *
- * Every match retains the runtime SPF chain and exact CIDR that produced it;
- * the caller can therefore show why the source was recognised instead of
- * turning catalogue membership into an opaque boolean.
- */
-export async function recognizeKnownForwarderInfrastructure(
-  address: string,
-  options: PlatformSpfDatasetLoadOptions,
-): Promise<KnownForwarderInfrastructureRecognition> {
-  const snapshot = await loadPlatformSourceIntelligence(options);
-  if (snapshot === null) {
-    return Object.freeze({
-      status: "unavailable",
-      snapshotRefreshedAt: null,
-      matches: Object.freeze([]),
-    });
-  }
-
-  const matches = snapshot.entries
-    .filter(
-      (
-        entry,
-      ): entry is PlatformSpfDatasetEntry & {
-        readonly category: "security-gateway";
-      } => entry.category === "security-gateway",
-    )
-    .flatMap((entry): readonly KnownForwarderInfrastructureMatch[] => {
-      const match = matchPlatformPrefix(address, entry.expansion.prefixes);
-      if (match === null) return [];
-      return [
-        Object.freeze({
-          platformKey: entry.key,
-          platformName: entry.name,
-          category: entry.category,
-          matchedCidr: match.prefix.cidr,
-          prefixLength: match.prefixLength,
-          provenance: Object.freeze([...match.prefix.provenance]),
-          dynamic: match.prefix.dynamic,
-          expansionRefreshedAt: entry.expansion.refreshedAt,
-        }),
-      ];
-    })
-    .sort(
-      (left, right) =>
-        right.prefixLength - left.prefixLength || left.platformKey.localeCompare(right.platformKey),
-    );
-
-  if (matches.length === 0) {
-    return Object.freeze({
-      status: "not-matched",
-      snapshotRefreshedAt: snapshot.refreshedAt,
-      matches: Object.freeze([]),
-    });
-  }
-  return Object.freeze({
-    status: "matched",
-    snapshotRefreshedAt: snapshot.refreshedAt,
-    matches: Object.freeze(matches),
-  });
 }
 
 /**

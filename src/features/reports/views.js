@@ -1159,57 +1159,6 @@ function outcomeField(label, value) {
   return h("div", null, h("dt", null, label), h("dd", null, value));
 }
 
-export function FailureReportsView({ reports }) {
-  return h(
-    "section",
-    { "aria-labelledby": "failure-reports-heading" },
-    h("h2", { id: "failure-reports-heading" }, "DMARC failure reports"),
-    reports.length === 0
-      ? h(
-          "div",
-          { role: "status" },
-          h("h3", null, "No failure reports received"),
-          h(
-            "p",
-            null,
-            "Most major providers do not send DMARC failure reports, even when the domain publishes a failure-reporting address. An empty list is normal and does not mean aggregate reporting is broken.",
-          ),
-        )
-      : h(
-          "ol",
-          null,
-          ...reports.map((report) =>
-            h(
-              "li",
-              { key: report.id },
-              h(
-                "article",
-                { "aria-labelledby": `failure-report-${report.id}` },
-                h(
-                  "h3",
-                  { id: `failure-report-${report.id}` },
-                  report.authFailure.length === 0
-                    ? report.title
-                    : `${report.title} · ${report.authFailure.join(", ")}`,
-                ),
-                h("p", null, `Received ${formatOperatorTimestamp(report.receivedAt)}`),
-                h(
-                  "dl",
-                  null,
-                  minimizedField("Original mail from", report.originalMailFrom),
-                  minimizedField("Original recipient", report.originalRecipient),
-                  minimizedField("Message body", report.messageBody),
-                  minimizedField("Subject", report.subject),
-                  minimizedField("Unnamed headers", report.unnamedHeaders),
-                ),
-                correlationView(report.aggregateCorrelation),
-              ),
-            ),
-          ),
-        ),
-  );
-}
-
 function warningView(warnings) {
   if (warnings.state === "unavailable") {
     return h("p", null, h("strong", null, "Parse warning history unavailable. "), warnings.detail);
@@ -1234,35 +1183,6 @@ function warningView(warnings) {
         ),
       ),
     ),
-  );
-}
-
-function minimizedField(label, field) {
-  let value = "Not present";
-  if (field.state === "retained") value = field.value;
-  if (field.state === "redacted") {
-    value =
-      field.retainedValue === null
-        ? `Redacted — ${field.reason}`
-        : `Redacted — retained domain ${field.retainedValue}. ${field.reason}`;
-  }
-  return h("div", null, h("dt", null, label), h("dd", null, value));
-}
-
-function correlationView(correlation) {
-  if (correlation.state === "matched") {
-    return h(
-      "p",
-      null,
-      `Matched aggregate report ${correlation.reportId} for ${correlation.sourceIp}, representing ${formatNumber(correlation.messageCount)} messages.`,
-    );
-  }
-  return h(
-    "p",
-    null,
-    correlation.state === "not-found"
-      ? `No aggregate correlation found. ${correlation.detail}`
-      : `Aggregate correlation unavailable. ${correlation.detail}`,
   );
 }
 

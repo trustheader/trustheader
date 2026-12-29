@@ -125,7 +125,7 @@ export interface InboundAssessabilityState {
 }
 
 export interface InboundAssessabilityStore {
-  load(tenantId: string): Promise<InboundAssessabilityState | null>;
+  loadChannel(tenantId: string, channelId: string): Promise<InboundAssessabilityState>;
   save(
     tenantId: string,
     assessment: InboundQualityAssessment,
@@ -140,24 +140,6 @@ export interface InboundQualityPersistenceInput extends InboundQualityInput {
   readonly assessedAt?: string;
   /** Explicit trusted Queue identity; nullable only for historical or unattributed state. */
   readonly receivingChannelId?: string | null;
-}
-
-export type InboundVerdictOutcome = "pass" | "fail" | "none" | "not-assessable";
-
-export interface InboundVerdictSummary {
-  readonly qualityState: InboundQualityStatus;
-  readonly observed: Readonly<Record<InboundVerdictOutcome, number>>;
-  readonly included: {
-    readonly pass: number;
-    readonly fail: number;
-  };
-  readonly eligibleCount: number;
-  readonly excludedCount: number;
-  readonly excludedFromScores: boolean;
-  readonly excludedFromRates: boolean;
-  readonly exclusionVisible: true;
-  readonly passRate: number | null;
-  readonly score: number | null;
 }
 
 const DEFAULT_EXPECTED_HEADERS: readonly InboundExpectedHeaderName[] = Object.freeze([
@@ -473,62 +455,9 @@ export async function persistInboundNotAssessableMessage(
   return assessment;
 }
 
-/**
- * Apply the quality state to a verdict population. A not-assessable tenant has
- * no eligible numerator or denominator, even if its embedded headers say pass.
- */
-export function summariseInboundVerdicts(
-  assessment: InboundQualityAssessment,
-  outcomes: readonly InboundVerdictOutcome[],
-): InboundVerdictSummary {
-  const observed = {
-    pass: 0,
-    fail: 0,
-    none: 0,
-    "not-assessable": 0,
-  } satisfies Record<InboundVerdictOutcome, number>;
-  for (const outcome of outcomes) {
-    if (outcome in observed) observed[outcome] += 1;
-  }
-
-  if (assessment.status !== "assessable") {
-    return Object.freeze({
-      qualityState: assessment.status,
-      observed: Object.freeze(observed),
-      included: Object.freeze({ pass: 0, fail: 0 }),
-      eligibleCount: 0,
-      excludedCount: outcomes.length,
-      excludedFromScores: true,
-      excludedFromRates: true,
-      exclusionVisible: true,
-      passRate: null,
-      score: null,
-    });
-  }
-
-  const included = { pass: observed.pass, fail: observed.fail };
-  const eligibleCount = included.pass + included.fail;
-  const excludedCount = outcomes.length - eligibleCount;
-  const passRate = eligibleCount === 0 ? null : included.pass / eligibleCount;
-  return Object.freeze({
-    qualityState: assessment.status,
-    observed: Object.freeze(observed),
-    included: Object.freeze(included),
-    eligibleCount,
-    excludedCount,
-    excludedFromScores: false,
-    excludedFromRates: false,
-    exclusionVisible: true,
-    passRate,
-    score: passRate === null ? null : Math.round(passRate * 100),
-  });
-}
-
 export function createD1InboundAssessabilityStore(
   database: TenantDatabase,
-): InboundAssessabilityStore & {
-  loadChannel(tenantId: string, channelId: string): Promise<InboundAssessabilityState>;
-} {
+): InboundAssessabilityStore {
   return {
     async loadChannel(tenantId, channelId) {
       const row = await prepareTenantScoped(
@@ -561,73 +490,6 @@ export function createD1InboundAssessabilityStore(
       if (
         Date.parse(record.route_updated_at) > Date.parse(state.assessedAt) ||
         !Number.isFinite(Date.parse(record.route_updated_at))
-      ) {
-        return unavailableAssessability(tenantId, "receiving-route-unavailable");
-      }
-      return state;
-    },
-    async load(tenantId) {
-      const enabledChannels = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT channel_id
-           FROM inbound_channel_v2
-          WHERE tenant_id = ? AND opt_in_state = 'enabled'
-          LIMIT 2`,
-      ).all();
-      const channelIds = enabledChannels.results.map((row) =>
-        row !== null && typeof row === "object" && !Array.isArray(row)
-          ? (row as Record<string, unknown>).channel_id
-          : null,
-      );
-      if (channelIds.length !== 1 || typeof channelIds[0] !== "string") {
-        return unavailableAssessability(
-          tenantId,
-          channelIds.length > 1 ? "multiple-receiving-channels" : "receiving-route-unavailable",
-        );
-      }
-      const channelId = channelIds[0];
-      const row = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT tenant_id, status, assessed_at, reason, receiving_channel_id
-           FROM inbound_assessability
-          WHERE tenant_id = ?
-          LIMIT 1`,
-      ).first();
-      if (row === null) return null;
-      if (
-        typeof row !== "object" ||
-        Array.isArray(row) ||
-        (row as Record<string, unknown>).receiving_channel_id !== channelId
-      ) {
-        return unavailableAssessability(tenantId, "unattributed-inbound-message");
-      }
-      const state = assessabilityFromRow(row, tenantId);
-      if (state.status !== "assessable") return state;
-      const route = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT route.updated_at
-           FROM inbound_receiving_route_v2 AS route
-           JOIN monitored_domain AS domain
-             ON domain.tenant_id = route.tenant_id
-            AND domain.domain = route.receiving_domain
-            AND domain.is_active = 1
-          WHERE route.tenant_id = ? AND route.channel_id = ?`,
-        [channelId],
-      ).first();
-      const routeUpdatedAt =
-        route !== null && typeof route === "object" && !Array.isArray(route)
-          ? (route as Record<string, unknown>).updated_at
-          : null;
-      if (
-        route === null ||
-        typeof route !== "object" ||
-        Array.isArray(route) ||
-        typeof routeUpdatedAt !== "string" ||
-        Number.isNaN(Date.parse(routeUpdatedAt)) ||
-        Date.parse(routeUpdatedAt) > Date.parse(state.assessedAt)
       ) {
         return unavailableAssessability(tenantId, "receiving-route-unavailable");
       }
@@ -686,10 +548,7 @@ export function createD1InboundAssessabilityStore(
 
 function unavailableAssessability(
   tenantId: string,
-  reason:
-    | "multiple-receiving-channels"
-    | "receiving-route-unavailable"
-    | "unattributed-inbound-message",
+  reason: "receiving-route-unavailable" | "unattributed-inbound-message",
 ): InboundAssessabilityState {
   return Object.freeze({
     tenantId,

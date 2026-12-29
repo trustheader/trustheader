@@ -7,8 +7,6 @@ import {
 import {
   createD1RegistrationPersistence,
   createD1RegistrationStore,
-  recordRegistrationRefreshSkipped,
-  refreshRegistrationPortfolio,
   refreshRegistrationDomain,
 } from "../../src/api/modules/registration";
 import {
@@ -162,116 +160,47 @@ describe("registration persistence", () => {
     expect(query).toMatch(/SELECT\s+domain\.tenant_id,\s+domain\.domain/u);
   });
 
-  it("keeps full coverage, a provider failure, and truncation distinct", async () => {
-    const saved: string[] = [];
-    const outcomes: { domain: string; outcome: string }[] = [];
-    const store = {
-      domains: {
-        list: async () => [
-          {
-            tenant_id: "tenant-a",
-            domain: "observed.example.invalid",
-            added_at: "2026-08-28T00:00:00.000Z",
-            ingest_mode: "central",
-            report_token: "synthetic-token",
-            is_active: 1 as const,
-          },
-          {
-            tenant_id: "tenant-a",
-            domain: "unavailable.example.invalid",
-            added_at: "2026-08-28T00:00:00.000Z",
-            ingest_mode: "central",
-            report_token: "synthetic-token",
-            is_active: 1 as const,
-          },
-        ],
-      },
-      registration: {
-        save: async (_tenantId: string, domain: string) => {
-          saved.push(domain);
-          return [];
-        },
-        recordOutcome: async (
-          _tenantId: string,
-          domain: string,
-          outcome: "unavailable" | "skipped",
-        ) => {
-          outcomes.push({ domain, outcome });
-        },
-      },
+  it("records observed, unavailable and missing service outcomes per domain", async () => {
+    const registration = {
+      save: vi.fn(async () => []),
+      recordOutcome: vi.fn(async () => undefined),
     };
-
-    await expect(
-      refreshRegistrationPortfolio({
-        tenantId: "tenant-a",
-        store,
-        lookup: async () => state(),
-        now: () => new Date("2026-08-28T00:00:00.000Z"),
-      }),
-    ).resolves.toEqual({
-      refreshed: 2,
-      unavailable: 0,
-      unavailableDomains: [],
-      noRdapService: 0,
-      noRdapServiceDomains: [],
-    });
-
-    await expect(
-      refreshRegistrationPortfolio({
-        tenantId: "tenant-a",
-        store,
-        lookup: async (domain) => {
-          if (domain === "unavailable.example.invalid") throw new Error("RDAP unavailable");
-          return state();
-        },
-        now: () => new Date("2026-08-28T00:00:00.000Z"),
-      }),
-    ).resolves.toEqual({
-      refreshed: 1,
-      unavailable: 1,
-      unavailableDomains: ["unavailable.example.invalid"],
-      noRdapService: 0,
-      noRdapServiceDomains: [],
-    });
-
-    await expect(
-      refreshRegistrationPortfolio({
-        tenantId: "tenant-a",
-        store,
-        lookup: async (domain) => {
-          if (domain === "unavailable.example.invalid") {
-            throw new RdapNoServicePublishedError("invalid");
-          }
-          return state();
-        },
-        now: () => new Date("2026-08-28T00:00:00.000Z"),
-      }),
-    ).resolves.toEqual({
-      refreshed: 1,
-      unavailable: 0,
-      unavailableDomains: [],
-      noRdapService: 1,
-      noRdapServiceDomains: ["unavailable.example.invalid"],
-    });
-
-    await recordRegistrationRefreshSkipped({
+    const input = {
       tenantId: "tenant-a",
-      domain: "skipped.example.invalid",
-      registration: store.registration,
+      domain: "observed.example.invalid",
+      registration,
       now: () => new Date("2026-08-28T00:00:00.000Z"),
-    });
-
-    expect(saved).toEqual([
-      "observed.example.invalid",
-      "unavailable.example.invalid",
-      "observed.example.invalid",
-      "observed.example.invalid",
-    ]);
-    expect(outcomes).toEqual([
-      { domain: "unavailable.example.invalid", outcome: "unavailable" },
-      { domain: "unavailable.example.invalid", outcome: "no-rdap-service" },
-      { domain: "skipped.example.invalid", outcome: "skipped" },
-    ]);
+    };
+    await expect(
+      refreshRegistrationDomain({ ...input, lookup: async () => state() }),
+    ).resolves.toBe("observed");
+    expect(registration.save).toHaveBeenCalledWith(
+      input.tenantId,
+      input.domain,
+      state(),
+      input.now().toISOString(),
+    );
+    for (const [error, outcome] of [
+      [new Error("RDAP unavailable"), "unavailable"],
+      [new RdapNoServicePublishedError("invalid"), "no-rdap-service"],
+    ] as const) {
+      await expect(
+        refreshRegistrationDomain({
+          ...input,
+          lookup: async () => {
+            throw error;
+          },
+        }),
+      ).resolves.toBe(outcome);
+      expect(registration.recordOutcome).toHaveBeenLastCalledWith(
+        input.tenantId,
+        input.domain,
+        outcome,
+        input.now().toISOString(),
+      );
+    }
+    expect(registration.save).toHaveBeenCalledTimes(1);
+    expect(registration.recordOutcome).toHaveBeenCalledTimes(2);
   });
 
   it("reads and writes only within the supplied tenant and records the initial observation", async () => {

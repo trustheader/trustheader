@@ -7,7 +7,6 @@ import {
   loadSourceDecision,
   loadSourceDrilldown,
   loadSourceInventory,
-  saveSourceLabel,
 } from "../../../src/features/sources/repository";
 import { sourceSummaries } from "../../../src/mcp/source-entities";
 import { migratedDatabase } from "../../support/migrated-database";
@@ -18,15 +17,6 @@ describe("source projections against the applied schema", () => {
     try {
       seedSourceHistory(sqlite);
       const database = sqliteSourceDatabase(sqlite);
-
-      await saveSourceLabel(database, {
-        tenantId: "default",
-        sourceIp: "192.0.2.45",
-        label: "transactional",
-        note: "Updated operator note",
-        isApproved: false,
-        updatedAt: "2026-08-19T00:00:00.000Z",
-      });
 
       await expect(loadSourceInventory(database, "default")).resolves.toMatchObject({
         sources: [{ ip: "192.0.2.45", asn: 64_500, messageCount: 40 }],
@@ -405,8 +395,8 @@ function seedSourceHistory(sqlite) {
     INSERT INTO source_label (
       tenant_id, source_ip, label, note, is_approved, created_at, updated_at
     ) VALUES (
-      'default', '192.0.2.45', 'transactional', 'Expected sender', 1,
-      '2026-08-17T00:00:00.000Z', '2026-08-18T00:00:00.000Z'
+      'default', '192.0.2.45', 'transactional', 'Updated operator note', 0,
+      '2026-08-17T00:00:00.000Z', '2026-08-19T00:00:00.000Z'
     );
   `);
 }

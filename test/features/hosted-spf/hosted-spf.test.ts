@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createInMemoryHostedSpfControlPlane,
-  FakeHostedSpfPublisher,
   HostedSpfValidationError,
   packHostedSpfCidrs,
   proposeHostedSpfTail,
   proveHostedSpfGraph,
 } from "../../../src/features/hosted-spf";
+import {
+  createInMemoryHostedSpfControlPlane,
+  FakeHostedSpfPublisher,
+} from "../../support/hosted-spf";
 
 describe("hosted SPF tail transformation", () => {
   it("inserts one opaque tail include immediately before the preserved terminal policy", () => {

@@ -175,15 +175,6 @@ export interface SourceObservationPage {
   } | null;
 }
 
-export interface SourceLabelWrite {
-  readonly tenantId: string;
-  readonly sourceIp: string;
-  readonly label: string;
-  readonly note: string | null;
-  readonly isApproved: boolean;
-  readonly updatedAt: string;
-}
-
 export interface SourceDecisionPatch {
   readonly decision?: SourceDecision;
   readonly tags?: readonly string[];
@@ -378,31 +369,6 @@ export async function applySourceDecision(
     return Object.freeze({ decision, history });
   }
   throw new Error("Source decision changed concurrently; retry the request.");
-}
-
-export async function saveSourceLabel(
-  database: SourceDatabase,
-  write: SourceLabelWrite,
-): Promise<void> {
-  const [tenant, sourceIp] = requiredScope(write.tenantId, write.sourceIp);
-  const label = write.label.trim();
-  const updatedAt = write.updatedAt.trim();
-  if (label === "" || updatedAt === "") {
-    throw new Error("Source label requires a label and update timestamp.");
-  }
-
-  await database.run({
-    sql: `
-      INSERT INTO source_label (
-        tenant_id, source_ip, label, note, is_approved, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (tenant_id, source_ip, label) DO UPDATE SET
-        note = excluded.note,
-        is_approved = excluded.is_approved,
-        updated_at = excluded.updated_at
-    `,
-    params: [tenant, sourceIp, label, write.note, write.isApproved ? 1 : 0, updatedAt, updatedAt],
-  });
 }
 
 export async function loadSourceInventory(

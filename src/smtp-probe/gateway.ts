@@ -11,7 +11,6 @@ import { isPublicSmtpAddress } from "./public-address";
 
 const PROBE_MAXIMUM_SECONDS = 30;
 const GATEWAY_TIMEOUT_MILLISECONDS = (PROBE_MAXIMUM_SECONDS + 5) * 1000;
-const SECURITY_STATE_LIST_LIMIT = 128;
 
 export interface SmtpProbeContainerInvocation {
   readonly request: SmtpProbeRequestV1;
@@ -175,76 +174,6 @@ function sameSet(left: readonly string[], right: readonly string[]): boolean {
   );
 }
 
-export function createInMemoryProbeAdmission(now: () => number = Date.now): SmtpProbeAdmission {
-  const principalStarts = new Map<string, { window: number; count: number }>();
-  const targetStarts = new Map<string, { window: number; count: number }>();
-  const concurrent = new Map<string, number>();
-  let activeWindow: number | undefined;
-  return {
-    async acquire(principal, target) {
-      const window = Math.floor(now() / 60_000);
-      if (window !== activeWindow) {
-        principalStarts.clear();
-        targetStarts.clear();
-        activeWindow = window;
-      }
-      const principalRate = rate(principalStarts, principal, window);
-      const targetKey = `${principal}\n${target.toLowerCase()}`;
-      const targetRate = rate(targetStarts, targetKey, window);
-      const active = concurrent.get(principal) ?? 0;
-      if (active >= 4 || principalRate.count >= 60 || targetRate.count >= 6) return null;
-      principalRate.count += 1;
-      targetRate.count += 1;
-      concurrent.set(principal, active + 1);
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        concurrent.set(principal, Math.max(0, (concurrent.get(principal) ?? 1) - 1));
-      };
-    },
-  };
-}
-
-export async function pruneExpiredProbeSecurityState(
-  storage: DurableObjectStorage,
-  now: () => number = Date.now,
-): Promise<void> {
-  const cutoff = now();
-  await Promise.all([
-    pruneStoredPrefix<number>(storage, "nonce:", (expiresAt) => expiresAt <= cutoff),
-    pruneStoredPrefix<{ expiresAt: number }>(
-      storage,
-      "rate:",
-      (value) => value.expiresAt <= cutoff,
-    ),
-  ]);
-}
-
-async function pruneStoredPrefix<T>(
-  storage: DurableObjectStorage,
-  prefix: string,
-  expired: (value: T) => boolean,
-): Promise<void> {
-  let startAfter: string | undefined;
-  while (true) {
-    const page = await storage.list<T>({
-      prefix,
-      limit: SECURITY_STATE_LIST_LIMIT,
-      ...(startAfter === undefined ? {} : { startAfter }),
-    });
-    const entries = [...page];
-    const expiredKeys = entries.filter(([, value]) => expired(value)).map(([key]) => key);
-    for (let offset = 0; offset < expiredKeys.length; offset += 128) {
-      await storage.delete(expiredKeys.slice(offset, offset + 128));
-    }
-    if (entries.length < SECURITY_STATE_LIST_LIMIT) return;
-    const lastKey = entries.at(-1)?.[0];
-    if (lastKey === undefined) return;
-    startAfter = lastKey;
-  }
-}
-
 export function createDurableProbeAdmission(
   storage: DurableObjectStorage,
   now: () => number = Date.now,
@@ -293,14 +222,6 @@ export function createDurableProbeAdmission(
       };
     },
   };
-}
-
-function rate(map: Map<string, { window: number; count: number }>, key: string, window: number) {
-  const existing = map.get(key);
-  if (existing !== undefined && existing.window === window) return existing;
-  const created = { window, count: 0 };
-  map.set(key, created);
-  return created;
 }
 
 async function readBoundedRequest(request: Request, maximum: number): Promise<Uint8Array> {

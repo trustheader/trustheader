@@ -1,4 +1,3 @@
-import type { MonitoredDomainStore } from "../../data/domains";
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import {
   RdapHttpError,
@@ -94,10 +93,6 @@ export function createD1RegistrationStore(database: TenantDatabase): Registratio
   };
 }
 
-export interface RegistrationRefreshStore {
-  readonly domains: Pick<MonitoredDomainStore, "list">;
-  readonly registration: RegistrationPersistence;
-}
 export interface RegistrationPersistence {
   save(
     tenantId: string,
@@ -153,66 +148,6 @@ export function registrationRefreshOutcomeFor(error: unknown): RegistrationRefre
     if (error.responseClass === "permanent") return "permanent-failure";
   }
   return "unavailable";
-}
-
-export async function recordRegistrationRefreshSkipped(input: {
-  readonly tenantId: string;
-  readonly domain: string;
-  readonly registration: RegistrationPersistence;
-  readonly now?: () => Date;
-}): Promise<void> {
-  await input.registration.recordOutcome(
-    input.tenantId,
-    input.domain,
-    "skipped",
-    (input.now ?? (() => new Date()))().toISOString(),
-  );
-}
-
-/** Called by the processor cron after its composition root supplies the RDAP client. */
-export async function refreshRegistrationPortfolio(input: {
-  readonly tenantId: string;
-  readonly store: RegistrationRefreshStore;
-  readonly lookup: (domain: string) => Promise<RegistrationState>;
-  readonly now?: () => Date;
-}): Promise<{
-  readonly refreshed: number;
-  readonly unavailable: number;
-  readonly unavailableDomains: readonly string[];
-  readonly noRdapService: number;
-  readonly noRdapServiceDomains: readonly string[];
-}> {
-  let refreshed = 0;
-  let unavailable = 0;
-  const unavailableDomains: string[] = [];
-  let noRdapService = 0;
-  const noRdapServiceDomains: string[] = [];
-  for (const domain of await input.store.domains.list(input.tenantId)) {
-    if (domain.is_active !== 1) continue;
-    const outcome = await refreshRegistrationDomain({
-      tenantId: domain.tenant_id,
-      domain: domain.domain,
-      registration: input.store.registration,
-      lookup: input.lookup,
-      ...(input.now === undefined ? {} : { now: input.now }),
-    });
-    if (outcome === "observed") {
-      refreshed += 1;
-    } else if (outcome === "no-rdap-service") {
-      noRdapService += 1;
-      noRdapServiceDomains.push(domain.domain);
-    } else {
-      unavailable += 1;
-      unavailableDomains.push(domain.domain);
-    }
-  }
-  return {
-    refreshed,
-    unavailable,
-    unavailableDomains,
-    noRdapService,
-    noRdapServiceDomains,
-  };
 }
 
 export function createD1RegistrationPersistence(database: TenantDatabase): RegistrationPersistence {
