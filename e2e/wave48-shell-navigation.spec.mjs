@@ -9,7 +9,7 @@ test.use({ extraHTTPHeaders: accessHeaders });
 /** @type {readonly ("light" | "dark")[]} */
 const themes = ["light", "dark"];
 
-/** @type {readonly { label: string; destinations: readonly { label: string; path: string }[] }[]} */
+/** @type {readonly { label: string; destinations: readonly { label: string; path: string; origin?: string }[] }[]} */
 const navigation = [
   {
     label: "Monitoring",
@@ -46,6 +46,7 @@ const navigation = [
     destinations: [
       { label: "Spam check", path: "/spam-check" },
       { label: "Diagnostics", path: "/diagnostics" },
+      { label: "Documentation", path: "/", origin: "https://docs.trustheader.app" },
     ],
   },
   {
@@ -101,6 +102,7 @@ for (const theme of themes) {
         await expectPath(
           groupList.getByRole("link", { name: destination.label, exact: true }),
           destination.path,
+          destination.origin,
         );
       }
 
@@ -142,12 +144,12 @@ async function firstMonitoredDomain(page) {
   return domain;
 }
 
-/** @param {import("@playwright/test").Locator} link @param {string} path */
-async function expectPath(link, path) {
+/** @param {import("@playwright/test").Locator} link @param {string} path @param {string} [origin] */
+async function expectPath(link, path, origin = "https://console.invalid") {
   await expect(link).toBeVisible();
   const href = await link.getAttribute("href");
   expect(href, `Missing href for ${path}`).not.toBeNull();
   const target = new URL(href ?? "", "https://console.invalid");
-  expect(target.origin).toBe("https://console.invalid");
+  expect(target.origin).toBe(origin);
   expect(target.pathname).toBe(path);
 }

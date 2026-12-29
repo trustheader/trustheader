@@ -2,6 +2,7 @@ import { Toaster } from "@m7kni/ui";
 import {
   ArrowsLeftRightIcon,
   BellIcon,
+  BookOpenIcon,
   CalendarDotIcon,
   CaretDownIcon,
   CaretRightIcon,
@@ -42,6 +43,7 @@ import {
 } from "react";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { isInstanceCapabilities } from "../shared/instance-capabilities.ts";
+import { documentationLink } from "./documentation-link.js";
 import {
   InstanceCapabilitiesContext,
   isCapabilityUnavailable,
@@ -113,6 +115,18 @@ const TlsSurfacePage = lazy(() =>
   })),
 );
 
+/**
+ * @type {{ label: string, items: {
+ *   href: string,
+ *   label: string,
+ *   icon: import("@phosphor-icons/react").Icon,
+ *   match?: (route: string) => boolean,
+ *   inboundOnly?: boolean,
+ *   capability?: import("../shared/instance-capabilities.ts").InstanceCapabilityKey,
+ *   target?: string,
+ *   rel?: string,
+ * }[] }[]}
+ */
 export const navigation = [
   {
     label: "Monitoring",
@@ -186,6 +200,7 @@ export const navigation = [
     items: [
       { href: "/spam-check", label: "Spam check", icon: ShieldCheckIcon },
       { href: "/diagnostics", label: "Diagnostics", icon: PulseIcon },
+      { ...documentationLink(), label: "Documentation", icon: BookOpenIcon },
     ],
   },
   {
@@ -483,6 +498,8 @@ export default function AppShell({
                           <a
                             aria-current={active ? "page" : undefined}
                             href={href}
+                            rel={item.rel}
+                            target={item.target}
                             title={item.label}
                           >
                             <Icon weight="duotone" aria-hidden="true" size={18} />

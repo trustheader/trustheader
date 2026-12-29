@@ -80,6 +80,7 @@ describe("authenticated application shell", () => {
       "/relay",
       "/spam-check",
       "/diagnostics",
+      "https://docs.trustheader.app/",
       "/roles",
       "/audit",
       "/usage",

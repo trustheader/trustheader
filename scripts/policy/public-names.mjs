@@ -14,6 +14,7 @@ const PUBLIC_HOSTNAMES = [
   "data.iana.org",
   "dns.google",
   "docs.aws.amazon.com",
+  "docs.trustheader.app",
   "documentation.mailgun.com",
   "eur-lex.europa.eu",
   "github.com",

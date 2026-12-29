@@ -18,6 +18,7 @@ import {
 import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
+import { documentationLink } from "./documentation-link.js";
 import { isCapabilityUnavailable, useInstanceCapabilities } from "./instance-capabilities.jsx";
 import { Timestamp } from "./presentation.jsx";
 import { navigate, replaceViewParameter } from "./routes.js";
@@ -1637,6 +1638,11 @@ function AddChannelForm({ channels, onAdd }) {
               ? "Use an approved HTTPS endpoint. Email alert delivery and interactive chat callbacks are unavailable in this deployment flavour."
               : "Use an approved HTTPS endpoint. Email alert delivery is unavailable in this deployment flavour."
             : "Use an approved email address or HTTPS endpoint. Chat requires a configured integration."}
+        </p>
+        <p className="m-0 text-sm text-ink-soft">
+          <a className="inline-link" {...documentationLink("alerting/rules-and-channels/")}>
+            Delivery channel setup guide
+          </a>
         </p>
       </div>
       <fieldset className="grid min-w-0 gap-3 md:grid-cols-2" disabled={busy}>

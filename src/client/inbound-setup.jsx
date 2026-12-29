@@ -4,6 +4,7 @@ import { useCallback, useId, useState } from "react";
 
 import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
+import { documentationLink } from "./documentation-link.js";
 import InboundCaptureWindow from "./inbound-capture.jsx";
 import {
   InboundCopyMechanismGuidance,
@@ -113,6 +114,11 @@ export default function InboundSetupPage({ request = defaultFetch, canEditRoute 
         <h1 className="text-lg font-semibold text-ink" id="inbound-setup-heading">
           Set up inbound copy analysis
         </h1>
+        <p className="mt-1 text-sm text-ink-soft">
+          <a className="inline-link" {...documentationLink("data-sources/inbound-channel-setup/")}>
+            Receiving channel setup guide
+          </a>
+        </p>
       </header>
       <InboundSubnav current="setup" />
       <PrivacyBoundary />
