@@ -139,6 +139,17 @@ describe("inbound read surfaces", () => {
     };
 
     expect(inboundCorrespondentsResponse(response)).toEqual(response.data);
+    const singleton = {
+      status: "not-assessable",
+      qualityState: "not-assessable",
+      exclusion: { fromScores: true, fromRates: true, visible: true },
+    };
+    expect(
+      inboundCorrespondentsResponse({
+        ...response,
+        data: { ...response.data, quality: singleton },
+      }),
+    ).toBeNull();
     const frozen = {
       ...response,
       data: {
