@@ -102,11 +102,13 @@ describe("CI sensor aggregate", () => {
   });
 
   it.each([
-    "Install component-browser test runtime",
-    "Install RFC schema validator and restore-boundary test tools",
-  ])("bounds and retries %s, then reports a persistent install failure", (name) => {
+    ["Install component-browser test runtime", 7],
+    ["Install RFC schema validator and restore-boundary test tools", 5],
+  ])("bounds and retries %s, then reports a persistent install failure", (name, minutes) => {
     const step = heavyJobSource.split(`      - name: ${name}\n`)[1]?.split("\n      - ")[0] ?? "";
-    expect(step, "install step needs its own timeout").toMatch(/^ {8}timeout-minutes: [1-9]\d*$/mu);
+    expect(step, "install step needs its own timeout").toContain(
+      `        timeout-minutes: ${minutes}\n`,
+    );
     const run = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n?)*)/mu)?.[1];
     expect(run, "install step must have a shell body").toBeTruthy();
     for (const persist of [0, 1]) {
@@ -118,21 +120,45 @@ describe("CI sensor aggregate", () => {
           "pipefail",
           "-c",
           `attempt=0
+          locked=0
+          budget=0
           npx() { return 43; }
           apt-get() { return 43; }
-          sudo() { "$@"; }
+          sudo() { elevated=1 "$@"; }
           timeout() {
-            [[ "$1" == --kill-after=* && "$2" =~ ^[1-9][0-9]*m$ ]] || return 42
+            [[ "$1" =~ ^--kill-after=([1-9][0-9]*)s$ ]] || return 42
+            local grace=\${BASH_REMATCH[1]}
+            [[ "$2" =~ ^([1-9][0-9]*)m$ ]] || return 42
+            if [[ "$3 $4 $5 $6" == 'npx playwright install chromium' ]]; then
+              [[ "\${elevated:-0}" == 0 ]] || return 43
+              echo 'download Chromium'
+              return 0
+            fi
+            budget=$((budget + 60 * BASH_REMATCH[1] + grace))
+            (( budget < ${minutes * 60} )) || return 42
             attempt=$((attempt + 1))
             echo "attempt $attempt"
-            if (( attempt == 1 || ${persist} )); then return 124; fi
+            if (( locked )); then
+              echo 'retry found dpkg lock still held' >&2
+              return 100
+            fi
+            if (( attempt == 1 || ${persist} )); then
+              # An unprivileged timeout cannot end the root lock holder.
+              if [[ "\${elevated:-0}" == 0 ]]; then locked=1; fi
+              return 124
+            fi
           }
           ${run}`,
         ],
         { encoding: "utf8", timeout: 5_000 },
       );
       expect(result.error).toBeUndefined();
-      expect(result.stdout.trim()).toBe("attempt 1\nattempt 2");
+      expect(result.stderr.trim()).toBe("");
+      const attempts = ["attempt 1", "attempt 2"];
+      if (!persist && name === "Install component-browser test runtime") {
+        attempts.push("download Chromium");
+      }
+      expect(result.stdout.trim()).toBe(attempts.join("\n"));
       expect(result.status).toBe(persist ? 124 : 0);
     }
   });
