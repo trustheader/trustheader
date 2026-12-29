@@ -43,7 +43,7 @@ export function DmarcRecordEditor({
 
   const preview = useMemo(() => buildDmarcPreview(draft), [draft]);
   const previewErrorId = `${baseId}-preview-error`;
-  const invalidField = preview.valid ? undefined : preview.errorField;
+  const invalidField = preview.valid === false ? preview.errorField : undefined;
   const ruaHintId = `${baseId}-rua-hint`;
   const rufHintId = `${baseId}-ruf-hint`;
   const failureOptionsHintId = `${baseId}-fo-hint`;
