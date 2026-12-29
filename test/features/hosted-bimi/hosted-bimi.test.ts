@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { fetchAndValidateLogo } from "../../../src/assessment/checks/bimi/media";
 import {
   HOSTED_BIMI_LOGO_LIMIT_BYTES,
   type HostedBimiAssetRecord,
@@ -311,18 +312,56 @@ describe("hosted BIMI asset admission", () => {
     expect(certResponse?.status).toBe(404);
   });
 
-  it("allows internal #id SVG href and xlink:href references while rejecting external hrefs", async () => {
-    const internalHrefLogo =
-      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.2" baseProfile="tiny-ps"><title>Brand</title><defs><linearGradient id="g1"/><linearGradient id="g2" xlink:href="#g1"/></defs><rect width="10" height="10" fill="url(#g1)"/><use href="#g2"/></svg>';
-    const externalHrefLogo =
-      '<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps"><title>Brand</title><use href="https://assets.example.invalid/x.svg#a"/></svg>';
+  const svgStart =
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.2" baseProfile="tiny-ps"';
+  const shape = '<defs><rect id="mark" width="10" height="10"/></defs>';
 
-    await expect(
-      validateHostedBimiUpload("logo", upload(internalHrefLogo, "image/svg+xml")),
-    ).resolves.toMatchObject({ ok: true });
-    await expect(
-      validateHostedBimiUpload("logo", upload(externalHrefLogo, "image/svg+xml")),
-    ).resolves.toMatchObject({ ok: false });
+  it.each([
+    ["local href", `${svgStart}><title>Brand</title>${shape}<use href="#mark"/></svg>`, null],
+    [
+      "local xlink:href",
+      `${svgStart}><title>Brand</title>${shape}<use xlink:href="#mark"/></svg>`,
+      null,
+    ],
+    [
+      "external href",
+      `${svgStart}><title>Brand</title><use href="https://assets.example.invalid/x.svg#a"/></svg>`,
+      "resources are not permitted",
+    ],
+    [
+      "relative xlink:href",
+      `${svgStart}><title>Brand</title><use xlink:href="x.svg#a"/></svg>`,
+      "resources are not permitted",
+    ],
+    [
+      "disabled focus and zoom",
+      `${svgStart} zoomAndPan="disable"><title>Brand</title><g focusable="false"/></svg>`,
+      null,
+    ],
+    [
+      "enabled focus",
+      `${svgStart}><title>Brand</title><g focusable="true"/></svg>`,
+      "focusable may only be false",
+    ],
+    [
+      "enabled zoom",
+      `${svgStart} zoomAndPan="magnify"><title>Brand</title></svg>`,
+      "zoomAndPan may only be disable",
+    ],
+    ["multiple roots", validLogo + validLogo, "exactly one root element"],
+  ] as const)("keeps SVG upload and assessment in parity for %s", async (_case, svg, issue) => {
+    const contentType = "image/svg+xml";
+    const admitted = await validateHostedBimiUpload("logo", upload(svg, contentType));
+    const assessed = await fetchAndValidateLogo(
+      new URL("https://assets.example.invalid/logo.svg"),
+      () => Promise.resolve(new Response(svg, { headers: { "content-type": contentType } })),
+    );
+
+    expect(admitted.ok, "upload admission").toBe(issue === null);
+    expect(assessed.ok, "assessment").toBe(issue === null);
+    const expectedIssue = issue === null ? null : expect.stringContaining(issue);
+    expect(admitted.reason).toEqual(expectedIssue);
+    expect(assessed.issue).toEqual(expectedIssue);
   });
 
   it.each([
