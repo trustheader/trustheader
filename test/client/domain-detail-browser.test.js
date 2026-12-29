@@ -323,102 +323,154 @@ describe("domain detail in Chromium", () => {
     });
   }, 30_000);
 
-  it("announces console report import progress, queued files and parsed results", async () => {
-    await openFixture(async (page) => {
-      const ok = (data) => ({ json: { status: "ok", data } });
-      const objectKey = "raw/unknown/example.xml";
-      let finishUpload;
-      let finishParse;
-      const upload = new Promise((resolve) => {
-        finishUpload = resolve;
-      });
-      const parse = new Promise((resolve) => {
-        finishParse = resolve;
-      });
-      await page.route(`${origin}/api/v1/domains`, (route) =>
-        route.fulfill(ok({ domains: [detail] })),
-      );
-      await page.route(/\/api\/v1\/report-surface\?/u, (route) =>
-        route.fulfill(
-          ok({
-            reports: [],
-            triageItems: [],
-            failureReports: [],
-            failureReportPrivacy: {},
-            sourceVolume: { rows: [] },
-            alignment: { totalMessages: 0 },
-          }),
-        ),
-      );
-      await page.route(/\/api\/v1\/reports\/import\?/u, async (route) => {
-        await upload;
-        return route.fulfill(
-          ok({
-            import: {
-              source: "operator-upload",
-              objectKey,
-              detectedFormat: "unknown",
-              rawSize: 8,
-              sha256: "a".repeat(64),
-              queued: true,
-              rejectedReason: null,
-            },
-          }),
+  it.each([
+    { scenario: "stored in scope", state: "stored", parsedDomain: domain, mismatch: false },
+    {
+      scenario: "stored outside scope",
+      state: "stored",
+      parsedDomain: "other.example.invalid",
+      mismatch: true,
+    },
+    {
+      scenario: "duplicate outside scope",
+      state: "duplicate",
+      parsedDomain: "other.example.invalid",
+      mismatch: true,
+    },
+  ])(
+    "announces console report import ($scenario)",
+    async (fixture) => {
+      const { state, parsedDomain, mismatch } = fixture;
+      await openFixture(async (page) => {
+        const ok = (data) => ({ json: { status: "ok", data } });
+        const objectKey = "raw/unknown/example.xml";
+        let finishUpload;
+        let finishParse;
+        const upload = new Promise((resolve) => {
+          finishUpload = resolve;
+        });
+        const parse = new Promise((resolve) => {
+          finishParse = resolve;
+        });
+        await page.route(`${origin}/api/v1/domains`, (route) =>
+          route.fulfill(ok({ domains: [detail] })),
         );
-      });
-      await page.route(/\/api\/v1\/reports\/import-status\?/u, async (route) => {
-        await parse;
-        return route.fulfill(
-          ok({
-            importStatus: {
-              objectKey,
-              state: "stored",
+        await page.route(/\/api\/v1\/report-surface\?/u, (route) =>
+          route.fulfill(
+            ok({
+              reports: [],
               triageItems: [],
-              reports: [
-                {
-                  id: 1,
-                  reportType: "dmarc-aggregate",
-                  policyDomain: domain,
-                  reporterName: null,
-                  receivedAt: "2026-11-30T12:00:00.000Z",
-                  recordCount: 1,
-                },
-              ],
-            },
-          }),
+              failureReports: [],
+              failureReportPrivacy: {},
+              sourceVolume: { rows: [] },
+              alignment: { totalMessages: 0 },
+            }),
+          ),
         );
+        await page.route(/\/api\/v1\/reports\/import\?/u, async (route) => {
+          await upload;
+          return route.fulfill(
+            ok({
+              import: {
+                source: "operator-upload",
+                objectKey,
+                detectedFormat: "unknown",
+                rawSize: 8,
+                sha256: "a".repeat(64),
+                queued: true,
+                rejectedReason: null,
+              },
+            }),
+          );
+        });
+        await page.route(/\/api\/v1\/reports\/import-status\?/u, async (route) => {
+          await parse;
+          return route.fulfill(
+            ok({
+              importStatus: {
+                objectKey,
+                state,
+                triageItems:
+                  state === "duplicate"
+                    ? [
+                        {
+                          id: 2,
+                          kind: "duplicate",
+                          policyDomain: parsedDomain,
+                          reportTypeHint: "dmarc-aggregate",
+                          detectedReportType: "dmarc-aggregate",
+                          errorCode: "duplicate",
+                          errorDetail: "Identical report already stored.",
+                          reprocessStatus: "resolved",
+                        },
+                      ]
+                    : [],
+                reports:
+                  state === "stored"
+                    ? [
+                        {
+                          id: 1,
+                          reportType: "dmarc-aggregate",
+                          policyDomain: parsedDomain,
+                          reporterName: null,
+                          receivedAt: "2026-11-30T12:00:00.000Z",
+                          recordCount: 1,
+                        },
+                      ]
+                    : [],
+              },
+            }),
+          );
+        });
+        try {
+          await page.goto(`${origin}/reports?policyDomain=${domain}`);
+          const panel = page.getByRole("region", { name: "Import report files" });
+          const input = panel.getByLabel("Select report files");
+          await browserExpect(input).toBeEnabled();
+          await browserExpect(liveStatus(page)).toBeEmpty();
+          await input.setInputFiles({
+            name: "report.xml",
+            mimeType: "application/xml",
+            buffer: Buffer.from("<report/>"),
+          });
+          await browserExpect(liveStatus(page)).toHaveText("Uploading files…");
+          finishUpload();
+          await browserExpect(liveStatus(page)).toHaveText("report.xml: Queued for parsing.");
+          finishParse();
+          if (mismatch) {
+            await browserExpect(panel.getByText(/^Domain mismatch/u)).toBeVisible();
+            await browserExpect(
+              panel.getByRole("link", { name: `View reports for ${parsedDomain}` }),
+            ).toBeVisible();
+            const warning =
+              state === "duplicate" ? "Domain mismatch (duplicate)." : "Domain mismatch.";
+            await browserExpect(liveStatus(page)).toContainText(`report.xml: ${warning}`);
+            await browserExpect(liveStatus(page)).toContainText(parsedDomain);
+            await browserExpect(liveStatus(page)).toContainText(`selected domain ${domain}`);
+            await browserExpect(page.getByRole("status").filter({ hasText: warning })).toHaveCount(
+              1,
+            );
+            await browserExpect(panel.getByRole("alert")).toHaveCount(0);
+          } else {
+            await browserExpect(liveStatus(page)).toHaveText("report.xml: Parsed and stored.");
+          }
+          await browserExpect(panel.getByRole("status")).toHaveCount(0);
+          await input.setInputFiles({
+            name: "unsupported.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("example"),
+          });
+          await browserExpect(panel.getByRole("alert")).toContainText(
+            "Choose a supported report file type.",
+          );
+        } finally {
+          finishUpload();
+          finishParse();
+        }
       });
-      try {
-        await page.goto(`${origin}/reports?policyDomain=${domain}`);
-        const panel = page.getByRole("region", { name: "Import report files" });
-        const input = panel.getByLabel("Select report files");
-        await browserExpect(input).toBeEnabled();
-        await browserExpect(liveStatus(page)).toBeEmpty();
-        await input.setInputFiles({
-          name: "report.xml",
-          mimeType: "application/xml",
-          buffer: Buffer.from("<report/>"),
-        });
-        await browserExpect(liveStatus(page)).toHaveText("Uploading files…");
-        finishUpload();
-        await browserExpect(liveStatus(page)).toHaveText("report.xml: Queued for parsing.");
-        finishParse();
-        await browserExpect(liveStatus(page)).toHaveText("report.xml: Parsed and stored.");
-        await browserExpect(panel.getByRole("status")).toHaveCount(0);
-        await input.setInputFiles({
-          name: "unsupported.txt",
-          mimeType: "text/plain",
-          buffer: Buffer.from("example"),
-        });
-        await browserExpect(panel.getByRole("alert")).toContainText(
-          "Choose a supported report file type.",
-        );
-      } finally {
-        finishUpload();
-        finishParse();
-      }
-    });
-  }, 30_000);
+    },
+    30_000,
+  );
   it("announces console hosted SPF exit after preview, confirmation and copy", async () => {
     // Updated for trustheader/trustheader#53: publication requires preview + explicit confirmation,
     // and the configured view offers staged exit with portable record and cleanup date.
