@@ -27,6 +27,10 @@ export const DOMAIN_SECTION_PATHS = new Set(DOMAIN_SECTIONS.map(({ path }) => pa
 
 export const MTASTS_PROMOTION_CONTROL_ID = "mtasts-promote";
 
+export function domainAddHref(domain) {
+  return `/domains/new?domain=${encodeURIComponent(domain)}`;
+}
+
 export function domainSectionHref(domain, section = "") {
   const base = `/domains/${encodeURIComponent(domain)}`;
   return section === "" ? base : `${base}/${section}`;

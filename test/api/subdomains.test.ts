@@ -4,6 +4,8 @@ import { handle } from "../../src/api/modules/subdomains";
 import type { SubdomainObservationRepository } from "../../src/features/subdomains/repository";
 import type { Resolver } from "../../src/shared/resolver";
 import type { ApiHandlerDependencies } from "../../src/api/contract";
+import type { MonitoredDomainStore } from "../../src/data/domains";
+import type { MonitoredDomainRow } from "../../src/shared/types";
 
 const accessEnvironment = {
   ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
@@ -11,7 +13,7 @@ const accessEnvironment = {
 };
 
 describe("subdomain inventory API module", () => {
-  it("returns tenant-scoped report and persisted CT evidence with DNS-verified coverage", async () => {
+  it("reports tenant-scoped monitoring alongside report, CT and DNS evidence", async () => {
     const listObserved = vi.fn<SubdomainObservationRepository["listObserved"]>(() =>
       Promise.resolve([
         {
@@ -43,6 +45,10 @@ describe("subdomain inventory API module", () => {
       dependencies({
         subdomains: { listObserved },
         subdomainResolver: resolver,
+        domains: domainStore([
+          monitoredDomain("tenant-a", "mail.example.invalid", 0),
+          monitoredDomain("tenant-b", "unused.example.invalid", 1),
+        ]),
       }),
     );
 
@@ -56,6 +62,7 @@ describe("subdomain inventory API module", () => {
         inventory: [
           {
             subdomain: "mail.example.invalid",
+            monitored: true,
             provenance: ["report", "certificate-transparency"],
             coverage: {
               status: "ancestor-policy",
@@ -64,6 +71,7 @@ describe("subdomain inventory API module", () => {
           },
           {
             subdomain: "unused.example.invalid",
+            monitored: false,
             provenance: ["certificate-transparency"],
             coverage: {
               status: "ancestor-policy",
@@ -167,12 +175,40 @@ function dependencies(overrides: Partial<ApiHandlerDependencies> = {}): ApiHandl
       verifyToken: vi.fn(() => Promise.resolve({ sub: "operator" })),
     },
     tenantId: "tenant-a",
+    domains: domainStore([]),
     reports: {
       listReports: () => Promise.resolve([]),
       findReport: () => Promise.resolve(null),
     },
     ...overrides,
   } as ApiHandlerDependencies;
+}
+
+function monitoredDomain(tenant: string, domain: string, active: 0 | 1): MonitoredDomainRow {
+  return {
+    tenant_id: tenant,
+    domain,
+    added_at: "2026-08-23T10:00:00.000Z",
+    report_expectation_started_at: "2026-08-23T10:00:00.000Z",
+    ingest_mode: "central",
+    report_token: "synthetic-token",
+    is_active: active,
+  };
+}
+
+function domainStore(rows: readonly MonitoredDomainRow[]): MonitoredDomainStore {
+  async function unexpected(): Promise<never> {
+    throw new Error("Unexpected monitored domain operation");
+  }
+  return {
+    find: async (tenant, domain) =>
+      rows.find((row) => row.tenant_id === tenant && row.domain === domain) ?? null,
+    list: unexpected,
+    insert: unexpected,
+    update: unexpected,
+    remove: unexpected,
+    retainedCounts: unexpected,
+  };
 }
 
 function mappedResolver(records: Readonly<Record<string, readonly string[]>>): Resolver {

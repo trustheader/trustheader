@@ -15,7 +15,7 @@ describe("subdomain inventory domain section", () => {
     );
   });
 
-  it("renders provenance, verified coverage, and an uncovered lockdown path without a stub", () => {
+  it("links monitored and unmonitored inventory rows without losing DNS coverage", () => {
     const data = subdomainInventoryState({
       policyDomain: "example.invalid",
       certificateTransparencyCoverage: "persisted-observations-only",
@@ -23,6 +23,7 @@ describe("subdomain inventory domain section", () => {
       inventory: [
         {
           subdomain: "mail.example.invalid",
+          monitored: true,
           provenance: ["report", "certificate-transparency"],
           firstObservedAt: "2026-08-23T10:00:00.000Z",
           lastObservedAt: "2026-08-24T10:00:00.000Z",
@@ -33,6 +34,7 @@ describe("subdomain inventory domain section", () => {
         },
         {
           subdomain: "unused.example.invalid",
+          monitored: false,
           provenance: ["certificate-transparency"],
           firstObservedAt: "2026-08-24T11:00:00.000Z",
           lastObservedAt: "2026-08-24T11:00:00.000Z",
@@ -44,7 +46,10 @@ describe("subdomain inventory domain section", () => {
       createElement(SubdomainInventory, { data, domain: "example.invalid" }),
     );
 
-    expect(markup).toContain("mail.example.invalid");
+    expect(markup).toContain('href="/domains/mail.example.invalid"');
+    expect(markup).toContain("Monitored domain");
+    expect(markup).not.toContain('href="/domains/new?domain=mail.example.invalid"');
+    expect(markup).toContain('href="/domains/new?domain=unused.example.invalid"');
     expect(markup).toContain("Report evidence");
     expect(markup).toContain("Certificate transparency observation");
     expect(markup).toContain("Inherited policy verified at example.invalid");

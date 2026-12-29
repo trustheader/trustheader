@@ -238,6 +238,89 @@ function createdDomainDetail(domain, ingestMode) {
   };
 }
 
+it("opens an editable add form from an unmonitored subdomain without enrolling it", async () => {
+  const { page, posts } = await fixturePage({
+    get: (path) => {
+      if (path === `/api/v1/domains/${domainName}`) {
+        const { domain } = createdDomainDetail(domainName, "central").json.data;
+        return { json: { apiVersion: "v1", status: "ok", data: { domain } } };
+      }
+      return path === "/api/v1/subdomains?policyDomain=example.invalid"
+        ? {
+            json: {
+              status: "ok",
+              data: {
+                policyDomain: "example.invalid",
+                inventory: [
+                  {
+                    subdomain: domainName,
+                    monitored: false,
+                    provenance: ["report"],
+                    firstObservedAt: "2026-08-23T10:00:00.000Z",
+                    lastObservedAt: "2026-08-23T10:00:00.000Z",
+                    coverage: { status: "ancestor-policy", policyDomain: "example.invalid" },
+                  },
+                ],
+                inventoryTruncated: false,
+                certificateTransparencyCoverage: "persisted-observations-only",
+              },
+            },
+          }
+        : undefined;
+    },
+    create: { path: "/api/v1/domains", reply: () => invalid({ domain: fieldMessage }) },
+  });
+  try {
+    await page.goto(`${origin}/domains/example.invalid/subdomains`);
+    await page.getByRole("link", { name: `Add monitored domain: ${domainName}` }).click();
+    await browserExpect(page).toHaveURL(`${origin}/domains/new?domain=${domainName}`);
+    const field = page.getByRole("textbox", { name: "Monitored domain", exact: true });
+    await browserExpect(field).toHaveValue(domainName);
+    await field.fill("another.example.invalid");
+    await browserExpect(field).toHaveValue("another.example.invalid");
+    await page.getByRole("radio", { name: /Per-domain routing/u }).check();
+
+    await page.goto(`${origin}/domains/new/?domain=${domainName}`);
+    await browserExpect(field).toHaveValue(domainName);
+    await field.fill("another.example.invalid");
+    await browserExpect(field).toHaveValue("another.example.invalid");
+
+    await page.goto(`${origin}/domains/${domainName}/?domain=another.example.invalid`);
+    await browserExpect(
+      page.getByRole("heading", { name: `DNS records for ${domainName}`, exact: true }),
+    ).toBeVisible();
+    await browserExpect(field).toHaveCount(0);
+    expect(posts).toEqual([]);
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
+it("keeps the records redirect and links to setup from the post-add notice", async () => {
+  const { page, posts } = await fixturePage({
+    domains: [],
+    create: {
+      path: "/api/v1/domains",
+      reply: (_count, payload) => createdDomainDetail(payload.domain, payload.ingestMode),
+    },
+  });
+  try {
+    await page.goto(`${origin}/domains/new`);
+    await page.getByRole("textbox", { name: "Monitored domain", exact: true }).fill(domainName);
+    await page.getByRole("button", { name: "Add domain", exact: true }).click();
+
+    await browserExpect(page).toHaveURL(`${origin}/domains/${domainName}`);
+    const notice = page.getByRole("status").filter({ hasText: `${domainName} is now monitored` });
+    await browserExpect(notice.getByRole("link", { name: "Open setup journey" })).toHaveAttribute(
+      "href",
+      `/domains/${domainName}/journey`,
+    );
+    expect(posts).toEqual([{ domain: domainName, ingestMode: "central" }]);
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
 it("stays on the add view for repeat adds and records each domain outcome", async () => {
   const { page, posts } = await fixturePage({
     create: {

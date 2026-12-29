@@ -112,15 +112,36 @@ describe("domain management handoff structure", () => {
     expect(markup).toContain("Per-domain routing");
   });
 
-  it("keeps detail as a separate loading view", () => {
-    const markup = renderToStaticMarkup(
-      createElement(DomainManagement, { pathname: "/domains/example.invalid" }),
-    );
+  it.each(["/domains/new", "/domains/new/"])(
+    "prefills the single-domain form from one valid domain parameter on %s",
+    (pathname) => {
+      const renderAdd = (search) =>
+        renderToStaticMarkup(createElement(DomainManagement, { pathname, search }));
+      expect(renderAdd("?domain=MAIL.example.invalid%2E")).toContain(
+        'value="mail.example.invalid"',
+      );
+      for (const search of [
+        "",
+        "?domain=not%20a%20domain.example.invalid",
+        "?domain=mail.example.invalid&domain=other.example.invalid",
+      ]) {
+        expect(renderAdd(search)).toMatch(/<input[^>]*name="monitored-domain"[^>]*value=""/u);
+      }
+    },
+  );
 
-    expect(markup).toContain("Loading domain…");
-    expect(markup).not.toContain('data-v2-editor="domain-add"');
-    expect(markup).not.toContain('data-v2-list="domains"');
-  });
+  it.each(["/domains/example.invalid", "/domains/example.invalid/"])(
+    "keeps detail as a separate loading view on %s",
+    (pathname) => {
+      const markup = renderToStaticMarkup(
+        createElement(DomainManagement, { pathname, search: "?domain=mail.example.invalid" }),
+      );
+
+      expect(markup).toContain("Loading domain…");
+      expect(markup).not.toContain('data-v2-editor="domain-add"');
+      expect(markup).not.toContain('data-v2-list="domains"');
+    },
+  );
 });
 
 describe("domain loading failure states", () => {
@@ -1116,7 +1137,7 @@ describe("multi-domain batch parsing and outcome summary", () => {
     ).toBe("Enter at most 2 domains at a time.");
   });
 
-  it("renders per-domain outcomes with record links only for added domains", () => {
+  it("links to records and the setup journey only for added outcomes", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainAddOutcomes, {
         outcomes: [
@@ -1139,7 +1160,10 @@ describe("multi-domain batch parsing and outcome summary", () => {
     expect(markup).toContain("1 added, 1 not added");
     expect(markup).toContain('href="/domains/added.example.invalid"');
     expect(markup).toContain('aria-label="Open records for added.example.invalid"');
+    expect(markup).toContain('href="/domains/added.example.invalid/journey"');
+    expect(markup).toContain('aria-label="Open setup journey for added.example.invalid"');
     expect(markup).toContain("That domain is already monitored.");
     expect(markup).not.toContain('href="/domains/taken.example.invalid"');
+    expect(markup).not.toContain('href="/domains/taken.example.invalid/journey"');
   });
 });

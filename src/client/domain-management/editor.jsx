@@ -1,5 +1,6 @@
 import { buttonVariants, StatusWord } from "@m7kni/ui";
 import { useEffect } from "react";
+import { domainSectionHref } from "../domain-sections.js";
 import { FieldError, FormError, validationControlClass } from "../form-validation.jsx";
 import { useStatusAnnouncement } from "../status-announcer.jsx";
 import { modeDetails } from "./model.js";
@@ -144,13 +145,22 @@ export function DomainAddOutcomes({
               <p className="text-sm text-ink-muted">{outcome.detail}</p>
             </div>
             {outcome.status === "added" ? (
-              <a
-                className={rowLinkClass}
-                href={`/domains/${encodeURIComponent(outcome.domain)}`}
-                aria-label={`Open records for ${outcome.domain}`}
-              >
-                Open records
-              </a>
+              <div className="flex flex-wrap gap-3">
+                <a
+                  className={rowLinkClass}
+                  href={domainSectionHref(outcome.domain)}
+                  aria-label={`Open records for ${outcome.domain}`}
+                >
+                  Open records
+                </a>
+                <a
+                  className={rowLinkClass}
+                  href={domainSectionHref(outcome.domain, "journey")}
+                  aria-label={`Open setup journey for ${outcome.domain}`}
+                >
+                  Open setup journey
+                </a>
+              </div>
             ) : null}
           </li>
         ))}
