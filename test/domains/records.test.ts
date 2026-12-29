@@ -126,8 +126,21 @@ describe("record verification", () => {
     });
     expect(result.status).toBe("mismatch");
     expect(result.suggestedValue).toBeNull();
-    expect(result.detail).toContain("no DMARC policy in effect");
+    expect(result.detail).toContain("discard");
   });
+
+  it.each(["p=sideways", "p=none; malformed"])(
+    "flags invalid syntax (%s) even with the expected rua",
+    (tags) => {
+      const result = verifyRecord(policy, {
+        name: policy.name,
+        records: [`v=DMARC1; ${tags}; rua=mailto:${TOKEN}@${REPORTING}`],
+        unresolved: false,
+      });
+      expect(result).toMatchObject({ status: "mismatch", suggestedValue: null });
+      expect(result.detail).toContain("may still send reports");
+    },
+  );
 
   it("reports missing when the name holds no DMARC record", () => {
     const result = verifyRecord(policy, {

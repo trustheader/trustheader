@@ -33,8 +33,10 @@ specific label-suffix match for the monitored domain. A missing match returns
 
 Only customer-owned TXT records beneath the monitored domain are considered.
 For each supplied record, an existing record with the exact owner name, type,
-and value is left unchanged. Other TXT values are not replaced or deleted; a
-missing exact value is created separately.
+and value is left unchanged. Unrelated TXT values do not prevent creation.
+If the provider already lists a different DMARC policy at that name, publication
+stays `unconfirmed`. Merge the reporting address into the existing policy rather
+than adding a second record. Receivers discard multiple policies at one name.
 
 Provider success is not confirmation. Every supplied record must subsequently
 be observed with its exact value through the independent resolver. An absent,

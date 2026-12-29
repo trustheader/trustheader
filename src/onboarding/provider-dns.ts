@@ -1,4 +1,4 @@
-import type { RequiredDnsRecord } from "../domains/records";
+import { isDmarcCandidate, type RequiredDnsRecord } from "../domains/records";
 
 export interface ProviderDnsRecord {
   readonly name: string;
@@ -86,16 +86,22 @@ export async function publishCustomerDnsRecords(
   }
 
   const published: RequiredDnsRecord[] = [];
+  const conflicts = new Set<RequiredDnsRecord>();
   for (const record of records) {
     const providerRecord = asProviderRecord(record);
     const existing = await input.client.listRecords(zone.id, providerRecord);
-    if (!existing.some((candidate) => recordsMatch(candidate, providerRecord))) {
+    const values = existing
+      .filter((candidate) => normalizeRecordName(candidate.name) === providerRecord.name)
+      .map((candidate) => candidate.value);
+    if (hasPolicyConflict(record, values)) {
+      conflicts.add(record);
+    } else if (!values.includes(record.value)) {
       await input.client.createRecord(zone.id, providerRecord);
       published.push(record);
     }
   }
 
-  const pending = await readBack(records, input.resolver);
+  const pending = await readBack(records, input.resolver, conflicts);
   if (pending.length === 0) {
     return { status: "confirmed", zone, records, published };
   }
@@ -166,23 +172,33 @@ function validateRecordOwnership(records: readonly RequiredDnsRecord[], domain: 
   }
 }
 
-function recordsMatch(candidate: ProviderDnsRecord, expected: ProviderDnsRecord): boolean {
-  return (
-    normalizeRecordName(candidate.name) === expected.name && candidate.value === expected.value
-  );
+function hasPolicyConflict(record: RequiredDnsRecord, values: readonly string[]): boolean {
+  if (record.kind !== "dmarc-policy") return false;
+  const policies = values.filter(isDmarcCandidate);
+  return policies.length > 1 || (policies.length === 1 && policies[0] !== record.value);
 }
 
 async function readBack(
   records: readonly RequiredDnsRecord[],
   resolver: DnsReadbackResolver | undefined,
+  conflicts: ReadonlySet<RequiredDnsRecord>,
 ): Promise<readonly RequiredDnsRecord[]> {
   if (resolver === undefined) return records;
 
   const pending: RequiredDnsRecord[] = [];
   for (const record of records) {
+    if (conflicts.has(record)) {
+      pending.push(record);
+      continue;
+    }
     try {
       const response = await resolver.query(normalizeRecordName(record.name), "TXT");
-      if (response.status !== "present" || response.values?.includes(record.value) !== true) {
+      const values = response.values ?? [];
+      if (
+        response.status !== "present" ||
+        !values.includes(record.value) ||
+        hasPolicyConflict(record, values)
+      ) {
         pending.push(record);
       }
     } catch {
