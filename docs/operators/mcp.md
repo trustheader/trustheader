@@ -11,7 +11,8 @@ or change domains, DNS, configuration, role assignments, alert rules, or stored 
 
 ## What it exposes
 
-The server implements stateless Streamable HTTP at `/mcp` and offers six tools:
+The server implements stateless Streamable HTTP at `/mcp` and advertises the tools below. Use
+`tools/list` to confirm what your deployment offers and see each tool's input schema.
 
 - `list_domains`
 - `list_reports`
@@ -19,14 +20,27 @@ The server implements stateless Streamable HTTP at `/mcp` and offers six tools:
 - `list_assessments`
 - `get_assessment_findings`
 - `list_alert_history`
+- `get_overview`
+- `get_domain_posture`
+- `get_report_detail`
+- `get_source_detail`
+- `get_rollout_readiness`
+- `list_incidents`
+- `get_incident`
+- `get_tls_health`
+- `get_ingest_diagnostics`
+- `list_pending_changes`
+- `search_posture`
 
 Every query is bound to the deployment's configured tenant. A caller cannot provide or override a
-tenant identifier. Results are limited to 50 items, request and response bodies are limited to 64
-KiB, and responses are not cached. Report reporter identities and archive keys are excluded. Source
-addresses, PTR names, ASNs, operator notes, and address-derived unresolved names are excluded.
-Assessment findings expose status metadata but not raw observed, expected, or detail strings, which
-can contain report addresses or DNS values. Delivery channel targets, event details, delivery-attempt
-details, and actor identities are also excluded.
+tenant identifier. Paginated tool results are limited to 50 items per page. Request and response
+bodies are limited to 64 KiB, and responses are not cached.
+
+`list_reports` omits reporter identities and archive keys. `list_sources` omits source addresses,
+PTR names, ASNs, operator notes and address-derived unresolved names. `get_source_detail` can return
+source addresses, PTR names and ASNs. Assessment findings can include bounded diagnostic text, and
+alert history can include bounded event detail. Alert history omits delivery channel targets,
+delivery-attempt details and actor identities.
 
 ## Before connecting
 
