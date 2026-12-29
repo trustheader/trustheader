@@ -623,10 +623,12 @@ export function createD1McpDataSource(
     },
 
     async listIncidents(tenantId, query) {
-      const { incidents: items } = await incidents.list(tenantId);
-      return query.status === undefined
-        ? items
-        : items.filter((item) => item.status === query.status);
+      const { incidents: items, truncated: windowTruncated } = await incidents.list(tenantId);
+      return {
+        items:
+          query.status === undefined ? items : items.filter((item) => item.status === query.status),
+        windowTruncated,
+      };
     },
 
     getIncident(tenantId, incidentId) {

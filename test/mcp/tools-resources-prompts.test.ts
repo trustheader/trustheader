@@ -527,20 +527,23 @@ describe("MCP investigation tools, resources, and prompts", () => {
           warnings: [],
         },
       ]),
-      listIncidents: vi.fn().mockResolvedValue([
-        {
-          incidentId: "inc-01",
-          sourceIp: "203.0.113.5",
-          sourceNetwork: "203.0.113.0/24",
-          sourceEntity: null,
-          status: "open",
-          openedAt: "2026-08-01T00:00:00Z",
-          lastObservedAt: "2026-08-01T06:00:00Z",
-          resolution: null,
-          totalVolume: 42,
-          observationCount: 2,
-        },
-      ]),
+      listIncidents: vi.fn().mockResolvedValue({
+        items: [
+          {
+            incidentId: "inc-01",
+            sourceIp: "203.0.113.5",
+            sourceNetwork: "203.0.113.0/24",
+            sourceEntity: null,
+            status: "open",
+            openedAt: "2026-08-01T00:00:00Z",
+            lastObservedAt: "2026-08-01T06:00:00Z",
+            resolution: null,
+            totalVolume: 42,
+            observationCount: 2,
+          },
+        ],
+        windowTruncated: false,
+      }),
       getIncident: vi.fn().mockResolvedValue({
         incidentId: "inc-01",
         sourceIp: "203.0.113.5",
