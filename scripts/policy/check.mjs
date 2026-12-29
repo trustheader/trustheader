@@ -44,7 +44,13 @@ const workflowRoot = path.join(root, ".github/workflows");
 // Anyone can open a pull request here, and its workflow code runs on the runner it
 // names. A self-hosted runner would run that code inside somebody's network, so only
 // the standard GitHub-hosted Linux labels are accepted.
-const hostedRunnerLabels = new Set(["ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm"]);
+const hostedRunnerLabels = new Set([
+  "ubuntu-latest",
+  "ubuntu-24.04",
+  "ubuntu-24.04-arm",
+  "ubuntu-26.04",
+  "ubuntu-26.04-arm",
+]);
 const REVIEW_CONCERNS = [
   "Design rule 1: review whether data-feed checks assert freshness rather than transport liveness.",
   "Design rule 5: review ingest paths for full-body buffering where incremental streaming is required.",

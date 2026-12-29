@@ -1,4 +1,8 @@
 paths:
+  .github/workflows/ci.yml:
+    ignore:
+      # actionlint 1.7.12 predates this GitHub-hosted runner label.
+      - '^label "ubuntu-26\.04-arm" is unknown\.'
   .github/workflows/release.yml:
     ignore:
       # GitHub Actions now accepts concurrency.queue, but actionlint v1.7.12
