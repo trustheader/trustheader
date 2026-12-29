@@ -3107,7 +3107,14 @@
                             "inventory": {
                               "type": "array",
                               "items": {
-                                "type": "object"
+                                "type": "object",
+                                "required": ["monitored"],
+                                "properties": {
+                                  "monitored": {
+                                    "type": "boolean",
+                                    "description": "True when the subdomain is enrolled, including when deactivated."
+                                  }
+                                }
                               }
                             },
                             "inventoryTruncated": {
@@ -3773,7 +3780,7 @@
                       "properties": {
                         "data": {
                           "type": "object",
-                          "required": ["policyDomain", "records"],
+                          "required": ["policyDomain", "records", "history"],
                           "properties": {
                             "policyDomain": {
                               "type": "string"
@@ -3782,6 +3789,43 @@
                               "type": "array",
                               "items": {
                                 "type": "object"
+                              }
+                            },
+                            "history": {
+                              "type": "array",
+                              "description": "Earlier changed record comparisons from recent snapshots, newest first.",
+                              "items": {
+                                "type": "object",
+                                "required": ["snapshotId", "records"],
+                                "properties": {
+                                  "snapshotId": { "type": "string" },
+                                  "records": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "required": [
+                                        "recordKey",
+                                        "recordKind",
+                                        "recordName",
+                                        "recordType",
+                                        "previous",
+                                        "current"
+                                      ],
+                                      "properties": {
+                                        "recordKey": { "type": "string" },
+                                        "recordKind": { "type": "string" },
+                                        "recordName": { "type": "string" },
+                                        "recordType": { "type": "string" },
+                                        "previous": {
+                                          "$ref": "#/components/schemas/ManagedRecordObservation"
+                                        },
+                                        "current": {
+                                          "$ref": "#/components/schemas/ManagedRecordObservation"
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
                               }
                             }
                           }
@@ -8588,6 +8632,15 @@
       }
     },
     "schemas": {
+      "ManagedRecordObservation": {
+        "type": "object",
+        "required": ["state", "values", "observedAt"],
+        "properties": {
+          "state": { "type": "string", "enum": ["present", "absent", "unresolved"] },
+          "values": { "type": "array", "items": { "type": "string" } },
+          "observedAt": { "type": "string" }
+        }
+      },
       "InboundEvidenceCoverage": {
         "type": "object",
         "required": [

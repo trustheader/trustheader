@@ -54,6 +54,14 @@ to authorise them.
 
 The list shows at most 100 named sources and 1,000 addresses, and says so when it is not complete.
 
+For a source with failing evidence, the source detail can show SPF and DKIM remediation for a known
+sending platform, with links to its official sources. The panel shows a verification date when all its
+sources share one. Supported platforms include Amazon SES, Twilio SendGrid, Mailgun, Mailchimp,
+MailerLite and Brevo. If the platform cannot be established, confirm the sender before changing DNS.
+
+The **Spoof incidents** queue shows at most 200 incidents ordered by their latest observation. It
+warns when older incidents are omitted.
+
 ## Work through new senders
 
 The **Sender onboarding** tab lists the addresses that wait for a decision, and the tab shows how many
