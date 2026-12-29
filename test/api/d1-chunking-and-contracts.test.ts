@@ -18,7 +18,7 @@ import {
   createD1RegistrationStore,
   handle as handleRegistration,
 } from "../../src/api/modules/registration";
-import { handleSubmission as handleRelaySubmission } from "../../src/api/modules/relay";
+import relayWorker from "../../src/workers/relay";
 import { handle as handleSourceEntities } from "../../src/api/modules/source-entities";
 import { handleMtastsPreviewRequest } from "../../src/api/mtasts";
 import { handleScheduledExportsRequest } from "../../src/api/scheduled-exports";
@@ -825,8 +825,9 @@ describe("API contract bugs and domain removal cleanup", () => {
   });
 
   it("returns 401 on relay auth failure and 404 on probe issue for unmonitored domains", async () => {
-    const relayRes = await handleRelaySubmission(
-      new Request("https://relay.example.invalid/api/v1/relay", {
+    const send = vi.fn();
+    const relayRes = await relayWorker.fetch(
+      new Request("https://relay.example.invalid/v1/send", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -840,19 +841,17 @@ describe("API contract bugs and domain removal cleanup", () => {
         }),
       }),
       {
-        relayEnabled: "true",
-        relayCredentials: {
-          list: vi.fn(() => Promise.resolve([])),
-          findActiveByPrefix: vi.fn(() => Promise.resolve(null)),
-          create: vi.fn(),
-          revoke: vi.fn(),
-        } as never,
-        relayMailer: {
-          send: vi.fn(),
-        } as never,
+        RELAY_FROM_ADDRESS: "a@example.invalid",
+        RELAY_CONTROL: {
+          admit: async () => ({ outcome: "rejected-authentication", sendId: null }),
+          admitAggregateProof: vi.fn(),
+          complete: vi.fn(),
+        },
+        EMAIL: { send },
       },
     );
     expect(relayRes.status).toBe(401);
+    expect(send).not.toHaveBeenCalled();
 
     const probeRes = await handleProbe(
       new Request(

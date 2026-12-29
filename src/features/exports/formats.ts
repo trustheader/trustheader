@@ -204,32 +204,6 @@ ${
 `;
 }
 
-export function renderPeriodicSummaryText(snapshot: ExportSnapshot): string {
-  const { reportCount } = snapshot.totals;
-  const attention = attentionItems(snapshot);
-  const changes = previousPeriodText(snapshot);
-  const lines = [
-    "DMARC periodic summary",
-    `Period: [${snapshot.period.start}, ${snapshot.period.end})`,
-    `Posture: ${stakeholderPosture(snapshot)}`,
-    `Messages observed: ${integerOrUnavailable(snapshot.totals.messageCount)}`,
-    `Aligned pass rate: ${percentageOrNotMeasured(currentAlignedPassRate(snapshot))}`,
-    `Reports received: ${integerOrUnavailable(reportCount)}`,
-    `Previous period: ${changes}`,
-    "Needs attention:",
-    ...(attention.length === 0
-      ? ["- No open issues were recorded in the available checks."]
-      : attention.map(
-          (finding) =>
-            `- ${singleLine(finding.title)}${
-              finding.policyDomain === null ? "" : ` (${singleLine(finding.policyDomain)})`
-            }${finding.detail === null ? "" : `: ${singleLine(finding.detail)}`}`,
-        )),
-    "Unavailable evidence is not treated as healthy or as a pass.",
-  ];
-  return `${lines.join("\n")}\n`;
-}
-
 export function periodicSummaryData(snapshot: ExportSnapshot) {
   const { reportCount } = snapshot.totals;
   const { reportCount: previousReportCount } = snapshot.previousPeriod;
@@ -321,21 +295,6 @@ function previousPeriodSentence(snapshot: ExportSnapshot): string {
     return "Previous-period comparison unavailable because one or both periods were not measured.";
   }
   return `${messageDelta(snapshot.totals.messageCount, previous.messageCount)} than the previous period; ${passRateDelta(currentRate, previous.alignedPassRate)} than the previous period.`;
-}
-
-function previousPeriodText(snapshot: ExportSnapshot): string {
-  const previous = snapshot.previousPeriod;
-  const currentRate = currentAlignedPassRate(snapshot);
-  if (
-    snapshot.totals.messageCount === null ||
-    previous.messageCount === null ||
-    previous.messageCount === 0 ||
-    currentRate === null ||
-    previous.alignedPassRate === null
-  ) {
-    return "comparison unavailable because one or both periods were not measured";
-  }
-  return `${messageDelta(snapshot.totals.messageCount, previous.messageCount)}; ${passRateDelta(currentRate, previous.alignedPassRate)} pass rate`;
 }
 
 function messageDelta(current: number, previous: number): string {

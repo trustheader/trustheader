@@ -39,6 +39,7 @@ stays `unconfirmed`. Merge the reporting address into the existing policy rather
 than adding a second record. Receivers discard multiple policies at one name.
 
 Provider success is not confirmation. Every supplied record must subsequently
-be observed with its exact value through the independent resolver. An absent,
+be observed with its exact value through the independent resolver, and a DMARC
+policy must have no conflicting policy at the same name. An absent,
 unresolved, mismatching, unavailable, or omitted resolver result is
 `unconfirmed`, never `confirmed`.

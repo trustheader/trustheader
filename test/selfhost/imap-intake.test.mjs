@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import tls from "node:tls";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { IntakeCheckpointStore } from "../../deploy/compose/intake/checkpoint.mjs";
 import {
   buildMailboxKey,
@@ -20,6 +21,8 @@ import {
   TEST_REPORT_ADDRESS,
   TEST_REPORTING_DOMAIN,
 } from "./intake-pipeline-fixture.mjs";
+
+vi.mock("node:timers/promises", { spy: true });
 
 /**
  * Minimal RFC 3501 mock IMAP4 server over loopback TCP (with optional STARTTLS)
@@ -38,7 +41,7 @@ async function startMockImapServer({ uidvalidity = 1001, messages = [], tlsConfi
   const markedSeenUids = [];
   const activeSockets = new Set();
 
-  const server = net.createServer((initialSocket) => {
+  const server = net.createServer({ noDelay: true }, (initialSocket) => {
     let socket = initialSocket;
     let buffer = "";
     activeSockets.add(socket);
@@ -568,6 +571,147 @@ describe("self-hosted IMAP mailbox intake", () => {
     store.close();
 
     expect(rateLimited).toMatchObject({ examined: 1, rejected: 0, retried: 1, accepted: 0 });
+  });
+
+  it("logs safe reasons for checkpointed IMAP rejections", async () => {
+    const imap = await startMockImapServer({
+      messages: [
+        { uid: 1, raw: "" },
+        { uid: 2, raw: "", declaredSize: 10 },
+        ...[3, 4, 5].map((uid) => ({
+          uid,
+          raw: buildDmarcAggregateEmail({ reportId: `imap-${uid}` }),
+        })),
+      ],
+    });
+    cleanups.push(() => imap.close());
+    const store = new IntakeCheckpointStore(path.join(makeTempDir(), "state.sqlite"));
+    cleanups.push(() => store.close());
+    const user = "dmarc@example.org";
+    const mailboxKey = buildMailboxKey({
+      host: imap.host,
+      port: imap.port,
+      user,
+      mailbox: "INBOX",
+    });
+    const logs = [];
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ reason: "recipient is outside the reporting domain" }, { status: 422 }),
+      )
+      .mockResolvedValueOnce(
+        Response.json(
+          { reason: "rejected for private@example.org\r\nsynthetic-message-content" },
+          { status: 422 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 413 }));
+
+    const result = await pollMailboxOnce({
+      host: imap.host,
+      port: imap.port,
+      tlsMode: "none",
+      user,
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: "http://intake.example.org",
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store,
+      fetchImpl,
+      log: (entry) => logs.push(entry),
+    });
+
+    expect(result).toMatchObject({ examined: 5, rejected: 4, oversized: 1, retried: 0 });
+    expect(store.getCheckpoint(mailboxKey)?.lastUid).toBe(5);
+    expect(imap.bodyFetchedUids).toEqual([2, 3, 4, 5]);
+    expect(logs).toEqual([
+      { event: "imap-message-rejected", uid: 1, reason: "empty-message" },
+      { event: "imap-message-rejected", uid: 2, reason: "empty-message" },
+      {
+        event: "imap-message-rejected",
+        uid: 3,
+        httpStatus: 422,
+        reason: "recipient is outside the reporting domain",
+      },
+      {
+        event: "imap-message-rejected",
+        uid: 4,
+        httpStatus: 422,
+        reason: "message rejected by intake",
+      },
+      { event: "imap-message-rejected", uid: 5, reason: "message exceeds maximum intake size" },
+    ]);
+  });
+
+  it.each([
+    {
+      name: "drains a full IMAP batch before waiting for the poll interval",
+      retry: false,
+      lastUid: 51,
+      waitMs: 60_000,
+      polls: 2,
+    },
+    {
+      name: "backs off when the last message in a full IMAP batch needs a retry",
+      retry: true,
+      lastUid: 49,
+      waitMs: 67_500,
+      polls: 1,
+    },
+  ])("$name", async ({ retry, lastUid, waitMs, polls }) => {
+    const raw = buildDmarcAggregateEmail({ reportId: "imap-backlog" });
+    const imap = await startMockImapServer({
+      messages: Array.from({ length: 51 }, (_, i) => ({
+        uid: i + 1,
+        raw: i < 49 ? raw : buildDmarcAggregateEmail({ reportId: `imap-backlog-${i + 1}` }),
+      })),
+    });
+    cleanups.push(() => imap.close());
+    const store = new IntakeCheckpointStore(path.join(makeTempDir(), "state.sqlite"));
+    cleanups.push(() => store.close());
+    const user = "dmarc@example.org";
+    const mailboxKey = buildMailboxKey({
+      host: imap.host,
+      port: imap.port,
+      user,
+      mailbox: "INBOX",
+    });
+    const firstWait = Promise.withResolvers();
+    vi.mocked(delay).mockImplementationOnce((ms, _value, options) => {
+      firstWait.resolve(ms);
+      return new Promise((resolve) =>
+        options.signal.addEventListener("abort", resolve, { once: true }),
+      );
+    });
+
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 202 }));
+    if (retry) {
+      fetchImpl.mockResolvedValueOnce(new Response(null, { status: 202 }));
+      fetchImpl.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    }
+    const poller = startImapPoller({
+      host: imap.host,
+      port: imap.port,
+      tlsMode: "none",
+      user,
+      password: "synthetic-password",
+      reportingDomain: TEST_REPORTING_DOMAIN,
+      intakeUrl: "http://intake.example.org",
+      intakeToken: TEST_INTAKE_TOKEN,
+      checkpointStore: store,
+      fetchImpl,
+      maxMessagesPerPoll: 50,
+      pollIntervalMs: 60_000,
+      maxBackoffMs: 120_000,
+      random: () => 0.5,
+      socketTimeoutMs: 1000,
+    });
+    cleanups.push(() => poller.stop());
+
+    expect(await firstWait.promise).toBe(waitMs);
+    expect(store.getCheckpoint(mailboxKey)?.lastUid).toBe(lastUid);
+    expect(imap.commands.filter((cmd) => cmd.startsWith("EXAMINE "))).toHaveLength(polls);
   });
 
   it("times out stalled implicit-TLS and STARTTLS handshakes and lets stop() resolve cleanly", async () => {

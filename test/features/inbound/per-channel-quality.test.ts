@@ -50,7 +50,41 @@ const good = assessInboundEvidence({
 const bad = assessInboundEvidence({});
 
 describe("applied per-channel assessability schema", () => {
-  it("isolates two channels, rejects old and equal-time optimistic writes, and never seeds singleton", async () => {
+  it("ignores tenant-wide and historical evidence when reading each current route", async () => {
+    const db = fixture();
+    try {
+      const store = createD1InboundAssessabilityStore(adapter(db));
+      await store.save("tenant-a", good, T, null);
+      db.exec(`INSERT INTO correspondent (tenant_id,sender_domain,first_seen_at,last_seen_at,observed_count) VALUES ('tenant-a','source.invalid','${T}','${T}',1);
+        INSERT INTO inbound_evidence (tenant_id,evidence_id,correspondent_sender_domain,received_at,classification,dimensions_json,verdicts_json,verdict_provenance)
+          VALUES ('tenant-a','historic','source.invalid','${T}','dual-delivery','{}','[]','unverified-channel');`);
+      for (const id of [A, B]) {
+        await expect(store.loadChannel("tenant-a", id)).resolves.toMatchObject({
+          status: "unavailable",
+          reason: "unattributed-inbound-message",
+        });
+      }
+      await store.save("tenant-a", good, T, A);
+      await expect(store.loadChannel("tenant-a", A)).resolves.toMatchObject({
+        status: "assessable",
+        reason: null,
+      });
+      await expect(store.loadChannel("tenant-a", B)).resolves.toMatchObject({
+        status: "unavailable",
+        reason: "unattributed-inbound-message",
+      });
+      db.exec(
+        "UPDATE inbound_channel_v2 SET opt_in_state = 'disabled' WHERE tenant_id = 'tenant-a'",
+      );
+      await expect(store.loadChannel("tenant-a", A)).resolves.toMatchObject({
+        status: "unavailable",
+        reason: "receiving-route-unavailable",
+      });
+    } finally {
+      db.close();
+    }
+  });
+  it("isolates two channels and rejects old and equal-time optimistic writes", async () => {
     const db = fixture();
     try {
       const store = createD1InboundAssessabilityStore(adapter(db));

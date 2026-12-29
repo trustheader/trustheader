@@ -167,13 +167,6 @@ export function calculateDueExportPeriod(
   return { period, nextDueAt: end };
 }
 
-export function nextExportDueAt(schedule: ExportSchedule): string | null {
-  const validated = validateExportSchedule(schedule);
-  if (!validated.enabled) return null;
-  const start = validated.lastCompletedPeriodEnd ?? validated.anchorAt;
-  return advanceBoundary(start, validated.cadence);
-}
-
 export function canonicalExportPeriod(period: ExportPeriod): ExportPeriod {
   const start = canonicalUtcInstant(period.start, "export period start");
   const end = canonicalUtcInstant(period.end, "export period end");

@@ -1,45 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  buildSenderInventory,
-  resolveSenderOnboarding,
-  type SenderOnboardingEntry,
-} from "../../../src/features/sources/onboarding";
-
-describe("new sender onboarding", () => {
-  it("turns a detected platform sender into a concrete SPF authorisation instruction", () => {
-    const entry: SenderOnboardingEntry = {
-      sourceIp: "192.0.2.44",
-      state: "detected",
-      firstSeen: "2026-08-01T00:00:00.000Z",
-      lastSeen: "2026-08-18T00:00:00.000Z",
-      messageCount: 12,
-      authentication: { dkim: "pass", spf: "fail" },
-      enrichment: {
-        platformKey: "example-sender",
-        platformName: "Example Sender",
-      },
-    };
-
-    expect(
-      resolveSenderOnboarding(entry, {
-        kind: "authorized",
-        spfInclude: "mail.example.invalid",
-      }),
-    ).toEqual({
-      ...entry,
-      state: "resolved",
-      resolution: "authorized",
-      classification: "authorised-sender",
-      dnsChange: {
-        recordType: "TXT",
-        recordName: "@",
-        instruction:
-          "Add include:mail.example.invalid to the existing SPF record; do not replace other authorised mechanisms.",
-      },
-    });
-  });
-});
+import { buildSenderInventory } from "../../../src/features/sources/onboarding";
 
 describe("sender inventory", () => {
   it("separates known-good sources and flags low-frequency uncertainty over its observation window", () => {

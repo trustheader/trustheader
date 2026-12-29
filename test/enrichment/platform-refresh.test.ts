@@ -4,7 +4,6 @@ import {
   loadPlatformSourceIntelligence,
   PLATFORM_SPF_DATASET_PREFIX,
   type PlatformSpfDataset,
-  recognizeKnownForwarderInfrastructure,
   refreshPlatformSourceIntelligence,
 } from "../../src/enrichment/platform-refresh";
 import { PLATFORM_SEEDS } from "../../src/enrichment/platform-seeds";
@@ -369,38 +368,38 @@ describe("global platform source-intelligence refresh", () => {
       now: () => new Date("2026-08-20T03:17:00.000Z"),
     });
 
-    await expect(
-      recognizeKnownForwarderInfrastructure("192.0.2.45", { bucket, cache }),
-    ).resolves.toEqual({
-      status: "matched",
-      snapshotRefreshedAt: "2026-08-20T03:17:00.000Z",
-      matches: [
+    const snapshot = await loadPlatformSourceIntelligence({ bucket, cache });
+    expect(snapshot).toMatchObject({
+      refreshedAt: "2026-08-20T03:17:00.000Z",
+      entries: [
         {
-          platformKey: "forwarding-gateway",
-          platformName: "Test platform",
+          key: "forwarding-gateway",
+          name: "Test platform",
           category: "security-gateway",
-          matchedCidr: "192.0.2.0/24",
-          prefixLength: 24,
-          provenance: ["mail.forwarder.example.invalid"],
-          dynamic: false,
-          expansionRefreshedAt: "2026-08-20T03:17:00.000Z",
+          expansion: { refreshedAt: "2026-08-20T03:17:00.000Z" },
         },
       ],
+    });
+    expect(
+      matchPlatformPrefix("192.0.2.45", snapshot?.entries[0]?.expansion.prefixes ?? []),
+    ).toEqual({
+      prefix: {
+        cidr: "192.0.2.0/24",
+        provenance: ["mail.forwarder.example.invalid"],
+        dynamic: false,
+      },
+      prefixLength: 24,
     });
   });
 
   it("distinguishes unavailable intelligence from a completed non-match", async () => {
     const unavailableBucket = new MemoryR2Bucket();
     await expect(
-      recognizeKnownForwarderInfrastructure("192.0.2.45", {
+      loadPlatformSourceIntelligence({
         bucket: unavailableBucket,
         cache: new VersionedDatasetCache<PlatformSpfDataset>(),
       }),
-    ).resolves.toEqual({
-      status: "unavailable",
-      snapshotRefreshedAt: null,
-      matches: [],
-    });
+    ).resolves.toBeNull();
 
     const bucket = new MemoryR2Bucket();
     const cache = new VersionedDatasetCache<PlatformSpfDataset>();
@@ -424,13 +423,10 @@ describe("global platform source-intelligence refresh", () => {
       now: () => new Date("2026-08-20T03:17:00.000Z"),
     });
 
-    await expect(
-      recognizeKnownForwarderInfrastructure("192.0.2.45", { bucket, cache }),
-    ).resolves.toEqual({
-      status: "not-matched",
-      snapshotRefreshedAt: "2026-08-20T03:17:00.000Z",
-      matches: [],
-    });
+    const snapshot = await loadPlatformSourceIntelligence({ bucket, cache });
+    const prefixes = snapshot?.entries[0]?.expansion.prefixes;
+    if (!prefixes?.length) throw new Error("No prefixes loaded");
+    expect(matchPlatformPrefix("192.0.2.45", prefixes)).toBeNull();
   });
 
   it("tolerates an individual platform DNS failure without discarding the whole global refresh", async () => {

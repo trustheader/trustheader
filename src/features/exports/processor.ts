@@ -27,11 +27,7 @@ export const MAX_SCHEDULED_EXPORT_CANDIDATES = 16;
 export const MAX_SCHEDULED_EXPORT_CLAIMS = 1;
 export const MAX_SCHEDULED_EXPORT_ELAPSED_MS = 15_000;
 
-/**
- * Select due occurrences directly from the bounded cross-tenant queue. The
- * runner keeps its per-tenant wrapper for API and test use; this scheduler
- * advances one selected occurrence at a time so tenant rank stays effective.
- */
+/** Advance one selected occurrence at a time to preserve cross-tenant queue order. */
 export async function runScheduledExports(
   options: ScheduledExportProcessorOptions,
 ): Promise<ScheduledExportProcessorResult> {

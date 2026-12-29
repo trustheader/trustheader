@@ -172,16 +172,20 @@ Remediate by publishing exactly one valid record at `_smtp._tls`.
 | `bimi-certificate` | warn | The mark certificate referenced by a BIMI assertion. | Depends on `bimi-record-logo`. Also self-skips when no valid BIMI assertion is available, or when the assertion explicitly declines logo publication (`src/assessment/checks/bimi/certificate.ts`). |
 
 **`bimi-record-logo`** validates the assertion and logo against an enforced structural and security
-subset — full Relax NG schema validation, including rendered two-colour verification, is not
-performed, and any linked (non-inline) resource is rejected conservatively. It names supporting
-providers directly because the fact is only useful named: Apple Mail, Fastmail, Gmail, Yahoo and Zoho
-Mail are documented as supporting BIMI display; Microsoft is documented as not supporting it. Even a
+subset. Full Relax NG schema validation, including rendered two-colour verification, is not
+performed. Same-document fragment references are accepted; external and relative resource links are
+rejected. It names supporting providers directly because the fact is only useful named: Apple Mail,
+Fastmail, Gmail, Yahoo and Zoho Mail are documented as supporting BIMI display; Microsoft is
+documented as not supporting it. Even a
 supporting provider applies its own eligibility and display policy on top, so a valid assertion here
 never guarantees a logo is actually shown. Remediate by publishing a valid BIMI assertion only after
 DMARC is fully enforced.
 
-Logo validation rejects inline style and base URI attributes and external resource references. Logo
-and certificate retrieval requires a public HTTPS destination whose resolved addresses are public.
+Logo assessment and hosted logo upload use the same SVG validation. Both reject inline style and
+base URI attributes and external resource references. If a hosted logo uses `focusable` or
+`zoomAndPan`, set them to `false` and `disable` respectively, or remove them; otherwise an upload is
+rejected. Logo and certificate retrieval requires a public HTTPS destination whose resolved addresses
+are public.
 Correct the asset or its destination if the assessment reports that it cannot retrieve or validate it.
 
 The destination must use a multi-label public hostname, HTTPS port `443` and no credentials or

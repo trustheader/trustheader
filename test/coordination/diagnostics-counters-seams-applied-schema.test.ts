@@ -27,7 +27,6 @@ import {
   createD1TriageDatabase,
   recordResolvedDuplicateTriage,
   recordTriage,
-  requestTriageReprocess,
   resolveClassifiedTriage,
 } from "../../src/storage/triage";
 import { copyMigratedDatabase } from "../support/migrated-d1";
@@ -148,13 +147,12 @@ describe("diagnostics counter trigger writer seams", () => {
       .first<{ id: number }>();
     if (row === null) throw new Error("triage test row was not stored");
     await expect(
-      requestTriageReprocess(triage, {
-        tenantId,
-        id: row.id,
-        reportType: "dmarc-aggregate",
-        requestedAt: "2026-09-11T00:00:00.000Z",
+      triage.all({
+        sql: `UPDATE ingest_triage SET requested_report_type = ?, reprocess_status = 'requested',
+              last_seen_at = ?, resolved_at = NULL WHERE tenant_id = ? AND id = ? RETURNING id`,
+        params: ["dmarc-aggregate", "2026-09-11T00:00:00.000Z", tenantId, row.id],
       }),
-    ).resolves.toBe(true);
+    ).resolves.toEqual([{ id: row.id }]);
     await resolveClassifiedTriage(triage, {
       tenantId,
       r2Key: message.r2Key,

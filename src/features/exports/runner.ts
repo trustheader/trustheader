@@ -13,7 +13,6 @@ import {
 } from "./cadence";
 import { renderStakeholderSummary, renderTechnicalReport } from "./formats";
 import { createCsvBundleStream, createJsonBundleStream } from "./streaming";
-import { DEFAULT_EXPORT_CLAIM_TIMEOUT_MS } from "./persistence";
 import type {
   ExportArtifactDescriptor,
   ExportDataStreams,
@@ -34,52 +33,6 @@ const REPORT_CONTENT_TYPE = "text/markdown; charset=utf-8";
 const HTML_CONTENT_TYPE = "text/html; charset=utf-8";
 const CSV_CONTENT_TYPE = "text/csv; charset=utf-8";
 const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
-
-export async function runDueExportSchedules(
-  options: RunDueExportsOptions,
-): Promise<RunDueExportsResult> {
-  const tenantId = requiredTenant(options.tenantId);
-  const now = options.now ?? new Date();
-  if (!Number.isFinite(now.getTime())) throw new Error("export clock time is invalid");
-  const maxClaims = options.maxClaims ?? Number.MAX_SAFE_INTEGER;
-  if (!Number.isSafeInteger(maxClaims) || maxClaims < 1) {
-    throw new Error("export claim limit is invalid");
-  }
-
-  const claimStaleBefore = new Date(now.getTime() - DEFAULT_EXPORT_CLAIM_TIMEOUT_MS).toISOString();
-  const schedules = await (options.schedules.listSchedulesForProcessing?.(
-    tenantId,
-    now.toISOString(),
-    claimStaleBefore,
-  ) ?? options.schedules.listSchedules(tenantId));
-  let inspected = 0;
-  let claimed = 0;
-  let generated = 0;
-  let skipped = 0;
-  const failures: {
-    readonly scheduleId: string;
-    readonly periodKey: string;
-    readonly detail: string;
-  }[] = [];
-
-  for (const candidate of schedules) {
-    if (claimed >= maxClaims) break;
-    const result = await runDueExportOccurrence(candidate, options);
-    inspected += result.inspected;
-    claimed += result.claimed;
-    generated += result.generated;
-    skipped += result.skipped;
-    failures.push(...result.failures);
-  }
-
-  return {
-    inspected,
-    claimed,
-    generated,
-    skipped,
-    failures,
-  };
-}
 
 export async function runDueExportOccurrence(
   candidate: ExportSchedule,

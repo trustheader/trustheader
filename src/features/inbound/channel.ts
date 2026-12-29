@@ -46,8 +46,6 @@ export class InboundChannelNotFoundError extends Error {
 }
 
 export interface InboundChannelStore {
-  /** Compatibility singleton: null unless exactly one v2 channel exists. */
-  load(tenantId: string): Promise<InboundChannel | null>;
   list(tenantId: string): Promise<readonly InboundChannel[]>;
   loadReceivingRoute(tenantId: string, channelId: string): Promise<InboundReceivingRoute | null>;
   listReceivingRoutes(tenantId: string): Promise<readonly InboundReceivingRoute[]>;
@@ -224,10 +222,6 @@ export function createD1InboundChannelStore(
   };
 
   return {
-    async load(tenantId) {
-      const channels = await list(tenantId);
-      return channels.length === 1 ? (channels[0] ?? null) : null;
-    },
     list,
     async loadReceivingRoute(tenantId, channelId) {
       const id = requiredChannelId(channelId);

@@ -232,31 +232,25 @@ function isInboundQuality(value) {
   return (
     value !== null &&
     typeof value === "object" &&
-    ["assessable", "partial", "unavailable", "not-assessable"].includes(value.status) &&
-    (Array.isArray(value.channels) || value.qualityState === value.status) &&
-    (Array.isArray(value.channels)
-      ? value.channels.every(
-          (channel) =>
-            typeof channel.channelId === "string" &&
-            ["assessable", "not-assessable", "unavailable"].includes(channel.status),
-        ) &&
-        (value.status === "assessable"
-          ? value.channels.length > 0 &&
-            value.channels.every((channel) => channel.status === "assessable")
-          : value.status === "partial"
-            ? value.channels.some((channel) => channel.status === "assessable") &&
-              value.channels.some((channel) => channel.status !== "assessable")
-            : value.status === "unavailable" &&
-              value.channels.every((channel) => channel.status !== "assessable")) &&
-        Number.isSafeInteger(value.eligiblePass) &&
-        Number.isSafeInteger(value.eligibleFail) &&
-        Number.isSafeInteger(value.excludedCount) &&
-        (value.tenantScore === null || typeof value.tenantScore === "number")
-      : value.exclusion !== null &&
-        typeof value.exclusion === "object" &&
-        typeof value.exclusion.fromScores === "boolean" &&
-        typeof value.exclusion.fromRates === "boolean" &&
-        value.exclusion.visible === true)
+    ["assessable", "partial", "unavailable"].includes(value.status) &&
+    Array.isArray(value.channels) &&
+    value.channels.every(
+      (channel) =>
+        typeof channel?.channelId === "string" &&
+        ["assessable", "not-assessable", "unavailable"].includes(channel.status),
+    ) &&
+    (value.status === "assessable"
+      ? value.channels.length > 0 &&
+        value.channels.every((channel) => channel.status === "assessable")
+      : value.status === "partial"
+        ? value.channels.some((channel) => channel.status === "assessable") &&
+          value.channels.some((channel) => channel.status !== "assessable")
+        : value.status === "unavailable" &&
+          value.channels.every((channel) => channel.status !== "assessable")) &&
+    Number.isSafeInteger(value.eligiblePass) &&
+    Number.isSafeInteger(value.eligibleFail) &&
+    Number.isSafeInteger(value.excludedCount) &&
+    (value.tenantScore === null || typeof value.tenantScore === "number")
   );
 }
 

@@ -218,11 +218,6 @@ export interface ExportScheduleStore {
     tenantId: string,
     page?: ExportPageRequest<string>,
   ): Promise<readonly ExportSchedule[]>;
-  listSchedulesForProcessing?(
-    tenantId: string,
-    now: string,
-    claimStaleBefore: string,
-  ): Promise<readonly ExportSchedule[]>;
   claimPeriod(
     tenantId: string,
     scheduleId: string,
@@ -291,7 +286,6 @@ export interface GeneratedExportPlan {
 export interface RunDueExportsOptions {
   readonly tenantId: string;
   readonly now?: Date;
-  readonly maxClaims?: number;
   readonly schedules: ExportScheduleStore;
   readonly artifacts: ExportArtifactStore;
   readonly source: ScheduledExportDataSource;

@@ -20,8 +20,8 @@ describe("inbound receiving channels", () => {
         now: () => new Date("2026-09-09T01:00:00.000Z"),
       });
 
-      const before = await store.load("tenant-a");
-      expect(before).not.toBeNull();
+      const [before] = await store.list("tenant-a");
+      expect(before).toBeDefined();
       const updated = await store.enable("tenant-a", "google-workspace");
 
       expect(updated).toMatchObject({
@@ -47,8 +47,8 @@ describe("inbound receiving channels", () => {
     const sqlite = preparedDatabase();
     try {
       const store = createD1InboundChannelStore(sqliteTenantDatabase(sqlite));
-      const channel = await store.load("tenant-a");
-      if (channel === null) throw new Error("synthetic channel was unavailable");
+      const [channel] = await store.list("tenant-a");
+      if (channel === undefined) throw new Error("synthetic channel was unavailable");
       await store.saveReceivingRoute("tenant-a", channel.channelId, {
         receivingDomain: "route-a.example.invalid",
         expectedMailboxDomains: ["owner.example.invalid"],
@@ -77,8 +77,8 @@ describe("inbound receiving channels", () => {
     const sqlite = preparedDatabase();
     try {
       const store = createD1InboundChannelStore(sqliteTenantDatabase(sqlite));
-      const channel = await store.load("tenant-a");
-      if (channel === null) throw new Error("synthetic channel was unavailable");
+      const [channel] = await store.list("tenant-a");
+      if (channel === undefined) throw new Error("synthetic channel was unavailable");
       const route = await store.saveReceivingRoute("tenant-a", channel.channelId, {
         receivingDomain: "route-a.example.invalid",
         expectedMailboxDomains: ["owner.example.invalid"],
@@ -104,8 +104,8 @@ describe("inbound receiving channels", () => {
       const store = createD1InboundChannelStore(
         sqliteTenantDatabase(sqlite, { atomicBatch: false }),
       );
-      const channel = await store.load("tenant-a");
-      if (channel === null) throw new Error("synthetic channel was unavailable");
+      const [channel] = await store.list("tenant-a");
+      if (channel === undefined) throw new Error("synthetic channel was unavailable");
       const route = await store.saveReceivingRoute("tenant-a", channel.channelId, {
         receivingDomain: "route-a.example.invalid",
         expectedMailboxDomains: ["owner.example.invalid"],
@@ -179,8 +179,11 @@ describe("inbound receiving channels", () => {
       const second = await store.enable("tenant-a", "microsoft-365", { createAdditional: true });
 
       expect(second.channelId).toBe("d".repeat(32));
-      expect(await store.load("tenant-a")).toBeNull();
-      expect(await store.list("tenant-a")).toHaveLength(2);
+      const channels = await store.list("tenant-a");
+      expect(channels).toHaveLength(2);
+      expect(channels.map(({ channelId }) => channelId).sort()).toEqual(
+        [firstId, second.channelId].sort(),
+      );
       await store.saveReceivingRoute("tenant-a", second.channelId, {
         receivingDomain: "route-a.example.invalid",
         expectedMailboxDomains: ["mx.example.invalid"],
@@ -272,8 +275,8 @@ describe("inbound receiving channels", () => {
     const sqlite = preparedDatabase();
     try {
       const store = createD1InboundChannelStore(sqliteTenantDatabase(sqlite));
-      const channel = await store.load("tenant-a");
-      if (channel === null) throw new Error("synthetic channel was unavailable");
+      const [channel] = await store.list("tenant-a");
+      if (channel === undefined) throw new Error("synthetic channel was unavailable");
       sqlite.exec(`
         INSERT INTO inbound_receiving_route_v2 (
           tenant_id, channel_id, receiving_domain, expected_mailbox_domains_json,
@@ -312,8 +315,8 @@ describe("inbound receiving channels", () => {
     const sqlite = preparedDatabase();
     try {
       const store = createD1InboundChannelStore(sqliteTenantDatabase(sqlite));
-      const microsoft = await store.load("tenant-a");
-      if (microsoft === null) throw new Error("synthetic Microsoft channel was unavailable");
+      const [microsoft] = await store.list("tenant-a");
+      if (microsoft === undefined) throw new Error("synthetic Microsoft channel was unavailable");
       const google = await store.enable("tenant-a", "google-workspace", { createAdditional: true });
       const input = {
         receivingDomain: "route-a.example.invalid",

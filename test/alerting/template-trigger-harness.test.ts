@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { AlertDispatchRequest } from "../../src/alerting/engine";
 import {
   type AlertTemplateTrigger,
-  runAlertTemplateTriggerHarness,
   triggerDesignedAlertTemplate,
 } from "../../src/alerting/template-trigger-harness";
 
@@ -107,21 +106,28 @@ describe("alert template trigger harness", () => {
       { kind: "digest", digest },
     ];
 
-    const receipts = await runAlertTemplateTriggerHarness({
-      triggers,
-      dispatch,
-      deliverDigest,
-      now: () => new Date("2026-08-20T12:34:56.000Z"),
-    });
-
-    expect(receipts.map((receipt) => receipt.template)).toEqual([
+    const templates = [
       "new-sender",
       "compliance-regression",
       "policy-downgrade",
       "failure-spike",
       "tls-delivery",
       "daily-digest",
-    ]);
+    ] as const;
+    const receipts = await Promise.all(
+      triggers.map((trigger, index) => {
+        const template = templates[index];
+        if (!template) throw new Error("Missing fixture template");
+        return triggerDesignedAlertTemplate({
+          template,
+          trigger,
+          dispatch,
+          deliverDigest,
+          now: () => new Date("2026-08-20T12:34:56.000Z"),
+        });
+      }),
+    );
+    expect(receipts.map((receipt) => receipt.template)).toEqual(templates);
     expect(receipts.every((receipt) => receipt.at === "2026-08-20T12:34:56.000Z")).toBe(true);
     expect(dispatch).toHaveBeenCalledTimes(5);
     expect(deliverDigest).toHaveBeenCalledTimes(1);
@@ -130,56 +136,15 @@ describe("alert template trigger harness", () => {
   it("fails before dispatch when an event would use the generic fallback", async () => {
     const dispatch = vi.fn(() => Promise.resolve());
     await expect(
-      runAlertTemplateTriggerHarness({
-        triggers: [
-          ...Array.from({ length: 5 }, () => ({
-            kind: "event" as const,
-            event: {
-              ...eventBase,
-              eventType: "unmapped-alert",
-            },
-          })),
-          { kind: "digest", digest },
-        ],
+      triggerDesignedAlertTemplate({
+        template: "new-sender",
+        trigger: { kind: "event", event: { ...eventBase, eventType: "unmapped-alert" } },
         dispatch,
         deliverDigest: () => Promise.resolve(),
         now: () => new Date("2026-08-20T12:34:56.000Z"),
       }),
     ).rejects.toThrow("generic fallback");
     expect(dispatch).not.toHaveBeenCalled();
-  });
-
-  it("rejects a plan outside the six-message bound", async () => {
-    await expect(
-      runAlertTemplateTriggerHarness({
-        triggers: [],
-        dispatch: () => Promise.resolve(),
-        deliverDigest: () => Promise.resolve(),
-      }),
-    ).rejects.toThrow("exactly six");
-  });
-
-  it("preflights duplicate coverage before invoking either delivery seam", async () => {
-    const dispatch = vi.fn(() => Promise.resolve());
-    const deliverDigest = vi.fn(() => Promise.resolve());
-    const triggers: readonly AlertTemplateTrigger[] = [
-      { kind: "event", event: eventBase },
-      { kind: "event", event: eventBase },
-      { kind: "event", event: eventBase },
-      { kind: "event", event: eventBase },
-      { kind: "event", event: eventBase },
-      { kind: "digest", digest },
-    ];
-
-    await expect(
-      runAlertTemplateTriggerHarness({
-        triggers,
-        dispatch,
-        deliverDigest,
-      }),
-    ).rejects.toThrow("duplicate designed alert trigger");
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(deliverDigest).not.toHaveBeenCalled();
   });
 
   it.each([
