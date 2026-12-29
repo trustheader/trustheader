@@ -22,6 +22,7 @@ const PROJECT_AUTHORED_SOURCE = Object.freeze({
   redistribution: "project-authored-metadata" as const,
   verifiedAt: "2026-08-28",
 });
+const EXPANSION_VERIFIED_AT = "2026-12-29";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 const moduleCache = new VersionedDatasetCache<SendingPlatformCatalogueSnapshot>();
@@ -69,6 +70,68 @@ export const SENDING_PLATFORM_CATALOGUE_RECORDS: readonly SendingPlatformCatalog
       guidanceUrl: null,
       sourceUrl: "https://postmarkapp.com/support/article/1091-how-do-i-set-up-dkim-for-postmark",
     }),
+    record({
+      providerKey: "amazon-ses",
+      displayName: "Amazon SES",
+      category: "originating-platform",
+      spfInclude: "amazonses.com",
+      guidanceUrl: "https://docs.aws.amazon.com/ses/latest/dg/mail-from.html",
+      sourceUrl: "https://docs.aws.amazon.com/ses/latest/dg/mail-from.html",
+      verifiedAt: EXPANSION_VERIFIED_AT,
+    }),
+    record({
+      providerKey: "sendgrid",
+      displayName: "Twilio SendGrid",
+      category: "originating-platform",
+      spfInclude: "sendgrid.net",
+      guidanceUrl:
+        "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/how-to-set-up-domain-authentication",
+      sourceUrl:
+        "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/how-to-set-up-domain-authentication",
+      verifiedAt: EXPANSION_VERIFIED_AT,
+    }),
+    record({
+      providerKey: "mailgun",
+      displayName: "Mailgun",
+      category: "originating-platform",
+      spfInclude: "mailgun.org",
+      guidanceUrl:
+        "https://documentation.mailgun.com/docs/mailgun/user-manual/domains/domains-verify",
+      sourceUrl:
+        "https://documentation.mailgun.com/docs/mailgun/user-manual/domains/domains-verify",
+      verifiedAt: EXPANSION_VERIFIED_AT,
+    }),
+    record({
+      providerKey: "mailchimp",
+      displayName: "Mailchimp",
+      category: "originating-platform",
+      // Mailchimp's documented campaign delivery ranges cover this public SPF tree.
+      // This is an attribution input, not a record to add to the visible From domain.
+      spfInclude: "servers.mcsv.net",
+      guidanceUrl: "https://mailchimp.com/help/set-up-email-domain-authentication/",
+      sourceUrl: "https://mailchimp.com/about/ips/",
+      verifiedAt: EXPANSION_VERIFIED_AT,
+    }),
+    record({
+      providerKey: "mailerlite",
+      displayName: "MailerLite",
+      category: "originating-platform",
+      spfInclude: "_spf.mlsend.com",
+      guidanceUrl: "https://www.mailerlite.com/help/how-to-verify-and-authenticate-your-domain",
+      sourceUrl: "https://www.mailerlite.com/help/how-to-merge-spf-records",
+      verifiedAt: EXPANSION_VERIFIED_AT,
+    }),
+    record({
+      providerKey: "brevo",
+      displayName: "Brevo",
+      category: "originating-platform",
+      spfInclude: "spf.brevo.com",
+      guidanceUrl:
+        "https://help.brevo.com/hc/en-us/articles/12163873383186-Authenticate-your-domain-with-Brevo-Brevo-code-DKIM-DMARC",
+      sourceUrl:
+        "https://help.brevo.com/hc/en-us/articles/4414335084434-Merge-multiple-SPF-records",
+      verifiedAt: EXPANSION_VERIFIED_AT,
+    }),
   ]);
 
 export interface SendingPlatformCatalogueAccessorOptions {
@@ -114,7 +177,7 @@ export function createSeededSendingPlatformCatalogueAccessor(): SendingPlatformC
     load: () =>
       createSendingPlatformCatalogueSnapshot(
         SENDING_PLATFORM_CATALOGUE_RECORDS,
-        "2026-08-28T00:00:00.000Z",
+        `${EXPANSION_VERIFIED_AT}T00:00:00.000Z`,
       ),
   });
 }
@@ -292,6 +355,7 @@ function record(input: {
   readonly spfInclude: string | null;
   readonly guidanceUrl: string | null;
   readonly sourceUrl: string;
+  readonly verifiedAt?: string;
 }): SendingPlatformCatalogueRecord {
   return freezeRecord({
     entityKey: sendingPlatformEntityKey(input.providerKey),
@@ -303,6 +367,7 @@ function record(input: {
     source: Object.freeze({
       url: input.sourceUrl,
       ...PROJECT_AUTHORED_SOURCE,
+      verifiedAt: input.verifiedAt ?? PROJECT_AUTHORED_SOURCE.verifiedAt,
     }),
   });
 }
