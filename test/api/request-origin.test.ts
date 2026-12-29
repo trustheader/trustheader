@@ -246,6 +246,38 @@ describe("API v1 shared request-origin guard", () => {
   });
 
   it.each([
+    { caller: "a request with a proxy cookie", cookie: "proxy_session=fixture", status: 403 },
+    { caller: "a cookie-free bearer request", cookie: null, status: 202 },
+  ])("applies the generic OIDC request-origin policy to $caller", async ({ cookie, status }) => {
+    const fixture = createDependencies({
+      identityClaims: { email: "admin@example.invalid", email_verified: true, sub: "user-1" },
+    });
+    const headers = new Headers({
+      authorization: "Bearer verified-by-test-double",
+      "content-type": "application/json",
+    });
+    if (cookie !== null) headers.set("cookie", cookie);
+    const request = new Request(`${DASHBOARD_ORIGIN}/api/v1/assessments`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ policyDomain: "example.invalid" }),
+    });
+
+    const response = await routeApiV1Request(request, {
+      ...fixture.dependencies,
+      accessEnvironment: {
+        OIDC_ISSUER: "https://idp.example.com",
+        OIDC_AUDIENCE: "trustheader-fixture",
+        OIDC_JWKS_URI: "https://idp.example.com/jwks",
+        ACCESS_ADMIN_IDENTITIES: "admin@example.invalid",
+      },
+    });
+
+    expect(response.status).toBe(status);
+    expect(fixture.enqueueSubject).toHaveBeenCalledTimes(status === 202 ? 1 : 0);
+  });
+
+  it.each([
     [
       "matching Origin and Sec-Fetch-Site: same-origin with browser cookie",
       {
@@ -387,6 +419,14 @@ describe("API v1 shared request-origin guard", () => {
     );
     expect(directApiResponse.status).toBe(202);
     expect(directApiFixture.enqueueSubject).toHaveBeenCalledOnce();
+
+    const accessFixture = createDependencies();
+    const accessResponse = await routeApiV1Request(
+      postAssessmentRequest({ cookie: "preferences=fixture" }),
+      accessFixture.dependencies,
+    );
+    expect(accessResponse.status).toBe(202);
+    expect(accessFixture.enqueueSubject).toHaveBeenCalledOnce();
   });
 
   it("does not block safe GET requests with cross-site headers", async () => {
