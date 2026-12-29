@@ -1,3 +1,5 @@
+import { chromium, expect as expectBrowser } from "@playwright/test";
+import { build } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -85,6 +87,28 @@ describe("scheduled export client contract", () => {
       enabled: true,
       emailChannelId: null,
     });
+  });
+
+  it("sends the chosen email delivery channel on schedule creation", async () => {
+    const input = buildScheduledExportInput({
+      scopeKind: "all-domains",
+      unit: "day",
+      interval: "1",
+      atUtc: "07:30",
+      anchorDate: "2026-08-24",
+      emailChannelId: "weekly-summary",
+    });
+    let sent;
+    await scheduledExportApiRequest(
+      "/api/v1/scheduled-exports",
+      { method: "POST", body: input },
+      (_path, options) => {
+        sent = JSON.parse(options.body);
+        return Promise.resolve(successResponse({ schedule: schedule() }));
+      },
+    );
+
+    expect(sent.emailChannelId).toBe("weekly-summary");
   });
 
   it("moves a schedule time without changing its reporting date or cadence shape", () => {
@@ -271,6 +295,115 @@ describe("scheduled export client contract", () => {
     );
   });
 });
+
+it("chooses, changes and clears an email delivery channel through the schedule console", async () => {
+  const bundle = await build({
+    stdin: {
+      contents: `import { createRoot } from 'react-dom/client';
+          import Page from './src/client/scheduled-exports.jsx';
+          createRoot(document.getElementById('root')).render(<Page />);`,
+      resolveDir: process.cwd(),
+      loader: "jsx",
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+    jsx: "automatic",
+    loader: { ".css": "empty" },
+  });
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const path = "/api/v1/scheduled-exports";
+    const detailPath = `${path}/schedule-1`;
+    const mutations = [];
+    let saved = null;
+    let channels = [
+      { channelId: "weekly-summary", kind: "email", enabled: true },
+      { channelId: "replacement", kind: "email", enabled: true },
+      { channelId: "paused-email", kind: "email", enabled: false },
+      { channelId: "webhook", kind: "webhook", enabled: true },
+    ];
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== "http://fixture.invalid") return route.abort();
+      const method = request.method();
+      const endpoint = url.pathname;
+      const reply = (data) => route.fulfill({ json: { status: "ok", data } });
+      if (method === "GET" && endpoint === "/") {
+        return route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
+      }
+      if (method === "GET" && endpoint === "/api/v1/alerts/channels") return reply({ channels });
+      if (method === "GET" && endpoint === path) return reply({ schedules: saved ? [saved] : [] });
+      if (method === "GET" && endpoint === detailPath) {
+        return reply({ schedule: saved, runs: [], artifacts: [] });
+      }
+      if (
+        (method === "POST" && endpoint === path) ||
+        (method === "PATCH" && endpoint === detailPath)
+      ) {
+        const body = request.postDataJSON();
+        mutations.push({ method, endpoint, body });
+        saved = { ...(saved ?? schedule()), ...body };
+        return reply({ schedule: saved });
+      }
+      return route.abort();
+    });
+    await page.goto("http://fixture.invalid/");
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+
+    await page.getByRole("button", { name: "Create schedule" }).click();
+    const creation = page.getByRole("form", { name: "Create schedule" });
+    const initial = creation.getByRole("combobox", { name: "Email delivery channel" });
+    await expectBrowser(initial.locator("option")).toHaveText([
+      "No email delivery",
+      "weekly-summary",
+      "replacement",
+    ]);
+    await expectBrowser(initial).toHaveValue("");
+    await initial.selectOption("weekly-summary");
+    await creation.getByRole("button", { name: "Create schedule" }).click();
+    await expectBrowser(page.getByText("Scheduled export created.")).toBeVisible();
+    expect(mutations[0]).toMatchObject({
+      method: "POST",
+      endpoint: path,
+      body: { emailChannelId: "weekly-summary" },
+    });
+
+    const selected = page.getByRole("region", { name: "Selected schedule" });
+    const current = selected.getByRole("combobox", { name: "Email delivery channel" });
+    const update = selected.getByRole("button", { name: "Update email delivery" });
+    await expectBrowser(current).toHaveValue("weekly-summary");
+    await current.selectOption("replacement");
+    await update.click();
+    await expectBrowser(page.getByText("Email delivery updated.")).toBeVisible();
+    expect(mutations[1]).toEqual({
+      method: "PATCH",
+      endpoint: detailPath,
+      body: { emailChannelId: "replacement" },
+    });
+
+    channels = channels.filter(({ enabled, kind }) => !enabled || kind !== "email");
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expectBrowser(selected.getByRole("link", { name: "Delivery channels" })).toHaveAttribute(
+      "href",
+      "/alerts?tab=channels",
+    );
+    await expectBrowser(current).toHaveValue("replacement");
+    await expectBrowser(update).toBeDisabled();
+    await current.selectOption("");
+    await update.click();
+    await expectBrowser(page.getByText("Email delivery updated.")).toBeVisible();
+    expect(mutations[2]).toEqual({
+      method: "PATCH",
+      endpoint: detailPath,
+      body: { emailChannelId: null },
+    });
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
 
 function schedule() {
   return {

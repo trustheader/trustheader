@@ -26,7 +26,7 @@ import {
   ErrorState,
   RouteLoadingState,
 } from "./shell-primitives.jsx";
-import { fetchJson, useLoad } from "./surface-shared.jsx";
+import { fetchJson, requestData, useLoad } from "./surface-shared.jsx";
 
 function Guidance({ id, summary, children }) {
   return (
@@ -65,6 +65,9 @@ const MAX_CLIENT_PAGES = 1_000;
 
 export default function ScheduledExportsPage({ request = defaultFetch }) {
   const list = useLoad(useCallback((signal) => loadScheduledExports(request, signal), [request]));
+  const emailChannels = useLoad(
+    useCallback((signal) => loadEmailDeliveryChannels(request, signal), [request]),
+  );
   // Kept while the list is read again, so a new schedule that sorts first does not take its place.
   const [chosenScheduleId, setChosenScheduleId] = useState(null);
   const [actionState, setActionState] = useState({
@@ -157,7 +160,13 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
             domain or all monitored domains.
           </p>
         </div>
-        <Button intent="secondary" onClick={list.retry}>
+        <Button
+          intent="secondary"
+          onClick={() => {
+            list.retry();
+            emailChannels.retry();
+          }}
+        >
           <ArrowClockwiseIcon aria-hidden="true" size={16} />
           Refresh
         </Button>
@@ -178,6 +187,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
 
       <ScheduleCreationForm
         disabled={actionState.busy}
+        emailChannels={emailChannels}
         onCreate={(input, onError) =>
           runAction(
             async () => {
@@ -188,6 +198,7 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
               );
               if (
                 !isSchedule(data?.schedule) ||
+                data.schedule.emailChannelId !== input.emailChannelId ||
                 (data.schedule.outputFormat ?? "all") !== (input.outputFormat ?? "all")
               ) {
                 throw new Error(
@@ -259,6 +270,25 @@ export default function ScheduledExportsPage({ request = defaultFetch }) {
                 key={selected.scheduleId}
                 schedule={selected}
                 busy={actionState.busy}
+                emailChannels={emailChannels}
+                onUpdateEmailChannel={(emailChannelId) =>
+                  runAction(async () => {
+                    const data = await scheduledExportApiRequest(
+                      `/api/v1/scheduled-exports/${encodeURIComponent(selected.scheduleId)}`,
+                      { method: "PATCH", body: { emailChannelId } },
+                      request,
+                    );
+                    if (
+                      !isSchedule(data?.schedule) ||
+                      data.schedule.scheduleId !== selected.scheduleId ||
+                      data.schedule.emailChannelId !== emailChannelId
+                    ) {
+                      throw new Error(
+                        "The email delivery change could not be confirmed. Refresh before trying again.",
+                      );
+                    }
+                  }, "Email delivery updated.")
+                }
                 onUpdateTime={(atUtc) =>
                   runAction(
                     () =>
@@ -352,10 +382,14 @@ export function ScheduledExportDownloadState({ schedule, detailState, onRetry = 
 export function SelectedScheduleActions({
   schedule,
   busy = false,
+  emailChannels = undefined,
+  onUpdateEmailChannel,
   onUpdateTime,
   onToggle,
   onRemove,
 }) {
+  const [emailChannelId, setEmailChannelId] = useState(schedule.emailChannelId ?? "");
+  const emailChannelChanged = (emailChannelId || null) !== schedule.emailChannelId;
   const removalConsequenceId = "remove-schedule-consequence";
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
   const closeRemoveDialog = () => setRemoveDialogOpen(false);
@@ -400,6 +434,31 @@ export function SelectedScheduleActions({
         </label>
         <Button type="submit" intent="secondary" disabled={busy}>
           Update UTC time
+        </Button>
+      </form>
+      <form
+        aria-label="Schedule email delivery"
+        className="grid gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy && emailChannelChanged) void onUpdateEmailChannel(emailChannelId || null);
+        }}
+      >
+        <EmailDeliveryChannelField
+          id="selected-schedule-email-channel"
+          emailChannels={emailChannels}
+          currentChannelId={schedule.emailChannelId}
+          value={emailChannelId}
+          onChange={(event) => setEmailChannelId(event.target.value)}
+          disabled={busy}
+        />
+        <Button
+          className="justify-self-start"
+          type="submit"
+          intent="secondary"
+          disabled={busy || !emailChannelChanged}
+        >
+          Update email delivery
         </Button>
       </form>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Schedule management">
@@ -533,7 +592,7 @@ export function buildScheduledExportInput(draft) {
     cadence,
     anchorAt,
     enabled: true,
-    emailChannelId: null,
+    emailChannelId: draft.emailChannelId || null,
     ...(outputFormat === "all" ? {} : { outputFormat }),
   };
 }
@@ -568,7 +627,7 @@ export async function scheduledExportApiRequest(path, options = {}, request = de
   return body.data;
 }
 
-export function ScheduleCreationForm({ disabled = false, onCreate }) {
+export function ScheduleCreationForm({ disabled = false, emailChannels = undefined, onCreate }) {
   const [expanded, setExpanded] = useState(false);
   const [scopeKind, setScopeKind] = useState("all-domains");
   const [unit, setUnit] = useState("week");
@@ -599,6 +658,7 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
         weekday: String(values.get("weekday") ?? ""),
         dayOfMonth: String(values.get("dayOfMonth") ?? ""),
         outputFormat: String(values.get("outputFormat") ?? ""),
+        emailChannelId: String(values.get("emailChannelId") ?? ""),
       });
       void Promise.resolve(onCreate(input, showError)).then((created) => {
         if (created) setExpanded(false);
@@ -685,6 +745,10 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
           </select>
           <FieldError {...validation.fieldError("outputFormat")} />
         </div>
+        <EmailDeliveryChannelField
+          id="create-schedule-email-channel"
+          emailChannels={emailChannels}
+        />
         <div className={scheduleFieldClass}>
           <label htmlFor="schedule-cadence">Cadence</label>
           <select
@@ -812,6 +876,81 @@ export function ScheduleCreationForm({ disabled = false, onCreate }) {
 
 const scheduleFieldClass = "grid min-w-0 content-start gap-1 text-sm";
 const scheduleControlClass = `min-w-0 w-full max-w-full rounded-sm border border-strong bg-raised px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-ring ${validationControlClass}`;
+
+function EmailDeliveryChannelField({
+  id,
+  emailChannels,
+  currentChannelId = null,
+  value = undefined,
+  onChange = undefined,
+  disabled = false,
+}) {
+  const channels = emailChannels?.data ?? [];
+  const ready = emailChannels?.status === "ready";
+  const currentNotListed = currentChannelId !== null && !channels.includes(currentChannelId);
+  const help = !ready ? (
+    emailChannels?.status === "error" ? (
+      "Email delivery channels could not load. Use Refresh to try again."
+    ) : (
+      "Loading email delivery channels…"
+    )
+  ) : channels.length === 0 ? (
+    <>
+      No enabled email delivery channels. Add an email delivery channel in{" "}
+      <a className="underline" href="/alerts?tab=channels">
+        Delivery channels
+      </a>
+      .
+    </>
+  ) : null;
+
+  return (
+    <div className={scheduleFieldClass}>
+      <label htmlFor={id}>Email delivery channel</label>
+      <select
+        aria-describedby={help === null ? undefined : `${id}-help`}
+        className={scheduleControlClass}
+        disabled={disabled}
+        id={id}
+        name="emailChannelId"
+        onChange={onChange}
+        value={value}
+      >
+        <option value="">No email delivery</option>
+        {currentNotListed ? (
+          <option disabled value={currentChannelId}>
+            {currentChannelId}
+            {ready ? " (unavailable)" : ""}
+          </option>
+        ) : null}
+        {channels.map((channelId) => (
+          <option key={channelId} value={channelId}>
+            {channelId}
+          </option>
+        ))}
+      </select>
+      {help === null ? null : <p id={`${id}-help`}>{help}</p>}
+    </div>
+  );
+}
+
+async function loadEmailDeliveryChannels(request, signal) {
+  const data = await requestData("/api/v1/alerts/channels", {
+    request,
+    signal,
+    validate: (data) =>
+      Array.isArray(data?.channels) &&
+      data.channels.every(
+        (channel) =>
+          typeof channel?.channelId === "string" &&
+          typeof channel.kind === "string" &&
+          typeof channel.enabled === "boolean",
+      ),
+  });
+  return data.channels
+    .filter((channel) => channel.kind === "email" && channel.enabled)
+    .map((channel) => channel.channelId);
+}
 
 // Expand the month in the date control's accessible description.
 const scheduleDateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
