@@ -114,7 +114,16 @@ jobs:
       - name: Install component-browser test runtime
         timeout-minutes: 7
         run: |
-          install_browser() { timeout --kill-after=10s 3m npx playwright install --with-deps chromium; }
+          install_browser() {
+            local attempt_limit=180 remaining
+            local deadline=$((SECONDS + attempt_limit))
+            # Let timeout signal apt-get as root, but keep the browser cache owned by the runner.
+            sudo timeout --kill-after=10s "${attempt_limit}s" "$(command -v node)" node_modules/playwright/cli.js install-deps chromium || return "$?"
+            remaining=$((deadline - SECONDS))
+            # A zero duration disables timeout rather than expiring it.
+            (( remaining > 0 )) || return 124
+            timeout --kill-after=10s "${remaining}s" npx playwright install chromium
+          }
           install_browser || install_browser
       - name: Install RFC schema validator and restore-boundary test tools
         timeout-minutes: 5
