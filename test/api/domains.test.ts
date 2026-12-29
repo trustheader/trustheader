@@ -930,6 +930,26 @@ describe("domain management API", () => {
     expect(data.verification.missingRecords).toEqual([]);
   });
 
+  it("leaves routing incomplete when one of two DMARC records has the expected rua", async () => {
+    const response = await handleDomainsRequest(
+      request("/api/v1/domains/other.invalid/verify", "POST"),
+      dependencies({
+        domains: store([row()]),
+        createVerificationResolver: () =>
+          txtResolver({
+            "_dmarc.other.invalid": [
+              "v=DMARC1; p=reject",
+              `v=DMARC1; p=none; rua=mailto:${TOKEN}@${REPORTING}`,
+            ],
+            [`other.invalid._report._dmarc.${REPORTING}`]: ["v=DMARC1;"],
+          }),
+      }),
+    );
+    expect(await dataOf(response)).toMatchObject({
+      verification: { status: "incomplete", missingRecords: [{ name: "_dmarc.other.invalid" }] },
+    });
+  });
+
   it("persists an on-demand refresh and returns verification from that observation", async () => {
     const snapshotStore = snapshots();
     const response = await handleDomainsRequest(

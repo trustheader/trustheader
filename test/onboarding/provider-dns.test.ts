@@ -140,14 +140,32 @@ describe("provider DNS onboarding", () => {
     });
   });
 
-  it("adds the expected TXT value without replacing different existing values", async () => {
+  it("leaves a differing DMARC policy pending even if the resolver sees the expected value", async () => {
+    const client = providerClient({
+      zones: [{ id: "policy-zone", name: "policy.example" }],
+      records: [
+        { ...customerRecord, value: "v=DMARC1; p=quarantine; rua=mailto:reports@policy.example" },
+      ],
+    });
+    await expect(
+      publishCustomerDnsRecords({
+        domain: "child.policy.example",
+        records: [customerRecord],
+        client,
+        resolver: readbackResolver({ status: "present", values: [customerRecord.value] }),
+      }),
+    ).resolves.toMatchObject({ status: "unconfirmed", published: [], pending: [customerRecord] });
+    expect(client.createRecord).not.toHaveBeenCalled();
+  });
+
+  it("adds the expected TXT value alongside unrelated TXT values", async () => {
     const client = providerClient({
       zones: [{ id: "policy-zone", name: "policy.example" }],
       records: [
         {
           name: customerRecord.name,
           type: "TXT",
-          value: "v=DMARC1; p=quarantine; rua=mailto:reports@policy.example",
+          value: "site-verification=example",
         },
       ],
     });
@@ -173,6 +191,13 @@ describe("provider DNS onboarding", () => {
   it.each([
     { label: "is absent", response: { status: "absent" as const } },
     { label: "is unresolved", response: { status: "unresolved" as const } },
+    {
+      label: "contains two DMARC policies",
+      response: {
+        status: "present" as const,
+        values: [customerRecord.value, "v=DMARC1; p=reject"],
+      },
+    },
     {
       label: "does not contain the exact expected TXT value",
       response: { status: "present" as const, values: ["v=DMARC1; p=reject"] },
