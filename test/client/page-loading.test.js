@@ -379,12 +379,14 @@ describe("console page reads", () => {
         await page.evaluate(() => {
           window.answers = [];
           window.fetch = (url) =>
-            new Promise((resolve) => {
-              window.answers.push({
-                url,
-                resolve: (data) => resolve(Response.json({ status: "ok", data })),
-              });
-            });
+            url === "/api/v1/alerts/channels"
+              ? Promise.resolve(Response.json({ status: "ok", data: { channels: [] } }))
+              : new Promise((resolve) => {
+                  window.answers.push({
+                    url,
+                    resolve: (data) => resolve(Response.json({ status: "ok", data })),
+                  });
+                });
           window.schedule = (scheduleId, policyDomain) => ({
             scheduleId,
             tenantId: "tenant-a",
@@ -461,6 +463,9 @@ describe("console page reads", () => {
           });
           window.listed = ["middle", "last"];
           window.fetch = async (url) => {
+            if (url === "/api/v1/alerts/channels") {
+              return Response.json({ status: "ok", data: { channels: [] } });
+            }
             const id = url.split("?")[0].split("/api/v1/scheduled-exports/")[1];
             const data =
               id === undefined
