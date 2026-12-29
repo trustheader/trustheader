@@ -1,12 +1,14 @@
 import { isValidAlertChannelTarget } from "../alerting/channel-target";
 import type { WebhookCustomHeader } from "../alerting/channels/webhook-delivery";
 import type { AlertRuleConfigV1 } from "../alerting/engine";
-import type {
-  AlertDeliveryAttempt,
-  AlertHistoryEntry,
-  AlertHistoryQuery,
-  AlertRuleRecord,
+import {
+  type AlertDeliveryAttempt,
+  type AlertHistoryEntry,
+  type AlertHistoryQuery,
+  type AlertRuleRecord,
+  isCanonicalTimestamp,
 } from "../alerting/repository";
+import { MAX_ALERT_COOLDOWN_SECONDS } from "../alerting/rule-catalogue";
 import {
   type AccessEnvironment,
   type AccessVerificationOptions,
@@ -28,7 +30,7 @@ const RULE_PREFIX = `${RULES_PATH}/`;
 const CHANNEL_PREFIX = `${CHANNELS_PATH}/`;
 const TEST_SUFFIX = "/test";
 const DEFAULT_LIMIT = 50;
-/** A rule may list every monitored domain: 1,000 of the longest names take 256 KB, so twice that. */
+/** Allow a rule scope and suppression windows without accepting an unbounded update body. */
 const RULE_BODY_LIMIT_BYTES = 512 * 1024;
 /** One target of up to 2,048 characters, which take 12 KB when each is sent as a JSON escape. */
 const CHANNEL_BODY_LIMIT_BYTES = 16 * 1024;
@@ -67,6 +69,9 @@ export interface AlertRulePatch {
   readonly scope?: "all" | readonly string[];
   readonly channelIds?: readonly string[];
   readonly threshold?: number;
+  readonly dedupeWindowSeconds?: number;
+  /** Replaces all suppression windows; an empty array clears them. */
+  readonly suppressions?: AlertRuleConfigV1["suppressions"];
   readonly parameters?: Readonly<Record<string, string | number | boolean>>;
 }
 
@@ -260,6 +265,8 @@ async function parseRulePatch(request: Request): Promise<AlertRulePatch | Respon
     "scope",
     "channelIds",
     "threshold",
+    "dedupeWindowSeconds",
+    "suppressions",
     "parameters",
   ]);
   const keys = Object.keys(body);
@@ -270,11 +277,45 @@ async function parseRulePatch(request: Request): Promise<AlertRulePatch | Respon
     return null;
   if (body.scope !== undefined && !isScope(body.scope)) return null;
   if (body.channelIds !== undefined && !isChannelIds(body.channelIds)) return null;
-  if (body.threshold !== undefined && !isFiniteNonnegative(body.threshold)) {
+  if (body.threshold !== undefined && !isFiniteNonnegative(body.threshold)) return null;
+  if (
+    body.dedupeWindowSeconds !== undefined &&
+    (!isFiniteNonnegative(body.dedupeWindowSeconds) ||
+      !Number.isSafeInteger(body.dedupeWindowSeconds) ||
+      body.dedupeWindowSeconds > MAX_ALERT_COOLDOWN_SECONDS)
+  )
     return null;
-  }
+  if (
+    body.suppressions !== undefined &&
+    (!Array.isArray(body.suppressions) || !body.suppressions.every(isSuppressionWindow))
+  )
+    return null;
   if (body.parameters !== undefined && !isParameters(body.parameters)) return null;
   return body;
+}
+
+function isSuppressionWindow(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => !["startsAt", "endsAt", "domains"].includes(key))
+  ) {
+    return false;
+  }
+  return (
+    suppressionEpoch(value.startsAt) < suppressionEpoch(value.endsAt) &&
+    (value.domains === undefined ||
+      (Array.isArray(value.domains) && value.domains.length > 0 && isUniqueDomains(value.domains)))
+  );
+}
+
+function suppressionEpoch(value: unknown): number {
+  if (typeof value !== "string") return NaN;
+  // Accept UTC seconds with optional millisecond precision, but not dates that Date.parse rolls over.
+  const canonical = value.replace(
+    /(?:\.(\d{1,3}))?Z$/u,
+    (_, fraction = "") => `.${fraction.padEnd(3, "0")}Z`,
+  );
+  return isCanonicalTimestamp(canonical) ? Date.parse(canonical) : NaN;
 }
 
 async function parseNewChannel(request: Request): Promise<NewAlertChannel | Response | null> {

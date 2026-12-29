@@ -49,6 +49,9 @@ interface AlertRule {
 const HOUR = 3_600;
 const DAY = 86_400;
 
+/** Confirmed event claims are retained for 30 days by the tenant coordinator. */
+export const MAX_ALERT_COOLDOWN_SECONDS = 30 * DAY;
+
 const DAILY_WARNING = {
   severity: "warn",
   delivery: "digest",
