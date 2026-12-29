@@ -838,7 +838,9 @@ describe("pre-Queue durable inbox state machine", () => {
     reserve(machine, r2Key);
     const remove = vi.fn(async () => {});
     const run = vi.fn(async () => ({ changes: 1 }));
-    const send = vi.fn(async () => {});
+    const send = vi.fn(async () => {
+      throw new Error("uncommitted mail must not reach the queue");
+    });
     const alarm = (now: number) =>
       runDurableInboxAlarmActions({
         machine,
