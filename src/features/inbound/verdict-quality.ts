@@ -463,8 +463,9 @@ export function createD1InboundAssessabilityStore(
       const row = await prepareTenantScoped(
         database,
         tenantId,
-        `SELECT state.tenant_id, state.status, state.assessed_at, state.reason,
-                channel.opt_in_state, route.updated_at AS route_updated_at
+        `SELECT channel.tenant_id, state.status, state.assessed_at, state.reason,
+                route.updated_at AS route_updated_at,
+                julianday(state.assessed_at) >= julianday(route.updated_at) AS assessment_current
            FROM inbound_channel_v2 AS channel
            LEFT JOIN inbound_channel_assessability AS state
              ON state.tenant_id = channel.tenant_id AND state.channel_id = channel.channel_id
@@ -473,27 +474,10 @@ export function createD1InboundAssessabilityStore(
             AND EXISTS (SELECT 1 FROM monitored_domain AS domain
                          WHERE domain.tenant_id = route.tenant_id
                            AND domain.domain = route.receiving_domain AND domain.is_active = 1)
-          WHERE channel.tenant_id = ? AND channel.channel_id = ?`,
+          WHERE channel.tenant_id = ? AND channel.channel_id = ? AND channel.opt_in_state = 'enabled'`,
         [channelId],
       ).first();
-      if (row === null || typeof row !== "object" || Array.isArray(row)) {
-        return unavailableAssessability(tenantId, "receiving-route-unavailable");
-      }
-      const record = row as Record<string, unknown>;
-      if (record.opt_in_state !== "enabled" || typeof record.route_updated_at !== "string") {
-        return unavailableAssessability(tenantId, "receiving-route-unavailable");
-      }
-      if (record.status === null) {
-        return unavailableAssessability(tenantId, "unattributed-inbound-message");
-      }
-      const state = assessabilityFromRow(row, tenantId);
-      if (
-        Date.parse(record.route_updated_at) > Date.parse(state.assessedAt) ||
-        !Number.isFinite(Date.parse(record.route_updated_at))
-      ) {
-        return unavailableAssessability(tenantId, "receiving-route-unavailable");
-      }
-      return state;
+      return channelAssessabilityFromRow(row, tenantId);
     },
     async save(tenantId, assessment, assessedAt, receivingChannelId = null) {
       validTimestamp(assessedAt);
@@ -544,6 +528,27 @@ export function createD1InboundAssessabilityStore(
       ).run();
     },
   };
+}
+
+/** Decode an enabled channel's assessment and active-route state from the same read. */
+export function channelAssessabilityFromRow(
+  row: unknown,
+  tenantId: string,
+): InboundAssessabilityState {
+  if (!isObjectRecord(row)) {
+    return unavailableAssessability(tenantId, "receiving-route-unavailable");
+  }
+  if (row.tenant_id !== tenantId) throw new Error("inbound assessability crossed tenant boundary");
+  if (typeof row.route_updated_at !== "string") {
+    return unavailableAssessability(tenantId, "receiving-route-unavailable");
+  }
+  if (row.status === null) {
+    return unavailableAssessability(tenantId, "unattributed-inbound-message");
+  }
+  const state = assessabilityFromRow(row, tenantId);
+  return row.assessment_current === 1
+    ? state
+    : unavailableAssessability(tenantId, "receiving-route-unavailable");
 }
 
 function unavailableAssessability(

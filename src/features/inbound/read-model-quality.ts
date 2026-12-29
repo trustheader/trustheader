@@ -1,6 +1,6 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
 import { MAX_INBOUND_QUALITY_CHANNELS } from "../../shared/inbound-quality";
-import { createD1InboundAssessabilityStore } from "./verdict-quality";
+import { channelAssessabilityFromRow } from "./verdict-quality";
 
 export interface InboundChannelQuality {
   readonly channelId: string;
@@ -29,7 +29,10 @@ export interface InboundQuality {
 
 interface QualityRow {
   tenant_id: string;
-  channel_id?: string;
+  channel_id: string | null;
+  outcome: number | null | "channels";
+  copies: number;
+  assessable: number | null;
 }
 
 /** A present-time route invalidates evidence from an older route; no latest-state relabelling. */
@@ -37,56 +40,27 @@ export async function loadInboundQuality(
   database: TenantDatabase,
   tenantId: string,
 ): Promise<InboundQuality> {
-  const channelsResult = await prepareTenantScoped(
-    database,
-    tenantId,
-    `SELECT tenant_id, channel_id FROM inbound_channel_v2 WHERE tenant_id = ? AND opt_in_state = 'enabled' ORDER BY channel_id LIMIT ?`,
-    [MAX_INBOUND_QUALITY_CHANNELS],
-  ).all();
-  const store = createD1InboundAssessabilityStore(database);
-  const channels: InboundChannelQuality[] = [];
-  for (const row of channelsResult.results) {
-    if (
-      row === null ||
-      typeof row !== "object" ||
-      (row as QualityRow).tenant_id !== tenantId ||
-      typeof (row as QualityRow).channel_id !== "string"
-    )
-      throw new Error("inbound channel crossed tenant boundary");
-    const channelId = (row as QualityRow).channel_id as string;
-    const state = await store.loadChannel(tenantId, channelId);
-    const excluded = state.status !== "assessable";
-    channels.push({
-      channelId,
-      status: state.status,
-      assessedAt:
-        excluded && state.assessedAt === new Date(0).toISOString() ? null : state.assessedAt,
-      reason: state.reason,
-      remediation: state.remediation,
-      exclusion: { fromScores: excluded, fromRates: excluded, visible: true },
-    });
-  }
-  // Only the displayed details are capped. Count every enabled channel, including
-  // those without evidence or a current assessment on an active receiving route.
-  const totals = await prepareTenantScoped(
+  // One statement keeps the bounded details and the uncapped aggregate on the same snapshot.
+  const snapshot = await prepareTenantScoped(
     database,
     tenantId,
     `WITH enabled AS (
-       SELECT channel.tenant_id, channel.channel_id,
-              CASE WHEN state.status = 'assessable' AND domain.is_active = 1
-                     AND julianday(state.assessed_at) >= julianday(route.updated_at)
-                   THEN route.updated_at END AS eligible_since
+       SELECT channel.tenant_id, channel.channel_id, state.status, state.assessed_at, state.reason,
+              route.updated_at AS route_updated_at,
+              julianday(state.assessed_at) >= julianday(route.updated_at) AS assessment_current
        FROM inbound_channel_v2 AS channel
        LEFT JOIN inbound_channel_assessability AS state
          ON state.tenant_id = channel.tenant_id AND state.channel_id = channel.channel_id
        LEFT JOIN inbound_receiving_route_v2 AS route
          ON route.tenant_id = channel.tenant_id AND route.channel_id = channel.channel_id
-       LEFT JOIN monitored_domain AS domain
-         ON domain.tenant_id = route.tenant_id AND domain.domain = route.receiving_domain
+        AND EXISTS (SELECT 1 FROM monitored_domain AS domain
+                     WHERE domain.tenant_id = route.tenant_id
+                       AND domain.domain = route.receiving_domain AND domain.is_active = 1)
        WHERE channel.tenant_id = ?1 AND channel.opt_in_state = 'enabled'
      ), observations AS (
        SELECT evidence.tenant_id,
-              CASE WHEN julianday(evidence.received_at) >= julianday(enabled.eligible_since)
+              CASE WHEN enabled.status = 'assessable' AND enabled.assessment_current = 1
+                AND julianday(evidence.received_at) >= julianday(enabled.route_updated_at)
                 AND evidence.quality_status = 'assessable'
                 AND evidence.dimensions_json -> '$.arcAuthenticationResults' = '[]'
                 AND evidence.dimensions_json -> '$.arcSeals' = '[]'
@@ -103,26 +77,42 @@ export async function loadInboundQuality(
          ON enabled.tenant_id = evidence.tenant_id AND enabled.channel_id = evidence.receiving_channel_id
        WHERE evidence.tenant_id = ?1
      )
-     SELECT tenant_id, outcome, count(*) AS copies, NULL AS assessable
+     SELECT tenant_id, channel_id, status, assessed_at, reason, route_updated_at, assessment_current,
+            NULL AS outcome, NULL AS copies, NULL AS assessable
+     FROM (SELECT * FROM enabled ORDER BY channel_id LIMIT ?2)
+     UNION ALL
+     SELECT tenant_id, NULL, NULL, NULL, NULL, NULL, NULL, outcome, count(*), NULL
      FROM observations GROUP BY tenant_id, outcome
      UNION ALL
-     SELECT tenant_id, 'channels', count(*), count(eligible_since)
-     FROM enabled GROUP BY tenant_id`,
+     SELECT tenant_id, NULL, NULL, NULL, NULL, NULL, NULL, 'channels', count(*),
+            count(CASE WHEN status = 'assessable' AND assessment_current = 1 THEN 1 END)
+     FROM enabled GROUP BY tenant_id
+     ORDER BY channel_id`,
+    [MAX_INBOUND_QUALITY_CHANNELS],
   ).all();
+  const channels: InboundChannelQuality[] = [];
   let enabledCount = 0;
   let assessableCount = 0;
   let eligiblePass = 0;
   let eligibleFail = 0;
   let excludedCount = 0;
-  for (const entry of totals.results) {
-    const row = entry as {
-      tenant_id: string;
-      outcome: number | null | "channels";
-      copies: number;
-      assessable: number | null;
-    };
-    if (row?.tenant_id !== tenantId) throw new Error("inbound evidence crossed tenant boundary");
-    if (row.outcome === "channels") {
+  for (const entry of snapshot.results) {
+    const row = entry as QualityRow;
+    if (row?.tenant_id !== tenantId) throw new Error("inbound quality crossed tenant boundary");
+    if (row.channel_id !== null) {
+      if (typeof row.channel_id !== "string") throw new Error("inbound channel ID is invalid");
+      const state = channelAssessabilityFromRow(row, tenantId);
+      const excluded = state.status !== "assessable";
+      channels.push({
+        channelId: row.channel_id,
+        status: state.status,
+        assessedAt:
+          excluded && state.assessedAt === new Date(0).toISOString() ? null : state.assessedAt,
+        reason: state.reason,
+        remediation: state.remediation,
+        exclusion: { fromScores: excluded, fromRates: excluded, visible: true },
+      });
+    } else if (row.outcome === "channels") {
       enabledCount = row.copies;
       assessableCount = row.assessable ?? 0;
     } else if (row.outcome === 1) eligiblePass += row.copies;

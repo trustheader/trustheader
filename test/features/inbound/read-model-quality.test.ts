@@ -56,15 +56,23 @@ function fixture() {
     ).run(tenant, before, now);
   return db;
 }
-function adapter(db: DatabaseSync): TenantDatabase {
+function adapter(db: DatabaseSync, afterRead?: (sql: string) => void): TenantDatabase {
   return {
     prepare(sql: string) {
       return {
         bind(...params: SQLInputValue[]) {
           const statement = db.prepare(sql);
           return {
-            first: async () => statement.get(...params) ?? null,
-            all: async () => ({ results: statement.all(...params) }),
+            first: async () => {
+              const row = statement.get(...params) ?? null;
+              afterRead?.(sql);
+              return row;
+            },
+            all: async () => {
+              const results = statement.all(...params);
+              afterRead?.(sql);
+              return { results };
+            },
             run: async () => statement.run(...params),
           };
         },
@@ -92,7 +100,77 @@ function insert(
     quality,
   );
 }
+function correspondentsResponse(database: TenantDatabase, qualityDatabase = database) {
+  return handleCorrespondents(
+    new Request("https://dashboard.example.invalid/api/v1/inbound/correspondents", {
+      headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+    }),
+    {
+      accessEnvironment: {
+        ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+        ACCESS_POLICY_AUD: "a".repeat(32),
+      },
+      accessVerification: { verifyToken: async () => ({ sub: "operator" }) },
+      tenantId: "tenant-b",
+      reports: { listReports: async () => [], findReport: async () => null },
+      sourceSurfaces: createD1SourceDatabase(database as D1Database),
+      inboundSignals: createD1InboundSignalsRepository(qualityDatabase),
+    },
+  );
+}
+
 describe("per-channel inbound read model", () => {
+  it("returns consistent quality when a route changes during a correspondents read", async () => {
+    const db = fixture();
+    try {
+      insert(db, "tenant-b", "pass", C, "assessable", "pass");
+      const database = adapter(db);
+      let updated = false;
+      const qualityDatabase = adapter(db, (sql) => {
+        if (updated || !sql.includes("inbound_channel_assessability")) return;
+        // Commit after SQLite has read the assessment but before the result returns to the API.
+        db.prepare(
+          "UPDATE inbound_receiving_route_v2 SET updated_at=? WHERE tenant_id='tenant-b' AND channel_id=?",
+        ).run("2026-09-09T02:00:00.000Z", C);
+        updated = true;
+      });
+
+      const response = await correspondentsResponse(database, qualityDatabase);
+      expect(updated).toBe(true);
+      expect(response?.status).toBe(200);
+      const { quality } = await loadInboundCorrespondents(async () => response);
+      expect(quality).toMatchObject({
+        status: "assessable",
+        channels: [{ channelId: C, status: "assessable", assessedAt: now }],
+        eligiblePass: 1,
+        eligibleFail: 0,
+        excludedCount: 0,
+        tenantScore: 1,
+      });
+      expect(quality).not.toHaveProperty("omittedChannelCount");
+
+      const next = await correspondentsResponse(database);
+      const after = await loadInboundCorrespondents(async () => next);
+      expect(after.quality).toMatchObject({
+        status: "unavailable",
+        channels: [
+          {
+            channelId: C,
+            status: "unavailable",
+            assessedAt: null,
+            reason: "receiving-route-unavailable",
+          },
+        ],
+        eligiblePass: 0,
+        eligibleFail: 0,
+        excludedCount: 1,
+        tenantScore: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("accepts the capped channel 101 API response through the correspondents client", async () => {
     const db = fixture();
     try {
@@ -130,23 +208,7 @@ describe("per-channel inbound read model", () => {
       db.prepare(
         "UPDATE inbound_receiving_route_v2 SET updated_at=? WHERE tenant_id='tenant-b' AND channel_id=?",
       ).run("2026-09-09T02:00:00.000Z", C);
-      const database = adapter(db);
-      const response = await handleCorrespondents(
-        new Request("https://dashboard.example.invalid/api/v1/inbound/correspondents", {
-          headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
-        }),
-        {
-          accessEnvironment: {
-            ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
-            ACCESS_POLICY_AUD: "a".repeat(32),
-          },
-          accessVerification: { verifyToken: async () => ({ sub: "operator" }) },
-          tenantId: "tenant-b",
-          reports: { listReports: async () => [], findReport: async () => null },
-          sourceSurfaces: createD1SourceDatabase(database as D1Database),
-          inboundSignals: createD1InboundSignalsRepository(database),
-        },
-      );
+      const response = await correspondentsResponse(adapter(db));
       expect(response?.status).toBe(200);
       await expect(response?.clone().json()).resolves.toMatchObject({
         data: {
