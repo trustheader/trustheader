@@ -68,6 +68,19 @@ describe("platform-specific source remediation", () => {
     expect(markup).toContain("Official sources, verified 25 Aug 2026");
   });
 
+  it("renders the verification date recorded for a new catalogue source", () => {
+    const markup = renderToStaticMarkup(
+      createElement(PlatformRemediationPanel, {
+        entity: entity({ key: "catalogue:amazon-ses", name: "Amazon SES", compliancePercent: 72 }),
+        hasRetainedFailure: true,
+      }),
+    );
+
+    expect(markup).toContain('data-platform-remediation-key="amazon-ses"');
+    expect(markup).toContain("Official sources, verified 29 Dec 2026");
+    expect(markup).not.toContain("Official sources, verified 25 Aug 2026");
+  });
+
   it("renders non-empty named remediation for every supported catalogue entry", () => {
     for (const remediation of Object.values(PLATFORM_REMEDIATIONS)) {
       const markup = renderToStaticMarkup(
