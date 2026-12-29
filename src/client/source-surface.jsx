@@ -1,23 +1,22 @@
-import {
-  ForwardedMailExplanation,
-  sourceEntityForIp,
-  microLabelClass,
-  findingRegionClass,
-  findingHeadingClass,
-  findingSubheadingClass,
-} from "./forwarded-mail.jsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@m7kni/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BulkDecisionDialog, bulkDecisionFeedback } from "../features/sources/bulk-decision.jsx";
 
 import SourceDrilldown from "../features/sources/source-drilldown.jsx";
-import { BulkDecisionDialog, bulkDecisionFeedback } from "../features/sources/bulk-decision.jsx";
 import { NamedSourceInventory } from "../features/sources/source-inventory.jsx";
 import { platformRemediationForEntity } from "../reference-data/platform-remediation.ts";
 import { sourceDecisionLabel } from "../shared/operator-copy.ts";
+import {
+  ForwardedMailExplanation,
+  findingHeadingClass,
+  findingRegionClass,
+  findingSubheadingClass,
+  microLabelClass,
+  sourceEntityForIp,
+} from "./forwarded-mail.jsx";
 import { decodeRouteSegment, navigate, resolveAppRoute } from "./routes.js";
 import { SenderOnboardingQueue } from "./sender-onboarding.jsx";
 import { calloutClass } from "./shell-primitives.jsx";
-import { useStatusAnnouncement } from "./status-announcer.jsx";
 import {
   decideInBulk,
   fetchSenderOnboarding,
@@ -27,6 +26,7 @@ import {
   updateSourceDecision,
   updateSourceEntityDecision,
 } from "./sources.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import {
   parameter,
   requestData,
@@ -35,6 +35,7 @@ import {
   usePagedLoad,
   useSurface,
 } from "./surface-shared.jsx";
+import { utcDate } from "./utc-date.ts";
 
 export function SourceInventoryPage({ search = "" }) {
   const announce = useStatusAnnouncement();
@@ -484,6 +485,12 @@ export function PlatformRemediationPanel({
       </section>
     );
   }
+  const [firstSource] = resolution.sources;
+  const verifiedAt =
+    firstSource &&
+    resolution.sources.every((source) => source.verifiedAt === firstSource.verifiedAt)
+      ? firstSource.verifiedAt
+      : null;
   return (
     <section
       id="platform-remediation"
@@ -514,7 +521,7 @@ export function PlatformRemediationPanel({
       <p className="mt-1 text-sm text-ink-soft">{resolution.alignment}</p>
       <details className="mt-4 text-sm text-ink-soft">
         <summary className="cursor-pointer font-medium text-ink focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2">
-          Official sources, verified 25 Aug 2026
+          Official sources{verifiedAt === null ? "" : `, verified ${utcDate(verifiedAt)}`}
         </summary>
         <ul className="mt-2 grid gap-1 pl-5">
           {resolution.sources.map((source) => (
