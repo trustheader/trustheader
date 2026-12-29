@@ -11,6 +11,7 @@ import AppShell, {
   navigation,
   RouteErrorBoundary,
 } from "../../src/client/app-shell.jsx";
+import { expectPublishedDocsLink } from "../support/published-docs-link.js";
 
 const appShellSource = readFileSync(
   new URL("../../src/client/app-shell.jsx", import.meta.url),
@@ -79,6 +80,7 @@ describe("authenticated application shell", () => {
       "/relay",
       "/spam-check",
       "/diagnostics",
+      "https://docs.trustheader.app/",
       "/roles",
       "/audit",
       "/usage",
@@ -179,6 +181,12 @@ describe("authenticated application shell", () => {
     expect(markup).toContain("Automation");
     expect(markup).toContain("Tools");
     expect(markup).toContain("Administration");
+  });
+
+  it("links to the published docs from primary navigation", () => {
+    const markup = renderToStaticMarkup(createElement(AppShell, { pathname: "/diagnostics" }));
+    const nav = markup.match(/<nav\b[^>]*aria-label="Primary navigation"[^>]*>.*?<\/nav>/u);
+    expectPublishedDocsLink(nav?.[0] ?? "", "index.md");
   });
 
   it("renders the skip link before application navigation", () => {

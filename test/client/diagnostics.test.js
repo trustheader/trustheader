@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 
 import { DiagnosticsView, loadDiagnostics } from "../../src/client/diagnostics.jsx";
+import { expectPublishedDocsLink } from "../support/published-docs-link.js";
 
 const diagnostics = {
   authorizationBootstrapOpen: true,
@@ -91,6 +92,11 @@ const reviewCategories = [
 ];
 
 describe("diagnostics client surface", () => {
+  it("links to the published docs for diagnosing missing reports", () => {
+    const markup = renderToStaticMarkup(createElement(DiagnosticsView, { diagnostics }));
+    expectPublishedDocsLink(markup, "runbooks/ingest-not-producing-reports.md");
+  });
+
   it("announces console replay after inspection and disables replay when the archive is gone", async () => {
     const result = await build({
       stdin: {

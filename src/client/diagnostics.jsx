@@ -10,6 +10,7 @@ import { useCallback, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { diagnosticsCopy } from "../shared/operator-copy.ts";
+import { documentationLink } from "./documentation-link.js";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import { useStatusAnnouncement } from "./status-announcer.jsx";
@@ -82,6 +83,14 @@ export function DiagnosticsView({ diagnostics }) {
         <p className="mt-1 text-sm text-ink-soft">
           How reliably reports are arriving and being processed, across every monitored domain. This
           is pipeline health, not domain compliance. See Assessments for that.
+        </p>
+        <p className="mt-1 text-sm text-ink-soft">
+          <a
+            className="inline-link"
+            {...documentationLink("runbooks/ingest-not-producing-reports/")}
+          >
+            Runbook: troubleshoot missing reports
+          </a>
         </p>
       </header>
 
