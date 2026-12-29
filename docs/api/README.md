@@ -84,6 +84,10 @@ its policy history or report evidence exceeds 5000 rows and cannot evaluate read
 from incomplete evidence. Truncated policy history can also make period attribution ambiguous
 (`src/features/tls/analytics-repository.ts`, `src/features/tls/policy-effectiveness.ts`).
 
+The incident list returns at most 200 entries and sets `truncated` when older entries are omitted.
+The subdomain inventory marks each entry as `monitored`, including deactivated enrolled domains.
+Managed-record responses include read-only `history` as well as the latest `records` comparison.
+
 The Reports interface uses the collection route to state whether another archive-index page exists,
 and loads the canonical detail together with receipt evidence when an operator chooses **Review
 receipt evidence**. That view deliberately omits the archive object key, envelope sender and
@@ -127,7 +131,7 @@ use:
 | `access-denied` | 403 | Assertion failed verification, caller identity could not be derived for rate limiting, or the request origin was rejected. |
 | `rate-limit-exceeded` | 429 | The caller's identity has exceeded its admission; `retry-after` names the wait in seconds. |
 | `configuration-error` | 500 | Access configuration (team domain, audience, or the rate-limiter binding) is missing, unreadable, or fails validation. |
-| `invalid-request` | 400, or 413 when a JSON body passes the size limit of its route | Request input failed validation — unknown query keys, malformed cursor, out-of-range limit, and similar. |
+| `invalid-request` | 400, 413 or 409 | Request input failed validation, a JSON body exceeded its route's size limit, or a monitored DKIM selector conflicts with a report-observed selector or the registration limit. |
 | `method-not-allowed` | 405 | Wrong HTTP method for a matched route; the response carries an `allow` header. |
 | `route-not-found` | 404 | No route matched the path. |
 | `resource-not-found` | 404 | The route matched but the identified resource does not exist for this tenant — the same status a foreign tenant's resource returns; see [Security boundaries](../architecture/security-boundaries.md). |

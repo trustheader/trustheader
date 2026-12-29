@@ -10,6 +10,16 @@ performs a fresh DNS lookup. A missing or unresolved snapshot is a gap in
 evidence, not a rotation; an empty `p=` remains a published revocation; and
 more than one TXT answer is ambiguous rather than a key chosen by this product.
 
+On a monitored domain's **DKIM keys** page, an administrator or operator can add a selector under
+**Monitored DKIM selectors**. Enter the selector, without the `._domainkey` suffix. Labels may contain
+ASCII letters, digits, underscores and hyphens, and may be separated by periods. The selector is normalised
+to lowercase. Each label is limited to 63 characters and the complete lookup name to 253 characters.
+
+You can add up to 32 selectors per domain. A selector already recorded from a report cannot also be
+added as an operator registration. Added selectors are included in future scheduled and on-demand DNS
+snapshots; adding one does not perform a lookup immediately. Removing a registration keeps its stored
+observations and does not stop checks for selectors discovered by other means.
+
 Age is measured from the first snapshot that showed the selector. For a
 directly managed, unambiguous key, the guidance tiers are:
 

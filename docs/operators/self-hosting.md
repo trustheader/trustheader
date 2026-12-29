@@ -409,6 +409,17 @@ On **Monitored domains**, search by domain name, filter by status or health, and
 health, status or routing. The count shows how many domains match. Open a domain to copy the host
 names and values in its required DNS records.
 
+After adding a domain, choose **Open setup journey** to continue its setup. On the domain's
+**Subdomains** page, an observed subdomain that is already monitored links to its records. For another
+observed subdomain, **Add monitored domain** opens the add form with its name filled in. An uncovered
+subdomain also offers a non-sending lockdown review; the proposed records target the monitored parent.
+Add the subdomain as a monitored domain to manage it independently.
+
+**Managed records and rollback** shows the latest DNS comparison and read-only earlier changes from
+up to 12 stored snapshots, newest first. The displayed times are observation times, not the times a
+record changed. Earlier comparisons omit lookups that were missing or unresolved in either snapshot.
+Only an eligible service-managed record in the latest comparison can be restored.
+
 If a DNS provider is configured on the server, an active domain also offers **Publish via DNS
 provider**. This publishes the customer-owned TXT records in the most specific accessible zone;
 credentials stay on the server. A confirmed publication has passed DNS read-back, but independent
