@@ -858,9 +858,15 @@ export class RouteErrorBoundary extends Component {
     return { failure: chunk ? "chunk" : "runtime" };
   }
 
+  componentDidMount() {
+    // The entry title covers the wait for React. Once mounted, only the route or fallback owns it.
+    if (this.props.root === true) document.getElementById("console-entry-title")?.remove();
+  }
+
   render() {
     if (this.state.failure === null) return this.props.children;
     const root = this.props.root === true;
+    const title = root ? "Unable to open TrustHeader" : "Unable to load this view";
     const detail = root
       ? "The application stopped unexpectedly."
       : this.state.failure === "chunk"
@@ -868,7 +874,7 @@ export class RouteErrorBoundary extends Component {
         : "The view stopped unexpectedly.";
     const fallback = (
       <ErrorState
-        title={root ? "Unable to open TrustHeader" : "Unable to load this view"}
+        title={title}
         action={
           <Button intent="primary" onClick={() => globalThis.location?.reload()}>
             {root ? "Reload application" : "Reload view"}
@@ -878,7 +884,14 @@ export class RouteErrorBoundary extends Component {
         <p>{detail} Reload to try again.</p>
       </ErrorState>
     );
-    return root ? <main className="main-content">{fallback}</main> : fallback;
+    return root ? (
+      <main className="main-content">
+        <title>{`${title} | TrustHeader`}</title>
+        {fallback}
+      </main>
+    ) : (
+      fallback
+    );
   }
 }
 
