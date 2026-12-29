@@ -212,14 +212,19 @@ function MonitoredDkimSelectors({ domain, request, selectors, canManage, onChang
     setBusy(true);
     setError(null);
     try {
-      await requestData(adding ? path : `${path}&selector=${encodeURIComponent(selector)}`, {
-        request,
-        method,
-        ...(adding
-          ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ selector }) }
-          : {}),
-        fallbackError: "The monitored selector could not be saved.",
-      });
+      const fallbackError = "The monitored selector could not be saved.";
+      await requestData(
+        adding ? path : `${path}&selector=${encodeURIComponent(selector)}`,
+        adding
+          ? {
+              request,
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ selector }),
+              fallbackError,
+            }
+          : { request, method: "DELETE", fallbackError },
+      );
       onChange();
     } catch (failure) {
       setError(
