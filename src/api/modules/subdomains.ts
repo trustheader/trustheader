@@ -1,11 +1,8 @@
 import { walkDmarcTree } from "../../assessment/checks/dmarc/discovery";
-import {
-  coverageFromTreeWalk,
-  mergeSubdomainObservations,
-  type PolicyCoverage,
-} from "../../features/subdomains/model";
+import { coverageFromTreeWalk, mergeSubdomainObservations } from "../../features/subdomains/model";
 import { authenticateAccessRequest } from "../../security/access";
 import { parseDomain } from "../../shared/domain";
+import { mapBounded } from "../../shared/map-bounded";
 import {
   type ApiHandlerDependencies,
   apiInvalidRequest,
@@ -58,33 +55,21 @@ export async function handle(
 
   try {
     const observationPage = await repository.listObserved(context.tenantId, policyDomain);
-    const observedNames = mergeSubdomainObservations(
+    const entries = mergeSubdomainObservations(
       policyDomain,
       observationPage.observations,
       new Map(),
-    ).map(({ subdomain }) => subdomain);
-    const coverage = new Map<string, PolicyCoverage>();
-    const monitored = new Set<string>();
-    // Two workers stay below the six-connection ceiling while bounding total names at the repository.
-    let next = 0;
-    async function inspectSubdomain(): Promise<void> {
-      for (;;) {
-        const subdomain = observedNames[next];
-        next += 1;
-        if (subdomain === undefined) return;
-        // Deactivated domains are still enrolled and have a records page.
-        if ((await domains.find(context.tenantId, subdomain)) !== null) monitored.add(subdomain);
-        coverage.set(subdomain, coverageFromTreeWalk(await walkDmarcTree(subdomain, resolver)));
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(2, observedNames.length) }, inspectSubdomain));
+    );
+    // Two workers keep the tenant lookups and DNS walks within the Worker connection limit.
+    const inventory = await mapBounded(entries, 2, async (entry) => {
+      // Deactivated domains are still enrolled and have a records page.
+      const monitored = (await domains.find(context.tenantId, entry.subdomain)) !== null;
+      const coverage = coverageFromTreeWalk(await walkDmarcTree(entry.subdomain, resolver));
+      return { ...entry, monitored, coverage };
+    });
     return apiSuccess({
       policyDomain,
-      inventory: mergeSubdomainObservations(
-        policyDomain,
-        observationPage.observations,
-        coverage,
-      ).map((entry) => ({ ...entry, monitored: monitored.has(entry.subdomain) })),
+      inventory,
       inventoryTruncated: observationPage.truncated,
       certificateTransparencyCoverage: "persisted-observations-only",
     });
