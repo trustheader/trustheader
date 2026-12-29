@@ -117,18 +117,15 @@ sender or an unauthenticated caller could not already infer from making the requ
 ## Tenancy
 
 A tenant is resolved once, from `DEFAULT_TENANT_ID` via `resolveDefaultTenantId`
-(`src/data/tenant.ts:26-32`), and threaded through the request as an opaque string. There is no
+(`src/data/tenant.ts`), and threaded through the request as an opaque string. There is no
 per-request tenant selection from client input on the authenticated surface: the request cannot
 choose a tenant that is not the one the deployment is configured with.
 
-`src/data/tenant.ts` is the single guarded entry point through which tenant-scoped SQL in that module
-must pass: `prepareTenantScoped` (`src/data/tenant.ts:64-72`). It calls `assertTenantScopedSql`
-(`src/data/tenant.ts:34-43`) before every prepared statement, and that function is a structural guard,
-not a per-row access check — it rejects a statement unless the SQL text itself either declares
-`tenant_id` as an `INSERT` column or carries a `WHERE ... tenant_id = ?` predicate. It cannot verify
-that the bound value is correct, only that the statement is shaped to require one. Every reader in
-`createTenantDataAccess` (`findMonitoredDomain`, `listReportsForPolicyDomain`, `findReport`,
-`listSources`) binds the tenant ID as the first parameter ahead of any caller-supplied value.
+Tenant-scoped queries in `src/data/` use `prepareTenantScoped` in `src/data/tenant.ts`.
+It binds the tenant ID before any caller-supplied values. Before preparing the statement,
+`assertTenantScopedSql` checks for a `tenant_id` column in an `INSERT` or a
+`WHERE ... tenant_id = ?` predicate. This checks the shape of the SQL, not whether the caller
+supplied the right tenant ID.
 
 ### Isolation proof
 

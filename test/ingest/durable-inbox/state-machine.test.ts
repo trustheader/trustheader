@@ -729,7 +729,7 @@ describe("pre-Queue durable inbox state machine", () => {
     expect(deletedKeys).toEqual([rejectedKey]);
     expect(database.run).not.toHaveBeenCalled();
 
-    // Abandoned records (exhausted transient unavailability) still wait 24 hours.
+    // Accepted mail with exhausted retries is immediately eligible for replay.
     const abandonedInbox = inboxWith({ status: "unavailable" }, { status: "unavailable" });
     const abandonedKey = "raw/unknown/2026-08-28/abandoned.eml";
     reserve(abandonedInbox, abandonedKey);
@@ -830,6 +830,34 @@ describe("pre-Queue durable inbox state machine", () => {
     );
     expect(remove).not.toHaveBeenCalled();
     expect(inbox.observe()).toMatchObject({ objectsReserved: 0 });
+  });
+
+  it("deletes an uncommitted archive at 24 hours without transferring it to replay", async () => {
+    const machine = inboxWith();
+    const r2Key = "raw/unknown/2026-08-28/uncommitted.eml";
+    reserve(machine, r2Key);
+    const remove = vi.fn(async () => {});
+    const run = vi.fn(async () => ({ changes: 1 }));
+    const send = vi.fn(async () => {});
+    const alarm = (now: number) =>
+      runDurableInboxAlarmActions({
+        machine,
+        archive: { head: async () => null, delete: remove },
+        database: { run, all: async () => [], batch: async () => {} },
+        queue: { send },
+        signalSink: { emit: vi.fn() },
+        clock: () => now,
+      });
+    const deadline = 24 * 60 * 60 * 1000;
+    expect(machine.nextActionAt(0)).toBe(deadline);
+    await alarm(deadline - 1);
+    expect(remove).not.toHaveBeenCalled();
+    await alarm(deadline);
+    await alarm(deadline + 1);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(r2Key);
+    expect(machine.observe().objectsReserved).toBe(0);
+    expect(run).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("safely reclaims an expired pre-commit reservation through a deletion claim", () => {

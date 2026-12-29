@@ -128,11 +128,10 @@ entirely for a failure-sensitive attachment index. A failure report's contents a
 evidence about someone else's mail; the triage record does not need to retain more of it than is
 needed to diagnose the ingest failure itself.
 
-`listTriage` returns unresolved rows for the operator dashboard;
-`resolveClassifiedTriage` marks a row resolved once the same `(r2_key, attachment_index)` is
-successfully classified and stored on a later pass (for example, after an operator-requested
-reprocess); `requestTriageReprocess` marks a row `requested` with an operator-chosen report type for
-that later pass to pick up.
+The report processor calls `resolveClassifiedTriage` when it classifies an attachment on a later
+pass. It resolves classification rows for that tenant, archive key and attachment index only.
+The dashboard uses `createDeadLetterStore` to list and claim tenant-owned dead letters for replay.
+It excludes archives awaiting recipient resolution.
 
 New rows also carry a nullable `policy_domain`. It stays `NULL` for decode failures, unknown or
 unsupported input, parse failures, and dead-letter recording: none of those states establishes a

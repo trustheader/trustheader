@@ -174,20 +174,6 @@ function recordTriageCommand(
   };
 }
 
-export function listTriage(
-  db: TriageDatabase,
-  tenantId: string,
-  limit: number,
-): Promise<readonly TriageRow[]> {
-  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit)));
-  return db.all<TriageRow>({
-    sql: `SELECT * FROM ingest_triage
-      WHERE tenant_id = ? AND reprocess_status != 'resolved'
-      ORDER BY last_seen_at DESC, id DESC LIMIT ?`,
-    params: [tenantId, safeLimit],
-  });
-}
-
 type DeadLetterRow = Pick<
   TriageRow,
   | "id"
@@ -263,35 +249,6 @@ export async function finishDeadLetterReplay(
       AND reprocess_status = 'requested'`,
     params: [message.tenantId, message.r2Key, at],
   });
-}
-
-export async function countUnknownTriage(db: TriageDatabase, tenantId: string): Promise<number> {
-  const row = await db.first<{ count: number }>({
-    sql: `SELECT COUNT(*) AS count FROM ingest_triage
-      WHERE tenant_id = ? AND kind = 'unknown'`,
-    params: [tenantId],
-  });
-  return row?.count ?? 0;
-}
-
-export async function requestTriageReprocess(
-  db: TriageDatabase,
-  input: {
-    readonly tenantId: string;
-    readonly id: number;
-    readonly reportType: Exclude<ReportType, "unknown">;
-    readonly requestedAt: string;
-  },
-): Promise<boolean> {
-  const rows = await db.all<{ id: number }>({
-    sql: `UPDATE ingest_triage
-      SET requested_report_type = ?, reprocess_status = 'requested',
-          last_seen_at = ?, resolved_at = NULL
-      WHERE tenant_id = ? AND id = ?
-      RETURNING id`,
-    params: [input.reportType, input.requestedAt, input.tenantId, input.id],
-  });
-  return rows.length === 1;
 }
 
 export async function resolveClassifiedTriage(

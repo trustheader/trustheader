@@ -22,7 +22,6 @@ import {
   type RecordTriageInput,
   recordResolvedDuplicateTriage,
   recordTriage,
-  requestTriageReprocess,
   resolveClassifiedTriage,
 } from "../../src/storage/triage";
 import { copyMigratedDatabase } from "../support/migrated-d1";
@@ -150,13 +149,12 @@ it("keeps both windows exact through real interleaved storage writes, retries an
     .first<{ id: number }>();
   if (!row) throw new Error("triage row missing");
   await expect(
-    requestTriageReprocess(triage, {
-      tenantId,
-      id: row.id,
-      reportType: "dmarc-failure",
-      requestedAt: "2026-09-06T00:00:00.000Z",
+    triage.all({
+      sql: `UPDATE ingest_triage SET requested_report_type = ?, reprocess_status = 'requested',
+              last_seen_at = ?, resolved_at = NULL WHERE tenant_id = ? AND id = ? RETURNING id`,
+      params: ["dmarc-failure", "2026-09-06T00:00:00.000Z", tenantId, row.id],
     }),
-  ).resolves.toBe(true);
+  ).resolves.toEqual([{ id: row.id }]);
   await equal();
   // Reclassification upserts and reopens an existing classification row.
   await step(

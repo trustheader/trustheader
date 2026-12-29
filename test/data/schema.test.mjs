@@ -8,9 +8,8 @@ import { describe, expect, it } from "vitest";
 import { cleanupCandidate, createD1DomainCleanupStore } from "../../src/data/domain-cleanup";
 import {
   assertTenantScopedSql,
-  createTenantDataAccess,
   DEFAULT_TENANT_ID,
-  ensureDefaultTenant,
+  prepareTenantScoped,
   resolveDefaultTenantId,
 } from "../../src/data/tenant";
 import { migratedDatabase } from "../support/migrated-database";
@@ -704,59 +703,14 @@ describe("tenant-scoped data access", () => {
     expect(resolveDefaultTenantId("configured-tenant")).toBe("configured-tenant");
   });
 
-  it("binds tenant_id on every repository query and bootstrap write", async () => {
-    const calls = [];
-    const statement = {
-      bind(...values) {
-        calls.push({ sql: statement.sql, values });
-        return statement;
-      },
-      async first() {
-        return null;
-      },
-      async all() {
-        return { results: [] };
-      },
-      async run() {
-        return {};
-      },
-    };
-    const database = {
-      prepare(sql) {
-        statement.sql = sql;
-        return statement;
-      },
-    };
-    const access = createTenantDataAccess(database, "tenant-a");
-
-    await access.findMonitoredDomain("example.invalid");
-    await access.listReportsForPolicyDomain("example.invalid", 25);
-    await access.findReport(42);
-    await access.listSources(25);
-    await ensureDefaultTenant(database, "configured-tenant");
-
-    expect(calls).not.toHaveLength(0);
-    for (const call of calls) {
-      expect(call.sql).toContain("tenant_id");
-      expect(typeof call.values[0]).toBe("string");
-    }
-  });
-
-  it("rejects non-positive and oversized page sizes before preparing a query", async () => {
-    let prepareCalls = 0;
-    const database = {
-      prepare() {
-        prepareCalls += 1;
-        throw new Error("query prepared unexpectedly");
-      },
-    };
-    const access = createTenantDataAccess(database, "tenant-a");
-
-    await expect(access.listReportsForPolicyDomain("example.invalid", 0)).rejects.toThrow(
-      "page size",
-    );
-    await expect(access.listSources(101)).rejects.toThrow("page size");
-    expect(prepareCalls).toBe(0);
+  it("binds the tenant first and refuses an empty tenant", () => {
+    const bindings = [];
+    const database = { prepare: () => ({ bind: (...values) => bindings.push(values) }) };
+    const sql = "SELECT id FROM report WHERE tenant_id = ? AND id = ?";
+    prepareTenantScoped(database, "tenant-a", sql, [42]);
+    expect(bindings).toEqual([["tenant-a", 42]]);
+    expect(() => prepareTenantScoped(database, " ", sql, [42])).toThrow("tenant_id");
+    expect(bindings).toHaveLength(1);
   });
 
   it("rejects an unscoped statement and forbids direct D1 prepare calls outside the scope guard", () => {
