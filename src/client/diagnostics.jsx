@@ -12,6 +12,7 @@ import { defaultFetch } from "../shared/fetcher.ts";
 import { diagnosticsCopy } from "../shared/operator-copy.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { requestData, useLoad } from "./surface-shared.jsx";
 
 const alertSeverities = new Set(["warn", "critical", "info"]);
@@ -357,6 +358,7 @@ export function DiagnosticsView({ diagnostics }) {
 }
 
 function DeadLetters() {
+  const announce = useStatusAnnouncement();
   const [open, setOpen] = useState(false);
   const [before, setBefore] = useState(0);
   const [selected, setSelected] = useState(0);
@@ -386,19 +388,22 @@ function DeadLetters() {
   async function replay() {
     if (!item?.canReplay || sending) return;
     setSending(true);
+    let message;
     try {
       await requestData(`/api/v1/diagnostics/dead-letters/${selected}/replay`, {
         method: "POST",
         validate: (data) => data?.queued === true,
       });
-      setNotice("Replay queued. Refresh to check whether processing succeeded.");
+      message = "Replay queued. Refresh to check whether processing succeeded.";
       setSelected(0);
     } catch {
-      setNotice("Could not queue the replay. Refresh and check the archive status.");
+      message = "Could not queue the replay. Refresh and check the archive status.";
       state.retry();
     } finally {
       setSending(false);
     }
+    setNotice(message);
+    announce(message);
   }
   if (!open)
     return (
@@ -410,7 +415,7 @@ function DeadLetters() {
     <section aria-label="Unresolved dead letters" className="grid min-w-0 gap-3">
       <h2>Unresolved dead letters</h2>
       <p>All unresolved items for this tenant, including those outside the diagnostics window.</p>
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p>{notice}</p>}
       {state.status === "loading" && <RouteLoadingState label="Loading dead letters" />}
       {state.status === "error" && <p role="alert">{state.detail}</p>}
       {item && (

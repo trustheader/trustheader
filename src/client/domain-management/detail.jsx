@@ -1127,7 +1127,6 @@ function ProviderDnsOutcome({ providerPublication, verification }) {
       <div
         className="grid gap-1 border-s-2 border-primary bg-raised p-3"
         data-provider-dns-outcome="confirmed"
-        role="status"
       >
         <strong>Confirmed</strong>
         <p>
@@ -1149,7 +1148,6 @@ function ProviderDnsOutcome({ providerPublication, verification }) {
       <div
         className="grid gap-1 border-s-2 border-warn bg-raised p-3"
         data-provider-dns-outcome="unconfirmed"
-        role="status"
       >
         <strong>Unconfirmed</strong>
         <p>
@@ -1168,7 +1166,6 @@ function ProviderDnsOutcome({ providerPublication, verification }) {
       <div
         className="grid gap-1 border-s-2 border-warn bg-raised p-3"
         data-provider-dns-outcome="out-of-scope"
-        role="status"
       >
         <strong>Out of scope</strong>
         <p>
@@ -1186,7 +1183,6 @@ function ProviderDnsOutcome({ providerPublication, verification }) {
       <div
         className="grid gap-1 border-s-2 border-warn bg-raised p-3"
         data-provider-dns-outcome="manual-fallback"
-        role="status"
       >
         <strong>Manual fallback</strong>
         <p>

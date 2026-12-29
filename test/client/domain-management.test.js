@@ -48,7 +48,7 @@ describe("ingest mode disclosure", () => {
     expect(markup).toContain("Report mail lands in your inbound mail");
     expect(markup).toContain("requires you to operate inbound mail");
     expect(markup).toContain("does not require you to operate inbound mail");
-    expect(markup).toContain('aria-label="Dismiss ingest mode explanation"');
+    expect(markup).toContain('aria-label="Close ingest mode explanation"');
     expect(markup).toContain('id="ingest-mode-explanation"');
   });
 });
