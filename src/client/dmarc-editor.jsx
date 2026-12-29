@@ -42,6 +42,11 @@ export function DmarcRecordEditor({
   }, [domain, initial]);
 
   const preview = useMemo(() => buildDmarcPreview(draft), [draft]);
+  const previewErrorId = `${baseId}-preview-error`;
+  const invalidField = preview.valid ? undefined : preview.errorField;
+  const ruaHintId = `${baseId}-rua-hint`;
+  const rufHintId = `${baseId}-ruf-hint`;
+  const failureOptionsHintId = `${baseId}-fo-hint`;
   const dirty = !dmarcDraftsEqual(draft, initial.draft);
   const legacySamplingRemoved = draft.pct === undefined;
   const actionableObservedWarnings = initial.observedWarnings.filter(
@@ -216,6 +221,8 @@ export function DmarcRecordEditor({
         </label>
         <input
           id={`${baseId}-rua`}
+          aria-describedby={invalidField === "rua" ? `${ruaHintId} ${previewErrorId}` : ruaHintId}
+          aria-invalid={invalidField === "rua" || undefined}
           className={controlClass}
           type="text"
           value={draft.rua}
@@ -226,7 +233,7 @@ export function DmarcRecordEditor({
           }
           onChange={(event) => updateField("rua", event.target.value)}
         />
-        <p className="text-xs text-ink-muted">
+        <p id={ruaHintId} className="text-xs text-ink-muted">
           Comma-separated reporting URIs (<code>mailto:</code> or <code>https://</code>).
           {suggestedReportAddress ? (
             <>
@@ -243,18 +250,23 @@ export function DmarcRecordEditor({
         </label>
         <input
           id={`${baseId}-ruf`}
+          aria-describedby={invalidField === "ruf" ? `${rufHintId} ${previewErrorId}` : rufHintId}
+          aria-invalid={invalidField === "ruf" || undefined}
           className={controlClass}
           type="text"
           value={draft.ruf}
           placeholder="mailto:failure-reports@example.invalid"
           onChange={(event) => updateField("ruf", event.target.value)}
         />
-        <p className="text-xs text-ink-muted">
+        <p id={rufHintId} className="text-xs text-ink-muted">
           Optional comma-separated URIs for individual failure reports.
         </p>
       </div>
 
-      <fieldset className="grid min-w-0 gap-2 border border-border p-3">
+      <fieldset
+        aria-describedby={failureOptionsHintId}
+        className="grid min-w-0 gap-2 border border-border p-3"
+      >
         <legend className="px-1 text-sm font-medium text-ink">
           Failure reporting options (fo)
         </legend>
@@ -276,7 +288,7 @@ export function DmarcRecordEditor({
             </label>
           ))}
         </div>
-        <p className="text-xs text-ink-muted">
+        <p id={failureOptionsHintId} className="text-xs text-ink-muted">
           <code>0</code> and <code>1</code> cannot be combined. Leave all unchecked to omit{" "}
           <code>fo</code>.
         </p>
@@ -375,7 +387,7 @@ export function DmarcRecordEditor({
             ) : null}
           </>
         ) : (
-          <FieldError>{preview.error}</FieldError>
+          <FieldError id={previewErrorId}>{preview.error}</FieldError>
         )}
       </div>
     </section>
