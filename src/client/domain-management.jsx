@@ -753,15 +753,15 @@ export default function DomainManagement({
     });
   };
   const verifyDomain = (domain) => {
+    const generation = actionGeneration.current + 1;
+    const isCurrent = () =>
+      mounted.current &&
+      actionGeneration.current === generation &&
+      (selectedDomain.current === null || selectedDomain.current === domain);
     setVerifying(true);
     void run(
       async () => {
-        const generation = actionGeneration.current;
         const data = await checkDomainDns(domain);
-        const isCurrent = () =>
-          mounted.current &&
-          actionGeneration.current === generation &&
-          (selectedDomain.current === null || selectedDomain.current === domain);
         if (!isCurrent()) return;
         if (selectedDomain.current === domain) {
           const fresh = await loadDomainDetail(domain);
@@ -780,10 +780,13 @@ export default function DomainManagement({
           toast.warning("DNS check complete. Some records could not be checked.");
         }
       },
-      (cause) =>
-        toast.error(
-          `DNS verification could not finish. ${errorMessage(cause, "The request failed.")}`,
-        ),
+      (cause) => {
+        if (isCurrent()) {
+          setError(
+            `DNS verification could not finish. ${errorMessage(cause, "The request failed.")}`,
+          );
+        }
+      },
     ).finally(() => setVerifying(false));
   };
   const publishDomainDns = (domain) => {
