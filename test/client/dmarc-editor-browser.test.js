@@ -72,6 +72,42 @@ async function openEditorPage(path, apiFixtures) {
 }
 
 describe("guided DMARC record editor in Chromium", () => {
+  it("describes the URI inputs and associates each DMARC URI error with its own field", async () => {
+    const { page } = await openEditorPage(recordsPath, fixtures);
+    try {
+      const editor = page.getByRole("region", { name: "Guided DMARC record editor" });
+      const aggregate = editor.getByRole("textbox", { name: "Aggregate reporting URIs (rua)" });
+      const failure = editor.getByRole("textbox", { name: "Failure reporting URIs (ruf)" });
+
+      await aggregate.fill("not-a-uri");
+      await browserExpect(aggregate).toHaveAttribute("aria-invalid", "true");
+      await browserExpect(aggregate).toHaveAccessibleDescription(
+        /comma-separated reporting URIs.*Tag rua contains an invalid URI/iu,
+      );
+      await browserExpect(failure).not.toHaveAttribute("aria-invalid", "true");
+      await browserExpect(failure).toHaveAccessibleDescription(
+        "Optional comma-separated URIs for individual failure reports.",
+      );
+
+      await aggregate.fill("mailto:reports@example.invalid");
+      await failure.fill("mailto:reports@example.invalid,");
+      await browserExpect(failure).toHaveAttribute("aria-invalid", "true");
+      await browserExpect(failure).toHaveAccessibleDescription(
+        /comma-separated URIs.*Tag ruf contains an empty URI/iu,
+      );
+      await browserExpect(aggregate).not.toHaveAttribute("aria-invalid", "true");
+      await browserExpect(aggregate).toHaveAccessibleDescription(
+        /^Comma-separated reporting URIs/iu,
+      );
+      await browserExpect(aggregate).not.toHaveAccessibleDescription(/invalid URI/iu);
+      await browserExpect(
+        editor.getByRole("group", { name: "Failure reporting options (fo)" }),
+      ).toHaveAccessibleDescription(/0 and 1 cannot be combined/iu);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
   it("starts from the observed record on the domain records page, updates the preview, keeps unknown tags, and copies a round-trippable record", async () => {
     const observedDmarc =
       "v=DMARC1; p=quarantine; sp=none; np=reject; adkim=s; aspf=r; t=y; rua=mailto:agg@example.invalid; ruf=mailto:forensic@example.invalid; fo=1:d; future=opaque-value";
