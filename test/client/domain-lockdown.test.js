@@ -39,6 +39,19 @@ describe("non-sending lockdown section", () => {
     expect(markup).not.toContain("data-wave24-stub");
   });
 
+  it("links the lockdown context to an add form for a valid child name", () => {
+    const renderLockdown = (search) =>
+      renderToStaticMarkup(
+        createElement(DomainLockdownPage, { domain: "example.invalid", search }),
+      );
+    expect(renderLockdown("?subdomain=mail.example.invalid")).toContain(
+      'href="/domains/new?domain=mail.example.invalid"',
+    );
+    expect(renderLockdown("?subdomain=not%20a%20domain.example.invalid")).not.toContain(
+      'aria-label="Subdomain lockdown context"',
+    );
+  });
+
   it("keeps the route real while the initial tenant read is loading", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainLockdownPage, { domain: "example.invalid" }),

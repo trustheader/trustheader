@@ -238,6 +238,48 @@ function createdDomainDetail(domain, ingestMode) {
   };
 }
 
+it("opens an editable add form from an unmonitored subdomain without enrolling it", async () => {
+  const { page, posts } = await fixturePage({
+    get: (path) =>
+      path === "/api/v1/subdomains?policyDomain=example.invalid"
+        ? {
+            json: {
+              status: "ok",
+              data: {
+                policyDomain: "example.invalid",
+                inventory: [
+                  {
+                    subdomain: domainName,
+                    monitored: false,
+                    provenance: ["report"],
+                    firstObservedAt: "2026-08-23T10:00:00.000Z",
+                    lastObservedAt: "2026-08-23T10:00:00.000Z",
+                    coverage: { status: "ancestor-policy", policyDomain: "example.invalid" },
+                  },
+                ],
+                inventoryTruncated: false,
+                certificateTransparencyCoverage: "persisted-observations-only",
+              },
+            },
+          }
+        : undefined,
+    create: { path: "/api/v1/domains", reply: () => invalid({ domain: fieldMessage }) },
+  });
+  try {
+    await page.goto(`${origin}/domains/example.invalid/subdomains`);
+    await page.getByRole("link", { name: `Add monitored domain: ${domainName}` }).click();
+    await browserExpect(page).toHaveURL(`${origin}/domains/new?domain=${domainName}`);
+    const field = page.getByRole("textbox", { name: "Monitored domain", exact: true });
+    await browserExpect(field).toHaveValue(domainName);
+    await field.fill("another.example.invalid");
+    await browserExpect(field).toHaveValue("another.example.invalid");
+    await page.getByRole("radio", { name: /Per-domain routing/u }).check();
+    expect(posts).toEqual([]);
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
 it("keeps the records redirect and links to setup from the post-add notice", async () => {
   const { page, posts } = await fixturePage({
     domains: [],
