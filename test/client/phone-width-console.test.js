@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect as browserExpect } from "@playwright/test";
@@ -30,7 +30,9 @@ beforeAll(async () => {
     throw new Error("Expected loopback preview");
   }
   origin = `http://127.0.0.1:${address.port}`;
-  browser = await chromium.launch();
+  browser = await chromium.launch({
+    channel: process.env.CI && !existsSync(chromium.executablePath()) ? "chrome" : undefined,
+  });
 }, 60_000);
 
 afterAll(async () => {
@@ -393,6 +395,127 @@ it("opens a report beyond the first archive page and pages its retained records"
     await browserExpect(detail.getByText("192.0.2.12", { exact: true })).toHaveCount(0);
   });
 });
+
+it("defers Reports chart requests until Alignment & volume is opened", async () => {
+  const path = `/reports?policyDomain=${phoneDomain}`;
+  await withPage(1440, async (page) => {
+    const chartRequests = await observeReportCharts(page);
+    const reportsTab = page.getByRole("tab", { name: "Ingested reports" });
+    const alignmentTab = page.getByRole("tab", { name: "Alignment & volume" });
+    await open(page, path, page.getByRole("rowheader", { name: new RegExp(phoneReporter) }));
+    await browserExpect(reportsTab).toHaveAttribute("aria-selected", "true");
+    const explanation = page.getByText("What alignment means for this domain", { exact: true });
+    await browserExpect(explanation).toBeAttached();
+    await browserExpect(explanation).toBeHidden();
+    // Measure cold requests after the populated Reports view has gone quiet, before clicking.
+    await page.waitForLoadState("networkidle");
+    expect(chartRequests, "The default Reports tab must not request chart assets").toEqual([]);
+    await browserExpect(page.getByLabel("Report charts", { exact: true })).toHaveCount(0);
+
+    await alignmentTab.click();
+    await expectDrawnReportCharts(page);
+    expect(chartRequests.length).toBeGreaterThan(0);
+
+    const legend = page.getByRole("button", { name: "Both aligned", exact: true });
+    await legend.click();
+    await browserExpect(legend).toHaveAttribute("aria-pressed", "false");
+    await reportsTab.click();
+    await browserExpect(explanation).toBeHidden();
+    await alignmentTab.click();
+    await expectDrawnReportCharts(page);
+    await browserExpect(legend).toHaveAttribute("aria-pressed", "false");
+  });
+
+  await withPage(1440, async (page) => {
+    const chartRequests = await observeReportCharts(page);
+    await open(
+      page,
+      `${path}&tab=alignment`,
+      page.getByText("What alignment means for this domain", { exact: true }),
+    );
+    await expectDrawnReportCharts(page);
+    expect(chartRequests.length).toBeGreaterThan(0);
+  });
+}, 30_000);
+
+async function observeReportCharts(page) {
+  const chartRequests = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (/\/assets\/(?:chart|echarts)-[^/]+\.js$/u.test(pathname)) chartRequests.push(pathname);
+  });
+  await page.route(/\/api\/v1\/report-surface\?/u, (route) =>
+    route.fulfill({
+      json: {
+        apiVersion: "v1",
+        status: "ok",
+        data: {
+          policyDomain: phoneDomain,
+          reports: [
+            {
+              id: 1,
+              reporterName: phoneReporter,
+              reportType: "dmarc-aggregate",
+              periodStart: 1,
+              periodEnd: 2,
+              recordCount: 2,
+            },
+          ],
+          triageItems: [],
+          failureReports: [],
+          failureReportPrivacy: { retained: "", discarded: "", rawArchive: "" },
+          alignment: {
+            totalMessages: 12,
+            compliantMessages: 8,
+            failedMessages: 4,
+            unknownMessages: 0,
+            alignedPassRate: 66.7,
+            buckets: [
+              {
+                key: "both",
+                label: "Both aligned",
+                messageCount: 8,
+                percentage: 66.7,
+                compliant: true,
+              },
+              {
+                key: "neither",
+                label: "Neither aligned",
+                messageCount: 4,
+                percentage: 33.3,
+                compliant: false,
+              },
+            ],
+            details: [],
+          },
+          sourceVolume: {
+            rows: [
+              {
+                sourceIp: "192.0.2.10",
+                sourceHref: null,
+                totalMessages: 12,
+                passMessages: 8,
+                failMessages: 4,
+                unknownMessages: 0,
+                alignedPassRate: 66.7,
+              },
+            ],
+            longTail: null,
+          },
+        },
+      },
+    }),
+  );
+  return chartRequests;
+}
+
+async function expectDrawnReportCharts(page) {
+  for (const name of ["Authentication outcome chart", "Top sending sources chart"]) {
+    const svg = page.getByRole("group", { name, exact: true }).locator("svg");
+    await browserExpect(svg).toBeVisible();
+    await browserExpect(svg.locator("path[d]").first()).toBeAttached();
+  }
+}
 
 it("returns from a report's source to the same working set", async () => {
   await withPage(1440, async (page) => {

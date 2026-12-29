@@ -112,6 +112,11 @@ export default function ReportsPage({
   const setActiveTab = (tab) => {
     if (tab !== activeTab) replaceViewParameter("/reports", search, "tab", tab);
   };
+  // Keep the charts and their legend selections once the tab has been opened.
+  const [hasOpenedAlignment, setHasOpenedAlignment] = useState(activeTab === "alignment");
+  useEffect(() => {
+    if (activeTab === "alignment") setHasOpenedAlignment(true);
+  }, [activeTab]);
   const [authenticityOverrideResults, setAuthenticityOverrideResults] = useState({});
   const [authenticityViews, setAuthenticityViews] = useState({});
   // A new object each time evidence is opened, so opening the same report reads it again.
@@ -426,7 +431,9 @@ export default function ReportsPage({
               )
             ) : (
               <>
-                <ReportCharts alignment={alignment} sourceVolume={sourceVolume} />
+                {hasOpenedAlignment ? (
+                  <ReportCharts alignment={alignment} sourceVolume={sourceVolume} />
+                ) : null}
                 <Panel className={reportViewRegionClass} data-panel="alignment-breakdown">
                   <AlignmentBreakdownView projection={alignment} />
                 </Panel>
