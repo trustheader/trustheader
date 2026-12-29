@@ -1,7 +1,16 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { handle as handleCorrespondents } from "../../../src/api/modules/inbound-correspondents";
+import { createD1InboundSignalsRepository } from "../../../src/api/modules/inbound-signals";
+// @ts-expect-error The client component is intentionally authored as JSX.
+import { InboundVerdictQualityBanner } from "../../../src/client/inbound-coverage.jsx";
+// @ts-expect-error The client loader is intentionally authored as JSX.
+import { loadInboundCorrespondents } from "../../../src/client/inbound.jsx";
 import type { TenantDatabase } from "../../../src/data/tenant";
 import { loadInboundQuality } from "../../../src/features/inbound/read-model-quality";
+import { createD1SourceDatabase } from "../../../src/features/sources/repository";
 import { migratedDatabase } from "../../support/migrated-database";
 
 const A = "a".repeat(32);
@@ -84,7 +93,7 @@ function insert(
   );
 }
 describe("per-channel inbound read model", () => {
-  it("includes channel 101 in eligibility and tenant status beyond the detail limit", async () => {
+  it("accepts the capped channel 101 API response through the correspondents client", async () => {
     const db = fixture();
     try {
       // The existing channel C sorts after all 100 numbered channels.
@@ -121,13 +130,48 @@ describe("per-channel inbound read model", () => {
       db.prepare(
         "UPDATE inbound_receiving_route_v2 SET updated_at=? WHERE tenant_id='tenant-b' AND channel_id=?",
       ).run("2026-09-09T02:00:00.000Z", C);
-      expect(await loadInboundQuality(adapter(db), "tenant-b")).toMatchObject({
-        status: "partial",
-        eligiblePass: 1,
-        eligibleFail: 0,
-        excludedCount: 1,
-        tenantScore: null,
+      const database = adapter(db);
+      const response = await handleCorrespondents(
+        new Request("https://dashboard.example.invalid/api/v1/inbound/correspondents", {
+          headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+        }),
+        {
+          accessEnvironment: {
+            ACCESS_TEAM_DOMAIN: "https://example-team.cloudflareaccess.com",
+            ACCESS_POLICY_AUD: "a".repeat(32),
+          },
+          accessVerification: { verifyToken: async () => ({ sub: "operator" }) },
+          tenantId: "tenant-b",
+          reports: { listReports: async () => [], findReport: async () => null },
+          sourceSurfaces: createD1SourceDatabase(database as D1Database),
+          inboundSignals: createD1InboundSignalsRepository(database),
+        },
+      );
+      expect(response?.status).toBe(200);
+      await expect(response?.clone().json()).resolves.toMatchObject({
+        data: {
+          quality: {
+            status: "partial",
+            eligiblePass: 1,
+            eligibleFail: 0,
+            excludedCount: 1,
+            tenantScore: null,
+          },
+        },
       });
+
+      const data = await loadInboundCorrespondents(async () => response);
+      expect(data.quality.omittedChannelCount).toBe(1);
+      expect(data.quality.channels).toHaveLength(100);
+      expect(data.quality.channels.map(({ status }: { status: string }) => status)).toEqual(
+        Array(100).fill("assessable"),
+      );
+      const banner = renderToStaticMarkup(
+        createElement(InboundVerdictQualityBanner, { quality: data.quality }),
+      );
+      expect(banner).toContain('data-inbound-verdict-quality="partial"');
+      expect(banner).toContain("Showing details for 100 of 101 enabled receiving channels.");
+      expect(banner).toContain("Tenant score: unavailable");
     } finally {
       db.close();
     }

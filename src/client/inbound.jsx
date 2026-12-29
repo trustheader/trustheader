@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
+import { MAX_INBOUND_QUALITY_CHANNELS } from "../shared/inbound-quality.ts";
 import { useInboundChannelLabels } from "./inbound-channel-labels.js";
 import { InboundEvidenceNotes, InboundSubnav, inboundExtractionLoss } from "./inbound-coverage.jsx";
 import { formatOperatorTimestamp } from "./presentation.jsx";
@@ -229,29 +230,40 @@ export function WrittenEmptyState({ title, detail }) {
 }
 
 function isInboundQuality(value) {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    ["assessable", "partial", "unavailable"].includes(value.status) &&
-    Array.isArray(value.channels) &&
-    value.channels.every(
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    !Array.isArray(value.channels) ||
+    value.channels.length > MAX_INBOUND_QUALITY_CHANNELS ||
+    !value.channels.every(
       (channel) =>
         typeof channel?.channelId === "string" &&
         ["assessable", "not-assessable", "unavailable"].includes(channel.status),
-    ) &&
-    (value.status === "assessable"
-      ? value.channels.length > 0 &&
-        value.channels.every((channel) => channel.status === "assessable")
-      : value.status === "partial"
-        ? value.channels.some((channel) => channel.status === "assessable") &&
-          value.channels.some((channel) => channel.status !== "assessable")
-        : value.status === "unavailable" &&
-          value.channels.every((channel) => channel.status !== "assessable")) &&
-    Number.isSafeInteger(value.eligiblePass) &&
-    Number.isSafeInteger(value.eligibleFail) &&
-    Number.isSafeInteger(value.excludedCount) &&
-    (value.tenantScore === null || typeof value.tenantScore === "number")
-  );
+    ) ||
+    !Number.isSafeInteger(value.eligiblePass) ||
+    !Number.isSafeInteger(value.eligibleFail) ||
+    !Number.isSafeInteger(value.excludedCount) ||
+    (value.tenantScore !== null &&
+      (value.status !== "assessable" || typeof value.tenantScore !== "number"))
+  ) {
+    return false;
+  }
+
+  const { channels, omittedChannelCount = 0 } = value;
+  if (
+    !Number.isSafeInteger(omittedChannelCount) ||
+    omittedChannelCount < 0 ||
+    !Number.isSafeInteger(channels.length + omittedChannelCount) ||
+    (omittedChannelCount > 0 && channels.length !== MAX_INBOUND_QUALITY_CHANNELS)
+  ) {
+    return false;
+  }
+
+  const hasAssessable = channels.some((channel) => channel.status === "assessable");
+  const hasExcluded = channels.some((channel) => channel.status !== "assessable");
+  if (value.status === "assessable") return hasAssessable && !hasExcluded;
+  if (value.status === "unavailable") return !hasAssessable;
+  return value.status === "partial" && (omittedChannelCount > 0 || (hasAssessable && hasExcluded));
 }
 
 function isCorrespondent(value) {

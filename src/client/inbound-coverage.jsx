@@ -100,6 +100,12 @@ export function InboundVerdictQualityBanner({ quality, channelDirectory }) {
           Tenant score: {formatRate(status === "assessable" ? quality.tenantScore : null)}.
         </p>
       ) : null}
+      {quality?.omittedChannelCount > 0 ? (
+        <p className="mt-1 text-sm text-ink-soft">
+          Showing details for {quality.channels.length} of{" "}
+          {quality.channels.length + quality.omittedChannelCount} enabled receiving channels.
+        </p>
+      ) : null}
       {quality?.channels?.length ? (
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-soft">
           {quality.channels.map((channel) => (

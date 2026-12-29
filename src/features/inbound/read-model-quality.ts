@@ -1,4 +1,5 @@
 import { prepareTenantScoped, type TenantDatabase } from "../../data/tenant";
+import { MAX_INBOUND_QUALITY_CHANNELS } from "../../shared/inbound-quality";
 import { createD1InboundAssessabilityStore } from "./verdict-quality";
 
 export interface InboundChannelQuality {
@@ -17,6 +18,8 @@ export interface InboundChannelQuality {
 export interface InboundQuality {
   readonly status: "assessable" | "partial" | "unavailable";
   readonly channels: readonly InboundChannelQuality[];
+  /** Enabled receiving channels counted in the aggregate but omitted from the detail list. */
+  readonly omittedChannelCount?: number;
   readonly eligiblePass: number;
   readonly eligibleFail: number;
   readonly excludedCount: number;
@@ -28,8 +31,6 @@ interface QualityRow {
   tenant_id: string;
   channel_id?: string;
 }
-
-const MAX_INBOUND_QUALITY_CHANNELS = 100;
 
 /** A present-time route invalidates evidence from an older route; no latest-state relabelling. */
 export async function loadInboundQuality(
@@ -136,9 +137,13 @@ export async function loadInboundQuality(
         : "partial";
   const denominator = eligiblePass + eligibleFail;
   const eligibleObservationRate = denominator === 0 ? null : eligiblePass / denominator;
+  const omittedChannelCount = enabledCount - channels.length;
   return {
     status,
     channels,
+    ...(channels.length === MAX_INBOUND_QUALITY_CHANNELS && omittedChannelCount > 0
+      ? { omittedChannelCount }
+      : {}),
     eligiblePass,
     eligibleFail,
     excludedCount,
