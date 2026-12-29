@@ -105,7 +105,7 @@ export interface McpDataSource {
   listIncidents?(
     tenantId: string,
     query: { readonly status?: string },
-  ): Promise<readonly unknown[]>;
+  ): Promise<{ readonly items: readonly unknown[]; readonly windowTruncated: boolean }>;
   getIncident?(tenantId: string, incidentId: string): Promise<unknown | null>;
   getTlsHealth?(
     tenantId: string,
@@ -224,7 +224,7 @@ export const MCP_TOOLS = Object.freeze([
   ),
   tool(
     "list_incidents",
-    "List spoof incidents with status, message volume, attribution, and observation counts.",
+    "List spoof incidents with status, message volume, attribution, and observation counts. If windowTruncated is true, older incidents were not searched and totalCount is unknown. Use nextCursor to page within the window.",
     {
       status: { type: "string", enum: [...INCIDENT_STATUSES] },
       limit: limitProperty(),
@@ -793,23 +793,20 @@ async function runListIncidents(
   if (data.listIncidents === undefined) {
     return { error: "Incidents data source is not configured." };
   }
-  const rows = await data.listIncidents(tenantId, {
+  const { items, windowTruncated } = await data.listIncidents(tenantId, {
     ...(status.value === undefined ? {} : { status: status.value }),
   });
-  const filtered =
-    status.value === undefined
-      ? rows
-      : rows.filter((entry) => record(entry)?.status === status.value);
-  const page = paginateItems(filtered.map(incidentSummary), {
+  const page = paginateItems(items.map(incidentSummary), {
     offset: offset.value,
     limit: limit.value,
   });
   return {
     value: {
       items: page.items,
-      totalCount: page.totalCount,
-      truncated: page.truncated,
+      totalCount: windowTruncated ? null : page.totalCount,
+      truncated: windowTruncated || page.truncated,
       nextCursor: page.nextCursor,
+      windowTruncated,
     },
   };
 }

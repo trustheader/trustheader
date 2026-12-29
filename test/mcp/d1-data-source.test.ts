@@ -154,6 +154,65 @@ describe("MCP Worker end-to-end against applied D1 schema", () => {
   });
 
   it.each([false, true])(
+    "reports list_incidents window coverage (older match: %s)",
+    async (hasOlderMatch) => {
+      const { sqlite, db } = createAppliedSqliteDatabase();
+      try {
+        const sourceIp = "203.0.113.5";
+        const recent = "2026-08-19T01:00:00Z";
+        sqlite
+          .prepare("INSERT INTO tenant (tenant_id, name, created_at) VALUES (?, ?, ?)")
+          .run(TENANT_A, "Tenant A", recent);
+        sqlite
+          .prepare("INSERT INTO source (tenant_id, ip, first_seen, last_seen) VALUES (?, ?, ?, ?)")
+          .run(TENANT_A, sourceIp, "2026-08-18T01:00:00Z", recent);
+        const insert = sqlite.prepare(`INSERT INTO spoof_incident
+          (tenant_id, incident_id, source_ip, source_network, status, opened_at,
+           last_observed_at, updated_at, updated_by)
+          VALUES (?1, ?2, ?3, '203.0.113.0/24', ?4, ?5, ?5, ?5, 'processor')`);
+        for (let index = 0; index < 200; index++) {
+          const id = `inc-${String(index).padStart(3, "0")}`;
+          const status = index === 0 || index === 199 ? "open" : "investigating";
+          insert.run(TENANT_A, id, sourceIp, status, recent);
+        }
+        if (hasOlderMatch) {
+          insert.run(TENANT_A, "inc-older", sourceIp, "resolved", "2026-08-18T01:00:00Z");
+        }
+
+        const { callTool } = createClient(db);
+        // The resolved incident, if present, sits outside the window and cannot be paged to.
+        expect(await callTool("list_incidents", { status: "resolved" })).toMatchObject({
+          items: [],
+          totalCount: hasOlderMatch ? null : 0,
+          truncated: hasOlderMatch,
+          nextCursor: null,
+          windowTruncated: hasOlderMatch,
+        });
+
+        const first = await callTool("list_incidents", { status: "open", limit: 1 });
+        expect(first).toMatchObject({
+          items: [{ incidentId: "inc-000" }],
+          totalCount: hasOlderMatch ? null : 2,
+          truncated: true,
+          nextCursor: expect.any(String),
+          windowTruncated: hasOlderMatch,
+        });
+        expect(
+          await callTool("list_incidents", { status: "open", limit: 1, cursor: first.nextCursor }),
+        ).toMatchObject({
+          items: [{ incidentId: "inc-199" }],
+          totalCount: hasOlderMatch ? null : 2,
+          truncated: hasOlderMatch,
+          nextCursor: null,
+          windowTruncated: hasOlderMatch,
+        });
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
+
+  it.each([false, true])(
     "weights visible overview groups with REPORTING_DOMAIN configured: %s",
     async (configured) => {
       const { sqlite, db } = createAppliedSqliteDatabase();
