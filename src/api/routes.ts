@@ -529,7 +529,8 @@ export async function routeApiV1Request(
     return apiAccessErrorResponse(error);
   }
   const auditRoute = matched ?? { method: request.method.toUpperCase(), path: "/api/v1/unknown" };
-  const originRejection = enforceRequestOrigin(request, identity);
+  const genericOidc = dependencies.accessEnvironment.OIDC_ISSUER !== undefined;
+  const originRejection = enforceRequestOrigin(request, identity, genericOidc);
   if (originRejection !== null) {
     await recordAuditOutcome(dependencies, identity, auditRoute, pathname, originRejection.status);
     return originRejection;
