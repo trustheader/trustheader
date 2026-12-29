@@ -276,7 +276,7 @@ describe("D1 managed-record history", () => {
 
       if (response === null) throw new Error("Managed records route did not respond");
       expect(response.status).toBe(200);
-      const { data } = await response.json();
+      const { data } = await response.json<{ data: { records: unknown; history: unknown } }>();
       expect(data.records).toMatchObject([
         {
           recordKey: `external-authorization:TXT:${removedName}`,
