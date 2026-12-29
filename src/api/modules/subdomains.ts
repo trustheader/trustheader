@@ -47,11 +47,14 @@ export async function handle(
   const values = url.searchParams.getAll("policyDomain");
   const policyDomain = values.length === 1 ? parseDomain(values[0], { minLabels: 2 }) : null;
   if (policyDomain === null) return apiInvalidRequest("Invalid request");
-  if (context.subdomains === undefined || context.subdomainResolver === undefined) {
+  if (
+    context.subdomains === undefined ||
+    context.subdomainResolver === undefined ||
+    context.domains === undefined
+  ) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
-  const repository = context.subdomains;
-  const resolver = context.subdomainResolver;
+  const { domains, subdomains: repository, subdomainResolver: resolver } = context;
 
   try {
     const observationPage = await repository.listObserved(context.tenantId, policyDomain);
@@ -61,20 +64,27 @@ export async function handle(
       new Map(),
     ).map(({ subdomain }) => subdomain);
     const coverage = new Map<string, PolicyCoverage>();
+    const monitored = new Set<string>();
     // Two workers stay below the six-connection ceiling while bounding total names at the repository.
     let next = 0;
-    async function verifyCoverage(): Promise<void> {
+    async function inspectSubdomain(): Promise<void> {
       for (;;) {
         const subdomain = observedNames[next];
         next += 1;
         if (subdomain === undefined) return;
+        // Deactivated domains are still enrolled and have a records page.
+        if ((await domains.find(context.tenantId, subdomain)) !== null) monitored.add(subdomain);
         coverage.set(subdomain, coverageFromTreeWalk(await walkDmarcTree(subdomain, resolver)));
       }
     }
-    await Promise.all(Array.from({ length: Math.min(2, observedNames.length) }, verifyCoverage));
+    await Promise.all(Array.from({ length: Math.min(2, observedNames.length) }, inspectSubdomain));
     return apiSuccess({
       policyDomain,
-      inventory: mergeSubdomainObservations(policyDomain, observationPage.observations, coverage),
+      inventory: mergeSubdomainObservations(
+        policyDomain,
+        observationPage.observations,
+        coverage,
+      ).map((entry) => ({ ...entry, monitored: monitored.has(entry.subdomain) })),
       inventoryTruncated: observationPage.truncated,
       certificateTransparencyCoverage: "persisted-observations-only",
     });

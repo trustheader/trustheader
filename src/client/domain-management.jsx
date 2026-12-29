@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { clearRememberedPolicyDomain } from "./app-shell.jsx";
+import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import {
   DomainChangePreviewPanel,
@@ -52,7 +53,7 @@ import {
 import { domainSectionHref } from "./domain-sections.js";
 import { FormValidationError, useFormValidation } from "./form-validation.jsx";
 import { useStatusAnnouncement } from "./status-announcer.jsx";
-import { safeDecode, useLoad } from "./surface-shared.jsx";
+import { parameter, safeDecode, useLoad } from "./surface-shared.jsx";
 
 const providerDnsAnnouncement = {
   confirmed: "DNS publication confirmed by DNS read-back.",
@@ -386,6 +387,7 @@ async function readMtastsInitial(domain, journeyReadKey, signal) {
 }
 export default function DomainManagement({
   pathname = "/domains",
+  search = globalThis.location?.search ?? "",
   onDomainScope = undefined,
   onDomainRemoved = clearRememberedPolicyDomain,
 }) {
@@ -450,7 +452,9 @@ export default function DomainManagement({
   const [providerPublication, setProviderPublication] = useState(null);
   const [busy, setBusy] = useState(false);
   const [addMode, setAddMode] = useState("single");
-  const [draftDomain, setDraftDomain] = useState("");
+  const [draftDomain, setDraftDomain] = useState(() =>
+    viewKind === "add" ? (parseDomain(parameter(search, "domain"), { minLabels: 2 }) ?? "") : "",
+  );
   const [draftDomains, setDraftDomains] = useState("");
   const [addOutcomes, setAddOutcomes] = useState([]);
   const [batchProgress, setBatchProgress] = useState(null);

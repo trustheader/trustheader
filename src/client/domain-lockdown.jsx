@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
+import { parseDomain } from "../shared/domain.ts";
+import { domainAddHref } from "./domain-sections.js";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
 import { useStatusAnnouncement } from "./status-announcer.jsx";
@@ -111,8 +113,14 @@ export default function DomainLockdownPage({
             The lockdown records below target the monitored domain{" "}
             <code className="font-mono text-xs">{domain}</code>, not{" "}
             <code className="font-mono text-xs">{requestedSubdomain}</code> directly. To lock down{" "}
-            <code className="font-mono text-xs">{requestedSubdomain}</code> independently, add it as
-            its own monitored domain or publish a subdomain policy (<code>sp=</code>) on{" "}
+            <code className="font-mono text-xs">{requestedSubdomain}</code> independently,{" "}
+            <a
+              className="font-medium text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+              href={domainAddHref(requestedSubdomain)}
+            >
+              add it as its own monitored domain
+            </a>{" "}
+            or publish a subdomain policy (<code>sp=</code>) on{" "}
             <code className="font-mono text-xs">{domain}</code>.
           </p>
           <a
@@ -409,7 +417,7 @@ function domainFromPath(path) {
 }
 
 function subdomainContextFromSearch(domain, search) {
-  const candidate = parameter(search, "subdomain")?.toLowerCase() ?? null;
+  const candidate = parseDomain(parameter(search, "subdomain"), { minLabels: 2 });
   const parent = typeof domain === "string" ? domain.trim().toLowerCase() : "";
   if (candidate === null || parent === "" || candidate === parent) return null;
   return candidate.endsWith(`.${parent}`) ? candidate : null;

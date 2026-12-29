@@ -1,6 +1,7 @@
 import { StatusWord } from "@m7kni/ui";
 import { InfoIcon, WarningIcon } from "@phosphor-icons/react";
 
+import { domainAddHref, domainSectionHref } from "./domain-sections.js";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass, TableRegion } from "./shell-primitives.jsx";
 import { SurfaceState, useSurface } from "./surface-shared.jsx";
@@ -135,22 +136,49 @@ export function SubdomainInventory({ data, domain, onRetry = undefined }) {
             <tbody>
               {data.inventory.map((entry) => (
                 <tr key={entry.subdomain}>
-                  <th scope="row">{entry.subdomain}</th>
+                  <th scope="row">
+                    {entry.monitored ? (
+                      <>
+                        <a
+                          className="font-medium underline underline-offset-2"
+                          href={domainSectionHref(entry.subdomain)}
+                        >
+                          {entry.subdomain}
+                        </a>
+                        <span className="block text-sm font-normal text-ink-soft">
+                          Monitored domain
+                        </span>
+                      </>
+                    ) : (
+                      entry.subdomain
+                    )}
+                  </th>
                   <td>{entry.provenance.map((source) => provenanceLabels[source]).join("; ")}</td>
                   <td>{formatTimestamp(entry.firstObservedAt)}</td>
                   <td>{formatTimestamp(entry.lastObservedAt)}</td>
                   <td>{coverageState(entry.coverage)}</td>
                   <td>
-                    {entry.coverage.status === "uncovered" ? (
-                      <a
-                        className={actionClass}
-                        href={`/domains/${encodeURIComponent(domain)}/lockdown?subdomain=${encodeURIComponent(entry.subdomain)}`}
-                      >
-                        Review non-sending lockdown
-                      </a>
-                    ) : (
-                      "No action from this inventory"
-                    )}
+                    <div className="flex flex-wrap gap-2">
+                      {!entry.monitored ? (
+                        <a
+                          className={actionClass}
+                          href={domainAddHref(entry.subdomain)}
+                          aria-label={`Add monitored domain: ${entry.subdomain}`}
+                        >
+                          Add monitored domain
+                        </a>
+                      ) : null}
+                      {entry.coverage.status === "uncovered" ? (
+                        <a
+                          className={actionClass}
+                          href={`/domains/${encodeURIComponent(domain)}/lockdown?subdomain=${encodeURIComponent(entry.subdomain)}`}
+                        >
+                          Review non-sending lockdown
+                        </a>
+                      ) : entry.monitored ? (
+                        "No action from this inventory"
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -198,6 +226,7 @@ function isInventoryEntry(value) {
     value === null ||
     typeof value !== "object" ||
     typeof value.subdomain !== "string" ||
+    typeof value.monitored !== "boolean" ||
     !Array.isArray(value.provenance) ||
     value.provenance.length === 0 ||
     new Set(value.provenance).size !== value.provenance.length ||
