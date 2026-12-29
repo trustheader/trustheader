@@ -8,7 +8,14 @@ import {
 } from "../../src/enrichment/platform-refresh";
 import { PLATFORM_SEEDS } from "../../src/enrichment/platform-seeds";
 import { matchPlatformPrefix, type PlatformSeed } from "../../src/enrichment/sending-platforms";
-import { createSendingPlatformCatalogueSnapshot } from "../../src/reference-data/sending-platform-catalogue";
+import { resolveSourceEntityIdentity } from "../../src/features/sources/entities";
+import { platformRemediationForEntity } from "../../src/reference-data/platform-remediation";
+import {
+  createSendingPlatformCatalogueAccessor,
+  createSendingPlatformCatalogueSnapshot,
+  promoteSendingPlatformCatalogue,
+} from "../../src/reference-data/sending-platform-catalogue";
+import type { SendingPlatformCatalogueSnapshot } from "../../src/reference-data/sending-platform-catalogue-contract";
 import {
   VersionedDatasetCache,
   type VersionedR2Bucket,
@@ -120,6 +127,82 @@ describe("global platform source-intelligence refresh", () => {
     expect(decodePlatformSpfDataset(new TextEncoder().encode(stored ?? "")).entries).toHaveLength(
       PLATFORM_SEEDS.length,
     );
+  });
+
+  it("attributes the six new sending platforms from promoted SPF evidence", async () => {
+    const cases = [
+      ["amazonses.com", "amazon-ses", "Amazon SES"],
+      ["sendgrid.net", "sendgrid", "Twilio SendGrid"],
+      ["mailgun.org", "mailgun", "Mailgun"],
+      ["servers.mcsv.net", "mailchimp", "Mailchimp"],
+      ["_spf.mlsend.com", "mailerlite", "MailerLite"],
+      ["spf.brevo.com", "brevo", "Brevo"],
+    ] as const;
+    const zone = new Map<string, string>(
+      cases.map(([hostname], index) => [hostname, `2001:db8:${index + 1}::/48`]),
+    );
+    const bucket = new MemoryR2Bucket();
+    const cache = new VersionedDatasetCache<PlatformSpfDataset>();
+    const catalogue = createSendingPlatformCatalogueAccessor({
+      bucket,
+      cache: new VersionedDatasetCache<SendingPlatformCatalogueSnapshot>(),
+    });
+    const refreshedAt = "2026-12-29T00:00:00.000Z";
+    await promoteSendingPlatformCatalogue({ bucket, refreshedAt });
+    const result = await refreshPlatformSourceIntelligence({
+      bucket,
+      cache,
+      catalogue,
+      resolver: {
+        query: (name, type) =>
+          Promise.resolve(
+            type === "TXT"
+              ? response(name, [`v=spf1 ip6:${zone.get(name) ?? "2001:db8:ff::/48"} -all`])
+              : response(name, []),
+          ),
+      },
+      now: () => new Date(refreshedAt),
+    });
+
+    expect(result.status).toBe("created");
+    const snapshot = await loadPlatformSourceIntelligence({ bucket, cache });
+    if (snapshot === null) throw new Error("Promoted SPF snapshot is unavailable.");
+    for (const [index, [hostname, key, name]] of cases.entries()) {
+      const ip = `2001:db8:${index + 1}::1`;
+      const matched = snapshot.entries.filter(
+        (entry) => matchPlatformPrefix(ip, entry.expansion.prefixes) !== null,
+      );
+      expect(matched, name).toMatchObject([
+        { key, category: "originating-platform", spfInclude: hostname },
+      ]);
+      const identity = resolveSourceEntityIdentity({
+        ip,
+        providerKey: matched[0]?.key ?? null,
+        ptr: null,
+        ptrConfirmed: false,
+        asn: 64512,
+        networkOperator: "Example network",
+      });
+      expect(identity, name).toEqual({
+        key: `catalogue:${key}`,
+        name,
+        attribution: "catalogue",
+        weak: false,
+      });
+      expect(platformRemediationForEntity(identity), name).toMatchObject({
+        kind: "known",
+        platformKey: key,
+        name,
+        sources: expect.arrayContaining([
+          expect.objectContaining({ url: matched[0]?.guidanceUrl }),
+        ]),
+      });
+    }
+    expect(
+      snapshot.entries.some(
+        (entry) => matchPlatformPrefix("2001:db8:ffff::1", entry.expansion.prefixes) !== null,
+      ),
+    ).toBe(false);
   });
 
   it("retains the previous global snapshot when a DNS candidate is incomplete", async () => {

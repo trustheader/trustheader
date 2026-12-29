@@ -86,10 +86,16 @@
         "https://support.google.com/a/answer/106850?hl=en",
         "https://learn.microsoft.com/en-us/defender-office-365/email-authentication-spf-configure",
         "https://postmarkapp.com/support/article/1102-why-is-it-not-required-to-include-postmark-in-our-own-custom-spf-record",
-        "https://community.mimecast.com/s/article/Email-Security-Cloud-Gateway-Connect-Process"
+        "https://community.mimecast.com/s/article/Email-Security-Cloud-Gateway-Connect-Process",
+        "https://docs.aws.amazon.com/ses/latest/dg/mail-from.html",
+        "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/how-to-set-up-domain-authentication",
+        "https://documentation.mailgun.com/docs/mailgun/user-manual/domains/domains-verify",
+        "https://mailchimp.com/about/ips/",
+        "https://www.mailerlite.com/help/how-to-merge-spf-records",
+        "https://help.brevo.com/hc/en-us/articles/4414335084434-Merge-multiple-SPF-records"
       ],
-      "checkedAt": "2026-08-20",
-      "reviewedMetadataSha256": "26e9997d9b77630caeda3eb2388e6f353d3470eb2e4e53fa8f364e53b06e7a49",
+      "checkedAt": "2026-12-29",
+      "reviewedMetadataSha256": "8cec1957f03a638035c1899c751439c81cafd542f75e7d88268b167556ace6a6",
       "licence": {
         "spdx": "AGPL-3.0-only",
         "evidenceUrl": "https://www.gnu.org/licenses/agpl-3.0.html"
@@ -103,7 +109,7 @@
       "reviewedInputs": [
         {
           "path": "src/enrichment/platform-seeds.ts",
-          "sha256": "3f1495803090c282ec330cd7c1f0dc81fc5d06328258697f4540037322fee7c2"
+          "sha256": "48623e58d0e272d7c61bfaf2521e35f713a12b812b87cc3e0e5b6a033d695493"
         }
       ]
     },

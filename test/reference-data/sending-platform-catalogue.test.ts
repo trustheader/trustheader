@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { PLATFORM_SEEDS } from "../../src/enrichment/platform-seeds";
+import { PLATFORM_REMEDIATIONS } from "../../src/reference-data/platform-remediation";
 
 import {
   canonicalSendingPlatformCataloguePayload,
@@ -38,16 +40,32 @@ describe("sending-platform catalogue", () => {
   });
 
   it("bundles only immutable project-authored metadata, not provider range data", () => {
-    expect(SENDING_PLATFORM_CATALOGUE_RECORDS).toHaveLength(4);
     for (const record of SENDING_PLATFORM_CATALOGUE_RECORDS) {
       expect(record.source).toMatchObject({
         licence: "AGPL-3.0-only",
         redistribution: "project-authored-metadata",
-        verifiedAt: "2026-08-28",
       });
+      expect(record.source.verifiedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
       expect(record.source.url).toMatch(/^https:\/\//u);
       expect(Object.isFrozen(record)).toBe(true);
       expect(Object.isFrozen(record.source)).toBe(true);
+    }
+  });
+
+  it("keeps the promoted catalogue, source attribution seeds and remediation in step", () => {
+    const keys = SENDING_PLATFORM_CATALOGUE_RECORDS.map((record) => record.providerKey).sort();
+    expect(PLATFORM_SEEDS.map((seed) => seed.key).sort()).toEqual(keys);
+    expect(Object.keys(PLATFORM_REMEDIATIONS).sort()).toEqual(keys);
+    for (const record of SENDING_PLATFORM_CATALOGUE_RECORDS) {
+      expect(PLATFORM_SEEDS.find(({ key }) => key === record.providerKey)).toMatchObject({
+        name: record.displayName,
+        category: record.category,
+        spfInclude: record.spfInclude,
+        guidanceUrl: record.guidanceUrl,
+        publishedRangeSource: null,
+        generalInfrastructureRanges: "excluded",
+      });
+      expect(PLATFORM_REMEDIATIONS[record.providerKey]?.name).toBe(record.displayName);
     }
   });
 
@@ -65,12 +83,11 @@ describe("sending-platform catalogue", () => {
       canonicalSendingPlatformCataloguePayload(second.records),
     );
     expect(first.versionKey).toBe(second.versionKey);
-    expect(first.records.map((record) => record.providerKey)).toEqual([
-      "google-workspace",
-      "microsoft-365",
-      "mimecast",
-      "postmark",
-    ]);
+    expect(first.records.map((record) => record.providerKey)).toEqual(
+      SENDING_PLATFORM_CATALOGUE_RECORDS.map(({ providerKey }) => providerKey).toSorted(
+        (left, right) => left.localeCompare(right),
+      ),
+    );
   });
 
   it("rejects a record whose entity key or provider metadata does not match the frozen contract", async () => {

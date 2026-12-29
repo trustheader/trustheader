@@ -12,18 +12,26 @@ import {
 
 describe("platform-specific source remediation", () => {
   it("covers every platform in the source attribution catalogue with official provenance", () => {
-    expect(Object.keys(PLATFORM_REMEDIATIONS)).toEqual([
+    expect(Object.keys(PLATFORM_REMEDIATIONS).sort()).toEqual([
+      "amazon-ses",
+      "brevo",
       "google-workspace",
+      "mailchimp",
+      "mailerlite",
+      "mailgun",
       "microsoft-365",
-      "postmark",
       "mimecast",
+      "postmark",
+      "sendgrid",
     ]);
     for (const remediation of Object.values(PLATFORM_REMEDIATIONS)) {
       expect(remediation.spf.steps.length).toBeGreaterThan(0);
       expect(remediation.dkim.steps.length).toBeGreaterThan(0);
       expect(remediation.alignment).toContain("Verify");
       expect(remediation.sources.length).toBeGreaterThanOrEqual(2);
-      expect(remediation.sources.every((source) => source.verifiedAt === "2026-08-25")).toBe(true);
+      expect(
+        remediation.sources.every((source) => /^\d{4}-\d{2}-\d{2}$/u.test(source.verifiedAt)),
+      ).toBe(true);
       expect(remediation.sources.every((source) => source.url.startsWith("https://"))).toBe(true);
     }
   });
@@ -60,6 +68,19 @@ describe("platform-specific source remediation", () => {
     expect(markup).toContain("Official sources, verified 25 Aug 2026");
   });
 
+  it("renders the verification date recorded for a new catalogue source", () => {
+    const markup = renderToStaticMarkup(
+      createElement(PlatformRemediationPanel, {
+        entity: entity({ key: "catalogue:amazon-ses", name: "Amazon SES", compliancePercent: 72 }),
+        hasRetainedFailure: true,
+      }),
+    );
+
+    expect(markup).toContain('data-platform-remediation-key="amazon-ses"');
+    expect(markup).toContain("Official sources, verified 29 Dec 2026");
+    expect(markup).not.toContain("Official sources, verified 25 Aug 2026");
+  });
+
   it("renders non-empty named remediation for every supported catalogue entry", () => {
     for (const remediation of Object.values(PLATFORM_REMEDIATIONS)) {
       const markup = renderToStaticMarkup(
@@ -79,7 +100,10 @@ describe("platform-specific source remediation", () => {
       expect(markup).toContain(renderedText(remediation.spf.summary));
       expect(markup).toContain(renderedText(remediation.dkim.summary));
       expect(markup).toContain(renderedText(remediation.alignment));
-      expect(markup).toContain("Official sources, verified 25 Aug 2026");
+      expect(markup).toContain("Official sources");
+      for (const source of remediation.sources) {
+        expect(markup).toContain(`href="${source.url}"`);
+      }
     }
   });
 
