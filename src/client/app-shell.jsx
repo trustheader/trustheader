@@ -657,7 +657,11 @@ export default function AppShell({
               {route === "/spam-check" ? <SpamCheckPage /> : null}
               {route === "/search" ? <SearchPage search={domainScope.search} /> : null}
               {route === "/inbound" ? <InboundPage /> : null}
-              {route === "/inbound/setup" ? <InboundSetupPage /> : null}
+              {route === "/inbound/setup" ? (
+                <InboundSetupPage
+                  canEditRoute={viewer?.role === "admin" || viewer?.role === "operator"}
+                />
+              ) : null}
               {route === "/inbound/correspondents/:domain" ? (
                 <InboundCorrespondentRoute pathname={pathname} />
               ) : null}
