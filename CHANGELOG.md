@@ -1,5 +1,75 @@
 # Changelog
 
+## [1.3.0](https://github.com/trustheader/trustheader/compare/v1.2.5...v1.3.0) (2026-12-29)
+
+
+### Features
+
+* display the observed DMARC policy in the domain list ([#390](https://github.com/trustheader/trustheader/issues/390)) ([800db72](https://github.com/trustheader/trustheader/commit/800db72242aadd446a6201ee3887335083ecc627))
+* edit cooldown and suppression windows on existing alerts ([#372](https://github.com/trustheader/trustheader/issues/372)) ([9b4b6de](https://github.com/trustheader/trustheader/commit/9b4b6deac540b33c96f9a9b97a34718c92c1c6b4))
+* extend sender attribution and show recorded verification dates ([#377](https://github.com/trustheader/trustheader/issues/377)) ([bfb48ec](https://github.com/trustheader/trustheader/commit/bfb48ecd2b8b292afd1ce99a7e9abb5adb2678a0))
+* let domain operators manage monitored DKIM selectors ([#380](https://github.com/trustheader/trustheader/issues/380)) ([f1e50c2](https://github.com/trustheader/trustheader/commit/f1e50c2adb05b88e3a5c8ea866f60fb5764e4cd0))
+* link console setup and diagnostics to the operator guides ([#391](https://github.com/trustheader/trustheader/issues/391)) ([a310c75](https://github.com/trustheader/trustheader/commit/a310c75246f631548d834c8274b52ef245be5e91))
+* manage the email delivery channel for scheduled exports ([#371](https://github.com/trustheader/trustheader/issues/371)) ([120e2d3](https://github.com/trustheader/trustheader/commit/120e2d3e933c52605d913702e43a9552b5ec7b9a))
+* show earlier DNS changes from stored snapshots ([#382](https://github.com/trustheader/trustheader/issues/382)) ([abc58ef](https://github.com/trustheader/trustheader/commit/abc58ef3bfec2148e5d0b225498f6de1b420480d))
+
+
+### Bug Fixes
+
+* align generic OIDC browser origin requirements ([#394](https://github.com/trustheader/trustheader/issues/394)) ([7b24300](https://github.com/trustheader/trustheader/commit/7b24300261078434345d13f9481da4e9f8f3d1b1))
+* announce console updates and keep errors available for retry ([#366](https://github.com/trustheader/trustheader/issues/366)) ([cc10c5b](https://github.com/trustheader/trustheader/commit/cc10c5b86a7a4a678732026b96ba7579b12073cc))
+* associate console form errors and help with their controls ([#374](https://github.com/trustheader/trustheader/issues/374)) ([b187ca7](https://github.com/trustheader/trustheader/commit/b187ca785e83129e504ff293b53638daeafe737a))
+* **deps:** update dependency @m7kni/ui to v3.2.4 ([#379](https://github.com/trustheader/trustheader/issues/379)) ([3579893](https://github.com/trustheader/trustheader/commit/3579893737d94910520092ce23cd992cbf60ebfa))
+* distinguish unchecked DNS lookups from observed removals ([#402](https://github.com/trustheader/trustheader/issues/402)) ([fe95430](https://github.com/trustheader/trustheader/commit/fe954301a0a8df94c80e8ef2d858ba3091c01986))
+* enforce per-command resource budgets in the mail reader ([#392](https://github.com/trustheader/trustheader/issues/392)) ([43bafb2](https://github.com/trustheader/trustheader/commit/43bafb2e9c6e7cb55b5259b76f2890c5c40a1ec4))
+* let operators edit receiving routes during inbound setup ([#367](https://github.com/trustheader/trustheader/issues/367)) ([4e91dc0](https://github.com/trustheader/trustheader/commit/4e91dc05c5410340dfef0f9685f2aab4bed302c0))
+* link added domains to setup and prefill discovered subdomains ([#384](https://github.com/trustheader/trustheader/issues/384)) ([a0359a3](https://github.com/trustheader/trustheader/commit/a0359a3e6b1d8e1f8e9ed55efbcf75c963256b28))
+* log checkpointed IMAP rejections and drain full batches promptly ([#375](https://github.com/trustheader/trustheader/issues/375)) ([d56fada](https://github.com/trustheader/trustheader/commit/d56fadac13544d950b8ecc35b839bed4adbeb46b))
+* read inbound quality details and totals together ([#404](https://github.com/trustheader/trustheader/issues/404)) ([89d98c6](https://github.com/trustheader/trustheader/commit/89d98c6038ab52529a3ac2d3696e520ae5a87f6a))
+* report incomplete incident windows without an unreachable cursor ([#399](https://github.com/trustheader/trustheader/issues/399)) ([b0e378d](https://github.com/trustheader/trustheader/commit/b0e378ddd9a7d60c352fbaf8d5dbf2ac82254624))
+* require one valid DMARC policy before confirming publication ([#363](https://github.com/trustheader/trustheader/issues/363)) ([59d3aac](https://github.com/trustheader/trustheader/commit/59d3aac95f2e6bf77731ad181a657f5b47b19850))
+* share outbound address validation across mail monitoring ([#383](https://github.com/trustheader/trustheader/issues/383)) ([bc72ebf](https://github.com/trustheader/trustheader/commit/bc72ebf23f66a0c63472dc326a8f3e6cff3bf0df))
+* show partial inbound quality when channel details are capped ([#397](https://github.com/trustheader/trustheader/issues/397)) ([5062dc6](https://github.com/trustheader/trustheader/commit/5062dc60004b7522d7778e567cc3ec673477b266))
+* tell operators when the incident queue omits older entries ([#381](https://github.com/trustheader/trustheader/issues/381)) ([914108f](https://github.com/trustheader/trustheader/commit/914108f888a7c2a70a34932eaaaaa631e5431e70))
+* use one SVG policy for hosted BIMI upload and assessment ([#369](https://github.com/trustheader/trustheader/issues/369)) ([e6374f6](https://github.com/trustheader/trustheader/commit/e6374f6c47a13305ec973792b71ac228f86fddbf))
+
+
+### Performance
+
+* load report charts only when the alignment tab opens ([#385](https://github.com/trustheader/trustheader/issues/385)) ([14015a4](https://github.com/trustheader/trustheader/commit/14015a46ce17849b02bd894e3c0fa907eeacfef0))
+
+
+### Refactoring
+
+* retire superseded entrypoints and singleton reads ([#378](https://github.com/trustheader/trustheader/issues/378)) ([b58df03](https://github.com/trustheader/trustheader/commit/b58df03ce0e9b09d5131dcbf62d6bc55b4e6d699))
+* retire unused relay submission helpers ([#398](https://github.com/trustheader/trustheader/issues/398)) ([6e0f8ee](https://github.com/trustheader/trustheader/commit/6e0f8eefd69538d31951b28cdb075d2b31a4825e))
+
+
+### Documentation
+
+* match the operator guide to the current MCP tools ([#403](https://github.com/trustheader/trustheader/issues/403)) ([dd24d8f](https://github.com/trustheader/trustheader/commit/dd24d8f50dff44ecb19b74adf0e1dde31554a106))
+* refresh documentation for changes since d3f8a1b29ada ([#395](https://github.com/trustheader/trustheader/issues/395)) ([3a8c080](https://github.com/trustheader/trustheader/commit/3a8c080ea8a0d1587f308cb302e7ca1256212733))
+* refresh documentation for changes since v1.2.5 ([#376](https://github.com/trustheader/trustheader/issues/376)) ([d3f8a1b](https://github.com/trustheader/trustheader/commit/d3f8a1b29ada2447f7c7d570cf6a45b131aea336))
+
+
+### Build & CI
+
+* bound browser dependency installation with a privileged timeout ([#365](https://github.com/trustheader/trustheader/issues/365)) ([910608b](https://github.com/trustheader/trustheader/commit/910608b9d844d6ee608dcf6de6c82bf1fd28ff51))
+* **deps:** move the arm64 Compose job to ubuntu-26.04-arm ([#360](https://github.com/trustheader/trustheader/issues/360)) ([add069d](https://github.com/trustheader/trustheader/commit/add069dbecea6b52a244857a5b7e10a1268741c5))
+* install matching Chromium in focused browser checks ([#396](https://github.com/trustheader/trustheader/issues/396)) ([37fe72f](https://github.com/trustheader/trustheader/commit/37fe72fce2cbbdabc03fdcbff34dad679e6e4df3))
+* name the pinned repository-dispatch version ([#361](https://github.com/trustheader/trustheader/issues/361)) ([29acf42](https://github.com/trustheader/trustheader/commit/29acf421578ef7940c024873ff92fe2d45271263))
+
+
+### Miscellaneous
+
+* **deps:** update dependency minimatch to v11.0.30 ([#345](https://github.com/trustheader/trustheader/issues/345)) ([744f6b4](https://github.com/trustheader/trustheader/commit/744f6b408e2b9be26fe4affe9ac86f1c51e80172))
+* **deps:** update dependency rknightion/.github to v1.69.10 ([#333](https://github.com/trustheader/trustheader/issues/333)) ([501c1e4](https://github.com/trustheader/trustheader/commit/501c1e40f35addee705536a9e7e241f996b3ab72))
+* **deps:** update dependency rknightion/.github to v1.69.12 ([#334](https://github.com/trustheader/trustheader/issues/334)) ([f7a2ee8](https://github.com/trustheader/trustheader/commit/f7a2ee8957f9935fe2abfd2f4c87e5f60c5161fa))
+* **deps:** update dependency rknightion/.github to v1.70.0 ([#393](https://github.com/trustheader/trustheader/issues/393)) ([aeb90b8](https://github.com/trustheader/trustheader/commit/aeb90b8ad47765f61f48ff6aa3c57b34eb760141))
+* **deps:** update dependency workerd to v1.20261225.1 ([#346](https://github.com/trustheader/trustheader/issues/346)) ([dfe3f5f](https://github.com/trustheader/trustheader/commit/dfe3f5f7595ce940b206d9c78333c7ffa7acf674))
+* **deps:** update non-major dependency updates ([#344](https://github.com/trustheader/trustheader/issues/344)) ([ee717f4](https://github.com/trustheader/trustheader/commit/ee717f4b5aa03cc7255077d6500a3b3aa738907f))
+* **deps:** update non-major dependency updates ([#362](https://github.com/trustheader/trustheader/issues/362)) ([f5a99a2](https://github.com/trustheader/trustheader/commit/f5a99a2d06cc5090ae97e95738317bfb96f36c06))
+
 ## [1.2.5](https://github.com/trustheader/trustheader/compare/v1.2.4...v1.2.5) (2026-12-28)
 
 
