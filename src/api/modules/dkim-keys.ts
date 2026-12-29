@@ -13,9 +13,9 @@ import { hasJsonContentType, readJsonBody } from "../request-body";
 export const DKIM_KEYS_PATH = "/api/v1/dkim-keys";
 
 export const routes = [
-  { method: "GET", path: DKIM_KEYS_PATH, access: "authenticated", handler: handle },
-  { method: "POST", path: DKIM_KEYS_PATH, access: "operator", handler: handle },
-  { method: "DELETE", path: DKIM_KEYS_PATH, access: "operator", handler: handle },
+  { method: "GET", path: "/api/v1/dkim-keys", access: "authenticated", handler: handle },
+  { method: "POST", path: "/api/v1/dkim-keys", access: "operator", handler: handle },
+  { method: "DELETE", path: "/api/v1/dkim-keys", access: "operator", handler: handle },
 ] as const satisfies readonly ApiRouteDescriptor[];
 
 export async function handle(
