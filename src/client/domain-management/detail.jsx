@@ -273,11 +273,13 @@ export function MtastsInitialPreparation({
   const [maxAgeInput, setMaxAgeInput] = useState("3600");
   const activePolicy = state?.initial?.policy;
   const requestedMaxAge = Number(maxAgeInput);
+  const minMaxAge = 300;
+  const maxMaxAge = 31_557_600;
   const hasValidMaxAge =
     /^\d+$/u.test(maxAgeInput) &&
     Number.isSafeInteger(requestedMaxAge) &&
-    requestedMaxAge >= 300 &&
-    requestedMaxAge <= 31_557_600;
+    requestedMaxAge >= minMaxAge &&
+    requestedMaxAge <= maxMaxAge;
   useEffect(() => {
     if (activePolicy) setMaxAgeInput(String(activePolicy.maxAge === 86400 ? 3600 : 86400));
   }, [activePolicy?.id, activePolicy?.maxAge]);
@@ -340,6 +342,32 @@ export function MtastsInitialPreparation({
       </section>
     );
 
+  const currentMaxAge = initial.policy?.maxAge;
+  const validMaxAge = hasValidMaxAge && requestedMaxAge !== currentMaxAge;
+  // The policy state and mode make the four controls mutually exclusive.
+  const maxAgeHintId = "mtasts-max-age-hint";
+  const maxAgeAttributes = {
+    "aria-describedby": maxAgeHintId,
+    "aria-invalid": !validMaxAge || undefined,
+    className: controlClass,
+    type: "number",
+    min: minMaxAge,
+    max: maxMaxAge,
+    step: 1,
+    value: maxAgeInput,
+    onChange: (event) => setMaxAgeInput(event.target.value),
+    disabled: busy,
+  };
+  const maxAgeHint = (
+    <p id={maxAgeHintId} className="text-sm text-ink-soft">
+      Enter a whole number from {minMaxAge.toLocaleString("en-GB")} to{" "}
+      {maxMaxAge.toLocaleString("en-GB")} seconds.
+      {currentMaxAge === undefined
+        ? null
+        : ` Choose a value other than the current ${currentMaxAge.toLocaleString("en-GB")} seconds.`}
+    </p>
+  );
+
   if (initial.state === "absent")
     return (
       <section
@@ -375,17 +403,8 @@ export function MtastsInitialPreparation({
             does not write DNS.
           </p>
           <label htmlFor="mtasts-incumbentless-enforce-max-age">Enforce max_age in seconds</label>
-          <input
-            id="mtasts-incumbentless-enforce-max-age"
-            className={controlClass}
-            type="number"
-            min="300"
-            max="31557600"
-            step="1"
-            value={maxAgeInput}
-            onChange={(event) => setMaxAgeInput(event.target.value)}
-            disabled={busy}
-          />
+          <input id="mtasts-incumbentless-enforce-max-age" {...maxAgeAttributes} />
+          {maxAgeHint}
           <button
             className={actionClass}
             type="button"
@@ -490,7 +509,6 @@ export function MtastsInitialPreparation({
   const { policy } = initial;
   if (policy === undefined) return null;
   const nextMaxAge = requestedMaxAge;
-  const validMaxAge = hasValidMaxAge && nextMaxAge !== policy.maxAge;
   return (
     <section
       className="grid min-w-0 gap-3 border-t border-border pt-4"
@@ -576,17 +594,8 @@ export function MtastsInitialPreparation({
           {policy.mode === "testing" && (
             <>
               <label htmlFor="mtasts-prepublication-max-age">Enforce max_age in seconds</label>
-              <input
-                id="mtasts-prepublication-max-age"
-                className={controlClass}
-                type="number"
-                min="300"
-                max="31557600"
-                step="1"
-                value={maxAgeInput}
-                onChange={(event) => setMaxAgeInput(event.target.value)}
-                disabled={busy}
-              />
+              <input id="mtasts-prepublication-max-age" {...maxAgeAttributes} />
+              {maxAgeHint}
               <button
                 className={actionClass}
                 type="button"
@@ -609,17 +618,8 @@ export function MtastsInitialPreparation({
                 body. This action does not write DNS.
               </p>
               <label htmlFor="mtasts-refresh-max-age">New max_age in seconds</label>
-              <input
-                id="mtasts-refresh-max-age"
-                className={controlClass}
-                type="number"
-                min="300"
-                max="31557600"
-                step="1"
-                value={maxAgeInput}
-                onChange={(event) => setMaxAgeInput(event.target.value)}
-                disabled={busy}
-              />
+              <input id="mtasts-refresh-max-age" {...maxAgeAttributes} />
+              {maxAgeHint}
               <button
                 className={actionClass}
                 type="button"
@@ -642,17 +642,8 @@ export function MtastsInitialPreparation({
           ) : (
             <>
               <label htmlFor="mtasts-enforce-max-age">New max_age in seconds</label>
-              <input
-                id="mtasts-enforce-max-age"
-                className={controlClass}
-                type="number"
-                min="300"
-                max="31557600"
-                step="1"
-                value={maxAgeInput}
-                onChange={(event) => setMaxAgeInput(event.target.value)}
-                disabled={busy}
-              />
+              <input id="mtasts-enforce-max-age" {...maxAgeAttributes} />
+              {maxAgeHint}
               <button
                 className={actionClass}
                 type="button"

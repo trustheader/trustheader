@@ -57,6 +57,7 @@ export default function RolesPage({ request = defaultFetch }) {
   const roles = useLoad(useCallback((signal) => loadRoles(request, signal), [request]));
   const [actionError, setActionError] = useState("");
   const [identityKey, setIdentityKey] = useState("");
+  const [identityKeyError, setIdentityKeyError] = useState("");
   const [role, setRole] = useState("viewer");
   const [selectedIdentityKey, setSelectedIdentityKey] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -72,6 +73,7 @@ export default function RolesPage({ request = defaultFetch }) {
 
   function resetEditor() {
     setIdentityKey("");
+    setIdentityKeyError("");
     setRole("viewer");
     setSelectedIdentityKey(null);
     setConfirmingRemove(false);
@@ -80,7 +82,12 @@ export default function RolesPage({ request = defaultFetch }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (busy || identityKey.trim() === "") return;
+    if (busy) return;
+    if (identityKey.trim() === "") {
+      setActionError("");
+      setIdentityKeyError("Enter an identity key.");
+      return;
+    }
     setBusy(true);
     setConfirmingRemove(false);
     try {
@@ -156,11 +163,13 @@ export default function RolesPage({ request = defaultFetch }) {
       confirmingRemove={confirmingRemove}
       error={actionError}
       identityKey={identityKey}
+      identityKeyError={identityKeyError}
       identityRef={removalFallbackRef}
       onCancelEdit={resetEditor}
       onCancelRemove={() => setConfirmingRemove(false)}
       onIdentityKeyChange={(next) => {
         setIdentityKey(next);
+        setIdentityKeyError("");
         setSelectedIdentityKey(null);
         setConfirmingRemove(false);
       }}
@@ -172,6 +181,7 @@ export default function RolesPage({ request = defaultFetch }) {
       onRoleChange={setRole}
       onSelectAssignment={(assignment) => {
         setIdentityKey(assignment.identityKey);
+        setIdentityKeyError("");
         setRole(assignment.role);
         setSelectedIdentityKey(assignment.identityKey);
         setConfirmingRemove(false);
@@ -187,6 +197,7 @@ export default function RolesPage({ request = defaultFetch }) {
 export function RolesView({
   roles,
   identityKey = "",
+  identityKeyError = "",
   identityRef = undefined,
   role = "viewer",
   error = "",
@@ -340,6 +351,7 @@ export function RolesView({
       <form
         aria-label={isEditing ? "Edit role assignment" : "Assign a role"}
         className="grid gap-4 border-y border-border bg-surface px-6 py-5"
+        noValidate
         onSubmit={onSubmit}
       >
         <div>
@@ -353,6 +365,8 @@ export function RolesView({
         <label className="grid min-w-0 gap-1 text-xs text-ink-muted" htmlFor="role-identity-key">
           Identity key
           <input
+            aria-describedby={identityKeyError ? "role-identity-key-error" : undefined}
+            aria-invalid={Boolean(identityKeyError) || undefined}
             className={controlClass}
             disabled={busy}
             id="role-identity-key"
@@ -364,6 +378,9 @@ export function RolesView({
             value={identityKey}
           />
         </label>
+        {identityKeyError ? (
+          <FieldError id="role-identity-key-error">{identityKeyError}</FieldError>
+        ) : null}
         <label className="grid min-w-0 gap-1 text-xs text-ink-muted" htmlFor="role-editor-role">
           Role
           <select
