@@ -19,7 +19,7 @@ The historical D1 attempt proves that product admission happened before the
 binding call. It does not retain a provider message ID or a provider-accepted
 idempotency key. The current relay boundary deliberately preserves that
 uncertainty: an ambiguous binding error leaves the attempt `accepted` in D1
-and returns `delivery-uncertain`; it does not rewrite it to a terminal
+and returns `deliveryState: "uncertain"`; it does not rewrite it to a terminal
 failure. That is the correct at-most-once posture.
 
 Migration `0063` preserves the documented provider `messageId` for future
@@ -63,7 +63,7 @@ stated guarantees:
    - `accepted` includes the provider submission/message identifier and means
      no resend is permitted.
    - `unknown` is non-terminal and has exactly the same product consequence as
-     `delivery-uncertain`: retain the reservation and do not resend.
+     an uncertain result: retain the reservation and do not resend.
 
 The key must be opaque, high-entropy, tenant-bound in product storage, and
 unreadable across accounts or bindings. The lookup must be available to the
@@ -80,7 +80,7 @@ provider correlation identifier that can be unambiguously joined to the
 existing attempt. A timestamp window, From domain, recipient shape, content
 shape, or the absence of a visible delivery is not an unambiguous join and is
 not acceptable evidence. If the provider cannot make that exact join, this
-attempt remains permanently `delivery-uncertain` and is never retried.
+attempt remains permanently uncertain and is never retried.
 
 ## Testable unpark boundary
 
@@ -126,13 +126,13 @@ Use this closed decision table if a provider later offers reconciliation:
 | --- | --- |
 | Authenticated exact-invocation `accepted` | Persist the attestation; no resend |
 | Authenticated exact-invocation `not-accepted`, joined by a correlation identifier already stored for that invocation | Persist the attestation; a separately authorised new-send decision may be considered, but no automatic retry |
-| `unknown`, unavailable, timeout, malformed, or not durably persisted | Keep `delivery-uncertain`; no resend |
+| `unknown`, unavailable, timeout, malformed, or not durably persisted | Keep the attempt uncertain; no resend |
 | Time-window, address, destination-hash, delivery, bounce, mailbox, or aggregate-report inference | Insufficient evidence; no resend |
 
 For the historical attempt, the required stored correlation identifier does
 not exist. Unless the provider can authenticate and join the exact old
 invocation without an invented product-side key, the only valid result is
-permanent `delivery-uncertain`. No current root query or send can change that.
+permanent uncertainty. No current root query or send can change that.
 
 Future reconciliation work needs a separately reviewed provider contract and
 a reserved migration identifier before it adds a submission key, immutable

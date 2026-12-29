@@ -36,6 +36,12 @@ Every query is bound to the deployment's configured tenant. A caller cannot prov
 tenant identifier. Paginated tool results are limited to 50 items per page. Request and response
 bodies are limited to 64 KiB, and responses are not cached.
 
+`list_incidents` searches the 200 most recently observed incidents before applying the optional
+status filter. When `windowTruncated` is `true`, older incidents were not searched, `totalCount` is
+`null`, and `truncated` is `true`. `nextCursor` pages through matching incidents within that window
+only; it cannot reach older incidents. When the window is complete, `totalCount` is the number of
+matching incidents and `truncated` indicates whether another page remains.
+
 `list_reports` omits reporter identities and archive keys. `list_sources` omits source addresses,
 PTR names, ASNs, operator notes and address-derived unresolved names. `get_source_detail` can return
 source addresses, PTR names and ASNs. Assessment findings can include bounded diagnostic text, and
