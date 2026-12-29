@@ -1,12 +1,13 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { handle } from "../../src/api/modules/managed-records";
 import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
 import {
   createD1ManagedRecordRepository,
   createManagedRecordService,
+  ManagedRecordNotFoundError,
 } from "../../src/dns/managed-records";
 import { migratedDatabase } from "../support/migrated-database";
 
@@ -216,6 +217,93 @@ describe("D1 managed-record history", () => {
           ],
         },
       });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("omits unchecked lookups from the latest DNS comparison but keeps observed changes", async () => {
+    const sqlite = migratedDatabase();
+    const domain = "example.invalid";
+    const tenantId = "tenant-a";
+    const removedName = "example.invalid._report._dmarc.removed.invalid";
+    const uncheckedName = "example.invalid._report._dmarc.unchecked.invalid";
+    try {
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at)
+          VALUES ('tenant-a', 'Tenant A', '2026-08-01T00:00:00.000Z');
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active)
+          VALUES ('tenant-a', 'example.invalid', '2026-08-01T00:00:00.000Z', 'central', 'token-a', 1);
+        INSERT INTO domain_dns_snapshot (tenant_id, id, domain, observed_at, trigger) VALUES
+          ('tenant-a', 'before', 'example.invalid', '2026-08-23T00:00:00.000Z', 'scheduled'),
+          ('tenant-a', 'after', 'example.invalid', '2026-08-24T00:00:00.000Z', 'on-demand');
+        INSERT INTO domain_dns_snapshot_record
+          (tenant_id, snapshot_id, record_kind, lookup_name, record_type, selector_key,
+           answer_index, state, value) VALUES
+          ('tenant-a', 'before', 'dkim', 'earlier._domainkey.example.invalid', 'TXT', 'earlier', 0, 'present', 'v=DKIM1; p=fixture'),
+          ('tenant-a', 'after', 'dkim', 'later._domainkey.example.invalid', 'CNAME', 'later', 0, 'present', 'selector.invalid.'),
+          ('tenant-a', 'before', 'external-authorization', '${uncheckedName}', 'TXT', '', 0, 'present', 'v=DMARC1;'),
+          ('tenant-a', 'before', 'external-authorization', '${removedName}', 'TXT', '', 0, 'present', 'v=DMARC1;'),
+          ('tenant-a', 'after', 'external-authorization', '${removedName}', 'TXT', '', 0, 'absent', NULL),
+          ('tenant-a', 'before', 'spf', 'example.invalid', 'TXT', '', 0, 'present', 'v=spf1 -all'),
+          ('tenant-a', 'after', 'spf', 'example.invalid', 'TXT', '', 0, 'present', 'v=spf1 ~all');
+        PRAGMA query_only = ON;
+      `);
+      const apply = vi.fn(() => {
+        throw new Error("Unexpected DNS write");
+      });
+      const managedRecords = createManagedRecordService(
+        createD1ManagedRecordRepository(database(sqlite)),
+        [{ tenantId, recordKind: "external-authorization", apply }],
+      );
+      const response = await handle(
+        new Request(
+          `https://dashboard.example.invalid/api/v1/managed-records?policyDomain=${domain}`,
+          { headers: { "cf-access-jwt-assertion": "verified-by-test-double" } },
+        ),
+        {
+          accessEnvironment: {
+            ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+            ACCESS_POLICY_AUD: "a".repeat(32),
+          },
+          accessVerification: { verifyToken: async () => ({ email: "viewer@example.invalid" }) },
+          tenantId,
+          reports: {} as never,
+          managedRecords,
+        },
+      );
+
+      if (response === null) throw new Error("Managed records route did not respond");
+      expect(response.status).toBe(200);
+      const { data } = await response.json<{ data: { records: unknown; history: unknown } }>();
+      expect(data.records).toMatchObject([
+        {
+          recordKey: `external-authorization:TXT:${removedName}`,
+          previous: { state: "present", values: ["v=DMARC1;"] },
+          current: { state: "absent", values: [] },
+          restore: { available: true, value: "v=DMARC1;" },
+        },
+        {
+          recordKey: `spf:TXT:${domain}`,
+          previous: { state: "present", values: ["v=spf1 -all"] },
+          current: { state: "present", values: ["v=spf1 ~all"] },
+        },
+      ]);
+      expect(data.history).toEqual([]);
+      await expect(managedRecords.list(tenantId, domain)).resolves.toEqual(data.records);
+      await expect(
+        managedRecords.restore({
+          tenantId,
+          domain,
+          recordKey: `external-authorization:TXT:${uncheckedName}`,
+          expectedCurrentValues: [],
+          actor: "operator@example.invalid",
+          at: "2026-08-24T01:00:00.000Z",
+          operationId: "01K3C000000000000000000004",
+        }),
+      ).rejects.toBeInstanceOf(ManagedRecordNotFoundError);
+      expect(apply).not.toHaveBeenCalled();
     } finally {
       sqlite.close();
     }

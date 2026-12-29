@@ -444,7 +444,7 @@ async function loadComparisons(
         records: changedRecords(
           bySnapshot.get(previous.id) ?? [],
           bySnapshot.get(current.id) ?? [],
-          index > 0,
+          index === 0,
         ),
       },
     ];
@@ -608,7 +608,7 @@ function sameLedgerEntry(value: unknown, entry: ManagedRecordRestoreLedgerEntry)
 function changedRecords(
   previousRows: readonly SnapshotRecordRow[],
   currentRows: readonly SnapshotRecordRow[],
-  observedOnly: boolean,
+  includeUnresolved: boolean,
 ): readonly ManagedRecordComparisonRecord[] {
   const grouped = new Map<
     string,
@@ -630,18 +630,13 @@ function changedRecords(
     const group = grouped.get(key);
     if (group === undefined) return [];
     const { previous, current } = group;
-    const reference = current[0] ?? previous[0];
-    if (reference === undefined) return [];
+    const reference = current[0];
+    // A lookup omitted from either snapshot is unchecked, not absent.
+    if (previous[0] === undefined || reference === undefined) return [];
     const previousState = aggregateState(previous);
     const currentState = aggregateState(current);
-    // A lookup that was not made or did not resolve cannot establish a historical change.
-    if (
-      observedOnly &&
-      (previous.length === 0 ||
-        current.length === 0 ||
-        previousState === "unresolved" ||
-        currentState === "unresolved")
-    )
+    // Only the latest comparison shows changes involving an unresolved answer.
+    if (!includeUnresolved && (previousState === "unresolved" || currentState === "unresolved"))
       return [];
     const previousValues = values(previous);
     const currentValues = values(current);
@@ -668,7 +663,6 @@ function changedRecords(
 }
 
 function aggregateState(rows: readonly SnapshotRecordRow[]): ManagedRecordState {
-  if (rows.length === 0) return "absent";
   if (rows.some((row) => row.state === "unresolved")) return "unresolved";
   return rows.some((row) => row.state === "present") ? "present" : "absent";
 }
