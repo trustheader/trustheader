@@ -49,6 +49,7 @@ import {
   publishProviderDns,
   updateMtastsPolicy,
 } from "./domain-management/requests.js";
+import { domainSectionHref } from "./domain-sections.js";
 import { FormValidationError, useFormValidation } from "./form-validation.jsx";
 import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { safeDecode, useLoad } from "./surface-shared.jsx";
@@ -627,6 +628,7 @@ export default function DomainManagement({
         setNotice({
           tone: "success",
           text: `${data.domain.domain} is now monitored. Review the domain-managed records below. External report authorisation is managed by the platform.`,
+          setupJourneyHref: domainSectionHref(data.domain.domain, "journey"),
         });
         const path = `/domains/${encodeURIComponent(data.domain.domain)}`;
         globalThis.history?.replaceState?.(null, "", path);
@@ -1000,6 +1002,17 @@ export default function DomainManagement({
       {notice && (
         <p className="border-s-2 border-primary bg-accent-soft p-3" role="status">
           {notice.text}
+          {notice.setupJourneyHref && (
+            <>
+              {" "}
+              <a
+                className="font-medium underline underline-offset-2"
+                href={notice.setupJourneyHref}
+              >
+                Open setup journey
+              </a>
+            </>
+          )}
         </p>
       )}
       {viewKind === "list" ? (
