@@ -50,7 +50,15 @@ import {
   updateMtastsPolicy,
 } from "./domain-management/requests.js";
 import { FormValidationError, useFormValidation } from "./form-validation.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { safeDecode, useLoad } from "./surface-shared.jsx";
+
+const providerDnsAnnouncement = {
+  confirmed: "DNS publication confirmed by DNS read-back.",
+  unconfirmed: "DNS publication unconfirmed. Wait for propagation and verify DNS again.",
+  "zone-not-in-scope": "DNS publication out of scope. Publish the records manually.",
+  "raw-records": "DNS publication needs manual fallback. The DNS provider was unavailable.",
+};
 
 export { delegationExitHref } from "./domain-management/header.jsx";
 export {
@@ -380,6 +388,7 @@ export default function DomainManagement({
   onDomainScope = undefined,
   onDomainRemoved = clearRememberedPolicyDomain,
 }) {
+  const announce = useStatusAnnouncement();
   // A domain added on this page. It is shown at its own address without reading it again.
   const [enrolled, setEnrolled] = useState(null);
   const view = domainManagementView(enrolled?.origin === pathname ? enrolled.path : pathname);
@@ -744,15 +753,15 @@ export default function DomainManagement({
     });
   };
   const verifyDomain = (domain) => {
+    const generation = actionGeneration.current + 1;
+    const isCurrent = () =>
+      mounted.current &&
+      actionGeneration.current === generation &&
+      (selectedDomain.current === null || selectedDomain.current === domain);
     setVerifying(true);
     void run(
       async () => {
-        const generation = actionGeneration.current;
         const data = await checkDomainDns(domain);
-        const isCurrent = () =>
-          mounted.current &&
-          actionGeneration.current === generation &&
-          (selectedDomain.current === null || selectedDomain.current === domain);
         if (!isCurrent()) return;
         if (selectedDomain.current === domain) {
           const fresh = await loadDomainDetail(domain);
@@ -771,10 +780,13 @@ export default function DomainManagement({
           toast.warning("DNS check complete. Some records could not be checked.");
         }
       },
-      (cause) =>
-        toast.error(
-          `DNS verification could not finish. ${errorMessage(cause, "The request failed.")}`,
-        ),
+      (cause) => {
+        if (isCurrent()) {
+          setError(
+            `DNS verification could not finish. ${errorMessage(cause, "The request failed.")}`,
+          );
+        }
+      },
     ).finally(() => setVerifying(false));
   };
   const publishDomainDns = (domain) => {
@@ -797,6 +809,7 @@ export default function DomainManagement({
           status: data.publication.status,
           publication: data.publication,
         });
+        announce(providerDnsAnnouncement[data.publication.status]);
         if (data.publication.status === "confirmed") {
           try {
             const verifiedData = await checkDomainDns(domain);

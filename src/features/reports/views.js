@@ -1,5 +1,6 @@
-import { Fragment, createElement as h } from "react";
+import { Fragment, createElement as h, useEffect, useRef } from "react";
 import { formatOperatorTimestamp } from "../../client/presentation.jsx";
+import { useStatusAnnouncement } from "../../client/status-announcer.jsx";
 
 export function SourceVolumeView({ projection }) {
   return h(
@@ -230,7 +231,53 @@ export function AlignmentBreakdownView({ projection }) {
   );
 }
 
+function importStatusMessage(entry, policyDomain) {
+  if (entry.state !== "complete" || !entry.outcome.queued) return null;
+  const parse = entry.parseResult;
+  if (parse?.status === "resolved") {
+    const { importStatus } = parse;
+    const { state } = importStatus;
+    if (state === "stored" || state === "duplicate") {
+      const selectedDomain = policyDomain ?? entry.outcome.selectedPolicyDomain ?? null;
+      const { mismatchedDomains } = parsedImportScope(importStatus, selectedDomain);
+      if (mismatchedDomains.length > 0) {
+        const detail = `Parsed for ${mismatchedDomains.join(", ")} outside the selected domain ${selectedDomain}.`;
+        return state === "duplicate"
+          ? `Domain mismatch (duplicate). ${detail} An identical report is already stored.`
+          : `Domain mismatch. ${detail}`;
+      }
+      return state === "stored"
+        ? "Parsed and stored."
+        : "Duplicate report. An identical report is already stored.";
+    }
+    // Triage and processing failures already have their own alert.
+    if (state !== "pending") return null;
+  }
+  if (parse?.status === "timeout") return "Still waiting for parsing to finish.";
+  if (parse?.status === "error") return "Could not check the import parse status.";
+  return "Queued for parsing.";
+}
+
 export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
+  const announce = useStatusAnnouncement();
+  const previous = useRef(null);
+  useEffect(() => {
+    const messages = new Map(
+      outcomes.map((entry) => [entry.id, importStatusMessage(entry, policyDomain)]),
+    );
+    const last = previous.current;
+    previous.current = { policyDomain, busy, messages };
+    if (last === null || last.policyDomain !== policyDomain) return;
+    const updates = busy && !last.busy ? ["Uploading files…"] : [];
+    for (const entry of outcomes) {
+      const message = messages.get(entry.id);
+      if (message && message !== last.messages.get(entry.id)) {
+        updates.push(`${entry.fileName}: ${message}`);
+      }
+    }
+    if (updates.length > 0) announce(updates.join(" "));
+  }, [announce, busy, outcomes, policyDomain]);
+
   const selectFiles = (event) => {
     onFiles(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
@@ -273,7 +320,7 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
         "aria-label": "Select report files",
       }),
     ),
-    busy ? h("p", { role: "status", "aria-live": "polite" }, "Uploading files…") : null,
+    busy ? h("p", null, "Uploading files…") : null,
     outcomes.length === 0
       ? null
       : h(
@@ -285,7 +332,7 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
               { key: entry.id },
               h("strong", null, entry.fileName),
               entry.state === "pending"
-                ? h("p", { role: "status" }, "Uploading…")
+                ? h("p", null, "Uploading…")
                 : entry.state === "rejected"
                   ? h("p", { role: "alert" }, h("strong", null, "Rejected. "), entry.reason)
                   : importOutcomeView(entry.outcome, {
@@ -723,7 +770,12 @@ function importOutcomeView(outcome, options = {}) {
     Fragment,
     null,
     outcome.queued
-      ? h("p", { role: "status" }, h("strong", null, "Queued for parsing. "), pendingStatusCopy)
+      ? h(
+          "p",
+          isOperatorUpload ? null : { role: "status" },
+          h("strong", null, "Queued for parsing. "),
+          pendingStatusCopy,
+        )
       : h(
           "p",
           { role: "alert" },
@@ -760,31 +812,38 @@ function importOutcomeView(outcome, options = {}) {
   );
 }
 
+function parsedImportScope(importStatus, selectedPolicyDomain) {
+  const { state, reports, triageItems } = importStatus;
+  const storedDomains =
+    state === "stored" ? uniqueNonEmpty(reports.map((report) => report.policyDomain)) : [];
+  const duplicateItems = triageItems.filter((item) => item.kind === "duplicate");
+  const extraTriage = triageItems.filter(
+    (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
+  );
+  const parsedItems = state === "stored" ? [...duplicateItems, ...extraTriage] : triageItems;
+  const parsedDomains = uniqueNonEmpty([
+    ...storedDomains,
+    ...parsedItems.map((item) => item.policyDomain),
+  ]);
+  const mismatchedDomains =
+    selectedPolicyDomain === null
+      ? []
+      : parsedDomains.filter(
+          (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+        );
+  return { storedDomains, duplicateItems, extraTriage, parsedDomains, mismatchedDomains };
+}
+
 function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus) {
   if (importStatus.state === "stored") {
-    const storedDomains = uniqueNonEmpty(importStatus.reports.map((report) => report.policyDomain));
-    const duplicateItems = importStatus.triageItems.filter((item) => item.kind === "duplicate");
-    const extraTriage = importStatus.triageItems.filter(
-      (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
-    );
+    const { storedDomains, duplicateItems, extraTriage, parsedDomains, mismatchedDomains } =
+      parsedImportScope(importStatus, selectedPolicyDomain);
     const duplicateDomains = uniqueNonEmpty(duplicateItems.map((item) => item.policyDomain));
-    const extraTriageDomains = uniqueNonEmpty(extraTriage.map((item) => item.policyDomain));
-    const parsedDomains = uniqueNonEmpty([
-      ...storedDomains,
-      ...duplicateDomains,
-      ...extraTriageDomains,
-    ]);
     const parsedTypes = uniqueNonEmpty([
       ...importStatus.reports.map((report) => report.reportType),
       ...duplicateItems.map((item) => item.detectedReportType),
       ...extraTriage.map((item) => item.detectedReportType),
     ]);
-    const mismatchedDomains =
-      selectedPolicyDomain === null
-        ? []
-        : parsedDomains.filter(
-            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
-          );
     const linkedMismatchedDomains =
       selectedPolicyDomain === null
         ? []
@@ -801,7 +860,7 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
       hasMismatch
         ? h(
             "p",
-            { role: "status", "data-import-domain-mismatch": "true" },
+            { "data-import-domain-mismatch": "true" },
             h("strong", null, "Domain mismatch. "),
             includesSelectedDomain
               ? `Parsed as ${parsedTypes.join(", ")} covering ${parsedDomains.join(", ")}, including ${mismatchedDomains.join(", ")} outside the selected domain ${selectedPolicyDomain}.`
@@ -809,7 +868,7 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
           )
         : h(
             "p",
-            { role: "status" },
+            null,
             h("strong", null, "Parsed and stored. "),
             `Filed as ${parsedTypes.join(", ")} for ${storedDomains.join(", ")}.`,
           ),
@@ -831,16 +890,12 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
         ? null
         : h(
             "p",
-            { role: "status" },
+            null,
             `Additional duplicate payload items already stored: ${formatDuplicateItems(duplicateItems)}.`,
           ),
       extraTriage.length === 0
         ? null
-        : h(
-            "p",
-            { role: "status" },
-            `Additional payload items in triage: ${formatTriageItems(extraTriage)}.`,
-          ),
+        : h("p", null, `Additional payload items in triage: ${formatTriageItems(extraTriage)}.`),
       h(
         "dl",
         null,
@@ -858,16 +913,13 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
   }
 
   if (importStatus.state === "duplicate") {
-    const parsedDomains = uniqueNonEmpty(importStatus.triageItems.map((item) => item.policyDomain));
+    const { parsedDomains, mismatchedDomains } = parsedImportScope(
+      importStatus,
+      selectedPolicyDomain,
+    );
     const parsedTypes = uniqueNonEmpty(
       importStatus.triageItems.map((item) => item.detectedReportType),
     );
-    const mismatchedDomains =
-      selectedPolicyDomain === null
-        ? []
-        : parsedDomains.filter(
-            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
-          );
     const hasMismatch = mismatchedDomains.length > 0;
     return h(
       Fragment,
@@ -875,13 +927,13 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
       hasMismatch
         ? h(
             "p",
-            { role: "status", "data-import-domain-mismatch": "true" },
+            { "data-import-domain-mismatch": "true" },
             h("strong", null, "Domain mismatch (duplicate). "),
             `Parsed as ${parsedTypes.join(", ") || "report"} for ${parsedDomains.join(", ")}, not the selected domain ${selectedPolicyDomain}. An identical report is already stored under ${parsedDomains.join(", ")}.`,
           )
         : h(
             "p",
-            { role: "status" },
+            null,
             h("strong", null, "Duplicate report. "),
             parsedDomains.length > 0
               ? `Parsed as ${parsedTypes.join(", ") || "report"} for ${parsedDomains.join(", ")}; an identical report is already stored.`

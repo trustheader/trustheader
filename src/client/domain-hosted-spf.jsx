@@ -8,6 +8,7 @@ import { CopyButton } from "./copy-button.jsx";
 import { isCapabilityUnavailable, useInstanceCapabilities } from "./instance-capabilities.jsx";
 import { formatOperatorTimestamp, Timestamp } from "./presentation.jsx";
 import { Button, calloutClass, ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { useLoad } from "./surface-shared.jsx";
 
 const SPF_VIEW_STATES = Object.freeze(["pending", "active", "failed", "stale", "rollback"]);
@@ -52,6 +53,7 @@ async function loadHostedSpfState(domain, request, signal) {
 }
 
 export default function DomainHostedSpfPage({ domain, request = defaultFetch }) {
+  const announce = useStatusAnnouncement();
   const capabilities = useInstanceCapabilities();
   const dnsPublicationUnavailable = isCapabilityUnavailable(capabilities, "dns_publication");
   const normalizedDomain = normalizeDomain(domain);
@@ -202,6 +204,9 @@ export default function DomainHostedSpfPage({ domain, request = defaultFetch }) 
       setExitState({ domain: normalizedDomain, status: "ready", stagedExit });
       loaded.setData((current) =>
         current && current.state !== "absent" ? { ...current, stagedExit } : current,
+      );
+      announce(
+        "Hosted SPF exit staged. Publish and verify the portable SPF record before removing the hosted target.",
       );
       return true;
     } catch (error) {

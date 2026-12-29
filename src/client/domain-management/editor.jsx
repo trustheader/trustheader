@@ -1,5 +1,7 @@
 import { buttonVariants, StatusWord } from "@m7kni/ui";
+import { useEffect } from "react";
 import { FieldError, FormError, validationControlClass } from "../form-validation.jsx";
+import { useStatusAnnouncement } from "../status-announcer.jsx";
 import { modeDetails } from "./model.js";
 
 const controlClass =
@@ -65,7 +67,7 @@ export function IngestModeDisclosure({ domain, open, onDismiss }) {
         <button
           className={actionClass}
           type="button"
-          aria-label="Dismiss ingest mode explanation"
+          aria-label="Close ingest mode explanation"
           onClick={onDismiss}
         >
           Close
@@ -176,6 +178,14 @@ export function DomainAddForm({
   onHelpDismiss,
   validation,
 }) {
+  const announce = useStatusAnnouncement();
+  const position = batchProgress && Math.min(batchProgress.completed + 1, batchProgress.total);
+  const progress =
+    batchProgress &&
+    `Adding ${batchProgress.currentDomain} (${position} of ${batchProgress.total})…`;
+  useEffect(() => {
+    if (progress) announce(progress);
+  }, [announce, progress]);
   const disclosureDomain =
     addMode === "single" ? draftDomain : (parseBatchDomains(draftDomains).entries[0]?.domain ?? "");
   return (
@@ -318,17 +328,9 @@ export function DomainAddForm({
       ) : (
         <div className="grid justify-items-start gap-2">
           <button className={buttonVariants()} type="submit" disabled={busy}>
-            {batchProgress
-              ? `Adding ${Math.min(batchProgress.completed + 1, batchProgress.total)} of ${batchProgress.total}…`
-              : "Add domains"}
+            {batchProgress ? `Adding ${position} of ${batchProgress.total}…` : "Add domains"}
           </button>
-          {batchProgress ? (
-            <p className="text-sm text-ink-muted" role="status">
-              Adding {batchProgress.currentDomain} (
-              {Math.min(batchProgress.completed + 1, batchProgress.total)} of {batchProgress.total}
-              )…
-            </p>
-          ) : null}
+          {progress ? <p className="text-sm text-ink-muted">{progress}</p> : null}
         </div>
       )}
       <FormError feedback={validation.feedback} announcement={validation.announcement} />

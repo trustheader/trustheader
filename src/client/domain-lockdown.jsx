@@ -1,11 +1,12 @@
 import { CopyButton } from "./copy-button.jsx";
 import { Button, StatusWord } from "@m7kni/ui";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { defaultFetch } from "../shared/fetcher.ts";
 import { alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
 import { formatOperatorTimestamp } from "./presentation.jsx";
 import { calloutClass, RouteLoadingState } from "./shell-primitives.jsx";
+import { useStatusAnnouncement } from "./status-announcer.jsx";
 import { fetchJson, parameter, SurfaceError, useLoad } from "./surface-shared.jsx";
 
 const verificationCopy = {
@@ -41,19 +42,38 @@ export default function DomainLockdownPage({
       [domain, request],
     ),
   );
+  const announce = useStatusAnnouncement();
   const [verifyError, setVerifyError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const verificationRequest = useRef(null);
+  useEffect(() => () => verificationRequest.current?.abort(), []);
   const requestedSubdomain = subdomainContextFromSearch(domain, search);
 
   async function verify() {
+    const controller = new AbortController();
+    verificationRequest.current = controller;
     setBusy(true);
+    setVerifyError(null);
     try {
-      const guide = await loadGuide(request, lockdownVerifyPath(domain), { method: "POST" });
+      const guide = await loadGuide(request, lockdownVerifyPath(domain), {
+        method: "POST",
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       state.setData(guide);
+      const result = verificationCopy[guide.verification?.status];
+      announce(
+        result ? `Lockdown verification complete. ${result}.` : "Lockdown verification complete.",
+      );
     } catch (error) {
-      setVerifyError(error instanceof Error ? error.message : "Lockdown verification failed.");
+      if (!controller.signal.aborted) {
+        setVerifyError(error instanceof Error ? error.message : "Lockdown verification failed.");
+      }
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) {
+        verificationRequest.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -105,20 +125,20 @@ export default function DomainLockdownPage({
       )}
       {state.status === "loading" ? (
         <RouteLoadingState label="Loading non-sending lockdown" />
-      ) : state.status === "error" || verifyError !== null ? (
+      ) : state.status === "error" ? (
         <SurfaceError
-          detail={verifyError ?? state.detail}
-          onRetry={verifyError === null ? state.retry : undefined}
+          detail={state.detail}
+          onRetry={state.retry}
           title="The lockdown guide could not load"
         />
       ) : (
-        <LockdownGuide guide={state.data} busy={busy} onVerify={verify} />
+        <LockdownGuide guide={state.data} busy={busy} onVerify={verify} verifyError={verifyError} />
       )}
     </section>
   );
 }
 
-export function LockdownGuide({ guide, busy, onVerify }) {
+export function LockdownGuide({ guide, busy, onVerify, verifyError = null }) {
   if (!guide.eligible) {
     return (
       <>
@@ -211,6 +231,14 @@ export function LockdownGuide({ guide, busy, onVerify }) {
         >
           Verify lockdown now
         </Button>
+        {verifyError !== null && (
+          <p
+            className={calloutClass({ tone: "fail", className: "text-sm text-fail" })}
+            role="alert"
+          >
+            {verifyError}
+          </p>
+        )}
         <p className="text-sm text-ink-soft">
           The{" "}
           <a
