@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -64,6 +65,15 @@ async function openFixture(run, mutation = (route) => route.abort()) {
   }
 }
 
+async function serveEntry(page) {
+  await page.route(`${origin}${recordsPath}`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: readFileSync("index.html", "utf8"),
+    }),
+  );
+}
+
 const navFor = (page) => page.getByRole("navigation", { name: "Domain sections", exact: true });
 const liveStatus = (page) =>
   page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
@@ -99,6 +109,41 @@ const sections = [
 ];
 
 describe("domain detail in Chromium", () => {
+  it("titles the dashboard entry before mount and follows two console routes after mount", async () => {
+    await openFixture(async (page) => {
+      await serveEntry(page);
+      await page.goto(`${origin}${recordsPath}`);
+      await browserExpect(page.locator("#root")).toBeEmpty();
+      await browserExpect(page).toHaveTitle("TrustHeader");
+      await page.addScriptTag({ content: script });
+      await browserExpect(navFor(page)).toBeVisible();
+      await browserExpect(page).toHaveTitle(`Records: ${domain} | TrustHeader`);
+      await navFor(page).getByRole("link", { name: "Setup journey" }).click();
+      await browserExpect(page).toHaveURL(`${origin}${recordsPath}/journey`);
+      await browserExpect(page).toHaveTitle(`Setup journey: ${domain} | TrustHeader`);
+      await browserExpect(page.locator("head title")).toHaveCount(1);
+    });
+  }, 30_000);
+
+  it("titles the dashboard root fallback when the shell fails", async () => {
+    await openFixture(async (page) => {
+      await page.addInitScript(() => {
+        const matchMedia = window.matchMedia.bind(window);
+        window.matchMedia = (query) => {
+          if (query === "(min-width: 1024px)") throw new Error("Synthetic shell failure");
+          return matchMedia(query);
+        };
+      });
+      await serveEntry(page);
+      await page.goto(`${origin}${recordsPath}`);
+      await page.addScriptTag({ content: script });
+      await browserExpect(
+        page.getByRole("heading", { name: "Unable to open TrustHeader" }),
+      ).toBeVisible();
+      await browserExpect(page).toHaveTitle("Unable to open TrustHeader | TrustHeader");
+      await browserExpect(page.locator("head title")).toHaveCount(1);
+    });
+  }, 30_000);
   it("keeps the DNS verification failure inline past the toast timeout", async () => {
     await openFixture(async (page) => {
       await page.route(`${origin}${detailApi}/verify`, (route) =>
