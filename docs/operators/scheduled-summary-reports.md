@@ -33,13 +33,15 @@ The report is self-contained HTML: it does not require external assets (`src/fea
 Select a schedule to see its completed files. Choose the formatted summary
 artifact to download the HTML version. Downloading an artifact only reads the
 completed file; it does not alter the schedule or its scope.
-[scheduled exports](scheduled-exports.md#create-a-schedule)
 
-Email delivery uses the schedule's existing email delivery channel. When one is
-configured, the delivery payload identifies the formatted summary and includes
-download links for the generated artifacts. If no email delivery channel is configured,
-the delivery result is a permanent failure rather than a successful send
-(`src/features/exports/delivery.ts`, `src/features/exports/runner.ts`).
+When you create a schedule, choose an enabled **Email delivery channel** to send
+links to the generated files. If none is available, add an email delivery channel
+under **Alerts & notifications → Delivery channels**.
+
+To change or clear delivery, select the schedule, choose another delivery channel
+or **No email delivery**, then choose **Update email delivery**. Without an email
+delivery channel, the schedule still generates files for download and does not
+attempt email delivery.
 
 The downloadable artifact can still be present even when email delivery does
 not succeed. Treat a completed artifact and an email delivery record as
