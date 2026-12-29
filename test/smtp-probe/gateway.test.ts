@@ -58,6 +58,20 @@ describe("SMTP probe gateway", () => {
     },
   );
 
+  it("requires every resolved MX address to be public", async () => {
+    const probe = vi.fn(
+      (input: Parameters<SmtpProbeGatewayDependencies["container"]["probe"]>[0]) =>
+        Promise.resolve(probeResult(input.request)),
+    );
+    const response = await handleSmtpProbeRequest(
+      request(JSON.stringify(probeRequest())),
+      dependencies({ resolver: targetResolver("valid", ["3fff::1"]), container: { probe } }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it("reports transient address-resolution failures as unavailable", async () => {
     const response = await handleSmtpProbeRequest(
       request(JSON.stringify(probeRequest())),
@@ -227,6 +241,7 @@ function targetResolver(
     | "unsigned-tlsa"
     | "private-address"
     | "address-servfail",
+  ipv6Addresses: readonly string[] = [],
 ): Resolver {
   return {
     query(name, type): Promise<never> {
@@ -266,6 +281,13 @@ function targetResolver(
             ],
             true,
             scenario === "address-servfail" ? 2 : 0,
+          ),
+        ) as never;
+      if (type === "AAAA")
+        return Promise.resolve(
+          jsonMessage(
+            ipv6Addresses.map((data) => ({ name, type: 28, TTL: 60, data })),
+            true,
           ),
         ) as never;
       return Promise.resolve(jsonMessage([], true)) as never;
