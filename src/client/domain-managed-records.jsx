@@ -97,8 +97,9 @@ export default function DomainManagedRecordsPage({ domain }) {
           Managed records for {domain}
         </h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Changed records show the previous verified and current observed values. Restoration is
-          only offered when this service owns the record and the last verified value is unambiguous.
+          The latest comparison shows the previous verified and current observed values. Restoration
+          is only offered when this service owns the record and the last verified value is
+          unambiguous.
         </p>
         {dnsPublicationUnavailable ? (
           <p className="mt-2 text-sm text-ink-soft" data-capability-unavailable="dns_publication">
@@ -133,15 +134,18 @@ export default function DomainManagedRecordsPage({ domain }) {
           </p>
         </section>
       ) : (
-        <ManagedRecordDrift
-          domain={domain}
-          records={data.records}
-          onRestore={requestRestore}
-          restoringKey={restoringKey}
-          confirmationRecord={confirmationRecord}
-          onCancelRestore={closeConfirmation}
-          onConfirmRestore={confirmRestore}
-        />
+        <>
+          <ManagedRecordDrift
+            domain={domain}
+            records={data.records}
+            onRestore={requestRestore}
+            restoringKey={restoringKey}
+            confirmationRecord={confirmationRecord}
+            onCancelRestore={closeConfirmation}
+            onConfirmRestore={confirmRestore}
+          />
+          {data.history === undefined ? null : <ManagedRecordHistory history={data.history} />}
+        </>
       )}
       {restoreError === null ? null : (
         <section className={calloutClass({ tone: "fail" })} role="alert">
@@ -225,6 +229,47 @@ export function ManagedRecordDrift({
   );
 }
 
+export function ManagedRecordHistory({ history }) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="grid min-w-0 gap-3">
+      <h2 className="text-base font-semibold" id={headingId}>
+        Earlier DNS record changes
+      </h2>
+      <p className="text-sm text-ink-soft">
+        Read-only history from recent stored DNS snapshots, newest first. The times show when the
+        records were observed, not when they changed.
+      </p>
+      {history.length === 0 ? (
+        <p className="text-sm text-ink-soft">No earlier changes found in these snapshots.</p>
+      ) : (
+        <ol className="grid min-w-0 list-decimal gap-4 ps-6">
+          {history.map((interval) => (
+            <li className="min-w-0 space-y-4" key={interval.snapshotId}>
+              {interval.records.map((record) => (
+                <section
+                  className="grid min-w-0 gap-3 border-y border-border bg-surface px-6 py-4"
+                  key={record.recordKey}
+                >
+                  <h3 className="text-sm font-semibold">{record.recordName}</h3>
+                  <p className="text-sm text-ink-soft">
+                    <code>{record.recordType}</code> / {record.recordKind}
+                  </p>
+                  <RecordComparison
+                    previous={record.previous}
+                    current={record.current}
+                    historical
+                  />
+                </section>
+              ))}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 function RestoreConfirmation({ record, onCancel, onConfirm, busy }) {
   const ownerRef = useRef(null);
   useEffect(() => {
@@ -285,24 +330,26 @@ function RestoreConfirmation({ record, onCancel, onConfirm, busy }) {
   );
 }
 
-function RecordComparison({ previous, current }) {
+function RecordComparison({ previous, current, historical = false }) {
   const comparable = previous.state !== "unresolved" && current.state !== "unresolved";
   return (
     <div className="grid min-w-0 gap-3">
       <p className="text-xs text-ink-soft">
         {comparable
-          ? "− Previous only · + Current only"
+          ? historical
+            ? "− Earlier only · + Later only"
+            : "− Previous only · + Current only"
           : "The two observations cannot be compared because a DNS answer was unresolved."}
       </p>
       <div className="grid min-w-0 gap-5 lg:grid-cols-2">
         <RecordValue
-          title="Previous verified value"
+          title={historical ? "Earlier observed value" : "Previous verified value"}
           observation={previous}
           otherValues={comparable ? new Set(current.values) : null}
           difference="removed"
         />
         <RecordValue
-          title="Current observed value"
+          title={historical ? "Later observed value" : "Current observed value"}
           observation={current}
           otherValues={comparable ? new Set(previous.values) : null}
           difference="added"
@@ -420,14 +467,27 @@ export function managedRecordsState(value) {
     Array.isArray(value) ||
     typeof value.policyDomain !== "string" ||
     !Array.isArray(value.records) ||
-    !value.records.every(isManagedRecord)
+    !value.records.every(isManagedRecord) ||
+    (value.history !== undefined &&
+      (!Array.isArray(value.history) || !value.history.every(isHistoryInterval)))
   ) {
     return null;
   }
   return value;
 }
 
-function isManagedRecord(record) {
+function isHistoryInterval(interval) {
+  return (
+    interval !== null &&
+    typeof interval === "object" &&
+    typeof interval.snapshotId === "string" &&
+    Array.isArray(interval.records) &&
+    interval.records.length > 0 &&
+    interval.records.every(isRecordObservationPair)
+  );
+}
+
+function isRecordObservationPair(record) {
   return (
     record !== null &&
     typeof record === "object" &&
@@ -435,9 +495,15 @@ function isManagedRecord(record) {
     typeof record.recordKind === "string" &&
     typeof record.recordName === "string" &&
     typeof record.recordType === "string" &&
-    ["managed", "unmanaged"].includes(record.management) &&
     isObservation(record.previous) &&
-    isObservation(record.current) &&
+    isObservation(record.current)
+  );
+}
+
+function isManagedRecord(record) {
+  return (
+    isRecordObservationPair(record) &&
+    ["managed", "unmanaged"].includes(record.management) &&
     record.restore !== null &&
     typeof record.restore === "object" &&
     typeof record.restore.available === "boolean" &&

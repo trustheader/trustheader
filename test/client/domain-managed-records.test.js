@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import DomainManagedRecordsPage, {
   ManagedRecordDrift,
+  ManagedRecordHistory,
   managedRecordsPath,
+  managedRecordsState,
 } from "../../src/client/domain-managed-records.jsx";
 
 describe("managed-record rollback domain section", () => {
@@ -55,6 +57,24 @@ describe("managed-record rollback domain section", () => {
     expect(markup).toContain('aria-label="Copy current observed value: added"');
     expect(markup).toContain('aria-label="Copy previous verified value: removed"');
     expect(markup).toContain("The two observations cannot be compared");
+  });
+
+  it("shows earlier observations without a restore action when the latest comparison is empty", () => {
+    const historical = record("managed");
+    const data = managedRecordsState({
+      policyDomain: "example.invalid",
+      records: [],
+      history: [{ snapshotId: "older-snapshot", records: [historical] }],
+    });
+    const markup = renderToStaticMarkup(
+      createElement(ManagedRecordHistory, { history: data.history }),
+    );
+
+    expect(markup).toContain('aria-label="Copy earlier observed value: v=spf1 -all"');
+    expect(markup).toContain('aria-label="Copy later observed value: v=spf1 ~all"');
+    expect(markup).toContain(historical.previous.observedAt);
+    expect(markup).toContain(historical.current.observedAt);
+    expect(markup).not.toContain("Restore known-good value");
   });
 
   it("keeps a focusable restore status region mounted outside the confirmation dialog", () => {

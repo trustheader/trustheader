@@ -34,6 +34,7 @@ export interface ManagedRecordRestoreLedgerEntry {
 
 export interface ManagedRecordRepository {
   loadComparison(tenantId: string, domain: string): Promise<ManagedRecordComparison | null>;
+  loadRecentComparisons(tenantId: string, domain: string): Promise<readonly SnapshotComparison[]>;
   reserveOperation(input: {
     readonly operationId: string;
     readonly tenantId: string;
@@ -66,27 +67,44 @@ export interface ManagedRecordPublisher {
   }>;
 }
 
-export interface ManagedRecordDriftRow {
+interface SnapshotComparison extends ManagedRecordComparison {
+  readonly snapshotId: string;
+}
+
+interface RecordObservationPair {
   readonly recordKey: string;
   readonly recordKind: string;
   readonly recordName: string;
   readonly recordType: string;
+  readonly previous: RecordObservation;
+  readonly current: RecordObservation;
+}
+
+interface RecordObservation {
+  readonly state: ManagedRecordState;
+  readonly values: readonly string[];
+  readonly observedAt: string;
+}
+
+interface ManagedRecordHistoryInterval {
+  readonly snapshotId: string;
+  readonly records: readonly RecordObservationPair[];
+}
+
+export interface ManagedRecordDriftRow extends RecordObservationPair {
   readonly management: "managed" | "unmanaged";
-  readonly previous: {
-    readonly state: ManagedRecordState;
-    readonly values: readonly string[];
-    readonly observedAt: string;
-  };
-  readonly current: {
-    readonly state: ManagedRecordState;
-    readonly values: readonly string[];
-    readonly observedAt: string;
-  };
   readonly restore: { readonly available: boolean; readonly value: string | null };
 }
 
 export interface ManagedRecordService {
   list(tenantId: string, domain: string): Promise<readonly ManagedRecordDriftRow[]>;
+  overview(
+    tenantId: string,
+    domain: string,
+  ): Promise<{
+    readonly records: readonly ManagedRecordDriftRow[];
+    readonly history: readonly ManagedRecordHistoryInterval[];
+  }>;
   restore(input: {
     readonly tenantId: string;
     readonly domain: string;
@@ -118,6 +136,28 @@ export function createManagedRecordService(
       if (comparison === null) return [];
       assertComparisonScope(comparison, tenantId, domain);
       return comparison.records.map((record) => projectRecord(record, comparison, publishers));
+    },
+
+    async overview(tenantId, domain) {
+      const [latest, ...earlier] = await repository.loadRecentComparisons(tenantId, domain);
+      if (latest === undefined) return { records: [], history: [] };
+      assertComparisonScope(latest, tenantId, domain);
+      return {
+        records: latest.records.map((record) => projectRecord(record, latest, publishers)),
+        history: earlier.flatMap((comparison) => {
+          assertComparisonScope(comparison, tenantId, domain);
+          return comparison.records.length === 0
+            ? []
+            : [
+                {
+                  snapshotId: comparison.snapshotId,
+                  records: comparison.records.map((record) =>
+                    projectObservations(record, comparison),
+                  ),
+                },
+              ];
+        }),
+      };
     },
 
     async restore(input) {
@@ -245,11 +285,24 @@ function projectRecord(
 ): ManagedRecordDriftRow {
   const publisher = publisherFor(record, publishers, comparison.tenantId);
   return {
+    ...projectObservations(record, comparison),
+    management: publisher === undefined ? "unmanaged" : "managed",
+    restore: {
+      available: publisher !== undefined && isRestoreEligible(record),
+      value: record.previousValues[0] ?? null,
+    },
+  };
+}
+
+function projectObservations(
+  record: ManagedRecordComparisonRecord,
+  comparison: ManagedRecordComparison,
+): RecordObservationPair {
+  return {
     recordKey: managedRecordKey(record),
     recordKind: record.recordKind,
     recordName: record.recordName,
     recordType: record.recordType,
-    management: publisher === undefined ? "unmanaged" : "managed",
     previous: {
       state: record.previousState,
       values: record.previousValues,
@@ -259,10 +312,6 @@ function projectRecord(
       state: record.currentState,
       values: record.currentValues,
       observedAt: comparison.currentObservedAt,
-    },
-    restore: {
-      available: publisher !== undefined && isRestoreEligible(record),
-      value: record.previousValues[0] ?? null,
     },
   };
 }
@@ -347,43 +396,72 @@ interface SnapshotRecordRow {
   readonly answer_index: number;
 }
 
-export function createD1ManagedRecordRepository(database: D1Database): ManagedRecordRepository {
-  return {
-    async loadComparison(tenantId, domain) {
-      const headerResult = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT id, observed_at
-         FROM domain_dns_snapshot
-         WHERE tenant_id = ? AND domain = ?
-         ORDER BY observed_at DESC, id DESC
-         LIMIT 2`,
-        [domain],
-      ).all();
-      const headers = headerResult.results as unknown as SnapshotHeaderRow[];
-      const current = headers[0];
-      const previous = headers[1];
-      if (current === undefined || previous === undefined) return null;
-      const recordsResult = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT snapshot_id, record_kind, lookup_name, record_type, state, value, answer_index
-         FROM domain_dns_snapshot_record
-         WHERE tenant_id = ? AND snapshot_id IN (?, ?)
-         ORDER BY record_kind, lookup_name, record_type, answer_index`,
-        [current.id, previous.id],
-      ).all();
-      return {
+const RECENT_SNAPSHOT_LIMIT = 12;
+
+async function loadComparisons(
+  database: D1Database,
+  tenantId: string,
+  domain: string,
+  limit: number,
+): Promise<SnapshotComparison[]> {
+  const headerResult = await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT id, observed_at
+     FROM domain_dns_snapshot
+     WHERE tenant_id = ? AND domain = ?
+     ORDER BY observed_at DESC, id DESC
+     LIMIT ?`,
+    [domain, limit],
+  ).all();
+  const headers = headerResult.results as SnapshotHeaderRow[];
+  if (headers.length < 2) return [];
+  const recordsResult = await prepareTenantScoped(
+    database,
+    tenantId,
+    `SELECT snapshot_id, record_kind, lookup_name, record_type, state, value, answer_index
+     FROM domain_dns_snapshot_record
+     WHERE tenant_id = ? AND snapshot_id IN (${headers.map(() => "?").join(", ")})
+     ORDER BY record_kind, lookup_name, record_type, answer_index`,
+    headers.map(({ id }) => id),
+  ).all();
+  const bySnapshot = new Map<string, SnapshotRecordRow[]>();
+  for (const row of recordsResult.results as SnapshotRecordRow[]) {
+    const rows = bySnapshot.get(row.snapshot_id) ?? [];
+    rows.push(row);
+    bySnapshot.set(row.snapshot_id, rows);
+  }
+  return headers.slice(0, -1).flatMap((current, index) => {
+    const previous = headers[index + 1];
+    if (previous === undefined) return [];
+    return [
+      {
+        snapshotId: current.id,
         tenantId,
         domain,
         previousObservedAt: previous.observed_at,
         currentObservedAt: current.observed_at,
         records: changedRecords(
-          recordsResult.results as unknown as SnapshotRecordRow[],
-          previous.id,
-          current.id,
+          bySnapshot.get(previous.id) ?? [],
+          bySnapshot.get(current.id) ?? [],
+          index > 0,
         ),
-      };
+      },
+    ];
+  });
+}
+
+export function createD1ManagedRecordRepository(database: D1Database): ManagedRecordRepository {
+  return {
+    async loadComparison(tenantId, domain) {
+      const [comparison] = await loadComparisons(database, tenantId, domain, 2);
+      if (comparison === undefined) return null;
+      const { snapshotId: _snapshotId, ...latest } = comparison;
+      return latest;
+    },
+
+    loadRecentComparisons(tenantId, domain) {
+      return loadComparisons(database, tenantId, domain, RECENT_SNAPSHOT_LIMIT);
     },
 
     async reserveOperation(input) {
@@ -528,26 +606,43 @@ function sameLedgerEntry(value: unknown, entry: ManagedRecordRestoreLedgerEntry)
 }
 
 function changedRecords(
-  rows: readonly SnapshotRecordRow[],
-  previousId: string,
-  currentId: string,
+  previousRows: readonly SnapshotRecordRow[],
+  currentRows: readonly SnapshotRecordRow[],
+  observedOnly: boolean,
 ): readonly ManagedRecordComparisonRecord[] {
   const grouped = new Map<
     string,
     { previous: SnapshotRecordRow[]; current: SnapshotRecordRow[] }
   >();
-  for (const row of rows) {
-    const key = `${row.record_kind}\u0000${row.lookup_name}\u0000${row.record_type}`;
-    const group = grouped.get(key) ?? { previous: [], current: [] };
-    if (row.snapshot_id === previousId) group.previous.push(row);
-    if (row.snapshot_id === currentId) group.current.push(row);
-    grouped.set(key, group);
+  for (const [side, rows] of [
+    ["previous", previousRows],
+    ["current", currentRows],
+  ] as const) {
+    for (const row of rows) {
+      const key = `${row.record_kind}\u0000${row.lookup_name}\u0000${row.record_type}`;
+      const group = grouped.get(key) ?? { previous: [], current: [] };
+      group[side].push(row);
+      grouped.set(key, group);
+    }
   }
-  return [...grouped.values()].flatMap(({ previous, current }) => {
+  const keys = [...grouped.keys()].sort();
+  return keys.flatMap((key) => {
+    const group = grouped.get(key);
+    if (group === undefined) return [];
+    const { previous, current } = group;
     const reference = current[0] ?? previous[0];
     if (reference === undefined) return [];
     const previousState = aggregateState(previous);
     const currentState = aggregateState(current);
+    // A lookup that was not made or did not resolve cannot establish a historical change.
+    if (
+      observedOnly &&
+      (previous.length === 0 ||
+        current.length === 0 ||
+        previousState === "unresolved" ||
+        currentState === "unresolved")
+    )
+      return [];
     const previousValues = values(previous);
     const currentValues = values(current);
     // An RRset is unordered and resolvers rotate answers, so only a change in
