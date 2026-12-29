@@ -108,6 +108,32 @@ const sections = [
   ["/exit", "Exit and portability"],
 ];
 
+async function serveStoredMtasts(page, { discovery = "pending", mode = "testing" } = {}) {
+  const maxAge = 86400;
+  await page.route(`${origin}${domainApis.policy}`, (route) =>
+    route.fulfill({
+      json: {
+        status: "ok",
+        data: {
+          domain,
+          state: "prepared",
+          discovery,
+          policy: {
+            id: "examplepolicy",
+            revision: 1,
+            mode,
+            mx: [`mx.${domain}`],
+            maxAge,
+            body: `version: STSv1\nmode: ${mode}\nmx: mx.${domain}\nmax_age: ${maxAge}`,
+            createdAt: "2026-11-30T12:00:00.000Z",
+            publishedAt: discovery === "published" ? "2026-11-30T12:00:00.000Z" : null,
+          },
+        },
+      },
+    }),
+  );
+}
+
 describe("domain detail in Chromium", () => {
   it("titles the dashboard entry before mount and follows two console routes after mount", async () => {
     await openFixture(async (page) => {
@@ -918,6 +944,91 @@ describe("domain detail in Chromium", () => {
       },
     );
   }, 30_000);
+
+  it.each([
+    {
+      trigger: "Prepare testing policy",
+      name: "Confirm testing policy preparation",
+      description: /No DNS record is written by this action/iu,
+    },
+    {
+      trigger: "Enforce without a readable incumbent",
+      name: "Confirm enforce without incumbent",
+      description: /publicly serves an enforce policy with a max_age of 7200 seconds/iu,
+    },
+    {
+      trigger: "Confirm DNS discovery",
+      name: "Confirm published discovery",
+      description: /check the discovery TXT against this stored policy id/iu,
+    },
+    {
+      trigger: "Review address change",
+      name: "Confirm address change",
+      description: /changes the report address and requires the DNS changes shown above/iu,
+    },
+  ])(
+    "announces the consequence inside the domain dialog: $name",
+    async (scenario) => {
+      await openFixture(
+        async (page) => {
+          if (scenario.trigger === "Confirm DNS discovery") await serveStoredMtasts(page);
+          await page.goto(`${origin}${recordsPath}`);
+          if (scenario.trigger === "Enforce without a readable incumbent") {
+            await page.getByRole("spinbutton", { name: "Enforce max_age in seconds" }).fill("7200");
+          }
+          if (scenario.trigger === "Review address change") {
+            await page.getByLabel("Ingest mode", { exact: true }).selectOption("per-zone");
+            await page.getByRole("button", { name: "Preview changes", exact: true }).click();
+          }
+          await page.getByRole("button", { name: scenario.trigger, exact: true }).click();
+          const dialog = page.getByRole("alertdialog", { name: scenario.name, exact: true });
+          await browserExpect(dialog).toBeVisible();
+
+          // An inert background paragraph can still appear in DOM-derived accessibility checks.
+          const accessibility = await page.context().newCDPSession(page);
+          await browserExpect
+            .poll(async () => {
+              const { nodes } = await accessibility.send("Accessibility.getFullAXTree");
+              return (
+                nodes.find(
+                  (node) =>
+                    !node.ignored &&
+                    node.role?.value === "alertdialog" &&
+                    node.name?.value === scenario.name,
+                )?.description?.value ?? ""
+              );
+            })
+            .toMatch(scenario.description);
+        },
+        async (route) => {
+          const request = route.request();
+          if (request.method() !== "PATCH" || new URL(request.url()).pathname !== detailApi) {
+            return route.abort();
+          }
+          expect(request.postDataJSON()).toEqual({ ingestMode: "per-zone", preview: true });
+          return route.fulfill({
+            json: {
+              status: "ok",
+              data: {
+                change: {
+                  currentIngestMode: "central",
+                  requestedIngestMode: "per-zone",
+                  currentIsActive: true,
+                  requestedIsActive: true,
+                  currentReportAddress: detail.reportAddress,
+                  resultingReportAddress: `reports@${domain}`,
+                  effect: "report-address-changed",
+                  consequence: "Receivers will use the new address after DNS changes propagate.",
+                  requiredRecordChanges: [],
+                },
+              },
+            },
+          });
+        },
+      );
+    },
+    30_000,
+  );
 
   it("starts a managed-record restore confirmation on Cancel and returns to its trigger", async () => {
     await openFixture(async (page, requests) => {
