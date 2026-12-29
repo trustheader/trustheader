@@ -1,4 +1,4 @@
-import { chromium } from "@playwright/test";
+import { chromium, expect as expectPage } from "@playwright/test";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -42,6 +42,22 @@ async function mountSetup(setup) {
       return route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' });
     }
     if (url.pathname === "/api/v1/inbound/setup") {
+      if (route.request().method() === "PATCH") {
+        const receivingRoute = {
+          ...route.request().postDataJSON(),
+          updatedAt: "2026-08-19T12:01:00.000Z",
+        };
+        setup = {
+          ...setup,
+          receivingRoutes: [
+            ...setup.receivingRoutes.filter(
+              (entry) => entry.channelId !== receivingRoute.channelId,
+            ),
+            receivingRoute,
+          ],
+        };
+        return route.fulfill({ json: { status: "ok", data: { receivingRoute } } });
+      }
       return route.fulfill({ json: { status: "ok", data: setup } });
     }
     if (url.pathname === "/api/v1/inbound/signals") {
@@ -96,7 +112,7 @@ beforeAll(async () => {
         import { createRoot } from "react-dom/client";
         import InboundSetupPage from "./src/client/inbound-setup.jsx";
         const root = createRoot(document.getElementById("root"));
-        window.mountInboundSetup = () => root.render(createElement(InboundSetupPage));
+        window.mountInboundSetup = () => root.render(createElement(InboundSetupPage, { canEditRoute: true }));
       `,
       resolveDir: process.cwd(),
       loader: "jsx",
@@ -113,6 +129,75 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
+});
+
+it("saves and edits a receiving route for the selected receiving channel", async () => {
+  const setup = baseSetup(true);
+  const original = setup.channels[0];
+  const channelId = "b".repeat(32);
+  setup.channels.push({
+    ...original,
+    channelId,
+    address: "inbound+second@ingest.example.invalid",
+    providerPath: "google-workspace",
+  });
+  setup.receivingRoutes.push({
+    channelId: original.channelId,
+    receivingDomain: "first.example.invalid",
+    expectedMailboxDomains: ["mail.protection.outlook.com"],
+    approvedGatewayDomains: [],
+    updatedAt: "2026-08-19T12:00:00.000Z",
+  });
+  const page = await mountSetup(setup);
+  try {
+    const selector = page.getByRole("combobox", { name: "Receiving channel" });
+    const form = page.getByRole("form", { name: "Receiving route" });
+    const summary = page.getByRole("region", { name: "Inbound routing address" });
+    const receivingDomain = form.getByLabel("Receiving domain", { exact: true });
+    const mailboxDomains = form.getByLabel("Expected mailbox domains");
+    const gatewayDomains = form.getByLabel("Approved gateway domains");
+    const save = form.getByRole("button", { name: "Save receiving route" });
+    const isSave = (response) =>
+      new URL(response.url()).pathname === "/api/v1/inbound/setup" &&
+      response.request().method() === "PATCH";
+
+    await expectPage(receivingDomain).toHaveValue("first.example.invalid");
+    await expectPage(mailboxDomains).toHaveValue("mail.protection.outlook.com");
+    await expectPage(mailboxDomains).not.toBeEditable();
+    await selector.selectOption(channelId);
+    await expectPage(summary).toContainText("No current receiving route.");
+    await expectPage(receivingDomain).toHaveValue("");
+    await receivingDomain.fill("receiving.example.invalid");
+    await mailboxDomains.fill("mailbox.example.invalid, second-mailbox.example.invalid");
+    await gatewayDomains.fill("gateway.example.invalid");
+    const [created] = await Promise.all([page.waitForResponse(isSave), save.click()]);
+    expect(created.ok()).toBe(true);
+    expect(created.request().postDataJSON()).toEqual({
+      channelId,
+      receivingDomain: "receiving.example.invalid",
+      expectedMailboxDomains: ["mailbox.example.invalid", "second-mailbox.example.invalid"],
+      approvedGatewayDomains: ["gateway.example.invalid"],
+    });
+    await expectPage(summary).toContainText("Receiving route: receiving.example.invalid.");
+
+    await selector.selectOption(original.channelId);
+    await expectPage(receivingDomain).toHaveValue("first.example.invalid");
+    await selector.selectOption(channelId);
+    await expectPage(receivingDomain).toHaveValue("receiving.example.invalid");
+    await expectPage(gatewayDomains).toHaveValue("gateway.example.invalid");
+    await receivingDomain.fill("updated.example.invalid");
+    await gatewayDomains.fill("");
+    const [updated] = await Promise.all([page.waitForResponse(isSave), save.click()]);
+    expect(updated.ok()).toBe(true);
+    expect(updated.request().postDataJSON()).toMatchObject({
+      channelId,
+      receivingDomain: "updated.example.invalid",
+      approvedGatewayDomains: [],
+    });
+    await expectPage(summary).toContainText("Receiving route: updated.example.invalid.");
+  } finally {
+    await page.close();
+  }
 });
 
 describe("InboundSetupPage ready layout and collapsed notes", () => {
