@@ -907,11 +907,12 @@ export async function pollMailboxOnce({
 }
 
 /**
- * Starts a continuous IMAP polling loop with capped, jittered exponential backoff
- * on transient transport or intake errors.
+ * Starts a continuous IMAP polling loop that drains full batches immediately and
+ * uses capped, jittered exponential backoff on transient transport or intake errors.
  */
 export function startImapPoller({
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+  maxMessagesPerPoll = DEFAULT_MAX_MESSAGES_PER_POLL,
   maxBackoffMs = DEFAULT_MAX_BACKOFF_MS,
   random = Math.random,
   log = () => {},
@@ -924,9 +925,12 @@ export function startImapPoller({
     while (!controller.signal.aborted) {
       let failed = false;
       try {
-        const result = await pollMailboxOnce({ ...pollOptions, log });
+        const result = await pollMailboxOnce({ ...pollOptions, maxMessagesPerPoll, log });
         failed = result.retried > 0;
-        if (!failed) consecutiveFailures = 0;
+        if (!failed) {
+          consecutiveFailures = 0;
+          if (result.examined > 0 && result.examined === maxMessagesPerPoll) continue;
+        }
       } catch (error) {
         failed = true;
         log({
