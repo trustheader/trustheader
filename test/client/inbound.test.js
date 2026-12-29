@@ -133,7 +133,7 @@ describe("inbound read surfaces", () => {
       status: "ok",
       data: {
         correspondents: [correspondent("sender.invalid")],
-        quality: quality("not-assessable"),
+        quality: quality(),
         extractionLoss: extractionLoss("unavailable"),
       },
     };
@@ -341,10 +341,11 @@ describe("inbound read surfaces", () => {
 
   it("renders a tenant quality banner wherever a verdict count is shown", () => {
     const markup = renderToStaticMarkup(
-      createElement(InboundVerdictQualityBanner, { quality: quality("not-assessable") }),
+      createElement(InboundVerdictQualityBanner, { quality: quality() }),
     );
 
-    expect(markup).toContain('data-inbound-verdict-quality="not-assessable"');
+    expect(markup).toContain('data-inbound-verdict-quality="unavailable"');
+    expect(markup).toContain("not-assessable");
     expect(markup).toContain("excluded from scores and rates");
     expect(markup).toContain("Assess the original receiving hop separately.");
   });
@@ -508,18 +509,24 @@ function correspondent(domain) {
   };
 }
 
-function quality(status) {
+function quality() {
   return {
-    status,
-    qualityState: status,
-    assessedAt: "2026-08-26T10:00:00.000Z",
-    reason: "forwarded-re-evaluation",
-    remediation: "Assess the original receiving hop separately.",
-    exclusion: {
-      fromScores: status !== "assessable",
-      fromRates: status !== "assessable",
-      visible: true,
-    },
+    status: "unavailable",
+    channels: [
+      {
+        channelId: "a".repeat(32),
+        status: "not-assessable",
+        assessedAt: "2026-08-26T10:00:00.000Z",
+        reason: "forwarded-re-evaluation",
+        remediation: "Assess the original receiving hop separately.",
+        exclusion: { fromScores: true, fromRates: true, visible: true },
+      },
+    ],
+    eligiblePass: 0,
+    eligibleFail: 0,
+    excludedCount: 1,
+    eligibleObservationRate: null,
+    tenantScore: null,
   };
 }
 

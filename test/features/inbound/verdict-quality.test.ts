@@ -377,7 +377,7 @@ describe("inbound verdict quality", () => {
   it("persists a tenant state after bounded evaluation", async () => {
     const save = vi.fn<InboundAssessabilityStore["save"]>(() => Promise.resolve());
     const store: InboundAssessabilityStore = {
-      load: vi.fn(() => Promise.resolve(null)),
+      loadChannel: vi.fn<InboundAssessabilityStore["loadChannel"]>(),
       save,
     };
     const assessment = await persistInboundQuality({
@@ -402,7 +402,7 @@ describe("inbound verdict quality", () => {
       reason: "no-evaluable-evidence",
     };
     const assessment = await persistInboundNotAssessableMessage(message, {
-      load: vi.fn(() => Promise.resolve(null)),
+      loadChannel: vi.fn<InboundAssessabilityStore["loadChannel"]>(),
       save,
     });
 
@@ -518,132 +518,6 @@ describe("inbound verdict quality", () => {
       });
       sqlite.close();
     }
-  });
-
-  it("makes a stale tenant-wide assessment unavailable as soon as a second route is enabled", async () => {
-    const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec(`
-      CREATE TABLE tenant (tenant_id TEXT PRIMARY KEY);
-      CREATE TABLE inbound_assessability (
-        tenant_id TEXT PRIMARY KEY, status TEXT NOT NULL, assessed_at TEXT NOT NULL, reason TEXT,
-        receiving_channel_id TEXT
-      );
-      CREATE TABLE inbound_channel_v2 (
-        tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, opt_in_state TEXT NOT NULL
-      );
-      CREATE TABLE inbound_evidence (
-        tenant_id TEXT NOT NULL, receiving_channel_id TEXT
-      );
-      INSERT INTO tenant (tenant_id) VALUES ('tenant-a');
-      INSERT INTO inbound_assessability VALUES ('tenant-a', 'assessable', '2026-09-09T00:00:00.000Z', NULL, NULL);
-      INSERT INTO inbound_channel_v2 VALUES
-        ('tenant-a', '${"a".repeat(32)}', 'enabled'),
-        ('tenant-a', '${"b".repeat(32)}', 'enabled');
-    `);
-    const store = createD1InboundAssessabilityStore(sqliteTenantDatabase(sqlite));
-    await expect(store.load("tenant-a")).resolves.toMatchObject({
-      status: "unavailable",
-      reason: "multiple-receiving-channels",
-    });
-    sqlite.close();
-  });
-
-  it("does not return a stale assessable state when no receiving channel is enabled", async () => {
-    const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec(`
-      CREATE TABLE tenant (tenant_id TEXT PRIMARY KEY);
-      CREATE TABLE inbound_assessability (
-        tenant_id TEXT PRIMARY KEY, status TEXT NOT NULL, assessed_at TEXT NOT NULL, reason TEXT,
-        receiving_channel_id TEXT
-      );
-      CREATE TABLE inbound_channel_v2 (
-        tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, opt_in_state TEXT NOT NULL
-      );
-      CREATE TABLE inbound_evidence (
-        tenant_id TEXT NOT NULL, receiving_channel_id TEXT
-      );
-      INSERT INTO tenant (tenant_id) VALUES ('tenant-a');
-      INSERT INTO inbound_assessability VALUES ('tenant-a', 'assessable', '2026-09-09T00:00:00.000Z', NULL, NULL);
-    `);
-    const store = createD1InboundAssessabilityStore(sqliteTenantDatabase(sqlite));
-    await expect(store.load("tenant-a")).resolves.toMatchObject({
-      status: "unavailable",
-      reason: "receiving-route-unavailable",
-    });
-    sqlite.close();
-  });
-
-  it("does not let historical NULL evidence override a current explicitly attributed route", async () => {
-    const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec(`
-      CREATE TABLE tenant (tenant_id TEXT PRIMARY KEY);
-      CREATE TABLE inbound_assessability (
-        tenant_id TEXT PRIMARY KEY, status TEXT NOT NULL, assessed_at TEXT NOT NULL, reason TEXT,
-        receiving_channel_id TEXT
-      );
-      CREATE TABLE inbound_channel_v2 (
-        tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, opt_in_state TEXT NOT NULL
-      );
-      CREATE TABLE monitored_domain (
-        tenant_id TEXT NOT NULL, domain TEXT NOT NULL, is_active INTEGER NOT NULL
-      );
-      CREATE TABLE inbound_receiving_route_v2 (
-        tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, receiving_domain TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
-      CREATE TABLE inbound_evidence (
-        tenant_id TEXT NOT NULL, receiving_channel_id TEXT
-      );
-      INSERT INTO tenant (tenant_id) VALUES ('tenant-a');
-      INSERT INTO inbound_assessability VALUES ('tenant-a', 'assessable', '2026-09-09T01:00:00.000Z', NULL, '${"a".repeat(32)}');
-      INSERT INTO inbound_channel_v2 VALUES ('tenant-a', '${"a".repeat(32)}', 'enabled');
-      INSERT INTO monitored_domain VALUES ('tenant-a', 'route.example.invalid', 1);
-      INSERT INTO inbound_receiving_route_v2 VALUES ('tenant-a', '${"a".repeat(32)}', 'route.example.invalid', '2026-09-09T00:00:00.000Z');
-      INSERT INTO inbound_evidence VALUES ('tenant-a', NULL);
-    `);
-    const store = createD1InboundAssessabilityStore(sqliteTenantDatabase(sqlite));
-    await expect(store.load("tenant-a")).resolves.toMatchObject({
-      status: "assessable",
-      reason: null,
-    });
-    sqlite.close();
-  });
-
-  it("requires the current assessable state to match its enabled channel and route version", async () => {
-    const sqlite = new DatabaseSync(":memory:");
-    sqlite.exec(`
-      CREATE TABLE tenant (tenant_id TEXT PRIMARY KEY);
-      CREATE TABLE inbound_assessability (
-        tenant_id TEXT PRIMARY KEY, status TEXT NOT NULL, assessed_at TEXT NOT NULL, reason TEXT,
-        receiving_channel_id TEXT
-      );
-      CREATE TABLE inbound_channel_v2 (
-        tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, opt_in_state TEXT NOT NULL
-      );
-      CREATE TABLE monitored_domain (
-        tenant_id TEXT NOT NULL, domain TEXT NOT NULL, is_active INTEGER NOT NULL
-      );
-      CREATE TABLE inbound_receiving_route_v2 (
-        tenant_id TEXT NOT NULL, channel_id TEXT NOT NULL, receiving_domain TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
-      INSERT INTO tenant (tenant_id) VALUES ('tenant-a');
-      INSERT INTO inbound_channel_v2 VALUES ('tenant-a', '${"a".repeat(32)}', 'enabled');
-      INSERT INTO monitored_domain VALUES ('tenant-a', 'route.example.invalid', 1);
-      INSERT INTO inbound_receiving_route_v2 VALUES ('tenant-a', '${"a".repeat(32)}', 'route.example.invalid', '2026-09-09T01:00:00.000Z');
-      INSERT INTO inbound_assessability VALUES ('tenant-a', 'assessable', '2026-09-09T00:00:00.000Z', NULL, '${"b".repeat(32)}');
-    `);
-    const store = createD1InboundAssessabilityStore(sqliteTenantDatabase(sqlite));
-    await expect(store.load("tenant-a")).resolves.toMatchObject({
-      status: "unavailable",
-      reason: "unattributed-inbound-message",
-    });
-    sqlite
-      .prepare("UPDATE inbound_assessability SET receiving_channel_id = ? WHERE tenant_id = ?")
-      .run("a".repeat(32), "tenant-a");
-    await expect(store.load("tenant-a")).resolves.toMatchObject({
-      status: "unavailable",
-      reason: "receiving-route-unavailable",
-    });
-    sqlite.close();
   });
 
   it("bounds hostile MX/header values before retaining evidence", () => {

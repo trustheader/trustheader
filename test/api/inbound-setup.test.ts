@@ -28,7 +28,6 @@ const channel: InboundChannel = {
 describe("inbound setup API", () => {
   it("states unavailable extraction loss before a channel is configured", async () => {
     const store = channelStore({
-      load: vi.fn(() => Promise.resolve(null)),
       list: vi.fn(() => Promise.resolve([])),
     });
     const response = await handle(request("/api/v1/inbound/setup"), {
@@ -57,7 +56,6 @@ describe("inbound setup API", () => {
 
   it("states the body-discard boundary before an address is issued", async () => {
     const store = channelStore({
-      load: vi.fn(() => Promise.resolve(null)),
       list: vi.fn(() => Promise.resolve([])),
     });
     const response = await handle(request("/api/v1/inbound/setup"), dependencies(store));
@@ -299,7 +297,6 @@ describe("inbound setup API", () => {
 
 function channelStore(overrides: Partial<InboundChannelStore> = {}) {
   return {
-    load: vi.fn(() => Promise.resolve(channel)),
     list: vi.fn(() => Promise.resolve([channel])),
     listReceivingRoutes: vi.fn(() => Promise.resolve([])),
     enable: vi.fn(() => Promise.resolve(channel)),
@@ -307,7 +304,6 @@ function channelStore(overrides: Partial<InboundChannelStore> = {}) {
     saveReceivingRoute: vi.fn(() => Promise.resolve(null)),
     ...overrides,
   } as unknown as InboundChannelStore & {
-    readonly load: ReturnType<typeof vi.fn>;
     readonly enable: ReturnType<typeof vi.fn>;
   };
 }

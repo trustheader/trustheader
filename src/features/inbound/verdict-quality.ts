@@ -125,7 +125,7 @@ export interface InboundAssessabilityState {
 }
 
 export interface InboundAssessabilityStore {
-  load(tenantId: string): Promise<InboundAssessabilityState | null>;
+  loadChannel(tenantId: string, channelId: string): Promise<InboundAssessabilityState>;
   save(
     tenantId: string,
     assessment: InboundQualityAssessment,
@@ -457,9 +457,7 @@ export async function persistInboundNotAssessableMessage(
 
 export function createD1InboundAssessabilityStore(
   database: TenantDatabase,
-): InboundAssessabilityStore & {
-  loadChannel(tenantId: string, channelId: string): Promise<InboundAssessabilityState>;
-} {
+): InboundAssessabilityStore {
   return {
     async loadChannel(tenantId, channelId) {
       const row = await prepareTenantScoped(
@@ -492,73 +490,6 @@ export function createD1InboundAssessabilityStore(
       if (
         Date.parse(record.route_updated_at) > Date.parse(state.assessedAt) ||
         !Number.isFinite(Date.parse(record.route_updated_at))
-      ) {
-        return unavailableAssessability(tenantId, "receiving-route-unavailable");
-      }
-      return state;
-    },
-    async load(tenantId) {
-      const enabledChannels = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT channel_id
-           FROM inbound_channel_v2
-          WHERE tenant_id = ? AND opt_in_state = 'enabled'
-          LIMIT 2`,
-      ).all();
-      const channelIds = enabledChannels.results.map((row) =>
-        row !== null && typeof row === "object" && !Array.isArray(row)
-          ? (row as Record<string, unknown>).channel_id
-          : null,
-      );
-      if (channelIds.length !== 1 || typeof channelIds[0] !== "string") {
-        return unavailableAssessability(
-          tenantId,
-          channelIds.length > 1 ? "multiple-receiving-channels" : "receiving-route-unavailable",
-        );
-      }
-      const channelId = channelIds[0];
-      const row = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT tenant_id, status, assessed_at, reason, receiving_channel_id
-           FROM inbound_assessability
-          WHERE tenant_id = ?
-          LIMIT 1`,
-      ).first();
-      if (row === null) return null;
-      if (
-        typeof row !== "object" ||
-        Array.isArray(row) ||
-        (row as Record<string, unknown>).receiving_channel_id !== channelId
-      ) {
-        return unavailableAssessability(tenantId, "unattributed-inbound-message");
-      }
-      const state = assessabilityFromRow(row, tenantId);
-      if (state.status !== "assessable") return state;
-      const route = await prepareTenantScoped(
-        database,
-        tenantId,
-        `SELECT route.updated_at
-           FROM inbound_receiving_route_v2 AS route
-           JOIN monitored_domain AS domain
-             ON domain.tenant_id = route.tenant_id
-            AND domain.domain = route.receiving_domain
-            AND domain.is_active = 1
-          WHERE route.tenant_id = ? AND route.channel_id = ?`,
-        [channelId],
-      ).first();
-      const routeUpdatedAt =
-        route !== null && typeof route === "object" && !Array.isArray(route)
-          ? (route as Record<string, unknown>).updated_at
-          : null;
-      if (
-        route === null ||
-        typeof route !== "object" ||
-        Array.isArray(route) ||
-        typeof routeUpdatedAt !== "string" ||
-        Number.isNaN(Date.parse(routeUpdatedAt)) ||
-        Date.parse(routeUpdatedAt) > Date.parse(state.assessedAt)
       ) {
         return unavailableAssessability(tenantId, "receiving-route-unavailable");
       }
@@ -617,10 +548,7 @@ export function createD1InboundAssessabilityStore(
 
 function unavailableAssessability(
   tenantId: string,
-  reason:
-    | "multiple-receiving-channels"
-    | "receiving-route-unavailable"
-    | "unattributed-inbound-message",
+  reason: "receiving-route-unavailable" | "unattributed-inbound-message",
 ): InboundAssessabilityState {
   return Object.freeze({
     tenantId,
