@@ -38,6 +38,15 @@ jobs:
           package-manager-cache: false
       - uses: rknightion/.github/.github/actions/setup-just@5219cef42be4ef05913f17b3a601b6abf7e1f003 # v1.69.13
       - run: just setup
+      - name: Install component-browser test runtime
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          install_browser() {
+            # Hosted runners provide the system libraries; keep checkout code unprivileged.
+            timeout --kill-after=10s 180s ./node_modules/.bin/playwright install --only-shell chromium
+          }
+          install_browser || install_browser
       - name: Run the selected unit tests and require a pass
         env:
           TEST_PATH: ${{ inputs.package }}
