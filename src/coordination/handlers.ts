@@ -85,6 +85,7 @@ import { createResolver } from "../shared/resolver";
 import type { ChunkResult, LeaseKind, LeaseKindHandler } from "../shared/types";
 import {
   createD1DkimSelectorDatabase,
+  createD1MonitoredDkimSelectorStore,
   listDkimSelectorObservations,
   persistDkimKeyObservations,
 } from "../storage/dkim-selectors";
@@ -453,6 +454,13 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             requiresExternalAuthorization(domain, env.REPORTING_DOMAIN)
               ? [createExternalAuthorizationRecord(domain, env.REPORTING_DOMAIN).name]
               : [];
+          const monitoredSelectors = await resolveBeforeAbort(
+            () =>
+              fromAssessmentD1(() =>
+                createD1MonitoredDkimSelectorStore(env.DB).list(ctx.tenantId, domain),
+              ),
+            deadline.signal,
+          );
           const snapshot = await captureDomainDnsSnapshot({
             tenantId: ctx.tenantId,
             domain,
@@ -461,9 +469,10 @@ function createAssessmentHandler(env: LeaseHandlerEnvironment): LeaseKindHandler
             observedAt: new Date().toISOString(),
             resolver,
             reportingDomain: env.REPORTING_DOMAIN,
-            dkimSelectors: (assessmentInputs.dkimSelectorObservations ?? []).map(
-              (observation) => observation.selector,
-            ),
+            dkimSelectors: [
+              ...monitoredSelectors,
+              ...(assessmentInputs.dkimSelectorObservations ?? []).map(({ selector }) => selector),
+            ],
             externalAuthorizationNames,
           });
           deadline.signal.throwIfAborted();

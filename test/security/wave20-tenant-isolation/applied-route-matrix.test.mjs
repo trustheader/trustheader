@@ -112,8 +112,8 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
 
   it.each([
     ["viewer", 64],
-    ["operator", 116],
-    ["admin", 131],
+    ["operator", 118],
+    ["admin", 133],
   ])("checks every route as %s", async (role, count) => {
     const {
       sqlite,
@@ -130,7 +130,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const access = { ...READ_ACCESS, ...CHANGE_ACCESS };
       const probes = [...foreignAndCollectionProbes(identifiers), ...createOnlyProbes()];
-      expect(Object.keys(access)).toHaveLength(131);
+      expect(Object.keys(access)).toHaveLength(133);
       expect(probes.map((p) => p.key).sort()).toEqual(Object.keys(access).sort());
       expect(API_V1_ROUTES.map(routeKey).sort()).toEqual(Object.keys(access).sort());
       const caller =
@@ -176,6 +176,62 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
         expect(result.foreignMarkerCount, probe.key).toBe(0);
       }
     } finally {
+      sqlite.close();
+    }
+  });
+
+  it("monitors operator-added DKIM selectors in snapshots until removed", async () => {
+    const { sqlite, env, verification } = await fixture();
+    const path = `/api/v1/dkim-keys?policyDomain=${SHARED_DOMAIN}`;
+    const selector = "rotation.next";
+    const lookupName = `${selector}._domainkey.${SHARED_DOMAIN}`;
+    const queries = [];
+    vi.stubGlobal("fetch", async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const name = url.searchParams.get("name");
+      const type = url.searchParams.get("type");
+      queries.push({ name, type });
+      return Response.json({ Status: 3 });
+    });
+    try {
+      const call = (method, target, body) =>
+        executeRequest(request(method, target, body), env, verification);
+      const add = await call("POST", path, { selector: " Rotation.Next " });
+      expect(add.status).toBe(200);
+      expect(queries).toEqual([]);
+
+      const list = async () => JSON.parse((await call("GET", path)).body).data;
+      expect((await list()).monitoredSelectors).toEqual([selector]);
+      const provenance = sqlite.prepare(
+        `SELECT selector, discovered_by FROM dkim_selector_provenance
+         WHERE tenant_id = ? AND policy_domain = ?`,
+      );
+      expect(provenance.all(TENANT_A, SHARED_DOMAIN)).toEqual([
+        { selector, discovered_by: "operator" },
+      ]);
+      expect(provenance.all(TENANT_B, SHARED_DOMAIN)).toEqual([]);
+
+      const verifyPath = `/api/v1/domains/${SHARED_DOMAIN}/verify`;
+      expect((await call("POST", verifyPath)).status).toBe(200);
+      expect(
+        queries
+          .filter(({ name }) => name === lookupName)
+          .map(({ type }) => type)
+          .sort(),
+      ).toEqual(["CNAME", "TXT"]);
+      const stored = async () => (await list()).keys.find((key) => key.selector === selector);
+      expect(await stored()).toMatchObject({ lookupName, state: "absent" });
+
+      expect((await call("DELETE", `${path}&selector=${selector}`)).status).toBe(200);
+      expect((await list()).monitoredSelectors).toEqual([]);
+      expect(provenance.all(TENANT_A, SHARED_DOMAIN)).toEqual([]);
+      queries.length = 0;
+      expect((await call("POST", verifyPath)).status).toBe(200);
+      expect(queries.length).toBeGreaterThan(0);
+      expect(queries.some(({ name }) => name === lookupName)).toBe(false);
+      expect(await stored()).toMatchObject({ lookupName, state: "absent" });
+    } finally {
+      vi.unstubAllGlobals();
       sqlite.close();
     }
   });
@@ -474,7 +530,7 @@ describe("Wave 20 exhaustive applied tenant-isolation proof", () => {
     try {
       const foreignProbes = foreignAndCollectionProbes(identifiers);
       const createProbes = createOnlyProbes();
-      expect(foreignProbes).toHaveLength(120);
+      expect(foreignProbes).toHaveLength(122);
       expect(createProbes).toHaveLength(11);
       expect([...foreignProbes, ...createProbes].map(({ key }) => key).sort()).toEqual(
         API_V1_ROUTES.map(routeKey).sort(),
@@ -948,6 +1004,20 @@ function foreignAndCollectionProbes(ids) {
     get("/api/v1/registration", 200),
     get(`/api/v1/dependencies?policyDomain=${SHARED_DOMAIN}`, 200),
     get(`/api/v1/dkim-keys?policyDomain=${SHARED_DOMAIN}`, 200),
+    foreignJson(
+      "POST",
+      `/api/v1/dkim-keys?policyDomain=${FOREIGN_DOMAIN}`,
+      `/api/v1/dkim-keys?policyDomain=${ABSENT_DOMAIN}`,
+      { selector: "user-selected" },
+      undefined,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
+    foreignRequest(
+      "DELETE",
+      `/api/v1/dkim-keys?policyDomain=${FOREIGN_DOMAIN}&selector=user-selected`,
+      `/api/v1/dkim-keys?policyDomain=${ABSENT_DOMAIN}&selector=user-selected`,
+      [FOREIGN_DOMAIN, ABSENT_DOMAIN],
+    ),
     get(`/api/v1/reporter-coverage?policyDomain=${SHARED_DOMAIN}`, 200),
     get(`/api/v1/subdomains?policyDomain=${SHARED_DOMAIN}`, 200),
     get(`/api/v1/spf-activity?policyDomain=${SHARED_DOMAIN}&rangeDays=30`, 200),

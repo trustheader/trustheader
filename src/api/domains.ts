@@ -42,6 +42,7 @@ import {
 } from "../security/access";
 import type { Resolver } from "../shared/resolver";
 import type { MonitoredDomainRow } from "../shared/types";
+import type { MonitoredDkimSelectorStore } from "../storage/dkim-selectors";
 import { apiInvalidRequest, apiMethodNotAllowed } from "./contract";
 import {
   apiAccessErrorResponse,
@@ -70,6 +71,7 @@ export interface DomainHandlerDependencies {
   readonly cleanup?: DomainCleanupStore;
   readonly authorizationDns?: Pick<ReportAuthorizationDnsService, "reconcile">;
   readonly createVerificationResolver?: () => Resolver;
+  readonly monitoredDkimSelectors?: MonitoredDkimSelectorStore;
   readonly persistDkimKeyObservations?: (snapshot: DomainDnsSnapshot) => Promise<void>;
   readonly loadDelegationExitBundle?: (
     tenantId: string,
@@ -880,6 +882,10 @@ async function captureAndPersist(
     row.report_token,
     reportingDomain,
   );
+  const monitoredSelectors = await dependencies.monitoredDkimSelectors?.list(
+    dependencies.tenantId,
+    row.domain,
+  );
   const snapshot = await captureDomainDnsSnapshot({
     tenantId: dependencies.tenantId,
     domain: row.domain,
@@ -887,6 +893,7 @@ async function captureAndPersist(
     observedAt: (dependencies.now?.() ?? new Date()).toISOString(),
     resolver: createResolver(),
     reportingDomain,
+    dkimSelectors: monitoredSelectors ?? [],
     externalAuthorizationNames: required
       .filter((record) => record.kind === "external-authorization")
       .map((record) => record.name),

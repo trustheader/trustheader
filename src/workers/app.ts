@@ -137,6 +137,7 @@ import type { IngestMessage } from "../shared/types";
 import type { ArchiveBucket } from "../storage/archive";
 import {
   createD1DkimKeyObservationDatabase,
+  createD1MonitoredDkimSelectorStore,
   createDkimKeyObservationStore,
   persistDkimKeyObservations,
 } from "../storage/dkim-selectors";
@@ -610,6 +611,7 @@ export async function handleAppRequest(
       dkimKeys: createDkimKeyObservationStore(
         createD1DkimKeyObservationDatabase(env.DB as D1Database),
       ),
+      monitoredDkimSelectors: createD1MonitoredDkimSelectorStore(env.DB),
       persistDkimKeyObservations: (snapshot) =>
         persistDkimKeyObservations(env.DB as D1Database, snapshot),
       subdomains: createD1SubdomainObservationRepository(env.DB as D1Database),

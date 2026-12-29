@@ -2920,7 +2920,7 @@
     "/api/v1/dkim-keys": {
       "get": {
         "operationId": "getDkimKeys",
-        "description": "Returns persisted DKIM selector and delegation observations for one tenant-owned policy domain.",
+        "description": "Returns stored DKIM observations and operator-monitored selectors for one policy domain.",
         "parameters": [
           {
             "$ref": "#/components/parameters/PolicyDomain"
@@ -2941,12 +2941,18 @@
                       "properties": {
                         "data": {
                           "type": "object",
-                          "required": ["keys"],
+                          "required": ["keys", "monitoredSelectors"],
                           "properties": {
                             "keys": {
                               "type": "array",
                               "items": {
                                 "type": "object"
+                              }
+                            },
+                            "monitoredSelectors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
                               }
                             }
                           }
@@ -2961,6 +2967,45 @@
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
+        }
+      },
+      "post": {
+        "operationId": "addMonitoredDkimSelector",
+        "description": "Registers a selector for future DNS snapshots of a monitored domain. Requires operator access.",
+        "parameters": [{ "$ref": "#/components/parameters/PolicyDomain" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["selector"],
+                "additionalProperties": false,
+                "properties": { "selector": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The selector is registered for monitoring." },
+          "default": { "$ref": "#/components/responses/ApiError" }
+        }
+      },
+      "delete": {
+        "operationId": "removeMonitoredDkimSelector",
+        "description": "Removes an operator registration without deleting observations. Requires operator access.",
+        "parameters": [
+          { "$ref": "#/components/parameters/PolicyDomain" },
+          {
+            "name": "selector",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "The selector has no operator registration." },
+          "default": { "$ref": "#/components/responses/ApiError" }
         }
       }
     },

@@ -779,6 +779,14 @@ describe("TenantCoordinator dispatch invariants", () => {
                  'central', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1)`,
       )
       .run();
+    await database
+      .prepare(
+        `INSERT INTO dkim_selector_provenance
+           (tenant_id, policy_domain, selector, discovered_by, first_recorded_at)
+         VALUES (?, ?, ?, 'operator', ?)`,
+      )
+      .bind("default", "scheduled.invalid", "operator.next", "2026-08-19T00:00:00.000Z")
+      .run();
     const fetchSpy = mockEmptyDnsResponses();
     const detect = vi.fn(async (tenantId: string, domain: string) => {
       return database
@@ -822,18 +830,30 @@ describe("TenantCoordinator dispatch invariants", () => {
 
       expect(snapshots.results).toHaveLength(1);
       expect(snapshots.results[0]).toMatchObject({ trigger: "scheduled" });
+      const selectorRecords = await database
+        .prepare(
+          `SELECT record_type, state FROM domain_dns_snapshot_record
+           WHERE tenant_id = ? AND lookup_name = ? AND selector_key = ? ORDER BY record_type`,
+        )
+        .bind("default", "operator.next._domainkey.scheduled.invalid", "operator.next")
+        .all();
+      expect(selectorRecords.results).toEqual([
+        { record_type: "CNAME", state: "absent" },
+        { record_type: "TXT", state: "absent" },
+      ]);
       expect(detect).toHaveBeenCalledExactlyOnceWith("default", "scheduled.invalid");
       await expect(detect.mock.results[0]?.value).resolves.toBe(1);
       expect(runs.results).toHaveLength(1);
     } finally {
       fetchSpy.mockRestore();
-      await database
-        .prepare(
-          `DELETE FROM monitored_domain
-           WHERE tenant_id = ? AND domain = ?`,
-        )
-        .bind("default", "scheduled.invalid")
-        .run();
+      await database.batch([
+        database
+          .prepare("DELETE FROM dkim_selector_provenance WHERE tenant_id = ? AND policy_domain = ?")
+          .bind("default", "scheduled.invalid"),
+        database
+          .prepare("DELETE FROM monitored_domain WHERE tenant_id = ? AND domain = ?")
+          .bind("default", "scheduled.invalid"),
+      ]);
     }
   }, 15_000);
 

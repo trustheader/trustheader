@@ -1,6 +1,75 @@
 import { parseDkimRecord } from "../assessment/checks/dkim/record";
+import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import type { DomainDnsSnapshot, DomainDnsSnapshotRecord } from "../domains/snapshot";
 import type { ReportInclusionOrigin } from "../shared/types";
+
+// Leave room in the snapshot's bounded probe list for report and catalogue selectors.
+const MAX_MONITORED_DKIM_SELECTORS = 32;
+
+/** The durable operator registrations, separate from immutable DNS observations. */
+export interface MonitoredDkimSelectorStore {
+  list(tenantId: string, domain: string): Promise<readonly string[]>;
+  add(
+    tenantId: string,
+    domain: string,
+    selector: string,
+    at: string,
+  ): Promise<"added" | "report-observed" | "unavailable">;
+  remove(tenantId: string, domain: string, selector: string): Promise<void>;
+}
+
+export function createD1MonitoredDkimSelectorStore(
+  database: TenantDatabase,
+): MonitoredDkimSelectorStore {
+  return {
+    async list(tenantId, domain) {
+      const { results } = await prepareTenantScoped(
+        database,
+        tenantId,
+        `SELECT selector FROM dkim_selector_provenance
+         WHERE tenant_id = ? AND policy_domain = ? AND discovered_by = 'operator'
+         ORDER BY selector`,
+        [domain],
+      ).all();
+      return (results as { selector: string }[]).map(({ selector }) => selector);
+    },
+    async add(tenantId, domain, selector, at) {
+      // Check domain membership and the probe budget in the write itself. Neither a racing
+      // domain removal nor two simultaneous registrations can leave an out-of-budget row.
+      const row = (await prepareTenantScoped(
+        database,
+        tenantId,
+        `WITH scoped_domain AS (
+           SELECT tenant_id, domain FROM monitored_domain WHERE tenant_id = ? AND domain = ?
+         )
+         INSERT INTO dkim_selector_provenance
+           (tenant_id, policy_domain, selector, discovered_by, first_recorded_at)
+         SELECT tenant_id, domain, ?, 'operator', ?
+         FROM scoped_domain
+         WHERE (SELECT COUNT(*) FROM dkim_selector_provenance
+                WHERE tenant_id = scoped_domain.tenant_id AND policy_domain = scoped_domain.domain
+                  AND discovered_by = 'operator' AND selector <> ?) < ?
+         ON CONFLICT (tenant_id, policy_domain, selector) DO UPDATE
+         SET discovered_by = CASE WHEN dkim_selector_provenance.discovered_by = 'catalogue'
+                                  THEN excluded.discovered_by
+                                  ELSE dkim_selector_provenance.discovered_by END
+         RETURNING discovered_by`,
+        [domain, selector, at, selector, MAX_MONITORED_DKIM_SELECTORS],
+      ).first()) as { discovered_by: "operator" | "observed-in-report" } | null;
+      if (row === null) return "unavailable";
+      return row.discovered_by === "operator" ? "added" : "report-observed";
+    },
+    async remove(tenantId, domain, selector) {
+      await prepareTenantScoped(
+        database,
+        tenantId,
+        `DELETE FROM dkim_selector_provenance
+         WHERE tenant_id = ? AND policy_domain = ? AND selector = ? AND discovered_by = 'operator'`,
+        [domain, selector],
+      ).run();
+    },
+  };
+}
 
 export interface DkimSelectorObservation {
   readonly domain: string;
