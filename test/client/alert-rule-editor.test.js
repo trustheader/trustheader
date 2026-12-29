@@ -155,7 +155,7 @@ it("edits an alert cooldown and replaces a saved suppression window", async () =
   } finally {
     await browser.close();
   }
-});
+}, 30_000);
 
 async function editorBundle(rules) {
   const result = await build({

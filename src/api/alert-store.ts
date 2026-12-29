@@ -493,6 +493,10 @@ function mergedRule(
     ...(patch.scope === undefined ? {} : { scope: patch.scope }),
     ...(patch.channelIds === undefined ? {} : { channelIds: patch.channelIds }),
     ...(patch.threshold === undefined ? {} : { threshold: patch.threshold }),
+    ...(patch.dedupeWindowSeconds === undefined
+      ? {}
+      : { dedupeWindowSeconds: patch.dedupeWindowSeconds }),
+    ...(patch.suppressions === undefined ? {} : { suppressions: patch.suppressions }),
     parameters: {
       ...current.config.parameters,
       ...patch.parameters,

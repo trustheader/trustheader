@@ -10052,6 +10052,19 @@
             "type": "number",
             "minimum": 0
           },
+          "dedupeWindowSeconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2592000,
+            "description": "Repeat cooldown in seconds. Zero disables the repeat cooldown."
+          },
+          "suppressions": {
+            "type": "array",
+            "description": "Replaces all suppression windows. An empty array clears them. Each start must precede its end. Use UTC timestamps ending in Z with seconds and optional millisecond precision. Omit domains to cover the whole rule; if provided, select at least one policy domain.",
+            "items": {
+              "$ref": "#/components/schemas/AlertSuppression"
+            }
+          },
           "parameters": {
             "$ref": "#/components/schemas/AlertParameters"
           }

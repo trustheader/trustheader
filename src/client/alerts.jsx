@@ -10,7 +10,11 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isValidAlertChannelTarget } from "../alerting/channels/target.ts";
-import { alertRule, alertRuleDisplayName } from "../alerting/rule-catalogue.ts";
+import {
+  alertRule,
+  alertRuleDisplayName,
+  MAX_ALERT_COOLDOWN_SECONDS,
+} from "../alerting/rule-catalogue.ts";
 import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { AlertDialog, closeAlertDialog } from "./alert-dialog.jsx";
@@ -111,6 +115,10 @@ export function buildRulePatch(draft) {
     scope: draft.scope,
     channelIds: draft.channelIds,
     threshold,
+    ...(draft.dedupeWindowSeconds === undefined
+      ? {}
+      : { dedupeWindowSeconds: draft.dedupeWindowSeconds }),
+    ...(draft.suppressions === undefined ? {} : { suppressions: draft.suppressions }),
     parameters: draft.parameters,
   };
 }
@@ -989,6 +997,20 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
   const [selectedDomains, setSelectedDomains] = useState(allDomains ? [] : rule.config.scope);
   const [channelIds, setChannelIds] = useState(rule.config.channelIds);
   const [threshold, setThreshold] = useState(String(rule.config.threshold));
+  const savedCooldown = String(rule.config.dedupeWindowSeconds ?? "");
+  const [cooldown, setCooldown] = useState(savedCooldown);
+  const savedWindows = rule.config.suppressions ?? [];
+  const [editedWindows, setEditedWindows] = useState(null);
+  const windows =
+    editedWindows ??
+    savedWindows.map((window, id) => ({
+      ...window,
+      id,
+      startsAt: window.startsAt.slice(0, -1),
+      endsAt: window.endsAt.slice(0, -1),
+    }));
+  const nextWindowId = useRef(savedWindows.length);
+  const domainInventory = useLoad(tenantWide || fixedDomain ? null : loadDomains);
   const [draftParameters, setDraftParameters] = useState({});
   const [errors, setErrors] = useState(/** @type {Record<string,string>} */ ({}));
   const [busy, setBusy] = useState(false);
@@ -1038,6 +1060,33 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
     if (threshold.trim() === "" || !Number.isFinite(Number(threshold)) || Number(threshold) < 0) {
       invalid.threshold = "Enter a threshold of zero or more.";
     }
+    const cooldownSeconds = cooldown === savedCooldown ? undefined : Number(cooldown);
+    if (
+      cooldownSeconds !== undefined &&
+      (cooldown.trim() === "" ||
+        !Number.isSafeInteger(cooldownSeconds) ||
+        cooldownSeconds < 0 ||
+        cooldownSeconds > MAX_ALERT_COOLDOWN_SECONDS)
+    ) {
+      invalid.cooldown = "Enter a whole number of seconds from 0 to 2,592,000 (30 days).";
+    }
+    const suppressions = editedWindows?.flatMap(({ id, startsAt, endsAt, domains }) => {
+      const start = Date.parse(`${startsAt}Z`);
+      const end = Date.parse(`${endsAt}Z`);
+      if (!startsAt || !Number.isFinite(start))
+        invalid[`start-${id}`] = "Enter a start date and time.";
+      if (!endsAt || !Number.isFinite(end)) invalid[`end-${id}`] = "Enter an end date and time.";
+      else if (start >= end) invalid[`end-${id}`] = "The end must be after the start.";
+      if (domains?.length === 0) invalid[`domains-${id}`] = "Select at least one monitored domain.";
+      if (!Number.isFinite(start) || !Number.isFinite(end)) return [];
+      return [
+        {
+          startsAt: new Date(start).toISOString(),
+          endsAt: new Date(end).toISOString(),
+          ...(domains === undefined ? {} : { domains }),
+        },
+      ];
+    });
     if (noReport && enabled && channelIds.length === 0) {
       invalid.channels = "Select a delivery channel before enabling this rule.";
     }
@@ -1063,6 +1112,8 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
           scope,
           channelIds,
           threshold,
+          dedupeWindowSeconds: cooldownSeconds,
+          suppressions,
           parameters,
         }),
       );
@@ -1167,7 +1218,7 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
                   selected={selectedDomains}
                   onModeChange={setAllDomains}
                   onSelect={setSelectedDomains}
-                  loadDomains={loadDomains}
+                  inventory={domainInventory}
                 />
               )}
             </fieldset>
@@ -1255,6 +1306,51 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
                 </p>
               ) : null}
             </fieldset>
+            <fieldset className="grid min-w-0 gap-3 border-t border-border pt-2">
+              <legend className="px-1 text-sm font-semibold">Alert timing</legend>
+              <Field
+                id="alert-rule-cooldown"
+                label="Repeat cooldown (seconds)"
+                error={errors.cooldown}
+              >
+                {(attributes) => (
+                  <input
+                    {...attributes}
+                    min="0"
+                    max={MAX_ALERT_COOLDOWN_SECONDS}
+                    onChange={(event) => {
+                      setCooldown(event.target.value);
+                      clearError("cooldown");
+                    }}
+                    step="1"
+                    type="number"
+                    value={cooldown}
+                  />
+                )}
+              </Field>
+              <p className="m-0 text-sm text-ink-soft">
+                How long to wait before repeating the same alert. Use 0 for no repeat cooldown.
+              </p>
+              <SuppressionWindows
+                windows={windows}
+                savedWindows={savedWindows}
+                inventory={domainInventory}
+                errors={errors}
+                onAdd={() => {
+                  const id = nextWindowId.current++;
+                  setEditedWindows([...windows, { id, startsAt: "", endsAt: "" }]);
+                }}
+                onRemove={(id) => setEditedWindows(windows.filter((window) => window.id !== id))}
+                onChange={(id, key, value, errorKey) => {
+                  setEditedWindows(
+                    windows.map((window) =>
+                      window.id === id ? { ...window, [key]: value } : window,
+                    ),
+                  );
+                  clearError(`${errorKey}-${id}`);
+                }}
+              />
+            </fieldset>
           </fieldset>
         </div>
         <footer className="grid gap-2 border-t border-border px-4 py-3 sm:px-6">
@@ -1278,9 +1374,109 @@ function RuleEditor({ rule, channels, channelsUnavailable, loadDomains, onClose,
   );
 }
 
-function RuleScopePicker({ allDomains, selected, onModeChange, onSelect, loadDomains }) {
+function SuppressionWindows({
+  windows,
+  savedWindows,
+  inventory,
+  errors,
+  onAdd,
+  onRemove,
+  onChange,
+}) {
+  const now = Date.now();
+  const choices = [...new Set(inventory.data ?? [])].sort().map((value) => ({ value }));
+  return (
+    <fieldset className="grid min-w-0 gap-2 border-t border-border pt-2">
+      <legend className="px-1 text-sm font-semibold">Suppression windows</legend>
+      <p className="m-0 text-sm text-ink-soft">
+        Pause this rule during a planned window without disabling it.
+      </p>
+      {windows.map(({ id, startsAt, endsAt, domains }, index) => {
+        const saved = savedWindows[id];
+        const active = saved && Date.parse(saved.startsAt) <= now && now < Date.parse(saved.endsAt);
+        return (
+          <fieldset className="grid min-w-0 gap-2 border border-border p-2" key={id}>
+            <legend className="px-1 text-sm font-medium">Window {index + 1}</legend>
+            {active ? <p className="m-0 text-sm text-ink-soft">Active in saved rule</p> : null}
+            <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+              {[
+                ["Start (UTC)", "startsAt", startsAt, "start"],
+                ["End (UTC)", "endsAt", endsAt, "end"],
+              ].map(([label, key, value, errorKey]) => (
+                <Field
+                  id={`rule-window-${errorKey}-${id}`}
+                  key={key}
+                  label={label}
+                  error={errors[`${errorKey}-${id}`]}
+                >
+                  {(attributes) => (
+                    <input
+                      {...attributes}
+                      className="min-w-0 w-full"
+                      onChange={(event) => onChange(id, key, event.target.value, errorKey)}
+                      step="0.001"
+                      type="datetime-local"
+                      value={value}
+                    />
+                  )}
+                </Field>
+              ))}
+            </div>
+            {inventory.status !== "idle" || domains !== undefined ? (
+              <Field
+                id={`rule-window-domains-${id}`}
+                label="Suppress for"
+                error={errors[`domains-${id}`]}
+              >
+                {(attributes) => (
+                  <select
+                    {...attributes}
+                    value={domains === undefined ? "all" : "selected"}
+                    onChange={(event) =>
+                      onChange(
+                        id,
+                        "domains",
+                        event.target.value === "all" ? undefined : [],
+                        "domains",
+                      )
+                    }
+                  >
+                    <option value="all">Whole rule</option>
+                    <option
+                      value="selected"
+                      disabled={domains === undefined && choices.length === 0}
+                    >
+                      Selected domains
+                    </option>
+                  </select>
+                )}
+              </Field>
+            ) : null}
+            {domains === undefined ? null : (
+              <CheckChoices
+                values={domains}
+                choices={choices}
+                missingLabel={
+                  inventory.status === "ready" ? "Not in the monitored list" : undefined
+                }
+                onChange={(values) => onChange(id, "domains", values, "domains")}
+              />
+            )}
+            <Button className="w-fit" intent="outline" type="button" onClick={() => onRemove(id)}>
+              Remove window
+            </Button>
+          </fieldset>
+        );
+      })}
+      <Button className="w-fit" intent="outline" type="button" onClick={onAdd}>
+        Add suppression window
+      </Button>
+    </fieldset>
+  );
+}
+
+function RuleScopePicker({ allDomains, selected, onModeChange, onSelect, inventory }) {
   const announce = useStatusAnnouncement();
-  const inventory = useLoad(loadDomains);
   const announcedStatus = useRef(/** @type {string | null} */ (null));
   useEffect(() => {
     if (inventory.status === announcedStatus.current) return;
