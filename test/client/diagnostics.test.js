@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { chromium } from "@playwright/test";
+import { chromium, expect as browserExpect } from "@playwright/test";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 
@@ -91,13 +91,14 @@ const reviewCategories = [
 ];
 
 describe("diagnostics client surface", () => {
-  it("requires inspection before replay and disables replay when the archive is gone", async () => {
+  it("announces console replay after inspection and disables replay when the archive is gone", async () => {
     const result = await build({
       stdin: {
         contents: `
       import {createRoot} from 'react-dom/client';
       import Page from './src/client/diagnostics.jsx';
-      createRoot(document.getElementById('root')).render(<Page/>);
+      import {StatusAnnouncerProvider} from './src/client/status-announcer.jsx';
+      createRoot(document.getElementById('root')).render(<StatusAnnouncerProvider><Page/></StatusAnnouncerProvider>);
     `,
         resolveDir: process.cwd(),
         loader: "jsx",
@@ -143,8 +144,15 @@ describe("diagnostics client surface", () => {
       await button("Back to list").click();
       await button("Inspect 2").click();
       expect(posts).toEqual([]);
+      const live = page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+      await browserExpect(live).toBeEmpty();
       await button("Replay this item").click();
-      await page.getByText(/Replay queued/).waitFor();
+      await browserExpect(live).toHaveText(
+        "Replay queued. Refresh to check whether processing succeeded.",
+      );
+      await browserExpect(
+        page.getByRole("status").filter({ hasText: "Replay queued" }),
+      ).toHaveCount(1);
       expect(posts).toEqual(["/api/v1/diagnostics/dead-letters/2/replay"]);
     } finally {
       await browser.close();
