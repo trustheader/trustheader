@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build, preview } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { handleDomainsRequest } from "../../src/api/domains.ts";
 
 const observedAt = "2026-10-10T11:24:00.000Z";
 const outDir = mkdtempSync(join(tmpdir(), "inventory-filter-sort-"));
@@ -191,7 +192,7 @@ const fixtureEntities = [
   },
 ];
 
-async function withConsole(path, width, body) {
+async function withConsole(path, width, body, domainsResponse) {
   const page = await browser.newPage({
     viewport: { width, height: 844 },
     serviceWorkers: "block",
@@ -206,9 +207,11 @@ async function withConsole(path, width, body) {
       return route.fulfill({ json: { apiVersion: "v1", status: "ok", data: { demoMode: false } } });
     }
     if (url.pathname === "/api/v1/domains") {
-      return route.fulfill({
-        json: { apiVersion: "v1", status: "ok", data: { domains: fixtureDomains } },
-      });
+      return route.fulfill(
+        domainsResponse ?? {
+          json: { apiVersion: "v1", status: "ok", data: { domains: fixtureDomains } },
+        },
+      );
     }
     if (url.pathname === "/api/v1/source-entities") {
       return route.fulfill({
@@ -342,6 +345,90 @@ describe("monitored domains local filtering and sorting", () => {
       await browserExpect(health).toHaveValue("all");
       await browserExpect(table.locator("tbody tr")).toHaveCount(4);
     });
+  }, 30_000);
+
+  it("shows and sorts the observed DMARC policy returned by the domain list API", async () => {
+    const tenantId = "tenant-fixture";
+    const policies = new Map([
+      ["delta.example.invalid", "none"],
+      ["charlie.example.invalid", "quarantine"],
+      ["alpha.example.invalid", "reject"],
+    ]);
+    const response = await handleDomainsRequest(
+      new Request("https://dashboard.example.invalid/api/v1/domains", {
+        headers: { "cf-access-jwt-assertion": "synthetic-access-token" },
+      }),
+      {
+        accessEnvironment: {
+          ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+          ACCESS_POLICY_AUD: "a".repeat(32),
+        },
+        accessVerification: { verifyToken: async () => ({ sub: "fixture-user" }) },
+        tenantId,
+        reportingDomain: "reports.example.invalid",
+        domains: {
+          list: async () =>
+            fixtureDomains.map(({ domain, ingestMode, isActive }) => ({
+              tenant_id: tenantId,
+              domain,
+              ingest_mode: ingestMode,
+              is_active: isActive ? 1 : 0,
+              added_at: observedAt,
+              report_token: "b".repeat(48),
+            })),
+        },
+        snapshots: {
+          async latest(_tenantId, domain) {
+            const policy = policies.get(domain);
+            if (policy === undefined) return null;
+            return {
+              tenantId,
+              domain,
+              observedAt,
+              records: [
+                {
+                  recordKind: "dmarc",
+                  recordType: "TXT",
+                  lookupName: `_dmarc.${domain}`,
+                  state: "present",
+                  value: `v=DMARC1; p=${policy}`,
+                },
+              ],
+            };
+          },
+        },
+      },
+    );
+    expect(response.status).toBe(200);
+    await withConsole(
+      "/domains",
+      1280,
+      async (page) => {
+        const list = page.getByRole("region", { name: "Monitored domains", exact: true });
+        const table = list.getByRole("table");
+        const policyHeader = table.getByRole("columnheader", { name: "DMARC policy" });
+        await browserExpect(policyHeader).toBeVisible();
+
+        for (const [domain, policy] of [...policies, ["bravo.example.invalid", "Unknown"]]) {
+          const row = table
+            .getByRole("row")
+            .filter({ has: page.getByRole("rowheader", { name: domain }) });
+          await browserExpect(row.getByRole("cell", { name: policy, exact: true })).toBeVisible();
+        }
+
+        await list
+          .getByRole("combobox", { name: "Sort by" })
+          .selectOption({ label: "DMARC policy (none first)" });
+        await browserExpect(policyHeader).toHaveAttribute("aria-sort", "ascending");
+        await browserExpect(table.getByRole("rowheader")).toHaveText([
+          "delta.example.invalid",
+          "charlie.example.invalid",
+          "alpha.example.invalid",
+          "bravo.example.invalid",
+        ]);
+      },
+      { json: await response.json() },
+    );
   }, 30_000);
 
   it("fits 390px phone viewport without horizontal overflow when filtering and clearing", async () => {
