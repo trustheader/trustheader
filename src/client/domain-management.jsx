@@ -1,5 +1,5 @@
 import { buttonVariants } from "@m7kni/ui";
-import { navigate } from "./routes.js";
+import { navigate, resolveAppRoute } from "./routes.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -89,7 +89,7 @@ export {
 export const domainSurfaceHref = (surface, domain) =>
   `/${surface}?policyDomain=${encodeURIComponent(domain)}`;
 export function domainManagementView(pathname) {
-  if (pathname === "/domains/new") return { kind: "add", domain: null };
+  if (resolveAppRoute(pathname) === "/domains/new") return { kind: "add", domain: null };
   if (pathname.startsWith("/domains/")) {
     const encoded = pathname.slice("/domains/".length).split("/")[0];
     const decoded = encoded === "" ? "" : safeDecode(encoded);
