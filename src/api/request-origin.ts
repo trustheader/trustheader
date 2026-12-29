@@ -10,9 +10,14 @@ const ACCESS_SESSION_COOKIE_NAME = "CF_Authorization";
  *
  * Allows safe read-only methods, same-origin browser requests (`Origin` matching the
  * request origin and `Sec-Fetch-Site` equal to `same-origin` or omitted), and authorised
- * non-browser callers that omit browser origin headers without a human session cookie.
+ * non-browser callers. Without browser origin headers, the cookie rule follows the
+ * configured authentication mode. Service-token identities are exempt from that rule.
  */
-export function enforceRequestOrigin(request: Request, identity?: JWTPayload): Response | null {
+export function enforceRequestOrigin(
+  request: Request,
+  identity: JWTPayload | undefined,
+  genericOidc: boolean,
+): Response | null {
   if (SAFE_METHODS.has(request.method.toUpperCase())) return null;
 
   const requestOrigin = parseRequestOrigin(request.url);
@@ -38,7 +43,7 @@ export function enforceRequestOrigin(request: Request, identity?: JWTPayload): R
     return null;
   }
 
-  if (hasAccessSessionCookie(request) && !isServiceTokenIdentity(identity)) {
+  if (hasBrowserSessionCookie(request, genericOidc) && !isServiceTokenIdentity(identity)) {
     return rejectedOriginResponse();
   }
 
@@ -88,9 +93,10 @@ function parseStrictOrigin(value: string): string | null {
   }
 }
 
-function hasAccessSessionCookie(request: Request): boolean {
+function hasBrowserSessionCookie(request: Request, genericOidc: boolean): boolean {
   const cookieHeader = request.headers.get("cookie");
   if (cookieHeader === null) return false;
+  if (genericOidc) return cookieHeader.trim() !== "";
   return cookieHeader.split(";").some((entry) => {
     const separator = entry.indexOf("=");
     return separator > 0 && entry.slice(0, separator).trim() === ACCESS_SESSION_COOKIE_NAME;

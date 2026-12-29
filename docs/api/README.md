@@ -32,11 +32,12 @@ policy decision. Compose can also use generic OIDC; see [Docker Compose](../oper
 The OpenAPI security scheme describes the Cloudflare Access assertion boundary.
 
 State-changing requests must use an HTTP or HTTPS request URL. If sent, `Origin` must be a single
-valid origin matching the request URL, and `Sec-Fetch-Site` must be `same-origin` if present. A human
-Access session cookie without either header is rejected. Service-token callers and callers without
-that cookie may omit both headers. A rejected request returns HTTP 403, `access-denied`, and
-`Request origin is not permitted`. Update callers that send a different origin or fetch-site value;
-their state-changing requests will otherwise fail. `GET`, `HEAD` and `OPTIONS` are exempt.
+valid origin matching the request URL, and `Sec-Fetch-Site` must be `same-origin` if present. When both
+headers are absent, Cloudflare Access rejects human requests with a `CF_Authorization` cookie.
+Generic OIDC treats any non-empty `Cookie` header as a browser session and rejects the request unless
+the identity is a service token. If you call the generic OIDC API directly with a bearer token, send
+it without cookies to omit both origin headers. A rejected request returns HTTP 403, `access-denied`,
+and `Request origin is not permitted`. `GET`, `HEAD` and `OPTIONS` are exempt.
 
 ## Versioning
 
