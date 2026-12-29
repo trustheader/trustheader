@@ -21,6 +21,12 @@ const DEFAULT_MAX_MESSAGES_PER_POLL = 50;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_BACKOFF_MS = 300_000;
 const LITERAL_SUFFIX_PATTERN = /\{(\d+)\}$/u;
+// Only log known 422 reasons, never arbitrary text from the response body.
+const SAFE_INTAKE_REJECTION_REASONS = new Set([
+  "recipient is outside the reporting domain",
+  "report recipient identity is invalid",
+  "report recipient is not active",
+]);
 
 export class ImapLimitError extends Error {
   constructor(code, message) {
@@ -765,6 +771,7 @@ export async function pollMailboxOnce({
           processedAt: now().toISOString(),
         });
         summary.rejected += 1;
+        log({ event: "imap-message-rejected", uid, reason: "empty-message" });
         continue;
       }
 
@@ -798,6 +805,7 @@ export async function pollMailboxOnce({
           processedAt: now().toISOString(),
         });
         summary.rejected += 1;
+        log({ event: "imap-message-rejected", uid, reason: "empty-message" });
         continue;
       }
 
@@ -875,9 +883,21 @@ export async function pollMailboxOnce({
         outcome: outcome.status,
         processedAt: now().toISOString(),
       });
-      if (outcome.status === "accepted") summary.accepted += 1;
-      else if (outcome.status === "oversized") summary.oversized += 1;
-      else summary.rejected += 1;
+      if (outcome.status === "accepted") {
+        summary.accepted += 1;
+      } else {
+        if (outcome.status === "oversized") summary.oversized += 1;
+        else summary.rejected += 1;
+        log({
+          event: "imap-message-rejected",
+          uid,
+          httpStatus: outcome.httpStatus,
+          reason:
+            outcome.httpStatus === 422 && !SAFE_INTAKE_REJECTION_REASONS.has(outcome.reason)
+              ? "message rejected by intake"
+              : outcome.reason,
+        });
+      }
     }
 
     return summary;
