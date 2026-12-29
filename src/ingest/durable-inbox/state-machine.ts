@@ -364,11 +364,6 @@ export function createDurableInboxStateMachine(
   };
 }
 
-export function createInMemoryDurableInboxStore(): DurableInboxStateStore {
-  const state = createEmptyDurableInboxState();
-  return { transaction: <T>(operation: (value: DurableInboxState) => T): T => operation(state) };
-}
-
 export function createEmptyDurableInboxState(): DurableInboxState {
   return {
     version: 3,

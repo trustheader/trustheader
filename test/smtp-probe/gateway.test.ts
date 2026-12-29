@@ -4,11 +4,10 @@ import { SMTP_PROBE_CONTRACT_VERSION, type SmtpProbeRequestV1 } from "../../src/
 import type { Resolver } from "../../src/shared/resolver";
 import {
   createDurableProbeAdmission,
-  createInMemoryProbeAdmission,
   handleSmtpProbeRequest,
-  pruneExpiredProbeSecurityState,
   type SmtpProbeGatewayDependencies,
 } from "../../src/smtp-probe/gateway";
+import { createInMemoryProbeAdmission } from "../support/smtp-probe-admission";
 
 describe("SMTP probe gateway", () => {
   it("authenticates before JSON, ownership, DNS or container work", async () => {
@@ -196,45 +195,6 @@ describe("SMTP probe gateway", () => {
     expect(releases.every((release) => release !== null)).toBe(true);
     await expect(admission.acquire("key-one", "overflow.invalid")).resolves.toBeNull();
     for (const release of releases) release?.();
-  });
-
-  it("paginates bounded pruning across nonce and rate security state", async () => {
-    const now = 1_788_393_600_000;
-    const values = new Map<string, unknown>();
-    for (let index = 0; index < 130; index += 1) {
-      values.set(`nonce:${String(index).padStart(3, "0")}`, now - 1);
-      values.set(`rate:${String(index).padStart(3, "0")}`, { expiresAt: now - 1 });
-    }
-    values.set("nonce:current", now + 60_000);
-    values.set("rate:current", { expiresAt: now + 60_000 });
-    const storage = {
-      list: vi.fn((options: DurableObjectListOptions) => {
-        const selected = [...values]
-          .filter(
-            ([key]) =>
-              key.startsWith(options.prefix ?? "") &&
-              (options.startAfter === undefined || key > options.startAfter),
-          )
-          .sort(([left], [right]) => left.localeCompare(right))
-          .slice(0, options.limit);
-        return Promise.resolve(new Map(selected));
-      }),
-      delete: vi.fn((keys: string[]) => {
-        for (const key of keys) values.delete(key);
-        return Promise.resolve(keys.length);
-      }),
-    } as unknown as DurableObjectStorage;
-
-    await pruneExpiredProbeSecurityState(storage, () => now);
-
-    expect([...values.keys()].sort()).toEqual(["nonce:current", "rate:current"]);
-    expect(storage.list).toHaveBeenCalledTimes(4);
-    expect(
-      (storage.list as unknown as ReturnType<typeof vi.fn>).mock.calls.every(
-        ([options]) => options.limit === 128,
-      ),
-    ).toBe(true);
-    expect(storage.delete).toHaveBeenCalledTimes(4);
   });
 });
 

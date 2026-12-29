@@ -9,13 +9,13 @@ import {
 } from "../../../src/ingest/durable-inbox/object";
 import {
   createDurableInboxStateMachine,
-  createInMemoryDurableInboxStore,
   DURABLE_INBOX_SHED_METRIC,
   type DurableInboxAuthority,
   type DurableInboxDirectoryAdapter,
   type DurableInboxStateStore,
   PRE_ADMISSION_LIFECYCLE_MS,
 } from "../../../src/ingest/durable-inbox/state-machine";
+import { createInMemoryDurableInboxStore } from "../../support/durable-inbox";
 
 const limits = {
   byteCapacity: 100,
