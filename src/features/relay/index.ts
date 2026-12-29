@@ -9,7 +9,6 @@ export type RelaySendOutcome =
   | "rejected-rate-limit"
   | "rejected-size"
   | "delivery-failed"
-  | "delivery-uncertain"
   | "delivered";
 
 export type RelayDeliveryFailureReason =
@@ -75,18 +74,6 @@ export interface RelaySendAttempt {
   readonly createdAt: string;
   readonly rateWindowStart?: string;
   readonly rateLimitPerMinute?: number;
-}
-
-export interface RelayMailer {
-  /** The fixed platform sender identity; submissions cannot choose its local part. */
-  readonly fromAddress: string;
-  /** Provider acceptance identifier; not a delivery result or idempotency key. */
-  send(input: {
-    readonly from: string;
-    readonly to: string;
-    readonly subject: string;
-    readonly text: string;
-  }): Promise<{ readonly messageId: string }>;
 }
 
 /** A control-issued message shape. It contains no credential material. */
@@ -201,72 +188,6 @@ export async function rotateRelayCredential(input: {
   );
   if (!revoked) throw new Error("relay credential rotation could not revoke its predecessor");
   return issued;
-}
-
-export async function submitRelayMessage(input: {
-  readonly store: RelayCredentialStore;
-  readonly mailer: RelayMailer;
-  readonly presentedCredential: string | null;
-  readonly from: string;
-  readonly to: string;
-  readonly subject: string;
-  readonly text: string;
-  readonly now?: () => Date;
-}): Promise<{
-  readonly outcome: RelaySendOutcome;
-  readonly sendId: string | null;
-}> {
-  const admission = await admitRelayMessage({
-    store: input.store,
-    presentedCredential: input.presentedCredential,
-    from: input.from,
-    to: input.to,
-    subject: input.subject,
-    text: input.text,
-    relayFromAddress: input.mailer.fromAddress,
-    ...(input.now === undefined ? {} : { now: input.now }),
-  });
-  if (admission.outcome !== "accepted") return admission;
-  const now = input.now ?? (() => new Date());
-  let providerMessageId: string;
-  try {
-    const result = await input.mailer.send(admission.grant);
-    if (typeof result.messageId !== "string" || result.messageId.trim() === "") {
-      return { outcome: "delivery-uncertain", sendId: admission.sendId };
-    }
-    providerMessageId = result.messageId;
-  } catch (error) {
-    const failureReason = relayDeliveryFailureReason(error);
-    if (!isDefinitiveRelayPreAcceptanceFailure(failureReason)) {
-      return { outcome: "delivery-uncertain", sendId: admission.sendId };
-    }
-    try {
-      await input.store.completeSend(
-        admission.grant.tenantId,
-        admission.sendId,
-        "delivery-failed",
-        failureReason,
-        now().toISOString(),
-        null,
-      );
-    } catch {
-      return { outcome: "delivery-uncertain", sendId: admission.sendId };
-    }
-    return { outcome: "delivery-failed", sendId: admission.sendId };
-  }
-  try {
-    await input.store.completeSend(
-      admission.grant.tenantId,
-      admission.sendId,
-      "delivered",
-      "delivered",
-      now().toISOString(),
-      providerMessageId,
-    );
-  } catch {
-    return { outcome: "delivery-uncertain", sendId: admission.sendId };
-  }
-  return { outcome: "delivered", sendId: admission.sendId };
 }
 
 /**
