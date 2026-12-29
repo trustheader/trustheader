@@ -93,7 +93,7 @@ describe("pending changes", () => {
     const audit = { record: vi.fn(() => Promise.resolve()) };
     const service = createPendingChangeService({
       store,
-      managedRecords: { list, restore: vi.fn(), apply },
+      managedRecords: { list, overview: vi.fn(), restore: vi.fn(), apply },
       audit,
       workflow,
       now: () => new Date("2026-08-25T00:00:00.000Z"),
@@ -124,6 +124,7 @@ describe("pending changes", () => {
       store,
       managedRecords: {
         list: vi.fn(() => Promise.resolve([record("bad")])),
+        overview: vi.fn(),
         restore,
         apply: vi.fn(),
       },

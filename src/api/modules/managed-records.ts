@@ -1,6 +1,5 @@
 import {
   ManagedRecordNotFoundError,
-  type ManagedRecordService,
   ManagedRecordValidationError,
 } from "../../dns/managed-records";
 import { authenticateAccessRequest } from "../../security/access";
@@ -61,11 +60,7 @@ export async function handle(
   }
   const domain = parseDomain(url.searchParams.get("policyDomain"), { minLabels: 2 });
   if (domain === null) return apiInvalidRequest("Invalid request");
-  const managedRecords = (
-    context as ApiHandlerDependencies & {
-      readonly managedRecords?: ManagedRecordService;
-    }
-  ).managedRecords;
+  const managedRecords = context.managedRecords;
   if (managedRecords === undefined) {
     return apiError(500, "configuration-error", "Internal configuration error");
   }
@@ -75,7 +70,7 @@ export async function handle(
       if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
       return apiSuccess({
         policyDomain: domain,
-        records: await managedRecords.list(context.tenantId, domain),
+        ...(await managedRecords.overview(context.tenantId, domain)),
       });
     }
     if (request.method !== "POST") return apiMethodNotAllowed("POST");

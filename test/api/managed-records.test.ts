@@ -9,9 +9,9 @@ const accessEnvironment = {
 
 describe("managed-records API", () => {
   it("lists drift and requires explicit confirmation before restore", async () => {
-    const list = vi.fn(() => Promise.resolve([record()]));
+    const overview = vi.fn(() => Promise.resolve({ records: [record()], history: [] }));
     const restore = vi.fn(() => Promise.resolve({ status: "restored", restoredValue: "good" }));
-    const context = dependencies({ list, restore });
+    const context = dependencies({ overview, restore });
 
     const listed = await handle(request("?policyDomain=example.invalid"), context);
     const unconfirmed = await handle(
@@ -40,6 +40,9 @@ describe("managed-records API", () => {
       },
     ]);
     expect(listed?.status).toBe(200);
+    expect(await listed?.json()).toMatchObject({
+      data: { policyDomain: "example.invalid", records: [record()], history: [] },
+    });
     expect(unconfirmed?.status).toBe(400);
     expect(restored?.status).toBe(200);
     expect(restore).toHaveBeenCalledWith(

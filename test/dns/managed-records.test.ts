@@ -284,6 +284,7 @@ function memoryRepository(): ManagedRecordRepository & {
 } {
   return {
     loadComparison: vi.fn(() => Promise.resolve(comparison)),
+    loadRecentComparisons: vi.fn(() => Promise.resolve([])),
     reserveOperation: vi.fn(() =>
       Promise.resolve({
         status: "reserved" as const,

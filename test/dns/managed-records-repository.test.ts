@@ -2,7 +2,13 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
-import { createD1ManagedRecordRepository } from "../../src/dns/managed-records";
+import { handle } from "../../src/api/modules/managed-records";
+import { createD1DomainSnapshotStore } from "../../src/data/domain-snapshots";
+import {
+  createD1ManagedRecordRepository,
+  createManagedRecordService,
+} from "../../src/dns/managed-records";
+import { migratedDatabase } from "../support/migrated-database";
 
 describe("D1 managed-record history", () => {
   it("compares the latest two tenant snapshots and appends exact restore values", async () => {
@@ -85,6 +91,130 @@ describe("D1 managed-record history", () => {
       });
       expect(sqlite.prepare("SELECT COUNT(*) AS count FROM domain_change").get()).toEqual({
         count: 1,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("lists earlier stored changes after the newest DNS snapshot is unchanged", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      sqlite.exec(`
+        INSERT INTO tenant (tenant_id, name, created_at) VALUES
+          ('tenant-a', 'Tenant A', '2026-08-01T00:00:00.000Z'),
+          ('tenant-b', 'Tenant B', '2026-08-01T00:00:00.000Z');
+        INSERT INTO monitored_domain
+          (tenant_id, domain, added_at, ingest_mode, report_token, is_active) VALUES
+          ('tenant-a', 'example.invalid', '2026-08-01T00:00:00.000Z', 'central', 'token-a', 1),
+          ('tenant-a', 'other.invalid', '2026-08-01T00:00:00.000Z', 'central', 'token-b', 1),
+          ('tenant-b', 'example.invalid', '2026-08-01T00:00:00.000Z', 'central', 'token-c', 1);
+      `);
+      const binding = database(sqlite);
+      const snapshots = createD1DomainSnapshotStore(binding);
+      const observedAt = (day: number) => `2026-08-${String(day).padStart(2, "0")}T00:00:00.000Z`;
+      const persist = (
+        day: number,
+        value: string,
+        tenantId = "tenant-a",
+        domain = "example.invalid",
+      ) => {
+        const answers =
+          day === 28 ? [value, "verification=fixture"] : ["verification=fixture", value];
+        return snapshots.persist({
+          id: `${domain}-${day}`,
+          tenantId,
+          domain,
+          observedAt: observedAt(day),
+          trigger: "scheduled",
+          records: answers.map((answer, answerIndex) => ({
+            recordKind: "spf",
+            lookupName: domain,
+            recordType: "TXT",
+            selectorKey: "",
+            answerIndex,
+            state: "present",
+            value: answer,
+            preference: null,
+            errorCode: null,
+          })),
+        });
+      };
+      for (let day = 1; day <= 28; day++) {
+        await persist(
+          day,
+          day === 1
+            ? "v=spf1 ?all"
+            : day < 26
+              ? "v=spf1 ~all"
+              : day === 26
+                ? "v=spf1 +all"
+                : "v=spf1 -all",
+        );
+      }
+      await persist(27, "v=spf1 redirect=foreign.invalid", "tenant-b");
+      await persist(29, "v=spf1 redirect=other.invalid", "tenant-a", "other.invalid");
+      sqlite.exec(`
+        INSERT INTO domain_dns_snapshot_record
+          (tenant_id, snapshot_id, record_kind, lookup_name, record_type, selector_key,
+           answer_index, state, value) VALUES
+          ('tenant-a', 'example.invalid-24', 'mta-sts', '_mta-sts.example.invalid', 'TXT', '', 0, 'present', 'v=STSv1; id=fixture'),
+          ('tenant-a', 'example.invalid-25', 'mta-sts', '_mta-sts.example.invalid', 'TXT', '', 0, 'unresolved', NULL);
+        PRAGMA query_only = ON;
+      `);
+
+      const response = await handle(
+        new Request(
+          "https://dashboard.example.invalid/api/v1/managed-records?policyDomain=example.invalid",
+          {
+            headers: { "cf-access-jwt-assertion": "verified-by-test-double" },
+          },
+        ),
+        {
+          accessEnvironment: {
+            ACCESS_TEAM_DOMAIN: "https://team.cloudflareaccess.com",
+            ACCESS_POLICY_AUD: "a".repeat(32),
+          },
+          accessVerification: { verifyToken: async () => ({ email: "viewer@example.invalid" }) },
+          tenantId: "tenant-a",
+          reports: {} as never,
+          managedRecords: createManagedRecordService(createD1ManagedRecordRepository(binding), []),
+        },
+      );
+
+      const change = (day: number, before: string, after: string) => ({
+        snapshotId: `example.invalid-${day}`,
+        records: [
+          {
+            recordKey: "spf:TXT:example.invalid",
+            recordKind: "spf",
+            recordName: "example.invalid",
+            recordType: "TXT",
+            previous: {
+              state: "present",
+              values: ["verification=fixture", before],
+              observedAt: observedAt(day - 1),
+            },
+            current: {
+              state: "present",
+              values: ["verification=fixture", after],
+              observedAt: observedAt(day),
+            },
+          },
+        ],
+      });
+      expect(response?.status).toBe(200);
+      expect(await response?.json()).toEqual({
+        apiVersion: "v1",
+        status: "ok",
+        data: {
+          policyDomain: "example.invalid",
+          records: [],
+          history: [
+            change(27, "v=spf1 +all", "v=spf1 -all"),
+            change(26, "v=spf1 ~all", "v=spf1 +all"),
+          ],
+        },
       });
     } finally {
       sqlite.close();
@@ -185,6 +315,9 @@ const schema = `
 
 function database(sqlite: DatabaseSync): D1Database {
   return {
+    batch(statements: D1PreparedStatement[]) {
+      return Promise.all(statements.map((statement) => statement.run()));
+    },
     prepare(sql: string) {
       const statement = sqlite.prepare(sql);
       let bindings: SQLInputValue[] = [];
