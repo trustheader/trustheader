@@ -5,9 +5,9 @@ import {
   SMTP_PROBE_HTTP_CONTRACT,
   type SmtpProbeRequestV1,
 } from "../assessment/prober";
+import { isPublicIpAddress } from "../shared/outbound-url";
 import type { DohJsonMessage, Resolver } from "../shared/resolver";
 import type { SmtpProbePrincipal } from "./auth";
-import { isPublicSmtpAddress } from "./public-address";
 
 const PROBE_MAXIMUM_SECONDS = 30;
 const GATEWAY_TIMEOUT_MILLISECONDS = (PROBE_MAXIMUM_SECONDS + 5) * 1000;
@@ -145,7 +145,7 @@ async function validateAndPinTarget(
     if (response.Status !== 0) throw new Error("SMTP target address resolution failed");
     addresses.push(...records(response, code).map((record) => record.data.trim()));
   }
-  if (addresses.length === 0 || addresses.some((address) => !isPublicSmtpAddress(address)))
+  if (addresses.length === 0 || addresses.some((address) => !isPublicIpAddress(address)))
     return null;
   return addresses[0] ?? null;
 }

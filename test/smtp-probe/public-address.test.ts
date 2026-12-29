@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { isPublicSmtpAddress } from "../../src/smtp-probe/public-address";
+import { isPublicIpAddress } from "../../src/shared/outbound-url";
 
-describe("public SMTP address classification", () => {
+describe("shared outbound address classification", () => {
   it.each([
     "10.0.0.1",
     "100.64.0.1",
@@ -29,11 +29,11 @@ describe("public SMTP address classification", () => {
     "2001::1",
     "2002::1",
   ])("rejects non-public address %s", (address) => {
-    expect(isPublicSmtpAddress(address)).toBe(false);
+    expect(isPublicIpAddress(address)).toBe(false);
   });
 
   it.each(["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "2001:4860:4860::8888"])(
     "accepts public address %s",
-    (address) => expect(isPublicSmtpAddress(address)).toBe(true),
+    (address) => expect(isPublicIpAddress(address)).toBe(true),
   );
 });

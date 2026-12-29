@@ -102,6 +102,8 @@ describe("shared outbound public HTTPS destination policy", () => {
     ["link-local IPv4", "169.254.169.254", false],
     ["loopback IPv6", "::1", false],
     ["IPv4-mapped IPv6", "::ffff:8.8.8.8", false],
+    ["special-purpose IPv6", "2001:10::1", false],
+    ["special-purpose IPv6", "2001:20::1", false],
     ["RFC 3849 IPv6 documentation", "2001:db8::1", false],
     ["RFC 9637 IPv6 documentation", "3fff::1", false],
     ["RFC 9637 IPv6 documentation upper boundary", "3fff:0fff::1", false],
