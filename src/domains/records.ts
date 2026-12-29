@@ -117,6 +117,11 @@ export interface ObservedRecords {
   readonly unresolved: boolean;
 }
 
+/** Count records with the current version even if later tags are malformed. */
+export function isDmarcCandidate(record: string): boolean {
+  return /^\s*[vV]\s*=\s*DMARC1\s*(?:;|$)/u.test(record);
+}
+
 export function verifyRecord(
   required: RequiredDnsRecord,
   observed: ObservedRecords,
@@ -138,11 +143,10 @@ export function verifyRecord(
     });
   }
 
-  const candidates = observed.records.filter((record) =>
-    /^\s*[vV]\s*=\s*DMARC1\s*(?:;|$)/u.test(record),
-  );
+  const candidates = observed.records.filter(isDmarcCandidate);
 
-  if (candidates.length === 0) {
+  const candidate = candidates[0];
+  if (candidate === undefined) {
     return Object.freeze({
       ...base,
       status: observed.records.length === 0 ? ("missing" as const) : ("mismatch" as const),
@@ -165,33 +169,31 @@ export function verifyRecord(
     });
   }
 
-  const expectedRua = extractRua(required.value);
-  const matched = candidates.find((candidate) =>
-    extractRua(candidate).some((uri) => expectedRua.includes(uri)),
-  );
-
-  if (matched === undefined) {
-    const firstCandidate = candidates[0];
-    const parsedCandidate =
-      candidates.length === 1 && firstCandidate !== undefined
-        ? parseDmarcRecord(firstCandidate)
-        : null;
+  if (candidates.length > 1) {
     return Object.freeze({
       ...base,
       status: "mismatch" as const,
-      detail:
-        candidates.length > 1
-          ? `More than one DMARC record is published at ${required.name}. RFC 9989 section 4.10 requires receivers to discard all of them, so this domain currently has no DMARC policy in effect and no reports are being sent anywhere. Consolidate them into a single record before adding this address.`
-          : parsedCandidate?.valid === false
-            ? `The DMARC record at ${required.name} is invalid and cannot be merged safely. Correct it to one valid RFC 9989 record, then add ${expectedRua[0] ?? "the expected address"} to its rua list.`
-            : `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? "the expected address"}. Add that address to the existing rua rather than replacing the record.`,
-      // Merging into one of several records would produce a record the
-      // operator publishes while the conflicting one remains, leaving the
-      // domain with no policy at all. Consolidation has to come first.
-      suggestedValue:
-        candidates.length !== 1 || firstCandidate === undefined || parsedCandidate?.valid !== true
-          ? null
-          : mergeDmarcRecord(required.value, firstCandidate),
+      detail: `More than one DMARC record is published at ${required.name}. RFC 9989 section 4.10 requires receivers to discard them all at this name. Consolidate them into one record with the expected rua address.`,
+      suggestedValue: null,
+    });
+  }
+
+  if (!parseDmarcRecord(candidate).valid) {
+    return Object.freeze({
+      ...base,
+      status: "mismatch" as const,
+      detail: `The DMARC record at ${required.name} is invalid and cannot be merged safely. Receivers may still send reports to a valid rua address even if the policy value is invalid. Correct the record and check that rua includes the expected address.`,
+      suggestedValue: null,
+    });
+  }
+
+  const expectedRua = extractRua(required.value);
+  if (!extractRua(candidate).some((uri) => expectedRua.includes(uri))) {
+    return Object.freeze({
+      ...base,
+      status: "mismatch" as const,
+      detail: `A DMARC record exists at ${required.name} but its rua does not include ${expectedRua[0] ?? "the expected address"}. Add that address to the existing rua rather than replacing the record.`,
+      suggestedValue: mergeDmarcRecord(required.value, candidate),
     });
   }
 
