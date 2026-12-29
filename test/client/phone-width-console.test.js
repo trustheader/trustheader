@@ -265,14 +265,19 @@ it.each([768, 1450])(
         name: "Ingested reports, newest report period first",
       });
       const sources = page.getByRole("table", { name: "Named sending sources" });
-      for (const [path, table, columnCount] of [
-        ["/domains", domains, 5],
+      for (const [path, table, expectedColumns] of [
+        ["/domains", domains, ["Domain", "Routing", "Status", "DMARC policy", "Health", "Actions"]],
         [`/reports?policyDomain=${phoneDomain}`, reports, 5],
         ["/sources", sources, 7],
       ]) {
         const rows = table.locator("tbody tr");
         await open(page, path, rows.first());
-        await browserExpect(table.getByRole("columnheader")).toHaveCount(columnCount);
+        const headers = browserExpect(table.getByRole("columnheader"));
+        if (typeof expectedColumns === "number") {
+          await headers.toHaveCount(expectedColumns);
+        } else {
+          await headers.toHaveText(expectedColumns);
+        }
         const cells = rows.first().locator(":scope > th, :scope > td");
         const first = await cells.first().boundingBox();
         const second = await cells.nth(1).boundingBox();

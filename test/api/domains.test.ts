@@ -248,11 +248,50 @@ describe("domain management API", () => {
         isActive: true,
         intentionallyNonSending: null,
         health: null,
+        observedDmarcPolicy: null,
       },
     ]);
   });
 
-  it("exposes a literal quote in stored DMARC as an actionable Records and list verdict", async () => {
+  it.each([
+    { values: ["v=DMARC1; p=none", "unrelated TXT"], policy: "none" },
+    { values: ["v=DMARC1; p=quarantine"], policy: "quarantine" },
+    { values: ["v=DMARC1; p=reject; t=y"], policy: "reject" },
+    { values: ["v=DMARC1; p=reject", "v=DMARC1; p=none"], policy: null },
+    { values: [null], policy: null },
+  ])(
+    "returns the observed DMARC policy $policy from stored TXT answers $values",
+    async ({ values, policy }) => {
+      const stored = verifiedSnapshot();
+      const records = stored.records.flatMap<DomainDnsSnapshot["records"][number]>((record) =>
+        record.recordKind !== "dmarc"
+          ? [record]
+          : values.map((value, answerIndex) => ({
+              ...record,
+              answerIndex,
+              value,
+              state: value === null ? "unresolved" : "present",
+            })),
+      );
+      const response = await handleDomainsRequest(
+        request("/api/v1/domains"),
+        dependencies({
+          domains: store([row()]),
+          snapshots: snapshots({ ...stored, records }),
+          createVerificationResolver: () => {
+            throw new Error("GET list must not resolve DNS");
+          },
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      await expect(dataOf(response)).resolves.toMatchObject({
+        domains: [{ domain: "other.invalid", observedDmarcPolicy: policy }],
+      });
+    },
+  );
+
+  it("exposes a literal quote in stored DMARC as actionable and leaves the observed DMARC policy unknown", async () => {
     const value = '"v=DMARC1; p=reject",mailto:other@other.invalid;';
     const stored = verifiedSnapshot();
     const deps = dependencies({
@@ -285,6 +324,7 @@ describe("domain management API", () => {
         {
           domain: "other.invalid",
           health: { status: "incomplete", actionNeededCount: 1, uncheckedCount: 0 },
+          observedDmarcPolicy: null,
         },
       ],
     });

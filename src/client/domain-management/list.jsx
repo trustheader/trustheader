@@ -27,9 +27,12 @@ const DOMAIN_HEALTH_PRIORITY = {
   healthy: 4,
 };
 
+const DMARC_POLICY_LABELS = ["none", "quarantine", "reject", "Unknown"];
+
 const DOMAIN_SORT_HEADERS = {
   "domain-asc": { column: "Domain", direction: "ascending" },
   "domain-desc": { column: "Domain", direction: "descending" },
+  "dmarc-policy": { column: "DMARC policy", direction: "ascending" },
   "health-attention": { column: "Health", direction: "ascending" },
   "status-active": { column: "Status", direction: "ascending" },
   "status-inactive": { column: "Status", direction: "descending" },
@@ -47,9 +50,19 @@ function matchesDomainFilters(domain, normalizedQuery, statusFilter, healthFilte
   return true;
 }
 
+function dmarcPolicyRank(policy) {
+  const index = DMARC_POLICY_LABELS.indexOf(policy);
+  return index < 0 ? DMARC_POLICY_LABELS.length - 1 : index;
+}
+
 function compareDomains(a, b, sortKey) {
   const domainTie = a.domain.localeCompare(b.domain, "en");
   if (sortKey === "domain-desc") return b.domain.localeCompare(a.domain, "en");
+  if (sortKey === "dmarc-policy") {
+    return (
+      dmarcPolicyRank(a.observedDmarcPolicy) - dmarcPolicyRank(b.observedDmarcPolicy) || domainTie
+    );
+  }
   if (sortKey === "health-attention") {
     const aRank = DOMAIN_HEALTH_PRIORITY[domainHealthState(a.health)] ?? 99;
     const bRank = DOMAIN_HEALTH_PRIORITY[domainHealthState(b.health)] ?? 99;
@@ -327,6 +340,7 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
                 <option value="status-active">Status (active first)</option>
                 <option value="status-inactive">Status (inactive first)</option>
                 <option value="routing">Routing (central first)</option>
+                <option value="dmarc-policy">DMARC policy (none first)</option>
               </select>
             </label>
             {hasActiveFilters ? (
@@ -364,20 +378,22 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
                 <caption className="sr-only">Monitored domains and their DNS health</caption>
                 <PhoneTable.Head>
                   <PhoneTable.Row className="border-b border-border text-left text-xs text-ink-muted">
-                    {["Domain", "Routing", "Status", "Health", "Actions"].map((label) => (
-                      <PhoneTable.Heading
-                        key={label}
-                        scope="col"
-                        className="py-2 pr-4 last:pr-0"
-                        aria-sort={
-                          activeSortHeader?.column === label
-                            ? activeSortHeader.direction
-                            : undefined
-                        }
-                      >
-                        {label}
-                      </PhoneTable.Heading>
-                    ))}
+                    {["Domain", "Routing", "Status", "DMARC policy", "Health", "Actions"].map(
+                      (label) => (
+                        <PhoneTable.Heading
+                          key={label}
+                          scope="col"
+                          className="py-2 pr-4 last:pr-0"
+                          aria-sort={
+                            activeSortHeader?.column === label
+                              ? activeSortHeader.direction
+                              : undefined
+                          }
+                        >
+                          {label}
+                        </PhoneTable.Heading>
+                      ),
+                    )}
                   </PhoneTable.Row>
                 </PhoneTable.Head>
                 <PhoneTable.Body>
@@ -405,6 +421,10 @@ export function DomainList({ domains, busy, onVerify, error = "", onRetry = () =
                           status={domain.isActive ? "info" : "retired"}
                           label={domain.isActive ? "Active" : "Inactive"}
                         />
+                      </PhoneTable.Cell>
+                      <PhoneTable.Cell className="py-3 pr-4 text-ink-muted">
+                        <PhoneTable.Label>DMARC policy</PhoneTable.Label>
+                        {DMARC_POLICY_LABELS[dmarcPolicyRank(domain.observedDmarcPolicy)]}
                       </PhoneTable.Cell>
                       <PhoneTable.Cell className="py-3 pr-4">
                         <PhoneTable.Label>Health</PhoneTable.Label>

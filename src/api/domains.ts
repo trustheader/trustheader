@@ -1,5 +1,6 @@
 import { accessAuthorizationFromPayload } from "../security/roles";
 import { permitsAccess } from "./authorization";
+import { assessDmarcRecords, type DmarcPolicy } from "../assessment/checks/dmarc/codec";
 import { readTxtAnswer } from "../assessment/checks/txt";
 import { publishCustomerDnsRecords, type ProviderDnsClient } from "../onboarding/provider-dns";
 import {
@@ -127,7 +128,7 @@ export async function handleDomainsRequest(
 
   if (url.pathname === DOMAINS_PATH) {
     if (request.method === "GET") {
-      return listDomains(dependencies, store, reportingDomain);
+      return listDomains(dependencies, store, snapshots, reportingDomain);
     }
     if (request.method === "POST") {
       return addDomain(request, dependencies, store, snapshots, reportingDomain);
@@ -522,6 +523,7 @@ function mutationConsequence(input: {
 async function listDomains(
   dependencies: DomainHandlerDependencies,
   store: MonitoredDomainStore,
+  snapshots: DomainDnsSnapshotStore,
   reportingDomain: string,
 ): Promise<Response> {
   try {
@@ -534,14 +536,15 @@ async function listDomains(
         row.report_token,
         reportingDomain,
       );
-      const snapshot = await dependencies.snapshots?.latest(dependencies.tenantId, row.domain);
-      domains.push(
-        summaryFor(
+      const snapshot = await snapshots.latest(dependencies.tenantId, row.domain);
+      domains.push({
+        ...summaryFor(
           row,
           reportingDomain,
-          domainHealthFromSnapshot(required, snapshot ?? null, dependencies.now?.() ?? new Date()),
+          domainHealthFromSnapshot(required, snapshot, dependencies.now?.() ?? new Date()),
         ),
-      );
+        observedDmarcPolicy: observedDmarcPolicyFor(snapshot),
+      });
     }
     return apiSuccess({
       domains,
@@ -549,6 +552,25 @@ async function listDomains(
   } catch {
     return apiError(500, "internal-error", "Internal server error");
   }
+}
+
+function observedDmarcPolicyFor(snapshot: DomainDnsSnapshot | null): DmarcPolicy | null {
+  if (snapshot === null) return null;
+  const lookupName = `_dmarc.${snapshot.domain}`;
+  const answers: string[] = [];
+  for (const record of snapshot.records) {
+    if (
+      record.recordKind !== "dmarc" ||
+      record.recordType !== "TXT" ||
+      record.lookupName !== lookupName
+    ) {
+      continue;
+    }
+    if (record.state !== "present" || record.value === null) return null;
+    answers.push(record.value);
+  }
+  const assessment = assessDmarcRecords(answers);
+  return assessment.status === "valid" ? (assessment.records[0]?.effectivePolicy ?? null) : null;
 }
 
 async function addDomain(

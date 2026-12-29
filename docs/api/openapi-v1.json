@@ -11588,6 +11588,11 @@
           "isActive": {
             "type": "boolean"
           },
+          "observedDmarcPolicy": {
+            "description": "Present in the monitored domain list. Policy from the latest stored DNS snapshot, or null when unknown.",
+            "type": ["string", "null"],
+            "enum": ["none", "quarantine", "reject", null]
+          },
           "health": {
             "oneOf": [
               {
