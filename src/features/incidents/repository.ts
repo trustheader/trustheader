@@ -77,13 +77,15 @@ export function createD1IncidentRepository(
           i.opened_at, i.last_observed_at, i.resolution
         ORDER BY i.last_observed_at DESC, i.incident_id
       `,
-        MAX_INCIDENTS_LIST,
+        MAX_INCIDENTS_LIST + 1,
       );
+      const truncated = result.results.length > MAX_INCIDENTS_LIST;
       const incidents: IncidentSummary[] = [];
-      for (const row of result.results) {
+      for (const [index, row] of result.results.entries()) {
         if (typeof row === "object" && row !== null && !Array.isArray(row)) {
           assertTenant(row as Record<string, unknown>, tenantId);
         }
+        if (index === MAX_INCIDENTS_LIST) break;
         try {
           incidents.push(summary(row, tenantId));
         } catch {
@@ -95,7 +97,10 @@ export function createD1IncidentRepository(
         tenantId,
         incidents.map(({ sourceIp }) => sourceIp),
       );
-      return incidents.map((incident) => annotateIncident(incident, entities));
+      return {
+        incidents: incidents.map((incident) => annotateIncident(incident, entities)),
+        truncated,
+      };
     },
     async get(tenantId, incidentId, purpose) {
       const row = await first(

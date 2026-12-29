@@ -103,7 +103,7 @@ export async function handle(
     if (request.method !== "GET") return apiMethodNotAllowed("GET");
     if (hasRequestBody(request)) return apiInvalidRequest("Invalid request");
     try {
-      return apiSuccess({ incidents: await context.incidents.list(context.tenantId) });
+      return apiSuccess(await context.incidents.list(context.tenantId));
     } catch {
       return apiError(500, "internal-error", "Internal server error");
     }

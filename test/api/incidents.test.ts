@@ -48,7 +48,7 @@ describe("incident API", () => {
   });
   it("authenticates list and renders review-only artifacts through injected capabilities", async () => {
     const repository = {
-      list: vi.fn(async () => [summary()]),
+      list: vi.fn(async () => ({ incidents: [summary()], truncated: false })),
       get: vi.fn(async () => incident()),
       update: vi.fn(),
     };

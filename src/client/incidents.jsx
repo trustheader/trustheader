@@ -7,10 +7,14 @@ import { ErrorState, RouteLoadingState } from "./shell-primitives.jsx";
 import { readJsonResponse, useLoad } from "./surface-shared.jsx";
 
 export async function loadIncidents(request = defaultFetch, signal = undefined) {
-  const body = await getJson("/api/v1/incidents", request, signal);
-  if (!Array.isArray(body?.data?.incidents) || !body.data.incidents.every(isSummary))
+  const { data } = (await getJson("/api/v1/incidents", request, signal)) ?? {};
+  if (
+    !Array.isArray(data?.incidents) ||
+    !data.incidents.every(isSummary) ||
+    typeof data.truncated !== "boolean"
+  )
     throw new Error("Incident data is invalid.");
-  return body.data.incidents;
+  return { incidents: data.incidents, truncated: data.truncated };
 }
 
 export async function loadIncidentArtifacts(
@@ -119,17 +123,18 @@ export default function IncidentsPage({ request = defaultFetch }) {
       // A refresh failure must not turn a committed action into a failed save.
       // Artifacts fetched before this commit are no longer safe to export.
       artifacts.setData({ incident: savedIncident, pack: null, letter: null });
-      list.setData((incidents) =>
-        incidents.map((incident) =>
+      list.setData((current) => ({
+        ...current,
+        incidents: current.incidents.map((incident) =>
           incident.incidentId === incidentId ? savedIncident : incident,
         ),
-      );
+      }));
       setFeedback({ error: "", notice: "Incident update saved." });
       try {
         const refreshed = await loadIncidentArtifacts(incidentId, request);
-        const incidents = await loadIncidents(request);
+        const refreshedList = await loadIncidents(request);
         artifacts.setData(refreshed);
-        list.setData(incidents);
+        list.setData(refreshedList);
       } catch (error) {
         setFeedback((current) => ({
           ...current,
@@ -181,7 +186,8 @@ export default function IncidentsPage({ request = defaultFetch }) {
   }
   return (
     <IncidentsView
-      incidents={list.data}
+      incidents={list.data.incidents}
+      truncated={list.data.truncated}
       selected={selected}
       status={saving ? "saving" : artifacts.status === "loading" ? "loading-detail" : "ready"}
       error={feedback.error || (artifacts.status === "error" ? artifacts.detail : "")}
@@ -215,6 +221,7 @@ export default function IncidentsPage({ request = defaultFetch }) {
 
 export function IncidentsView({
   incidents,
+  truncated = false,
   selected = null,
   status = "ready",
   error = "",
@@ -244,6 +251,11 @@ export function IncidentsView({
         className="grid min-w-0 gap-3 border-y border-border py-4"
       >
         <h2 className="text-sm font-semibold">Incident queue</h2>
+        {truncated ? (
+          <p role="note" className="border-l-2 border-warn bg-surface px-3 py-2 text-ink-soft">
+            Older incidents are not shown because the queue limit was reached.
+          </p>
+        ) : null}
         {incidents.length === 0 ? (
           <section data-incident-empty="true" className="grid gap-2 py-4">
             <h3 className="text-sm font-semibold">No spoof incidents have been populated</h3>

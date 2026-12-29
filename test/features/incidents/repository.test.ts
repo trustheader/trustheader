@@ -65,7 +65,7 @@ describe("spoof incident repository", () => {
       expect(buildTakedownLetter(own, null, "2026-08-24T04:00:00.000Z").body).toContain(
         "authentication failures alone do not establish spoofing",
       );
-      expect(await repository.list("tenant-a")).toEqual([
+      expect((await repository.list("tenant-a")).incidents).toEqual([
         expect.objectContaining({
           sourceEntity: expect.objectContaining({ decision: "authorized" }),
         }),
@@ -102,7 +102,7 @@ describe("spoof incident repository", () => {
           VALUES ('tenant-a', ?, ?, '198.51.100.0/24', 'open', '2026-08-24T00:00:00.000Z', '2026-08-24T00:00:00.000Z', '2026-08-24T00:00:00.000Z', 'processor')`)
           .run(`filler-${index}`, `198.51.100.${index}`);
       }
-      const listed = await repository.list("tenant-a");
+      const { incidents: listed } = await repository.list("tenant-a");
       expect(listed).toHaveLength(111);
       expect(
         listed.find(({ incidentId }) => incidentId === own.incidentId)?.sourceEntity?.decision,
@@ -172,7 +172,7 @@ describe("spoof incident repository", () => {
       expect(clustered.incidentId).toBe(opened.incidentId);
       expect(clustered).toMatchObject({ totalVolume: 14, observationCount: 2 });
       expect(separated.incidentId).not.toBe(opened.incidentId);
-      expect(await repository.list("tenant-a")).toHaveLength(2);
+      expect((await repository.list("tenant-a")).incidents).toHaveLength(2);
     } finally {
       fixture.sqlite.close();
     }
@@ -342,7 +342,7 @@ describe("spoof incident repository", () => {
       expect(second.incidentId).toBe(first.incidentId);
       expect(second.totalVolume).toBe(2_000_000_000);
       expect(second.evidence.map((entry) => entry.volume)).toEqual([1_000_000_000, 1_000_000_000]);
-      const listed = await repository.list("tenant-a");
+      const { incidents: listed } = await repository.list("tenant-a");
       expect(listed).toHaveLength(2);
       expect(listed.find((item) => item.incidentId === first.incidentId)?.totalVolume).toBe(
         2_000_000_000,
@@ -447,7 +447,7 @@ describe("spoof incident repository", () => {
       insertEvidence.run("inc-normal", "norm-1", "203.0.113.10", "203.0.113.0/24", 7);
 
       const repository = createD1IncidentRepository(fixture.database);
-      const listed = await repository.list("tenant-a");
+      const { incidents: listed } = await repository.list("tenant-a");
       expect(listed.map((item) => [item.incidentId, item.totalVolume])).toEqual([
         ["inc-safe-overflow", Number.MAX_SAFE_INTEGER],
         ["inc-int64-overflow", Number.MAX_SAFE_INTEGER],
@@ -515,7 +515,7 @@ describe("spoof incident repository", () => {
     });
 
     const isolated = createD1IncidentRepository(databaseWithRows([malformedRow, validRow]));
-    const listed = await isolated.list("tenant-a");
+    const { incidents: listed } = await isolated.list("tenant-a");
     expect(listed.map((item) => item.incidentId)).toEqual(["inc-valid"]);
 
     const crossed = createD1IncidentRepository(databaseWithRows([crossTenantRow, validRow]));

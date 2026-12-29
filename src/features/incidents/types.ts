@@ -67,7 +67,9 @@ export interface IncidentUpdate {
 }
 
 export interface IncidentRepository {
-  list(tenantId: string): Promise<readonly IncidentSummary[]>;
+  list(
+    tenantId: string,
+  ): Promise<{ readonly incidents: readonly IncidentSummary[]; readonly truncated: boolean }>;
   get(tenantId: string, incidentId: string, purpose?: "artifact"): Promise<SpoofIncident | null>;
   cluster(observation: SpoofObservationInput): Promise<SpoofIncident>;
   update(

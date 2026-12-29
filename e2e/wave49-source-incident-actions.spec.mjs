@@ -139,7 +139,7 @@ async function installIncidentFixtures(page) {
       throw new Error(`Unexpected incident mutation: ${request.method()} ${path}`);
     }
     if (path === "/api/v1/incidents") {
-      await fulfill(route, { incidents: [incident] });
+      await fulfill(route, { incidents: [incident], truncated: false });
       return;
     }
     if (path === "/api/v1/incidents/synthetic-incident") {
