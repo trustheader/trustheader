@@ -1,7 +1,8 @@
 import { StatusWord } from "@m7kni/ui";
 import { formatOperatorTimestamp } from "./presentation.jsx";
-import { useCallback, useState } from "react";
+import { useCallback, useId, useState } from "react";
 
+import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import InboundCaptureWindow from "./inbound-capture.jsx";
 import {
@@ -35,19 +36,19 @@ export function inboundSetupResponse(value) {
   return data;
 }
 
-export default function InboundSetupPage({ request = defaultFetch }) {
+export default function InboundSetupPage({ request = defaultFetch, canEditRoute = false }) {
   const announce = useStatusAnnouncement();
   const state = useLoad(useCallback((signal) => loadInboundSetup(request, { signal }), [request]));
   const quality = useLoad(
     useCallback((signal) => requestData("/api/v1/inbound/signals", { request, signal }), [request]),
   );
   const [providerPath, setProviderPath] = useState("microsoft-365");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(null);
   const [enableError, setEnableError] = useState(null);
 
   async function enable(event, createAdditional = false) {
     event.preventDefault();
-    setBusy(true);
+    setPending("enable");
     setEnableError(null);
     try {
       const setup = await loadInboundSetup(request, {
@@ -65,7 +66,35 @@ export default function InboundSetupPage({ request = defaultFetch }) {
         error instanceof Error ? error.message : "Inbound setup could not be enabled.",
       );
     } finally {
-      setBusy(false);
+      setPending(null);
+    }
+  }
+
+  async function saveReceivingRoute(route) {
+    const fallbackError = "Receiving route could not be saved.";
+    setPending("receiving-route");
+    try {
+      await requestData(setupPath, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(route),
+        request,
+        fallbackError,
+        validate: (data) =>
+          isReceivingRoute(data?.receivingRoute) &&
+          data.receivingRoute.channelId === route.channelId,
+      });
+      const setup = await loadInboundSetup(request).catch(() => {
+        throw new Error("Receiving route saved, but setup could not refresh. Reload to check it.");
+      });
+      state.setData(setup);
+      quality.retry();
+      if (!setup.receivingRoutes.some(({ channelId }) => channelId === route.channelId)) {
+        throw new Error("Receiving route saved but not active. Use an active monitored domain.");
+      }
+      announce("Receiving route saved.");
+    } finally {
+      setPending(null);
     }
   }
 
@@ -108,7 +137,8 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       ) : null}
       {state.status === "ready" && !state.data.enabled ? (
         <EnableForm
-          busy={busy}
+          busy={pending === "enable"}
+          disabled={pending !== null}
           error={enableError}
           onChange={setProviderPath}
           onSubmit={enable}
@@ -118,13 +148,16 @@ export default function InboundSetupPage({ request = defaultFetch }) {
       {state.status === "ready" && state.data.enabled ? (
         <>
           <SetupGuide
+            disabled={pending !== null}
+            onSaveReceivingRoute={canEditRoute ? saveReceivingRoute : null}
             quality={quality.data?.quality ?? null}
             request={request}
             setup={state.data}
           />
           <EnableForm
             additional
-            busy={busy}
+            busy={pending === "enable"}
+            disabled={pending !== null}
             error={enableError}
             onChange={setProviderPath}
             onSubmit={enable}
@@ -158,7 +191,15 @@ export function PrivacyBoundary() {
   );
 }
 
-function EnableForm({ providerPath, onChange, onSubmit, busy, error, additional = false }) {
+function EnableForm({
+  providerPath,
+  onChange,
+  onSubmit,
+  busy,
+  disabled,
+  error,
+  additional = false,
+}) {
   return (
     <section
       aria-label="Enable inbound analysis"
@@ -191,7 +232,7 @@ function EnableForm({ providerPath, onChange, onSubmit, busy, error, additional 
             <option value="google-workspace">Google Workspace / Gmail dual delivery</option>
           </select>
         </label>
-        <Button disabled={busy} type="submit">
+        <Button disabled={disabled} type="submit">
           {busy
             ? "Creating inbound address…"
             : additional
@@ -203,7 +244,13 @@ function EnableForm({ providerPath, onChange, onSubmit, busy, error, additional 
   );
 }
 
-export function SetupGuide({ setup, quality, request = defaultFetch }) {
+export function SetupGuide({
+  setup,
+  quality,
+  request = defaultFetch,
+  onSaveReceivingRoute = null,
+  disabled = false,
+}) {
   const [selectedChannelId, setSelectedChannelId] = useState(setup.channels[0]?.channelId ?? "");
   const channel =
     setup.channels.find((candidate) => candidate.channelId === selectedChannelId) ??
@@ -211,6 +258,7 @@ export function SetupGuide({ setup, quality, request = defaultFetch }) {
     null;
   if (channel === null) return null;
   const provider = providerGuidance[channel.providerPath];
+  const route = setup.receivingRoutes.find((entry) => entry.channelId === channel.channelId);
   return (
     <div className="grid gap-6">
       {setup.channels.length > 1 ? (
@@ -220,6 +268,7 @@ export function SetupGuide({ setup, quality, request = defaultFetch }) {
         >
           <span>Receiving channel</span>
           <select
+            disabled={disabled}
             id="inbound-channel-selection"
             onChange={(event) => setSelectedChannelId(event.target.value)}
             value={channel.channelId}
@@ -248,13 +297,18 @@ export function SetupGuide({ setup, quality, request = defaultFetch }) {
           Receiving channel quality:{" "}
           {quality?.channels?.find((item) => item.channelId === channel.channelId)?.status ??
             "unavailable"}
-          .
-          {setup.receivingRoutes.find((route) => route.channelId === channel.channelId)
-            ?.receivingDomain
-            ? ` Receiving route: ${setup.receivingRoutes.find((route) => route.channelId === channel.channelId).receivingDomain}.`
-            : " No current receiving route."}
+          .{route ? ` Receiving route: ${route.receivingDomain}.` : " No current receiving route."}
         </p>
       </section>
+      {onSaveReceivingRoute === null ? null : (
+        <ReceivingRouteForm
+          key={channel.channelId}
+          channel={channel}
+          disabled={disabled}
+          onSave={onSaveReceivingRoute}
+          route={route}
+        />
+      )}
       <section
         aria-label="Provider setup steps"
         className="border-y border-border bg-surface px-6 py-4"
@@ -271,6 +325,124 @@ export function SetupGuide({ setup, quality, request = defaultFetch }) {
       <InboundCaptureWindow request={request} />
     </div>
   );
+}
+
+const domainFieldClass =
+  "min-w-0 w-full border border-border bg-surface px-2 py-1 font-mono text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+
+function ReceivingRouteForm({ channel, disabled, onSave, route }) {
+  const id = useId();
+  const [draft, setDraft] = useState(null);
+  const [error, setError] = useState(null);
+  const fixedMailboxDomains = channel.providerPath === "microsoft-365";
+  const fields = draft ?? {
+    receivingDomain: route?.receivingDomain ?? "",
+    expectedMailboxDomains:
+      route?.expectedMailboxDomains.join("\n") ??
+      (fixedMailboxDomains ? "mail.protection.outlook.com" : ""),
+    approvedGatewayDomains: route?.approvedGatewayDomains.join("\n") ?? "",
+  };
+
+  async function save(event) {
+    event.preventDefault();
+    if (disabled) return;
+    setError(null);
+    try {
+      const receivingDomain = parseDomain(fields.receivingDomain, { minLabels: 2 });
+      if (receivingDomain === null) throw new Error("Enter a valid receiving domain.");
+      await onSave({
+        channelId: channel.channelId,
+        receivingDomain,
+        expectedMailboxDomains: readRouteDomains(fields.expectedMailboxDomains, "mailbox", true),
+        approvedGatewayDomains: readRouteDomains(fields.approvedGatewayDomains, "gateway"),
+      });
+      setDraft(null);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Receiving route could not be saved.");
+    }
+  }
+
+  return (
+    <form
+      aria-labelledby={`${id}-heading`}
+      className="grid min-w-0 gap-3 border-y border-border bg-surface px-6 py-4"
+      onSubmit={save}
+    >
+      <h2 className="text-sm font-semibold text-ink" id={`${id}-heading`}>
+        Receiving route
+      </h2>
+      {error === null ? null : (
+        <p className="text-sm text-fail" role="alert">
+          {error}
+        </p>
+      )}
+      <fieldset className="grid min-w-0 gap-3" disabled={disabled}>
+        <label className="grid gap-1 text-sm font-medium text-ink">
+          Receiving domain
+          <input
+            aria-describedby={`${id}-receiving-hint`}
+            className={domainFieldClass}
+            onChange={(event) => setDraft({ ...fields, receivingDomain: event.target.value })}
+            required
+            value={fields.receivingDomain}
+          />
+        </label>
+        <p className="text-sm text-ink-soft" id={`${id}-receiving-hint`}>
+          Use an active monitored domain that receives this mail.
+        </p>
+        <label className="grid gap-1 text-sm font-medium text-ink">
+          Expected mailbox domains
+          <textarea
+            aria-describedby={`${id}-mailbox-hint`}
+            className={domainFieldClass}
+            onChange={(event) =>
+              setDraft({ ...fields, expectedMailboxDomains: event.target.value })
+            }
+            readOnly={fixedMailboxDomains}
+            required={!fixedMailboxDomains}
+            rows={fixedMailboxDomains ? 1 : 2}
+            value={fields.expectedMailboxDomains}
+          />
+        </label>
+        <p className="text-sm text-ink-soft" id={`${id}-mailbox-hint`}>
+          {fixedMailboxDomains
+            ? "Microsoft 365 uses this fixed mailbox domain."
+            : "Enter up to 16 domains, separated by commas or new lines."}
+        </p>
+        <label className="grid gap-1 text-sm font-medium text-ink">
+          Approved gateway domains (optional)
+          <textarea
+            aria-describedby={`${id}-gateway-hint`}
+            className={domainFieldClass}
+            onChange={(event) =>
+              setDraft({ ...fields, approvedGatewayDomains: event.target.value })
+            }
+            rows={2}
+            value={fields.approvedGatewayDomains}
+          />
+        </label>
+        <p className="text-sm text-ink-soft" id={`${id}-gateway-hint`}>
+          Enter up to 16 domains, separated by commas or new lines.
+        </p>
+        <Button className="w-fit" type="submit">
+          Save receiving route
+        </Button>
+      </fieldset>
+    </form>
+  );
+}
+
+function readRouteDomains(value, label, required = false) {
+  const entries = value
+    .split(/[,\r\n]+/u)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const domains = entries.map((entry) => parseDomain(entry, { minLabels: 2 }));
+  if (required && domains.length === 0) throw new Error(`Enter at least one ${label} domain.`);
+  if (domains.length > 16 || domains.includes(null) || new Set(domains).size !== domains.length) {
+    throw new Error(`Enter up to 16 valid, distinct ${label} domains.`);
+  }
+  return domains;
 }
 
 export function ReceiptVerification({ verification }) {

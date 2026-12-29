@@ -19,6 +19,7 @@ import {
 import InboundSetupPage, {
   inboundSetupResponse,
   loadInboundSetup,
+  SetupGuide,
 } from "../../src/client/inbound-setup.jsx";
 import InboundSignalsPage, {
   InboundSignalsState,
@@ -171,6 +172,42 @@ describe("inbound read surfaces", () => {
     await expect(
       loadInboundSetup(async () => new Response(JSON.stringify({ status: "ok", data: {} }))),
     ).rejects.toThrow("Inbound setup could not be loaded.");
+  });
+
+  it("prefills the receiving route form with the selected receiving channel's saved domains", () => {
+    const channelId = "a".repeat(32);
+    const updatedAt = "2026-08-19T12:00:00.000Z";
+    const markup = renderToStaticMarkup(
+      createElement(SetupGuide, {
+        setup: {
+          channels: [
+            {
+              channelId,
+              providerPath: "google-workspace",
+              address: "inbound+synthetic@ingest.example.invalid",
+              receiptVerification: { state: "unverified" },
+            },
+          ],
+          receivingRoutes: [
+            {
+              channelId,
+              receivingDomain: "receiving.example.invalid",
+              expectedMailboxDomains: ["mailbox.example.invalid"],
+              approvedGatewayDomains: ["gateway.example.invalid"],
+              updatedAt,
+            },
+          ],
+        },
+        quality: null,
+        onSaveReceivingRoute: async () => {},
+      }),
+    );
+
+    const form = markup.match(/<form\b[^>]*>([\s\S]*?)<\/form>/u)?.[1];
+    expect(form, "expected a receiving route form for an editable receiving channel").toBeDefined();
+    expect(form).toMatch(/<input\b[^>]*value="receiving\.example\.invalid"/u);
+    expect(form).toMatch(/<textarea\b[^>]*>mailbox\.example\.invalid<\/textarea>/u);
+    expect(form).toMatch(/<textarea\b[^>]*>gateway\.example\.invalid<\/textarea>/u);
   });
 
   it("accepts only channel-keyed setup data and rejects retired singleton fields", () => {
