@@ -99,6 +99,82 @@ const sections = [
 ];
 
 describe("domain detail in Chromium", () => {
+  it("keeps the lockdown guide on failure and announces verification after a retry", async () => {
+    await openFixture(async (page) => {
+      const guide = {
+        policyDomain: domain,
+        eligible: true,
+        publicationMode: "instructions-only",
+        records: [
+          {
+            kind: "spf",
+            name: domain,
+            type: "TXT",
+            value: "v=spf1 -all",
+            instruction: "Authorise no sender.",
+          },
+        ],
+        verification: null,
+        rollback: [],
+        alerting: { ruleType: "lockdown-drift", enabledByDefault: false },
+      };
+      let attempts = 0;
+      let finishRetry;
+      const retry = new Promise((resolve) => {
+        finishRetry = resolve;
+      });
+      await page.route(`${origin}/api/v1/lockdown?policyDomain=${domain}`, (route) =>
+        route.fulfill({ json: { status: "ok", data: guide } }),
+      );
+      await page.route(`${origin}/api/v1/lockdown/verify?policyDomain=${domain}`, async (route) => {
+        expect(route.request().method()).toBe("POST");
+        attempts += 1;
+        if (attempts === 1) {
+          return route.fulfill({
+            status: 503,
+            json: { error: { message: "DNS is unavailable." } },
+          });
+        }
+        await retry;
+        return route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              ...guide,
+              verification: {
+                status: "locked",
+                checkedAt: "2026-11-30T12:00:00.000Z",
+                observedMessageCount: 0,
+                records: [],
+              },
+            },
+          },
+        });
+      });
+      try {
+        await page.goto(`${origin}${recordsPath}/lockdown`);
+        const verification = page.getByRole("region", { name: "Lockdown verification" });
+        const button = verification.getByRole("button", { name: "Verify lockdown now" });
+        await button.click();
+        await browserExpect(verification.getByRole("alert")).toHaveText(/DNS is unavailable/u);
+        await browserExpect(
+          page.getByRole("region", { name: "Generated lockdown records" }),
+        ).toBeVisible();
+        await browserExpect(liveStatus(page)).toBeEmpty();
+        await button.click();
+        await browserExpect(button).toBeDisabled();
+        await browserExpect(verification.getByText(/DNS is unavailable/u)).toHaveCount(0);
+        finishRetry();
+        await browserExpect(verification.getByText("Locked down", { exact: true })).toBeVisible();
+        await browserExpect(liveStatus(page)).toHaveText(
+          "Lockdown verification complete. Locked down.",
+        );
+        await browserExpect(verification.getByRole("status")).toHaveCount(0);
+      } finally {
+        finishRetry();
+      }
+    });
+  }, 30_000);
   it("announces console batch onboarding progress for each domain and names Close visibly", async () => {
     await openFixture(async (page) => {
       const arrivals = new Map();
