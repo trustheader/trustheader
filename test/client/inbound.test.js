@@ -25,8 +25,15 @@ import InboundSignalsPage, {
   InboundSignalsState,
   SignalList,
 } from "../../src/client/inbound-signals.jsx";
+import { expectPublishedDocsLink } from "../support/published-docs-link.js";
 
 describe("inbound read surfaces", () => {
+  it("links to the published docs from inbound setup before receipt is enabled", () => {
+    const markup = renderToStaticMarkup(createElement(InboundSetupPage));
+    const header = markup.match(/<header\b[^>]*>.*?<\/header>/u);
+    expectPublishedDocsLink(header?.[0] ?? "", "data-sources/inbound-channel-setup.md");
+  });
+
   it("maps all four inbound routes to their v2 archetypes without legacy panels", () => {
     const markup = renderToStaticMarkup(
       createElement(

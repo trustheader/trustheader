@@ -8,8 +8,25 @@ import {
   buildRulePatch,
   channelTargetLabel,
 } from "../../src/client/alerts.jsx";
+import { expectPublishedDocsLink } from "../support/published-docs-link.js";
 
 describe("alerts dashboard", () => {
+  it("links to the published docs from delivery channel setup", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AlertsDashboard, {
+        rules: [],
+        channels: [],
+        events: [],
+        digests: [],
+        activeTab: "channels",
+      }),
+    );
+    const form = markup.match(
+      /<form\b[^>]*aria-labelledby="add-channel-heading"[^>]*>.*?<\/form>/u,
+    );
+    expectPublishedDocsLink(form?.[0] ?? "", "alerting/rules-and-channels.md");
+  });
+
   it.each([
     ["inbound-spoof-observed", "Possible impersonation of your domain"],
     ["correspondent-posture-regression", "Sender’s email security weakened"],
