@@ -240,8 +240,12 @@ function createdDomainDetail(domain, ingestMode) {
 
 it("opens an editable add form from an unmonitored subdomain without enrolling it", async () => {
   const { page, posts } = await fixturePage({
-    get: (path) =>
-      path === "/api/v1/subdomains?policyDomain=example.invalid"
+    get: (path) => {
+      if (path === `/api/v1/domains/${domainName}`) {
+        const { domain } = createdDomainDetail(domainName, "central").json.data;
+        return { json: { apiVersion: "v1", status: "ok", data: { domain } } };
+      }
+      return path === "/api/v1/subdomains?policyDomain=example.invalid"
         ? {
             json: {
               status: "ok",
@@ -262,7 +266,8 @@ it("opens an editable add form from an unmonitored subdomain without enrolling i
               },
             },
           }
-        : undefined,
+        : undefined;
+    },
     create: { path: "/api/v1/domains", reply: () => invalid({ domain: fieldMessage }) },
   });
   try {
@@ -274,6 +279,17 @@ it("opens an editable add form from an unmonitored subdomain without enrolling i
     await field.fill("another.example.invalid");
     await browserExpect(field).toHaveValue("another.example.invalid");
     await page.getByRole("radio", { name: /Per-domain routing/u }).check();
+
+    await page.goto(`${origin}/domains/new/?domain=${domainName}`);
+    await browserExpect(field).toHaveValue(domainName);
+    await field.fill("another.example.invalid");
+    await browserExpect(field).toHaveValue("another.example.invalid");
+
+    await page.goto(`${origin}/domains/${domainName}/?domain=another.example.invalid`);
+    await browserExpect(
+      page.getByRole("heading", { name: `DNS records for ${domainName}`, exact: true }),
+    ).toBeVisible();
+    await browserExpect(field).toHaveCount(0);
     expect(posts).toEqual([]);
   } finally {
     await page.close();

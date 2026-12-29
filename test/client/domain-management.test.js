@@ -112,28 +112,36 @@ describe("domain management handoff structure", () => {
     expect(markup).toContain("Per-domain routing");
   });
 
-  it("prefills the single-domain form from one valid domain parameter", () => {
-    const renderAdd = (search) =>
-      renderToStaticMarkup(createElement(DomainManagement, { pathname: "/domains/new", search }));
-    expect(renderAdd("?domain=MAIL.example.invalid%2E")).toContain('value="mail.example.invalid"');
-    for (const search of [
-      "",
-      "?domain=not%20a%20domain.example.invalid",
-      "?domain=mail.example.invalid&domain=other.example.invalid",
-    ]) {
-      expect(renderAdd(search)).toMatch(/<input[^>]*name="monitored-domain"[^>]*value=""/u);
-    }
-  });
+  it.each(["/domains/new", "/domains/new/"])(
+    "prefills the single-domain form from one valid domain parameter on %s",
+    (pathname) => {
+      const renderAdd = (search) =>
+        renderToStaticMarkup(createElement(DomainManagement, { pathname, search }));
+      expect(renderAdd("?domain=MAIL.example.invalid%2E")).toContain(
+        'value="mail.example.invalid"',
+      );
+      for (const search of [
+        "",
+        "?domain=not%20a%20domain.example.invalid",
+        "?domain=mail.example.invalid&domain=other.example.invalid",
+      ]) {
+        expect(renderAdd(search)).toMatch(/<input[^>]*name="monitored-domain"[^>]*value=""/u);
+      }
+    },
+  );
 
-  it("keeps detail as a separate loading view", () => {
-    const markup = renderToStaticMarkup(
-      createElement(DomainManagement, { pathname: "/domains/example.invalid" }),
-    );
+  it.each(["/domains/example.invalid", "/domains/example.invalid/"])(
+    "keeps detail as a separate loading view on %s",
+    (pathname) => {
+      const markup = renderToStaticMarkup(
+        createElement(DomainManagement, { pathname, search: "?domain=mail.example.invalid" }),
+      );
 
-    expect(markup).toContain("Loading domain…");
-    expect(markup).not.toContain('data-v2-editor="domain-add"');
-    expect(markup).not.toContain('data-v2-list="domains"');
-  });
+      expect(markup).toContain("Loading domain…");
+      expect(markup).not.toContain('data-v2-editor="domain-add"');
+      expect(markup).not.toContain('data-v2-list="domains"');
+    },
+  );
 });
 
 describe("domain loading failure states", () => {
