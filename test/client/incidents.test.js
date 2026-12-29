@@ -136,7 +136,10 @@ describe("incident client", () => {
           headers: { "content-type": "application/json" },
         }),
     );
-    await expect(loadIncidents(request)).resolves.toHaveLength(1);
+    await expect(loadIncidents(request)).resolves.toEqual({
+      incidents: [summary],
+      truncated: false,
+    });
     await expect(loadIncidentArtifacts("incident-a", request)).resolves.toMatchObject({
       incident: summary,
     });
@@ -196,7 +199,8 @@ const selected = {
   },
 };
 function responseFor(path) {
-  if (path === "/api/v1/incidents") return { status: "ok", data: { incidents: [summary] } };
+  if (path === "/api/v1/incidents")
+    return { status: "ok", data: { incidents: [summary], truncated: false } };
   if (path.endsWith("/evidence")) return { status: "ok", data: { pack: selected.pack } };
   if (path.endsWith("/takedown")) return { status: "ok", data: { letter: selected.letter } };
   return { status: "ok", data: { incident: selected.incident } };

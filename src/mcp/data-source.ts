@@ -623,7 +623,7 @@ export function createD1McpDataSource(
     },
 
     async listIncidents(tenantId, query) {
-      const items = await incidents.list(tenantId);
+      const { incidents: items } = await incidents.list(tenantId);
       return query.status === undefined
         ? items
         : items.filter((item) => item.status === query.status);

@@ -1,5 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import { createD1AlertDatabase } from "../../src/alerting/repository";
@@ -22,6 +24,8 @@ import relayWorker from "../../src/workers/relay";
 import { handle as handleSourceEntities } from "../../src/api/modules/source-entities";
 import { handleMtastsPreviewRequest } from "../../src/api/mtasts";
 import { handleScheduledExportsRequest } from "../../src/api/scheduled-exports";
+// @ts-expect-error The client component is intentionally authored as JSX.
+import { IncidentsView, loadIncidents } from "../../src/client/incidents.jsx";
 import type { TenantDatabase } from "../../src/data/tenant";
 import type { AbuseEvidencePack, TakedownLetter } from "../../src/features/incidents";
 import { createD1IncidentRepository } from "../../src/features/incidents/repository";
@@ -280,6 +284,66 @@ describe("Migration 0100 indexes and detail-retention query plan", () => {
     }
     sqlite.close();
   });
+});
+
+describe("Incident queue limit", () => {
+  it.each([
+    { count: 200, truncated: false },
+    { count: 201, truncated: true },
+  ])(
+    "reports truncation and renders the queue notice with $count incidents",
+    async ({ count, truncated }) => {
+      const sqlite = new DatabaseSync(":memory:");
+      try {
+        applyAllMigrations(sqlite);
+        seedTenant(sqlite, "tenant-a");
+        seedTenant(sqlite, "tenant-b");
+        sqlite.exec(`INSERT INTO source (tenant_id, ip, first_seen, last_seen) VALUES
+        ('tenant-a', '192.0.2.10', '2026-08-24T00:00:00.000Z', '2026-08-25T00:00:00.000Z'),
+        ('tenant-b', '192.0.2.20', '2026-08-24T00:00:00.000Z', '2026-08-25T00:00:00.000Z')`);
+        sqlite
+          .prepare(`WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<?)
+          INSERT INTO spoof_incident (tenant_id, incident_id, source_ip, source_network,
+            status, opened_at, last_observed_at, updated_at, updated_by)
+          SELECT 'tenant-a', printf('incident-%03d',n), '192.0.2.10', '192.0.2.0/24', 'open',
+            '2026-08-24T00:00:00.000Z',
+            CASE WHEN n=201 THEN '2026-08-24T00:00:00.000Z' ELSE '2026-08-25T00:00:00.000Z' END,
+            '2026-08-25T00:00:00.000Z', 'processor'
+          FROM ids`)
+          .run(count);
+        sqlite.exec(`INSERT INTO spoof_incident (tenant_id, incident_id, source_ip, source_network,
+        status, opened_at, last_observed_at, updated_at, updated_by) VALUES
+        ('tenant-b', 'other-tenant', '192.0.2.20', '192.0.2.0/24', 'open',
+          '2026-08-24T00:00:00.000Z', '2026-08-25T00:00:00.000Z', '2026-08-25T00:00:00.000Z', 'processor')`);
+        const response = await handleIncidents(
+          new Request("https://dashboard.example.invalid/api/v1/incidents", {
+            headers: authHeaders(),
+          }),
+          {
+            tenantId: "tenant-a",
+            incidents: createD1IncidentRepository(sqliteAsD1(sqlite) as unknown as TenantDatabase),
+            accessEnvironment: ACCESS_ENV,
+            accessVerification: authVerification(),
+          } as never,
+        );
+        if (!response) throw new Error("Incident route did not match.");
+        expect(response.status).toBe(200);
+        const { data } = await response.clone().json<{
+          data: { incidents: { incidentId: string }[]; truncated?: boolean };
+        }>();
+        expect(data.truncated).toBe(truncated);
+        expect(data.incidents).toHaveLength(200);
+        expect(data.incidents.at(0)?.incidentId).toBe("incident-001");
+        expect(data.incidents.at(-1)?.incidentId).toBe("incident-200");
+
+        const queue = await loadIncidents(async () => response);
+        const markup = renderToStaticMarkup(createElement(IncidentsView, queue));
+        expect(/role="note"[^>]*>Older incidents are not shown/.test(markup)).toBe(truncated);
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
 });
 
 describe("Incident atomic acknowledge and usage pagination cap", () => {
