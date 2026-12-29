@@ -238,6 +238,31 @@ function createdDomainDetail(domain, ingestMode) {
   };
 }
 
+it("keeps the records redirect and links to setup from the post-add notice", async () => {
+  const { page, posts } = await fixturePage({
+    domains: [],
+    create: {
+      path: "/api/v1/domains",
+      reply: (_count, payload) => createdDomainDetail(payload.domain, payload.ingestMode),
+    },
+  });
+  try {
+    await page.goto(`${origin}/domains/new`);
+    await page.getByRole("textbox", { name: "Monitored domain", exact: true }).fill(domainName);
+    await page.getByRole("button", { name: "Add domain", exact: true }).click();
+
+    await browserExpect(page).toHaveURL(`${origin}/domains/${domainName}`);
+    const notice = page.getByRole("status").filter({ hasText: `${domainName} is now monitored` });
+    await browserExpect(notice.getByRole("link", { name: "Open setup journey" })).toHaveAttribute(
+      "href",
+      `/domains/${domainName}/journey`,
+    );
+    expect(posts).toEqual([{ domain: domainName, ingestMode: "central" }]);
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
 it("stays on the add view for repeat adds and records each domain outcome", async () => {
   const { page, posts } = await fixturePage({
     create: {

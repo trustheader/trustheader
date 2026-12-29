@@ -1116,7 +1116,7 @@ describe("multi-domain batch parsing and outcome summary", () => {
     ).toBe("Enter at most 2 domains at a time.");
   });
 
-  it("renders per-domain outcomes with record links only for added domains", () => {
+  it("links to records and the setup journey only for added outcomes", () => {
     const markup = renderToStaticMarkup(
       createElement(DomainAddOutcomes, {
         outcomes: [
@@ -1139,7 +1139,10 @@ describe("multi-domain batch parsing and outcome summary", () => {
     expect(markup).toContain("1 added, 1 not added");
     expect(markup).toContain('href="/domains/added.example.invalid"');
     expect(markup).toContain('aria-label="Open records for added.example.invalid"');
+    expect(markup).toContain('href="/domains/added.example.invalid/journey"');
+    expect(markup).toContain('aria-label="Open setup journey for added.example.invalid"');
     expect(markup).toContain("That domain is already monitored.");
     expect(markup).not.toContain('href="/domains/taken.example.invalid"');
+    expect(markup).not.toContain('href="/domains/taken.example.invalid/journey"');
   });
 });
