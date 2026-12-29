@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { chromium, expect as browserExpect } from "@playwright/test";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -64,7 +65,18 @@ async function openFixture(run, mutation = (route) => route.abort()) {
   }
 }
 
+async function serveEntry(page) {
+  await page.route(`${origin}${recordsPath}`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: readFileSync("index.html", "utf8"),
+    }),
+  );
+}
+
 const navFor = (page) => page.getByRole("navigation", { name: "Domain sections", exact: true });
+const liveStatus = (page) =>
+  page.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
 
 async function expectReportsScope(page) {
   const nav = page.getByRole("navigation", { name: "Primary navigation" });
@@ -97,7 +109,369 @@ const sections = [
 ];
 
 describe("domain detail in Chromium", () => {
-  it("previews automatic hosted SPF before confirmation, announces copy, and stages exit", async () => {
+  it("titles the dashboard entry before mount and follows two console routes after mount", async () => {
+    await openFixture(async (page) => {
+      await serveEntry(page);
+      await page.goto(`${origin}${recordsPath}`);
+      await browserExpect(page.locator("#root")).toBeEmpty();
+      await browserExpect(page).toHaveTitle("TrustHeader");
+      await page.addScriptTag({ content: script });
+      await browserExpect(navFor(page)).toBeVisible();
+      await browserExpect(page).toHaveTitle(`Records: ${domain} | TrustHeader`);
+      await navFor(page).getByRole("link", { name: "Setup journey" }).click();
+      await browserExpect(page).toHaveURL(`${origin}${recordsPath}/journey`);
+      await browserExpect(page).toHaveTitle(`Setup journey: ${domain} | TrustHeader`);
+      await browserExpect(page.locator("head title")).toHaveCount(1);
+    });
+  }, 30_000);
+
+  it("titles the dashboard root fallback when the shell fails", async () => {
+    await openFixture(async (page) => {
+      await page.addInitScript(() => {
+        const matchMedia = window.matchMedia.bind(window);
+        window.matchMedia = (query) => {
+          if (query === "(min-width: 1024px)") throw new Error("Synthetic shell failure");
+          return matchMedia(query);
+        };
+      });
+      await serveEntry(page);
+      await page.goto(`${origin}${recordsPath}`);
+      await page.addScriptTag({ content: script });
+      await browserExpect(
+        page.getByRole("heading", { name: "Unable to open TrustHeader" }),
+      ).toBeVisible();
+      await browserExpect(page).toHaveTitle("Unable to open TrustHeader | TrustHeader");
+      await browserExpect(page.locator("head title")).toHaveCount(1);
+    });
+  }, 30_000);
+  it("keeps the DNS verification failure inline past the toast timeout", async () => {
+    await openFixture(async (page) => {
+      await page.route(`${origin}${detailApi}/verify`, (route) =>
+        route.fulfill({
+          status: 503,
+          json: { status: "error", error: { message: "DNS is unavailable." } },
+        }),
+      );
+      await page.goto(`${origin}${recordsPath}`);
+      const verify = page.getByRole("button", { name: `Verify DNS now for ${domain}` });
+      await browserExpect(verify).toBeEnabled();
+      await page.clock.install();
+      await verify.click();
+      await browserExpect(verify).toBeEnabled();
+      await page.clock.fastForward(5000);
+      const error = page
+        .getByRole("main")
+        .getByRole("alert")
+        .filter({ hasText: /DNS verification could not finish/u });
+      await browserExpect(error).toHaveText(
+        "DNS verification could not finish. DNS is unavailable.",
+      );
+      await browserExpect(
+        page
+          .locator("[data-sonner-toast]")
+          .filter({ hasText: /DNS verification could not finish/u }),
+      ).toHaveCount(0);
+    });
+  }, 30_000);
+
+  it("keeps the clipboard failure beside Copy past the toast timeout and clears it on retry", async () => {
+    await openFixture(async (page) => {
+      await page.addInitScript(() => {
+        let firstAttempt = true;
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async () => {
+              if (firstAttempt) {
+                firstAttempt = false;
+                throw new Error("Clipboard is unavailable.");
+              }
+            },
+          },
+        });
+      });
+      await page.goto(`${origin}${recordsPath}`);
+      const row = page
+        .getByRole("table", { name: "Required DNS records" })
+        .getByRole("row")
+        .filter({ hasText: dmarcName });
+      const name = `${dmarcName} (host name)`;
+      const copy = row.getByRole("button", { name: `Copy value for ${name}`, exact: true });
+      await browserExpect(copy).toBeVisible();
+      await page.clock.install();
+      await copy.click();
+      await page.clock.fastForward(5000);
+      const error = row.getByRole("alert");
+      await browserExpect(error).toHaveText(
+        "Could not copy the value. Select and copy it directly instead.",
+      );
+      await browserExpect(
+        row.getByRole("button", { name: `Copy value for ${name}`, exact: true }),
+      ).toBeFocused();
+      await copy.click();
+      await browserExpect(error).toHaveCount(0);
+      await browserExpect(liveStatus(page)).toHaveText(`Copied value for ${name}.`);
+    });
+  }, 30_000);
+  it("keeps the lockdown guide on failure and announces verification after a retry", async () => {
+    await openFixture(async (page) => {
+      const guide = {
+        policyDomain: domain,
+        eligible: true,
+        publicationMode: "instructions-only",
+        records: [
+          {
+            kind: "spf",
+            name: domain,
+            type: "TXT",
+            value: "v=spf1 -all",
+            instruction: "Authorise no sender.",
+          },
+        ],
+        verification: null,
+        rollback: [],
+        alerting: { ruleType: "lockdown-drift", enabledByDefault: false },
+      };
+      let attempts = 0;
+      let finishRetry;
+      const retry = new Promise((resolve) => {
+        finishRetry = resolve;
+      });
+      await page.route(`${origin}/api/v1/lockdown?policyDomain=${domain}`, (route) =>
+        route.fulfill({ json: { status: "ok", data: guide } }),
+      );
+      await page.route(`${origin}/api/v1/lockdown/verify?policyDomain=${domain}`, async (route) => {
+        expect(route.request().method()).toBe("POST");
+        attempts += 1;
+        if (attempts === 1) {
+          return route.fulfill({
+            status: 503,
+            json: { error: { message: "DNS is unavailable." } },
+          });
+        }
+        await retry;
+        return route.fulfill({
+          json: {
+            status: "ok",
+            data: {
+              ...guide,
+              verification: {
+                status: "locked",
+                checkedAt: "2026-11-30T12:00:00.000Z",
+                observedMessageCount: 0,
+                records: [],
+              },
+            },
+          },
+        });
+      });
+      try {
+        await page.goto(`${origin}${recordsPath}/lockdown`);
+        const verification = page.getByRole("region", { name: "Lockdown verification" });
+        const button = verification.getByRole("button", { name: "Verify lockdown now" });
+        await button.click();
+        await browserExpect(verification.getByRole("alert")).toHaveText(/DNS is unavailable/u);
+        await browserExpect(
+          page.getByRole("region", { name: "Generated lockdown records" }),
+        ).toBeVisible();
+        await browserExpect(liveStatus(page)).toBeEmpty();
+        await button.click();
+        await browserExpect(button).toBeDisabled();
+        await browserExpect(verification.getByText(/DNS is unavailable/u)).toHaveCount(0);
+        finishRetry();
+        await browserExpect(verification.getByText("Locked down", { exact: true })).toBeVisible();
+        await browserExpect(liveStatus(page)).toHaveText(
+          "Lockdown verification complete. Locked down.",
+        );
+        await browserExpect(verification.getByRole("status")).toHaveCount(0);
+      } finally {
+        finishRetry();
+      }
+    });
+  }, 30_000);
+  it("announces console batch onboarding progress for each domain and names Close visibly", async () => {
+    await openFixture(async (page) => {
+      const arrivals = new Map();
+      await page.route(`${origin}/api/v1/domains`, async (route) => {
+        if (route.request().method() === "GET") {
+          return route.fulfill({ json: { status: "ok", data: { domains: [] } } });
+        }
+        const { domain: added } = route.request().postDataJSON();
+        await new Promise((resolve) => arrivals.set(added, resolve));
+        return route.fulfill({ json: { status: "ok", data: { domain: { domain: added } } } });
+      });
+      await page.goto(`${origin}/domains/new`);
+      await page.getByRole("button", { name: "Compare where report mail lands" }).click();
+      const close = page.getByRole("button").filter({ hasText: /^Close$/u });
+      await browserExpect(close).toHaveAccessibleName(/^Close\b/u);
+      await close.click();
+      await page.getByRole("button", { name: "Multiple domains" }).click();
+      await page
+        .getByRole("textbox", { name: "Monitored domains" })
+        .fill("one.example.invalid\ntwo.example.invalid");
+      await browserExpect(liveStatus(page)).toBeEmpty();
+      await page.getByRole("button", { name: "Add domains" }).click();
+      try {
+        for (const [index, name] of ["one.example.invalid", "two.example.invalid"].entries()) {
+          await browserExpect.poll(() => arrivals.has(name)).toBe(true);
+          await browserExpect(liveStatus(page)).toHaveText(`Adding ${name} (${index + 1} of 2)…`);
+          arrivals.get(name)();
+        }
+        await browserExpect(page.getByRole("heading", { name: "Domain outcomes" })).toBeVisible();
+      } finally {
+        for (const release of arrivals.values()) release();
+      }
+    });
+  }, 30_000);
+
+  it.each([
+    { scenario: "stored in scope", state: "stored", parsedDomain: domain, mismatch: false },
+    {
+      scenario: "stored outside scope",
+      state: "stored",
+      parsedDomain: "other.example.invalid",
+      mismatch: true,
+    },
+    {
+      scenario: "duplicate outside scope",
+      state: "duplicate",
+      parsedDomain: "other.example.invalid",
+      mismatch: true,
+    },
+  ])(
+    "announces console report import ($scenario)",
+    async (fixture) => {
+      const { state, parsedDomain, mismatch } = fixture;
+      await openFixture(async (page) => {
+        const ok = (data) => ({ json: { status: "ok", data } });
+        const objectKey = "raw/unknown/example.xml";
+        let finishUpload;
+        let finishParse;
+        const upload = new Promise((resolve) => {
+          finishUpload = resolve;
+        });
+        const parse = new Promise((resolve) => {
+          finishParse = resolve;
+        });
+        await page.route(`${origin}/api/v1/domains`, (route) =>
+          route.fulfill(ok({ domains: [detail] })),
+        );
+        await page.route(/\/api\/v1\/report-surface\?/u, (route) =>
+          route.fulfill(
+            ok({
+              reports: [],
+              triageItems: [],
+              failureReports: [],
+              failureReportPrivacy: {},
+              sourceVolume: { rows: [] },
+              alignment: { totalMessages: 0 },
+            }),
+          ),
+        );
+        await page.route(/\/api\/v1\/reports\/import\?/u, async (route) => {
+          await upload;
+          return route.fulfill(
+            ok({
+              import: {
+                source: "operator-upload",
+                objectKey,
+                detectedFormat: "unknown",
+                rawSize: 8,
+                sha256: "a".repeat(64),
+                queued: true,
+                rejectedReason: null,
+              },
+            }),
+          );
+        });
+        await page.route(/\/api\/v1\/reports\/import-status\?/u, async (route) => {
+          await parse;
+          return route.fulfill(
+            ok({
+              importStatus: {
+                objectKey,
+                state,
+                triageItems:
+                  state === "duplicate"
+                    ? [
+                        {
+                          id: 2,
+                          kind: "duplicate",
+                          policyDomain: parsedDomain,
+                          reportTypeHint: "dmarc-aggregate",
+                          detectedReportType: "dmarc-aggregate",
+                          errorCode: "duplicate",
+                          errorDetail: "Identical report already stored.",
+                          reprocessStatus: "resolved",
+                        },
+                      ]
+                    : [],
+                reports:
+                  state === "stored"
+                    ? [
+                        {
+                          id: 1,
+                          reportType: "dmarc-aggregate",
+                          policyDomain: parsedDomain,
+                          reporterName: null,
+                          receivedAt: "2026-11-30T12:00:00.000Z",
+                          recordCount: 1,
+                        },
+                      ]
+                    : [],
+              },
+            }),
+          );
+        });
+        try {
+          await page.goto(`${origin}/reports?policyDomain=${domain}`);
+          const panel = page.getByRole("region", { name: "Import report files" });
+          const input = panel.getByLabel("Select report files");
+          await browserExpect(input).toBeEnabled();
+          await browserExpect(liveStatus(page)).toBeEmpty();
+          await input.setInputFiles({
+            name: "report.xml",
+            mimeType: "application/xml",
+            buffer: Buffer.from("<report/>"),
+          });
+          await browserExpect(liveStatus(page)).toHaveText("Uploading files…");
+          finishUpload();
+          await browserExpect(liveStatus(page)).toHaveText("report.xml: Queued for parsing.");
+          finishParse();
+          if (mismatch) {
+            await browserExpect(panel.getByText(/^Domain mismatch/u)).toBeVisible();
+            await browserExpect(
+              panel.getByRole("link", { name: `View reports for ${parsedDomain}` }),
+            ).toBeVisible();
+            const warning =
+              state === "duplicate" ? "Domain mismatch (duplicate)." : "Domain mismatch.";
+            await browserExpect(liveStatus(page)).toContainText(`report.xml: ${warning}`);
+            await browserExpect(liveStatus(page)).toContainText(parsedDomain);
+            await browserExpect(liveStatus(page)).toContainText(`selected domain ${domain}`);
+            await browserExpect(page.getByRole("status").filter({ hasText: warning })).toHaveCount(
+              1,
+            );
+            await browserExpect(panel.getByRole("alert")).toHaveCount(0);
+          } else {
+            await browserExpect(liveStatus(page)).toHaveText("report.xml: Parsed and stored.");
+          }
+          await browserExpect(panel.getByRole("status")).toHaveCount(0);
+          await input.setInputFiles({
+            name: "unsupported.txt",
+            mimeType: "text/plain",
+            buffer: Buffer.from("example"),
+          });
+          await browserExpect(panel.getByRole("alert")).toContainText(
+            "Choose a supported report file type.",
+          );
+        } finally {
+          finishUpload();
+          finishParse();
+        }
+      });
+    },
+    30_000,
+  );
+  it("announces console hosted SPF exit after preview, confirmation and copy", async () => {
     // Updated for trustheader/trustheader#53: publication requires preview + explicit confirmation,
     // and the configured view offers staged exit with portable record and cleanup date.
     await openFixture(async (page) => {
@@ -236,6 +610,7 @@ describe("domain detail in Chromium", () => {
       const stagedSection = page.locator('[data-hosted-spf-exit="staged"]');
       await browserExpect(stagedSection).toBeVisible();
       await browserExpect(stagedSection).toContainText(parentBefore);
+      await browserExpect(liveStatus(page)).toHaveText(/Hosted SPF exit staged/u);
       await browserExpect(
         stagedSection.locator("[data-hosted-spf-cleanup-after] time"),
       ).toHaveAttribute("datetime", cleanupAfter);
@@ -723,7 +1098,7 @@ describe("domain detail in Chromium", () => {
     );
   }, 30_000);
 
-  it("copies record host names and exercises provider DNS publication outcomes with independent verification", async () => {
+  it("announces console provider DNS publication outcomes and preserves independent verification", async () => {
     const providerUrl = `${origin}${detailApi}/provider-dns`;
     const verifyUrl = `${origin}${detailApi}/verify`;
     const detailUrl = `${origin}${detailApi}`;
@@ -864,6 +1239,7 @@ describe("domain detail in Chromium", () => {
         "Provider DNS request failed.",
       );
       await browserExpect(table).toBeVisible();
+      await browserExpect(liveStatus(page)).toBeEmpty();
 
       nextProviderOutcome = {
         kind: "ok",
@@ -878,6 +1254,7 @@ describe("domain detail in Chromium", () => {
         page.locator('[data-provider-dns-outcome="manual-fallback"]'),
       ).toBeVisible();
       await browserExpect(table).toBeVisible();
+      await browserExpect(liveStatus(page)).toHaveText(/DNS publication.*manual fallback/iu);
 
       nextProviderOutcome = {
         kind: "ok",
@@ -889,6 +1266,7 @@ describe("domain detail in Chromium", () => {
       };
       await publishButton.click();
       await browserExpect(page.locator('[data-provider-dns-outcome="out-of-scope"]')).toBeVisible();
+      await browserExpect(liveStatus(page)).toHaveText(/DNS publication.*out of scope/iu);
 
       nextProviderOutcome = {
         kind: "ok",
@@ -902,6 +1280,7 @@ describe("domain detail in Chromium", () => {
       };
       await publishButton.click();
       await browserExpect(page.locator('[data-provider-dns-outcome="unconfirmed"]')).toBeVisible();
+      await browserExpect(liveStatus(page)).toHaveText(/DNS publication.*unconfirmed/iu);
       await browserExpect(page.locator('[data-domain-verification="incomplete"]')).toBeVisible();
 
       // Provider reports confirmed, but independent DNS verification still decides incomplete.
@@ -916,7 +1295,10 @@ describe("domain detail in Chromium", () => {
         },
       };
       await publishButton.click();
-      await browserExpect(page.locator('[data-provider-dns-outcome="confirmed"]')).toBeVisible();
+      const outcome = page.locator('[data-provider-dns-outcome="confirmed"]');
+      await browserExpect(outcome).toBeVisible();
+      await browserExpect(outcome).not.toHaveAttribute("role", "status");
+      await browserExpect(liveStatus(page)).toHaveText(/DNS publication.*confirmed/iu);
       await browserExpect(page.locator('[data-domain-verification="incomplete"]')).toBeVisible();
 
       // Once independent DNS verification observes the record, the result becomes verified.
