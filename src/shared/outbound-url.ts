@@ -160,6 +160,7 @@ export async function guardedPublicHttpsFetch(
   options: {
     readonly fetcher: typeof fetch;
     readonly resolver?: Resolver;
+    readonly headers?: HeadersInit;
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
   },
@@ -181,6 +182,7 @@ export async function guardedPublicHttpsFetch(
   try {
     const response = await options.fetcher(url.href, {
       redirect: "manual",
+      ...(options.headers === undefined ? {} : { headers: options.headers }),
       ...(signal === undefined ? {} : { signal }),
     });
     return { ok: true, response };
