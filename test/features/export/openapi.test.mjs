@@ -134,11 +134,13 @@ describe("OpenAPI v1 artifact", () => {
         required: [],
         properties: [
           "channelIds",
+          "dedupeWindowSeconds",
           "delivery",
           "enabled",
           "parameters",
           "scope",
           "severity",
+          "suppressions",
           "threshold",
         ],
         additionalProperties: false,
