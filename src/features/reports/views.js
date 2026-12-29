@@ -231,15 +231,27 @@ export function AlignmentBreakdownView({ projection }) {
   );
 }
 
-function importStatusMessage(entry) {
+function importStatusMessage(entry, policyDomain) {
   if (entry.state !== "complete" || !entry.outcome.queued) return null;
   const parse = entry.parseResult;
   if (parse?.status === "resolved") {
-    if (parse.importStatus.state === "stored") return "Parsed and stored.";
-    if (parse.importStatus.state === "duplicate")
-      return "Duplicate report. An identical report is already stored.";
+    const { importStatus } = parse;
+    const { state } = importStatus;
+    if (state === "stored" || state === "duplicate") {
+      const selectedDomain = policyDomain ?? entry.outcome.selectedPolicyDomain ?? null;
+      const { mismatchedDomains } = parsedImportScope(importStatus, selectedDomain);
+      if (mismatchedDomains.length > 0) {
+        const detail = `Parsed for ${mismatchedDomains.join(", ")} outside the selected domain ${selectedDomain}.`;
+        return state === "duplicate"
+          ? `Domain mismatch (duplicate). ${detail} An identical report is already stored.`
+          : `Domain mismatch. ${detail}`;
+      }
+      return state === "stored"
+        ? "Parsed and stored."
+        : "Duplicate report. An identical report is already stored.";
+    }
     // Triage and processing failures already have their own alert.
-    if (parse.importStatus.state !== "pending") return null;
+    if (state !== "pending") return null;
   }
   if (parse?.status === "timeout") return "Still waiting for parsing to finish.";
   if (parse?.status === "error") return "Could not check the import parse status.";
@@ -250,7 +262,9 @@ export function ReportImportView({ policyDomain, outcomes, busy, onFiles }) {
   const announce = useStatusAnnouncement();
   const previous = useRef(null);
   useEffect(() => {
-    const messages = new Map(outcomes.map((entry) => [entry.id, importStatusMessage(entry)]));
+    const messages = new Map(
+      outcomes.map((entry) => [entry.id, importStatusMessage(entry, policyDomain)]),
+    );
     const last = previous.current;
     previous.current = { policyDomain, busy, messages };
     if (last === null || last.policyDomain !== policyDomain) return;
@@ -798,31 +812,38 @@ function importOutcomeView(outcome, options = {}) {
   );
 }
 
+function parsedImportScope(importStatus, selectedPolicyDomain) {
+  const { state, reports, triageItems } = importStatus;
+  const storedDomains =
+    state === "stored" ? uniqueNonEmpty(reports.map((report) => report.policyDomain)) : [];
+  const duplicateItems = triageItems.filter((item) => item.kind === "duplicate");
+  const extraTriage = triageItems.filter(
+    (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
+  );
+  const parsedItems = state === "stored" ? [...duplicateItems, ...extraTriage] : triageItems;
+  const parsedDomains = uniqueNonEmpty([
+    ...storedDomains,
+    ...parsedItems.map((item) => item.policyDomain),
+  ]);
+  const mismatchedDomains =
+    selectedPolicyDomain === null
+      ? []
+      : parsedDomains.filter(
+          (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
+        );
+  return { storedDomains, duplicateItems, extraTriage, parsedDomains, mismatchedDomains };
+}
+
 function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus) {
   if (importStatus.state === "stored") {
-    const storedDomains = uniqueNonEmpty(importStatus.reports.map((report) => report.policyDomain));
-    const duplicateItems = importStatus.triageItems.filter((item) => item.kind === "duplicate");
-    const extraTriage = importStatus.triageItems.filter(
-      (item) => item.kind !== "duplicate" && item.reprocessStatus !== "resolved",
-    );
+    const { storedDomains, duplicateItems, extraTriage, parsedDomains, mismatchedDomains } =
+      parsedImportScope(importStatus, selectedPolicyDomain);
     const duplicateDomains = uniqueNonEmpty(duplicateItems.map((item) => item.policyDomain));
-    const extraTriageDomains = uniqueNonEmpty(extraTriage.map((item) => item.policyDomain));
-    const parsedDomains = uniqueNonEmpty([
-      ...storedDomains,
-      ...duplicateDomains,
-      ...extraTriageDomains,
-    ]);
     const parsedTypes = uniqueNonEmpty([
       ...importStatus.reports.map((report) => report.reportType),
       ...duplicateItems.map((item) => item.detectedReportType),
       ...extraTriage.map((item) => item.detectedReportType),
     ]);
-    const mismatchedDomains =
-      selectedPolicyDomain === null
-        ? []
-        : parsedDomains.filter(
-            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
-          );
     const linkedMismatchedDomains =
       selectedPolicyDomain === null
         ? []
@@ -892,16 +913,13 @@ function resolvedOperatorImportView(outcome, selectedPolicyDomain, importStatus)
   }
 
   if (importStatus.state === "duplicate") {
-    const parsedDomains = uniqueNonEmpty(importStatus.triageItems.map((item) => item.policyDomain));
+    const { parsedDomains, mismatchedDomains } = parsedImportScope(
+      importStatus,
+      selectedPolicyDomain,
+    );
     const parsedTypes = uniqueNonEmpty(
       importStatus.triageItems.map((item) => item.detectedReportType),
     );
-    const mismatchedDomains =
-      selectedPolicyDomain === null
-        ? []
-        : parsedDomains.filter(
-            (domain) => domain.toLowerCase() !== selectedPolicyDomain.toLowerCase(),
-          );
     const hasMismatch = mismatchedDomains.length > 0;
     return h(
       Fragment,
