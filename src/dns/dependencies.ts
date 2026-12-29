@@ -6,6 +6,7 @@ import { prepareTenantScoped, type TenantDatabase } from "../data/tenant";
 import { parseMtaStsPolicy } from "../mta-sts/incumbent-policy";
 import { readBoundedResponseText } from "../shared/bounded-response";
 import { defaultFetch } from "../shared/fetcher";
+import { guardedPublicHttpsFetch } from "../shared/outbound-url";
 import type { Resolver } from "../shared/resolver";
 
 export type DependencyKind =
@@ -361,12 +362,22 @@ async function mtaStsDependency(
     const discovery = await lookupTxt(resolver, `_mta-sts.${domain}`);
     if (!discovery.records.some((record) => /^v=STSv1(?:\s*;|\s*$)/iu.test(record))) return null;
     const host = `mta-sts.${domain}`;
+    const unreachable = dependency(
+      host,
+      "mta-sts-policy",
+      "transient-unreachable",
+      "The MTA-STS policy endpoint was temporarily unreachable.",
+      checkedAt,
+    );
     try {
-      const response = await fetcher(`https://${host}/.well-known/mta-sts.txt`, {
-        redirect: "manual",
+      const fetched = await guardedPublicHttpsFetch(`https://${host}/.well-known/mta-sts.txt`, {
+        fetcher,
+        resolver,
         headers: { Accept: "text/plain" },
-        signal: AbortSignal.timeout(MTA_STS_FETCH_TIMEOUT_MS),
+        timeoutMs: MTA_STS_FETCH_TIMEOUT_MS,
       });
+      if (!fetched.ok) return unreachable;
+      const { response } = fetched;
       if (response.status >= 200 && response.status < 300) {
         const body = await readBoundedResponseText(
           response,
@@ -401,13 +412,7 @@ async function mtaStsDependency(
         checkedAt,
       );
     } catch {
-      return dependency(
-        host,
-        "mta-sts-policy",
-        "transient-unreachable",
-        "The MTA-STS policy endpoint was temporarily unreachable.",
-        checkedAt,
-      );
+      return unreachable;
     }
   } catch {
     return dependency(

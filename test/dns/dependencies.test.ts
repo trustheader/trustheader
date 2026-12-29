@@ -51,9 +51,7 @@ describe("external dependency monitor", () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 404 })));
     const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
     const monitor = createDependencyMonitor({
-      resolver: resolverFor((name) =>
-        name === "_mta-sts.example.invalid" ? txt("v=STSv1; id=policy-1") : nxdomain(),
-      ),
+      resolver: mtaStsResolver(),
       states: {
         replace,
         list: async () => [],
@@ -76,6 +74,36 @@ describe("external dependency monitor", () => {
       ]),
     );
   });
+
+  it.each(["192.168.1.1", null])(
+    "records an unverified MTA-STS destination as transient (%s)",
+    async (address) => {
+      const fetcher = vi.fn(() =>
+        Promise.resolve(new Response("version: STSv1\nmode: none\nmax_age: 86400\n")),
+      );
+      const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
+      const monitor = createDependencyMonitor({
+        resolver: mtaStsResolver(address),
+        states: {
+          replace,
+          list: async () => [],
+          listTransitionFailures: async () => [],
+        },
+        fetch: fetcher,
+      });
+
+      await monitor.check("tenant-a", "example.invalid");
+
+      expect(replace).toHaveBeenCalledWith(
+        "tenant-a",
+        "example.invalid",
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "mta-sts-policy", status: "transient-unreachable" }),
+        ]),
+      );
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
 
   it("caps an SPF include fan-out at sixteen target lookups", async () => {
     const includes = Array.from({ length: 20 }, (_, index) => `include:spf-${index}.invalid`).join(
@@ -153,9 +181,7 @@ describe("external dependency monitor", () => {
     );
     const replace = vi.fn<DependencyStateStore["replace"]>(() => Promise.resolve());
     const monitor = createDependencyMonitor({
-      resolver: resolverFor((name) =>
-        name === "_mta-sts.example.invalid" ? txt("v=STSv1; id=policy-1") : nxdomain(),
-      ),
+      resolver: mtaStsResolver(),
       states: {
         replace,
         list: async () => [],
@@ -166,7 +192,10 @@ describe("external dependency monitor", () => {
 
     await monitor.check("tenant-a", "example.invalid");
 
-    expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    const options = fetcher.mock.calls[0]?.[1];
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+    expect(options?.redirect).toBe("manual");
+    expect(new Headers(options?.headers).get("accept")).toBe("text/plain");
     expect(replace).toHaveBeenCalledWith(
       "tenant-a",
       "example.invalid",
@@ -275,6 +304,28 @@ function baseState() {
 
 function resolverFor(load: (name: string, type: RecordType) => DnsResponse): Resolver {
   return { query: async (name, type) => load(name, type) };
+}
+
+function mtaStsResolver(address: string | null = "8.8.8.8"): Resolver {
+  return resolverFor((name, type) => {
+    if (name === "_mta-sts.example.invalid" && type === "TXT") {
+      return txt("v=STSv1; id=policy-1");
+    }
+    if (name === "mta-sts.example.invalid") {
+      if (type === "A") {
+        if (address === null) throw new Error("temporary address lookup failure");
+        return {
+          transport: "json",
+          resolver: "primary",
+          message: { Status: 0, Answer: [{ name, type: 1, TTL: 300, data: address }] },
+        };
+      }
+      if (type === "AAAA") {
+        return { transport: "json", resolver: "primary", message: { Status: 0 } };
+      }
+    }
+    return nxdomain();
+  });
 }
 
 function txt(value: string): DnsResponse {
