@@ -216,44 +216,6 @@ export function createAlertChannelTestDelivery(options: {
 
 type EmailBinding = Pick<SendEmail, "send">;
 
-/**
- * Relay delivery stays inside the alert-channel sending boundary so sender and
- * destination validation cannot be bypassed before the Email binding applies
- * its configured destination allowlist.
- */
-export function createAlertChannelRelayMailer(options: {
-  readonly email: EmailBinding;
-  readonly emailFrom: string;
-}) {
-  const emailFrom = options.emailFrom.trim().toLowerCase();
-  if (!isApprovedAlertChannelTarget("email", emailFrom, new Set())) {
-    throw new Error("Relay sender is not configured safely.");
-  }
-  return {
-    fromAddress: emailFrom,
-    async send(input: {
-      readonly from: string;
-      readonly to: string;
-      readonly subject: string;
-      readonly text: string;
-    }): Promise<{ readonly messageId: string }> {
-      if (input.from.trim().toLowerCase() !== emailFrom) {
-        throw new Error("Relay sender is outside the configured sending identity.");
-      }
-      const to = input.to.trim().toLowerCase();
-      if (!isApprovedAlertChannelTarget("email", to, new Set())) {
-        throw new Error("Relay destination is invalid.");
-      }
-      return options.email.send({
-        from: emailFrom,
-        to,
-        subject: input.subject,
-        text: input.text,
-      });
-    },
-  };
-}
-
 export function createAlertChannelDelivery(options: {
   readonly channels: AlertChannelTargetStore;
   readonly email: EmailBinding;
