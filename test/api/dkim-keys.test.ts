@@ -21,7 +21,7 @@ describe("DKIM key API module", () => {
     await expect(response?.json()).resolves.toEqual({
       apiVersion: "v1",
       status: "ok",
-      data: { keys: [] },
+      data: { keys: [], monitoredSelectors: [] },
     });
     expect(list).toHaveBeenCalledWith("tenant-a", "example.invalid");
   });
@@ -47,13 +47,13 @@ describe("DKIM key API module", () => {
       dependencies(),
     );
     const method = await handle(
-      request("/api/v1/dkim-keys?policyDomain=example.invalid", "POST"),
+      request("/api/v1/dkim-keys?policyDomain=example.invalid", "PATCH"),
       dependencies(),
     );
 
     expect(configuration?.status).toBe(500);
     expect(method?.status).toBe(405);
-    expect(method?.headers.get("allow")).toBe("GET");
+    expect(method?.headers.get("allow")).toBe("GET, POST, DELETE");
   });
 });
 

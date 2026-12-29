@@ -80,6 +80,8 @@ export const routeInventory = [
   route("GET", "/api/v1/registration", "registration", "tenant-collection"),
   route("GET", "/api/v1/dependencies", "dependencies", "tenant-collection"),
   route("GET", "/api/v1/dkim-keys", "dkim-keys", "tenant-collection"),
+  route("POST", "/api/v1/dkim-keys", "dkim-keys", "foreign-mutation", [404]),
+  route("DELETE", "/api/v1/dkim-keys", "dkim-keys", "foreign-mutation", [404]),
   route("GET", "/api/v1/reporter-coverage", "reporter-coverage", "tenant-collection"),
   route("GET", "/api/v1/subdomains", "subdomains", "tenant-collection"),
   route("GET", "/api/v1/spf-activity", "spf-activity", "tenant-collection"),

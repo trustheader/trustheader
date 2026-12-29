@@ -109,6 +109,7 @@ export async function captureDomainDnsSnapshot(
 
   for (const selector of dkimSelectors(
     options.dkimSelectors,
+    domain,
     observedAt,
     options.trigger === "scheduled",
   )) {
@@ -249,7 +250,8 @@ function unresolved(
 }
 
 function dkimSelectors(
-  observed: readonly string[] | undefined,
+  supplied: readonly string[] | undefined,
+  domain: string,
   observedAt: string,
   includeRotations: boolean,
 ): readonly string[] {
@@ -258,12 +260,12 @@ function dkimSelectors(
         (candidate) => candidate.selector,
       )
     : DKIM_SELECTOR_CATALOGUE.staticSelectors.map((entry) => entry.selector);
-  const selectors = [...(observed ?? []), ...candidates];
+  const selectors = [...(supplied ?? []), ...candidates];
   const seen = new Set<string>();
   const bounded: string[] = [];
   for (const candidate of selectors) {
-    const selector = candidate.trim().toLowerCase();
-    if (!validSelector(selector) || seen.has(selector)) continue;
+    const selector = normalizeDkimSelector(candidate, domain);
+    if (selector === null || seen.has(selector)) continue;
     seen.add(selector);
     bounded.push(selector);
     if (bounded.length === MAX_DKIM_SELECTORS) break;
@@ -271,8 +273,14 @@ function dkimSelectors(
   return bounded;
 }
 
-function validSelector(value: string): boolean {
-  return value.length > 0 && value.length <= 63 && /^[a-z0-9_-]+$/u.test(value);
+/** Return a selector only if it can form a DNS lookup under the monitored domain. */
+export function normalizeDkimSelector(value: unknown, domain: string): string | null {
+  if (typeof value !== "string") return null;
+  const selector = value.trim().toLowerCase();
+  return `${selector}._domainkey.${domain}`.length <= 253 &&
+    selector.split(".").every((label) => /^[a-z0-9_-]{1,63}$/u.test(label))
+    ? selector
+    : null;
 }
 
 function mxPreference(value: string): number | null {

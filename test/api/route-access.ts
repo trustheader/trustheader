@@ -90,6 +90,8 @@ export const CHANGE_ACCESS: Readonly<Record<string, "operator" | "admin">> = {
   "DELETE /api/v1/roles/:identityKey": "admin",
   "PATCH /api/v1/source-entities/:entityKey": "operator",
   "POST /api/v1/source-entities/decisions": "operator",
+  "POST /api/v1/dkim-keys": "operator",
+  "DELETE /api/v1/dkim-keys": "operator",
   "POST /api/v1/lockdown/verify": "operator",
   "PUT /api/v1/domains/:domain/hosted-bimi/logo": "operator",
   "PUT /api/v1/domains/:domain/hosted-bimi/certificate": "operator",

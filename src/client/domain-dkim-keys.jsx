@@ -1,6 +1,6 @@
-import { StatusWord } from "@m7kni/ui";
+import { Button, StatusWord } from "@m7kni/ui";
 import { ArrowClockwiseIcon, InfoIcon, KeyIcon } from "@phosphor-icons/react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import { partitionDkimKeys } from "../features/assessments/selector-visibility.js";
 import { defaultFetch } from "../shared/fetcher.ts";
@@ -107,11 +107,15 @@ export function DualSelectorRotationGuidance() {
 }
 async function loadDkimKeys(domain, request, signal) {
   const policyDomain = pageDomain(domain);
-  const [{ keys }, { selectorHealth }] = await Promise.all([
+  const [{ keys, monitoredSelectors = [] }, { selectorHealth }] = await Promise.all([
     requestData(dkimKeysHref(policyDomain), {
       request,
       signal,
-      validate: (data) => Array.isArray(data?.keys),
+      validate: (data) =>
+        Array.isArray(data?.keys) &&
+        (data.monitoredSelectors === undefined ||
+          (Array.isArray(data.monitoredSelectors) &&
+            data.monitoredSelectors.every((selector) => typeof selector === "string"))),
       fallbackError: "DKIM key history could not be loaded.",
     }),
     requestData(
@@ -134,10 +138,14 @@ async function loadDkimKeys(domain, request, signal) {
     )
   )
     throw new Error("DKIM selector provenance is incomplete.");
-  return partitionDkimKeys(keys, selectors);
+  return { ...partitionDkimKeys(keys, selectors), monitoredSelectors };
 }
 
-export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
+export default function DomainDkimKeysPage({
+  domain,
+  request = defaultFetch,
+  canManageSelectors = false,
+}) {
   const state = useLoad(
     useCallback((signal) => loadDkimKeys(domain, request, signal), [domain, request]),
   );
@@ -170,6 +178,16 @@ export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
       ) : null}
       {state.status === "ready" ? (
         <>
+          {canManageSelectors || state.data.monitoredSelectors.length > 0 ? (
+            <MonitoredDkimSelectors
+              key={domain}
+              domain={domain}
+              request={request}
+              selectors={state.data.monitoredSelectors}
+              canManage={canManageSelectors}
+              onChange={state.retry}
+            />
+          ) : null}
           {state.data.hiddenCount > 0 ? (
             <p className="text-sm text-ink-soft" role="status">
               {state.data.hiddenCount} catalogue-only selector probe
@@ -181,6 +199,99 @@ export default function DomainDkimKeysPage({ domain, request = defaultFetch }) {
         </>
       ) : null}
       <DualSelectorRotationGuidance />
+    </section>
+  );
+}
+function MonitoredDkimSelectors({ domain, request, selectors, canManage, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function mutate(method, selector) {
+    const path = dkimKeysHref(pageDomain(domain));
+    const adding = method === "POST";
+    setBusy(true);
+    setError(null);
+    try {
+      await requestData(adding ? path : `${path}&selector=${encodeURIComponent(selector)}`, {
+        request,
+        method,
+        ...(adding
+          ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ selector }) }
+          : {}),
+        fallbackError: "The monitored selector could not be saved.",
+      });
+      onChange();
+    } catch (failure) {
+      setError(
+        failure instanceof Error ? failure.message : "The monitored selector could not be saved.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="monitored-dkim-heading" className={calloutClass()}>
+      <h2 id="monitored-dkim-heading" className="text-sm font-semibold">
+        Monitored DKIM selectors
+      </h2>
+      <p className="mt-1 text-sm text-ink-soft">
+        Added selectors are checked in future DNS snapshots. Removing a selector keeps its stored
+        observations and does not stop checks for selectors discovered by other means.
+      </p>
+      {canManage ? (
+        <form
+          className="mt-3 flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void mutate("POST", new FormData(event.currentTarget).get("selector"));
+          }}
+        >
+          <label className="grid min-w-0 gap-1 text-sm">
+            DKIM selector
+            <input
+              autoComplete="off"
+              className="rounded border border-border bg-surface px-2 py-1 font-mono"
+              disabled={busy}
+              maxLength={253}
+              name="selector"
+              required
+              spellCheck={false}
+            />
+          </label>
+          <Button disabled={busy} size="sm" type="submit">
+            Add selector
+          </Button>
+        </form>
+      ) : null}
+      {error !== null ? (
+        <p className="mt-2 text-sm" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {selectors.length === 0 ? (
+        <p className="mt-3 text-sm text-ink-soft">No selectors added.</p>
+      ) : (
+        <ul className="mt-3 grid gap-2">
+          {selectors.map((selector) => (
+            <li key={selector} className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 break-all">{selector}</code>
+              {canManage ? (
+                <Button
+                  aria-label={`Remove selector ${selector}`}
+                  disabled={busy}
+                  onClick={() => void mutate("DELETE", selector)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Remove
+                </Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

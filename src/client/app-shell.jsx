@@ -612,6 +612,7 @@ export default function AppShell({
                   pathname={pathname}
                   search={domainScope.search}
                   onDomainScope={rememberDomain}
+                  canManageSelectors={viewer?.role === "admin" || viewer?.role === "operator"}
                 />
               ) : null}
               {route === "/reports" ? (
@@ -686,7 +687,7 @@ function InboundCorrespondentRoute({ pathname }) {
   return domain === undefined ? <NotFoundPage /> : <InboundCorrespondentPage domain={domain} />;
 }
 
-function DomainSectionRoute({ pathname, search = "", onDomainScope }) {
+function DomainSectionRoute({ pathname, search = "", onDomainScope, canManageSelectors }) {
   const match = /^\/domains\/([^/]+)\/([^/]+)$/u.exec(pathname.replace(/\/+$/, ""));
   if (match === null) return <NotFoundPage />;
   const domain = decodeRouteSegment(match[1])?.trim().toLowerCase();
@@ -695,7 +696,12 @@ function DomainSectionRoute({ pathname, search = "", onDomainScope }) {
   if (domain === undefined || Page === undefined) return <NotFoundPage />;
   return (
     <DomainSubpage domain={domain} section={section.path} onDomainScope={onDomainScope}>
-      <Page domain={domain} pathname={pathname} search={search} />
+      <Page
+        domain={domain}
+        pathname={pathname}
+        search={search}
+        {...(section.path === "dkim-keys" ? { canManageSelectors } : {})}
+      />
     </DomainSubpage>
   );
 }

@@ -24,7 +24,7 @@ function key(selector, state = "absent", firstObservedAt = null) {
 function health(selector, dnsState = "absent", discoverySources = ["catalogue-probe"]) {
   return { selector, dnsState, discoverySources, snapshotEvidence: null };
 }
-async function setup(keys, selectors, failProvenance = false) {
+async function setup(keys, selectors, failProvenance = false, canManage = false) {
   const page = await browser.newPage();
   await page.route("http://fixture.invalid/**", async (route) => {
     const url = new URL(route.request().url());
@@ -44,7 +44,10 @@ async function setup(keys, selectors, failProvenance = false) {
   });
   await page.goto("http://fixture.invalid/");
   await page.addScriptTag({ content: script });
-  await page.evaluate((value) => window.mountDkim(value), domain);
+  await page.evaluate(
+    ([value, manage]) => window.mountDkim(value, undefined, manage),
+    [domain, canManage],
+  );
   return page;
 }
 
@@ -56,7 +59,8 @@ beforeAll(async () => {
     import {createRoot} from 'react-dom/client';
     import Page from './src/client/domain-dkim-keys.jsx';
     const root = createRoot(document.getElementById('root'));
-    window.mountDkim = (domain, request) => root.render(React.createElement(Page, {domain, request}));
+    window.mountDkim = (domain, request, canManageSelectors) =>
+      root.render(React.createElement(Page, {domain, request, canManageSelectors}));
   `,
       resolveDir: process.cwd(),
       loader: "jsx",
@@ -86,6 +90,40 @@ describe("DKIM keys real component API loading", () => {
       expect(await page.locator("body").innerText()).toContain("1 catalogue-only selector probe");
       expect(await page.locator("code").allTextContents()).toContain("real");
       expect(await page.locator("code").allTextContents()).not.toContain("guess");
+    } finally {
+      await page.close();
+    }
+  }, 30000);
+
+  it("adds and removes a selector from the monitored list without waiting for DNS evidence", async () => {
+    const page = await setup([], [], false, true);
+    const selectors = new Set();
+    try {
+      await page.route("**/api/v1/dkim-keys?**", async (route) => {
+        const request = route.request();
+        const query = new URL(request.url()).searchParams;
+        expect(query.get("policyDomain")).toBe(domain);
+        if (request.method() === "POST") {
+          const { selector } = request.postDataJSON();
+          selectors.add(selector);
+          return route.fulfill({ json: { status: "ok", data: { selector } } });
+        }
+        if (request.method() === "DELETE") {
+          const selector = query.get("selector");
+          selectors.delete(selector);
+          return route.fulfill({ json: { status: "ok", data: { selector } } });
+        }
+        return route.fulfill({
+          json: { status: "ok", data: { keys: [], monitoredSelectors: [...selectors] } },
+        });
+      });
+      const settings = page.getByRole("region", { name: "Monitored DKIM selectors" });
+      await settings.getByRole("textbox", { name: "DKIM selector" }).fill("rotation.next");
+      await settings.getByRole("button", { name: "Add selector" }).click();
+      const remove = settings.getByRole("button", { name: "Remove selector rotation.next" });
+      await remove.click();
+      await settings.getByText("No selectors added.").waitFor();
+      expect([...selectors]).toEqual([]);
     } finally {
       await page.close();
     }

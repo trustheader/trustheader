@@ -175,6 +175,8 @@ describe("API v1 routing and authentication", () => {
       { method: "GET", path: "/api/v1/registration" },
       { method: "GET", path: "/api/v1/dependencies" },
       { method: "GET", path: "/api/v1/dkim-keys" },
+      { method: "POST", path: "/api/v1/dkim-keys" },
+      { method: "DELETE", path: "/api/v1/dkim-keys" },
       { method: "GET", path: "/api/v1/reporter-coverage" },
       { method: "GET", path: "/api/v1/subdomains" },
       { method: "GET", path: "/api/v1/spf-activity" },
