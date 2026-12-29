@@ -35,6 +35,18 @@ For what each kind of copy can and cannot show, see
 capture header shapes for test fixtures, use the
 [inbound structure capture runbook](../runbooks/inbound-structure-capture.md).
 
+## Configure the receiving route
+
+After enabling a receiving channel in **Inbound setup**, an admin or operator can select it and
+save its **Receiving route**. Enter an active monitored domain that receives the mail. For Google
+Workspace, enter at least one expected mailbox domain; Microsoft 365 uses the fixed mailbox domain
+`mail.protection.outlook.com`. Optionally enter approved gateway domains. Each list accepts up to 16
+distinct domains, separated by commas or new lines.
+
+Select **Save receiving route**. If setup says the route was saved but is not active, use an active
+monitored domain and save again. If the route was saved but setup could not refresh, reload the page
+to check it. A route can be edited by selecting its receiving channel again.
+
 ## Microsoft 365 / Exchange Online journal rule
 
 Microsoft documents journal rules that target all mail or selected recipients, with internal,

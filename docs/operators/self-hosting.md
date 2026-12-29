@@ -412,7 +412,11 @@ names and values in its required DNS records.
 If a DNS provider is configured on the server, an active domain also offers **Publish via DNS
 provider**. This publishes the customer-owned TXT records in the most specific accessible zone;
 credentials stay on the server. A confirmed publication has passed DNS read-back, but independent
-domain verification still decides whether the domain is verified. If publication is unconfirmed,
+domain verification still decides whether the domain is verified. If the provider lists a different
+DMARC policy or more than one policy at the same name, publication leaves the policy unchanged and
+unconfirmed. Consolidate multiple policies into one valid record and add the generated address to its
+`rua` list. Verification remains incomplete for multiple or invalid policies, even when the expected
+address is present; correct the record before verifying again. If publication is otherwise unconfirmed,
 wait for propagation and select **Verify DNS now**. If no accessible zone covers the domain, the
 provider is unavailable, or publication fails, use the required DNS records table to publish
 manually. A failed publication may have written some records, so check DNS before retrying.
