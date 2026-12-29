@@ -1,10 +1,8 @@
-import { type SaxesAttributeNS, SaxesParser, type SaxesTagNS } from "saxes";
-
 import {
   markIssue,
   parseMarkCertificateChain,
 } from "../../assessment/checks/bimi/certificate-parser";
-import { hasDisallowedSvgResourceValue } from "../../assessment/checks/bimi/media";
+import { validateBimiSvg } from "../../shared/bimi-svg";
 import { readBoundedBytes } from "../../shared/bounded-response";
 import { parseDomain } from "../../shared/domain";
 
@@ -52,28 +50,6 @@ export interface HostedBimiRepository {
   findPublic(domain: string): Promise<HostedBimiAssetRecord | null>;
   save(input: HostedBimiAssetRecord): Promise<void>;
 }
-
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-const MAX_XML_DEPTH = 64;
-const MAX_XML_ELEMENTS = 2_048;
-const DISALLOWED_ELEMENTS = new Set([
-  "a",
-  "animate",
-  "animateColor",
-  "animateMotion",
-  "animateTransform",
-  "audio",
-  "discard",
-  "foreignObject",
-  "handler",
-  "image",
-  "mpath",
-  "script",
-  "set",
-  "style",
-  "switch",
-  "video",
-]);
 
 /** Reads a hostile request incrementally; callers never pass an unbounded body to R2 or a parser. */
 async function readBoundedUpload(
@@ -230,86 +206,6 @@ function parsePublicAssetPath(
   return { domain, kind: match[2] === "logo.svg" ? "logo" : "certificate" };
 }
 
-function validateBimiSvg(bytes: Uint8Array): string | null {
-  let source: string;
-  try {
-    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return "SVG is not valid UTF-8.";
-  }
-  if (/<!\s*(?:DOCTYPE|ENTITY)\b/iu.test(source))
-    return "DOCTYPE and ENTITY declarations are forbidden.";
-  let issue: string | null = null;
-  let depth = 0;
-  let elements = 0;
-  let rootCount = 0;
-  let titleCount = 0;
-  let titleDepth: number | null = null;
-  let title = "";
-  const parser = new SaxesParser({ xmlns: true });
-  parser.on("doctype", () => {
-    issue ??= "DOCTYPE declarations are forbidden.";
-  });
-  parser.on("processinginstruction", () => {
-    issue ??= "Processing instructions are not permitted.";
-  });
-  parser.on("error", () => {
-    issue ??= "SVG is not well-formed XML.";
-  });
-  parser.on("opentag", (tag: SaxesTagNS) => {
-    depth += 1;
-    elements += 1;
-    if (depth > MAX_XML_DEPTH || elements > MAX_XML_ELEMENTS) {
-      issue ??= "SVG exceeds structural limits.";
-      return;
-    }
-    if (tag.uri !== SVG_NAMESPACE) {
-      issue ??= "SVG contains an element outside the SVG namespace.";
-      return;
-    }
-    if (DISALLOWED_ELEMENTS.has(tag.local)) {
-      issue ??= `SVG element ${tag.local} is not permitted by SVG Tiny P/S.`;
-      return;
-    }
-    if (depth === 1) {
-      rootCount += 1;
-      if (
-        tag.local !== "svg" ||
-        attribute(tag, "version") !== "1.2" ||
-        attribute(tag, "baseProfile") !== "tiny-ps"
-      )
-        issue ??= "Root svg must declare version 1.2 and baseProfile tiny-ps.";
-    }
-    if (depth === 2 && tag.local === "title") {
-      titleCount += 1;
-      titleDepth = depth;
-    }
-    for (const item of Object.values(tag.attributes))
-      validateSvgAttribute(item, (message) => {
-        issue ??= message;
-      });
-  });
-  parser.on("text", (value) => {
-    if (titleDepth === depth) title += value;
-  });
-  parser.on("cdata", (value) => {
-    if (titleDepth === depth) title += value;
-  });
-  parser.on("closetag", (tag: SaxesTagNS) => {
-    if (titleDepth === depth && tag.local === "title") titleDepth = null;
-    depth -= 1;
-  });
-  try {
-    parser.write(source).close();
-  } catch {
-    issue ??= "SVG is not well-formed XML.";
-  }
-  if (rootCount !== 1) return "SVG must contain exactly one root element.";
-  if (titleCount !== 1 || title.trim() === "")
-    return "SVG must contain exactly one non-empty direct title element.";
-  return issue;
-}
-
 function validateMarkCertificateChain(
   bytes: Uint8Array,
   domainValue: string | undefined,
@@ -326,32 +222,6 @@ function validateMarkCertificateChain(
   if (leaf.notBefore > now) return "Certificate chain contains a not-yet-valid certificate.";
   if (leaf.notAfter <= now) return "Certificate chain contains an expired certificate.";
   return markIssue(leaf, domain);
-}
-function validateSvgAttribute(
-  attribute: SaxesAttributeNS,
-  reject: (message: string) => void,
-): void {
-  if (attribute.uri === "http://www.w3.org/2000/xmlns/") return;
-  const local = attribute.local.toLowerCase();
-  const value = attribute.value.trim();
-  if (local.startsWith("on")) reject("Event-handler attributes are not permitted in SVG Tiny P/S.");
-  if (local === "style") reject("Inline style attributes are not permitted in SVG Tiny P/S.");
-  if (local === "base") reject("Base URI attributes are not permitted in SVG Tiny P/S.");
-  if (
-    local === "src" ||
-    (local === "href" && !/^#[A-Za-z_][A-Za-z0-9._:-]*$/u.test(value)) ||
-    hasDisallowedSvgResourceValue(value)
-  )
-    reject("External resources are not permitted in SVG Tiny P/S.");
-  if (attribute.local === "externalResourcesRequired" && value !== "false")
-    reject("externalResourcesRequired may only be false.");
-}
-
-function attribute(tag: SaxesTagNS, name: string): string | null {
-  return (
-    Object.values(tag.attributes).find((item) => item.local === name && item.uri === "")?.value ??
-    null
-  );
 }
 
 export function normalizeDomain(value: string): string | null {
