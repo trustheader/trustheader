@@ -181,6 +181,43 @@ describe("inbound read surfaces", () => {
     ).toBeNull();
   });
 
+  it("accepts partial quality with only excluded details when another receiving channel is omitted", () => {
+    const data = {
+      correspondents: [],
+      quality: {
+        ...quality(),
+        status: "partial",
+        channels: Array.from({ length: 100 }, (_, index) => ({
+          ...quality().channels[0],
+          channelId: index.toString(16).padStart(32, "0"),
+        })),
+        omittedChannelCount: 1,
+      },
+      extractionLoss: extractionLoss("unavailable"),
+    };
+
+    expect(inboundCorrespondentsResponse({ status: "ok", data })).toEqual(data);
+    for (const invalidQuality of [
+      { omittedChannelCount: undefined },
+      { omittedChannelCount: -1 },
+      { omittedChannelCount: 1.5 },
+      { omittedChannelCount: "1" },
+      { channels: data.quality.channels.slice(1) },
+      {
+        channels: [...data.quality.channels.slice(1), { channelId: "invalid", status: "partial" }],
+      },
+      { status: "assessable" },
+      { tenantScore: 1 },
+    ]) {
+      expect(
+        inboundCorrespondentsResponse({
+          status: "ok",
+          data: { ...data, quality: { ...data.quality, ...invalidQuality } },
+        }),
+      ).toBeNull();
+    }
+  });
+
   it("keeps invalid inbound payloads as failed reads", async () => {
     await expect(
       loadInboundCorrespondents(
