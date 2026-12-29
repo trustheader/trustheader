@@ -163,6 +163,39 @@ describe("alert API", () => {
     expect(updateRule).not.toHaveBeenCalled();
   });
 
+  const window = {
+    startsAt: "2026-08-19T15:00:00Z",
+    endsAt: "2026-08-19T15:30:00Z",
+  };
+  it.each([
+    ["a fractional cooldown", { dedupeWindowSeconds: 1.5 }],
+    ["a negative cooldown", { dedupeWindowSeconds: -1 }],
+    ["a cooldown longer than claim retention", { dedupeWindowSeconds: 2_592_001 }],
+    ["a non-array replacement", { suppressions: null }],
+    ["a timezone-less start", { suppressions: [{ ...window, startsAt: "2026-08-19T15:00:00" }] }],
+    ["a non-existent date", { suppressions: [{ ...window, startsAt: "2026-02-30T15:00:00Z" }] }],
+    ["a reversed window", { suppressions: [{ startsAt: window.endsAt, endsAt: window.startsAt }] }],
+    ["an unknown window property", { suppressions: [{ ...window, domain: "example.invalid" }] }],
+    [
+      "an invalid policy domain",
+      { suppressions: [{ ...window, domains: ["https://example.invalid"] }] },
+    ],
+    ["an empty selected-domain scope", { suppressions: [{ ...window, domains: [] }] }],
+    [
+      "a duplicate policy domain",
+      { suppressions: [{ ...window, domains: ["example.invalid", "example.invalid"] }] },
+    ],
+  ])("rejects invalid alert timing: %s", async (_case, body) => {
+    const updateRule = vi.fn();
+    const response = await handleAlertsRequest(
+      request("/api/v1/alerts/rules/7", { method: "PATCH", body: JSON.stringify(body) }),
+      dependencies(store({ updateRule })),
+    );
+
+    expect(response.status).toBe(400);
+    expect(updateRule).not.toHaveBeenCalled();
+  });
+
   it("accepts a bodyless POST and DELETE that the runtime presents as an empty stream", async () => {
     // The Workers runtime hands a handler a NON-NULL body stream for a POST or
     // DELETE sent without a body, while Node's Request gives null. A guard

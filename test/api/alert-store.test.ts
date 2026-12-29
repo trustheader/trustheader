@@ -8,6 +8,7 @@ import {
   createAlertChannelTestDelivery,
 } from "../../src/alerting/channels";
 import { AlertEventDispatcher } from "../../src/alerting/engine";
+import { AlertEvaluationEngine } from "../../src/alerting/evaluation";
 import {
   type AlertDatabase,
   type AlertQuery,
@@ -105,6 +106,95 @@ describe("alert API store", () => {
           )
           .get(foreignRuleId),
       ).toEqual({ is_enabled: 1 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("uses saved alert timing windows when evaluating an existing rule", async () => {
+    const sqlite = migratedDatabase();
+    try {
+      const ruleType = "synthetic-timing";
+      const ruleId = addRule(sqlite, "default", ruleType, { evaluationIntervalSeconds: 0 });
+      const route = alertRoute(apiStore(sqlite));
+      const path = `/rules/${ruleId}`;
+      const muted = "muted.example.invalid";
+      const other = "other.example.invalid";
+      const startsAt = "2026-08-19T15:00:00.000Z";
+      const endsAt = "2026-08-19T15:30:00.000Z";
+      const timing = {
+        dedupeWindowSeconds: 90,
+        suppressions: [{ startsAt, endsAt, domains: [muted] }],
+      };
+
+      expect((await route(path, timing)).status).toBe(200);
+      // A separate edit must not reset either timing setting.
+      expect((await route(path, { threshold: 2 })).status).toBe(200);
+      const listed = await route("/rules");
+      await expect(listed.json()).resolves.toMatchObject({
+        data: {
+          rules: expect.arrayContaining([
+            expect.objectContaining({ ruleId, config: expect.objectContaining(timing) }),
+          ]),
+        },
+      });
+
+      let clock = new Date(startsAt);
+      const dispatch = vi.fn(() => Promise.resolve({ state: "digested" as const, delivered: 0 }));
+      const evaluation = new AlertEvaluationEngine({
+        store: createAlertRepository(sqliteAlertDatabase(sqlite)),
+        dispatcher: { dispatch },
+        evaluators: [
+          {
+            ruleType,
+            evaluate: () =>
+              Promise.resolve({
+                value: 3,
+                eventType: "synthetic-threshold",
+                severity: "warn" as const,
+                detail: null,
+              }),
+          },
+        ],
+        now: () => clock,
+      });
+      const evaluate = (...policyDomains: string[]) =>
+        evaluation.evaluate({
+          tenantId: "default",
+          policyDomains,
+          deadlineAt: clock.getTime() + 1_000,
+        });
+
+      await expect(evaluate(muted, other)).resolves.toMatchObject({
+        suppressed: 1,
+        dispatched: 1,
+        errors: [],
+      });
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          policyDomain: other,
+          dedupeWindowSeconds: 90,
+        }),
+      );
+      dispatch.mockClear();
+      clock = new Date(endsAt);
+      await expect(evaluate(muted)).resolves.toMatchObject({
+        suppressed: 0,
+        dispatched: 1,
+        errors: [],
+      });
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          policyDomain: muted,
+          dedupeWindowSeconds: 90,
+        }),
+      );
+
+      const cleared = await route(path, { dedupeWindowSeconds: 0, suppressions: [] });
+      expect(cleared.status).toBe(200);
+      await expect(cleared.json()).resolves.toMatchObject({
+        data: { rule: { config: { dedupeWindowSeconds: 0, suppressions: [] } } },
+      });
     } finally {
       sqlite.close();
     }
@@ -1259,7 +1349,11 @@ function addRule(
   sqlite: DatabaseSync,
   tenantId: string,
   ruleType: string,
-  changes: { severity?: string; channelIds?: readonly string[] },
+  changes: {
+    severity?: string;
+    channelIds?: readonly string[];
+    evaluationIntervalSeconds?: number;
+  },
 ): number {
   const config = {
     configVersion: 1,
@@ -1267,7 +1361,7 @@ function addRule(
     scope: "all",
     channelIds: changes.channelIds ?? [],
     threshold: 1,
-    evaluationIntervalSeconds: 3600,
+    evaluationIntervalSeconds: changes.evaluationIntervalSeconds ?? 3600,
     dedupeWindowSeconds: 86400,
     suppressions: [],
     parameters: { severity: changes.severity ?? "warn" },
