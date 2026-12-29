@@ -78,7 +78,7 @@ describe("CI sensor aggregate", () => {
     expect(composeAcceptanceJobSource).toMatch(
       /^ {6}(?:- | {2})run: just compose-acceptance(?: <\/dev\/null)?$/mu,
     );
-    expect(composeArm64JobSource).toMatch(/^ {4}runs-on: ubuntu-24\.04-arm$/mu);
+    expect(composeArm64JobSource).toMatch(/^ {4}runs-on: ubuntu-26\.04-arm$/mu);
     expect(composeArm64JobSource).toContain("deploy/compose/Dockerfile");
     expect(aggregate({ "compose-acceptance": "failure" }).exitCode).toBe(1);
     expect(aggregate({ "compose-arm64": "failure" }).exitCode).toBe(1);

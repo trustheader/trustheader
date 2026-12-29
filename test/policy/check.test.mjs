@@ -435,12 +435,18 @@ describe("Workers policy check", () => {
     ["'self-hosted' # ubuntu-latest", "self-hosted"],
   ])("rejects a workflow job on runner %j", (runnerLabel, reported) => {
     expect(runPolicy(createFixture({ runnerLabel }))).toContain(
-      `runs-on must be a GitHub-hosted label (ubuntu-latest, ubuntu-24.04, ubuntu-24.04-arm), not ${reported}.`,
+      `runs-on must be a GitHub-hosted label (ubuntu-latest, ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm), not ${reported}.`,
     );
   });
 
   it("accepts the GitHub-hosted labels", () => {
-    for (const runnerLabel of ["ubuntu-latest", '"ubuntu-24.04"', "ubuntu-24.04-arm # arm64"]) {
+    for (const runnerLabel of [
+      "ubuntu-latest",
+      '"ubuntu-24.04"',
+      "ubuntu-24.04-arm # arm64",
+      "ubuntu-26.04",
+      "ubuntu-26.04-arm",
+    ]) {
       expect(runPolicy(createFixture({ runnerLabel }))).not.toContain("runs-on must be");
     }
   });
