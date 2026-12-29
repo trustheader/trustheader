@@ -1,5 +1,5 @@
 // Self-contained RFC 3501 / RFC 9051 IMAP4 mailbox poller for self-hosted TrustHeader.
-// Enforces raw byte and line limits before downloading or buffering messages, and persists
+// Enforces message, line and command response limits, and persists
 // UIDVALIDITY + UID + content digest checkpoints so each report is ingested once across restarts.
 
 import net from "node:net";
@@ -14,6 +14,7 @@ import {
 } from "./client.mjs";
 
 const MAX_IMAP_LINE_BYTES = 64 * 1024;
+const MAX_IMAP_RESPONSE_ENTRIES = 1024;
 const MAX_UID_SEARCH_WINDOW = 1000;
 const MIN_UID_SEARCH_WINDOW = 256;
 const DEFAULT_SOCKET_TIMEOUT_MS = 30_000;
@@ -34,6 +35,10 @@ export class ImapLimitError extends Error {
     this.name = "ImapLimitError";
     this.code = code;
   }
+}
+
+function responseByteLimitError() {
+  return new ImapLimitError("response-too-large", "IMAP response exceeded its byte limit");
 }
 
 export class ImapProtocolError extends Error {
@@ -152,8 +157,8 @@ class ImapStreamReader {
     return -1;
   }
 
-  #findCrlf(maxLineBytes) {
-    const scanLimit = Math.min(this.#totalBytes, maxLineBytes + 2);
+  #findCrlf(maxWireBytes) {
+    const scanLimit = Math.min(this.#totalBytes, maxWireBytes);
     for (let index = 0; index + 1 < scanLimit; index += 1) {
       if (this.#byteAt(index) === 0x0d && this.#byteAt(index + 1) === 0x0a) {
         return index;
@@ -182,19 +187,23 @@ class ImapStreamReader {
     return out;
   }
 
-  async readLine(maxLineBytes = MAX_IMAP_LINE_BYTES) {
+  async readLine(budget) {
+    const lineWireLimit = MAX_IMAP_LINE_BYTES + 2;
+    const maxWireBytes = Math.min(lineWireLimit, budget.remainingBytes);
+    if (maxWireBytes < 2) throw responseByteLimitError();
     for (;;) {
-      const crIndex = this.#findCrlf(maxLineBytes);
+      const crIndex = this.#findCrlf(maxWireBytes);
       if (crIndex >= 0) {
+        budget.remainingBytes -= crIndex + 2;
         const line = this.#consume(crIndex).toString("utf8");
         this.#consume(2);
         return line;
       }
-      if (this.#totalBytes > maxLineBytes + 2) {
-        this.#socket.destroy();
+      if (this.#totalBytes >= maxWireBytes) {
+        if (maxWireBytes < lineWireLimit) throw responseByteLimitError();
         throw new ImapLimitError(
           "line-too-long",
-          `IMAP response line exceeded ${String(maxLineBytes)} bytes`,
+          `IMAP response line exceeded ${String(MAX_IMAP_LINE_BYTES)} bytes`,
         );
       }
       await this.#waitForData();
@@ -215,6 +224,7 @@ export class ImapClient {
   #tlsMode;
   #tlsOptions;
   #timeoutMs;
+  #responseLimits;
   #socket = null;
   #reader = null;
   #tagCounter = 0;
@@ -225,12 +235,14 @@ export class ImapClient {
     tlsMode = "implicit",
     tlsOptions = {},
     timeoutMs = DEFAULT_SOCKET_TIMEOUT_MS,
+    responseLimits = {},
   }) {
     this.#host = host;
     this.#port = port;
     this.#tlsMode = tlsMode;
     this.#tlsOptions = tlsOptions;
     this.#timeoutMs = timeoutMs;
+    this.#responseLimits = responseLimits;
   }
 
   #nextTag() {
@@ -346,33 +358,68 @@ export class ImapClient {
     this.#reader = new ImapStreamReader(tlsSocket, { timeoutMs: this.#timeoutMs });
   }
 
-  async #readLogicalResponse(maxLiteralBytes) {
-    let line = await this.#reader.readLine(MAX_IMAP_LINE_BYTES);
-    const literals = [];
-    for (;;) {
-      const match = LITERAL_SUFFIX_PATTERN.exec(line);
-      if (match === null) break;
-      const literalSize = Number(match[1]);
-      if (!Number.isSafeInteger(literalSize) || literalSize < 0) {
-        this.destroy();
-        throw new ImapProtocolError("invalid-literal", "IMAP server sent an invalid literal size");
-      }
-      if (literalSize > maxLiteralBytes) {
-        this.destroy();
-        throw new ImapLimitError(
-          "oversized-literal",
-          `IMAP literal size ${String(literalSize)} exceeds maximum ${String(maxLiteralBytes)} bytes`,
-        );
-      }
-      const literal = await this.#reader.readExact(literalSize);
-      literals.push(literal);
-      const continuation = await this.#reader.readLine(MAX_IMAP_LINE_BYTES);
-      line = `${line} ${continuation}`;
+  #responseBudget(maxLiteralBytes) {
+    // Leave room for one full literal plus framing, or a complete UID SEARCH window.
+    const byteLimit = maxLiteralBytes + MAX_IMAP_LINE_BYTES;
+    return {
+      remainingBytes: Math.min(this.#responseLimits.bytes ?? byteLimit, byteLimit),
+      remainingEntries: Math.min(
+        this.#responseLimits.entries ?? MAX_IMAP_RESPONSE_ENTRIES,
+        MAX_IMAP_RESPONSE_ENTRIES,
+      ),
+    };
+  }
+
+  #takeResponseEntry(budget) {
+    if (budget.remainingEntries <= 0) {
+      throw new ImapLimitError(
+        "too-many-response-entries",
+        "IMAP response exceeded its entry limit",
+      );
     }
-    return { line, literals };
+    budget.remainingEntries -= 1;
+  }
+
+  async #readLogicalResponse(maxLiteralBytes, budget) {
+    try {
+      // Each logical response (including the tagged completion) and each literal uses an entry.
+      this.#takeResponseEntry(budget);
+      let line = await this.#reader.readLine(budget);
+      const lines = [line];
+      const literals = [];
+      for (;;) {
+        const match = LITERAL_SUFFIX_PATTERN.exec(line);
+        if (match === null) break;
+        this.#takeResponseEntry(budget);
+        const literalSize = Number(match[1]);
+        if (!Number.isSafeInteger(literalSize) || literalSize < 0) {
+          this.destroy();
+          throw new ImapProtocolError(
+            "invalid-literal",
+            "IMAP server sent an invalid literal size",
+          );
+        }
+        if (literalSize > maxLiteralBytes) {
+          throw new ImapLimitError(
+            "oversized-literal",
+            `IMAP literal size ${String(literalSize)} exceeds maximum ${String(maxLiteralBytes)} bytes`,
+          );
+        }
+        if (literalSize > budget.remainingBytes) throw responseByteLimitError();
+        budget.remainingBytes -= literalSize;
+        literals.push(await this.#reader.readExact(literalSize));
+        line = await this.#reader.readLine(budget);
+        lines.push(line);
+      }
+      return { line: lines.join(" "), literals };
+    } catch (error) {
+      if (error instanceof ImapLimitError) this.destroy();
+      throw error;
+    }
   }
 
   async #command(commandText, { maxLiteralBytes = MAX_IMAP_LINE_BYTES } = {}) {
+    const budget = this.#responseBudget(maxLiteralBytes);
     const tag = this.#nextTag();
     await new Promise((resolve, reject) => {
       this.#socket.write(`${tag} ${commandText}\r\n`, (error) => {
@@ -383,7 +430,7 @@ export class ImapClient {
 
     const untagged = [];
     for (;;) {
-      const entry = await this.#readLogicalResponse(maxLiteralBytes);
+      const entry = await this.#readLogicalResponse(maxLiteralBytes, budget);
       if (entry.line.startsWith(`${tag} `)) {
         const rest = entry.line.slice(tag.length + 1);
         const status = rest.split(" ", 1)[0]?.toUpperCase();
@@ -402,7 +449,10 @@ export class ImapClient {
   async connect({ user, password }) {
     this.#socket = await this.#openSocket();
     this.#reader = new ImapStreamReader(this.#socket, { timeoutMs: this.#timeoutMs });
-    const greeting = await this.#readLogicalResponse(MAX_IMAP_LINE_BYTES);
+    const greeting = await this.#readLogicalResponse(
+      MAX_IMAP_LINE_BYTES,
+      this.#responseBudget(MAX_IMAP_LINE_BYTES),
+    );
     if (!/^\*\s+(?:OK|PREAUTH)\b/iu.test(greeting.line)) {
       this.destroy();
       throw new ImapProtocolError("greeting-rejected", "IMAP server rejected connection greeting");
@@ -694,6 +744,7 @@ export async function pollMailboxOnce({
   maxMessagesPerPoll = DEFAULT_MAX_MESSAGES_PER_POLL,
   socketTimeoutMs = DEFAULT_SOCKET_TIMEOUT_MS,
   intakeTimeoutMs = DEFAULT_SOCKET_TIMEOUT_MS,
+  responseLimits,
   fetchImpl = globalThis.fetch,
   now = () => new Date(),
   log = () => {},
@@ -705,6 +756,7 @@ export async function pollMailboxOnce({
     tlsMode,
     tlsOptions,
     timeoutMs: socketTimeoutMs,
+    responseLimits,
   });
   const summary = {
     uidvalidity: 0,
