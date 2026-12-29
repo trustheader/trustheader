@@ -3,7 +3,6 @@ import { beforeAll, expect, it, vi } from "vitest";
 import {
   createD1RegistrationPersistence,
   createD1RegistrationStore,
-  recordRegistrationRefreshSkipped,
   refreshRegistrationDomain,
 } from "../../src/api/modules/registration";
 import { buildPublicSuffixIndex } from "../../src/assessment/checks/dmarc/public-suffix";
@@ -358,7 +357,7 @@ async function registrationFixture(label: string) {
       });
     },
     skip: (days: number) =>
-      recordRegistrationRefreshSkipped({ tenantId, domain, registration, now: () => clock(days) }),
+      registration.recordOutcome(tenantId, domain, "skipped", clock(days).toISOString()),
     async evaluate() {
       await expect(
         handler.runChunk({

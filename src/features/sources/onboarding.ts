@@ -56,51 +56,6 @@ export type SenderOnboardingResolution =
   | { readonly kind: "forwarder" }
   | { readonly kind: "needs-investigation" };
 
-/** A pure projection; persistence and queue delivery belong to the API layer. */
-export function resolveSenderOnboarding(
-  entry: SenderOnboardingEntry,
-  resolution: SenderOnboardingResolution,
-): SenderOnboardingEntry {
-  if (resolution.kind === "needs-investigation") {
-    return Object.freeze({
-      ...entry,
-      state: "needs-investigation",
-      resolution: "needs-investigation",
-    });
-  }
-  if (resolution.kind === "authorized") {
-    return Object.freeze({
-      ...entry,
-      state: "resolved",
-      resolution: "authorized",
-      classification: "authorised-sender",
-      ...(resolution.spfInclude === null
-        ? {}
-        : {
-            dnsChange: Object.freeze({
-              recordType: "TXT" as const,
-              recordName: "@" as const,
-              instruction: `Add include:${resolution.spfInclude} to the existing SPF record; do not replace other authorised mechanisms.`,
-            }),
-          }),
-    });
-  }
-  if (resolution.kind === "forwarder") {
-    return Object.freeze({
-      ...entry,
-      state: "resolved",
-      resolution: "forwarder",
-      classification: "forwarder",
-    });
-  }
-  return Object.freeze({
-    ...entry,
-    state: "resolved",
-    resolution: "unauthorized",
-    classification: "unknown",
-  });
-}
-
 export interface SenderInventorySource {
   readonly sourceIp: string;
   readonly classification: SourceClassification;

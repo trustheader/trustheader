@@ -152,56 +152,6 @@ export function createD1ScheduledExportRepository(
       return rows.map((row) => scheduleFromRow(row, tenant));
     },
 
-    async listSchedulesForProcessing(tenantId, now, claimStaleBefore) {
-      const tenant = requiredTenant(tenantId);
-      const nowAt = validTimestamp(now, "export processor now");
-      const staleBefore = validTimestamp(claimStaleBefore, "export claim stale boundary");
-      const rows = await database.all({
-        sql: `
-          WITH enabled AS (
-            SELECT s.*, COALESCE(s.last_completed_period_end, s.anchor_at) AS period_start,
-              CASE s.cadence_unit
-                WHEN 'day' THEN strftime(
-                  '%Y-%m-%dT%H:%M:%fZ',
-                  COALESCE(s.last_completed_period_end, s.anchor_at),
-                  '+' || s.cadence_interval || ' days'
-                )
-                WHEN 'week' THEN strftime(
-                  '%Y-%m-%dT%H:%M:%fZ',
-                  COALESCE(s.last_completed_period_end, s.anchor_at),
-                  '+' || (s.cadence_interval * 7) || ' days'
-                )
-                WHEN 'month' THEN strftime(
-                  '%Y-%m-%dT%H:%M:%fZ',
-                  COALESCE(s.last_completed_period_end, s.anchor_at),
-                  '+' || s.cadence_interval || ' months'
-                )
-              END AS due_at
-            FROM export_schedule AS s
-            WHERE s.tenant_id = ?1 AND s.enabled = 1
-          ), due AS (
-            SELECT e.*, r.state AS run_state, r.claimed_at AS run_claimed_at
-            FROM enabled AS e
-            LEFT JOIN export_run AS r
-              ON r.tenant_id = e.tenant_id AND r.schedule_id = e.schedule_id
-             AND r.period_key = e.period_start || '/' || e.due_at
-            WHERE e.due_at <= ?2
-              AND (r.state IS NULL OR r.state = 'failed'
-                   OR (r.state = 'running' AND r.claimed_at <= ?3))
-          )
-          SELECT tenant_id, schedule_id, scope_kind, policy_domain,
-                 cadence_unit, cadence_interval, at_utc, weekday, day_of_month,
-                 anchor_at, enabled, last_completed_period_end, email_channel_id,
-                 output_format, created_at, updated_at
-          FROM due
-          ORDER BY COALESCE(run_claimed_at, ''), schedule_id
-          LIMIT ?4
-        `,
-        params: [tenant, nowAt, staleBefore, DEFAULT_EXPORT_LIST_LIMIT],
-      });
-      return rows.map((row) => scheduleFromRow(row, tenant));
-    },
-
     async listDueSchedules(now, claimStaleBefore, requestedLimit) {
       const nowAt = validTimestamp(now, "export processor now");
       const staleBefore = validTimestamp(claimStaleBefore, "export claim stale boundary");

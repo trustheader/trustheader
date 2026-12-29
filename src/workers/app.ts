@@ -8,7 +8,6 @@ import {
 } from "cloudflare:workers";
 import {
   createAlertChannelDelivery,
-  createAlertChannelRelayMailer,
   createAlertChannelTargetStore,
   createAlertChannelTestDelivery,
   createAlertDigestDelivery,
@@ -567,7 +566,6 @@ export async function handleAppRequest(
             ...(resolverEndpoints ? { resolver: createResolver(resolverEndpoints) } : {}),
             publisher: env.REPORT_AUTH_DNS as ExactValueDnsRpc,
           });
-    const relayEmailFrom = notificationSender(env.NOTIFICATION_FROM_ADDRESS, env.REPORTING_DOMAIN);
     const audit = createD1AuditStore(env.DB);
     const auditRecorder = createAuditRecorder({ tenantId, audit });
     const managedRecords = createManagedRecordService(
@@ -658,15 +656,6 @@ export async function handleAppRequest(
       bimiReporting: createD1BimiReportingRepository(env.DB),
       ...(hostedSpf === undefined ? {} : { hostedSpf }),
       relayCredentials: createD1RelayCredentialStore(env.DB as D1Database),
-      ...(env.RELAY_ENABLED === undefined ? {} : { relayEnabled: env.RELAY_ENABLED }),
-      ...(env.EMAIL === undefined || relayEmailFrom === ""
-        ? {}
-        : {
-            relayMailer: createAlertChannelRelayMailer({
-              email: env.EMAIL,
-              emailFrom: relayEmailFrom,
-            }),
-          }),
       probes: createD1ProbeAddressStore(env.DB as D1Database),
       ...(reportingDomain === undefined || reportingDomain === "" ? {} : { reportingDomain }),
       inboundSignals: createD1InboundSignalsRepository(env.DB),

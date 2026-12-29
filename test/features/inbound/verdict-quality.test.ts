@@ -9,7 +9,6 @@ import {
   type InboundAssessabilityStore,
   persistInboundNotAssessableMessage,
   persistInboundQuality,
-  summariseInboundVerdicts,
 } from "../../../src/features/inbound/verdict-quality";
 import { parseAuthenticationEvidence } from "../../../src/ingest/inbound/authentication-results";
 import type { InboundNotAssessableMessage } from "../../../src/ingest/inbound/types";
@@ -241,15 +240,6 @@ describe("inbound verdict quality", () => {
       scoreable: true,
       exclusion: { fromScores: false, fromRates: false, visible: true, detail: null },
     });
-    expect(
-      summariseInboundVerdicts(assessment, ["pass", "fail", "none", "not-assessable"]),
-    ).toMatchObject({
-      eligibleCount: 2,
-      excludedCount: 2,
-      passRate: 0.5,
-      score: 50,
-      excludedFromScores: false,
-    });
   });
 
   it("detects an unlisted gateway from MX and receiver evidence, but honours an explicit skip-list", () => {
@@ -330,14 +320,6 @@ describe("inbound verdict quality", () => {
       reason,
       scoreable: false,
       exclusion: { fromScores: true, fromRates: true, visible: true },
-    });
-    expect(summariseInboundVerdicts(assessment, ["pass", "fail"])).toMatchObject({
-      eligibleCount: 0,
-      excludedCount: 2,
-      passRate: null,
-      score: null,
-      excludedFromScores: true,
-      excludedFromRates: true,
     });
   });
 
@@ -698,17 +680,6 @@ describe("inbound verdict quality", () => {
       reason: "forwarded-re-evaluation",
       scoreable: false,
       exclusion: { fromScores: true, fromRates: true, visible: true },
-    });
-    expect(summariseInboundVerdicts(assessment, ["pass", "fail", "none"])).toMatchObject({
-      observed: { pass: 1, fail: 1, none: 1, "not-assessable": 0 },
-      included: { pass: 0, fail: 0 },
-      eligibleCount: 0,
-      excludedCount: 3,
-      passRate: null,
-      score: null,
-      excludedFromScores: true,
-      excludedFromRates: true,
-      exclusionVisible: true,
     });
   });
 });

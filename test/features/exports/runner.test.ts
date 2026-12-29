@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { runDueExportSchedules } from "../../../src/features/exports/runner";
+import { runScheduledExports } from "../../../src/features/exports/processor";
+import { runDueExportOccurrence } from "../../../src/features/exports/runner";
 import type {
   ExportArtifactStore,
   ExportRow,
@@ -137,7 +138,7 @@ describe("scheduled export runner", () => {
     const calls: string[] = [];
     const { schedules, artifacts, stored } = stores(calls);
 
-    const result = await runDueExportSchedules({
+    const result = await runDueExportOccurrence(schedule, {
       tenantId: "tenant-a",
       now: new Date("2026-08-02T12:00:00Z"),
       schedules,
@@ -169,14 +170,14 @@ describe("scheduled export runner", () => {
     };
 
     const results = await Promise.all([
-      runDueExportSchedules({
+      runDueExportOccurrence(schedule, {
         tenantId: "tenant-a",
         now: new Date("2026-08-02T12:00:00Z"),
         schedules,
         artifacts,
         source: source(calls),
       }),
-      runDueExportSchedules({
+      runDueExportOccurrence(schedule, {
         tenantId: "tenant-a",
         now: new Date("2026-08-02T12:00:00Z"),
         schedules,
@@ -191,28 +192,27 @@ describe("scheduled export runner", () => {
     expect(calls.filter((call) => call.startsWith("complete:"))).toHaveLength(1);
   });
 
-  it("stops claiming due occurrences at the configured invocation limit", async () => {
+  it("stops after the processor's single claim even with several due occurrences", async () => {
     const calls: string[] = [];
     const { schedules, artifacts, stored } = stores(calls);
-    schedules.listSchedules = () =>
-      Promise.resolve(
-        Array.from({ length: 5 }, (_, index) => ({
-          ...schedule,
-          scheduleId: `schedule-${String(index + 1)}`,
-        })),
-      );
-
-    const result = await runDueExportSchedules({
-      tenantId: "tenant-a",
+    const result = await runScheduledExports({
       now: new Date("2026-08-02T12:00:00Z"),
-      maxClaims: 2,
-      schedules,
+      schedules: {
+        ...schedules,
+        listDueSchedules: async () => ({
+          skippedInvalid: 0,
+          schedules: Array.from({ length: 5 }, (_, index) => ({
+            ...schedule,
+            scheduleId: `schedule-${String(index + 1)}`,
+            dueAt: "2026-08-02T09:00:00.000Z",
+          })),
+        }),
+      },
       artifacts,
       source: source(calls),
     });
-
-    expect(result).toMatchObject({ inspected: 2, claimed: 2, generated: 2 });
-    expect(stored).toHaveLength(8);
+    expect(result.results["tenant-a"]).toMatchObject({ inspected: 1, claimed: 1, generated: 1 });
+    expect(stored).toHaveLength(4);
   });
 
   it("does not invoke the source when the cadence is not due", async () => {
@@ -222,12 +222,7 @@ describe("scheduled export runner", () => {
       ...schedule,
       lastCompletedPeriodEnd: "2026-08-02T09:00:00.000Z",
     };
-    schedules.listSchedules = (tenantId) => {
-      calls.push(`list:${tenantId}`);
-      return Promise.resolve([notDue]);
-    };
-
-    const result = await runDueExportSchedules({
+    const result = await runDueExportOccurrence(notDue, {
       tenantId: "tenant-a",
       now: new Date("2026-08-02T12:00:00Z"),
       schedules,
@@ -242,27 +237,28 @@ describe("scheduled export runner", () => {
   it("does not expose a provider failure when the durable run outcome cannot be recorded", async () => {
     const calls: string[] = [];
     const { schedules, artifacts } = stores(calls);
-    schedules.listSchedules = () =>
-      Promise.resolve([{ ...schedule, emailChannelId: "email-primary" }]);
     schedules.recordDeliveryFailure = () =>
       Promise.reject(new Error("delivery bookkeeping unavailable"));
     Object.assign(schedules, { recordDeliveryAttempt: () => Promise.resolve() });
 
-    const result = await runDueExportSchedules({
-      tenantId: "tenant-a",
-      now: new Date("2026-08-02T12:00:00Z"),
-      schedules,
-      artifacts,
-      source: source(calls),
-      delivery: {
-        deliver: () =>
-          Promise.resolve({
-            outcome: "permanent-failure",
-            statusCode: null,
-            detail: "Recipient is not permitted.",
-          }),
+    const result = await runDueExportOccurrence(
+      { ...schedule, emailChannelId: "email-primary" },
+      {
+        tenantId: "tenant-a",
+        now: new Date("2026-08-02T12:00:00Z"),
+        schedules,
+        artifacts,
+        source: source(calls),
+        delivery: {
+          deliver: () =>
+            Promise.resolve({
+              outcome: "permanent-failure",
+              statusCode: null,
+              detail: "Recipient is not permitted.",
+            }),
+        },
       },
-    });
+    );
 
     expect(result.generated).toBe(1);
     expect(result.failures).toHaveLength(1);
@@ -281,22 +277,23 @@ describe("scheduled export runner", () => {
     async (outcome, statusCode, detail) => {
       const calls: string[] = [];
       const { schedules, artifacts } = stores(calls);
-      schedules.listSchedules = () =>
-        Promise.resolve([{ ...schedule, emailChannelId: "email-primary" }]);
       const recordDeliveryAttempt = vi.fn(() => Promise.resolve());
       const recordDeliveryFailure = vi.fn(() => Promise.resolve());
       Object.assign(schedules, { recordDeliveryAttempt, recordDeliveryFailure });
 
-      const result = await runDueExportSchedules({
-        tenantId: "tenant-a",
-        now: new Date("2026-08-02T12:00:00Z"),
-        schedules,
-        artifacts,
-        source: source(calls),
-        delivery: {
-          deliver: () => Promise.resolve({ outcome, statusCode, detail: "raw provider target" }),
+      const result = await runDueExportOccurrence(
+        { ...schedule, emailChannelId: "email-primary" },
+        {
+          tenantId: "tenant-a",
+          now: new Date("2026-08-02T12:00:00Z"),
+          schedules,
+          artifacts,
+          source: source(calls),
+          delivery: {
+            deliver: () => Promise.resolve({ outcome, statusCode, detail: "raw provider target" }),
+          },
         },
-      });
+      );
 
       expect(result).toMatchObject({ generated: 1 });
       expect(recordDeliveryAttempt).toHaveBeenCalledWith(
@@ -320,27 +317,28 @@ describe("scheduled export runner", () => {
   it("records a notification-only delivery attempt against the scheduled run period", async () => {
     const calls: string[] = [];
     const { schedules, artifacts } = stores(calls);
-    schedules.listSchedules = () =>
-      Promise.resolve([{ ...schedule, emailChannelId: "email-primary" }]);
     const recordDeliveryAttempt = vi.fn(() => Promise.resolve());
     Object.assign(schedules, { recordDeliveryAttempt });
 
     await expect(
-      runDueExportSchedules({
-        tenantId: "tenant-a",
-        now: new Date("2026-08-02T12:00:00Z"),
-        schedules,
-        artifacts,
-        source: source(calls),
-        delivery: {
-          deliver: () =>
-            Promise.resolve({
-              outcome: "delivered",
-              statusCode: null,
-              detail: null,
-            }),
+      runDueExportOccurrence(
+        { ...schedule, emailChannelId: "email-primary" },
+        {
+          tenantId: "tenant-a",
+          now: new Date("2026-08-02T12:00:00Z"),
+          schedules,
+          artifacts,
+          source: source(calls),
+          delivery: {
+            deliver: () =>
+              Promise.resolve({
+                outcome: "delivered",
+                statusCode: null,
+                detail: null,
+              }),
+          },
         },
-      }),
+      ),
     ).resolves.toMatchObject({ generated: 1, failures: [] });
 
     expect(recordDeliveryAttempt).toHaveBeenCalledWith(

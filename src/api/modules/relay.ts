@@ -2,9 +2,7 @@ import {
   issueRelayCredential,
   RELAY_MESSAGE_LIMIT_BYTES,
   type RelayCredentialStore,
-  type RelayMailer,
   rotateRelayCredential,
-  submitRelayMessage,
 } from "../../features/relay";
 import { authenticateAccessRequest } from "../../security/access";
 import type { ApiHandlerDependencies, ApiRouteDescriptor } from "../contract";
@@ -18,9 +16,6 @@ export const routes = [
 
 export interface RelayApiDependencies {
   readonly relayCredentials?: RelayCredentialStore;
-  /** Root supplies the existing alerting/channels-backed adapter; direct EMAIL use is forbidden. */
-  readonly relayMailer?: RelayMailer;
-  readonly relayEnabled?: string;
 }
 
 export async function handle(
@@ -105,50 +100,6 @@ export async function handle(
   return apiError(400, "invalid-request", "Invalid request");
 }
 
-/**
- * Reserved for the separate root-owned relay Worker entrypoint. The Access-
- * protected app Worker must never bypass its Access gate to invoke this path;
- * control-plane actions never reach this function.
- */
-export async function handleSubmission(
-  request: Request,
-  dependencies: RelayApiDependencies,
-): Promise<Response> {
-  if (dependencies.relayEnabled !== "true" || dependencies.relayMailer === undefined) {
-    return apiError(404, "route-not-found", "API route not found");
-  }
-  const store = dependencies.relayCredentials;
-  if (store === undefined)
-    return apiError(500, "configuration-error", "Internal configuration error");
-  const body = await readRequestJsonObject(request, RELAY_MESSAGE_LIMIT_BYTES);
-  if (body === null || !isSubmission(body)) {
-    return apiError(400, "invalid-request", "Invalid request");
-  }
-  const result = await submitRelayMessage({
-    store,
-    mailer: dependencies.relayMailer,
-    presentedCredential: bearerCredential(request),
-    from: body.from,
-    to: body.to,
-    subject: body.subject,
-    text: body.text,
-  });
-  if (result.outcome === "delivered")
-    return apiSuccess({ accepted: true, sendId: result.sendId }, 202);
-  if (result.outcome === "delivery-uncertain")
-    return apiSuccess({ accepted: true, sendId: result.sendId, deliveryState: "uncertain" }, 202);
-  if (result.outcome === "delivery-failed")
-    return apiError(503, "internal-error", "Relay delivery is unavailable");
-  if (result.outcome === "rejected-authentication") {
-    return apiError(401, "authentication-required", "Relay authentication failed");
-  }
-  return apiError(
-    result.outcome === "rejected-rate-limit" ? 429 : 400,
-    result.outcome === "rejected-rate-limit" ? "rate-limit-exceeded" : "invalid-request",
-    "Relay submission was rejected",
-  );
-}
-
 async function issueFromBody(
   body: Record<string, unknown>,
   store: RelayCredentialStore,
@@ -192,22 +143,4 @@ function publicCredential(credential: {
     issuedAt: credential.issuedAt,
     revokedAt: credential.revokedAt,
   };
-}
-function bearerCredential(request: Request): string | null {
-  const value = request.headers.get("authorization");
-  const match = /^Bearer\s+(.+)$/iu.exec(value ?? "");
-  return match?.[1] ?? null;
-}
-function isSubmission(body: Record<string, unknown>): body is Record<string, unknown> & {
-  readonly from: string;
-  readonly to: string;
-  readonly subject: string;
-  readonly text: string;
-} {
-  return (
-    typeof body.from === "string" &&
-    typeof body.to === "string" &&
-    typeof body.subject === "string" &&
-    typeof body.text === "string"
-  );
 }

@@ -142,24 +142,6 @@ export interface InboundQualityPersistenceInput extends InboundQualityInput {
   readonly receivingChannelId?: string | null;
 }
 
-export type InboundVerdictOutcome = "pass" | "fail" | "none" | "not-assessable";
-
-export interface InboundVerdictSummary {
-  readonly qualityState: InboundQualityStatus;
-  readonly observed: Readonly<Record<InboundVerdictOutcome, number>>;
-  readonly included: {
-    readonly pass: number;
-    readonly fail: number;
-  };
-  readonly eligibleCount: number;
-  readonly excludedCount: number;
-  readonly excludedFromScores: boolean;
-  readonly excludedFromRates: boolean;
-  readonly exclusionVisible: true;
-  readonly passRate: number | null;
-  readonly score: number | null;
-}
-
 const DEFAULT_EXPECTED_HEADERS: readonly InboundExpectedHeaderName[] = Object.freeze([
   "authentication-results",
 ]);
@@ -471,57 +453,6 @@ export async function persistInboundNotAssessableMessage(
   // the conservative compatibility singleton; never advance keyed state.
   await store.save(message.tenantId, assessment, message.receivedAt, null);
   return assessment;
-}
-
-/**
- * Apply the quality state to a verdict population. A not-assessable tenant has
- * no eligible numerator or denominator, even if its embedded headers say pass.
- */
-export function summariseInboundVerdicts(
-  assessment: InboundQualityAssessment,
-  outcomes: readonly InboundVerdictOutcome[],
-): InboundVerdictSummary {
-  const observed = {
-    pass: 0,
-    fail: 0,
-    none: 0,
-    "not-assessable": 0,
-  } satisfies Record<InboundVerdictOutcome, number>;
-  for (const outcome of outcomes) {
-    if (outcome in observed) observed[outcome] += 1;
-  }
-
-  if (assessment.status !== "assessable") {
-    return Object.freeze({
-      qualityState: assessment.status,
-      observed: Object.freeze(observed),
-      included: Object.freeze({ pass: 0, fail: 0 }),
-      eligibleCount: 0,
-      excludedCount: outcomes.length,
-      excludedFromScores: true,
-      excludedFromRates: true,
-      exclusionVisible: true,
-      passRate: null,
-      score: null,
-    });
-  }
-
-  const included = { pass: observed.pass, fail: observed.fail };
-  const eligibleCount = included.pass + included.fail;
-  const excludedCount = outcomes.length - eligibleCount;
-  const passRate = eligibleCount === 0 ? null : included.pass / eligibleCount;
-  return Object.freeze({
-    qualityState: assessment.status,
-    observed: Object.freeze(observed),
-    included: Object.freeze(included),
-    eligibleCount,
-    excludedCount,
-    excludedFromScores: false,
-    excludedFromRates: false,
-    exclusionVisible: true,
-    passRate,
-    score: passRate === null ? null : Math.round(passRate * 100),
-  });
 }
 
 export function createD1InboundAssessabilityStore(

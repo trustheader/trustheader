@@ -7,7 +7,6 @@ import {
   loadSourceDrilldown,
   loadSourceInventory,
   loadSourceObservationPage,
-  saveSourceLabel,
   type SourceDatabase,
   type SourceQuery,
 } from "../../../src/features/sources/repository";
@@ -592,32 +591,6 @@ describe("tenant-first source drilldown repository", () => {
       loadSourceDrilldown(fixtureDatabase("tenant-a", captures), " ", "192.0.2.45"),
     ).rejects.toThrow("tenantId");
     expect(captures).toHaveLength(0);
-  });
-
-  it("upserts only the generic label fields supported by the applied schema", async () => {
-    const captures: CapturedQuery[] = [];
-    const database = fixtureDatabase("tenant-a", captures);
-
-    await saveSourceLabel(database, {
-      tenantId: "tenant-a",
-      sourceIp: "192.0.2.45",
-      label: " transactional ",
-      note: "Expected sender",
-      isApproved: true,
-      updatedAt: "2026-08-18T12:00:00.000Z",
-    });
-
-    expect(captures).toHaveLength(1);
-    expect(captures[0]?.sql).toContain("ON CONFLICT (tenant_id, source_ip, label)");
-    expect(captures[0]?.params).toEqual([
-      "tenant-a",
-      "192.0.2.45",
-      "transactional",
-      "Expected sender",
-      1,
-      "2026-08-18T12:00:00.000Z",
-      "2026-08-18T12:00:00.000Z",
-    ]);
   });
 });
 

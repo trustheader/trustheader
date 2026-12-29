@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   periodicSummaryData,
-  renderPeriodicSummaryText,
   renderStakeholderSummary,
   renderTechnicalReport,
 } from "../../../src/features/exports/formats";
@@ -120,17 +119,18 @@ describe("scheduled report formats", () => {
     expect(summary).not.toContain("Technical DMARC report");
   });
 
-  it("renders a bounded structured-text email summary with posture, changes, and attention", () => {
-    const summary = renderPeriodicSummaryText(snapshot);
-
-    expect(summary).toContain("Posture: Action needed");
-    expect(summary).toContain("Messages observed: 1200");
-    expect(summary).toContain("Aligned pass rate: 90%");
-    expect(summary).toContain(
-      "Previous period: 25% more messages; 5 percentage points lower pass rate",
+  it("supplies posture, changes and attention to the email renderer", () => {
+    const summary = periodicSummaryData(snapshot);
+    expect(summary).toMatchObject({
+      posture: "Action needed",
+      messageCount: 1200,
+      alignedPassRate: 90,
+      previousMessageCount: 960,
+      previousAlignedPassRate: 95,
+    });
+    expect(summary.attentionItems).toContainEqual(
+      expect.objectContaining({ title: "DMARC policy is not enforcing" }),
     );
-    expect(summary).toContain("Needs attention:");
-    expect(summary).toContain("DMARC policy is not enforcing");
   });
 
   it("prioritises actionable critical findings and discloses omitted attention items", () => {

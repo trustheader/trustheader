@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
-import { calculateDueExportPeriod, nextExportDueAt } from "../../../src/features/exports/cadence";
+import { calculateDueExportPeriod } from "../../../src/features/exports/cadence";
 import { sweepUnreachableExportPayloads } from "../../../src/features/exports/payload-sweep";
 import {
   createD1ScheduledExportRepository,
@@ -11,7 +11,6 @@ import {
   MAX_SCHEDULED_EXPORT_CLAIMS,
   runScheduledExports,
 } from "../../../src/features/exports/processor";
-import { runDueExportSchedules } from "../../../src/features/exports/runner";
 import type {
   ExportArtifactDescriptor,
   ExportSchedule,
@@ -43,13 +42,14 @@ describe("scheduled export persistence against the applied schema", () => {
       if (scheduleWithFormat === null) throw new Error("A JSON schedule was not persisted");
       await repository.replaceSchedule("default", { ...scheduleWithFormat, enabled: false });
       await repository.replaceSchedule("default", { ...scheduleWithFormat, enabled: true });
-      await runDueExportSchedules({
-        tenantId: "default",
-        now: new Date(period.end),
-        schedules: repository,
-        artifacts: repository,
-        source: emptySource(),
-      });
+      for (let tick = 0; tick < 2; tick++) {
+        await runScheduledExports({
+          now: new Date(period.end),
+          schedules: repository,
+          artifacts: repository,
+          source: emptySource(),
+        });
+      }
       if (!repository.list) throw new Error("Artifact list is not mounted");
       const selected = await repository.list("default", "json-only");
       expect(selected.map((file) => file.kind)).toEqual(["json"]);
@@ -775,7 +775,9 @@ describe("scheduled export persistence against the applied schema", () => {
           1,
         );
         expect(sqlCandidate.schedules).toHaveLength(1);
-        expect(sqlCandidate.schedules[0]?.dueAt).toBe(nextExportDueAt(candidate));
+        expect(sqlCandidate.schedules[0]?.dueAt).toBe(
+          calculateDueExportPeriod(candidate, new Date("2030-01-01T00:00:00.000Z"))?.nextDueAt,
+        );
         await repository.removeSchedule("tenant-a", candidate.scheduleId);
       }
     } finally {
@@ -955,6 +957,7 @@ describe("scheduled export persistence against the applied schema", () => {
         await repository.createSchedule(
           "default",
           schedule("default", `schedule-${String(index)}`),
+          "2026-08-01T00:00:00.000Z",
         );
       }
       const failingSource = {
@@ -962,30 +965,22 @@ describe("scheduled export persistence against the applied schema", () => {
         loadSnapshot: () => Promise.reject(new Error("persistent generation failure")),
       } satisfies ScheduledExportDataSource;
 
-      const first = await runDueExportSchedules({
-        tenantId: "default",
-        now: new Date("2026-08-02T00:01:00.000Z"),
-        maxClaims: 4,
-        schedules: repository,
-        artifacts: repository,
-        source: failingSource,
-      });
-      const second = await runDueExportSchedules({
-        tenantId: "default",
-        now: new Date("2026-08-02T00:06:00.000Z"),
-        maxClaims: 4,
-        schedules: repository,
-        artifacts: repository,
-        source: failingSource,
-      });
-
-      expect(first.failures.map(({ scheduleId }) => scheduleId)).toEqual([
-        "schedule-1",
-        "schedule-2",
-        "schedule-3",
-        "schedule-4",
-      ]);
-      expect(second.failures.map(({ scheduleId }) => scheduleId)).toContain("schedule-5");
+      const runTick = async (now: Date) => {
+        const tick = await runScheduledExports({
+          now,
+          schedules: repository,
+          artifacts: repository,
+          source: failingSource,
+        });
+        expect(tick.failures).toEqual([]);
+        return tick.results.default?.failures.map(({ scheduleId }) => scheduleId);
+      };
+      const attempted = [];
+      for (let minute = 1; minute <= 4; minute++) {
+        attempted.push(...((await runTick(new Date(Date.UTC(2026, 7, 2, 0, minute)))) ?? []));
+      }
+      expect(attempted).toEqual(["schedule-1", "schedule-2", "schedule-3", "schedule-4"]);
+      expect(await runTick(new Date("2026-08-02T00:06:00.000Z"))).toEqual(["schedule-5"]);
     } finally {
       database.close();
     }
