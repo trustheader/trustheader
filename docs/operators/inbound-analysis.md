@@ -81,6 +81,11 @@ still appear, but the tenant score is unavailable. The tenant score is shown onl
 receiving channels are assessable and the eligible rate exists. It describes the eligible copies, not all
 received mail, and does not change the provenance of their verdicts.
 
+Verdict quality shows details for at most 100 enabled receiving channels and reports how many are
+shown when others are omitted. The aggregate status and counts include all enabled receiving
+channels, including those without displayed details. In API responses, `omittedChannelCount` is
+present when receiving channel details are omitted.
+
 ## Privacy boundary
 
 The providers described below send a full message copy over SMTP. The application's metadata-only

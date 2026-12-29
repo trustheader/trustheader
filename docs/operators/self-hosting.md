@@ -417,7 +417,9 @@ Add the subdomain as a monitored domain to manage it independently.
 
 **Managed records and rollback** shows the latest DNS comparison and read-only earlier changes from
 up to 12 stored snapshots, newest first. The displayed times are observation times, not the times a
-record changed. Earlier comparisons omit lookups that were missing or unresolved in either snapshot.
+record changed. Comparisons omit a lookup if it was not checked in either snapshot; that does not
+mean the record was absent. Earlier comparisons also omit unresolved lookups. The latest comparison
+can show changes involving an unresolved lookup.
 Only an eligible service-managed record in the latest comparison can be restored.
 
 If a DNS provider is configured on the server, an active domain also offers **Publish via DNS
