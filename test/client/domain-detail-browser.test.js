@@ -99,6 +99,74 @@ const sections = [
 ];
 
 describe("domain detail in Chromium", () => {
+  it("keeps the DNS verification failure inline past the toast timeout", async () => {
+    await openFixture(async (page) => {
+      await page.route(`${origin}${detailApi}/verify`, (route) =>
+        route.fulfill({
+          status: 503,
+          json: { status: "error", error: { message: "DNS is unavailable." } },
+        }),
+      );
+      await page.goto(`${origin}${recordsPath}`);
+      const verify = page.getByRole("button", { name: `Verify DNS now for ${domain}` });
+      await browserExpect(verify).toBeEnabled();
+      await page.clock.install();
+      await verify.click();
+      await browserExpect(verify).toBeEnabled();
+      await page.clock.fastForward(5000);
+      const error = page
+        .getByRole("main")
+        .getByRole("alert")
+        .filter({ hasText: /DNS verification could not finish/u });
+      await browserExpect(error).toHaveText(
+        "DNS verification could not finish. DNS is unavailable.",
+      );
+      await browserExpect(
+        page
+          .locator("[data-sonner-toast]")
+          .filter({ hasText: /DNS verification could not finish/u }),
+      ).toHaveCount(0);
+    });
+  }, 30_000);
+
+  it("keeps the clipboard failure beside Copy past the toast timeout and clears it on retry", async () => {
+    await openFixture(async (page) => {
+      await page.addInitScript(() => {
+        let firstAttempt = true;
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async () => {
+              if (firstAttempt) {
+                firstAttempt = false;
+                throw new Error("Clipboard is unavailable.");
+              }
+            },
+          },
+        });
+      });
+      await page.goto(`${origin}${recordsPath}`);
+      const row = page
+        .getByRole("table", { name: "Required DNS records" })
+        .getByRole("row")
+        .filter({ hasText: dmarcName });
+      const name = `${dmarcName} (host name)`;
+      const copy = row.getByRole("button", { name: `Copy value for ${name}`, exact: true });
+      await browserExpect(copy).toBeVisible();
+      await page.clock.install();
+      await copy.click();
+      await page.clock.fastForward(5000);
+      const error = row.getByRole("alert");
+      await browserExpect(error).toHaveText(
+        "Could not copy the value. Select and copy it directly instead.",
+      );
+      await browserExpect(
+        row.getByRole("button", { name: `Copy value for ${name}`, exact: true }),
+      ).toBeFocused();
+      await copy.click();
+      await browserExpect(error).toHaveCount(0);
+      await browserExpect(liveStatus(page)).toHaveText(`Copied value for ${name}.`);
+    });
+  }, 30_000);
   it("keeps the lockdown guide on failure and announces verification after a retry", async () => {
     await openFixture(async (page) => {
       const guide = {
