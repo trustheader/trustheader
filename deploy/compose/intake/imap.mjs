@@ -71,7 +71,7 @@ class ImapStreamReader {
   #totalBytes = 0;
   #closedError = null;
   #waiter = null;
-  #onData;
+  #onReadable;
   #onError;
   #onClose;
   #onTimeout;
@@ -80,12 +80,7 @@ class ImapStreamReader {
     this.#socket = socket;
     socket.setTimeout(timeoutMs);
 
-    this.#onData = (chunk) => {
-      if (chunk.byteLength === 0) return;
-      this.#chunks.push(chunk);
-      this.#totalBytes += chunk.byteLength;
-      this.#notify();
-    };
+    this.#onReadable = () => this.#notify();
     this.#onError = (error) => {
       this.#fail(error);
     };
@@ -97,18 +92,18 @@ class ImapStreamReader {
       socket.destroy();
     };
 
-    socket.on("data", this.#onData);
+    socket.on("readable", this.#onReadable);
     socket.on("error", this.#onError);
     socket.on("close", this.#onClose);
     socket.on("timeout", this.#onTimeout);
   }
 
   hasBufferedData() {
-    return this.#totalBytes > 0;
+    return this.#totalBytes > 0 || this.#socket.readableLength > 0;
   }
 
   detach() {
-    this.#socket.off("data", this.#onData);
+    this.#socket.off("readable", this.#onReadable);
     this.#socket.off("error", this.#onError);
     this.#socket.off("close", this.#onClose);
     this.#socket.off("timeout", this.#onTimeout);
@@ -134,13 +129,21 @@ class ImapStreamReader {
     }
   }
 
-  #waitForData() {
-    if (this.#closedError !== null) {
-      return Promise.reject(this.#closedError);
+  async #waitForData() {
+    // Pull only on parser demand. Between commands the socket's high-water mark
+    // applies backpressure while intake processes the previous message.
+    for (;;) {
+      if (this.#closedError !== null) throw this.#closedError;
+      const chunk = this.#socket.read();
+      if (chunk !== null) {
+        this.#chunks.push(chunk);
+        this.#totalBytes += chunk.byteLength;
+        return;
+      }
+      await new Promise((resolve, reject) => {
+        this.#waiter = { resolve, reject };
+      });
     }
-    return new Promise((resolve, reject) => {
-      this.#waiter = { resolve, reject };
-    });
   }
 
   #byteAt(position) {
