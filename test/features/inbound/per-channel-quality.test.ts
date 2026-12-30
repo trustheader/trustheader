@@ -4,7 +4,6 @@ import type { TenantDatabase } from "../../../src/data/tenant";
 import {
   assessInboundEvidence,
   createD1InboundAssessabilityStore,
-  persistInboundNotAssessableMessage,
 } from "../../../src/features/inbound/verdict-quality";
 import { migratedDatabase } from "../../support/migrated-database";
 
@@ -110,17 +109,7 @@ describe("applied per-channel assessability schema", () => {
       ).run(B);
       expect(await store.loadChannel("tenant-a", B)).toMatchObject({ status: "unavailable" });
       await store.save("tenant-a", good, "2026-09-09T04:00:00.000Z", null);
-      await persistInboundNotAssessableMessage(
-        {
-          kind: "inbound-not-assessable",
-          tenantId: "tenant-a",
-          receiptId: "dlq",
-          receivingChannelId: A,
-          receivedAt: "2026-09-09T05:00:00.000Z",
-          reason: "no-evaluable-evidence",
-        },
-        store,
-      );
+      expect(db.prepare("SELECT * FROM inbound_assessability").all()).toEqual([]);
       expect(db.prepare("SELECT COUNT(*) AS n FROM inbound_channel_assessability").get()).toEqual({
         n: 2,
       });

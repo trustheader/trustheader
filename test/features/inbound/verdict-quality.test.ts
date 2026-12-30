@@ -7,11 +7,9 @@ import {
   createD1InboundAssessabilityStore,
   createTrustedInboundMxObservation,
   type InboundAssessabilityStore,
-  persistInboundNotAssessableMessage,
   persistInboundQuality,
 } from "../../../src/features/inbound/verdict-quality";
 import { parseAuthenticationEvidence } from "../../../src/ingest/inbound/authentication-results";
-import type { InboundNotAssessableMessage } from "../../../src/ingest/inbound/types";
 
 const directMx = {
   status: "available" as const,
@@ -374,7 +372,7 @@ describe("inbound verdict quality", () => {
     });
   });
 
-  it("persists a tenant state after bounded evaluation", async () => {
+  it("persists a channel state after bounded evaluation", async () => {
     const save = vi.fn<InboundAssessabilityStore["save"]>(() => Promise.resolve());
     const store: InboundAssessabilityStore = {
       loadChannel: vi.fn<InboundAssessabilityStore["loadChannel"]>(),
@@ -384,34 +382,33 @@ describe("inbound verdict quality", () => {
       tenantId: "tenant-a",
       store,
       assessedAt: "2026-08-26T00:00:00.000Z",
+      receivingChannelId: "a".repeat(32),
       mxObservation: directMx,
       headers: directHeaders,
     });
     expect(assessment.status).toBe("assessable");
-    expect(save).toHaveBeenCalledWith("tenant-a", assessment, "2026-08-26T00:00:00.000Z", null);
+    expect(save).toHaveBeenCalledWith(
+      "tenant-a",
+      assessment,
+      "2026-08-26T00:00:00.000Z",
+      "a".repeat(32),
+    );
   });
 
-  it("persists an explicitly attributed no-evaluable-evidence message", async () => {
-    const save = vi.fn<InboundAssessabilityStore["save"]>(() => Promise.resolve());
-    const message: InboundNotAssessableMessage = {
-      kind: "inbound-not-assessable",
+  it("returns an unattributed decision without saving any channel state", async () => {
+    const save = vi.fn<InboundAssessabilityStore["save"]>();
+    const assessment = await persistInboundQuality({
       tenantId: "tenant-a",
-      receiptId: "receipt-unassessable",
-      receivingChannelId: "a".repeat(32),
-      receivedAt: "2026-08-26T00:00:00.000Z",
-      reason: "no-evaluable-evidence",
-    };
-    const assessment = await persistInboundNotAssessableMessage(message, {
-      loadChannel: vi.fn<InboundAssessabilityStore["loadChannel"]>(),
-      save,
+      store: { loadChannel: vi.fn(), save },
+      mxObservation: directMx,
+      headers: {},
     });
-
     expect(assessment).toMatchObject({
       status: "not-assessable",
-      reason: "no-evaluable-evidence",
+      reason: "missing-expected-headers",
       scoreable: false,
     });
-    expect(save).toHaveBeenCalledWith("tenant-a", assessment, message.receivedAt, null);
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("does not let an older queued quality observation replace a newer assessment", async () => {
@@ -442,28 +439,26 @@ describe("inbound verdict quality", () => {
       tenantId: "tenant-a",
       store,
       assessedAt: "2026-08-26T01:00:00.000Z",
+      receivingChannelId: "a".repeat(32),
       mxObservation: directMx,
       headers: directHeaders,
     });
-    await persistInboundNotAssessableMessage(
-      {
-        kind: "inbound-not-assessable",
-        tenantId: "tenant-a",
-        receiptId: "receipt-older",
-        receivingChannelId: "a".repeat(32),
-        receivedAt: "2026-08-26T02:00:00.000+02:00",
-        reason: "no-evaluable-evidence",
-      },
+    await persistInboundQuality({
+      tenantId: "tenant-a",
       store,
-    );
+      assessedAt: "2026-08-26T02:00:00.000+02:00",
+      receivingChannelId: "a".repeat(32),
+      mxObservation: directMx,
+      headers: {},
+    });
 
     expect(
-      sqlite.prepare("SELECT status, assessed_at, reason FROM inbound_assessability").get(),
+      sqlite.prepare("SELECT status, assessed_at, reason FROM inbound_channel_assessability").get(),
     ).toEqual({ status: "assessable", assessed_at: "2026-08-26T01:00:00.000Z", reason: null });
     sqlite.close();
   });
 
-  it("converges the compatibility singleton for reversed equal-time replays", async () => {
+  it("converges channel state for reversed equal-time replays", async () => {
     const assessedAt = "2026-08-26T01:00:00.000Z";
     const channelId = "a".repeat(32);
     const assessable = assessInboundEvidence({ mxObservation: directMx, headers: directHeaders });
@@ -507,8 +502,8 @@ describe("inbound verdict quality", () => {
       const keyed = sqlite
         .prepare("SELECT status, assessed_at, reason FROM inbound_channel_assessability")
         .get();
-      expect(singleton).toEqual(keyed);
-      expect(singleton).toMatchObject({
+      expect(singleton).toBeUndefined();
+      expect(keyed).toMatchObject({
         status: pair[0]?.status === "not-assessable" ? "not-assessable" : "unavailable",
         assessed_at: assessedAt,
         reason:

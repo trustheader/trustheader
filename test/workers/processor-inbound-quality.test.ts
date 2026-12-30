@@ -501,7 +501,7 @@ it("suppresses equivalent signals on both queues and resumes a canonical deliver
 });
 
 describe("processor per-channel Queue quality", () => {
-  it("retains A's eligible event when B is unavailable and a later singleton write wins", async () => {
+  it("retains A's eligible event when B is unavailable without writing singleton state", async () => {
     const { db, binding } = fixture();
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     vi.stubGlobal(
@@ -579,7 +579,7 @@ describe("processor per-channel Queue quality", () => {
       ]);
       expect(
         db.prepare("SELECT status FROM inbound_assessability WHERE tenant_id = 'tenant-a'").get(),
-      ).toEqual({ status: "unavailable" });
+      ).toBeUndefined();
       await deliver(
         {
           kind: "inbound-not-assessable",

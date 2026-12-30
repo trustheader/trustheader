@@ -965,42 +965,28 @@ describe("inbound edge integration", () => {
   it.each([
     ["ordinary-mail", "From: sender@source.invalid\r\nTo: service@reports.invalid\r\n\r\n"],
     ["missing-sender", "To: user@tenant.invalid\r\n\r\n"],
-  ])(
-    "queues fixed non-assessable metadata only when a correspondent identity exists for %s",
-    async (_case, raw) => {
-      const send = vi.fn();
-      await handleInboundCopyAtEdge({
-        message: {
-          to: `inbound-${token}@reports.invalid`,
-          raw: stream(raw).raw,
-          rawSize: 96,
-          setReject: vi.fn(),
-        },
-        env: {
-          DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
-          INGEST_QUEUE: { send },
-          ...admissionConfig,
-          INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
-          INBOUND_ANALYSIS_ENABLED: "true",
-          REPORTING_DOMAIN: "reports.invalid",
-        },
-        receivedAt,
-        receiptId: () => "receipt-unassessable",
-      });
-      if (_case === "missing-sender") {
-        expect(send).not.toHaveBeenCalled();
-        return;
-      }
-      expect(send).toHaveBeenCalledExactlyOnceWith({
-        kind: "inbound-not-assessable",
-        receivingChannelId: "b".repeat(32),
-        tenantId: "tenant-a",
-        receiptId: "receipt-unassessable",
-        receivedAt,
-        reason: "no-evaluable-evidence",
-      });
-    },
-  );
+  ])("does not enqueue a non-assessable notice for %s", async (_case, raw) => {
+    const send = vi.fn();
+    await handleInboundCopyAtEdge({
+      message: {
+        to: `inbound-${token}@reports.invalid`,
+        raw: stream(raw).raw,
+        rawSize: 96,
+        setReject: vi.fn(),
+      },
+      env: {
+        DB: directoryDatabase([activeAddress()], ["tenant.invalid"]),
+        INGEST_QUEUE: { send },
+        ...admissionConfig,
+        INBOUND_ADMISSION_POLICY: decisionPolicy("admit"),
+        INBOUND_ANALYSIS_ENABLED: "true",
+        REPORTING_DOMAIN: "reports.invalid",
+      },
+      receivedAt,
+      receiptId: () => "receipt-unassessable",
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
 
   it("does not queue an outbound copy or capture", async () => {
     const send = vi.fn();
