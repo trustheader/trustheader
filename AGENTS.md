@@ -225,5 +225,5 @@ an `Acceptance criteria` list of `- [ ] ACn` lines.
 
 ## Maintainer runs
 
-The vended rules and skills mention a `LOOP.md`. This repository has none: a maintainer's run notes
-are private, and nothing in them is needed to contribute.
+`LOOP.md` records the repository's CI gate and guarded paths. Maintainer run state and private
+notes stay outside this repository, and nothing in them is needed to contribute.
