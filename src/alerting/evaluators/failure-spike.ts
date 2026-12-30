@@ -179,12 +179,15 @@ export function createD1FailureSpikeProvider(database: TenantDatabase): FailureS
         totalBaselineEvaluated > Number.MAX_SAFE_INTEGER
           ? Number.MAX_SAFE_INTEGER / totalBaselineEvaluated
           : 1;
-      const baseline = rawBaseline.map((row) => ({
-        ...scaleRateTotals(row.failedMessages, row.evaluatedMessages, baselineScale),
-        authenticallyIncludedMessages: row.authenticallyIncludedMessages,
-        operatorIncludedMessages: row.operatorIncludedMessages,
-        unassessedMessages: row.unassessedMessages,
-      }));
+      // Unknown-only days contribute to the population disclosure, not detector warm-up.
+      const baseline = rawBaseline
+        .filter((row) => row.evaluatedMessages > 0)
+        .map((row) => ({
+          ...scaleRateTotals(row.failedMessages, row.evaluatedMessages, baselineScale),
+          authenticallyIncludedMessages: row.authenticallyIncludedMessages,
+          operatorIncludedMessages: row.operatorIncludedMessages,
+          unassessedMessages: row.unassessedMessages,
+        }));
 
       const rawComparisonTotals = rawComparison.reduce(
         (total, measurement) => ({
