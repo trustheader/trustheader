@@ -1,8 +1,6 @@
 import { pushBenignParseWarning, ReceiptIngestBudget } from "../budget";
 import { type ByteSource, decodeUtf8, toUint8Array } from "../decode/bytes";
 import { assertJsonStructure } from "../decode/hardening";
-import type { DecodeLimits } from "../decode/limits";
-import { unwrapPayload } from "../decode/unwrap";
 import { canonicaliseIpv6 } from "./ipv6";
 
 export const TLS_RPT_RESULT_TYPES = [
@@ -136,28 +134,6 @@ export function parseTlsRptReport(
     warnings: state.warnings,
     error: null,
   };
-}
-
-export async function parseTlsRptPayload(
-  input: ByteSource,
-  options: DecodeLimits & { readonly ingestBudget?: ReceiptIngestBudget } = {},
-): Promise<TlsRptParseResult> {
-  const ingestBudget = options.ingestBudget ?? new ReceiptIngestBudget();
-  const payloads = await unwrapPayload(input, { ...options, ingestBudget });
-  if (payloads.length !== 1) {
-    ingestBudget.charge("parseWarnings");
-    return failure("The TLS-RPT payload must contain exactly one report.", [
-      warning("multiple-payloads", "The TLS-RPT payload must contain exactly one report.", null),
-    ]);
-  }
-  const payload = payloads[0];
-  if (payload?.format !== "json") {
-    ingestBudget.charge("parseWarnings");
-    return failure("The TLS-RPT payload is not JSON.", [
-      warning("invalid-format", "The TLS-RPT payload is not JSON.", null),
-    ]);
-  }
-  return parseTlsRptReport(payload.bytes, ingestBudget);
 }
 
 interface ParseState {

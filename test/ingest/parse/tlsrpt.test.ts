@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
 import { gzipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
+import { ReceiptIngestBudget } from "../../../src/ingest/budget";
+import { unwrapPayload } from "../../../src/ingest/decode/unwrap";
 import {
-  parseTlsRptPayload,
   parseTlsRptReport,
   TLS_RPT_RESULT_TYPE_MEANINGS,
   TLS_RPT_RESULT_TYPES,
@@ -213,16 +214,19 @@ describe("TLS-RPT parser", () => {
 
   it("parses an uncompressed report and a gzip report through the decode limits", async () => {
     const bytes = fixtureBytes();
-    const plain = await parseTlsRptPayload(bytes, {
-      maxDecompressedBytes: bytes.byteLength + 1,
-    });
-    const compressed = await parseTlsRptPayload(gzipSync(bytes), {
-      maxDecompressedBytes: bytes.byteLength + 1,
-    });
-
-    expect(plain.ok).toBe(true);
-    expect(compressed.ok).toBe(true);
-    expect(compressed.data?.reportId).toBe("synthetic-tlsrpt-001");
+    for (const input of [bytes, gzipSync(bytes)]) {
+      const ingestBudget = new ReceiptIngestBudget();
+      const payloads = await unwrapPayload(input, {
+        maxDecompressedBytes: bytes.byteLength + 1,
+        ingestBudget,
+      });
+      expect(payloads).toMatchObject([{ format: "json" }]);
+      const [payload] = payloads;
+      assert.isDefined(payload);
+      const result = parseTlsRptReport(payload.bytes, ingestBudget);
+      expect(result.ok).toBe(true);
+      expect(result.data?.reportId).toBe("synthetic-tlsrpt-001");
+    }
   });
 
   it("accepts a valid TLS-RPT gzip member followed by reporter trailer bytes", async () => {
@@ -233,9 +237,15 @@ describe("TLS-RPT parser", () => {
     withTrailer.set(compressed);
     withTrailer.set(trailer, compressed.byteLength);
 
-    const result = await parseTlsRptPayload(withTrailer, {
+    const ingestBudget = new ReceiptIngestBudget();
+    const payloads = await unwrapPayload(withTrailer, {
       maxDecompressedBytes: payload.byteLength + 1,
+      ingestBudget,
     });
+    expect(payloads).toMatchObject([{ format: "json" }]);
+    const [decoded] = payloads;
+    assert.isDefined(decoded);
+    const result = parseTlsRptReport(decoded.bytes, ingestBudget);
 
     expect(result.ok).toBe(true);
     expect(result.data?.reportId).toBe("synthetic-tlsrpt-001");
@@ -266,7 +276,7 @@ describe("TLS-RPT parser", () => {
     const bytes = fixtureBytes();
 
     await expect(
-      parseTlsRptPayload(gzipSync(bytes), {
+      unwrapPayload(gzipSync(bytes), {
         maxDecompressedBytes: bytes.byteLength - 1,
       }),
     ).rejects.toMatchObject({
@@ -277,7 +287,7 @@ describe("TLS-RPT parser", () => {
 
   it("rejects an entity-bearing payload before any report parser sees it", async () => {
     await expect(
-      parseTlsRptPayload('<!DOCTYPE report [<!ENTITY x "unsafe">]><report/>'),
+      unwrapPayload('<!DOCTYPE report [<!ENTITY x "unsafe">]><report/>'),
     ).rejects.toMatchObject({
       kind: "malformed-input",
       code: "doctype-or-entity",

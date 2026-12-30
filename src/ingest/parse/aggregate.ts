@@ -834,25 +834,3 @@ export function parseAggregateReport(
   }
   return session.close();
 }
-
-export async function parseAggregateReportStream(
-  input: AsyncIterable<string | Uint8Array>,
-  ingestBudget = new ReceiptIngestBudget(),
-): Promise<AggregateParseResult> {
-  const session = createSession(ingestBudget);
-  const decoder = new TextDecoder();
-  try {
-    for await (const chunk of input) {
-      const text = typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
-      for (const piece of stringChunks(text)) {
-        if (!session.write(piece)) return session.close();
-      }
-    }
-    const tail = decoder.decode();
-    if (tail.length > 0) session.write(tail);
-  } catch (error) {
-    if (error instanceof ReceiptIngestBudgetError) throw error;
-    return session.abort(error);
-  }
-  return session.close();
-}

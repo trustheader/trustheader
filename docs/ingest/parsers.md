@@ -25,9 +25,8 @@ directly:
 >
 > — `src/ingest/parse/aggregate.ts:19`
 
-Input can be fed as a string, a `Uint8Array`, or an async iterable of either (`parseAggregateReport`,
-`parseAggregateReportStream`), chunked internally to `MAX_CHUNK_LENGTH` (16,384 code units) so no
-single write call has to hold an unbounded string.
+`parseAggregateReport` accepts a string, a `Uint8Array` or a synchronous iterable of either.
+It splits the input into bounded chunks so no single write has to hold an unbounded string.
 
 **Hard failures.** The parser returns `ok: false` (no report is stored) when: the XML never opens a
 `feedback` root, the root is never closed, a parser-level error fires (malformed XML, a `doctype`

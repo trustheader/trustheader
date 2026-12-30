@@ -7,14 +7,6 @@ export interface DetectionMetadata {
   declaredContentType?: string | null;
 }
 
-export interface FormatDetection {
-  format: PayloadFormat;
-  diagnostics: {
-    filename: string | null;
-    declaredContentType: string | null;
-  };
-}
-
 /** Detect format from bytes only. Metadata is retained for diagnostics. */
 export function detectFormat(source: ByteSource): PayloadFormat {
   const bytes = toUint8Array(source);
@@ -30,19 +22,6 @@ export function detectFormat(source: ByteSource): PayloadFormat {
     return "xml";
   }
   return "unknown";
-}
-
-export function detectPayloadFormat(
-  source: ByteSource,
-  metadata: DetectionMetadata = {},
-): FormatDetection {
-  return {
-    format: detectFormat(source),
-    diagnostics: {
-      filename: metadata.filename ?? null,
-      declaredContentType: metadata.declaredContentType ?? null,
-    },
-  };
 }
 
 function contentOffset(bytes: Uint8Array): number {

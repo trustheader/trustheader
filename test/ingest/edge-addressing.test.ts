@@ -1,21 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createCentralReportAddress,
   createExternalAuthorizationRecord,
   generateReportToken,
   isRecipientWithinReportingDomain,
-  resolveIngestAddress,
-  type IngestAddressRoute,
+  createIngestAddressDirectory,
+  resolveIngestRecipient,
+  type IngestAddressDirectoryRow,
 } from "../../src/ingest/addressing";
 
 const token = "000102030405060708090a0b0c0d0e0f1011121314151617";
-const centralRoute: IngestAddressRoute = {
-  tenantId: "tenant-a",
-  domain: "policy.example",
-  ingestMode: "central",
-  reportToken: token,
-  active: true,
+const centralRoute: IngestAddressDirectoryRow = {
+  tenant_id: "tenant-a",
+  policy_domain: "policy.example",
+  ingest_mode: "central",
+  address_kind: "central-token",
+  address_key: token,
+  state: "active",
 };
 
 describe("ingest addressing", () => {
@@ -67,77 +69,91 @@ describe("ingest addressing", () => {
     },
   );
 
-  it("resolves a catch-all token address to its tenant and domain", () => {
-    expect(
-      resolveIngestAddress(`${token}@reports.example`, "reports.example", [centralRoute]),
-    ).toEqual({
-      status: "resolved",
-      tenantId: "tenant-a",
-      domain: "policy.example",
-      ingestMode: "central",
-    });
-  });
+  it.each([`${token}@reports.example`, `aggregate+${token}@reports.example`])(
+    "resolves the central token in %s to its tenant and domain",
+    async (envelopeTo) => {
+      const all = vi.fn().mockResolvedValue([centralRoute]);
+      const directory = createIngestAddressDirectory({ all });
+      await expect(
+        resolveIngestRecipient({ tenantId: "tenant-a", envelopeTo }, directory, "reports.example"),
+      ).resolves.toEqual({
+        status: "resolved",
+        tenantId: "tenant-a",
+        policyDomain: "policy.example",
+        ingestMode: "central",
+      });
+      expect(all).toHaveBeenCalledWith(
+        expect.objectContaining({ params: ["central-token", token] }),
+      );
+    },
+  );
 
-  it("resolves a subaddressed token to the same central route", () => {
-    expect(
-      resolveIngestAddress(`aggregate+${token}@reports.example`, "reports.example", [centralRoute]),
-    ).toMatchObject({
-      status: "resolved",
-      tenantId: "tenant-a",
-      domain: "policy.example",
-    });
-  });
-
-  it("resolves per-zone delivery from the recipient domain", () => {
-    const perZoneRoute: IngestAddressRoute = {
-      tenantId: "tenant-b",
-      domain: "mail.example",
-      ingestMode: "per-zone",
-      reportToken: "18191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
-      active: true,
+  it("resolves per-zone delivery from the recipient domain", async () => {
+    const perZoneRoute: IngestAddressDirectoryRow = {
+      tenant_id: "tenant-b",
+      policy_domain: "mail.example",
+      ingest_mode: "per-zone",
+      address_kind: "per-zone-domain",
+      address_key: "mail.example",
+      state: "active",
     };
-
-    expect(
-      resolveIngestAddress("reports@mail.example", "reports.example", [centralRoute, perZoneRoute]),
-    ).toEqual({
-      status: "resolved",
-      tenantId: "tenant-b",
-      domain: "mail.example",
-      ingestMode: "per-zone",
-    });
-  });
-
-  it("rejects a syntactically invalid envelope recipient", () => {
-    expect(
-      resolveIngestAddress("bad local@reports.example", "reports.example", [centralRoute]),
-    ).toEqual({ status: "invalid" });
-  });
-
-  it("rejects a central recipient whose token is not 48 hexadecimal characters", () => {
-    const malformedRoute: IngestAddressRoute = {
-      ...centralRoute,
-      reportToken: "not-a-token",
-    };
-
-    expect(
-      resolveIngestAddress("reports+not-a-token@reports.example", "reports.example", [
-        malformedRoute,
-      ]),
-    ).toEqual({ status: "invalid" });
-  });
-
-  it("distinguishes a removed route from a token that was never known", () => {
-    const removedRoute = { ...centralRoute, active: false };
-
-    expect(
-      resolveIngestAddress(`${token}@reports.example`, "reports.example", [removedRoute]),
-    ).toEqual({ status: "removed" });
-    expect(
-      resolveIngestAddress(
-        "ffffffffffffffffffffffffffffffffffffffffffffffff@reports.example",
+    const all = vi.fn().mockResolvedValue([perZoneRoute]);
+    const directory = createIngestAddressDirectory({ all });
+    await expect(
+      resolveIngestRecipient(
+        { tenantId: "tenant-b", envelopeTo: "reports@mail.example" },
+        directory,
         "reports.example",
-        [removedRoute],
       ),
-    ).toEqual({ status: "unknown" });
+    ).resolves.toEqual({
+      status: "resolved",
+      tenantId: "tenant-b",
+      policyDomain: "mail.example",
+      ingestMode: "per-zone",
+    });
+    expect(all).toHaveBeenCalledWith(
+      expect.objectContaining({ params: ["per-zone-domain", "mail.example"] }),
+    );
+  });
+
+  it.each(["bad local@reports.example", "reports+not-a-token@reports.example"])(
+    "rejects malformed recipient %s before looking up a route",
+    async (envelopeTo) => {
+      const resolve = vi.fn();
+      await expect(
+        resolveIngestRecipient(
+          { tenantId: "tenant-a", envelopeTo },
+          { resolve },
+          "reports.example",
+        ),
+      ).resolves.toEqual({ status: "unknown" });
+      expect(resolve).not.toHaveBeenCalled();
+    },
+  );
+
+  it("distinguishes a removed route from a token that was never known", async () => {
+    const all = vi
+      .fn()
+      .mockResolvedValueOnce([{ ...centralRoute, state: "removed" }])
+      .mockResolvedValueOnce([]);
+    const directory = createIngestAddressDirectory({ all });
+    const unknownToken = "f".repeat(48);
+    await expect(
+      resolveIngestRecipient(
+        { tenantId: "tenant-a", envelopeTo: `${token}@reports.example` },
+        directory,
+        "reports.example",
+      ),
+    ).resolves.toEqual({ status: "removed" });
+    await expect(
+      resolveIngestRecipient(
+        { tenantId: "tenant-a", envelopeTo: `${unknownToken}@reports.example` },
+        directory,
+        "reports.example",
+      ),
+    ).resolves.toEqual({ status: "unknown" });
+    expect(all).toHaveBeenLastCalledWith(
+      expect.objectContaining({ params: ["central-token", unknownToken] }),
+    );
   });
 });

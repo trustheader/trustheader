@@ -1,7 +1,4 @@
-import {
-  INBOUND_EXTRACTION_COUNTER_EDGE_TIMEOUT_MS,
-  type InboundExtractionCounterEdgeOutcome,
-} from "./extraction-counter";
+import { INBOUND_EXTRACTION_COUNTER_EDGE_TIMEOUT_MS } from "./extraction-counter";
 import type {
   InboundExtractionCounterReservation,
   InboundExtractionCounterStateStub,
@@ -58,23 +55,8 @@ const INSERT_DISCARD_BUCKET = `
  * actual wire volume. The Durable Object
  * reservation is shared with the extraction rejection recorder: a denied
  * reservation is strictly read-only, and an uncertain D1 attempt is never
- * retried.
- */
-export async function recordInboundDiscardFailOpen(input: {
-  readonly database: D1Database;
-  readonly state: InboundExtractionCounterStateStub;
-  readonly tenantId: string;
-  readonly reason: InboundDiscardMetricReason;
-  readonly discardedBytes: number;
-}): Promise<InboundExtractionCounterEdgeOutcome> {
-  const observation = await recordInboundDiscardWithStep(input);
-  return observation.outcome;
-}
-
-/**
- * Same fail-open, bounded recorder as `recordInboundDiscardFailOpen`, returning
- * which step (`reservation` or `d1-upsert`) timed out or failed so edge logs
- * can attribute latency without retrying or leaking backend error text.
+ * retried. Fail open and report the step that failed or timed out so edge
+ * logs can attribute latency without leaking backend error text.
  */
 export async function recordInboundDiscardWithStep(input: {
   readonly database: D1Database;

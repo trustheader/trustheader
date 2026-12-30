@@ -49,23 +49,6 @@ export function isValidEnvelopeAddress(value: string): boolean {
   return parseEnvelopeAddress(value) !== null;
 }
 
-export interface IngestAddressRoute {
-  readonly tenantId: string;
-  readonly domain: string;
-  readonly ingestMode: IngestMode;
-  readonly reportToken: string;
-  readonly active: boolean;
-}
-
-export type IngestAddressResolution =
-  | {
-      readonly status: "resolved";
-      readonly tenantId: string;
-      readonly domain: string;
-      readonly ingestMode: IngestMode;
-    }
-  | { readonly status: "invalid" | "unknown" | "removed" | "ambiguous" };
-
 /** Generates a 192-bit token that is safe in an unquoted email local-part. */
 export function generateReportToken(
   fillRandom: FillRandom = (bytes) => crypto.getRandomValues(bytes),
@@ -108,37 +91,6 @@ export function createExternalAuthorizationRecord(
     throw new Error("external authorization name exceeds the DNS limit");
   }
   return { name, value: "v=DMARC1;" };
-}
-
-export function resolveIngestAddress(
-  envelopeRecipient: string,
-  reportingDomain: string,
-  routes: readonly IngestAddressRoute[],
-): IngestAddressResolution {
-  const recipient = parseEnvelopeAddress(envelopeRecipient);
-  if (recipient === null) return { status: "invalid" };
-  const token = recipient.localPart.split("+").at(-1) ?? "";
-  const isCentral = recipient.domain === normalizeDomain(reportingDomain);
-  if (isCentral && !REPORT_TOKEN_PATTERN.test(token)) {
-    return { status: "invalid" };
-  }
-  const matches = routes.filter((route) =>
-    isCentral
-      ? route.ingestMode === "central" && route.reportToken.toLowerCase() === token
-      : route.ingestMode === "per-zone" && normalizeDomain(route.domain) === recipient.domain,
-  );
-  if (matches.length === 0) return { status: "unknown" };
-  const active = matches.filter((route) => route.active);
-  if (active.length === 0) return { status: "removed" };
-  if (active.length > 1) return { status: "ambiguous" };
-  const route = active[0];
-  if (route === undefined) return { status: "unknown" };
-  return {
-    status: "resolved",
-    tenantId: route.tenantId,
-    domain: normalizeDomain(route.domain),
-    ingestMode: route.ingestMode,
-  };
 }
 
 function toAsciiDnsName(value: string): string | null {

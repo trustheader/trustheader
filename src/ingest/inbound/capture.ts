@@ -40,14 +40,6 @@ export type InboundCaptureRequestDecision =
       readonly request: undefined;
     };
 
-export function buildInboundCaptureRequest(
-  mode: InboundCaptureMode | null,
-  structure: InboundHeaderStructure | undefined,
-  classification: InboundCopyClassification,
-): InboundCaptureRequest | undefined {
-  return buildInboundCaptureRequestDecision(mode, structure, classification).request;
-}
-
 export function buildInboundCaptureRequestDecision(
   mode: InboundCaptureMode | null,
   structure: InboundHeaderStructure | undefined,

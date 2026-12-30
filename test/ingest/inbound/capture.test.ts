@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertInboundCaptureRequest,
-  buildInboundCaptureRequest,
   buildInboundCaptureRequestDecision,
   createD1InboundCaptureStore,
   MAX_CAPTURE_APPROVED_HEADERS,
@@ -27,17 +26,20 @@ describe("inbound structure capture", () => {
 
   it("derives approved-header order from the route-selected boundary only", () => {
     expect(
-      buildInboundCaptureRequest(
+      buildInboundCaptureRequestDecision(
         { expiresAt: "2026-08-24T12:30:00.000Z" },
         structure,
         "dual-delivery",
       ),
     ).toEqual({
-      expiresAt: "2026-08-24T12:30:00.000Z",
-      structure: {
-        ...structure,
-        selectedHeaderBoundary: "outer",
-        approvedHeaderOrder: ["authentication-results", "arc-seal"],
+      outcome: "capture-present",
+      request: {
+        expiresAt: "2026-08-24T12:30:00.000Z",
+        structure: {
+          ...structure,
+          selectedHeaderBoundary: "outer",
+          approvedHeaderOrder: ["authentication-results", "arc-seal"],
+        },
       },
     });
   });
@@ -50,17 +52,20 @@ describe("inbound structure capture", () => {
     };
 
     expect(
-      buildInboundCaptureRequest(
+      buildInboundCaptureRequestDecision(
         { expiresAt: "2026-08-24T12:30:00.000Z" },
         journalStructure,
         "journal-wrapper",
       ),
     ).toEqual({
-      expiresAt: "2026-08-24T12:30:00.000Z",
-      structure: {
-        ...journalStructure,
-        selectedHeaderBoundary: "embedded",
-        approvedHeaderOrder: ["authentication-results", "arc-authentication-results"],
+      outcome: "capture-present",
+      request: {
+        expiresAt: "2026-08-24T12:30:00.000Z",
+        structure: {
+          ...journalStructure,
+          selectedHeaderBoundary: "embedded",
+          approvedHeaderOrder: ["authentication-results", "arc-authentication-results"],
+        },
       },
     });
   });
@@ -94,12 +99,12 @@ describe("inbound structure capture", () => {
     };
 
     expect(
-      buildInboundCaptureRequest(
+      buildInboundCaptureRequestDecision(
         { expiresAt: "2026-08-24T12:30:00.000Z" },
         saturatedStructure,
         "dual-delivery",
       ),
-    ).toBeUndefined();
+    ).toStrictEqual({ outcome: "approved-header-cardinality-exceeded", request: undefined });
   });
 
   it("reports the structure-byte omission independently while both name limits remain valid", () => {
@@ -126,11 +131,12 @@ describe("inbound structure capture", () => {
   });
 
   it("rejects invalid capture shape, boundary, approved names, and cardinality", () => {
-    const valid = buildInboundCaptureRequest(
+    const { outcome, request: valid } = buildInboundCaptureRequestDecision(
       { expiresAt: "2026-08-24T12:30:00.000Z" },
       structure,
       "dual-delivery",
     );
+    expect(outcome).toBe("capture-present");
     expect(valid).toBeDefined();
     expect(() =>
       assertInboundCaptureRequest({
@@ -325,7 +331,7 @@ describe("inbound structure capture", () => {
 
   it("does not enqueue an oversized optional capture structure", () => {
     expect(
-      buildInboundCaptureRequest(
+      buildInboundCaptureRequestDecision(
         { expiresAt: "2026-08-24T12:30:00.000Z" },
         {
           outerHeaderNames: Array.from(
@@ -337,6 +343,6 @@ describe("inbound structure capture", () => {
         },
         "dual-delivery",
       ),
-    ).toBeUndefined();
+    ).toStrictEqual({ outcome: "capture-structure-bytes-exceeded", request: undefined });
   });
 });
