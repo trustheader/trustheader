@@ -70,13 +70,11 @@ describe("initial MTA-STS preparation service", () => {
         repository,
         domains: domainStore(),
         createResolver: () => resolverFor([answer(domain, "10 primary.example.invalid")]),
-        fetch: vi
-          .fn<typeof globalThis.fetch>()
-          .mockResolvedValue(
-            new Response(enforceBody().replace("1209600", String(age)), {
-              headers: { "content-type": "text/plain" },
-            }),
-          ),
+        fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+          new Response(enforceBody().replace("1209600", String(age)), {
+            headers: { "content-type": "text/plain" },
+          }),
+        ),
       });
 
       await expect(

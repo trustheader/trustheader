@@ -4,45 +4,45 @@ import mtasts from "../../../../src/assessment/checks/mtasts/assessment";
 import type { DohJsonMessage, Resolver } from "../../../../src/shared/resolver";
 
 describe("MTA-STS assessment", () => {
-  it.each(["v=STSv1; id=policy2026;", "v=STSv1 \t; \tid=policy2026"])(
-    "passes a valid enforced policy for %s",
-    async (record) => {
-      const resolver = mappedResolver({
-        "_mta-sts.example.invalid|TXT": message([answer(16, record)]),
-        "example.invalid|MX": message([
-          answer(15, "10 mx1.mail.invalid."),
-          answer(15, "20 mx2.mail.invalid."),
-        ]),
-      });
-      const fetcher = vi.fn<typeof fetch>(() =>
-        Promise.resolve(
-          policyResponse(
-            ["version: STSv1", "mode: enforce", "mx: *.mail.invalid", "max_age: 604800"].join(
-              "\r\n",
-            ),
-          ),
+  it.each([
+    { records: ["v=STSv1; id=policy2026;"] },
+    { records: ["v=STSv1 \t; \tid=policy2026"] },
+    { records: ["v=STSv1 \t; id=ignored", "v=STSv1; id=policy2026;"] },
+  ])("passes a valid enforced policy for $records", async ({ records }) => {
+    const resolver = mappedResolver({
+      "_mta-sts.example.invalid|TXT": message(records.map((record) => answer(16, record))),
+      "example.invalid|MX": message([
+        answer(15, "10 mx1.mail.invalid."),
+        answer(15, "20 mx2.mail.invalid."),
+      ]),
+    });
+    const fetcher = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        policyResponse(
+          ["version: STSv1", "mode: enforce", "mx: *.mail.invalid", "max_age: 604800"].join("\r\n"),
         ),
-      );
+      ),
+    );
 
-      const finding = await mtasts.check.run({
-        domain: "example.invalid",
-        resolver,
-        fetcher,
-      });
+    const finding = await mtasts.check.run({
+      domain: "example.invalid",
+      resolver,
+      fetcher,
+    });
 
-      expect(finding).toMatchObject({ status: "pass" });
-      expect(finding.observed).toContain("mode=enforce");
-      expect(finding.observed).toContain("max_age=604800");
-      expect(finding.detail).toContain("certificate");
-      expect(finding.detail).toContain("mta-sts.example.invalid");
-      expect(fetcher).toHaveBeenCalledOnce();
-      expect(fetcher.mock.calls[0]?.[0]).toBe(
-        "https://mta-sts.example.invalid/.well-known/mta-sts.txt",
-      );
-      expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe("manual");
-      expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
-    },
-  );
+    expect(finding).toMatchObject({ status: "pass" });
+    expect(finding.observed).toContain("mode=enforce");
+    expect(finding.observed).toContain("max_age=604800");
+    expect(finding.observed).toContain("policy id=policy2026");
+    expect(finding.detail).toContain("certificate");
+    expect(finding.detail).toContain("mta-sts.example.invalid");
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0]?.[0]).toBe(
+      "https://mta-sts.example.invalid/.well-known/mta-sts.txt",
+    );
+    expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe("manual");
+    expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
 
   it("fails multiple MTA-STS discovery records without fetching", async () => {
     const resolver = mappedResolver({
