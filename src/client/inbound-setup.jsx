@@ -5,6 +5,13 @@ import { useCallback, useId, useState } from "react";
 import { parseDomain } from "../shared/domain.ts";
 import { defaultFetch } from "../shared/fetcher.ts";
 import { documentationLink } from "./documentation-link.js";
+import {
+  FieldError,
+  FormError,
+  FormValidationError,
+  useFormValidation,
+  validationControlClass,
+} from "./form-validation.jsx";
 import InboundCaptureWindow from "./inbound-capture.jsx";
 import {
   InboundCopyMechanismGuidance,
@@ -91,7 +98,10 @@ export default function InboundSetupPage({ request = defaultFetch, canEditRoute 
       state.setData(setup);
       quality.retry();
       if (!setup.receivingRoutes.some(({ channelId }) => channelId === route.channelId)) {
-        throw new Error("Receiving route saved but not active. Use an active monitored domain.");
+        throw routeFieldError(
+          "receivingDomain",
+          "Receiving route saved but not active. Use an active monitored domain.",
+        );
       }
       announce("Receiving route saved.");
     } finally {
@@ -333,13 +343,17 @@ export function SetupGuide({
   );
 }
 
-const domainFieldClass =
-  "min-w-0 w-full border border-border bg-surface px-2 py-1 font-mono text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2";
+const domainFieldClass = `min-w-0 w-full border border-border bg-surface px-2 py-1 font-mono text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 ${validationControlClass}`;
+const receivingRouteFields = [
+  "receivingDomain",
+  "expectedMailboxDomains",
+  "approvedGatewayDomains",
+];
 
 function ReceivingRouteForm({ channel, disabled, onSave, route }) {
   const id = useId();
   const [draft, setDraft] = useState(null);
-  const [error, setError] = useState(null);
+  const validation = useFormValidation();
   const fixedMailboxDomains = channel.providerPath === "microsoft-365";
   const fields = draft ?? {
     receivingDomain: route?.receivingDomain ?? "",
@@ -349,22 +363,37 @@ function ReceivingRouteForm({ channel, disabled, onSave, route }) {
     approvedGatewayDomains: route?.approvedGatewayDomains.join("\n") ?? "",
   };
 
+  function edit(field, value) {
+    validation.clearField(field);
+    setDraft({ ...fields, [field]: value });
+  }
+
   async function save(event) {
     event.preventDefault();
     if (disabled) return;
-    setError(null);
+    validation.clear();
     try {
       const receivingDomain = parseDomain(fields.receivingDomain, { minLabels: 2 });
-      if (receivingDomain === null) throw new Error("Enter a valid receiving domain.");
+      if (receivingDomain === null)
+        throw routeFieldError("receivingDomain", "Enter a valid receiving domain.");
       await onSave({
         channelId: channel.channelId,
         receivingDomain,
-        expectedMailboxDomains: readRouteDomains(fields.expectedMailboxDomains, "mailbox", true),
-        approvedGatewayDomains: readRouteDomains(fields.approvedGatewayDomains, "gateway"),
+        expectedMailboxDomains: readRouteDomains(
+          fields.expectedMailboxDomains,
+          "expectedMailboxDomains",
+          "mailbox",
+          true,
+        ),
+        approvedGatewayDomains: readRouteDomains(
+          fields.approvedGatewayDomains,
+          "approvedGatewayDomains",
+          "gateway",
+        ),
       });
       setDraft(null);
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Receiving route could not be saved.");
+      validation.showError(error, receivingRouteFields, "Receiving route could not be saved.");
     }
   }
 
@@ -372,23 +401,21 @@ function ReceivingRouteForm({ channel, disabled, onSave, route }) {
     <form
       aria-labelledby={`${id}-heading`}
       className="grid min-w-0 gap-3 border-y border-border bg-surface px-6 py-4"
+      noValidate
       onSubmit={save}
+      ref={validation.formRef}
     >
       <h2 className="text-sm font-semibold text-ink" id={`${id}-heading`}>
         Receiving route
       </h2>
-      {error === null ? null : (
-        <p className="text-sm text-fail" role="alert">
-          {error}
-        </p>
-      )}
+      <FormError feedback={validation.feedback} announcement={validation.announcement} />
       <fieldset className="grid min-w-0 gap-3" disabled={disabled}>
         <label className="grid gap-1 text-sm font-medium text-ink">
           Receiving domain
           <input
-            aria-describedby={`${id}-receiving-hint`}
+            {...validation.fieldAttributes("receivingDomain", `${id}-receiving-hint`)}
             className={domainFieldClass}
-            onChange={(event) => setDraft({ ...fields, receivingDomain: event.target.value })}
+            onChange={(event) => edit("receivingDomain", event.target.value)}
             required
             value={fields.receivingDomain}
           />
@@ -396,14 +423,13 @@ function ReceivingRouteForm({ channel, disabled, onSave, route }) {
         <p className="text-sm text-ink-soft" id={`${id}-receiving-hint`}>
           Use an active monitored domain that receives this mail.
         </p>
+        <FieldError {...validation.fieldError("receivingDomain")} />
         <label className="grid gap-1 text-sm font-medium text-ink">
           Expected mailbox domains
           <textarea
-            aria-describedby={`${id}-mailbox-hint`}
+            {...validation.fieldAttributes("expectedMailboxDomains", `${id}-mailbox-hint`)}
             className={domainFieldClass}
-            onChange={(event) =>
-              setDraft({ ...fields, expectedMailboxDomains: event.target.value })
-            }
+            onChange={(event) => edit("expectedMailboxDomains", event.target.value)}
             readOnly={fixedMailboxDomains}
             required={!fixedMailboxDomains}
             rows={fixedMailboxDomains ? 1 : 2}
@@ -415,14 +441,13 @@ function ReceivingRouteForm({ channel, disabled, onSave, route }) {
             ? "Microsoft 365 uses this fixed mailbox domain."
             : "Enter up to 16 domains, separated by commas or new lines."}
         </p>
+        <FieldError {...validation.fieldError("expectedMailboxDomains")} />
         <label className="grid gap-1 text-sm font-medium text-ink">
           Approved gateway domains (optional)
           <textarea
-            aria-describedby={`${id}-gateway-hint`}
+            {...validation.fieldAttributes("approvedGatewayDomains", `${id}-gateway-hint`)}
             className={domainFieldClass}
-            onChange={(event) =>
-              setDraft({ ...fields, approvedGatewayDomains: event.target.value })
-            }
+            onChange={(event) => edit("approvedGatewayDomains", event.target.value)}
             rows={2}
             value={fields.approvedGatewayDomains}
           />
@@ -430,6 +455,7 @@ function ReceivingRouteForm({ channel, disabled, onSave, route }) {
         <p className="text-sm text-ink-soft" id={`${id}-gateway-hint`}>
           Enter up to 16 domains, separated by commas or new lines.
         </p>
+        <FieldError {...validation.fieldError("approvedGatewayDomains")} />
         <Button className="w-fit" type="submit">
           Save receiving route
         </Button>
@@ -438,15 +464,20 @@ function ReceivingRouteForm({ channel, disabled, onSave, route }) {
   );
 }
 
-function readRouteDomains(value, label, required = false) {
+function routeFieldError(field, message) {
+  return new FormValidationError(message, { [field]: message });
+}
+
+function readRouteDomains(value, field, label, required = false) {
   const entries = value
     .split(/[,\r\n]+/u)
     .map((entry) => entry.trim())
     .filter(Boolean);
   const domains = entries.map((entry) => parseDomain(entry, { minLabels: 2 }));
-  if (required && domains.length === 0) throw new Error(`Enter at least one ${label} domain.`);
+  if (required && domains.length === 0)
+    throw routeFieldError(field, `Enter at least one ${label} domain.`);
   if (domains.length > 16 || domains.includes(null) || new Set(domains).size !== domains.length) {
-    throw new Error(`Enter up to 16 valid, distinct ${label} domains.`);
+    throw routeFieldError(field, `Enter up to 16 valid, distinct ${label} domains.`);
   }
   return domains;
 }
