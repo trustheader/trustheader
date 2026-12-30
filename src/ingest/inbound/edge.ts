@@ -38,7 +38,6 @@ import { rememberInboundOriginal } from "./original-message";
 import { classifyDisplayNameMismatch, inboundSenderHmac } from "./sender-evidence";
 import {
   INBOUND_COPY_KIND,
-  INBOUND_NOT_ASSESSABLE_KIND,
   type InboundAuthenticationEvidencePolicy,
   type InboundCopyMessage,
   type InboundQueueMessage,
@@ -232,21 +231,14 @@ export async function handleInboundCopyAtEdge(input: {
     input.message.setReject("inbound analysis capacity unavailable");
     return true;
   }
-  if (classified.classification === "outbound-copy") {
+  if (
+    classified.classification === "outbound-copy" ||
+    classified.classification === "ordinary-mail" ||
+    classified.evidence.senderDomain === null
+  ) {
     return true;
   }
   const receiptId = input.receiptId?.() ?? crypto.randomUUID();
-  if (classified.classification === "ordinary-mail" || classified.evidence.senderDomain === null) {
-    await input.env.INGEST_QUEUE.send({
-      kind: INBOUND_NOT_ASSESSABLE_KIND,
-      tenantId: resolution.tenantId,
-      receivingChannelId: resolution.channelId,
-      receiptId,
-      receivedAt: input.receivedAt,
-      reason: "no-evaluable-evidence",
-    });
-    return true;
-  }
   const captureDecision = buildInboundCaptureRequestDecision(
     captureMode,
     extracted.structure,

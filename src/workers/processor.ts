@@ -1,4 +1,3 @@
-import { pollGraphInbox } from "../ingest/graph";
 import {
   createAlertChannelDelivery,
   createAlertChannelTargetStore,
@@ -74,7 +73,6 @@ import {
 import {
   createD1InboundAssessabilityStore,
   createTrustedInboundMxObservation,
-  persistInboundNotAssessableMessage,
   persistInboundQuality,
   type TrustedInboundMxObservation,
 } from "../features/inbound/verdict-quality";
@@ -82,6 +80,7 @@ import { createD1IncidentRepository } from "../features/incidents";
 import { resolveSourceEntityIdentity } from "../features/sources/entities";
 import { createD1IngestAddressDirectory } from "../ingest/addressing";
 import { createD1DurableInboxAuthorityDirectory } from "../ingest/durable-inbox/authority-directory";
+import { pollGraphInbox } from "../ingest/graph";
 import {
   createD1InboundCaptureStore,
   expireInboundCaptureRecords,
@@ -179,8 +178,8 @@ import {
 import {
   createD1ReceiptEventDatabase,
   drainExpiredReceiptEvents,
-  type ReceiptEventDrainResult,
   RECEIPT_EVENT_RETENTION_DAYS,
+  type ReceiptEventDrainResult,
 } from "../storage/receipt-events";
 import { createRecipientResolvingProcessor } from "../storage/recipient-resolver";
 import {
@@ -1575,15 +1574,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
         const reportDeadLetters: Message[] = [];
         for (const message of messages) {
           if (isInboundNotAssessableMessage(message.body)) {
-            try {
-              await persistInboundNotAssessableMessage(
-                message.body,
-                createD1InboundAssessabilityStore(env.DB),
-              );
-              message.ack();
-            } catch {
-              message.retry({ delaySeconds: 30 });
-            }
+            message.ack();
             continue;
           }
           if (!isInboundCopyMessage(message.body)) {
@@ -1811,15 +1802,7 @@ export function createProcessorHandler(options: ProcessorHandlerOptions = {}) {
       const reportMessages: Message[] = [];
       for (const message of messages) {
         if (isInboundNotAssessableMessage(message.body)) {
-          try {
-            await persistInboundNotAssessableMessage(
-              message.body,
-              createD1InboundAssessabilityStore(env.DB),
-            );
-            message.ack();
-          } catch {
-            message.retry({ delaySeconds: 30 });
-          }
+          message.ack();
           continue;
         }
         if (!isInboundCopyMessage(message.body)) {
