@@ -236,15 +236,17 @@ export function createD1FailureSpikeProvider(database: TenantDatabase): FailureS
   };
 }
 
+const alignmentFailureSql = `(lower(row.dkim_evaluated) = 'fail' AND lower(row.spf_evaluated) = 'fail')`;
+
 const authenticationRatesSql = `
   SELECT
     report.tenant_id,
     date(report.period_end, 'unixepoch') AS bucket_day,
+    TOTAL(CASE WHEN ${alignmentFailureSql} THEN row.count ELSE 0 END) AS failed_messages,
     TOTAL(CASE
-      WHEN lower(row.dkim_evaluated) <> 'pass'
-       AND lower(row.spf_evaluated) <> 'pass'
-      THEN row.count ELSE 0 END) AS failed_messages,
-    TOTAL(row.count) AS evaluated_messages
+      WHEN lower(row.dkim_evaluated) = 'pass' OR lower(row.spf_evaluated) = 'pass'
+        OR ${alignmentFailureSql}
+      THEN row.count ELSE 0 END) AS evaluated_messages
     , TOTAL(CASE WHEN report.authenticity_effective_disposition = 'include'
          AND (latest_override.decision IS NULL OR latest_override.decision <> 'include')
          THEN row.count ELSE 0 END) AS authentically_included_messages
@@ -287,8 +289,7 @@ const responsibleSourcesSql = `
     AND report.period_end < ?
     AND (report.authenticity_effective_disposition IS NULL
       OR report.authenticity_effective_disposition = 'include')
-    AND lower(row.dkim_evaluated) <> 'pass'
-    AND lower(row.spf_evaluated) <> 'pass'
+    AND ${alignmentFailureSql}
   GROUP BY report.tenant_id, row.source_ip
   ORDER BY failed_messages DESC, row.source_ip ASC
   LIMIT 100
