@@ -6,7 +6,6 @@ import {
   decompressGzip,
   decompressGzipStream,
   detectFormat,
-  detectPayloadFormat,
   disambiguateReport,
   extractZip,
   parseMimeMessage,
@@ -18,25 +17,27 @@ import { parseTlsRptReport } from "../../../src/ingest/parse/tlsrpt";
 const encoder = new TextEncoder();
 
 describe("ingest decode boundary", () => {
-  it("detects magic bytes and retains, but does not trust, metadata", () => {
+  it("detects magic bytes and retains, but does not trust, metadata", async () => {
     expect(detectFormat(new Uint8Array([0x1f, 0x8b, 0x00]))).toBe("gzip");
     expect(detectFormat(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00]))).toBe("zip");
     expect(detectFormat(encoder.encode('<?xml version="1.0"?>'))).toBe("xml");
     expect(detectFormat(encoder.encode('{"ok":true}'))).toBe("json");
     expect(detectFormat(encoder.encode("not a report"))).toBe("unknown");
 
-    expect(
-      detectPayloadFormat(encoder.encode('<?xml version="1.0"?>'), {
+    await expect(
+      unwrapPayload(encoder.encode('<?xml version="1.0"?>'), {
         filename: "misleading.json",
         declaredContentType: "application/json",
       }),
-    ).toEqual({
-      format: "xml",
-      diagnostics: {
-        filename: "misleading.json",
-        declaredContentType: "application/json",
+    ).resolves.toMatchObject([
+      {
+        format: "xml",
+        diagnostics: {
+          filename: "misleading.json",
+          declaredContentType: "application/json",
+        },
       },
-    });
+    ]);
   });
 
   it("decompresses GZIP incrementally and tolerates trailing CRLF bytes", async () => {

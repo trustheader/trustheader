@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   INBOUND_DISCARD_METRIC_MAX_BYTES,
-  recordInboundDiscardFailOpen,
+  recordInboundDiscardWithStep,
 } from "../../../src/ingest/inbound/discard-counter";
 import type {
   InboundExtractionCounterReservation,
@@ -22,14 +22,14 @@ describe("inbound discarded-byte counter", () => {
     const state = stateReturning({ reserved: false, bucketStart });
 
     await expect(
-      recordInboundDiscardFailOpen({
+      recordInboundDiscardWithStep({
         database: { prepare } as unknown as D1Database,
         state,
         tenantId,
         reason: "extracted",
         discardedBytes: 64 * 1024,
       }),
-    ).resolves.toBe("capacity-exhausted");
+    ).resolves.toStrictEqual({ outcome: "capacity-exhausted" });
 
     expect(state.reserve).toHaveBeenCalledOnce();
     expect(prepare).not.toHaveBeenCalled();
@@ -44,14 +44,14 @@ describe("inbound discarded-byte counter", () => {
     const state = stateReturning({ reserved: true, bucketStart });
 
     await expect(
-      recordInboundDiscardFailOpen({
+      recordInboundDiscardWithStep({
         database: { prepare } as unknown as D1Database,
         state,
         tenantId,
         reason: "extracted",
         discardedBytes: 64 * 1024,
       }),
-    ).resolves.toBe("failed");
+    ).resolves.toEqual({ outcome: "failed", step: "d1-upsert" });
 
     expect(state.reserve).toHaveBeenCalledOnce();
     expect(prepare).toHaveBeenCalledOnce();
@@ -70,7 +70,7 @@ describe("inbound discarded-byte counter", () => {
           }),
       ),
     };
-    const pending = recordInboundDiscardFailOpen({
+    const pending = recordInboundDiscardWithStep({
       database: { prepare: vi.fn() } as unknown as D1Database,
       state,
       tenantId,
@@ -80,7 +80,7 @@ describe("inbound discarded-byte counter", () => {
 
     try {
       await vi.advanceTimersByTimeAsync(1000);
-      await expect(pending).resolves.toBe("timed-out");
+      await expect(pending).resolves.toEqual({ outcome: "timed-out", step: "reservation" });
       rejectReservation?.(new Error("late reservation failure"));
       await Promise.resolve();
     } finally {
@@ -104,14 +104,14 @@ describe("inbound discarded-byte counter", () => {
 
       for (const discardedBytes of values) {
         await expect(
-          recordInboundDiscardFailOpen({
+          recordInboundDiscardWithStep({
             database,
             state,
             tenantId,
             reason: "extracted",
             discardedBytes,
           }),
-        ).resolves.toBe("recorded");
+        ).resolves.toStrictEqual({ outcome: "recorded" });
       }
 
       expect(
@@ -243,25 +243,23 @@ describe("inbound discarded-byte counter", () => {
     const database = { prepare } as unknown as D1Database;
     const base = { database, state, tenantId, reason: "extracted" as const };
 
+    for (const input of [
+      { ...base, reason: "not-a-reason" as never, discardedBytes: 1 },
+      { ...base, discardedBytes: 0 },
+      { ...base, discardedBytes: INBOUND_DISCARD_METRIC_MAX_BYTES + 1 },
+    ]) {
+      await expect(recordInboundDiscardWithStep(input)).resolves.toEqual({
+        outcome: "failed",
+        step: "validation",
+      });
+    }
     await expect(
-      recordInboundDiscardFailOpen({ ...base, reason: "not-a-reason" as never, discardedBytes: 1 }),
-    ).resolves.toBe("failed");
-    await expect(recordInboundDiscardFailOpen({ ...base, discardedBytes: 0 })).resolves.toBe(
-      "failed",
-    );
-    await expect(
-      recordInboundDiscardFailOpen({
-        ...base,
-        discardedBytes: INBOUND_DISCARD_METRIC_MAX_BYTES + 1,
-      }),
-    ).resolves.toBe("failed");
-    await expect(
-      recordInboundDiscardFailOpen({
+      recordInboundDiscardWithStep({
         ...base,
         state: invalidBucketState,
         discardedBytes: 1,
       }),
-    ).resolves.toBe("failed");
+    ).resolves.toEqual({ outcome: "failed", step: "reservation" });
 
     expect(state.reserve).not.toHaveBeenCalled();
     expect(invalidBucketState.reserve).toHaveBeenCalledOnce();

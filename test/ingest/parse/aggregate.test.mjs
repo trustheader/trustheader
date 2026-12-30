@@ -3,11 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  parseAggregateReport,
-  parseAggregateReportStream,
-  stringChunks,
-} from "../../../src/ingest/parse/aggregate";
+import { parseAggregateReport, stringChunks } from "../../../src/ingest/parse/aggregate";
 
 const CURRENT_XML = `<?xml version="1.0"?>
 <feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">
@@ -325,9 +321,9 @@ describe("DMARC aggregate parser", () => {
     );
   });
 
-  it("accepts async chunks without requiring a full-document parser buffer", async () => {
-    const result = await parseAggregateReportStream(
-      (async function* () {
+  it("accepts iterable chunks without requiring a full-document parser buffer", () => {
+    const result = parseAggregateReport(
+      (function* () {
         yield CURRENT_XML.slice(0, 90);
         yield CURRENT_XML.slice(90, 260);
         yield CURRENT_XML.slice(260);
@@ -338,9 +334,9 @@ describe("DMARC aggregate parser", () => {
     expect(result.data?.reportMetadata.reportId).toBe("synthetic-current-001");
   });
 
-  it("retains the current schema generation when a stream fails mid-report", async () => {
-    const result = await parseAggregateReportStream(
-      (async function* () {
+  it("retains the current schema generation when a stream fails mid-report", () => {
+    const result = parseAggregateReport(
+      (function* () {
         yield '<feedback xmlns="urn:ietf:params:xml:ns:dmarc-2.0">';
         throw new Error("synthetic stream failure");
       })(),
