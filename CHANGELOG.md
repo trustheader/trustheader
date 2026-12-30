@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.2](https://github.com/trustheader/trustheader/compare/v1.3.1...v1.3.2) (2026-12-30)
+
+
+### Miscellaneous
+
+* **deps:** update dependency rknightion/.github to v1.70.2 ([#425](https://github.com/trustheader/trustheader/issues/425)) ([35a34f1](https://github.com/trustheader/trustheader/commit/35a34f1036bf95081dac7e51f7893a095c5ed38e))
+
 ## [1.3.1](https://github.com/trustheader/trustheader/compare/v1.3.0...v1.3.1) (2026-12-30)
 
 
